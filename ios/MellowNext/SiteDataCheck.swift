@@ -153,7 +153,7 @@
         case .success(.passed): lines.append("Form privacy · Passed")
         case .success(.sharedResult):
           lines.append(
-            "Form privacy · The engine marked the receipt for sharing or the shared address changed before the next link."
+            "Form privacy · The engine marked the receipt for sharing or the shared tab changed during the form check."
           )
         case .failure(let error): lines.append("Form privacy · \(checkExplanation(error))")
         default: lines.append("Form privacy · Incomplete")
@@ -485,12 +485,12 @@
                   switch form {
                   case .success(.passed):
                     Label(
-                      "The receipt stayed on this device. The shared tab updated when the next link opened.",
+                      "Back kept the original receipt on this device. Forward shared the separate visit to the same address.",
                       systemImage: "checkmark.circle"
                     ).foregroundStyle(.green)
                   case .success(.sharedResult):
                     Text(
-                      "The engine marked the receipt for sharing or the shared address changed before the next link."
+                      "The engine marked the receipt for sharing or the shared tab changed during the form check."
                     )
                     .foregroundStyle(.orange)
                   case .success:
@@ -680,6 +680,7 @@
               case .submitting: status = "Checking the receipt after a redirect"
               case .reviewing: status = "Checking the receipt’s second address"
               case .following: status = "Following an ordinary link"
+              case .history: status = "Checking Back and Forward"
               }
             }
             try await Task.sleep(for: .milliseconds(35))

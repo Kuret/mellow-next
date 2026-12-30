@@ -9,6 +9,7 @@ pub enum FormStatus {
     Submitting,
     Reviewing,
     Following,
+    History,
     Passed,
     SharedResult,
     Invalid,
@@ -39,17 +40,19 @@ impl Session {
         let Some(now) = self.current_visit(initial.id) else {
             return FormStatus::Invalid;
         };
-        match server.sample_form(
-            id,
-            &visible,
-            shareable,
-            &now.url,
-            now.navigation_id == initial.navigation_id && now.url == initial.url,
-        ) {
+        let changed = if now.navigation_id == initial.navigation_id && now.url == initial.url {
+            None
+        } else if let Ok(revision) = now.navigation_id.parse() {
+            Some(revision)
+        } else {
+            return FormStatus::Invalid;
+        };
+        match server.sample_form(id, &visible, shareable, &now.url, changed) {
             FormResult::Loading => FormStatus::Loading,
             FormResult::Submitting => FormStatus::Submitting,
             FormResult::Reviewing => FormStatus::Reviewing,
             FormResult::Following => FormStatus::Following,
+            FormResult::History => FormStatus::History,
             FormResult::Passed => FormStatus::Passed,
             FormResult::SharedResult => FormStatus::SharedResult,
             FormResult::Invalid => FormStatus::Invalid,

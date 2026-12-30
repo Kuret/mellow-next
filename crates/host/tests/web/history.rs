@@ -296,27 +296,56 @@ pub(super) async fn form_check(open: impl Fn(&str) -> Result<Tab>) -> Result<()>
     use mellow_probe::{FormResult::*, Probe};
     let site = Probe::start().await?;
     let (id, entry) = site.form_page();
-    let mut tab = open(&entry)?;
-    for (name, share, stage) in [
+    let tab = open(&entry)?;
+    let mut published = entry.clone();
+    let mut changed = None;
+    for (name, expected_share, expected_stage) in [
         ("entry", true, Submitting),
         ("receipt", false, Reviewing),
-        ("receipt", false, Reviewing), // The page requested a reload.
+        ("receipt", false, Reviewing),
         ("review", false, Following),
-        ("done", true, Passed),
+        ("done", true, History),
+        ("review", true, History),
+        ("done", true, History),
+        ("review", false, History),
+        ("restored", false, History),
+        ("done", true, History),
+        ("review", true, Passed),
     ] {
-        let url = entry.replace("/entry", &format!("/{name}"));
-        tab.address(&url, share)?;
-        let finished = name == "done";
-        ensure!(
-            site.sample_form(
-                id,
-                &url,
-                share,
-                if finished { &url } else { &entry },
-                !finished
-            ) == stage
-        );
+        let expected = entry.replace("/entry", &format!("/{name}"));
+        let start = Instant::now();
+        loop {
+            let mut observed = false;
+            for event in tab.host.events() {
+                let E::Address { url, share, .. } = event else {
+                    ensure!(
+                        !matches!(event, E::Failure { .. } | E::Refused),
+                        "Form check failed before {name}"
+                    );
+                    continue;
+                };
+                if share && published != url {
+                    changed = Some(mellow_model::Id::new_v4());
+                    published.clone_from(&url);
+                }
+                let stage = site.sample_form(id, &url, share, &published, changed);
+                ensure!(
+                    !matches!(stage, SharedResult | Invalid),
+                    "Unexpected {stage:?} at {name}"
+                );
+                if url == expected && share == expected_share && stage == expected_stage {
+                    observed = true;
+                }
+            }
+            if observed {
+                break;
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(8),
+                "Timed out waiting for {name} ({expected_stage:?}, share={expected_share})"
+            );
+            thread::sleep(Duration::from_millis(8));
+        }
     }
-    ensure!(!tab.seen.iter().any(|e| matches!(e, E::Address {url, share: true, ..} if url.ends_with("/receipt") || url.ends_with("/review"))));
     Ok(())
 }

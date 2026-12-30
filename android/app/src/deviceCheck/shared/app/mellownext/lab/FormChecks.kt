@@ -23,15 +23,17 @@ internal data class FormLine(
             when (status) {
                 CheckStatus.Idle -> "Ready to submit a test form."
                 CheckStatus.Passed ->
-                    "The receipt stayed on this device. The shared tab updated when the next link opened."
+                    "Back kept the original receipt on this device. Forward shared the separate visit to the same address."
                 CheckStatus.Unavailable ->
                     "This version of System WebView lacks separate profiles or navigation tracking."
                 CheckStatus.Stopped -> "The check stopped before it finished."
                 CheckStatus.Failed ->
                     when (stage) {
                         FormStatus.SHARED_RESULT ->
-                            "The engine marked the receipt for sharing or the shared address changed before the next link."
+                            "The engine marked the receipt for sharing or the shared tab changed during the form check."
                         FormStatus.FOLLOWING -> "The next link didn’t update the shared tab."
+                        FormStatus.HISTORY ->
+                            "Couldn’t confirm the two visits with Back and Forward."
                         FormStatus.REVIEWING -> "Couldn’t confirm the receipt’s second address."
                         else -> "Couldn’t complete the form check."
                     }
@@ -41,6 +43,7 @@ internal data class FormLine(
                         FormStatus.SUBMITTING -> "Checking the receipt after a redirect"
                         FormStatus.REVIEWING -> "Checking the receipt’s second address"
                         FormStatus.FOLLOWING -> "Following an ordinary link"
+                        FormStatus.HISTORY -> "Checking Back and Forward"
                         else -> "Clearing the test profile"
                     }
             }

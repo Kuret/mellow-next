@@ -185,7 +185,7 @@ impl Check<'_> {
         // Follow every address the engine would send to the model. A later
         // correction cannot undo a private result that was already published.
         let mut published = entry;
-        let mut unchanged = true;
+        let mut changed = None;
         let deadline = Instant::now() + COLD;
         loop {
             if host.error().is_some() {
@@ -200,18 +200,16 @@ impl Check<'_> {
                     }
                     _ => continue,
                 };
-                if share {
-                    unchanged &= published == url;
+                if share && published != url {
+                    changed = Some(mellow_model::Id::new_v4());
                     published.clone_from(&url);
                 }
-                let stage = match self
-                    .site
-                    .sample_form(id, &url, share, &published, unchanged)
-                {
+                let stage = match self.site.sample_form(id, &url, share, &published, changed) {
                     FormResult::Loading => "form privacy",
                     FormResult::Submitting => "form redirect",
                     FormResult::Reviewing => "receipt address change",
                     FormResult::Following => "link after the receipt",
+                    FormResult::History => "Back and Forward",
                     FormResult::Passed => {
                         passed = true;
                         continue;

@@ -591,8 +591,27 @@ struct BindingSmoke {
       browser.inPage(page, url: next.absoluteString, title: nil)
       let reviewed = await sample()
       precondition(reviewed == .following)
+      @MainActor func travel(_ step: String, share: Bool) async throws {
+        try await load(step, step, share: share)
+        let stage = await sample()
+        precondition(stage == .history)
+      }
       try await load("link", "done", share: true)
-      return await sample()
+      let destination = await sample()
+      precondition(destination == .history)
+      try await travel("review", share: true)
+      try await travel("done", share: true)
+      let link = visit.origin.currentVisit(tab: page.tab)
+      try await travel("review", share: false)
+      let edit = entry.deletingLastPathComponent().appendingPathComponent("restored")
+      browser.inPage(page, url: edit.absoluteString, title: nil)
+      let restored = await sample()
+      precondition(restored == .history && visit.origin.currentVisit(tab: page.tab) == link)
+      try await travel("done", share: true)
+      try await load("review", "review", share: true)
+      let result = await sample()
+      precondition(visit.origin.currentVisit(tab: page.tab)?.url == next.absoluteString)
+      return result
     }
     precondition(result == .passed && visit.browser.active === visit.page && !visit.page.closed)
   }

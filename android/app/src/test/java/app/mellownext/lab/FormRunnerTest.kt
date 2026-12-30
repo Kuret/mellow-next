@@ -74,7 +74,27 @@ class FormRunnerTest {
                             assertEquals(FormStatus.FOLLOWING, observe())
                             assertEquals(first, session.currentVisit(first.id))
                             load("link", "done", true)
-                            observe()
+                            assertEquals(FormStatus.HISTORY, observe())
+                            load("review", "review", true)
+                            assertEquals(FormStatus.HISTORY, observe())
+                            load("done", "done", true)
+                            assertEquals(FormStatus.HISTORY, observe())
+                            val link = session.currentVisit(first.id)
+                            load("review", "review", false)
+                            assertEquals(FormStatus.HISTORY, observe())
+                            tab.committed(
+                                entry.resolve("restored").toString(),
+                                false,
+                                sameDocument = true,
+                            )
+                            assertEquals(FormStatus.HISTORY, observe())
+                            assertEquals(link, session.currentVisit(first.id))
+                            load("done", "done", true)
+                            assertEquals(FormStatus.HISTORY, observe())
+                            load("review", "review", true)
+                            val result = observe()
+                            assertEquals(tab.url, session.currentVisit(first.id)?.url)
+                            result
                         }
                     assertEquals(if (leak) FormStatus.SHARED_RESULT else FormStatus.PASSED, result)
                 }

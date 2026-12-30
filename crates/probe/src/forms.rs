@@ -1,6 +1,7 @@
 //! A scripted form at the loopback origin. Only the native observer can
 //! advance the page. A late commit can never count as a successful trial.
 
+mod history;
 use super::{Probe, Visit, Visits};
 use axum::{
     Router,
@@ -9,6 +10,7 @@ use axum::{
     response::{Html, IntoResponse, Redirect},
     routing::{get, post},
 };
+use history::Travel;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +19,7 @@ pub enum FormResult {
     Submitting,
     Reviewing,
     Following,
+    History,
     Passed,
     SharedResult,
     Invalid,
@@ -36,6 +39,7 @@ pub(super) enum Phase {
     Link,
     Followed,
     Destination,
+    History(Travel),
     Failed,
     Leaked,
 }
@@ -60,13 +64,14 @@ impl Probe {
 
     /// The caller reads the current tab from its own model. During all
     /// private steps the shared address *and revision* must stay unchanged.
+    /// `changed` is the current revision, or None for the unmodified entry.
     pub fn sample_form(
         &self,
         id: Uuid,
         visible: &str,
         shareable: bool,
         shared: &str,
-        original: bool,
+        changed: Option<Uuid>,
     ) -> FormResult {
         use Phase::*;
         let base = self.form_base(id);
@@ -80,6 +85,16 @@ impl Probe {
                 if *phase == Failed {
                     return Ok(FormResult::Invalid);
                 }
+                if let History(step) = *phase {
+                    return Ok(step.sample(
+                        phase,
+                        visible.strip_prefix(&base),
+                        shareable,
+                        public,
+                        changed,
+                    ));
+                }
+                let original = changed.is_none();
                 if !(original && public == Some("/entry")
                     || !original && public == Some("/done") && *phase == Destination)
                     || (shareable && (at("/receipt") || at("/review")))
@@ -107,9 +122,12 @@ impl Probe {
                         FormResult::Following
                     }
                     Reload | Reloaded | Rewrite => FormResult::Reviewing,
-                    Destination if at("/done") && shareable && !original => FormResult::Passed,
+                    Destination if at("/done") && shareable && !original => {
+                        *phase = History(Travel::VisitAgain);
+                        FormResult::History
+                    }
                     Link | Followed | Destination => FormResult::Following,
-                    Failed | Leaked => unreachable!(),
+                    Failed | Leaked | History(_) => unreachable!(),
                 };
                 Ok(result)
             })
@@ -154,6 +172,7 @@ pub(super) fn routes() -> Router<Visits> {
         .route("/forms/{id}/receipt", get(receipt))
         .route("/forms/{id}/link", get(link))
         .route("/forms/{id}/done", get(done))
+        .route("/forms/{id}/review", get(review))
         .layer(axum::middleware::map_response(|mut response: axum::response::Response| async move {
             let headers = response.headers_mut();
             headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
@@ -174,6 +193,7 @@ async fn gate(
             Phase::Reload => "reload",
             Phase::Rewrite => "review",
             Phase::Link => "link",
+            Phase::History(step) => step.action(),
             Phase::Failed | Phase::Leaked => "stop",
             _ => "wait",
         })
@@ -244,8 +264,36 @@ async fn done(
     State(visits): State<Visits>,
     Path(id): Path<Uuid>,
 ) -> Result<Html<&'static str>, StatusCode> {
-    visits.advance(id, Phase::Followed, Phase::Destination)?;
-    Ok(Html("<!doctype html><title>Next page</title>"))
+    visits.with_form(id, |phase| {
+        match *phase {
+            Phase::Followed => *phase = Phase::Destination,
+            // A history restore may use the page cache or issue a fresh GET.
+            Phase::History(Travel::BackToLink | Travel::ForwardToLink(_)) => {}
+            _ => return bad_visit(phase),
+        }
+        Ok(Html(include_str!("forms.html")))
+    })
+}
+
+async fn review(
+    State(visits): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<Html<&'static str>, StatusCode> {
+    visits.with_form(id, |phase| {
+        match *phase {
+            Phase::History(Travel::VisitAgain) => *phase = Phase::History(Travel::Visiting),
+            Phase::History(Travel::BackToReceipt(_) | Travel::ForwardToVisit) => {}
+            _ => return bad_visit(phase),
+        }
+        Ok(Html(include_str!("forms.html")))
+    })
+}
+
+fn bad_visit<T>(phase: &mut Phase) -> Result<T, StatusCode> {
+    if *phase != Phase::Leaked {
+        *phase = Phase::Failed;
+    }
+    Err(StatusCode::CONFLICT)
 }
 
 #[cfg(test)]
@@ -302,7 +350,7 @@ mod tests {
                 &format!("{}/{live}", self.base),
                 share,
                 &format!("{}/{model}", self.base),
-                original,
+                (!original).then_some(self.id),
             )
         }
 
@@ -350,10 +398,79 @@ mod tests {
         t.visit("done", StatusCode::OK).await;
         assert_eq!(t.sample("done", true, "entry", true), Following);
         assert_eq!(t.sample("done", false, "done", false), Following);
-        assert_eq!(t.sample("done", true, "done", false), Passed);
+        assert_eq!(t.sample("done", true, "done", false), History);
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "visit");
+        t.visit("review", StatusCode::OK).await;
+        assert_eq!(t.sample("review", true, "review", false), History);
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "back-from-visit");
+        t.visit("done", StatusCode::OK).await;
+        assert_eq!(t.sample("done", true, "done", false), History);
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "back-from-link");
+        t.visit("review", StatusCode::OK).await;
+        assert_eq!(t.sample("review", false, "done", false), History);
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "restore");
+        assert_eq!(t.sample("restored", false, "done", false), History);
+        assert_eq!(
+            t.visit("gate", StatusCode::OK).await,
+            "forward-from-receipt"
+        );
+        assert_eq!(t.sample("done", true, "done", false), History);
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "forward-from-link");
+        assert_eq!(t.sample("review", true, "review", false), Passed);
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "stop");
         t.server.clear();
         assert_eq!(t.sample("done", true, "done", false), Invalid);
         t.visit("gate", StatusCode::NOT_FOUND).await;
+    }
+
+    #[tokio::test]
+    async fn back_checks_the_original_visit_and_the_shared_revision() {
+        for (page, share, shared, unchanged) in [
+            ("review", true, "done", true),
+            ("review", false, "review", true),
+            ("review", false, "done", false),
+            ("restored", true, "done", true),
+            ("restored", false, "restored", true),
+            ("restored", false, "done", false),
+        ] {
+            let t = Trial::start().await;
+            t.receipt().await;
+            assert_eq!(t.sample("receipt", false, "entry", true), Reviewing);
+            t.visit("receipt", StatusCode::OK).await;
+            assert_eq!(t.sample("receipt", false, "entry", true), Reviewing);
+            assert_eq!(t.sample("review", false, "entry", true), Following);
+            t.visit("link", StatusCode::FOUND).await;
+            t.visit("done", StatusCode::OK).await;
+            assert_eq!(t.sample("done", true, "done", false), History);
+            t.visit("review", StatusCode::OK).await;
+            assert_eq!(t.sample("review", true, "review", false), History);
+            // Restore both from cache, without a new network request.
+            assert_eq!(t.sample("done", true, "done", false), History);
+            if page == "restored" {
+                assert_eq!(t.sample("review", false, "done", false), History);
+            }
+            let revision = if unchanged { t.id } else { Uuid::new_v4() };
+            assert_eq!(
+                t.server.sample_form(
+                    t.id,
+                    &format!("{}/{page}", t.base),
+                    share,
+                    &format!("{}/{shared}", t.base),
+                    Some(revision),
+                ),
+                SharedResult
+            );
+            assert_eq!(t.visit("gate", StatusCode::OK).await, "stop");
+            assert_eq!(t.sample("review", true, "review", false), SharedResult);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_an_explicit_second_visit_can_open_the_history_check() {
+        let t = Trial::start().await;
+        t.receipt().await;
+        t.visit("review", StatusCode::CONFLICT).await;
+        assert_eq!(t.sample("review", true, "review", false), Invalid);
     }
 
     #[tokio::test]
