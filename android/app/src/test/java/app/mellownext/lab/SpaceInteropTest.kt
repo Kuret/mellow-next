@@ -1,6 +1,8 @@
 package app.mellownext.lab
 
 import app.mellownext.core.Action
+import app.mellownext.core.Change
+import app.mellownext.core.LiveDocument
 import app.mellownext.core.Session
 import app.mellownext.core.Sidebar
 import app.mellownext.core.TabPick
@@ -155,12 +157,18 @@ class SpaceInteropTest {
         viewer.setOnline(false)
         waitFor("second offline peer") { !viewer.sidebar().connected }
         val offline = viewer.reopen("")
+        val live = LiveDocument(offline, "Jetty")
+        live.commit(viewer, offline.url, true)
+        live.userInput()
         val winning = writer.reopen("")
         assertEquals(winning.id, offline.id)
         assertTrue(offline.navigationId != winning.navigationId)
         waitFor("first undo confirmed") { synced(writer) { it.rows.size == urls.size } }
         viewer.setOnline(true)
         val once = checkSplit(latest)
+        assertEquals(Change.UNCHANGED, live.change(viewer))
+        assertFalse(live.shouldFollow())
+        live.close()
         val grid = checkNotNull(writer.layout(once[0]))
         apple.proceed()
         apple.expect("agreed ${grid.revision}")
