@@ -89,7 +89,15 @@ impl Navigation {
         let load = self.load.take();
         if let Some(transition) = load {
             let pending = self.pending.take();
+            // A script can refresh a POST result after a redirect. The
+            // refresh itself is a GET, not a separate visit to the URL.
+            let reload = transition.get_raw() & TransitionType::SOURCE_MASK.get_raw()
+                == TransitionType::RELOAD.get_raw();
+            // Chromium reports location.reload() as a client redirect.
+            let scripted =
+                transition.get_raw() & TransitionType::CLIENT_REDIRECT_FLAG.get_raw() != 0;
             self.committed = !list.has_post
+                && (!(reload || scripted) || self.committed)
                 && if transition.get_raw() & TransitionType::FORWARD_BACK_FLAG.get_raw() != 0 {
                     self.restored(url, list)
                 } else {
@@ -192,6 +200,23 @@ mod tests {
             visit(&mut nav, "/b", &at(1, &[1, 2]));
             nav.load_start(T::FORWARD_BACK_FLAG);
             assert_eq!(nav.address("/a", &list), (false, false));
+        }
+    }
+
+    #[test]
+    fn refresh_inherits_the_previous_decision() {
+        for share in [false, true] {
+            let mut nav = Navigation::default();
+            nav.request("/receipt".into(), share, false, T::LINK);
+            nav.load_start(T::LINK);
+            assert_eq!(nav.address("/receipt", &at(0, &[1])), (share, false));
+            for kind in [T::RELOAD, T::CLIENT_REDIRECT_FLAG] {
+                nav.request("/receipt".into(), true, false, kind);
+                nav.load_start(kind);
+                assert_eq!(nav.address("/receipt", &at(0, &[2])), (share, false));
+            }
+            assert_eq!(nav.address("/review", &at(1, &[2, 3])), (share, true));
+            visit(&mut nav, "/next", &at(2, &[2, 3, 4]));
         }
     }
 
