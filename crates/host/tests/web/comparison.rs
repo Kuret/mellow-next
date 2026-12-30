@@ -3,6 +3,44 @@ use anyhow::Context;
 use mellow_host::{ComparisonPort, compare::*};
 use std::collections::VecDeque;
 
+// A resize can be coalesced in the pipe. A quick reversal of zoom can
+// likewise leave exactly the previous pixels. Both actions still need
+// a fresh paint before a comparison can target the view again.
+pub(super) fn check_viewport_return(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut tab = open(&format!("{}/busy", site.origin))?;
+    tab.title("Ready")?;
+    let color = [0xd0, 0x70, 0x14, 0xff];
+    tab.painted(color)?;
+    let settle = |tab: &Tab| {
+        thread::sleep(Duration::from_millis(450));
+        drop(tab.host.take_frame());
+    };
+    settle(&tab);
+    tab.host.send(Input::Resize(Size::new(721, 460)));
+    tab.host.send(Input::Resize(Size::new(720, 460)));
+    tab.painted(color)
+        .context("No frame after reversing resize")?;
+    settle(&tab);
+    tab.host.web(A::Zoom(110));
+    tab.host.web(A::Zoom(100));
+    tab.painted(color)
+        .context("No frame after reversing zoom")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires the Chromium helper"]
+fn chromium_viewport_return() -> Result<()> {
+    check_viewport_return(Tab::open)
+}
+
+#[test]
+#[ignore = "Requires Gecko with the Mellow chrome module"]
+fn gecko_viewport_return() -> Result<()> {
+    check_viewport_return(Tab::gecko)
+}
+
 struct Pair {
     tabs: [Tab; 2],
     ports: [ComparisonPort; 2],

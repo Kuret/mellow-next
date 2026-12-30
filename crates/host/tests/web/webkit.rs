@@ -164,6 +164,12 @@ fn private(url: &str) -> Result<Tab> {
 
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_viewport_return() -> Result<()> {
+    comparison::check_viewport_return(private)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_accessibility() -> Result<()> {
     accessibility::check(private)
 }

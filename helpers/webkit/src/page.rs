@@ -439,6 +439,9 @@ impl Page {
     fn apply_scale(&self) {
         self.web
             .set_zoom_level(self.scale.get() * f64::from(self.zoom) / 100.);
+        // Rapid changes can coalesce to the current viewport. Comparison
+        // still needs a fresh frame before input can resume.
+        self.web.queue_draw();
     }
 
     fn exit_fullscreen(&self) {
