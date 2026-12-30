@@ -430,6 +430,10 @@ func exerciseBrowser() async throws {
   try exerciseEngineDefaults()
   try await exerciseFollowPeer()
   try await exerciseRecoveredFullScreen()
+  #if os(Linux)
+    try await exerciseFailedSave()
+    try await exerciseFailedSave(recover: false)
+  #endif
   try await exerciseCoveredPanes()
   try await exerciseInactivePanes()
   try await exerciseRemovingPanes()
@@ -641,6 +645,124 @@ private func exerciseRecoveredFullScreen() async throws {
   precondition(browser.active?.url == "https://lake.test/last" && browser.message == nil)
   precondition(browser.recovered.count == 2 && closedVideo.fullScreenExits == 1)
 }
+
+#if os(Linux)
+  // Refuse journal writes in one disposable profile, as a full disk would.
+  // Python opens the database so the Swift build needs no SQLite package.
+  private func rejectWrites(_ reject: Bool, in directory: URL) throws {
+    let script = """
+      import pathlib, sqlite3, sys
+      (path,) = pathlib.Path(sys.argv[1]).glob("*.sqlite")
+      db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
+      db.execute(
+          "CREATE TRIGGER smoke_reject BEFORE INSERT ON journal "
+          "BEGIN SELECT RAISE(FAIL, 'test write failure'); END"
+          if sys.argv[2] == "reject"
+          else "DROP TRIGGER smoke_reject"
+      )
+      db.close()
+      """
+    let python = Process()
+    python.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    python.arguments = [
+      "python3", "-I", "-c", script, directory.path, reject ? "reject" : "allow",
+    ]
+    try python.run()
+    python.waitUntilExit()
+    precondition(python.terminationStatus == 0, "Couldn't change the test write failure")
+  }
+
+  @MainActor
+  private func exerciseFailedSave(recover: Bool = true) async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let session = try Session.open(directory: directory.path, profile: nil)
+    let browser = Browsing(session: session)
+    defer { browser.dispose() }
+    let saved = "https://lake.test/saved"
+    let unsaved = "https://lake.test/unsaved"
+    browser.submit(saved)
+    await browser.drain()
+    let page = browser.active!
+    let view = mount(page, in: browser)
+    browser.commit(page, url: saved, share: true)
+    browser.finished(page, title: "Saved", success: true)
+    await browser.drain()
+    let visit = session.currentVisit(tab: page.tab)!
+
+    func checkShared() {
+      let row = browser.side.item(page.tab)
+      precondition(row?.url == saved && row?.title == "Saved")
+      precondition(session.currentVisit(tab: page.tab)?.navigationId == visit.navigationId)
+      precondition(session.recent().map(\.url) == [saved])
+    }
+    checkShared()
+
+    if !recover {
+      try rejectWrites(true, in: directory)
+      browser.inPage(page, url: unsaved, title: nil)
+      browser.write(onFinish: {
+        precondition(page.document?.addressUnsaved() == true)
+        precondition(page.pendingAddresses == 1 && page.url == saved)
+        precondition(!page.addressUnsaved && browser.message == nil)
+      }, { _ in
+        try rejectWrites(false, in: directory)
+      })
+      browser.commit(page, url: saved, share: true)
+      browser.finished(page, title: "Saved", success: true)
+      await browser.drain()
+      precondition(page.pendingAddresses == 0 && !page.addressUnsaved && browser.message == nil)
+      checkShared()
+    }
+
+    try rejectWrites(true, in: directory)
+    do {
+      _ = try session.navigate(tab: visit.id, expected: visit.navigationId, url: unsaved)
+      fatalError("The test write failure had no effect")
+    } catch LabError.Save {}
+    if recover {
+      browser.commit(page, url: unsaved, share: true)
+    } else {
+      browser.inPage(page, url: unsaved, title: "Unsaved")
+    }
+    browser.trim(0, parked: true)
+    precondition(browser.active === page && !page.closed)
+    browser.finished(page, title: "Unsaved", success: true)
+    await browser.drain()
+    try rejectWrites(false, in: directory)
+    precondition(page.url == unsaved && !page.edited && page.addressUnsaved)
+    precondition(browser.message == "Couldn’t save the new address. Copy it before closing this page.")
+    precondition(browser.hasLocalEdits)
+    checkShared()
+
+    // No tab has this address, so a parked window must keep its page.
+    browser.trim(0, parked: true)
+    precondition(browser.active === page && !page.closed && !view.destroyed)
+    checkShared()
+
+    if !recover {
+      let retry = "https://lake.test/retry"
+      browser.commit(page, url: retry, share: true)
+      browser.finished(page, title: "Retry", success: true)
+      await browser.drain()
+      precondition(session.currentVisit(tab: page.tab)?.url == retry)
+      precondition(!page.addressUnsaved && !browser.hasLocalEdits)
+      browser.trim(0, parked: true)
+      precondition(page.closed && view.destroyed)
+      precondition(browser.message == nil, "A successful commit should dismiss its save warning")
+      return
+    }
+
+    // Another caller closes the tab, as a peer would.
+    try session.closeTab(tab: page.tab)
+    browser.refresh()
+    precondition(browser.recovered == [browser.selected] && browser.active === page)
+    precondition(page.local && !page.closed && !view.destroyed && view.requests == 0)
+    precondition(page.url == unsaved && browser.side.rows.isEmpty)
+    precondition(session.savedTabs(space: browser.side.spaceId).map(\.url) == [saved])
+    precondition(session.recent().map(\.url) == [saved])
+  }
+#endif
 
 @MainActor
 private func exerciseRemovingPanes() async throws {

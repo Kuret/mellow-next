@@ -83,6 +83,9 @@ final class BrowserPage {
   var forward = false
   var progress: Double = 0
   var edited = false
+  var addressUnsaved = false
+  var pendingAddresses = 0
+  var needsRecovery: Bool { edited || addressUnsaved }
   var failure: String?
   var local = false
   var previous = false
@@ -239,6 +242,7 @@ final class Browsing {
     didSet {
       if oldValue != selected {
         waitingForPlayer = nil
+        if message == Self.addressWarning { message = nil }
         cancelRequests()
         capture.leave()
       }
@@ -267,7 +271,7 @@ final class Browsing {
   private var copies: [String] = []
   var hasLocalEdits: Bool {
     download != nil || upload != nil || !copies.isEmpty
-      || pages.values.contains { $0.edited || $0.local || ($0.committed && !$0.shareable) }
+      || pages.values.contains { $0.needsRecovery || $0.local || ($0.committed && !$0.shareable) }
       || (access?.hasParkedEdits ?? false)
   }
 
@@ -845,11 +849,27 @@ final class Browsing {
     // clears the previous document's dirty bit. Reapply the current one's
     // before refresh can act on a peer's close or navigation.
     let token = page.captureDocument
-    write({ document.commit(session: $0, url: dest.url, share: share) }) { [weak page] in
-      if let page, !page.closed, page.captureDocument == token, page.edited {
-        document.userInput()
-      }
+    page.pendingAddresses += 1
+    write({ core in
+      document.commit(session: core, url: dest.url, share: share)
+      return document.addressUnsaved()
+    }) { [weak self, weak page] unsaved in
+      guard let page, !page.closed else { return }
+      if page.captureDocument == token, page.edited { document.userInput() }
+      self?.savedAddress(page, unsaved: unsaved)
     }
+  }
+
+  private static let addressWarning = "Couldn’t save the new address. Copy it before closing this page."
+
+  private func savedAddress(_ page: BrowserPage, unsaved: Bool) {
+    page.pendingAddresses -= 1
+    guard page.pendingAddresses == 0, !page.local else { return }
+    let previous = page.addressUnsaved
+    page.addressUnsaved = unsaved
+    guard page === active, unsaved != previous else { return }
+    if unsaved { message = Self.addressWarning }
+    else if message == Self.addressWarning { message = nil }
   }
 
   /// Only the driver that verified the current top-level document may call this.
@@ -870,10 +890,15 @@ final class Browsing {
       return
     }
     let finished = !page.loading
-    write { core in
+    if changed { page.pendingAddresses += 1 }
+    write({ core in
       if changed { document.historyChanged(session: core, url: dest.url, share: canShare) }
       if let label, canShare { document.title(session: core, url: dest.url, title: label) }
       if changed && finished { document.finish(session: core, success: true) }
+      return changed && document.addressUnsaved()
+    }) { [weak self, weak page] unsaved in
+      guard changed, let page, !page.closed else { return }
+      self?.savedAddress(page, unsaved: unsaved)
     }
   }
 
@@ -913,7 +938,7 @@ final class Browsing {
   }
 
   func close(_ id: String, confirmed: Bool = false) {
-    if !confirmed, pages[id]?.edited == true {
+    if !confirmed, pages[id]?.needsRecovery == true {
       sheet = .close(id)
       return
     }
@@ -952,7 +977,8 @@ final class Browsing {
 
   func trim(_ limit: Int, parked: Bool = false) {
     let idle = pages.filter {
-      (parked || !panes.contains($0.key)) && !downloadNeeds($0.value) && !$0.value.edited
+      (parked || !panes.contains($0.key)) && !downloadNeeds($0.value)
+        && !$0.value.needsRecovery && $0.value.pendingAddresses == 0
         && (!$0.value.local || $0.value.previous)
         && (!$0.value.committed || $0.value.shareable)
     }
