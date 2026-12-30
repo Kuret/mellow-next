@@ -150,8 +150,13 @@ struct BindingSmoke {
     try meet("drawn")
     _ = try peer.perform(action: .rename, selected: browser.side.rows[0].id, value: "Ferry")
     waitFor("both viewers") { peer.sidebarCheck()?.result.contains("2 replies") == true }
+    precondition(peer.sidebarCheck()?.hasReadings == true)
+    let report = peer.sidebarReport()!
+    precondition(report.contains("\n3\t2\t") && report.contains("V1 ") && report.contains("V2 "))
+    precondition(!report.contains("Ferry") && !report.contains("East quay"))
     browser.dispose()
     precondition(peer.sidebarCheck()?.active == false)
+    precondition(peer.sidebarReport() == nil)
   }
 
   // Three Kotlin peers and two Swift peers share one disposable relay.

@@ -16,6 +16,15 @@ private struct TimingCheck: View {
               browser.watchSidebar(!check.active)
               browser.sheet = nil
             }
+            if check.hasReadings {
+              Button("Copy timing report") {
+                if let report = browser.session.sidebarReport() {
+                  UIPasteboard.general.setItems(
+                    [[UTType.plainText.identifier: report]], options: [.localOnly: true])
+                  browser.sheet = nil
+                }
+              }
+            }
           } footer: {
             Text(check.detail)
           }
