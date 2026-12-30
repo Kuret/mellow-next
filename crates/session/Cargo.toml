@@ -7,6 +7,9 @@ publish.workspace = true
 [lib]
 crate-type = ["lib", "cdylib", "staticlib"]
 
+[features]
+apple-webkit = ["mellow-blocking/webkit"]
+
 [dependencies]
 mellow-address.workspace = true
 mellow-blocking.workspace = true

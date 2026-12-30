@@ -11,6 +11,10 @@ pub use dialog::{DialogText, page_dialog, valid_page_reply};
 mod enrollment;
 pub use enrollment::{DeviceLink, LinkCommand, LinkStep, SyncDevice};
 mod frame_check;
+#[cfg(feature = "apple-webkit")]
+mod webkit;
+#[cfg(feature = "apple-webkit")]
+pub use webkit::{webkit_cosmetic_style, webkit_filter_id, webkit_request_rules};
 mod health;
 pub use frame_check::{SidebarCheck, SidebarMark};
 mod icons;
