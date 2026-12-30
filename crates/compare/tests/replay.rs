@@ -693,23 +693,13 @@ fn a_refused_or_interrupted_swipe_never_generates_a_tap_or_a_scroll_correction()
 }
 
 #[test]
-fn inertial_scroll_waits_for_release_and_uses_the_leading_pane() {
+fn a_control_drag_never_aligns_the_scroller_after_release() {
     let mut r = Replay::new(2, 0).unwrap();
     cycle(&mut r, 0, Action::Press, Purpose::Press);
-    assert!(r.after_swipe(100, 0, HERE, true).is_empty());
+    cycle(&mut r, 70, Action::Motion, Purpose::Drag);
     cycle(&mut r, 110, Action::Release, Purpose::Release);
-    assert!(r.after_swipe(120, 1, HERE, true).is_empty());
-    let p = inspect(&r.after_swipe(800, 0, HERE, true), 0);
-    assert_eq!(p.purpose, Purpose::AlignX);
-    let next = inspect(&r.answer(812, 0, ok(p, HERE)), 1);
-    assert_eq!(next.expected, Some(MARK));
-    assert!(r.answer(829, 1, ok(next, THERE)).is_empty());
-    let last = inspect(&r.tick(1010), 0);
-    assert_eq!(last.purpose, Purpose::MeasureX);
-    assert_eq!(last.expected, Some(MARK));
-    let next = inspect(&r.answer(1020, 0, ok(last, HERE)), 1);
-    assert!(r.answer(1025, 1, ok(next, THERE)).is_empty());
-    assert!(r.tick(1300).is_empty());
+    assert!(r.settled());
+    assert!(r.tick(800).is_empty());
 }
 #[test]
 fn a_scroll_recheck_can_never_target_a_different_control_or_obstruct_a_press() {

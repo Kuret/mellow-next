@@ -239,13 +239,6 @@ impl ComparisonInput {
             None => replay.stop(pane as usize, Reason::Interrupted),
         })
     }
-    pub fn align(&self, pane: i32, x: f64, y: f64, horizontal: bool) -> ComparisonBatch {
-        self.update(|replay, now| {
-            Point::from_ratio(x, y).map_or_else(Vec::new, |at| {
-                replay.after_swipe(now, pane as usize, at, horizontal)
-            })
-        })
-    }
     pub fn tick(&self) -> ComparisonBatch {
         self.update(Replay::tick)
     }

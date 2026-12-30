@@ -429,42 +429,6 @@ impl Replay {
         )
     }
 
-    /// A native swipe can keep scrolling after the finger has lifted.
-    /// Sample the final position only after the release was delivered.
-    pub fn after_swipe(
-        &mut self,
-        now: u64,
-        pane: usize,
-        at: Point,
-        horizontal: bool,
-    ) -> Vec<Instruction> {
-        if self.stopped.is_some()
-            || self.leader != pane
-            || self.pressed_at.is_some()
-            || self.pending.is_some()
-            || !self.queue.is_empty()
-        {
-            return Vec::new();
-        }
-        self.settle = None;
-        self.inspect(
-            Step {
-                entered: now,
-                at,
-                purpose: if horizontal {
-                    Purpose::AlignX
-                } else {
-                    Purpose::AlignY
-                },
-                previous: None,
-                gesture: None,
-                first_move: None,
-                recheck_scroll: true,
-            },
-            None,
-        )
-    }
-
     fn slide(&self, from: Point, to: Point, release: bool) -> impl Iterator<Item = Instruction> {
         (0..self.count).map(move |pane| Instruction {
             pane,
