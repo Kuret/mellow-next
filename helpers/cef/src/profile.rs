@@ -138,8 +138,7 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
     let writer = output::Writer::start();
     #[cfg(target_os = "windows")]
     let frames = writer.frames.clone();
-    let (to_ui, commands) = mpsc::sync_channel(256);
-    let notify = pump.notifier();
+    let (post, commands) = pump.channel();
     thread::spawn(move || {
         let mut reader = BufReader::new(io::stdin().lock());
         while let Ok(message) = ProfileCommand::read(&mut reader) {
@@ -152,16 +151,10 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
                 continue;
             }
             let done = message == ProfileCommand::Shutdown;
-            if to_ui.send(message).is_err() {
-                return;
-            }
-            let _ = notify.try_send(());
-            if done {
-                return;
+            if !post(message) || done {
+                break;
             }
         }
-        drop(to_ui);
-        let _ = notify.try_send(());
     });
     let mut profile = context(saved)?;
     let mut views = BTreeMap::<ViewId, view::View>::new();

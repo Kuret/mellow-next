@@ -811,14 +811,14 @@ fn chromium_version() -> String {
     format!("{major}.{minor}.{build}.{patch}")
 }
 
-fn run(probe: Option<String>) -> Result<()> {
-    let (to_ui, commands) = mpsc::sync_channel(256);
+fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
+    let (post, commands) = pump.channel();
     let output = output::Writer::start().open(None);
     thread::spawn(move || {
         let mut reader = BufReader::new(io::stdin().lock());
         while let Ok(message) = Control::read(&mut reader) {
             let done = message == Control::Close;
-            if to_ui.send(message).is_err() || done {
+            if !post(message) || done {
                 break;
             }
         }
@@ -846,9 +846,10 @@ fn run(probe: Option<String>) -> Result<()> {
     let mut profile: Option<RequestContext> = None;
     let mut view = view::View::new(size, page, output, web, filtering, profile.as_mut())?;
     while !view.closed() {
+        let turn = pump.begin();
         do_message_loop_work();
         view.tick();
-        match commands.recv_timeout(Duration::from_millis(3)) {
+        match pump.wait(&commands, turn) {
             Ok(Control::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Ok(command) => view.dispatch(command),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -916,12 +917,10 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     // Never leave a debug log next to the executable. Chromium's fatal
     // diagnostics and any probe messages belong to this temporary profile.
     let log_file = std::path::Path::new(&dir).join("chromium.log");
-    let pump = profiled.then(pump::Pump::new);
-    if let Some(pump) = &pump {
-        observer = edits::Observer::new(Some(pump.callback()));
-    }
+    let pump = pump::Pump::new();
+    observer = edits::Observer::new(Some(pump.callback()));
     let settings = Settings {
-        external_message_pump: i32::from(profiled),
+        external_message_pump: 1,
         log_file: CefString::from(log_file.to_string_lossy().as_ref()),
         root_cache_path: CefString::from(root),
         // Use the default profile in this exclusive root. Keep cookies
@@ -944,10 +943,10 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         if transient {
             profile::temporary_settings()?;
         }
-        if let Some(pump) = pump {
+        if profiled {
             profile::run(store.is_some(), pump)
         } else {
-            run(probe)
+            run(probe, pump)
         }
     })();
     shutdown();

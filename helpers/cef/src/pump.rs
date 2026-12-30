@@ -54,15 +54,24 @@ impl Pump {
 
     pub fn callback(&self) -> Arc<dyn Fn(i64) + Send + Sync> {
         let schedule = self.schedule.clone();
-        let notify = self.notifier();
+        let notify = self.notify.clone();
         Arc::new(move |delay_ms| {
             schedule.lock().unwrap().request(Instant::now(), delay_ms);
             let _ = notify.try_send(());
         })
     }
 
-    pub fn notifier(&self) -> mpsc::SyncSender<()> {
-        self.notify.clone()
+    pub fn channel<T>(&self) -> (impl Fn(T) -> bool + use<T>, mpsc::Receiver<T>) {
+        let (send, commands) = mpsc::sync_channel(256);
+        let notify = self.notify.clone();
+        let post = move |message| {
+            if send.send(message).is_err() {
+                return false;
+            }
+            let _ = notify.try_send(());
+            true
+        };
+        (post, commands)
     }
 
     pub fn begin(&self) -> Instant {
@@ -129,18 +138,16 @@ mod tests {
     #[test]
     fn coalescing_notifications_preserves_work_and_input() {
         let pump = Pump::new();
-        let (send, commands) = mpsc::sync_channel(2);
+        let (post, commands) = pump.channel();
         let turn = pump.begin();
         let request = pump.callback();
-        let notify = pump.notifier();
         std::thread::spawn(move || {
             for _ in 0..1024 {
                 request(20);
             }
             request(0);
             for command in [10, 11] {
-                send.send(command).unwrap();
-                let _ = notify.try_send(());
+                assert!(post(command));
             }
         })
         .join()
