@@ -22,6 +22,11 @@ for f in Cargo.toml Cargo.lock crates vendor helpers artwork docs scripts; do
     sources+=(--ro-bind "$PWD/$f" "/mnt/$f")
 done
 
+# Give the isolated builder a source label without mounting the checkout metadata.
+if [[ -e .git ]] && revision=$(git rev-parse --verify HEAD); then
+    sources+=(--setenv MELLOW_BUILD_REVISION "$revision")
+fi
+
 # Pass only the four public release inputs into the offline build. Include
 # the digest in the path so Cargo also notices a root exchanged in place
 # with the same mtime. No access to its directory or signing keys is needed.
