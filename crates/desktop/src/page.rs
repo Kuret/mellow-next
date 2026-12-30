@@ -1,7 +1,11 @@
 #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
 mod apple;
+#[cfg(target_os = "macos")]
+mod apple_cleanup;
 #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
 pub use apple::{Storage, check_webkit_tabs};
+#[cfg(target_os = "macos")]
+pub use apple_cleanup::remove_named;
 #[cfg(not(all(target_os = "macos", feature = "mac-webkit-tabs")))]
 pub use mellow_host::SiteData as Storage;
 

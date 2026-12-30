@@ -5,9 +5,9 @@ use mellow_model::Id;
 use std::sync::Weak;
 
 fn clear_retired(core: &Session) -> Result<(), mellow_session::LabError> {
-    #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
-    return core.clear_retired_sites_with_apple_webkit(mellow_desktop::page::Storage::remove_named);
-    #[cfg(not(all(target_os = "macos", feature = "mac-webkit-tabs")))]
+    #[cfg(target_os = "macos")]
+    return core.clear_retired_sites_with_apple_webkit(mellow_desktop::page::remove_named);
+    #[cfg(not(target_os = "macos"))]
     core.clear_retired_sites()
 }
 

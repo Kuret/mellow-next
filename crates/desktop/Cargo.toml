@@ -14,7 +14,9 @@ ladybird-guide = ["native-webkit"]
 native-webkit = [
   "objc2-app-kit/NSScreen", "objc2-core-graphics/CGEvent", "objc2-core-graphics/CGEventTypes",
   "dep:objc2-core-graphics", "objc2-web-kit/WKSnapshotConfiguration", "objc2-app-kit/NSImage", "objc2-app-kit/NSImageRep", "objc2-app-kit/objc2-core-graphics",
-  "dep:objc2-web-kit", "objc2-app-kit/NSGraphicsContext", "objc2-foundation/NSProcessInfo", "objc2-foundation/NSBundle",
+  "objc2-app-kit/NSGraphicsContext", "objc2-web-kit/objc2-app-kit", "objc2-web-kit/objc2-core-foundation",
+  "objc2-web-kit/WKNavigation", "objc2-web-kit/WKWebView", "objc2-web-kit/WKWebViewConfiguration",
+  "objc2-web-kit/WKContentWorld", "objc2-web-kit/WKFrameInfo",
   "mellow-host/ladybird-guide", "mellow-probe/ladybird-guide",
 ]
 # The ordinary-tab experiment is separate from disposable comparisons.
@@ -25,7 +27,7 @@ mac-webkit-tabs = [
 # A separate opt-in for disposable WebKit comparisons in the Mac app.
 mac-webkit = [
   "native-webkit", "dep:mellow-blocking",
-  "objc2-app-kit/NSApplication", "objc2-foundation/NSUUID", "objc2-foundation/NSRunLoop", "objc2-foundation/NSDate",
+  "objc2-app-kit/NSApplication", "objc2-foundation/NSRunLoop", "objc2-foundation/NSDate",
   "objc2-foundation/NSStream", "objc2-foundation/NSURLResponse",
   "objc2-web-kit/WKNavigationDelegate", "objc2-web-kit/WKNavigationAction", "objc2-web-kit/WKNavigationResponse",
   "objc2-web-kit/WKContentRuleList", "objc2-web-kit/WKContentRuleListStore", "objc2-web-kit/WKUserContentController",
@@ -58,15 +60,17 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 rustix = { version = "1", features = ["net"] }
 block2 = "0.6.2"
 mellow-blocking = { workspace = true, features = ["webkit"], optional = true }
-objc2-web-kit = { version = "0.3.2", optional = true, default-features = false, features = [
-  "std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKNavigation", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKContentWorld", "WKFrameInfo"
+# Keep named-store removal available across builds, including after the
+# user disables the optional tab adapter.
+objc2-web-kit = { version = "0.3.2", default-features = false, features = [
+  "std", "block2", "WKWebsiteDataStore"
 ] }
 objc2-core-graphics = { version = "0.3.2", optional = true, default-features = false, features = [
   "std", "CGBitmapContext", "CGContext", "CGColorSpace", "CGImage"
 ] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard", "NSWorkspace"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["block2", "NSNotification", "NSOperation", "NSString"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["block2", "NSNotification", "NSOperation", "NSString", "NSUUID", "NSProcessInfo", "NSBundle"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-util.workspace = true
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }

@@ -98,7 +98,7 @@ fn present(mtm: MainThreadMarker, id: Id) -> Result<bool> {
 
 fn erase(mtm: MainThreadMarker, store: Store) -> Result<()> {
     let id = store.id();
-    let job = std::thread::spawn(move || store.erase_with_apple_webkit(Storage::remove_named));
+    let job = std::thread::spawn(move || store.erase_with_apple_webkit(crate::page::remove_named));
     while !job.is_finished() {
         pump();
     }
