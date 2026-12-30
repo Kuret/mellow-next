@@ -385,7 +385,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
 
   private func failed(_ message: String) {
     capture?.leave()
-    navigation = WebNavigation()
+    navigation.fail()
     cancelRequests()
     page?.failure = message
     page?.loading = false

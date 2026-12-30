@@ -131,6 +131,14 @@ struct WebNavigation {
     pending = nil
   }
 
+  /// A failure hides the page, so its document can't resume. WebKit keeps
+  /// the back list, and `shared` must still describe the entries in it.
+  mutating func fail() {
+    stop()
+    document = nil
+    previous = nil
+  }
+
   mutating func interceptFile() -> Bool {
     guard load?.committed == false else { return false }
     load = nil

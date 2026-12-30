@@ -85,6 +85,33 @@ private func exerciseWebHistoryVisits() {
   visit(nil, review, false)
   visit(NSObject(), review, false)
   visit(separate, review, true)
+
+  // A failed load keeps WebKit's back list. Drop the page, the load and a
+  // queued request, but still tell the two visits to this address apart.
+  let shown = policy.document!
+  let failed = NSObject()
+  precondition(policy.request(url: origin + "/down", method: "GET", hasBody: false))
+  policy.start(failed)
+  precondition(policy.request(url: review, method: "GET", hasBody: false))
+  policy.fail()
+  precondition(!policy.loading && policy.document == nil && policy.suspended == nil)
+  precondition(!policy.resume(shown))
+  precondition(policy.commit(failed, url: origin + "/down", item: separate) == nil)
+  precondition(!policy.end(failed, committed: false))
+  visit(rewritten, review, false)
+  visit(separate, review, true)
+
+  // The web process can also stop after a commit. A request queued before
+  // that can't vouch for a later load.
+  precondition(policy.request(url: review, method: "GET", hasBody: false))
+  policy.fail()
+  precondition(policy.document == nil && policy.suspended == nil)
+  policy.start(slot)
+  precondition(policy.commit(slot, url: review, item: NSObject()) == false)
+  precondition(policy.end(slot, committed: true))
+  visit(rewritten, review, false)
+  visit(separate, review, true)
+
   policy.record(separate, url: origin + "/step", share: true)
   visit(separate, origin + "/step#notes", true)
   visit(separate, review, false)
