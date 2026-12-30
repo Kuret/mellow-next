@@ -12,6 +12,7 @@ windows-ubo = ["mellow-host/windows-ubo"]
 ladybird-guide = ["native-webkit"]
 # Compile only the macOS UI bindings used by the built-in guide.
 native-webkit = [
+  "objc2-app-kit/NSScreen", "objc2-core-graphics/CGEvent", "objc2-core-graphics/CGEventTypes",
   "dep:objc2-core-graphics", "objc2-web-kit/WKSnapshotConfiguration", "objc2-app-kit/NSImage", "objc2-app-kit/NSImageRep", "objc2-app-kit/objc2-core-graphics",
   "dep:objc2-web-kit", "objc2-app-kit/NSGraphicsContext", "objc2-foundation/NSProcessInfo", "objc2-foundation/NSBundle",
   "mellow-host/ladybird-guide", "mellow-probe/ladybird-guide",
