@@ -1,5 +1,7 @@
 //! The Linux host's release client. This program never runs inside the
 //! network-facing relay, opens its database or connects to a Docker socket.
+mod install;
+
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use mellow_update::{DISTRIBUTION, Distribution, Product, Release};
@@ -24,6 +26,8 @@ enum Action {
         #[arg(long)]
         docker: bool,
     },
+    /// Install a checked Linux build without restarting a running relay.
+    Install { build: u64 },
     /// Save a build from the last check without installing it.
     Download {
         build: u64,
@@ -154,6 +158,7 @@ fn main() -> Result<()> {
             }
             return Ok(());
         }
+        Action::Install { .. } => false,
         Action::Check { docker } | Action::Download { docker, .. } => *docker,
     };
     let dist = DISTRIBUTION.context(
@@ -195,6 +200,16 @@ async fn update(args: Args, docker: bool, mut dist: Distribution) -> Result<()> 
             println!("SHA-256  {}", release.sha256);
             let option = if docker { " --docker" } else { "" };
             println!("mellow-relay-update download {} .{option}", release.build);
+            if !docker && install::active().is_ok() {
+                println!("Back up the relay before installing this build.");
+                println!("mellow-relay-update install {}", release.build);
+            }
+        }
+        Action::Install { build } => {
+            confirm(&state.offer, build, &release)?;
+            let current = install::active()?;
+            current.apply(&client, &state.dir, &release).await?;
+            state.forget()?;
         }
         Action::Download {
             build, directory, ..

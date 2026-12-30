@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Check the Linux relay update command with disposable keys and a local HTTPS host."""
 
+import argparse
 import fcntl
 import hashlib
 import os
 import runpy
+import select
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent / "tests"))
@@ -122,18 +125,154 @@ def exercise(work):
         print("Rejected a release change after approval and an older signed repository.")
 
 
+@contextmanager
+def live_relay(program, directory):
+    task = subprocess.Popen(
+        [program, "serve-direct", directory, "127.0.0.1:0"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        log = b""
+        while b"listening with mutual TLS" not in log:
+            if len(log) > 1024 or not select.select([task.stdout], [], [], 10)[0]:
+                raise AssertionError("The test relay did not start.")
+            part = os.read(task.stdout.fileno(), 1024)
+            assert part
+            log += part
+        yield task
+    finally:
+        task.terminate()
+        try:
+            task.wait(timeout=10)
+        finally:
+            task.kill()
+            task.wait()
+            task.stdout.close()
+        assert task.returncode == 0
+
+
+def install_and_upgrade(work, static):
+    # Package the actual commands with a test root bound to this local server.
+    verifier = TOOLS / "mellow-update"
+    authority = Authority(work / "signers")
+    rotated = Authority(work / "rotated", previous=authority)
+    name = PKG["PRODUCTS"]["relay-linux-x64"]
+    builder = runpy.run_path(str(SCRIPT / "relay-installer.py"))
+    with mirror(work / "download", work) as server:
+
+        def package(version, root):
+            dist = work / f"package-{version}"
+            args = ["--static", "x86_64"] if static else []
+            subprocess.run(
+                [SCRIPT / "relay-package.sh", *args],
+                env=dict(
+                    os.environ,
+                    MELLOW_DIST=str(dist),
+                    MELLOW_RELEASE_URL=server.url,
+                    MELLOW_RELEASE_ROOT=str(root.root),
+                    MELLOW_RELEASE_CHANNEL="preview",
+                    MELLOW_RELEASE_BUILD=str(version),
+                ),
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+            return dist / name
+
+        first = package(10, authority)
+        next_build = package(11, rotated)
+        old = authority.publish(verifier, work / "r10", [first], 10, 10)
+        current = rotated.publish(
+            verifier, work / "r11", [next_build], 11, 11, previous=old
+        )
+        home = work / "test home"
+        home.mkdir()
+        dest = home / "bin with ' and $"
+        state = home / "state"
+        env = {
+            "PATH": os.defpath,
+            "HOME": str(home),
+            "MELLOW_INSTALL_DIR": str(dest),
+            "XDG_STATE_HOME": str(state),
+            **server.cert_env,
+        }
+        # The second platform isn't needed to install a local x64 package.
+        first.with_name(builder["ARCHIVES"]["ARM64"]).write_bytes(b"unused")
+        script = builder["installer"](first.parent, "https://example.invalid/")
+        subprocess.run(
+            ["sh", "-s", "--", "--from", first.parent],
+            env=env,
+            input=script,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        store = dest / ".mellow-next-relay"
+        active = store / "current"
+        update = dest / NAME
+        relay = dest / "mellow-relay"
+        original = active.resolve()
+        profile = home / "relay"
+        run(relay, "init-direct", profile, "127.0.0.1:8443", env=env)
+        before = (profile / "setup-code.txt").read_bytes()
+        assert run(update, "status", env=env) == "relay-linux-x64 preview 10"
+        server.repo = old
+        assert "up to date" in run(update, "check", env=env)
+        run(update, "install", 10, env=env, ok=False)
+        server.repo = current
+        run(update, "install", 11, env=env, ok=False)
+        assert not files_only(server)
+        checked = run(update, "check", env=env)
+        assert "mellow-relay-update install 11" in checked
+        run(update, "install", 12, env=env, ok=False)
+        assert not files_only(server)
+        with live_relay(relay, profile) as task:
+            for fault in ("corrupt", "interrupt"):
+                server.fault = fault
+                run(update, "install", 11, env=env, ok=False)
+                assert active.resolve() == original and task.poll() is None
+                assert not list(state.rglob("package-*"))
+            server.fault = None
+            run(update, "install", 11, env=env)
+            assert task.poll() is None
+            assert Path(f"/proc/{task.pid}/exe").resolve().parent == original
+            assert active.resolve().name == PKG["sha256"](next_build)
+            assert relay.resolve().parent == active.resolve()
+            assert run(update, "status", env=env) == "relay-linux-x64 preview 11"
+            assert "up to date" in run(update, "check", env=env)
+            assert (profile / "setup-code.txt").read_bytes() == before
+        with live_relay(relay, profile) as task:
+            assert Path(f"/proc/{task.pid}/exe").resolve().parent == active.resolve()
+        assert original.is_dir() and not list(store.glob(".install.*"))
+        assert not (store / ".switching").exists()
+        # A signed archive with the wrong embedded version cannot activate.
+        server.repo = rotated.publish(
+            verifier, work / "mislabeled", [first], 12, 12, previous=current
+        )
+        run(update, "check", env=env)
+        run(update, "install", 12, env=env, ok=False)
+        assert run(update, "status", env=env) == "relay-linux-x64 preview 11"
+        print("A live relay stayed on build 10 until restart. The next launch used build 11.")
+        print("The installer rejected damaged, incomplete and mislabeled updates.")
+
+
 def main():
     if not __debug__ or os.uname().machine != "x86_64" or any(
         name.startswith("MELLOW_RELEASE_") or name == "MELLOW_TRIAL"
         for name in os.environ
     ):
         sys.exit("Use x64 Linux with Python assertions on and no release or trial settings.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--static", action="store_true", help="Exercise the x64 musl package.")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="mellow-relay-update-") as directory:
         work = Path(directory).resolve()
         try:
             exercise(work)
+            install_and_upgrade(work, args.static)
         finally:
             build(work)
+            if args.static:
+                subprocess.run([SCRIPT / "relay-static.sh", "x86_64"], check=True)
 
 
 if __name__ == "__main__":
