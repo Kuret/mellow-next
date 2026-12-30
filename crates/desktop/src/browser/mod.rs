@@ -105,7 +105,7 @@ pub struct Browser {
     closed: HashSet<String>,
     muted: HashSet<String>,
     pages: HashMap<String, Page>,
-    storage: mellow_host::SiteData,
+    storage: mellow_desktop::page::Storage,
     site_days: u16,
     files: downloads::Files,
     updates: updates::Updates,

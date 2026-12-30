@@ -14,13 +14,13 @@ pub(super) struct Partition {
     tab_list: sidebar::TabList,
     recents: mellow_desktop::switcher::Recents,
     pub(super) pages: HashMap<String, Page>,
-    pub(super) storage: mellow_host::SiteData,
+    pub(super) storage: mellow_desktop::page::Storage,
     pub(super) site_days: u16,
     pub(super) files: downloads::Files,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
 }
 
-pub(super) fn clear_storage(storage: &mut mellow_host::SiteData, cx: &mut App) {
+pub(super) fn clear_storage(storage: &mut mellow_desktop::page::Storage, cx: &mut App) {
     // Drop the handle now, let the supervisor reap child processes and
     // remove temporary directories off the UI thread.
     if storage.in_use() {

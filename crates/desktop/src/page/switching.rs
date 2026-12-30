@@ -124,7 +124,7 @@ impl Page {
         scale: f32,
         core: &Session,
         space: &str,
-        storage: &mut mellow_host::SiteData,
+        storage: &mut Storage,
         cx: &mut App,
     ) {
         self.cancel_switch(cx);

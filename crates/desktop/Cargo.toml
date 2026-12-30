@@ -17,6 +17,8 @@ native-webkit = [
   "dep:objc2-web-kit", "objc2-app-kit/NSGraphicsContext", "objc2-foundation/NSProcessInfo", "objc2-foundation/NSBundle",
   "mellow-host/ladybird-guide", "mellow-probe/ladybird-guide",
 ]
+# The ordinary-tab experiment is separate from disposable comparisons.
+mac-webkit-tabs = ["mac-webkit"]
 # A separate opt-in for disposable WebKit comparisons in the Mac app.
 mac-webkit = [
   "native-webkit", "dep:mellow-blocking",

@@ -4,6 +4,13 @@ use super::*;
 use mellow_model::Id;
 use std::sync::Weak;
 
+fn clear_retired(core: &Session) -> Result<(), mellow_session::LabError> {
+    #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+    return core.clear_retired_sites_with_apple_webkit(mellow_desktop::page::Storage::remove_named);
+    #[cfg(not(all(target_os = "macos", feature = "mac-webkit-tabs")))]
+    core.clear_retired_sites()
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Change {
     owner: Weak<Session>,
@@ -240,7 +247,7 @@ impl Browser {
                 let owner = self.core.clone();
                 cx.background_executor()
                     .spawn(async move {
-                        let _ = owner.clear_retired_sites();
+                        let _ = clear_retired(&owner);
                     })
                     .detach();
             }
@@ -252,9 +259,9 @@ impl Browser {
             self.tell("Site data cleared as scheduled. Tabs and history stay.");
         }
         if self.core.is_protected() {
-            self.storage = mellow_host::SiteData::restricted(state.saved);
+            self.storage = mellow_desktop::page::Storage::restricted(state.saved);
         } else if let Some(store) = state.saved {
-            self.storage = mellow_host::SiteData::saved(store);
+            self.storage = mellow_desktop::page::Storage::saved(store);
         }
         if state.needs_cleanup
             && let Some(cx) = retry
@@ -264,7 +271,7 @@ impl Browser {
                 let owner = core.clone();
                 let result = cx
                     .background_executor()
-                    .spawn(async move { core.clear_retired_sites() })
+                    .spawn(async move { clear_retired(&core) })
                     .await;
                 if result.is_err() {
                     let _ = entity.update(cx, |this, cx| {
@@ -344,7 +351,7 @@ impl Browser {
                 .background_executor()
                 .spawn(async move {
                     drop(retired);
-                    owner.clear_retired_sites()
+                    clear_retired(&owner)
                 })
                 .await;
             let _ = entity.update(cx, |this, cx| {

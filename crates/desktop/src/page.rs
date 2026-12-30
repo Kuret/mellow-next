@@ -1,3 +1,10 @@
+#[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+mod apple;
+#[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+pub use apple::Storage;
+#[cfg(not(all(target_os = "macos", feature = "mac-webkit-tabs")))]
+pub use mellow_host::SiteData as Storage;
+
 mod capture;
 pub mod comparison;
 pub use capture::{Capture, CaptureStage};
@@ -341,7 +348,7 @@ impl Page {
         bounds: Bounds<Pixels>,
         scale: f32,
         core: &Session,
-        storage: &mut mellow_host::SiteData,
+        storage: &mut Storage,
     ) -> Self {
         let visit = Visit {
             id: row.id.clone(),
@@ -381,7 +388,7 @@ impl Page {
         requested: &str,
         bounds: Bounds<Pixels>,
         scale: f32,
-        storage: Option<&mut mellow_host::SiteData>,
+        storage: Option<&mut Storage>,
     ) -> Self {
         let size = viewport(bounds).scaled(scale);
         let engine = Adapters::installed().resolve(requested);
