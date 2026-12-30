@@ -19,6 +19,7 @@ from collections import Counter
 from contextlib import contextmanager
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -4107,6 +4108,78 @@ def marker_counts(requests):
     )
 
 
+def exercise_profile_rollback(root, mixed):
+    """Simulate a newer profile, switch explicitly and never touch the original store."""
+    with (
+        site() as (base, visits, _),
+        headless_display(root, WIDTH, keyring=True) as start,
+    ):
+        home = root / "managed"
+        pointer = start(
+            "pointer", ROOT / "target/debug/examples/smoke-pointer", root, stdin=sp.PIPE
+        )
+        wait("pointer seat", has_pointer)
+
+        def launch(name):
+            start("keyboard-" + name, "wtype", "-k", "Escape", "-s", "3600000")
+            time.sleep(0.25)
+            peer = start(name, BIN / "mellow-desktop", "--data", home)
+            window = Window(peer)
+            window.focus()
+            time.sleep(0.4)
+            return peer, window
+
+        first, window = launch("initial")
+        if mixed:
+            default_engine(True)
+        key("t", value=base + "/lake")
+        window.pixel(GECKO if mixed else BLUE)
+        key("q")
+        assert first.wait(timeout=12) == 0
+        name = "compatibility.ini" if mixed else "Mellow Chromium Version"
+        marker, = home.rglob(name)
+        future = b"[Compatibility]\nLastVersion=999.0.1_123/123\n" if mixed else b"999.0.1.1\n"
+        marker.write_bytes(future)
+        before = visits.copy()
+        second, window = launch("older")
+        key("1")
+
+        def choice():
+            frame = checked("grim", "-s", "2", "-")
+            cells = sp.run(
+                ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
+                input=frame, capture_output=True, timeout=6, check=True,
+            ).stdout.decode().lower().splitlines()
+            words = [row.split("\t") for row in cells[1:]]
+            expected = "newergecko" if mixed else "newerchromium"
+            text = re.sub("[^a-z]", "", "".join(w[-1] for w in words))
+            if expected not in text or "chooseengine" not in text:
+                return None
+            return next(
+                (a for a, b in pairwise(words) if (a[-1], b[-1]) == ("choose", "engine")),
+                None,
+            )
+
+        item = wait_for(choice)
+        assert marker.read_bytes() == future
+        assert visits == before
+        x, y, width, height = map(int, item[6:10])
+        x = (x + width // 2) // 2
+        y = (y + height // 2) // 2
+        for action in (f"move {x} {y} {WIDTH} 760", "press", "release"):
+            pointer.stdin.write((action + "\n").encode())
+            pointer.stdin.flush()
+            time.sleep(0.09)
+        steps = ["-k", "Down", "-s", "65"] * (1 if mixed else 2)
+        checked("wtype", "-s", "120", "-k", "Home", "-s", "80", *steps, "-k", "Return")
+        window.pixel(BLUE if mixed else GECKO)
+        assert visits["/lake"] == before["/lake"] + 1
+        key("q")
+        assert second.wait(timeout=12) == 0
+        assert marker.read_bytes() == future
+        print("The other engine opened the page once. The newer profile stayed closed.")
+
+
 def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
     with (
         site(webkit=webkit, secure=webkit or ladybird) as (base, visits, requests),
@@ -6096,6 +6169,9 @@ if __name__ == "__main__":
         "--storage", action="store_true", help="check site data across Spaces"
     )
     mode.add_argument(
+        "--profile-rollback", action="store_true", help="switch engines after a refused profile downgrade"
+    )
+    mode.add_argument(
         "--device-sites", action="store_true", help="check default site data in a new desktop profile"
     )
     mode.add_argument(
@@ -6190,7 +6266,7 @@ if __name__ == "__main__":
         cli.error("Use scripts/ladybird-window.sh to include Ladybird.")
     if (args.webkit or args.three_engines or args.four_engines) and not os.getenv("MELLOW_WEBKIT"):
         raise SystemExit("Set MELLOW_WEBKIT to the WebKitGTK helper.")
-    if (args.mixed or args.linked or args.retry_pane or args.three_engines or args.four_engines) and not (
+    if (args.mixed or args.profile_rollback or args.linked or args.retry_pane or args.three_engines or args.four_engines) and not (
         os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
     ):
         raise SystemExit("Set MELLOW_GECKO to the private Gecko renderer.")
@@ -6252,6 +6328,8 @@ if __name__ == "__main__":
             if args.dialogs
             else partial(exercise_downloads, webkit=args.webkit)
             if args.downloads
+            else exercise_profile_rollback
+            if args.profile_rollback
             else partial(exercise_device_sites, webkit=args.webkit, ladybird=args.ladybird)
             if args.device_sites
             else exercise_persistent

@@ -150,6 +150,8 @@ impl Browser {
             .child(
                 hbox()
                     .id("start")
+                    .role(Role::Button)
+                    .aria_label(action)
                     .gap(px(7.))
                     .mt(px(6.))
                     .px(px(15.))
@@ -163,6 +165,21 @@ impl Browser {
                     .child(action)
                     .on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx))),
             )
+    }
+
+    fn panel_link(&self, label: &'static str, action: Op, cx: &mut Cx) -> Stateful<Div> {
+        let p = self.theme;
+        hbox()
+            .id(label)
+            .role(Role::Button)
+            .aria_label(label)
+            .h(px(32.))
+            .px(px(12.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .hover(|r| r.bg(p.hover))
+            .child(label)
+            .on_click(cx.listener(move |this, _, w, cx| this.run(action.clone(), w, cx)))
     }
 
     fn pane(&self, id: String, bounds: Rect, _window: &mut Window, cx: &mut Cx) -> Stateful<Div> {
@@ -199,21 +216,8 @@ impl Browser {
             );
             if let Some((local, _)) = previous {
                 let key = local.clone();
-                message = message.child(
-                    hbox()
-                        .id("previous-page")
-                        .role(Role::Button)
-                        .aria_label("Return to previous page")
-                        .h(px(32.))
-                        .px(px(12.))
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .hover(|r| r.bg(p.hover))
-                        .child("Return to previous page")
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.run(Op::Select(key.clone()), w, cx)
-                        })),
-                );
+                message =
+                    message.child(self.panel_link("Return to previous page", Op::Select(key), cx));
             }
             return card.child(message);
         };
@@ -249,14 +253,26 @@ impl Browser {
                     cx,
                 ));
             }
-            return card.child(self.panel_message(
+            let mut panel = self.panel_message(
                 &id,
                 message,
                 "rotate-cw",
                 "Try again",
                 Op::Retry(id.clone()),
                 cx,
-            ));
+            );
+            if page.crashed()
+                && self.preview.is_none()
+                && self.row(&id).is_some()
+                && Adapters::installed().available().count() > 1
+            {
+                panel = panel.child(self.panel_link(
+                    "Choose engine",
+                    Op::Menu(Panel::Engine(Edit::TabEngine, id)),
+                    cx,
+                ));
+            }
+            return card.child(panel);
         }
         if let Some(ticket) = page.attachment {
             return card.child(self.attachment_view(&id, ticket, cx));
