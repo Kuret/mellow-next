@@ -87,6 +87,23 @@ struct BindingSmoke {
     try meet("closed")
     let final = split("reopened in Kotlin")
     precondition(Set((original + second).map(\.id)).isDisjoint(with: final.map(\.id)))
+    precondition(peer.savedTabs(space: "").isEmpty)
+    try meet("restored-again")
+
+    _ = settled("third close") { $0.rows.isEmpty }
+    peer.setOnline(online: false)
+    _ = settled("third close offline", connected: false) { $0.status == "Offline" }
+    let offline = try peer.reopen(space: "")
+    precondition(peer.sidebar().pending > 0)
+    try meet("offline-undo")
+    peer.setOnline(online: true)
+    let once = split("three simultaneous restores")
+    precondition(once.last?.id == offline.id)
+    precondition(once.last?.navigationId != offline.navigationId)
+    precondition(Set(final.map(\.id)).isDisjoint(with: once.map(\.id)))
+    precondition(peer.savedTabs(space: "").isEmpty)
+    let agreed = peer.layout(tab: once[0].id)!
+    try meet("agreed \(agreed.revision)")
   }
 
   // Drive the same visibility gates as the real sidebar. The Kotlin test

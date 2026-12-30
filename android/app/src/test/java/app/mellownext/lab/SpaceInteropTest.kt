@@ -131,6 +131,8 @@ class SpaceInteropTest {
         apple.proceed()
         apple.expect("reopened")
         val reopened = checkSplit(ids)
+        assertTrue(writer.savedTabs("").isEmpty())
+        assertTrue(viewer.savedTabs("").isEmpty())
         apple.proceed()
         apple.expect("closed")
         waitFor("close from Swift") {
@@ -139,6 +141,32 @@ class SpaceInteropTest {
         viewer.reopen("")
         val latest = checkSplit(reopened)
         assertTrue(latest.none { it in ids })
+        assertTrue(writer.savedTabs("").isEmpty())
+        apple.proceed()
+        apple.expect("restored-again")
+
+        val again = writer.sidebar().rows.map { TabPick(it.id, it.positionId) }
+        writer.closeSelected(writer.reviewClose("", again))
+        waitFor("third close") {
+            listOf(writer, viewer).all { session -> synced(session) { it.rows.isEmpty() } }
+        }
+        apple.proceed()
+        apple.expect("offline-undo")
+        viewer.setOnline(false)
+        waitFor("second offline peer") { !viewer.sidebar().connected }
+        val offline = viewer.reopen("")
+        val winning = writer.reopen("")
+        assertEquals(winning.id, offline.id)
+        assertTrue(offline.navigationId != winning.navigationId)
+        waitFor("first undo confirmed") { synced(writer) { it.rows.size == urls.size } }
+        viewer.setOnline(true)
+        val once = checkSplit(latest)
+        val grid = checkNotNull(writer.layout(once[0]))
+        apple.proceed()
+        apple.expect("agreed ${grid.revision}")
+        assertEquals(once, checkSplit(latest))
+        assertTrue(viewer.savedTabs("").isEmpty())
+        assertTrue(writer.savedTabs("").isEmpty())
         apple.proceed()
         apple.complete()
     }
