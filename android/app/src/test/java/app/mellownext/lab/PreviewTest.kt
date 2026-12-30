@@ -301,4 +301,34 @@ class PreviewTest {
             screen.destroy()
         }
     }
+
+    @Test
+    fun aLinkDeliveredToARestoredPreviewOpensInsteadOfClosingWithIt() {
+        fun restored() =
+            Robolectric.buildActivity(
+                    PreviewActivity::class.java,
+                    incomingFromApp("https://docs.test/first"),
+                )
+                .create(android.os.Bundle())
+        // Android recreates a reclaimed Preview from its saved state and its
+        // first intent. Without a new link it must close without reopening.
+        val stale = restored().start().resume()
+        try {
+            assertTrue(stale.get().isFinishing)
+            assertNull(stale.get().intent.data)
+        } finally {
+            stale.destroy()
+        }
+        // A link from another app reaches the recreated Activity between
+        // onStart and onResume, and only if onCreate left it open.
+        val screen = restored()
+        try {
+            assertFalse(screen.get().isFinishing)
+            screen.start().newIntent(incomingFromApp("https://docs.test/second")).resume()
+            assertFalse(screen.get().isFinishing)
+            assertNull(screen.get().intent.data)
+        } finally {
+            screen.destroy()
+        }
+    }
 }

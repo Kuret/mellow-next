@@ -35,13 +35,15 @@ class PreviewActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
-        val link = incoming(intent)
+        // A reclaimed Preview can receive a new intent just before resume.
+        // Never reopen the previous link from saved state.
+        val link = if (savedInstanceState == null) incoming(intent) else null
         setIntent(Intent())
-        if (savedInstanceState != null || link == null) {
+        if (savedInstanceState == null && link == null) {
             finish()
             return
         }
-        current = PreviewPage(link)
+        if (link != null) current = PreviewPage(link)
         setBrowserContent {
             MellowTheme("System") {
                 val page = current ?: return@MellowTheme
@@ -70,7 +72,7 @@ class PreviewActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        current?.activate(true)
+        current?.activate(true) ?: finish()
     }
 
     override fun onPause() {
