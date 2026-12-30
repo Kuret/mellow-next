@@ -1256,7 +1256,9 @@ def exercise_link(root, mixed, change_server=False):
         left.focus()
         key("l", value=">add a device")
         expect(left, "link another device")
-        enter()
+        # Exercise both automatic progress and the manual fallback.
+        if mixed:
+            enter()
         expect(left, "approve linux device")
         paste(b"11111111" if verification != b"11111111" else b"00000000")
         expect(left, "try again")
@@ -1265,13 +1267,23 @@ def exercise_link(root, mixed, change_server=False):
         right.focus()
         key("l", value=">link this device")
         expect(right, "verify this device")
-        enter()
+        if mixed:
+            enter()
         wait("install second", lambda: (root / "db-2" / "paired.mellow.json").exists())
         time.sleep(0.25)
         left.focus()
         key("l", value=">add a device")
         expect(left, "access approved")
-        enter()
+        if mixed:
+            enter()
+        else:
+            wait(
+                "automatic registration",
+                lambda: all(
+                    "accessapproved" not in read(left, mode=mode).replace(" ", "")
+                    for mode in ("6", "11")
+                ),
+            )
         time.sleep(0.3)
         if mixed:
             default_engine(True)

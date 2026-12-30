@@ -91,11 +91,65 @@ impl Browser {
             self.gate = Some(gate);
             if start {
                 self.act_link(command, cx);
+            } else {
+                self.watch_link(cx);
             }
         } else {
             self.tell("Couldn’t open device setup.");
         }
         cx.notify();
+    }
+
+    fn watch_link(&self, cx: &mut Cx) {
+        use mellow_session::LabError;
+        let Some(gate) = &self.gate else { return };
+        let Some(sheet) = &gate.link else { return };
+        let step = sheet.page.step;
+        if !matches!(step, LinkStep::Share | LinkStep::Verify | LinkStep::Sent) {
+            return;
+        }
+        let id = sheet.page.id.clone();
+        let visible = gate.input_target();
+        let worker = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let mut seconds = 3;
+            // Each gate has a new input lifetime, including when a user
+            // reopens the same invitation after leaving the window.
+            let waiting = |browser: &Browser| {
+                visible.upgrade().is_some()
+                    && browser.activated
+                    && !browser.sidebar.locked
+                    && !browser.importing
+            };
+            for _ in 0..120 {
+                worker.timer(Duration::from_secs(seconds)).await;
+                let Ok(Some(core)) = this.read_with(cx, |browser, _| {
+                    waiting(browser).then(|| browser.core.clone())
+                }) else {
+                    return;
+                };
+                let request = id.clone();
+                let result = worker
+                    .spawn(async move { core.link_ready(request, step) })
+                    .await;
+                match result {
+                    Ok(false) => seconds = 5,
+                    Err(LabError::LinkOffline | LabError::LinkBusy) => {
+                        seconds = (seconds * 2).min(30);
+                    }
+                    Ok(true) => {
+                        let _ = this.update(cx, |browser, cx| {
+                            if waiting(browser) {
+                                browser.act_link(Some(LinkCommand::Next), cx);
+                            }
+                        });
+                        return;
+                    }
+                    Err(_) => return,
+                }
+            }
+        })
+        .detach();
     }
 
     pub(super) fn link_key(&mut self, key: &str, cmd: bool, cx: &mut Cx) {
@@ -238,11 +292,15 @@ impl Browser {
                     }
                 } else if let Some(link) = next.filter(|_| visible) {
                     let mut gate = Gate::new(None, &this.composition, cx);
+                    let resume = result.is_ok();
                     if let Err(error) = result {
                         gate.error(error.to_string(), cx);
                     }
                     gate.link = Some(Box::new(link));
                     this.gate = Some(gate);
+                    if resume {
+                        this.watch_link(cx);
+                    }
                 } else if let Err(error) = result {
                     this.tell(error.to_string());
                 } else {
