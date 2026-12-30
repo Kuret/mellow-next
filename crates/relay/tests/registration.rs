@@ -1,3 +1,7 @@
+#[cfg(target_os = "linux")]
+#[path = "registration/daily.rs"]
+mod daily;
+
 use anyhow::Result;
 use mellow_relay::Log;
 use mellow_wire::{Id, Stop, link::*};

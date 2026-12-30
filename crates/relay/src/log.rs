@@ -9,6 +9,10 @@ pub use rebuild::Rebuild;
 mod change;
 mod checkpoint;
 mod continuity;
+#[cfg(target_os = "linux")]
+mod daily;
+#[cfg(target_os = "linux")]
+pub use daily::DailyBackup;
 mod devices;
 mod invitation;
 mod recovery;

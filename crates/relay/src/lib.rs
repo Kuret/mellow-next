@@ -13,6 +13,8 @@ mod log;
 use admission::Peer;
 mod presence;
 mod register;
+#[cfg(target_os = "linux")]
+pub use log::DailyBackup;
 pub use log::{Admission, Commit, Log, Snapshot, credential_digest};
 #[cfg(feature = "restore")]
 pub use log::{Archive, Rebuild};
