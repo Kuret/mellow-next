@@ -30,6 +30,11 @@ impl Browser {
         let Some(link) = self.inbox.receive() else {
             return;
         };
+        // A native video can cover the GPUI window and delay its next
+        // render. Dismiss it when Preview takes over the current page.
+        if let Some(page) = self.page_mut() {
+            page.leave_fullscreen();
+        }
         self.dismiss();
         self.message = None;
         self.edge = None;
