@@ -610,7 +610,7 @@ private fun SpacePager(
                             fontWeight = FontWeight.SemiBold,
                             color = p.ink,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            overflow = TextOverflow.MiddleEllipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         Glyph(R.drawable.ic_chevron_down, size = 15.dp)
