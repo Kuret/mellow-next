@@ -884,7 +884,11 @@ struct BrowserPanels: View {
       }
     case .close(let id):
       Form {
-        Text("Closing this tab discards unsaved edits on this device.")
+        Text(
+          browser.pages[id]?.addressUnsaved == true
+            ? "Closing this tab will discard the unsaved address and any edits on this page."
+            : "Closing this tab discards unsaved edits on this device."
+        )
         Button("Close tab", role: .destructive) {
           browser.sheet = nil
           browser.close(id, confirmed: true)

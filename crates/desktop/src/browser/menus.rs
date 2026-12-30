@@ -1518,6 +1518,17 @@ impl Browser {
                 "Dismiss Preview?",
                 "Any text you entered here will be lost.",
             ),
+            Discard(id)
+                if self
+                    .pages
+                    .get(id)
+                    .is_some_and(|p| p.document.address_unsaved()) =>
+            {
+                (
+                    "Close this tab?",
+                    "Closing this tab will discard the unsaved address and any edits on this page.",
+                )
+            }
             Discard(_) => (
                 "Close this tab?",
                 "You entered text on this page. Unsaved changes may be lost.",

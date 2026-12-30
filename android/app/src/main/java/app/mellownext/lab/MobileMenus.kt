@@ -692,6 +692,8 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Note(
                         if (folder)
                             "The tabs and folders inside will move to Recovered in this Space."
+                        else if (state.tabs[sheet.id]?.addressUnsaved == true)
+                            "Closing this tab will discard the unsaved address and any edits on this page."
                         else "This tab may have unsaved edits. Closing it will discard them."
                     )
                     Option(
@@ -1074,7 +1076,8 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet, actions: MobileActi
     Note(
         if (state.separate)
             "Chromium is the platform default for this Space and keeps site data after locking. GeckoView tabs use temporary storage."
-        else "If the requested engine is unavailable here, new tabs use GeckoView and open tabs keep their current engine."
+        else
+            "If the requested engine is unavailable here, new tabs use GeckoView and open tabs keep their current engine."
     )
 }
 

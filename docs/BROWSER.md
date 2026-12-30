@@ -124,6 +124,8 @@ If another device moves the page you’re reading to another ordinary Space, thi
 
 If you’re typing in **New tab**, the tab opens in the Space where you started. If the Space has been removed, the text stays in the editor. If you’re editing an existing tab’s address and a peer closes it, submitting the address opens a new tab. It leaves the other pane of a split alone.
 
+If the page opens but Mellow Next can’t save its new address, the sidebar keeps the previous address. Copy the new address from the address field before you close the page. If another device closes the tab first, the open page stays in **Recovered** on this device.
+
 If another device closes the selected tab in a split, a pane that was already visible takes its place. If you had unsaved edits, the draft stays selected under **Recovered on this device**.
 
 On a Fold or iPad, resizing a split on another device keeps the same two panes in view.
