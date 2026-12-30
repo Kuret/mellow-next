@@ -20,6 +20,9 @@ pub enum FormResult {
     Reviewing,
     Following,
     History,
+    /// Forward shows the second visit, but the engine hasn't offered it for
+    /// sharing. Not a pass and not a leak. A later sample can still pass.
+    ForwardUnconfirmed,
     Passed,
     SharedResult,
     Invalid,
@@ -462,6 +465,40 @@ mod tests {
             );
             assert_eq!(t.visit("gate", StatusCode::OK).await, "stop");
             assert_eq!(t.sample("review", true, "review", false), SharedResult);
+        }
+    }
+
+    #[tokio::test]
+    async fn forward_reports_an_unshared_visit_without_passing_or_hiding_a_leak() {
+        for (share, model, original, expected) in [
+            (true, "review", false, Passed),
+            (true, "done", false, History),
+            (false, "restored", false, SharedResult),
+            (false, "done", true, SharedResult),
+        ] {
+            let t = Trial::start().await;
+            t.receipt().await;
+            assert_eq!(t.sample("receipt", false, "entry", true), Reviewing);
+            t.visit("receipt", StatusCode::OK).await;
+            assert_eq!(t.sample("receipt", false, "entry", true), Reviewing);
+            assert_eq!(t.sample("review", false, "entry", true), Following);
+            t.visit("link", StatusCode::FOUND).await;
+            t.visit("done", StatusCode::OK).await;
+            assert_eq!(t.sample("done", true, "done", false), History);
+            t.visit("review", StatusCode::OK).await;
+            // The same observation means nothing before Forward is released.
+            assert_eq!(t.sample("review", false, "done", false), History);
+            assert_eq!(t.sample("review", true, "review", false), History);
+            assert_eq!(t.sample("done", true, "done", false), History);
+            assert_eq!(t.sample("review", false, "done", false), History);
+            assert_eq!(t.sample("restored", false, "done", false), History);
+            assert_eq!(t.sample("done", true, "done", false), History);
+            assert_eq!(t.visit("gate", StatusCode::OK).await, "forward-from-link");
+            for _ in 0..2 {
+                assert_eq!(t.sample("review", false, "done", false), ForwardUnconfirmed);
+                assert_eq!(t.visit("gate", StatusCode::OK).await, "forward-from-link");
+            }
+            assert_eq!(t.sample("review", share, model, original), expected);
         }
     }
 

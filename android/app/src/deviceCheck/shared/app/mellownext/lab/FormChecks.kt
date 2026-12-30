@@ -34,6 +34,8 @@ internal data class FormLine(
                         FormStatus.FOLLOWING -> "The next link didn’t update the shared tab."
                         FormStatus.HISTORY ->
                             "Couldn’t confirm the two visits with Back and Forward."
+                        FormStatus.FORWARD_UNCONFIRMED ->
+                            "Couldn’t confirm that Forward shared the separate visit."
                         FormStatus.REVIEWING -> "Couldn’t confirm the receipt’s second address."
                         else -> "Couldn’t complete the form check."
                     }
@@ -43,11 +45,19 @@ internal data class FormLine(
                         FormStatus.SUBMITTING -> "Checking the receipt after a redirect"
                         FormStatus.REVIEWING -> "Checking the receipt’s second address"
                         FormStatus.FOLLOWING -> "Following an ordinary link"
-                        FormStatus.HISTORY -> "Checking Back and Forward"
+                        FormStatus.HISTORY,
+                        FormStatus.FORWARD_UNCONFIRMED -> "Checking Back and Forward"
                         else -> "Clearing the test profile"
                     }
             }
 }
+
+/** Only a run that reached its time limit can blame Forward for the missing visit. */
+private fun FormLine.interrupted() =
+    copy(
+        status = CheckStatus.Failed,
+        stage = if (stage == FormStatus.FORWARD_UNCONFIRMED) FormStatus.HISTORY else stage,
+    )
 
 internal class FormChecks {
     var running by mutableStateOf(false)
@@ -97,9 +107,9 @@ internal class FormChecks {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: LinkageError) {
-                    change { it.copy(status = CheckStatus.Failed) }
+                    change { it.interrupted() }
                 } catch (_: Exception) {
-                    change { it.copy(status = CheckStatus.Failed) }
+                    change { it.interrupted() }
                 }
             }
         } finally {

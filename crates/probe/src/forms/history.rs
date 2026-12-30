@@ -70,10 +70,13 @@ impl Travel {
             _ => self,
         };
         *phase = Phase::History(next);
-        if next == Complete {
-            FormResult::Passed
-        } else {
-            FormResult::History
+        match next {
+            Complete => FormResult::Passed,
+            // The address alone can't tell this visit from the receipt. Only
+            // the released Forward step, the withheld share and the shared
+            // tab that is still at the link do. The step stays open.
+            ForwardToVisit if visit && !share && at_link => FormResult::ForwardUnconfirmed,
+            _ => FormResult::History,
         }
     }
 }

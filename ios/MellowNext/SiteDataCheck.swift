@@ -75,7 +75,7 @@
   }
 
   enum SiteCheckError: Error {
-    case space, store, tab, page, timeout, mismatch, cleanup, origin, busy, restart
+    case space, store, tab, page, timeout, forward, mismatch, cleanup, origin, busy, restart
   }
 
   private func filterOutcome(_ value: FilterOutcome) -> String {
@@ -98,6 +98,7 @@
     case .tab: return "A tab didn’t open or close as expected."
     case .page: return "WebKit couldn’t load the test page."
     case .timeout: return "The page didn’t report its results within 45 seconds."
+    case .forward: return "Couldn’t confirm that Forward shared the separate visit."
     case .mismatch: return "The site data didn’t match the expected values."
     case .cleanup: return "WebKit couldn’t remove a test store."
     case .origin: return "The local test site couldn’t reopen on the same port."
@@ -665,6 +666,8 @@
           active = (page, sample.browser)
           defer { active = nil }
           let deadline = ContinuousClock.now.advanced(by: .seconds(45))
+          // Whether the latest sample showed the second visit without a share.
+          var unconfirmed = false
           while ContinuousClock.now < deadline {
             try Task.checkCancellation()
             await sample.browser.drain()
@@ -674,18 +677,19 @@
             if page.committed && !page.loading {
               let stage = sample.origin.formProgress(
                 id: id, initial: initial, visible: page.url, shareable: page.shareable)
+              unconfirmed = stage == .forwardUnconfirmed
               switch stage {
               case .passed, .sharedResult, .invalid: return stage
               case .loading: break
               case .submitting: status = "Checking the receipt after a redirect"
               case .reviewing: status = "Checking the receipt’s second address"
               case .following: status = "Following an ordinary link"
-              case .history: status = "Checking Back and Forward"
+              case .history, .forwardUnconfirmed: status = "Checking Back and Forward"
               }
             }
             try await Task.sleep(for: .milliseconds(35))
           }
-          throw SiteCheckError.timeout
+          throw unconfirmed ? SiteCheckError.forward : SiteCheckError.timeout
         }
         form = .success(outcome)
       } catch {

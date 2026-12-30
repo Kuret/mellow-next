@@ -31,6 +31,39 @@ class FormChecksTest {
     }
 
     @Test
+    fun onlyATimeLimitBlamesForwardForTheMissingVisit() = runBlocking {
+        val checks = DeviceChecks()
+        checks.select(CheckKind.Forms)
+        val forward = "Couldn’t confirm that Forward shared the separate visit."
+        val job =
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                checks.forms.run({ true }) { _, sample ->
+                    sample(FormStatus.FORWARD_UNCONFIRMED)
+                    awaitCancellation()
+                }
+            }
+        assertEquals("Checking Back and Forward", checks.forms.rows.first().detail)
+        job.cancelAndJoin()
+        assertFalse(checks.report(35).contains(forward))
+        checks.forms.run({ true }) { _, sample -> sample(FormStatus.FORWARD_UNCONFIRMED) }
+        assertTrue(checks.forms.rows.all { it.status == CheckStatus.Failed })
+        assertTrue(checks.forms.rows.all { it.detail == forward })
+        checks.forms.run({ true }) { _, sample ->
+            sample(FormStatus.FORWARD_UNCONFIRMED)
+            sample(FormStatus.PASSED)
+        }
+        assertTrue(checks.forms.rows.all { it.status == CheckStatus.Passed })
+        assertFalse(checks.report(35).contains(forward))
+        checks.forms.run({ true }) { _, sample ->
+            sample(FormStatus.FORWARD_UNCONFIRMED)
+            error("https://secret.test/review")
+        }
+        assertTrue(checks.forms.rows.all { it.status == CheckStatus.Failed })
+        assertFalse(checks.report(35).contains(forward))
+        assertFalse(checks.report(35).contains("secret"))
+    }
+
+    @Test
     fun cleanupAndCancellationCannotLeaveASuccessReport() = runBlocking {
         val checks = DeviceChecks()
         checks.select(CheckKind.Forms)

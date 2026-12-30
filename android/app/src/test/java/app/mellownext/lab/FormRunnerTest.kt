@@ -91,6 +91,11 @@ class FormRunnerTest {
                             assertEquals(link, session.currentVisit(first.id))
                             load("done", "done", true)
                             assertEquals(FormStatus.HISTORY, observe())
+                            // The visit can commit before the engine offers it for sharing.
+                            val forward = session.currentVisit(first.id)
+                            load("review", "review", false)
+                            assertEquals(FormStatus.FORWARD_UNCONFIRMED, observe())
+                            assertEquals(forward, session.currentVisit(first.id))
                             load("review", "review", true)
                             val result = observe()
                             assertEquals(tab.url, session.currentVisit(first.id)?.url)

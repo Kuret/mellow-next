@@ -186,6 +186,8 @@ impl Check<'_> {
         // correction cannot undo a private result that was already published.
         let mut published = entry;
         let mut changed = None;
+        // Whether the latest sample showed the second visit without a share.
+        let mut unconfirmed = false;
         let deadline = Instant::now() + COLD;
         loop {
             if host.error().is_some() {
@@ -204,12 +206,14 @@ impl Check<'_> {
                     changed = Some(mellow_model::Id::new_v4());
                     published.clone_from(&url);
                 }
-                let stage = match self.site.sample_form(id, &url, share, &published, changed) {
+                let result = self.site.sample_form(id, &url, share, &published, changed);
+                unconfirmed = result == FormResult::ForwardUnconfirmed;
+                let stage = match result {
                     FormResult::Loading => "form privacy",
                     FormResult::Submitting => "form redirect",
                     FormResult::Reviewing => "receipt address change",
                     FormResult::Following => "link after the receipt",
-                    FormResult::History => "Back and Forward",
+                    FormResult::History | FormResult::ForwardUnconfirmed => "Back and Forward",
                     FormResult::Passed => {
                         passed = true;
                         continue;
@@ -227,7 +231,11 @@ impl Check<'_> {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                return Err("timed out");
+                return Err(if unconfirmed {
+                    "couldn’t confirm that Forward shared the separate visit"
+                } else {
+                    "timed out"
+                });
             }
             sleep(POLL).await;
         }

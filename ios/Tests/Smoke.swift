@@ -543,6 +543,18 @@ struct BindingSmoke {
     precondition(failed.contains("receipt") && failed.contains("Blocking"))
     precondition(!failed.contains("test.invalid") && !failed.contains("passed"))
 
+    let forward = SiteCheckReport(
+      action: .regular, visit: 16, icons: 16, failure: nil,
+      form: .failure(SiteCheckError.forward), filters: nil
+    ).text(tablet: false, webKit: "WebKit")
+    precondition(forward.contains("Form privacy · Couldn’t confirm that Forward shared the separate visit."))
+    precondition(!forward.contains("Form privacy · Passed") && !forward.contains("127.0.0.1"))
+    let waiting = SiteCheckReport(
+      action: .regular, visit: 16, icons: 16, failure: nil,
+      form: .success(.forwardUnconfirmed), filters: nil
+    ).text(tablet: false, webKit: "WebKit")
+    precondition(waiting.contains("Form privacy · Incomplete") && !waiting.contains("Forward"))
+
     let restart = SiteCheckReport(
       action: .verify, visit: 5, icons: 5, failure: nil, form: nil, filters: nil
     ).text(tablet: true, webKit: "WebKit")
@@ -608,6 +620,12 @@ struct BindingSmoke {
       let restored = await sample()
       precondition(restored == .history && visit.origin.currentVisit(tab: page.tab) == link)
       try await travel("done", share: true)
+      // The visit can commit before WebKit offers it for sharing.
+      let forward = visit.origin.currentVisit(tab: page.tab)
+      try await load("review", "review", share: false)
+      let unconfirmed = await sample()
+      precondition(unconfirmed == .forwardUnconfirmed)
+      precondition(visit.origin.currentVisit(tab: page.tab) == forward)
       try await load("review", "review", share: true)
       let result = await sample()
       precondition(visit.origin.currentVisit(tab: page.tab)?.url == next.absoluteString)
