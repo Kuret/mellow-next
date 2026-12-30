@@ -303,6 +303,7 @@ final class Browsing {
   var preview: BrowserPage?
   var offered: IncomingLink?
   var offline = false
+  private(set) var checkingSidebar = false
   @ObservationIgnored private var currentRevision: UInt64
   @ObservationIgnored private var previous: Task<Void, Never>?
   @ObservationIgnored private var pending = 0
@@ -345,6 +346,25 @@ final class Browsing {
     return layout?.project(selected, wide: wide) ?? [selected]
   }
   var docked: Bool { wide && !prefs.compact }
+
+  func watchSidebar(_ enabled: Bool) {
+    guard live else { return }
+    session.setSidebarCheck(enabled: enabled)
+    checkingSidebar = enabled && session.sidebarCheck()?.active == true
+    if checkingSidebar && !docked { reveal = true }
+  }
+
+  var timingVisible: Bool {
+    live && checkingSidebar && (reveal || docked) && !side.locked && !separate
+      && access?.child == nil && access?.isolated == nil && access?.prompt == nil
+      && sheet == nil && message == nil && preview == nil && download == nil
+      && question == nil && upload == nil && !capture.busy
+  }
+
+  func sidebarDrew(_ mark: SidebarMark) {
+    guard timingVisible, mark.revision == side.sequence, let ticket = mark.ticket else { return }
+    session.sidebarDrawn(revision: mark.revision, ticket: ticket)
+  }
 
   func write<T: Sendable>(
     _ command: @escaping @Sendable (Session) throws -> T, after: @escaping (T) -> Void = { _ in }
@@ -893,6 +913,10 @@ final class Browsing {
   #endif
 
   private func clear() {
+    if checkingSidebar {
+      checkingSidebar = false
+      session.setSidebarCheck(enabled: false)
+    }
     icons.clear()
     resetSelection()
     cancelRequests()

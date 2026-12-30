@@ -1,6 +1,32 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct TimingCheck: View {
+  let browser: Browsing
+
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 1)) { _ in
+      Form {
+        if let check = browser.session.sidebarCheck() {
+          Section {
+            if !check.result.isEmpty {
+              Text(check.result).monospacedDigit()
+            }
+            Button(check.action) {
+              browser.watchSidebar(!check.active)
+              browser.sheet = nil
+            }
+          } footer: {
+            Text(check.detail)
+          }
+        } else {
+          Text("Connect to a relay that supports this check.")
+        }
+      }
+    }.navigationTitle("Sidebar timing")
+  }
+}
+
 extension Panel {
   fileprivate var name: String {
     switch self {
@@ -565,6 +591,15 @@ struct BrowserPanels: View {
             Text(browser.session.syncDetails())
               .font(.subheadline)
               .foregroundStyle(.secondary)
+          }
+        }
+        if linked && !browser.separate {
+          TimelineView(.periodic(from: .now, by: 1)) { _ in
+            if browser.session.sidebarCheck() != nil {
+              NavigationLink("Check sync timing") {
+                TimingCheck(browser: browser)
+              }
+            }
           }
         }
         if browser.side.conflicts > 0

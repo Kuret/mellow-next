@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct EngineChoice: View {
   let browser: Browsing
@@ -293,6 +294,112 @@ private struct SpaceList: View {
   }
 }
 
+// Use a real label draw and the next display refresh. Constructing the
+// SwiftUI hierarchy is not enough. It also contains an offscreen sidebar.
+private final class TimingLabel: UILabel {
+  weak var browser: Browsing?
+  var mark: SidebarMark?
+  private var tick: CADisplayLink?
+
+  override func drawText(in rect: CGRect) {
+    super.drawText(in: rect)
+    guard mark?.ticket != nil, tick == nil, window != nil else { return }
+    let timer = CADisplayLink(target: self, selector: #selector(rendered(_:)))
+    tick = timer
+    timer.add(to: .main, forMode: .common)
+  }
+
+  func stop() {
+    tick?.invalidate()
+    tick = nil
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil { stop() }
+  }
+
+  @objc private func rendered(_ sender: CADisplayLink) {
+    guard sender === tick else { return }
+    stop()
+    guard let window, window.windowScene?.activationState == .foregroundActive,
+      window.rootViewController?.presentedViewController == nil,
+      let mark, let browser, browser.timingVisible, !bounds.isEmpty,
+      window.bounds.contains(convert(bounds, to: window))
+    else { return }
+    if let visible = layer.presentation(), let screen = window.layer.presentation(),
+      !screen.bounds.contains(visible.convert(visible.bounds, to: screen))
+    {
+      return
+    }
+    var ancestor: UIView? = self
+    while let view = ancestor {
+      guard !view.isHidden, view.alpha > 0 else { return }
+      ancestor = view.superview
+    }
+    browser.sidebarDrew(mark)
+  }
+}
+
+private struct TimingNumber: UIViewRepresentable {
+  let browser: Browsing
+  let mark: SidebarMark
+
+  func makeUIView(context: Context) -> TimingLabel {
+    let label = TimingLabel()
+    label.isUserInteractionEnabled = false
+    label.font = .preferredFont(forTextStyle: .footnote)
+    label.adjustsFontForContentSizeCategory = true
+    label.textAlignment = .center
+    label.textColor = .secondaryLabel
+    return label
+  }
+
+  func updateUIView(_ label: TimingLabel, context: Context) {
+    if label.mark != mark || label.browser !== browser { label.stop() }
+    label.browser = browser
+    label.text = mark.label
+    label.mark = mark
+    if mark.ticket != nil { label.setNeedsDisplay() }
+  }
+
+  static func dismantleUIView(_ label: TimingLabel, coordinator: ()) {
+    label.stop()
+    label.mark = nil
+  }
+}
+
+private struct TimingMarker: View {
+  let browser: Browsing
+  @Environment(\.scenePhase) private var phase
+
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 1)) { _ in
+      let session = browser.session
+      let checking = session.sidebarCheck()?.active == true
+      Group {
+        if let mark = session.sidebarMark(revision: browser.side.sequence) {
+          Button {
+            browser.sheet = .sync
+          } label: {
+            if phase == .active && browser.timingVisible {
+              TimingNumber(browser: browser, mark: mark)
+            } else {
+              Text(mark.label).font(.footnote).foregroundStyle(.secondary)
+            }
+          }
+          .buttonStyle(.plain)
+          .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
+          .accessibilityLabel(mark.label)
+        }
+      }
+      .onChange(of: checking, initial: true) { _, value in
+        if !value { browser.watchSidebar(false) }
+      }
+    }
+  }
+}
+
 struct SidebarView: View {
   let browser: Browsing
   @Environment(\.look) private var look
@@ -499,6 +606,7 @@ struct SidebarView: View {
             }
         }
       }
+      if browser.checkingSidebar { TimingMarker(browser: browser) }
       locations
       tools
     }
