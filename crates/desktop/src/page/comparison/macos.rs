@@ -216,8 +216,9 @@ impl NativePane {
                             lane,
                             Event::Loading {
                                 running: false,
-                                back: false,
-                                forward: false,
+                                // SAFETY: Query our own WKWebView on the main thread.
+                                back: !self.embedded() && unsafe { self.view.canGoBack() },
+                                forward: !self.embedded() && unsafe { self.view.canGoForward() },
                             },
                         ));
                     }
@@ -368,6 +369,17 @@ impl NativePane {
     pub(super) fn web(&self, action: &Web) {
         match action {
             Web::Compare(q) => self.inspect(*q),
+            Web::Back | Web::Forward if !self.embedded() && self.current() => {
+                // SAFETY: Stay in this view's private list. The network
+                // delegate still validates each navigation.
+                unsafe {
+                    if matches!(action, Web::Forward) {
+                        self.view.goForward();
+                    } else {
+                        self.view.goBack();
+                    }
+                }
+            }
             Web::Leave => self.leave(false),
             Web::Zoom(n) => {
                 // SAFETY: Bounded page zoom on our own main-thread view.
