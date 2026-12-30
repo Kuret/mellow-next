@@ -76,11 +76,18 @@ private class WorkerFilter(private val access: WorkerNetwork?) : ServiceWorkerCl
         if (access?.blocked == true) blocked() else request.filtered()
 }
 
-private fun attachProfile(view: WebView, name: String): ServiceWorkerController {
+private fun attachProfile(
+    view: WebView,
+    name: String,
+    sites: MobileSites?,
+): ServiceWorkerController {
     if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
         WebViewCompat.setProfile(view, name)
         val profile = WebViewCompat.getProfile(view)
         check(profile.name == name)
+        if (sites != null && !sites.testing && sites.webViewPossible) {
+            sites.bindCookies(name, profile.cookieManager::flush)
+        }
         return profile.serviceWorkerController
     }
     throw UnsupportedOperationException()
@@ -129,7 +136,9 @@ private fun enableHistoryCache(view: WebView) {
 @SuppressLint("SetJavaScriptEnabled")
 internal class ChromiumPage(
     private val page: MobileTab,
-    private val attach: (WebView, String) -> ServiceWorkerController = ::attachProfile,
+    private val attach: (WebView, String) -> ServiceWorkerController = { view, name ->
+        attachProfile(view, name, page.sites ?: page.partition?.store)
+    },
 ) : NativePage {
     private val protectedProfile = page.partition?.protectedSpace == true
     private val profile =

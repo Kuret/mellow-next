@@ -20,6 +20,33 @@ internal class MobileSites(
     // A replacement Activity can acquire the same profile before the
     // previous window has released its renderers. Only retain use counts.
     private var held = false
+    private var flush: (() -> Unit)? = null
+    var cookieWrite: Deferred<Boolean>? = null
+        private set
+
+    // Only the manager of the profile the WebView actually opened. A tab
+    // can go away before onStop, and looking up an old profile can revive it.
+    fun bindCookies(name: String, save: () -> Unit) {
+        check(name == webView)
+        if (held && webViewPossible && !testing) flush = save
+    }
+
+    fun saveCookies(): Deferred<Boolean>? =
+        synchronized(users) {
+            val save = flush ?: return null
+            val previous = writes[key]
+            // A cookie can change while a previous stop is writing. Queue
+            // this save after it, even across a lock and rapid reopen.
+            val job = writer.async {
+                previous?.join()
+                runCatching { save() }.isSuccess
+            }
+            cookieWrite = job
+            writes[key] = job
+            val name = key
+            job.invokeOnCompletion { synchronized(users) { writes.remove(name, job) } }
+            job
+        }
 
     fun acquire() =
         synchronized(users) {
@@ -32,6 +59,7 @@ internal class MobileSites(
         synchronized(users) {
             if (!held) return@synchronized
             held = false
+            flush = null
             val count = users.getValue(key)
             if (count == 1) users.remove(key) else users[key] = count - 1
             Unit
@@ -40,7 +68,20 @@ internal class MobileSites(
     companion object {
         private val users = mutableMapOf<String, Int>()
 
-        fun inUse(key: String) = synchronized(users) { key in users }
+        // A flush may outlive the Activity and even a lock and reopen of
+        // the same store. Only pending work is retained across windows.
+        private val writer = CoroutineScope(Dispatchers.IO)
+        private val writes = mutableMapOf<String, Deferred<Boolean>>()
+
+        suspend fun readyToErase(key: String): Boolean {
+            val saving =
+                synchronized(users) {
+                    if (key in users) return false
+                    writes[key]
+                }
+            if (saving != null && withTimeoutOrNull(10_000) { saving.join() } == null) return false
+            return synchronized(users) { key !in users && writes[key]?.isActive != true }
+        }
     }
 }
 
@@ -72,9 +113,11 @@ internal class WorkerNetwork(private val protectedSpace: Boolean) {
 /** One private GeckoView context per unlocked isolated Space. */
 internal class MobilePartition(
     val id: String,
-    val profile: String?,
+    val store: MobileSites?,
     val protectedSpace: Boolean = false,
 ) {
+    val profile = store?.webView
+
     val context = "isolated-" + UUID.randomUUID()
     val workers = WorkerNetwork(protectedSpace)
     private var keeper: AutoCloseable? = null
@@ -121,6 +164,16 @@ internal class BrowserPartitions(
 
     private var closed = false
     private var opening = false
+
+    suspend fun saveCookies(): List<MobileSites> {
+        // Start every save before suspending. The Activity can go away
+        // while a profile is still writing its cookies.
+        val jobs = states.mapNotNull { state ->
+            val sites = state.sites ?: return@mapNotNull null
+            sites.saveCookies()?.let { sites to it }
+        }
+        return jobs.mapNotNull { (sites, saved) -> if (saved.await()) sites else null }
+    }
 
     suspend fun open(id: String?, name: String, chromium: Boolean) {
         if (current !== root) return

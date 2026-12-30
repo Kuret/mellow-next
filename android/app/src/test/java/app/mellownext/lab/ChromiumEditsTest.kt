@@ -123,7 +123,7 @@ class ChromiumEditsTest {
                     { _, _ -> },
                     { _, _ -> fail() },
                     MobileSites(core.mobileSiteId()),
-                    partition = MobilePartition("space", "space-profile", protectedSpace = false),
+                    partition = MobilePartition("space", MobileSites(core.mobileSiteId())),
                 )
             val protectedTab =
                 MobileTab(
@@ -132,7 +132,7 @@ class ChromiumEditsTest {
                     { _, _ -> },
                     { _, _ -> fail() },
                     sites = null,
-                    partition = MobilePartition("secret", "secret-profile", protectedSpace = true),
+                    partition = MobilePartition("secret", null, protectedSpace = true),
                 )
             val privateTab =
                 MobileTab(

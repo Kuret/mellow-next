@@ -408,7 +408,7 @@ class ChromiumPageTest {
             val profile = MobileSites(root.mobileSiteId())
             val opened = root.openUrl("", "https://lake.test/")
             val row = root.sidebar().rows.single { it.id == opened.id }
-            val scope = MobilePartition("office", profile.webView)
+            val scope = MobilePartition("office", profile)
             fun attach(partition: MobilePartition): MobileTab {
                 val tab =
                     MobileTab(
@@ -442,7 +442,7 @@ class ChromiumPageTest {
             assertEquals(403, client.shouldInterceptRequest(resource)?.statusCode)
             assertEquals(403, other.shouldInterceptRequest(resource)?.statusCode)
             assertTrue(runCatching { attach(scope) }.isFailure)
-            val next = MobilePartition("office", profile.webView)
+            val next = MobilePartition("office", profile)
             val tab = attach(next)
             assertFalse(ShadowWorkers.settings.blockNetworkLoads)
             assertNull(ShadowWorkers.client?.shouldInterceptRequest(resource))
@@ -611,11 +611,11 @@ class ChromiumPageTest {
     @Test
     fun historyCacheStaysOffForIsolatedProtectedAndComparisonTabs() {
         val isolated = historyCache { row, sites ->
-            cacheTab(row, sites, MobilePartition("office", sites.webView))
+            cacheTab(row, sites, MobilePartition("office", sites))
         }
         assertNotEquals("isolated", true, isolated?.enabled)
         val vault = historyCache { row, sites ->
-            cacheTab(row, null, MobilePartition("vault", sites.webView, protectedSpace = true))
+            cacheTab(row, null, MobilePartition("vault", sites, protectedSpace = true))
         }
         assertNotEquals("protected", true, vault?.enabled)
         val comparison = historyCache { row, sites ->

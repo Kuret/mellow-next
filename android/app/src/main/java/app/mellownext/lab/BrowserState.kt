@@ -125,8 +125,7 @@ internal class BrowserState(
     val canScheduleClear
         get() = sites != null && (!separate || canUseChromium)
 
-    var sitePartition =
-        core.partitionId()?.let { MobilePartition(it, sites?.webView, protectedSpace) }
+    var sitePartition = core.partitionId()?.let { MobilePartition(it, sites, protectedSpace) }
         private set
 
     val partition
@@ -337,7 +336,7 @@ internal class BrowserState(
             prior?.release()
             next?.acquire()
             choices.clear()
-            sitePartition = scope?.let { MobilePartition(it.id, next?.webView, protectedSpace) }
+            sitePartition = scope?.let { MobilePartition(it.id, next, protectedSpace) }
             sites = next
             if (next == null) siteDays = 0
             save()
@@ -359,7 +358,9 @@ internal class BrowserState(
             var pending = false
             for ((key, webview) in retired) {
                 if (!active || sites !== current || key == current?.key) return
-                if (!MobileSites.inUse(key) && erase(MobileSites(key, webview), separate)) {
+                val ready = MobileSites.readyToErase(key)
+                if (!active || side.locked || sites !== current) return
+                if (ready && erase(MobileSites(key, webview), separate)) {
                     if (!active) return
                     withContext(io) { core.finishMobileReset(key) }
                 } else pending = true
@@ -369,7 +370,7 @@ internal class BrowserState(
                 if (!active || side.locked) return
                 val next = restored.key?.let { MobileSites(it) }
                 sitePartition?.let {
-                    sitePartition = MobilePartition(it.id, next?.webView, protectedSpace)
+                    sitePartition = MobilePartition(it.id, next, protectedSpace)
                 }
                 sites?.release()
                 next?.acquire()
@@ -652,6 +653,8 @@ internal class BrowserState(
         pending.cancel()
         clearPages()
         sitePartition?.close()
+        // Protected Spaces lock on pause and leave the window before onStop.
+        sites?.saveCookies()
         sites?.release()
     }
 

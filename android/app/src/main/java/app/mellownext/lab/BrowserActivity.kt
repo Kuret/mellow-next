@@ -441,6 +441,9 @@ class BrowserActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        partitions?.let { window ->
+            lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) { window.saveCookies() }
+        }
         network.stop()
         super.onStop()
     }

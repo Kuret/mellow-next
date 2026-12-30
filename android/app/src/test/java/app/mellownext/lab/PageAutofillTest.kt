@@ -215,7 +215,7 @@ class PageAutofillTest {
                 tab.destroy()
 
                 val store = MobileSites(core.mobileSiteId())
-                val scope = MobilePartition("private", store.webView)
+                val scope = MobilePartition("private", store)
                 for ((engine, context, partition) in
                     listOf(
                         Triple(Engine.Gecko, "protected", null),
