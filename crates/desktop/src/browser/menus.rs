@@ -15,6 +15,29 @@ fn developer_tools(page: &super::Page) -> Entry {
     Item::new("square-terminal", label, Op::Inspect(None)).hint("F12")
 }
 
+fn move_folders<'a>(rows: &'a [Row], id: &str) -> Vec<&'a Row> {
+    let mut skip = None;
+    let mut folders = Vec::new();
+    for row in rows {
+        if let Some(depth) = skip {
+            if row.depth > depth {
+                continue;
+            }
+            skip = None;
+        }
+        if row.id == id {
+            if row.folder {
+                skip = Some(row.depth);
+            }
+            continue;
+        }
+        if row.folder {
+            folders.push(row);
+        }
+    }
+    folders
+}
+
 impl Browser {
     fn sound_item(&self, id: &str) -> Entry {
         let muted = self.muted.contains(id);
@@ -575,7 +598,7 @@ impl Browser {
                         );
                     }
                 }
-                for folder in s.rows.iter().filter(|r| r.folder && &r.id != id) {
+                for folder in move_folders(&s.rows, id) {
                     v.push(Item::new(
                         "folder",
                         &folder.title,
@@ -1730,5 +1753,117 @@ impl Browser {
             .on_mouse_down(MouseButton::Right, cx.listener(outside))
             .child(menu)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DropTarget, Edit, Session, move_folders};
+
+    fn folder(core: &Session, name: &str) -> String {
+        core.perform(Edit::NewFolder, String::new(), name.to_owned())
+            .unwrap()
+    }
+
+    fn tab(core: &Session, name: &str) -> String {
+        core.open_url(String::new(), format!("https://example.test/{name}"))
+            .unwrap()
+            .id
+    }
+
+    fn ids(rows: &[super::Row], id: &str) -> Vec<String> {
+        move_folders(rows, id)
+            .into_iter()
+            .map(|r| r.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn move_folders_omits_self_and_deep_descendants_while_preserving_sibling_and_roots() {
+        let home = tempfile::tempdir().unwrap();
+        let core = Session::desktop(home.path(), None).unwrap();
+        let alpha = folder(&core, "Alpha");
+        let branch = folder(&core, "Branch");
+        let deep = folder(&core, "Deep");
+        let leaf = folder(&core, "Leaf");
+        let sibling = folder(&core, "Sibling");
+        let sibling_child = folder(&core, "Sibling Child");
+        let beta = folder(&core, "Beta");
+        let beta_child = folder(&core, "Beta Child");
+        let gamma = folder(&core, "Gamma");
+        let nested_tab = tab(&core, "leaf-tab");
+
+        core.relocate(branch.clone(), DropTarget::Inside, alpha.clone())
+            .unwrap();
+        core.relocate(deep.clone(), DropTarget::Inside, branch.clone())
+            .unwrap();
+        core.relocate(leaf.clone(), DropTarget::Inside, deep.clone())
+            .unwrap();
+        core.relocate(nested_tab, DropTarget::Inside, leaf.clone())
+            .unwrap();
+        core.relocate(sibling.clone(), DropTarget::Inside, alpha.clone())
+            .unwrap();
+        core.relocate(sibling_child.clone(), DropTarget::Inside, sibling.clone())
+            .unwrap();
+        core.relocate(beta_child.clone(), DropTarget::Inside, beta.clone())
+            .unwrap();
+
+        let side = core.workspace(String::new());
+        assert_eq!(
+            ids(&side.rows, &branch),
+            vec![
+                alpha.clone(),
+                sibling.clone(),
+                sibling_child.clone(),
+                beta.clone(),
+                beta_child.clone(),
+                gamma.clone(),
+            ]
+        );
+        assert_eq!(
+            ids(&side.rows, &alpha),
+            vec![beta.clone(), beta_child.clone(), gamma.clone()]
+        );
+
+        for forbidden in [&branch, &deep, &leaf] {
+            assert!(
+                core.relocate(branch.clone(), DropTarget::Inside, forbidden.clone())
+                    .is_err()
+            );
+        }
+        core.relocate(branch, DropTarget::Inside, sibling).unwrap();
+    }
+
+    #[test]
+    fn move_folders_keeps_all_nested_destinations_for_a_tab_move() {
+        let home = tempfile::tempdir().unwrap();
+        let core = Session::desktop(home.path(), None).unwrap();
+        let alpha = folder(&core, "Alpha");
+        let nested = folder(&core, "Nested");
+        let deep = folder(&core, "Deep");
+        let beta = folder(&core, "Beta");
+        let beta_child = folder(&core, "Beta Child");
+        let page = tab(&core, "page");
+        let essential = tab(&core, "essential");
+        let split_mate = tab(&core, "mate");
+
+        core.relocate(nested.clone(), DropTarget::Inside, alpha.clone())
+            .unwrap();
+        core.relocate(deep.clone(), DropTarget::Inside, nested.clone())
+            .unwrap();
+        core.relocate(beta_child.clone(), DropTarget::Inside, beta.clone())
+            .unwrap();
+        core.relocate(page.clone(), DropTarget::Inside, nested.clone())
+            .unwrap();
+        core.relocate(essential.clone(), DropTarget::Essentials, String::new())
+            .unwrap();
+        core.split_tabs(page.clone(), split_mate, false).unwrap();
+
+        let side = core.workspace(String::new());
+        let expected = vec![alpha, nested, deep.clone(), beta, beta_child];
+        assert_eq!(ids(&side.rows, &page), expected);
+        assert_eq!(ids(&side.rows, &essential), expected);
+
+        core.relocate(page, DropTarget::Inside, deep).unwrap();
     }
 }
