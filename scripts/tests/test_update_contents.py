@@ -222,18 +222,21 @@ class LadybirdLab(unittest.TestCase):
         changed=False,
         checksum=False,
         tail=b"",
+        helper=None,
     ):
         stream = io.BytesIO()
-        good = hashlib.sha256(b"example").hexdigest()
-        data = b"different" if changed else b"example"
+        app = "runtime/ladybird/bin/mellow-ladybird" if helper is not None else "app"
+        original = helper if helper is not None else b"example"
+        good = hashlib.sha256(original).hexdigest()
+        data = b"different" if changed else original
         recorded = good if checksum else hashlib.sha256(data).hexdigest()
         with tarfile.open(fileobj=stream, mode="w") as archive:
             root = tarfile.TarInfo("Mellow-Ladybird")
             root.type = tarfile.DIRTYPE
             archive.addfile(root)
             for name, value in (
-                ("app", data),
-                ("SHA256SUMS", f"{recorded}  ./app\n".encode()),
+                (app, data),
+                ("SHA256SUMS", f"{recorded}  ./{app}\n".encode()),
             ):
                 entry = tarfile.TarInfo("Mellow-Ladybird/" + name)
                 entry.size = len(value)
@@ -243,10 +246,17 @@ class LadybirdLab(unittest.TestCase):
                 entry.type = kind
                 entry.mode = mode
                 archive.addfile(entry)
-        test_inventory = hashlib.sha256(b"SHA256SUMS\0app\0").hexdigest()
+        test_inventory = hashlib.sha256(f"SHA256SUMS\0{app}\0".encode()).hexdigest()
         lab.check_stream(
-            io.BytesIO(stream.getvalue() + tail), {test_inventory}, {"app": good}
+            io.BytesIO(stream.getvalue() + tail), {test_inventory}, {app: good}
         )
+
+    def test_lab_needs_the_current_comparison_script_even_when_checksums_match(self):
+        target = (lab.ROOT / "crates/compare/src/target.js").read_bytes()
+        prefix = b"\0" * (256 * 1024 - 20)
+        self.examine(helper=prefix + target + b"\0tail")
+        with self.assertRaisesRegex(ValueError, "ladybird-lab.sh --snapshot"):
+            self.examine(helper=prefix + target[:-24] + b"old version\0")
 
     def test_exact_files_and_recorded_checksums(self):
         self.examine()

@@ -29,6 +29,9 @@ runtime="$app/runtime"
 engine="$runtime/ladybird"
 mkdir -p "$engine"/{bin,libexec,lib,share} "$app/scripts"
 
+install -m700 "$build/bin/mellow-ladybird" "$engine/bin/"
+python3 -B scripts/release_ladybird.py <"$engine/bin/mellow-ladybird"
+
 # The site-only binary rejects the browser CLI and has no Ladybird store.
 cargo build --locked --release -p mellow-desktop --features ladybird-site --target-dir target/ladybird/desktop
 install -m700 target/ladybird/desktop/release/mellow-desktop "$runtime/"
@@ -40,7 +43,6 @@ fi
 
 # CMake's build tree points at absolute paths. Give each program and
 # Lagom library the same relative lookup used by upstream installs.
-install -m700 "$build/bin/mellow-ladybird" "$engine/bin/"
 install -m700 "$build"/libexec/ladybird-* "$engine/libexec/"
 origin=\$ORIGIN
 for program in "$engine"/{bin,libexec}/*; do

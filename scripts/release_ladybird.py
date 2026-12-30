@@ -3,6 +3,7 @@
 import hashlib
 import json
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -51,6 +52,27 @@ def pinned_files():
     }
 
 
+def helper_digest(source):
+    # CMake embeds target.js verbatim. Check the actual binary, including
+    # when packaging a snapshot compiled before the last script change.
+    target = (ROOT / "crates/compare/src/target.js").read_bytes()
+    digest = hashlib.sha256()
+    found = False
+    tail = b""
+    while chunk := source.read(256 * 1024):
+        digest.update(chunk)
+        if not found:
+            window = tail + chunk
+            found = target in window
+            tail = window[-len(target):]
+    if not target or not found:
+        raise ValueError(
+            "The Ladybird helper does not contain the current comparison script. "
+            "Run scripts/ladybird-lab.sh --snapshot before packaging."
+        )
+    return digest.hexdigest()
+
+
 def check_stream(stream, inventories, pinned):
     names = set()
     hashes = {}
@@ -89,6 +111,8 @@ def check_stream(stream, inventories, pinned):
                     if item.size > 512 * 1024:
                         raise ValueError("The Ladybird lab file list is too large.")
                     manifest = source.read()
+                elif name == "runtime/ladybird/bin/mellow-ladybird":
+                    hashes[name] = helper_digest(source)
                 else:
                     hashes[name] = hashlib.file_digest(source, "sha256").hexdigest()
         # A second tar stream must not hide an unreviewed tree.
@@ -117,3 +141,10 @@ def check_lab(path):
             check_stream(stream, INVENTORIES, pinned_files())
         if unpack.wait():
             raise ValueError("Couldn’t read the compressed Ladybird lab archive.")
+
+
+if __name__ == "__main__":
+    try:
+        helper_digest(sys.stdin.buffer)
+    except ValueError as error:
+        sys.exit(str(error))
