@@ -94,7 +94,9 @@ impl Browser {
                     .line_height(px(21.))
                     .child(self.date.clone()),
             )
-            .child(div().mt(px(if small { 16. } else { 25. })).child(field));
+            .when(!self.docked() && !self.peek, |info| {
+                info.child(div().mt(px(if small { 16. } else { 25. })).child(field))
+            });
         start.child(info).child(
             div().absolute().right(px(15.)).bottom(px(14.)).child(
                 self.tool(
