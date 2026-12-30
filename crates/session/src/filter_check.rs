@@ -8,7 +8,8 @@ pub enum FilterOutcome {
     Waiting,
     Allowed,
     Blocked,
-    Partial,
+    DirectAllowed,
+    RedirectAllowed,
     Unavailable,
     Invalid,
 }
@@ -26,7 +27,8 @@ impl FilterReport {
         let result = |control, via, direct, redirected| match (control, via, direct, redirected) {
             (1, 1, 1, 1) => Allowed,
             (1, 1, 0, 0) => Blocked,
-            (1, 1, 1, 0) | (1, 1, 0, 1) => Partial,
+            (1, 1, 1, 0) => DirectAllowed,
+            (1, 1, 0, 1) => RedirectAllowed,
             _ => Invalid,
         };
         let (scripts, worker) = match (c.worker_result, c.page, c.ready) {
@@ -130,14 +132,17 @@ mod tests {
         c.worker_redirect = 1;
         c.direct = 1;
         c.cosmetic = 1;
-        assert_eq!(observed(c), (Partial, Partial));
+        assert_eq!(observed(c), (DirectAllowed, DirectAllowed));
         c.redirected = 1;
         c.worker_redirected = 1;
         assert_eq!(observed(c), (Allowed, Allowed));
         assert!(FilterReport::read(c).cosmetic);
         c.direct = 0;
-        c.redirected = 0;
+        assert_eq!(observed(c), (RedirectAllowed, Allowed));
         c.worker_direct = 0;
+        assert_eq!(observed(c), (RedirectAllowed, RedirectAllowed));
+        c.redirected = 0;
+        assert_eq!(observed(c), (Blocked, RedirectAllowed));
         c.worker_redirected = 0;
         assert_eq!(observed(c), (Blocked, Blocked));
         c.redirect = 0;

@@ -8,7 +8,8 @@ private fun FilterOutcome.label() =
     when (this) {
         FilterOutcome.ALLOWED -> "both reached the server"
         FilterOutcome.BLOCKED -> "both blocked"
-        FilterOutcome.PARTIAL -> "only one blocked"
+        FilterOutcome.DIRECT_ALLOWED -> "only the direct request got through"
+        FilterOutcome.REDIRECT_ALLOWED -> "only the redirected request got through"
         FilterOutcome.UNAVAILABLE -> "unavailable"
         FilterOutcome.INVALID,
         FilterOutcome.WAITING -> "incomplete"

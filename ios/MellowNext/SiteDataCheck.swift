@@ -496,7 +496,8 @@
       switch value {
       case .blocked: return "Blocked"
       case .allowed: return "Allowed"
-      case .partial: return "Partly blocked"
+      case .directAllowed: return "Only direct request allowed"
+      case .redirectAllowed: return "Only redirected request allowed"
       case .waiting: return "Incomplete"
       case .unavailable: return "Unavailable"
       case .invalid: return "Inconclusive"

@@ -101,7 +101,7 @@ class FilterTrialTest {
     @Test
     fun aPassNeedsBothControlsAndThePrivateTabMustStayUnfiltered() {
         fun sample(step: FilterStep, report: FilterReport) = FilterSample(step, report).status
-        for (value in listOf(PARTIAL, WAITING, INVALID)) {
+        for (value in listOf(DIRECT_ALLOWED, REDIRECT_ALLOWED, WAITING, INVALID)) {
             assertEquals(
                 CheckStatus.Failed,
                 sample(FilterStep.First, FilterReport(value, BLOCKED, false)),
