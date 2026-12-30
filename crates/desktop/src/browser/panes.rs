@@ -165,7 +165,7 @@ impl Browser {
             )
     }
 
-    fn pane(&self, id: String, bounds: Rect, cx: &mut Cx) -> Stateful<Div> {
+    fn pane(&self, id: String, bounds: Rect, _window: &mut Window, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
         let selected = self.active == id;
         let radius = px(
@@ -261,6 +261,12 @@ impl Browser {
         if let Some(ticket) = page.attachment {
             return card.child(self.attachment_view(&id, ticket, cx));
         }
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        let native = page.native_view(_window, cx);
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        let mounted = native.is_some();
+        #[cfg(not(all(target_os = "macos", feature = "mac-webkit-tabs")))]
+        let mounted = false;
         if let Some(image) = &page.image {
             card = card.child(
                 img(image.clone())
@@ -270,8 +276,12 @@ impl Browser {
                     .object_fit(ObjectFit::Fill)
                     .rounded(radius),
             );
-        } else {
+        } else if !mounted {
             card = card.child(center().size_full().child(self.site_icon(&id, 27.)));
+        }
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        if let Some(view) = native {
+            card = card.child(self.native_tab(&id, view, cx));
         }
         card = card.children(accessibility::document(page, selected, cx));
         if !self.presenting() && self.layout.is_some() && selected {
@@ -317,6 +327,10 @@ impl Browser {
                     .truncate()
                     .child(note),
             );
+        }
+        if mounted {
+            // The focused AppKit view owns text input, selection and IME.
+            return card;
         }
         if selected
             && self.question.is_none()
@@ -406,7 +420,7 @@ impl Browser {
     pub(super) fn draw_pages(
         &mut self,
         mut root: Stateful<Div>,
-        w: &Window,
+        w: &mut Window,
         cx: &mut Cx,
     ) -> Stateful<Div> {
         let rects = self.rectangles();
@@ -443,7 +457,7 @@ impl Browser {
             } else {
                 None
             };
-            root = root.child(self.pane(id, bounds, cx)).children(zone);
+            root = root.child(self.pane(id, bounds, w, cx)).children(zone);
         }
         if !self.presenting()
             && let Some(grid) = &self.layout

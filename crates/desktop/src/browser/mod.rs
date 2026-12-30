@@ -2,6 +2,8 @@
 //! canvas. Everything that persists on screen lives in one sidebar.
 mod accessibility;
 mod address_move;
+#[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+mod apple;
 mod capture;
 mod close;
 mod command;
@@ -163,6 +165,8 @@ impl Browser {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Self {
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        apple::bindings(cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let prefs = core.preferences();

@@ -1,4 +1,31 @@
 use super::*;
+
+#[cfg(any(test, all(target_os = "macos", feature = "mac-webkit-tabs")))]
+pub(super) const NATIVE_SHORTCUTS: &[&str] = &[
+    "cmd-t",
+    "cmd-shift-t",
+    "cmd-l",
+    "cmd-k",
+    "cmd-r",
+    "cmd-shift-r",
+    "cmd-w",
+    "cmd-f",
+    "cmd-e",
+    "cmd-b",
+    "cmd-h",
+    "cmd-j",
+    "cmd-n",
+    "cmd-shift-n",
+    "cmd-shift-l",
+    "cmd-shift-s",
+    "cmd-,",
+    "cmd-=",
+    "cmd--",
+    "cmd-0",
+    "cmd-shift-[",
+    "cmd-shift-]",
+];
+
 pub(super) fn flags(m: Modifiers) -> u32 {
     (if m.shift { 2 } else { 0 })
         | (if m.control { 4 } else { 0 })
@@ -628,6 +655,24 @@ impl Browser {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_browser_shortcuts_leave_standard_text_editing_with_appkit() {
+        let keys = super::NATIVE_SHORTCUTS;
+        let mut seen = std::collections::BTreeSet::new();
+        for &key in keys {
+            let press = gpui::Keystroke::parse(key).unwrap();
+            assert!(press.modifiers.platform && !press.modifiers.alt);
+            assert!(!matches!(
+                press.key.as_str(),
+                "a" | "x" | "c" | "v" | "z" | "y"
+            ));
+            assert!(seen.insert((press.key, press.modifiers.shift)));
+        }
+        for required in ["cmd-t", "cmd-l", "cmd-w", "cmd-e", "cmd-shift-l"] {
+            assert!(keys.contains(&required));
+        }
+    }
+
     use super::{Keystroke, Modifiers, Web, choice_index, key, shortcut, system_key};
 
     #[test]

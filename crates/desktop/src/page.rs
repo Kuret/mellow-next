@@ -254,22 +254,32 @@ impl Adapters {
         if mellow_host::webkit_helper().is_some() {
             adapters.0 |= Self::WEBKIT;
         }
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        if apple::available() {
+            adapters.0 |= Self::WEBKIT;
+        }
         adapters
     }
 
     pub fn for_comparison(self, _url: &str, private: bool) -> Self {
-        if private {
-            return self;
-        }
+        // A named store never opts a private comparison into WKWebView.
+        // The comparison has its own disposable, origin-pinned policy.
         #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
-        if comparison::allows_webkit(_url) {
-            return Self(self.0 | Self::WEBKIT);
+        let candidates = if !private && comparison::allows_webkit(_url) {
+            Self(self.0 | Self::WEBKIT)
+        } else {
+            Self(self.0 & !Self::WEBKIT)
+        };
+        #[cfg(not(all(target_os = "macos", feature = "mac-webkit")))]
+        let candidates = self;
+        if private {
+            return candidates;
         }
         #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
         if mellow_host::ladybird_fixture(_url).is_some() {
             return Self(self.0 | Self::LADYBIRD);
         }
-        self
+        candidates
     }
 
     // Only the guide entry point opts in. A URL alone (including one
@@ -605,6 +615,13 @@ impl Page {
         if let Some(tab) = &mut self.native {
             tab.advance(self.bounds);
         }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+    pub fn native_gesture(&mut self) {
+        self.keep_current();
+        self.document.local_action();
+        self.touched = Instant::now();
     }
 
     pub fn engine_label(&self) -> String {
@@ -1322,6 +1339,21 @@ mod tests {
         }
         assert_eq!(local.for_comparison("http://example.test/", false), local);
         assert_eq!(local.resolve("WebKit"), "Chromium");
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        {
+            assert_eq!(
+                Adapters(7).for_comparison("https://example.test/", true),
+                local
+            );
+            assert_eq!(
+                Adapters(7).for_comparison("http://example.test/", false),
+                local
+            );
+            assert_eq!(
+                Adapters(7).for_comparison("https://example.test/", false),
+                Adapters(7)
+            );
+        }
     }
 
     #[test]
