@@ -233,6 +233,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   private var ready = false
   private var queued: URL?
   private var showing = false
+  private var suspended = false
   weak var mounted: UIView?
 
   init(_ page: BrowserPage, in browser: Browsing) {
@@ -343,9 +344,13 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     view.closeAllMediaPresentations(completionHandler: nil)
   }
 
+  // WebKit balances suspend and resume requests. Send each change once,
+  // or a page suspended twice stays silent after a single resume.
   func updatePlayback() {
-    view.setAllMediaPlaybackSuspended(
-      !showing || page?.mediaSuspended == true, completionHandler: nil)
+    let suspend = !showing || page?.mediaSuspended == true
+    guard suspend != suspended else { return }
+    suspended = suspend
+    view.setAllMediaPlaybackSuspended(suspend, completionHandler: nil)
   }
 
   func destroy() {
