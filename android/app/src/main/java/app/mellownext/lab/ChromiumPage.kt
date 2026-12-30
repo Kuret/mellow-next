@@ -101,16 +101,22 @@ internal const val HISTORY_PAGES = 2
 
 // A cached document can only keep its own sharing and edit decisions when the
 // native navigation listener identifies it. Call after registering that listener.
+// WebKit 1.18 checks both experimental versions at runtime, but omits
+// those constants from the WebViewSupportFeature list used by lint.
+@SuppressLint("WrongConstant")
 @androidx.annotation.OptIn(WebSettingsCompat.ExperimentalBackForwardCacheSettings::class)
 private fun enableHistoryCache(view: WebView) {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) return
     if (
-        !WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE) ||
-            !WebViewFeature.isFeatureSupported(
-                WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V3
-            ) ||
-            !WebViewFeature.isFeatureSupported(
-                WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V4
-            )
+        !WebViewFeature.isFeatureSupported(
+            WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V3
+        )
+    )
+        return
+    if (
+        !WebViewFeature.isFeatureSupported(
+            WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V4
+        )
     )
         return
     val manager = view.context.getSystemService(ActivityManager::class.java) ?: return
