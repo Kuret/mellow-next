@@ -106,6 +106,31 @@ impl Pump {
     }
 }
 
+// With the external pump CEF only runs Chromium tasks. The embedder
+// must also dispatch OS events for native windows, including DevTools.
+pub(super) fn run() {
+    #[cfg(target_os = "linux")]
+    native_events();
+    cef::do_message_loop_work();
+}
+
+#[cfg(target_os = "linux")]
+fn native_events() {
+    #[link(name = "glib-2.0")]
+    unsafe extern "C" {
+        fn g_main_context_iteration(context: *mut std::ffi::c_void, may_block: i32) -> i32;
+    }
+
+    // Bound a busy stream so commands and CEF timers still get a turn.
+    for _ in 0..8 {
+        // SAFETY: null selects the default context on this UI thread,
+        // and FALSE requests a nonblocking iteration.
+        if unsafe { g_main_context_iteration(std::ptr::null_mut(), 0) } == 0 {
+            break;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

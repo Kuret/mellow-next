@@ -161,7 +161,7 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
     let mut highest = 0;
     loop {
         let turn = pump.begin();
-        do_message_loop_work();
+        pump::run();
         // End the entire process before the host accepts a retry. A live
         // pool with no working extension cannot serve any new view.
         #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
@@ -226,7 +226,7 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
     }
     let deadline = Instant::now() + Duration::from_secs(2);
     while views.values().any(|v| !v.closed()) && Instant::now() < deadline {
-        do_message_loop_work();
+        pump::run();
         thread::sleep(Duration::from_millis(2));
     }
     Ok(())

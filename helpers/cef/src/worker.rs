@@ -847,7 +847,7 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
     let mut view = view::View::new(size, page, output, web, filtering, profile.as_mut())?;
     while !view.closed() {
         let turn = pump.begin();
-        do_message_loop_work();
+        pump::run();
         view.tick();
         match pump.wait(&commands, turn) {
             Ok(Control::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -858,7 +858,7 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
     view.close();
     let deadline = Instant::now() + Duration::from_secs(2);
     while !view.closed() && Instant::now() < deadline {
-        do_message_loop_work();
+        pump::run();
         thread::sleep(Duration::from_millis(2));
     }
     Ok(())
