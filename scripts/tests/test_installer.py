@@ -1,6 +1,7 @@
 import io
 import os
 import runpy
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -37,6 +38,11 @@ cp "$TEST_ARCHIVES/${{3##*/}}" "$2" """,
         path = self.root / name
         path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
         path.chmod(0o700)
+
+    def small_path(self, *tools):
+        for tool in tools:
+            (self.root / tool).symlink_to(shutil.which(tool, path=os.defpath))
+        return str(self.root)
 
     def build(self, version, missing=None, broken=None):
         for arch, name in builder["ARCHIVES"].items():
@@ -86,41 +92,42 @@ cp "$TEST_ARCHIVES/${{3##*/}}" "$2" """,
         self.script = (command + "\n").encode()
         return installer
 
-    def test_command_verifies_the_script_before_running_it(self):
+    def verify_script(self, path=None):
         installer = self.command()
         folder = self.root / "temp with ' $HOME"
         folder.mkdir()
         original = installer.read_bytes()
         installer.write_bytes(b"echo unverified > unverified\n")
-        result = self.install(TMPDIR=folder, success=False)
+        result = self.install(TMPDIR=folder, path=path, success=False)
         self.assertIn(b"checksum mismatch", result.stderr)
         self.assertFalse((self.root / "unverified").exists())
         self.assertEqual(list(folder.iterdir()), [])
         self.assertFalse(self.dest.exists())
         installer.write_bytes(original)
-        self.install(TMPDIR=folder)
+        self.install(TMPDIR=folder, path=path)
         self.assertEqual(list(folder.iterdir()), [])
         self.version("X64-v1")
+
+    def test_command_verifies_the_script_before_running_it(self):
+        self.verify_script()
 
     def test_command_rejects_an_interrupted_download(self):
         self.command()
         self.mock("curl", 'cp "$TEST_ARCHIVES/install.sh" "$3"; exit 18')
         folder = self.root / "temp"
         folder.mkdir()
-        self.install(TMPDIR=folder, success=False)
+        result = self.install(TMPDIR=folder, success=False)
+        self.assertIn(b"download failed", result.stderr)
         self.assertFalse(self.dest.exists())
         self.assertEqual(list(folder.iterdir()), [])
 
     def test_command_runs_with_wget_in_a_small_shell_environment(self):
-        import shutil
-
         self.command()
         (self.root / "curl").unlink()
-        for tool in [
+        self.small_path(
             "sh", "sha256sum", "mktemp", "mkdir", "pwd", "stat", "id",
             "tar", "gzip", "ln", "mv", "cmp", "readlink", "rm", "cp",
-        ]:
-            (self.root / tool).symlink_to(shutil.which(tool, path=os.defpath))
+        )
         self.mock(
             "wget",
             f"""[ "$1" = -q ] && [ "$2" = -O ] && [ "$4" = "{BASE}/${{4##*/}}" ] || exit 1
@@ -128,6 +135,40 @@ cp "$TEST_ARCHIVES/${{4##*/}}" "$3" """,
         )
         self.install(cpu="aarch64", path=str(self.root))
         self.version("ARM64-v1")
+
+    def test_command_verifies_the_script_with_only_openssl(self):
+        path = self.small_path(
+            "sh", "openssl", "mktemp", "mkdir", "pwd", "stat", "id",
+            "tar", "gzip", "ln", "mv", "cmp", "readlink", "rm", "cp",
+        )
+        self.verify_script(path)
+
+    def test_command_reports_a_missing_hash_tool(self):
+        self.command()
+        path = self.small_path("sh", "mktemp", "rm", "cp")
+        result = self.install(path=path, success=False)
+        self.assertIn(b"sha256sum or OpenSSL", result.stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_command_reports_a_missing_download_tool(self):
+        self.command()
+        (self.root / "curl").unlink()
+        path = self.small_path("sh", "mktemp", "rm", "sha256sum")
+        result = self.install(path=path, success=False)
+        self.assertIn(b"curl or wget", result.stderr)
+        self.assertFalse(self.dest.exists())
+
+    def test_command_rejects_a_failed_wget_download(self):
+        self.command()
+        (self.root / "curl").unlink()
+        self.small_path("sh", "sha256sum", "mktemp", "rm", "cp")
+        self.mock("wget", 'cp "$TEST_ARCHIVES/install.sh" "$3"; exit 8')
+        folder = self.root / "temp"
+        folder.mkdir()
+        result = self.install(TMPDIR=folder, path=str(self.root), success=False)
+        self.assertIn(b"download failed", result.stderr)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(list(folder.iterdir()), [])
 
     def test_upgrades_all_tools_together_without_touching_data(self):
         self.install()
