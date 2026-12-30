@@ -458,6 +458,7 @@ func exerciseBrowser() async throws {
   try await exerciseProtectedSiteStorage()
   try await exerciseRestoredDrafts()
   try await exerciseProtectedWindow()
+  try await exerciseColdStart()
   print("Swift browser state checks passed")
 }
 
@@ -1673,6 +1674,274 @@ private func exerciseProtectedWindow() async throws {
   precondition(access.child == nil && access.prompt == nil && cancelled.password.isEmpty)
   ordinary.dispose()
 }
+/// Stops and reopens the app on one synthetic profile. A separate Space is
+/// current at the stop. The ordinary window keeps its own Space and tab.
+@MainActor
+private struct ColdStart {
+  struct Stay {
+    let home: String
+    let work: String
+    let tab: String
+    let other: String
+    let space: String
+    let note: String
+  }
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let phrase = "cedar trees under the snow"
+
+  func remove() { try? FileManager.default.removeItem(at: directory) }
+
+  // The profile stays locked until the previous launch releases its session.
+  func connect() async throws -> Session {
+    for _ in 1...500 {
+      if let session = try? Session.open(directory: directory.path, profile: nil) {
+        return session
+      }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    fatalError("The previous launch still holds this profile")
+  }
+
+  /// Reads a tab in Work, enters a separate Space and stops there. A peer's
+  /// change arrives while that Space covers the ordinary window.
+  func stop(
+    protected: Bool = false, split: Bool = false, draft: Bool = false,
+    change: @MainActor (Session, Stay) throws -> Void = { _, _ in },
+    check: @MainActor (Browsing, Stay) -> Void = { _, _ in }
+  ) async throws -> Stay {
+    let root = try await connect()
+    let ordinary = Browsing(session: root)
+    let access = ordinary.access!
+    let home = ordinary.side.spaceId
+    let work = try root.createSpace(title: "Work")
+    let tab = try root.openUrl(space: work, url: "https://lake.test/plan").id
+    let other = try root.openUrl(space: work, url: "https://lake.test/map").id
+    if split {
+      try root.splitTabs(first: tab, second: other, stacked: false)
+      ordinary.wide = true
+    }
+    ordinary.refresh()
+    ordinary.choose(work)
+    ordinary.select(tab)
+    precondition(ordinary.panes == (split ? [tab, other] : [tab]))
+    for id in ordinary.panes {
+      let page = ordinary.pages[id]!
+      ordinary.commit(page, url: page.url, share: true)
+      ordinary.finished(page, title: "Lake", success: true)
+    }
+    await ordinary.drain()
+    if draft { ordinary.active!.input() }
+
+    if protected {
+      access.start(title: "Diary")
+      let request = access.prompt!
+      for _ in 1...2 {
+        request.password = phrase
+        await access.submit(request)
+      }
+    } else {
+      access.open(nil, title: "Journal", from: ordinary)
+      await ordinary.drain()
+    }
+    guard let child = access.current, child !== ordinary else { fatalError("Missing Space") }
+    precondition(child.protectedSpace == protected)
+    child.submit("https://private.test/note")
+    await child.drain()
+    let stay = Stay(
+      home: home, work: work, tab: tab, other: other, space: child.activeSpace,
+      note: child.selected)
+    precondition(!stay.note.isEmpty)
+    // The separate Space saves its selection in its own profile.
+    precondition(root.preferences().spaceId == work && root.preferences().selectedTab == tab)
+
+    try change(root, stay)
+    // The app refreshes both windows on each frame.
+    access.poll()
+    ordinary.refresh()
+    await ordinary.drain()
+    precondition(access.current === child && child.selected == stay.note)
+    check(ordinary, stay)
+    await child.icons.drain()
+    await ordinary.icons.drain()
+    ordinary.dispose()
+    return stay
+  }
+
+  /// Syncs a change before the next launch creates its window.
+  func edit(_ change: @MainActor (Session) throws -> Void) async throws {
+    try change(try await connect())
+  }
+
+  /// A launch shows the ordinary window. It loads no page, asks for no
+  /// password and keeps separate Spaces out of the switcher.
+  func launch(_ stay: Stay, space: String, tab: String) async throws -> Browsing {
+    let ordinary = Browsing(session: try await connect())
+    let access = ordinary.access!
+    precondition(access.current === ordinary && access.prompt == nil)
+    precondition(ordinary.visibleSpaces.allSatisfy { $0.kind == .ordinary })
+    precondition(!ordinary.visibleSpaces.contains { $0.id == stay.space })
+    precondition(ordinary.side.spaceId == space && ordinary.selected == tab)
+    precondition(ordinary.side.item(stay.note) == nil)
+    precondition(ordinary.pages.isEmpty && ordinary.recovered.isEmpty && ordinary.message == nil)
+    return ordinary
+  }
+}
+
+@MainActor
+private func exerciseColdStart() async throws {
+  for protected in [false, true] {
+    // Nothing changed. The last ordinary tab waits for a tap. The separate
+    // Space still has its own tab once the user opens it again.
+    do {
+      let app = ColdStart()
+      defer { app.remove() }
+      let stay = try await app.stop(protected: protected)
+      let ordinary = try await app.launch(stay, space: stay.work, tab: stay.tab)
+      defer { ordinary.dispose() }
+      let access = ordinary.access!
+      if protected {
+        access.start(ordinary.session.protectedSpaces().first { $0.id == stay.space }!)
+        let request = access.prompt!
+        request.password = app.phrase
+        await access.submit(request)
+      } else {
+        access.open(stay.space, title: "", from: ordinary)
+        await ordinary.drain()
+      }
+      let child = access.current!
+      precondition(child !== ordinary && child.activeSpace == stay.space)
+      precondition(child.selected == stay.note && child.pages.isEmpty)
+      access.main(from: child)
+      precondition(access.current === ordinary && ordinary.selected == stay.tab)
+      ordinary.select(stay.tab)
+      precondition(ordinary.active?.url == "https://lake.test/plan")
+      await ordinary.drain()
+    }
+
+    // A peer moves the loaded tab behind the separate Space. The ordinary
+    // window follows it, and so does the next launch.
+    do {
+      let app = ColdStart()
+      defer { app.remove() }
+      let stay = try await app.stop(
+        protected: protected,
+        change: { try $0.relocate(item: $1.tab, placement: .space, anchor: $1.home) },
+        check: { ordinary, stay in
+          precondition(ordinary.side.spaceId == stay.home && ordinary.selected == stay.tab)
+          precondition(ordinary.active?.closed == false && ordinary.recovered.isEmpty)
+        })
+      let ordinary = try await app.launch(stay, space: stay.home, tab: stay.tab)
+      ordinary.dispose()
+    }
+
+    // A peer closes it instead. The next launch shows the start page in Work.
+    do {
+      let app = ColdStart()
+      defer { app.remove() }
+      let stay = try await app.stop(
+        protected: protected, change: { try $0.closeTab(tab: $1.tab) },
+        check: { ordinary, stay in
+          precondition(ordinary.side.spaceId == stay.work && ordinary.selected.isEmpty)
+        })
+      let ordinary = try await app.launch(stay, space: stay.work, tab: "")
+      precondition(ordinary.side.item(stay.other) != nil)
+      ordinary.dispose()
+    }
+  }
+
+  // A draft in the closed tab is Recovered until the app stops.
+  do {
+    let app = ColdStart()
+    defer { app.remove() }
+    let stay = try await app.stop(
+      draft: true, change: { try $0.closeTab(tab: $1.tab) },
+      check: { ordinary, _ in
+        precondition(ordinary.recovered == [ordinary.selected])
+        precondition(ordinary.active?.edited == true && ordinary.active?.closed == false)
+      })
+    let ordinary = try await app.launch(stay, space: stay.work, tab: "")
+    ordinary.dispose()
+  }
+
+  // On iPad the neighboring pane takes the focus and keeps it.
+  do {
+    let app = ColdStart()
+    defer { app.remove() }
+    let stay = try await app.stop(
+      split: true, change: { try $0.closeTab(tab: $1.tab) },
+      check: { ordinary, stay in precondition(ordinary.selected == stay.other) })
+    let ordinary = try await app.launch(stay, space: stay.work, tab: stay.other)
+    ordinary.wide = true
+    precondition(ordinary.panes == [stay.other])
+    ordinary.dispose()
+  }
+
+  // The change syncs while no window is showing the tab. A page that isn't
+  // loaded doesn't take the user to another Space.
+  do {
+    let app = ColdStart()
+    defer { app.remove() }
+    let stay = try await app.stop()
+    try await app.edit { try $0.relocate(item: stay.tab, placement: .space, anchor: stay.home) }
+    let ordinary = try await app.launch(stay, space: stay.work, tab: "")
+    ordinary.choose(stay.home)
+    ordinary.select(stay.tab)
+    precondition(ordinary.active?.url == "https://lake.test/plan")
+    await ordinary.drain()
+    ordinary.dispose()
+  }
+
+  // The tab and then its whole Space are gone. Fall back to the first Space.
+  do {
+    let app = ColdStart()
+    defer { app.remove() }
+    let stay = try await app.stop()
+    try await app.edit { root in
+      try root.closeTab(tab: stay.tab)
+      try root.closeTab(tab: stay.other)
+      try root.removeSpace(space: stay.work)
+    }
+    let ordinary = try await app.launch(stay, space: stay.home, tab: "")
+    ordinary.dispose()
+  }
+
+  // The change arrives after launch, before the user opens the restored tab.
+  for moved in [true, false] {
+    let app = ColdStart()
+    defer { app.remove() }
+    let stay = try await app.stop()
+    let ordinary = try await app.launch(stay, space: stay.work, tab: stay.tab)
+    let root = ordinary.session
+    if moved {
+      try root.relocate(item: stay.tab, placement: .space, anchor: stay.home)
+    } else {
+      try root.closeTab(tab: stay.tab)
+    }
+    ordinary.refresh()
+    await ordinary.drain()
+    precondition(ordinary.side.spaceId == stay.work && ordinary.selected.isEmpty)
+    precondition(ordinary.pages.isEmpty && ordinary.message == nil)
+    ordinary.dispose()
+  }
+
+  // The restored split still shows its other pane, without loading it.
+  do {
+    let app = ColdStart()
+    defer { app.remove() }
+    let stay = try await app.stop(split: true)
+    let ordinary = try await app.launch(stay, space: stay.work, tab: stay.tab)
+    ordinary.wide = true
+    precondition(ordinary.panes == [stay.tab, stay.other])
+    try ordinary.session.closeTab(tab: stay.tab)
+    ordinary.refresh()
+    await ordinary.drain()
+    precondition(ordinary.selected == stay.other && ordinary.panes == [stay.other])
+    precondition(ordinary.pages.isEmpty)
+    precondition(ordinary.session.preferences().selectedTab == stay.other)
+    ordinary.dispose()
+  }
+}
+
 @MainActor
 private func exerciseZenPartitions() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
