@@ -5,7 +5,9 @@ import android.widget.FrameLayout
 import app.mellownext.core.Action
 import app.mellownext.core.FilterOutcome
 import app.mellownext.core.FilterReport
+import app.mellownext.core.Page
 import app.mellownext.core.Session
+import app.mellownext.core.Visit
 import java.io.File
 import kotlinx.coroutines.*
 
@@ -35,7 +37,19 @@ internal suspend fun filterVisit(
     isolated: Boolean,
     records: StorageRecords,
     sample: suspend (MobileTab, String) -> FilterReport,
-): FilterReport {
+): FilterReport =
+    checkVisit(session, engine, isolated, records, Session::filterPage) { _, tab, id, _ ->
+        sample(tab, id)
+    }
+
+internal suspend fun <T> checkVisit(
+    session: Session,
+    engine: Engine,
+    isolated: Boolean,
+    records: StorageRecords,
+    create: (Session) -> Page,
+    sample: suspend (BrowserState, MobileTab, String, Visit) -> T,
+): T {
     val profiles = engine == Engine.Chromium
     val spaces = BrowserPartitions(BrowserState(session, profiles = profiles))
     try {
@@ -44,7 +58,7 @@ internal suspend fun filterVisit(
         check(state.separate == isolated)
         val (probe, visit) =
             withContext(Dispatchers.IO) {
-                val probe = session.filterPage()
+                val probe = create(session)
                 val opened = state.core.openUrl(state.side.spaceId, probe.url)
                 if (profiles) state.core.perform(Action.TAB_ENGINE, opened.id, engine.name)
                 probe to opened
@@ -61,7 +75,7 @@ internal suspend fun filterVisit(
             else check(tab.sites === sites)
             records.record(sites, engine)
         }
-        return sample(tab, probe.id)
+        return sample(state, tab, probe.id, visit)
     } finally {
         spaces.close()
     }
