@@ -132,9 +132,9 @@ Your local tabs stay in their own profile. Use **Switch to local tabs** or **Swi
 
 After this device wakes or the network changes, Mellow Next checks the relay connection and sends any pending changes. If you chose **Work offline**, or if sync paused because of a problem, sync stays paused.
 
-Open **Sync** to see how many changes are pending on this device. **Server responded** shows how long ago this device heard from the relay. **Last upload** is how long the relay took to confirm one change. Another device may still need to receive and display it.
+Open **Sync** to see how many changes are pending on this device. **Syncing** means the device is connected and still has changes to send or confirm. **Live** means the connection is open and this device has no changes left to send or confirm. **Server responded** shows how long ago this device heard from the relay. **Last upload** is how long the relay took to confirm one change. Another device may still need to receive and display it.
 
-After five seconds, **Changes pending for** shows how long changes have been waiting. All three times start over when you reopen the profile. An unlocked isolated Space has its own status. If sync pauses, leave the profile intact and check the reason in **Sync** before reconnecting.
+After five seconds, **Changes pending for** shows how long changes have been waiting. All three times start over when you reopen the profile. An unlocked isolated Space has its own status. At startup it waits for the connection for ordinary Spaces to verify the server. If the server is unreachable, the Space shows **Reconnecting** and keeps your changes on this device. If sync pauses, leave the profile intact and check the reason in **Sync** before reconnecting.
 
 **Sync paused** can apply to a single Space. If a change arrives while the Space is locked and Mellow Next still can’t read it after you unlock, you can still see the last verified tabs and your own edits. Other Spaces continue to sync. Keep the affected profile and check for a newer browser build.
 
