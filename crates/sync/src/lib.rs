@@ -12,7 +12,7 @@ pub use replica::{Binding, LostEdit, Replica};
 mod client;
 mod frames;
 mod health;
-pub use frames::{FrameCheck, FrameSample};
+pub use frames::{FrameCheck, FrameHistory, FrameReading, FrameSample};
 pub use health::{Health, Interruption};
 mod transport;
 pub use client::{Client, Connection, Profile, Snapshot};

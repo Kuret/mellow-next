@@ -7,6 +7,7 @@ use mellow_wire::{
     frames::{LIFETIME, Reply, Request},
 };
 use std::{
+    collections::{BTreeMap, VecDeque},
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -32,12 +33,28 @@ pub struct FrameSample {
     pub slowest: Option<Duration>,
 }
 
+const HISTORY: usize = 32;
+
+/// A snapshot from one opt-in check. Neither the device nor the operation
+/// identifiers leave the monitor in the exported history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameHistory {
+    pub total: usize,
+    pub edits: Vec<FrameReading>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameReading {
+    pub revision: Option<Seq>,
+    /// Viewer numbers are assigned in order of appearance in this report.
+    pub replies: Vec<(usize, Duration)>,
+}
+
 struct Edit {
     op: Id,
     start: Instant,
     seq: Option<Seq>,
-    peers: Vec<Id>,
-    slowest: Option<Duration>,
+    replies: Vec<(Id, Duration)>,
 }
 
 struct Run {
@@ -46,7 +63,8 @@ struct Run {
     wall: SystemTime,
     ready: bool,
     reported: Seq,
-    edit: Option<Edit>,
+    total: usize,
+    edits: VecDeque<Edit>,
 }
 
 #[derive(Default)]
@@ -114,7 +132,8 @@ impl Monitor {
             wall: SystemTime::now(),
             ready: false,
             reported: revision,
-            edit: None,
+            total: 0,
+            edits: VecDeque::new(),
         });
         self.armed.store(true, Ordering::Release);
         self.control.send_replace(Some(Request::Start(id)));
@@ -137,12 +156,15 @@ impl Monitor {
     pub fn written(&self, id: Id, start: Instant, op: Id) {
         self.observing(|run| {
             if run.id == id {
-                run.edit = Some(Edit {
+                if run.edits.len() == HISTORY {
+                    run.edits.pop_front();
+                }
+                run.total = run.total.saturating_add(1);
+                run.edits.push_back(Edit {
                     op,
                     start,
                     seq: None,
-                    peers: Vec::new(),
-                    slowest: None,
+                    replies: Vec::new(),
                 });
             }
         });
@@ -150,9 +172,7 @@ impl Monitor {
 
     pub fn confirmed(&self, op: Id, seq: Seq) {
         self.observing(|run| {
-            if let Some(edit) = &mut run.edit
-                && edit.op == op
-            {
+            if let Some(edit) = run.edits.iter_mut().rev().find(|edit| edit.op == op) {
                 edit.seq.get_or_insert(seq);
             }
         });
@@ -162,17 +182,53 @@ impl Monitor {
         self.observing(|current| match reply {
             Reply::Started(id) if current.id == id => current.ready = true,
             Reply::Frame { run, seq, viewer } if run == current.id && viewer != device => {
-                if let Some(edit) = &mut current.edit
-                    && edit.seq == Some(seq)
-                    && edit.peers.len() < 32
-                    && !edit.peers.contains(&viewer)
+                // A reply in flight for an earlier revision must not be
+                // attributed to the latest local write.
+                if let Some(edit) = current
+                    .edits
+                    .iter_mut()
+                    .rev()
+                    .find(|edit| edit.seq == Some(seq))
+                    && edit.replies.len() < 32
+                    && !edit.replies.iter().any(|(id, _)| *id == viewer)
                 {
-                    edit.peers.push(viewer);
-                    edit.slowest = Some(edit.start.elapsed());
+                    edit.replies.push((viewer, edit.start.elapsed()));
                 }
             }
             _ => (),
         });
+    }
+
+    fn history(&self) -> Option<FrameHistory> {
+        self.observing(|run| {
+            if !run.ready || run.edits.is_empty() {
+                return None;
+            }
+            let mut numbers = BTreeMap::new();
+            let edits = run
+                .edits
+                .iter()
+                .map(|edit| {
+                    let replies = edit
+                        .replies
+                        .iter()
+                        .map(|&(id, elapsed)| {
+                            let next = numbers.len() + 1;
+                            (*numbers.entry(id).or_insert(next), elapsed)
+                        })
+                        .collect();
+                    FrameReading {
+                        revision: edit.seq,
+                        replies,
+                    }
+                })
+                .collect();
+            Some(FrameHistory {
+                total: run.total,
+                edits,
+            })
+        })
+        .flatten()
     }
 
     fn status(&self) -> FrameCheck {
@@ -182,11 +238,11 @@ impl Monitor {
             None if state.available => FrameCheck::Off,
             None => FrameCheck::Unavailable,
             Some(run) if !run.ready => FrameCheck::Starting,
-            Some(run) => FrameCheck::Active(run.edit.as_ref().map(|edit| FrameSample {
+            Some(run) => FrameCheck::Active(run.edits.back().map(|edit| FrameSample {
                 revision: edit.seq,
                 age: edit.start.elapsed(),
-                responses: edit.peers.len(),
-                slowest: edit.slowest,
+                responses: edit.replies.len(),
+                slowest: edit.replies.last().map(|(_, time)| *time),
             })),
         }
     }
@@ -205,6 +261,13 @@ impl Client {
             return FrameCheck::Unavailable;
         }
         self.shared.frames.status()
+    }
+
+    pub fn frame_history(&self) -> Option<FrameHistory> {
+        if self.shared.parent.is_some() || !current(&self.snapshot()) {
+            return None;
+        }
+        self.shared.frames.history()
     }
 
     pub fn enable_frame_check(&self, enabled: bool) {
@@ -258,6 +321,90 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readings_bind_to_the_exact_edit_and_expire_with_the_check() {
+        let monitor = Monitor::default();
+        monitor.connected(true);
+        monitor.start(1);
+        let run = monitor.state.lock().unwrap().run.as_ref().unwrap().id;
+        let device = Id::new_v4();
+        let other = Id::new_v4();
+        let late = Id::new_v4();
+        monitor.received(Reply::Started(run), device);
+        assert!(monitor.history().is_none());
+        let one = Id::new_v4();
+        let two = Id::new_v4();
+        monitor.written(run, Instant::now(), one);
+        monitor.written(run, Instant::now(), two);
+        monitor.confirmed(one, 2);
+        monitor.confirmed(two, 4);
+        let reply = |run, seq, viewer| monitor.received(Reply::Frame { run, seq, viewer }, device);
+        reply(run, 2, other);
+        reply(run, 2, other);
+        reply(run, 2, device);
+        reply(Id::new_v4(), 4, late);
+        reply(run, 3, late);
+        assert!(matches!(
+            monitor.status(),
+            FrameCheck::Active(Some(FrameSample {
+                responses: 0,
+                revision: Some(4),
+                ..
+            }))
+        ));
+        reply(run, 4, late);
+        reply(run, 4, other);
+        let history = monitor.history().unwrap();
+        assert_eq!(history.total, 2);
+        assert_eq!(history.edits.len(), 2);
+        let viewers = |i: usize| {
+            history.edits[i]
+                .replies
+                .iter()
+                .map(|&(n, _)| n)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(viewers(0), [1]);
+        assert_eq!(viewers(1), [2, 1]);
+        for id in [one, two, device, run, late, other] {
+            assert!(!format!("{history:?}").contains(&id.to_string()));
+        }
+        monitor.state.lock().unwrap().run.as_mut().unwrap().wall = SystemTime::now() - LIFETIME;
+        assert!(monitor.history().is_none());
+    }
+
+    #[test]
+    fn a_long_burst_keeps_only_the_last_local_writes() {
+        let monitor = Monitor::default();
+        monitor.connected(true);
+        monitor.start(1);
+        let run = monitor.state.lock().unwrap().run.as_ref().unwrap().id;
+        let device = Id::new_v4();
+        monitor.received(Reply::Started(run), device);
+        for n in 1..=HISTORY * 3 {
+            let op = Id::new_v4();
+            monitor.written(run, Instant::now(), op);
+            monitor.confirmed(op, n as Seq);
+        }
+        monitor.received(
+            Reply::Frame {
+                run,
+                seq: 1,
+                viewer: Id::new_v4(),
+            },
+            device,
+        );
+        let history = monitor.history().unwrap();
+        assert_eq!(history.total, HISTORY * 3);
+        assert_eq!(history.edits.len(), HISTORY);
+        assert_eq!(history.edits[0].revision, Some((HISTORY * 2 + 1) as Seq));
+        assert!(history.edits.iter().all(|edit| edit.replies.is_empty()));
+        monitor.stop();
+        assert!(monitor.history().is_none());
+        monitor.start(1);
+        assert!(monitor.history().is_none());
+    }
 
     #[test]
     fn old_relays_never_get_a_frame_request() {

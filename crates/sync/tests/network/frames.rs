@@ -93,6 +93,14 @@ async fn five_sidebar_checks_never_advance_the_journal() {
             panic!()
         };
         assert!(sample.slowest.unwrap() >= Duration::from_millis(48));
+        let history = author.frame_history().unwrap();
+        assert_eq!(history.total, 1);
+        assert_eq!(history.edits[0].revision, Some(seq));
+        assert_eq!(history.edits[0].replies.len(), 4);
+        assert_eq!(
+            history.edits[0].replies.last().unwrap().1,
+            sample.slowest.unwrap()
+        );
         for viewer in &clients {
             assert_eq!(viewer.snapshot().received, seq);
         }
@@ -103,6 +111,7 @@ async fn five_sidebar_checks_never_advance_the_journal() {
     };
     stopped.enable_frame_check(false);
     assert_eq!(stopped.frame_check(), FrameCheck::Off);
+    assert!(stopped.frame_history().is_none());
     author.edit(page()).unwrap();
     for p in &clients {
         until(p, |s| s.applied == 6 && s.pending == 0).await;
@@ -113,6 +122,7 @@ async fn five_sidebar_checks_never_advance_the_journal() {
     hidden.sidebar_frame(ticket, 6);
     hidden.enable_frame_check(true);
     assert_eq!(hidden.frame_check(), FrameCheck::Unavailable);
+    assert!(hidden.frame_history().is_none());
     let ticket = stale.frame_ticket(6).unwrap();
     stale.enable_frame_check(false);
     ready(stale).await;
@@ -122,9 +132,17 @@ async fn five_sidebar_checks_never_advance_the_journal() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     live.sidebar_frame(ticket, 6);
     responses(author, 6, 1).await;
+    let history = author.frame_history().unwrap();
+    assert_eq!(history.total, 2);
+    assert_eq!(history.edits[0].revision, Some(1));
+    assert_eq!(history.edits[1].revision, Some(6));
+    assert_eq!(history.edits[0].replies.len(), 4);
+    assert_eq!(history.edits[1].replies.len(), 1);
+    assert!((1..=4).contains(&history.edits[1].replies[0].0));
     author.set_online(false);
     until(author, |s| s.connection == Connection::Offline).await;
     assert_eq!(author.frame_check(), FrameCheck::Unavailable);
+    assert!(author.frame_history().is_none());
     author.set_online(true);
     until(author, |s| s.connection == Connection::Connected).await;
     assert_eq!(author.frame_check(), FrameCheck::Off);
