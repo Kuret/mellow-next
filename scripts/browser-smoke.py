@@ -228,7 +228,7 @@ def movie_site(*, leave_page=None, webkit=False, players=1):
 
 
 @contextmanager
-def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, player=None):
+def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, player=None, slow_comparison=None):
     visits = Counter()
     requests = Counter()
 
@@ -358,6 +358,8 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
                 return
             if self.path in ("/compare", "/case/compare"):
                 visits[self.path] += 1
+                if slow_comparison is not None and visits[self.path] == 3:
+                    slow_comparison.wait(15)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("Cache-Control", "no-store")
@@ -371,6 +373,7 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
                   const lane=agent.includes("Ladybird/")?3:CSS.supports("-moz-appearance","none")?1:webkit?2:0;
                   const signal=name=>fetch("/observe/"+lane+"/"+name);
                   signal("ready");
+                  addEventListener("popstate",()=>signal(location.hash?"forward":"back"));
                   const sample=document.createElement("input");
                   sample.id="query";
                   sample.type="search";
@@ -2125,7 +2128,7 @@ def choose_pair():
         comparison_item(5)
 
 
-def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None):
+def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, history=None):
     bounds = left.get()["rect"]
     height = bounds["height"]
 
@@ -2165,10 +2168,68 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None):
     comparison_item(2 if mixed else 1)
     left.title("Compare engines · Mellow Next")
     try:
+        if history is not None:
+            wait("both comparison requests", lambda: visits["/compare"] == 3)
+            checked("wtype", "-s", "150", "-k", "Tab", "-k", "Down", "-s", "60")
+            capture("loading")
+            history.set()
         for x in (480, 840):
             left.pixel("1470d0", x=x, y=50)
         time.sleep(0.6)
         capture("open")
+        if history is not None:
+            # Loading-time keys must not stop input. One trusted click
+            # creates a local history entry in each comparison pane.
+            lead, other = int(mixed), int(not mixed)
+            click(805 if mixed else 299, 117)
+            both("click")
+            time.sleep(0.25)
+            capture("history")
+            checked("wtype", "-M", "alt", "-k", "Left", "-m", "alt")
+            wait("focused Back", lambda: visits[f"/observe/{lead}/back"])
+            time.sleep(0.25)
+            capture("after-back")
+            click(51, 24)
+            wait("sidebar Forward", lambda: visits[f"/observe/{lead}/forward"])
+            time.sleep(0.2)
+            capture("after-forward")
+            for step in ("back", "forward"):
+                assert visits[f"/observe/{lead}/{step}"] == 1, visits
+                assert not visits[f"/observe/{other}/{step}"], visits
+            # Select the other pane without giving the page a click. Its
+            # own history is still at the second entry.
+            click((398, 752)[other], height - 19)
+            time.sleep(0.16)
+            capture("selected")
+            click(23, 24)
+            wait("other pane went back", lambda: visits[f"/observe/{other}/back"] == 1)
+            checked("wtype", "-s", "150", "-M", "alt", "-k", "Right", "-m", "alt")
+            wait("other pane went forward", lambda: visits[f"/observe/{other}/forward"] == 1)
+            key(str(lead + 1))
+            click((232, 590)[lead] + 82, 674)
+            checked("wtype", "-s", "100", "x")
+            wait("test edit", lambda: visits[f"/observe/{lead}/typed"] == 1)
+            click(23, 24)
+            time.sleep(0.23)
+            capture("leave")
+            # Cancel is first and never moves either pane.
+            comparison_item(0)
+            assert all(visits[f"/observe/{i}/back"] == 1 for i in [0, 1])
+            click(23, 24)
+            time.sleep(0.16)
+            comparison_item(1)
+            wait("confirmed Back", lambda: visits[f"/observe/{lead}/back"] == 2)
+            assert visits[f"/observe/{other}/back"] == 1
+            assert visits["/compare"] == 3
+            checked("wtype", "-k", "Escape", "-s", "160")
+            comparison_item(1)
+            left.title(title)
+            right.focus()
+            key("1")
+            right.title(title)
+            assert all(visits[f"/observe/{i}/click"] == 1 for i in [0, 1])
+            print("Back and Forward moved only the focused comparison pane.")
+            return
         # Arming is reversible and can never fall through to a real click.
         key("y", shift=True)
         time.sleep(0.18)
@@ -2623,7 +2684,7 @@ def shell_environment(base, ladybird):
 
 def exercise_pointer(
     root, mixed, links=False, fullscreen=False, groups=False, undo_on_peer=False, linked=False,
-    three=False, four=False, webkit=False, ladybird=False, retry_pane=None
+    three=False, four=False, webkit=False, ladybird=False, retry_pane=None, history=False,
 ):
     width = 1820 if four else 1430 if three else WIDTH
     binary = ROOT / "target/debug/examples/smoke-pointer"
@@ -2632,7 +2693,8 @@ def exercise_pointer(
             "Build the pointer with cargo build -p mellow-wayland --example smoke-pointer."
         )
     change = Event()
-    server = partial(movie_site, players=2) if fullscreen else site
+    gate = Event() if history else None
+    server = partial(movie_site, players=2) if fullscreen else partial(site, slow_comparison=gate)
     with (
         server(leave_page=change, webkit=webkit) as (base, visits, _),
         private_display(root, 2, width) as (start, db),
@@ -2686,8 +2748,8 @@ def exercise_pointer(
             default_engine(mixed, webkit=webkit)
         if three or four:
             return exercise_multi(left, right, send, base, visits, mixed, four)
-        if linked or retry_pane:
-            return exercise_linked(left, right, send, base, visits, mixed, retry_pane)
+        if linked or retry_pane or history:
+            return exercise_linked(left, right, send, base, visits, mixed, retry_pane, gate)
         if groups:
             return exercise_groups(left, right, send, base, visits, mixed, undo_on_peer)
         if fullscreen:
@@ -6545,6 +6607,9 @@ if __name__ == "__main__":
         "--linked", action="store_true", help="test linked input in two local engines"
     )
     mode.add_argument(
+        "--linked-history", action="store_true", help="test local comparison history during a slow load"
+    )
+    mode.add_argument(
         "--retry-pane",
         choices=("Chromium", "Gecko"),
         help="retry one failed comparison pane",
@@ -6617,7 +6682,7 @@ if __name__ == "__main__":
         cli.error("Use scripts/ladybird-window.sh to include Ladybird.")
     if (args.webkit or args.three_engines or args.four_engines) and not os.getenv("MELLOW_WEBKIT"):
         raise SystemExit("Set MELLOW_WEBKIT to the WebKitGTK helper.")
-    if (args.mixed or args.profile_rollback or args.linked or args.retry_pane or args.three_engines or args.four_engines) and not (
+    if (args.mixed or args.profile_rollback or args.linked or args.linked_history or args.retry_pane or args.three_engines or args.four_engines) and not (
         os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
     ):
         raise SystemExit("Set MELLOW_GECKO to the private Gecko renderer.")
@@ -6639,6 +6704,7 @@ if __name__ == "__main__":
                 groups=args.groups,
                 undo_on_peer=args.undo_on_peer,
                 linked=args.linked,
+                history=args.linked_history,
                 retry_pane=args.retry_pane,
                 three=args.three_engines,
                 four=args.four_engines,
@@ -6650,6 +6716,7 @@ if __name__ == "__main__":
             or args.fullscreen
             or args.groups
             or args.linked
+            or args.linked_history
             or args.retry_pane
             or args.three_engines
             or args.four_engines
