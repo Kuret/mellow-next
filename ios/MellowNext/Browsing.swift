@@ -196,12 +196,13 @@ extension Sidebar {
 
 extension Layout {
   func project(_ focused: String, wide: Bool) -> [String] {
-    let ids = panes.map(\.tab)
-    guard wide, ids.count > 1, let index = ids.firstIndex(of: focused) else {
-      return focused.isEmpty ? [] : [focused]
-    }
-    let start = min(index / 2 * 2, ids.count - 2)
-    return Array(ids[start..<(start + 2)])
+    if wide && pair.tabs.contains(focused) { return pair.tabs }
+    return focused.isEmpty ? [] : [focused]
+  }
+
+  var pairDivider: Region? {
+    guard let id = pair.dividerId else { return nil }
+    return dividers.first { $0.id == id }
   }
 }
 
@@ -348,10 +349,8 @@ final class Browsing {
     if selected.isEmpty { return [] }
     return layout?.project(selected, wide: wide) ?? [selected]
   }
-  // A pair projected from a larger grid has no divider of its own.
   var visibleDivider: Region? {
-    guard let layout, layout.panes.count == 2, panes.count == 2 else { return nil }
-    return layout.dividers.first
+    panes.count == 2 ? layout?.pairDivider : nil
   }
   var docked: Bool { wide && !prefs.compact }
 
@@ -528,7 +527,14 @@ final class Browsing {
     side = session.workspacePatch(space: side.spaceId, cursor: side.cursor).applying(to: side)
     pruneSelection()
     if side.item(selected) == nil && !recovered.contains(selected) { selected = "" }
-    layout = session.layout(tab: selected)
+    // A tap in the other pane changes focus within the displayed pair.
+    // Keep that pair on unrelated sidebar updates.
+    let next = session.layout(tab: selected)
+    if layout?.gridId != next?.gridId || layout?.revision != next?.revision
+      || layout?.pair.tabs.contains(selected) != true
+    {
+      layout = next
+    }
   }
 
   func edit(_ action: Action, _ id: String, _ value: String = "") {
@@ -576,13 +582,14 @@ final class Browsing {
     persist()
   }
 
-  func select(_ id: String) {
+  func select(_ id: String, keepingPair: Bool = false) {
     guard side.item(id)?.folder == false || recovered.contains(id) else { return }
+    let keep = keepingPair && panes.contains(id)
     resetSelection()
     reveal = false
     sheet = nil
     selected = id
-    layout = session.layout(tab: id)
+    if !keep { layout = session.layout(tab: id) }
     for key in panes { stage(key) }
     trim(8)
     persist()

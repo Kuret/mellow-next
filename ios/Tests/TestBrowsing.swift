@@ -1933,7 +1933,23 @@ private func exerciseTabPositions() async throws {
   precondition(browser.selected == extra.id && browser.layout?.panes.count == 3)
   precondition(browser.layout?.panes.map(\.tab) == [second.id, extra.id, link.id])
   browser.wide = true
-  precondition(browser.panes.count == 2 && browser.visibleDivider == nil)
+  precondition(browser.panes == [second.id, extra.id])
+  let inner = browser.visibleDivider!
+  let grid = browser.layout!
+  precondition(inner.vertical && inner.id != grid.dividers[0].id)
+  try session.setDivider(
+    grid: grid.gridId, expected: grid.revision, divider: inner.id, percent: 62, stacked: true)
+  browser.refresh()
+  precondition(browser.visibleDivider?.firstPercent == 62)
+  precondition(browser.layout!.dividers[0].firstPercent == grid.dividers[0].firstPercent)
+  browser.select(link.id)
+  precondition(browser.panes == [second.id, link.id] && browser.visibleDivider == nil)
+  browser.select(second.id, keepingPair: true)
+  await browser.drain()
+  browser.refresh()
+  precondition(browser.panes == [second.id, link.id])
+  browser.select(second.id)
+  precondition(browser.panes == [second.id, extra.id] && browser.visibleDivider?.id == inner.id)
   browser.wide = false
   browser.select(second.id)
   precondition(browser.splitDestination(source, on: second.id) == nil)

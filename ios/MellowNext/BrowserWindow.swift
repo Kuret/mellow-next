@@ -42,7 +42,7 @@ private struct PageView: View {
               .foregroundStyle(
                 look.sub)
           }
-          Button("Open page") { browser.select(id) }.buttonStyle(.borderedProminent)
+          Button("Open page") { browser.select(id, keepingPair: true) }.buttonStyle(.borderedProminent)
           if let previous {
             Button("Return to previous page") { browser.select(previous) }
           }
@@ -52,7 +52,7 @@ private struct PageView: View {
     .modifier(PaneDrop(browser: browser, id: id))
     .simultaneousGesture(
       TapGesture().onEnded {
-        if browser.selected != id && page != nil { browser.select(id) }
+        if browser.selected != id && page != nil { browser.select(id, keepingPair: true) }
         if browser.question == nil { page?.dialogsLeft = 3 }
       })
   }
@@ -79,7 +79,7 @@ private struct PaneGroup: View {
   }
 
   private func resize(_ layout: Layout, by translation: CGFloat, range: CGFloat) -> CGFloat {
-    let old = CGFloat(layout.dividers.first?.firstPercent ?? 50) * 0.01
+    let old = CGFloat(layout.pairDivider?.firstPercent ?? 50) * 0.01
     return min(max(old + translation / max(1, range), 0.16), 0.84)
   }
 
@@ -98,7 +98,7 @@ private struct PaneGroup: View {
           .onEnded { event in
             let layout = initial ?? split
             initial = nil
-            guard let line = layout.dividers.first else { return }
+            guard let line = layout.pairDivider else { return }
             let delta = stacked ? event.translation.height : event.translation.width
             let amount = UInt8((resize(layout, by: delta, range: range) * 100).rounded())
             guard amount != line.firstPercent else { return }
@@ -126,7 +126,7 @@ private struct PaneGroup: View {
     GeometryReader { area in
       let split = browser.layout
       let line = browser.visibleDivider
-      let stacked = line?.vertical == true
+      let stacked = keys.count == 2 && split?.pair.vertical == true
       let extent = max(0, (stacked ? area.size.height : area.size.width) - 9)
       let share = (initial ?? split).map { resize($0, by: dragging ?? 0, range: extent) } ?? 0.5
       let span = extent * (line == nil ? 0.5 : share)
