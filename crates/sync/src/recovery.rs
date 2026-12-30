@@ -46,6 +46,8 @@ pub struct ClosedTab {
 /// The split one tab left when it closed on its own, as this device saw it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct Seat {
+    #[serde(default)]
+    grid: Id,
     tree: Pane,
     /// A pair ends with its tab and leaves no layout to compare. Only the
     /// exact tombstones of that close show that its sibling stayed alone.
@@ -155,6 +157,7 @@ impl ClosedTab {
             .map(|(grid, found)| {
                 let pair = matches!(found.tree.clone().detach(id), Some(Pane::Tab { .. }));
                 Seat {
+                    grid: *grid,
                     tree: found.tree.clone(),
                     alone: pair.then(|| {
                         let mut closed = model.closed.clone();
@@ -177,8 +180,9 @@ impl ClosedTab {
         let top = rebind(&mut tree, old, fresh)?;
         let (id, prior) = match seat.tree.clone().detach(old)? {
             rest @ Pane::Split { .. } => {
-                let (id, grid) = model.grids.iter().find(|(_, grid)| grid.tree == rest)?;
-                (grid.space == space).then_some((*id, Some(grid.revision)))?
+                let grid = model.grids.get(&seat.grid)?;
+                (grid.space == space && grid.tree == rest)
+                    .then_some((seat.grid, Some(grid.revision)))?
             }
             Pane::Tab { tab, .. } => {
                 if seat.alone != Some(tombstones(old, &model.closed))

@@ -106,3 +106,30 @@ fn the_same_address_in_every_pane_does_not_make_two_layouts_identical() {
     }
     assert!(!already_restored(&model, &displayed(swapped)));
 }
+
+#[test]
+fn rebuilding_the_same_tree_under_another_grid_does_not_restore_into_it() {
+    let (mut model, [_, tab, _]) = split();
+    let entry = ClosedTab::from_model(&model, tab).unwrap().seated(&model);
+    let fresh = entry.restored_id().unwrap();
+    model.apply(Id::new_v4(), &Command::close(tab)).unwrap();
+    let (&id, current) = model.grids.iter().next().unwrap();
+    let original = current.clone();
+    for (id, prior, tree) in [
+        (id, Some(original.revision), None),
+        (Id::new_v4(), None, Some(original.tree)),
+    ] {
+        model
+            .apply(
+                Id::new_v4(),
+                &Command::Grid {
+                    id,
+                    space: HOME,
+                    prior,
+                    tree,
+                },
+            )
+            .unwrap();
+    }
+    assert!(entry.reseat(&model, fresh).is_none());
+}
