@@ -169,6 +169,10 @@ The desktop preview transfers rendered pixels through local helpers. Chromium us
 
 In the [two-window check](../scripts/browser-smoke.py), a third tab dropped below the left pane appeared there in both Linux windows. Dragging that tab to the right edge of the pane above changed only the left half of the split. **Remove tab from split** kept that tab selected in the other window. Restoring it and choosing **Remove entire split** made no extra page requests. The check passed with Chromium and with Gecko.
 
+In a second run, closing one pane and reopening it on either device restored its position without reloading either neighbor. In the [offline test](../crates/session/src/local/seat_tests.rs), two devices reopened the same pane before reconnecting. Both showed one copy of the tab. Matching layouts used to count as a conflict. That count now stays at zero. If the remaining layout changes, the tab reopens separately.
+
+The [two-device test](../crates/session/src/conflicts/tests.rs) took a tab out of a three-pane split on one device and moved the main divider to 65% on the other. The two remaining panes kept their proportions in either sync order and after a restart. Adjusting the divider that the first device removed still requires review.
+
 The [Fold test](../android/app/src/test/java/app/mellownext/lab/MobileWindowTest.kt) reproduced a drop below the right pane that left the new tab off screen. After the fix, both tabs appeared together. Dragging their divider left the rest of the grid unchanged. The Fold test used Robolectric. The [iPad state tests](../ios/Tests/TestBrowsing.swift) ran on Linux. Both tests kept the draft when the tab left the split. [Physical device checks](HARDWARE.md#run-the-handoff) remain open.
 
 ### Returning to the original viewport
@@ -210,6 +214,8 @@ On X11 with 125% display scaling and 125% page zoom, the same pane size gave Chr
 On a page with wide scrollbars, the hit test in Chromium landed on a neighboring control when the pointer was over a password field. The [hit test](../crates/compare/src/target.js) now includes the scrollbars when mapping a pointer position into the page. Ten Linux runs with each engine leading at 100% and 125% page zoom stopped at the password fields. The adjacent button received one click in each pane.
 
 ### When controls differ
+
+In the [line wrapping test](../crates/host/tests/web/wrapping.html), the same paragraph sits one line lower in Gecko than in Chromium. Moving the pointer to that paragraph used to pause the comparison. Now both engines receive the hover, even when Gecko leads. Hovering over a link that wraps onto a second line in Gecko also reached both panes. A press on a gap between the lines still paused the comparison before either pane received it.
 
 The [Linux test](../scripts/browser-smoke.py) tried **Keep** in one pane while the other showed **Remove**. Neither page received a click. An orange ring stayed at the original point in the leading pane, including after pixel inspection. In [X11 and Windows tests](../scripts/x11_test.py) at 100%, 125% and 150% display scale, the ring appeared only on the leader. **Use separately** removed it. The Windows runs used Wine.
 
