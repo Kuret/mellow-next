@@ -164,6 +164,12 @@ On X11 with 125% display scaling and 125% page zoom, the same pane size gave Chr
 
 On a page with wide scrollbars, the hit test in Chromium landed on a neighboring control when the pointer was over a password field. The [hit test](../crates/compare/src/target.js) now includes the scrollbars when mapping a pointer position into the page. Ten Linux runs with each engine leading at 100% and 125% page zoom stopped at the password fields. The adjacent button received one click in each pane.
 
+### When controls differ
+
+The [Linux test](../scripts/browser-smoke.py) tried **Keep** in one pane while the other showed **Remove**. Neither page received a click. An orange ring stayed at the original point in the leading pane, including after pixel inspection. In [X11 and Windows tests](../scripts/x11_test.py) at 100%, 125% and 150% display scale, the ring appeared only on the leader. **Use separately** removed it. The Windows runs used Wine.
+
+The [Android UI tests](../android/app/src/test/java/app/mellownext/lab/ComparisonScreenTest.kt) used simulated engines at 320, 412 and 876 dp. A mismatch replaced the host in each pane header without resizing either page. The ring disappeared after **Use separately**.
+
 ### Retrying one comparison pane
 
 On Linux under Sway, the [comparison test](../scripts/browser-smoke.py) terminated Chromium and Gecko in separate runs, once as the leader and once as the follower. All four runs kept the other process and its sample text. After **Retry**, one pane reopened the starting address with an empty field. A click stayed in the surviving pane until the test linked input again. A second window opened only the original tab.
