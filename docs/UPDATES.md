@@ -14,7 +14,7 @@ Close the browser before trying the new build. Extract it to a new folder. Back 
 
 In an ordinary Space, open **Settings → Browser updates**. Choose **Check for updates** to fetch signed metadata. Check the build number and size. Choose **Download build** followed by the build number. Mellow Next checks the release again and saves the file in the app’s private cache. **Cancel** or closing the menu discards the download.
 
-Mellow Next checks the APK’s package name, [version code](https://developer.android.com/studio/publish/versioning), SDK requirements and native libraries. The [current signing certificates](https://developer.android.com/reference/android/content/pm/SigningInfo#getApkContentsSigners()) must match the installed app’s certificates. A change of signer, including a planned rotation, requires separate review.
+Mellow Next rejects [test-only APKs](https://developer.android.com/guide/topics/manifest/application-element#testOnly) and checks the package name, [version code](https://developer.android.com/studio/publish/versioning), SDK requirements and native libraries. The [current signing certificates](https://developer.android.com/reference/android/content/pm/SigningInfo#getApkContentsSigners()) must match the installed app’s certificates. A change of signer, including a planned rotation, requires separate review.
 
 After verification, choose **Save APK…** and select a new file. Mellow Next checks the digest again as it writes. If you decide to update, open that file in your files app and review the Android installer prompt. Mellow Next cannot install the update for you.
 
@@ -75,6 +75,17 @@ python3 -B scripts/test-android-update.py --screenshots "$PWD/target/update-chec
 ```
 
 The test builds two debug APKs with a disposable release channel and verifies their signatures. It runs the Compose menu in Robolectric against a temporary HTTPS mirror. It cancels the first transfer, retries and compares the saved file with the signed APK. Robolectric supplies the package records and the file picker. The desktop JVM loads the native verifier built for the host. A device test still needs to check Android’s package manager, network trust, files app and installer.
+
+### Check a stable Android release
+
+Use the [Android build tools](BUILD.md#mobile), `keytool`, `apksigner`, `aapt2`, `apkanalyzer`, `zipalign` and `llvm-objdump`. Run the test separately from other Android builds. It uses a temporary keystore, fresh update keys and a URL on a `.invalid` host. It never uploads or installs the APK.
+
+```sh
+cargo build --locked --release -p mellow-update
+python3 -B scripts/test-android-stable.py
+```
+
+The [test](../scripts/test-android-stable.py) signs both a release build and a debug build with the same temporary Android key. It checks that the release tool rejects a missing fingerprint, a different signer, a debug APK and a different public root. It then verifies the signed release with the matching certificate and root. Discard these test builds. They can’t update an installation that uses your regular signing key.
 
 ### Check both engine upgrades
 
@@ -156,6 +167,24 @@ scripts/update-repository.py --root "$KEYS/root.json" \
 Increase the revision on every publication, including renewals. A build number always refers to the same bytes. A new root needs signatures from the old and new root keys. Pass `--previous-metadata` with the earlier metadata directory to retain every intermediate root. The builder checks the chain before it creates the output directory.
 
 Publish verified targets and versioned metadata first. Publish `metadata/timestamp.json` last. Keep earlier roots, versioned metadata and their targets available during the transition. The timestamp expires after 48 hours, snapshot after seven days and targets after 28 days. Renew before expiry. The builder never uploads files. See [TUF security](https://theupdateframework.io/docs/security/) for the threats this covers. Test keys on one host do not demonstrate independent custody or platform approval.
+
+### Sign the Android APK for direct distribution
+
+Use the [app signing key](https://developer.android.com/studio/publish/app-signing) for your direct installs. Keep its certificate fingerprint in a separate trusted record. You can read the SHA-256 fingerprint with `keytool -list -v -keystore "$STORE" -alias "$ALIAS"`. Don’t take it from an APK you’re about to check.
+
+Set the four [release variables](#prepare-a-channel) and choose `stable`. Use an empty, private staging directory. Set `STORE` to your keystore path, `ALIAS` to the app key alias and `STAGE` to the staging directory. [apksigner](https://developer.android.com/tools/apksigner) prompts for the password.
+
+```sh
+android/gradlew -p android :app:assembleRelease
+unsigned=android/app/build/channel/outputs/apk/release/app-release-unsigned.apk
+zipalign -c -P 16 4 "$unsigned"
+apksigner sign --ks "$STORE" --ks-key-alias "$ALIAS" \
+  --out "$STAGE/Mellow-Next-Personal.apk" "$unsigned"
+```
+
+Add `--android-cert-sha256 "$FINGERPRINT"` to the [release command](#prepare-a-channel) with `--channel stable` and `--package "$STAGE/Mellow-Next-Personal.apk"`. Use the same build number and public root file as the APK. The check accepts the fingerprint with or without colons.
+
+Before signing the update metadata, the [release tool](../scripts/release_android.py) verifies the APK signature and certificate, the release channel, and the public root in each native updater. It rejects debug, test-only and split APKs. It checks the APK and each native library for [16 KB alignment](https://developer.android.com/guide/practices/page-sizes) on ARM64 and x86-64. Test the upgrade over the previous release on hardware before publishing.
 
 ### Verify an archive from the command line
 
