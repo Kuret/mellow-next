@@ -127,6 +127,7 @@ fn a_live_page_only_follows_the_final_address_after_reconnect() {
         assert_eq!(clean.reconcile(&core), Change::Unchanged);
         assert_eq!(edited.reconcile(&core), Change::Unchanged);
         assert!(!clean.should_follow() && !edited.should_follow());
+        assert!(!core.can_resume_following());
         assert!(!clean.detached() && !edited.detached());
         if seq == 2 {
             disconnect();
@@ -142,6 +143,7 @@ fn a_live_page_only_follows_the_final_address_after_reconnect() {
     assert_eq!(clean.reconcile(&core), Change::Retire);
     assert_eq!(edited.reconcile(&core), Change::Preserve);
     assert!(clean.should_follow() && edited.should_follow());
+    assert!(core.can_resume_following());
     assert_eq!(
         core.current_visit(id.to_string()).unwrap().url,
         "https://example.test/latest"

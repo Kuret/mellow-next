@@ -276,6 +276,13 @@ impl Session {
         }
     }
 
+    /// A pane that was hidden when a peer navigated can return in the
+    /// middle of a later replay. Wait for the settled sidebar before loading.
+    pub fn can_resume_following(&self) -> bool {
+        let snapshot = self.visible_snapshot();
+        snapshot.model.is_some() && !snapshot.replaying
+    }
+
     // Check access before taking a review or storage lock. Expiry itself
     // clears open reviews and locks the local store.
     fn visible_snapshot(&self) -> Arc<mellow_sync::Snapshot> {
