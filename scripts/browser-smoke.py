@@ -218,13 +218,13 @@ def site_icon():
 
 
 @contextmanager
-def movie_site(*, leave_page=None, webkit=False):
+def movie_site(*, leave_page=None, webkit=False, players=1):
     # Reload the same URL with the player on a second origin, as an
     # embedded video would be on a news site. Keep the two counts separate.
     with site() as (media, loads, _):
         with site(leave_page=leave_page, webkit=webkit, player=media) as main:
             yield main
-        assert loads == {"/lookout": 2}, loads
+        assert loads == {"/lookout": players}, loads
 
 
 @contextmanager
@@ -1774,7 +1774,7 @@ def exercise_fullscreen(left, right, send, base, visits, clients, mixed, webkit)
     native(False)
     right.title(EMPTY)
     assert visits == {"/lookout": 2, "/ridge": 1, "/entry": 1}, visits
-    print("An incoming link left full screen. Dismissing Preview restored the split.")
+    print("An incoming link ended full screen. Dismissing Preview restored the split.")
 
     # Reopen the other client on a second virtual display. Giving it focus
     # on the first one would let the compositor dismiss full screen for us.
@@ -1816,7 +1816,7 @@ def exercise_fullscreen(left, right, send, base, visits, clients, mixed, webkit)
     key("1")
     left.pixel(PLUM)
     assert visits == {"/lookout": 3, "/ridge": 2, "/entry": 1, "/summit": 2}, visits
-    print("A remote navigation and close each ended video. The other pane stayed loaded.")
+    print("A remote navigation and close each ended full screen. The other pane stayed loaded.")
 
 
 def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
@@ -2563,7 +2563,7 @@ def exercise_pointer(
             "Build the pointer with cargo build -p mellow-wayland --example smoke-pointer."
         )
     change = Event()
-    server = movie_site if fullscreen else site
+    server = partial(movie_site, players=2) if fullscreen else site
     with (
         server(leave_page=change, webkit=webkit) as (base, visits, _),
         private_display(root, 2, width) as (start, db),
