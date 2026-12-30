@@ -164,6 +164,62 @@ class MobilePartitionTest {
     }
 
     @Test
+    fun pendingEngineSwitchCannotReplaceAPageAfterSpaceCleanup() = runBlocking {
+        for (cleanup in listOf("lock", "erase")) {
+            Session.open(folder.newFolder().path, null).use { core ->
+                val spaces = BrowserPartitions(BrowserState(core))
+                try {
+                    spaces.open(null, "Office", chromium = true)
+                    val office = spaces.current
+                    val spaceId = requireNotNull(office.partition).id
+                    office.open("https://office.test/original")
+                    office.drain()
+                    val id = office.selected
+                    val original = requireNotNull(office.current)
+                    assertEquals(Engine.Chromium, original.engine)
+                    original.driver = ChromiumPage(original)
+                    original.committed(original.url, true)
+                    original.finished(true)
+                    office.requestEngine(id, "Gecko")
+                    office.drain()
+                    val candidate = requireNotNull(office.replacement)
+                    candidate.started()
+                    candidate.committed("https://stale.test/", true)
+                    candidate.finished(true)
+                    assertTrue(candidate.canReplace)
+
+                    if (cleanup == "lock") spaces.lock(office)
+                    else {
+                        office.clearSites()
+                        office.drain()
+                    }
+                    assertFalse(original.alive)
+                    assertFalse(candidate.alive)
+                    assertNull(office.replacement)
+                    if (cleanup == "lock") spaces.open(spaceId, "", chromium = true)
+                    val reopened = spaces.current
+                    reopened.select(id)
+                    reopened.drain()
+                    val current = requireNotNull(reopened.current)
+                    assertEquals("office.test", current.host)
+
+                    candidate.committed("https://stale.test/late", true)
+                    candidate.finished(true)
+                    office.settleSwitch(candidate)
+                    if (office === reopened) reopened.drain()
+                    assertSame(current, reopened.current)
+                    assertTrue(current.alive)
+                    assertEquals("office.test", reopened.row?.host)
+                    assertNull(reopened.replacement)
+                } finally {
+                    spaces.close()
+                }
+            }
+        }
+        Unit
+    }
+
+    @Test
     fun isolatedGeckoContextOutlivesTheLastTabButNotTheSpace() = runBlocking {
         Session.open(folder.newFolder().path, null).use { core ->
             val spaces = BrowserPartitions(BrowserState(core))
