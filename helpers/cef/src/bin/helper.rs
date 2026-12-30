@@ -20,3 +20,12 @@ fn main() {
 }
 #[cfg(not(target_os = "macos"))]
 fn main() {}
+#[cfg(all(test, not(target_os = "macos"), not(feature = "experimental-ubo")))]
+#[test]
+fn mac_renderer_compiles_without_the_browser_process() {
+    // The Mac subprocess links only the observer. An import of a worker
+    // sibling can pass every other desktop test and still break this binary.
+    #[path = "../edits.rs"]
+    mod edits;
+    let _ = edits::Observer::new;
+}
