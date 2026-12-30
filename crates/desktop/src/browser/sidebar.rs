@@ -475,7 +475,7 @@ impl Browser {
         let selected = self.active == id || marked;
         let tile = center()
             .id(format!("tile-{id}"))
-            .role(Role::Button)
+            .role(Role::Tab)
             .aria_label(self.tab_label(&row.id, &row.title))
             .aria_selected(selected)
             .w(px(width))
@@ -525,8 +525,16 @@ impl Browser {
             .id(id.clone())
             .group(group.clone())
             .role(if folder { Role::TreeItem } else { Role::Tab })
-            .aria_label(self.tab_label(&id, &label))
+            .aria_label(if !folder {
+                self.tab_label(&id, &label)
+            } else if cfg!(target_os = "linux") {
+                // The Linux AccessKit adapter omits AT-SPI's expanded state.
+                format!("{label}, {}", if folded { "collapsed" } else { "expanded" })
+            } else {
+                label.clone()
+            })
             .aria_selected(selected)
+            .when(folder, |el| el.aria_expanded(!folded))
             .h(px(34.))
             .flex_none()
             .w_full()
@@ -678,7 +686,11 @@ impl Browser {
             self.prefs.sidebar_width,
             self.core.is_isolated(),
         );
-        let mut spaces = hbox().gap(px(2.));
+        let mut spaces = hbox()
+            .id("spaces-list")
+            .role(Role::TabList)
+            .aria_label("Spaces")
+            .gap(px(2.));
         for (i, sp) in choices
             .into_iter()
             .enumerate()
@@ -693,8 +705,9 @@ impl Browser {
                 .size(px(26.))
                 .rounded(px(8.))
                 .cursor_pointer()
-                .role(Role::Button)
+                .role(Role::Tab)
                 .aria_label(sp.label.clone())
+                .aria_selected(active)
                 .when(self.menu.is_none() && self.editing.is_none(), |el| {
                     el.tooltip(hint(sp.label.clone()))
                 })
@@ -775,6 +788,11 @@ impl Browser {
             .iter()
             .position(|s| s.id == sid)
             .unwrap_or(0);
+        let heading_label = if self.core.is_protected() || self.sidebar.space_name.is_empty() {
+            "Switch Space".to_owned()
+        } else {
+            format!("Switch Space · {}", self.sidebar.space_name)
+        };
         hbox()
             .h(px(31.))
             .w_full()
@@ -786,7 +804,7 @@ impl Browser {
                 hbox()
                     .id("spaces")
                     .role(Role::Button)
-                    .aria_label("Switch Space")
+                    .aria_label(heading_label)
                     .h_full()
                     .flex_1()
                     .min_w_0()
