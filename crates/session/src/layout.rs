@@ -295,9 +295,34 @@ impl Session {
     /// Take one pane out of a split and keep its tab open. A split of two
     /// ends, as one pane is not a layout. Reject it if a peer changed that grid.
     pub fn detach_pane(&self, grid: String, expected: String, tab: String) -> Result<(), LabError> {
+        let tab = tab.parse().map_err(|_| LabError::Tab)?;
+        self.revise_grid(grid, expected, |tree| {
+            if !tree.contains(tab) {
+                return Err(LabError::Pair);
+            }
+            Ok(tree
+                .clone()
+                .detach(tab)
+                .filter(|tree| matches!(tree, Pane::Split { .. })))
+        })
+    }
+
+    /// End exactly the split shown in the menu. A toggle could accidentally
+    /// create a new split if another device already removed this one.
+    pub fn remove_split(&self, grid: String, expected: String) -> Result<(), LabError> {
+        self.revise_grid(grid, expected, |_| Ok(None))
+    }
+}
+
+impl Session {
+    fn revise_grid(
+        &self,
+        grid: String,
+        expected: String,
+        change: impl FnOnce(&Pane) -> Result<Option<Pane>, LabError>,
+    ) -> Result<(), LabError> {
         let id = grid.parse().map_err(|_| LabError::Pair)?;
         let prior = expected.parse().map_err(|_| LabError::Changed)?;
-        let tab = tab.parse().map_err(|_| LabError::Tab)?;
         self.require_unlocked()?;
         // Check under the writer lock, so a racing edit is a stale request
         // and not a failed save.
@@ -308,15 +333,11 @@ impl Session {
                     .get(&id)
                     .filter(|g| g.revision == prior)
                     .ok_or(LabError::Changed)?;
-                if !g.tree.contains(tab) {
-                    return Err(LabError::Pair.into());
-                }
-                let rest = g.tree.clone().detach(tab);
                 push(Command::Grid {
                     id,
                     space: g.space,
                     prior: Some(prior),
-                    tree: rest.filter(|tree| matches!(tree, Pane::Split { .. })),
+                    tree: change(&g.tree)?,
                 });
                 Ok(())
             })
@@ -504,6 +525,27 @@ mod tests {
         let next = s.layout(c).unwrap();
         assert_ne!(next.grid_id, pair.grid_id);
         assert_eq!(next.panes.len(), 3);
+    }
+
+    #[test]
+    fn remove_the_reviewed_split_once_without_closing_its_tabs() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Session::desktop(d.path(), None).unwrap();
+        let [a, b, c] = tabs(&s);
+        let before = open(&s);
+        s.split_tabs(a.clone(), b.clone(), false).unwrap();
+        let pair = s.layout(b.clone()).unwrap();
+        s.split_tabs(b.clone(), c.clone(), true).unwrap();
+        let remove = |view: &Layout| s.remove_split(view.grid_id.clone(), view.revision.clone());
+        assert!(matches!(remove(&pair), Err(LabError::Changed)));
+        let nested = s.layout(a.clone()).unwrap();
+        assert_eq!(nested.panes.len(), 3);
+        remove(&nested).unwrap();
+        assert!(matches!(remove(&nested), Err(LabError::Changed)));
+        for tab in [a, b, c] {
+            assert!(s.layout(tab).is_none());
+        }
+        assert_eq!(open(&s), before);
     }
 
     #[test]
