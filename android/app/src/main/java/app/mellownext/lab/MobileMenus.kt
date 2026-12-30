@@ -898,7 +898,7 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
 private fun SpaceControls(state: BrowserState, actions: MobileActions) {
     Option(R.drawable.ic_layers, "Back to Spaces", run = actions.leave)
     Option(R.drawable.ic_lock, "Lock Space") {
-        if (state.hasLocalEdits) state.show(Card.Hide) else actions.lock()
+        state.requestManualLock(actions.lock)
     }
 }
 

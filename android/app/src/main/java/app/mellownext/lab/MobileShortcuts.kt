@@ -46,6 +46,25 @@ private fun BrowserState.promptCoversPage() =
         current?.uploads?.current != null ||
         downloads.active?.phase == SavePhase.Review
 
+internal fun BrowserState.requestManualLock(lock: () -> Unit) {
+    if (hasLocalEdits) show(Card.Hide) else lock()
+}
+
+internal fun BrowserState.lockShortcut(event: KeyEvent, lock: () -> Unit): Boolean {
+    if (
+        !separate ||
+            event.action != KeyEvent.ACTION_DOWN ||
+            event.repeatCount != 0 ||
+            event.keyCode != KeyEvent.KEYCODE_L ||
+            !event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+    )
+        return false
+    if (comparing == null && !reviewing && sheet == null && !promptCoversPage()) {
+        requestManualLock(lock)
+    }
+    return true
+}
+
 internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
     val state = this
     comparing?.let { pair ->

@@ -497,16 +497,8 @@ class BrowserActivity : ComponentActivity() {
     private fun shortcut(event: KeyEvent): Boolean {
         if (!showingUi || model?.choosingLink == true || model?.current?.uploads?.current != null)
             return false
-        if (
-            event.action == KeyEvent.ACTION_DOWN &&
-                event.repeatCount == 0 &&
-                event.isCtrlPressed &&
-                event.isShiftPressed &&
-                event.keyCode == KeyEvent.KEYCODE_L &&
-                model?.separate == true
-        ) {
-            model?.let { partitions?.lock(it) }
-            return true
+        model?.let { state ->
+            if (state.lockShortcut(event) { partitions?.lock(state) }) return true
         }
         return model?.shortcut(event) == true
     }

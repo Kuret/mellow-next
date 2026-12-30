@@ -140,4 +140,77 @@ class MobileShortcutsTest {
         }
         Unit
     }
+
+    @Test
+    fun manualLockShortcutKeepsDraftUntilConfirmedAndLocksCleanSpace() = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val root = BrowserState(core, profiles = false)
+            val spaces = BrowserPartitions(root)
+            try {
+                spaces.open(null, "Field", chromium = false)
+                val child = spaces.current
+                child.open("https://example.test/form")
+                child.drain()
+                val draft = requireNotNull(child.current)
+                draft.userInput()
+                assertTrue(child.hasLocalEdits)
+
+                assertTrue(child.lockShortcut(key(KeyEvent.KEYCODE_L)) { spaces.lock(child) })
+                assertSame(child, spaces.current)
+                assertSame(draft, child.current)
+                assertTrue(draft.alive && draft.edited)
+                assertEquals(Card.Hide, child.sheet?.card)
+                child.dismiss()
+                assertSame(child, spaces.current)
+                assertTrue(draft.alive)
+
+                // Confirmation uses the immediate lock action.
+                spaces.lock(child)
+                assertSame(root, spaces.current)
+                assertFalse(draft.alive)
+
+                spaces.open(null, "Clean", chromium = false)
+                val clean = spaces.current
+                assertFalse(clean.hasLocalEdits)
+                assertTrue(clean.lockShortcut(key(KeyEvent.KEYCODE_L)) { spaces.lock(clean) })
+                assertSame(root, spaces.current)
+            } finally {
+                spaces.close()
+            }
+        }
+        Unit
+    }
+
+    @Test
+    fun manualLockShortcutDoesNotDisplaceAnActiveOverlay() = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val root = BrowserState(core, profiles = false)
+            val spaces = BrowserPartitions(root)
+            try {
+                spaces.open(null, "Field", chromium = false)
+                val child = spaces.current
+                child.show(Card.Settings)
+                assertTrue(child.lockShortcut(key(KeyEvent.KEYCODE_L)) { spaces.lock(child) })
+                assertSame(child, spaces.current)
+                assertEquals(Card.Settings, child.sheet?.card)
+                child.dismiss()
+                child.choosingLink = true
+                assertTrue(child.lockShortcut(key(KeyEvent.KEYCODE_L)) { spaces.lock(child) })
+                assertSame(child, spaces.current)
+                child.choosingLink = false
+                assertFalse(
+                    child.lockShortcut(key(KeyEvent.KEYCODE_L, repeat = 1)) { spaces.lock(child) }
+                )
+                assertFalse(
+                    child.lockShortcut(key(KeyEvent.KEYCODE_L, action = KeyEvent.ACTION_UP)) {
+                        spaces.lock(child)
+                    }
+                )
+                assertFalse(root.lockShortcut(key(KeyEvent.KEYCODE_L)) { spaces.lock(root) })
+            } finally {
+                spaces.close()
+            }
+        }
+        Unit
+    }
 }
