@@ -409,7 +409,7 @@ private fun Footer(state: BrowserState, spaces: List<SpaceChoice>, index: Int) {
     val syncIcon =
         when {
             side.connected && side.pending == 0uL -> R.drawable.ic_cloud_check
-            side.pending > 0uL -> R.drawable.ic_cloud_sync
+            side.connected -> R.drawable.ic_cloud_sync
             side.paired -> R.drawable.ic_cloud_off
             else -> R.drawable.ic_cloud
         }

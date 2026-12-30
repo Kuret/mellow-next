@@ -714,27 +714,18 @@ impl Browser {
             );
         }
         row = row.child(spaces);
-        let status = if s.connected {
-            0x49ad85
+        let (glyph, status) = if s.connected && s.pending == 0 {
+            ("cloud-check", rgb(0x49ad85))
+        } else if s.connected {
+            ("cloud-sync", p.accent)
         } else if s.paired {
-            0xdb9451
+            ("cloud-off", rgb(0xdb9451))
         } else {
-            0x9197ad
+            ("cloud", p.sub)
         };
         let sync = self
-            .tool(
-                "sync",
-                if s.connected {
-                    "cloud-check"
-                } else if s.paired {
-                    "cloud-off"
-                } else {
-                    "cloud"
-                },
-                "Sync",
-                Op::Menu(Panel::Sync),
-                cx,
-            )
+            .tool("sync", glyph, "Sync", Op::Menu(Panel::Sync), cx)
+            .aria_label(format!("Sync, {}", s.status))
             .relative()
             .when(s.paired, |el| {
                 el.child(
@@ -744,7 +735,7 @@ impl Browser {
                         .right(px(4.))
                         .rounded_full()
                         .size(px(7.))
-                        .bg(rgb(status))
+                        .bg(status)
                         .border_1()
                         .border_color(p.bottom),
                 )

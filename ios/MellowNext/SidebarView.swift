@@ -503,6 +503,12 @@ struct SidebarView: View {
     }
   }
 
+  private var syncColor: Color {
+    if !browser.side.paired { return look.sub }
+    if !browser.side.connected { return .orange }
+    return browser.side.pending == 0 ? .green : look.accent
+  }
+
   private var tools: some View {
     let active = browser.active
     return HStack(spacing: 0) {
@@ -520,7 +526,7 @@ struct SidebarView: View {
       Button {
         browser.sheet = .sync
       } label: {
-        Circle().fill(browser.side.connected ? Color.green : look.sub).frame(width: 8, height: 8)
+        Circle().fill(syncColor).frame(width: 8, height: 8)
           .frame(width: 44, height: 44).contentShape(Rectangle())
       }.accessibilityLabel("Sync").accessibilityValue(browser.side.status)
       Menu {
