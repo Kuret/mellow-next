@@ -86,6 +86,7 @@ impl Snapshot {
 
 pub(crate) struct Shared {
     pub monitor: crate::health::Monitor,
+    pub frames: crate::frames::Monitor,
     pub continuity: OnceLock<crate::continuity::Continuity>,
     pub parent: Option<Stream>,
     pub account: OnceLock<Arc<crate::devices::Account>>,
@@ -99,6 +100,9 @@ pub(crate) struct Shared {
 
 impl Shared {
     pub fn status(&self, connection: Connection) {
+        if connection != Connection::Connected {
+            self.frames.connected(false);
+        }
         self.view.send_if_modified(|snap| {
             if snap.held.is_some() || snap.connection == connection {
                 return false;
@@ -258,6 +262,7 @@ impl Client {
         )?);
         let shared = Arc::new(Shared {
             monitor: crate::health::Monitor::new(initial.pending),
+            frames: crate::frames::Monitor::default(),
             continuity: OnceLock::new(),
             parent,
             account: OnceLock::new(),
@@ -397,8 +402,12 @@ impl Client {
         db: &mut Replica,
         edit: impl FnOnce(&mut Replica) -> Result<mellow_wire::Envelope>,
     ) -> Result<Id> {
+        let start = self.shared.frames.start_write();
         let envelope = edit(db)?;
         let op = envelope.header.op;
+        if let Some((id, at)) = start {
+            self.shared.frames.written(id, at, op);
+        }
         self.shared.publish(db)?;
         self.shared.outgoing.send_replace(envelope.header.counter);
         Ok(op)
@@ -419,6 +428,7 @@ impl Client {
         // this change. Even an unreadable journal or a poisoned writer
         // must not leave the previous unlocked view in the watch channel.
         self.shared.view.send_modify(|current| {
+            self.shared.frames.stop();
             let view = Arc::make_mut(current);
             view.model = None;
             view.last_edit = None;

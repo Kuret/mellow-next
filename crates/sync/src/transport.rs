@@ -276,6 +276,7 @@ async fn connected(
     let mut verify_tip = cursor != 0;
     let mut outgoing = shared.outgoing.subscribe();
     let mut resumed = shared.resumed.subscribe();
+    let mut frames = shared.frames.subscribe();
     let stream = profile.binding.stream;
     let positions = shared.continuity().siblings(stream.scope);
     let follow = if let Some((revision, account)) = known.zip(shared.account.get()) {
@@ -344,6 +345,13 @@ async fn connected(
                 }
                 continue;
             }
+            _ = frames.changed(), if ready => {
+                let request = frames.borrow_and_update().clone();
+                if let Some(request) = request {
+                    send(socket.get_mut(), Request::Frames(request)).await?;
+                }
+                continue;
+            }
             _ = outgoing.changed(), if ready => {
                 upload.pump(socket.get_mut(), shared).await?;
                 continue;
@@ -374,7 +382,10 @@ async fn connected(
                 can_join.take()
             };
             match reply? {
-                Reply::Frames(_) => continue,
+                Reply::Frames(message) => {
+                    shared.frames.received(message, profile.binding.device);
+                    continue;
+                }
                 Reply::Stop(reason) => return Ok(Some(reason)),
                 Reply::Checkpoint { stream, version } => {
                     if offered != Some(version) || stream != profile.binding.stream {
@@ -398,7 +409,7 @@ async fn connected(
                     stream,
                     head,
                     checkpoint,
-                    frames: _,
+                    frames: capability,
                 } => {
                     if stream != profile.binding.stream {
                         return Ok(Some(Stop::WrongStream));
@@ -416,6 +427,10 @@ async fn connected(
                     }
                     drop(db);
                     if !ready {
+                        shared.frames.connected(
+                            shared.parent.is_none()
+                                && capability == Some(mellow_wire::frames::VERSION),
+                        );
                         shared.verified_account();
                         refill = true;
                         ready = true;
@@ -466,6 +481,7 @@ async fn connected(
                         if header.author == profile.binding.device
                             && let Some(sent) = upload.acknowledge(&header.op)
                         {
+                            shared.frames.confirmed(header.op, entry.seq);
                             uploaded = Some(sent);
                             refill = true;
                         }
@@ -478,6 +494,7 @@ async fn connected(
                         if db.receipt(op, seq).is_err() {
                             return Ok(Some(Stop::Invalid));
                         }
+                        shared.frames.confirmed(op, seq);
                         shared.monitor.response(Some(sent));
                         refill = true;
                     } else if !db.matches_receipt(op, seq)? {

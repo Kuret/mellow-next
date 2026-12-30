@@ -7,6 +7,8 @@ use std::time::Duration;
 use tempfile::tempdir;
 use tokio::{net::TcpListener, time::timeout};
 
+#[path = "network/frames.rs"]
+mod frames;
 #[path = "network/handoff.rs"]
 mod handoff;
 
