@@ -232,6 +232,39 @@ mod tests {
     }
 
     #[test]
+    fn peer_close_of_an_essential_candidate_cancels_instead_of_the_old_index() {
+        // Essentials are chained in front of Space rows. Recents still win.
+        let mut recents = Recents::default();
+        recents.remember("ess-mail");
+        recents.remember("row-docs");
+        let mut cycle = recents
+            .begin(
+                items(&["ess-mail", "ess-cal", "row-docs", "row-notes"]),
+                "row-notes",
+                false,
+            )
+            .unwrap();
+        assert_eq!(cycle.highlighted(), Some("row-docs"));
+        cycle.advance(false);
+        assert_eq!(cycle.highlighted(), Some("ess-mail"));
+        assert!(cycle.includes("ess-mail"));
+
+        // Peer reorders Essentials and rows, and parks the candidate first.
+        assert!(cycle.refresh(
+            "row-notes",
+            items(&["ess-mail", "ess-cal", "row-notes", "row-docs"]),
+        ));
+        assert_eq!(cycle.highlighted(), Some("ess-mail"));
+
+        // Peer closes the highlighted Essential. Index 2 would now be ess-cal.
+        assert!(!cycle.refresh(
+            "row-notes",
+            items(&["ess-cal", "row-notes", "row-docs"]),
+        ));
+        assert!(!cycle.includes("ess-mail"));
+    }
+
+    #[test]
     fn an_editable_copy_retains_its_local_place_without_reusing_the_original_id() {
         let mut order = Recents::default();
         order.remember("site");
