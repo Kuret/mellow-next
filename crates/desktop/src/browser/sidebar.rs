@@ -828,7 +828,7 @@ impl Browser {
             .child(
                 self.tool(
                     "space-menu",
-                    "ellipsis",
+                    "settings-2",
                     "Space settings",
                     Op::Menu(Panel::Space(sid)),
                     cx,
