@@ -5496,8 +5496,15 @@ def exercise_zen(root, mixed, separate=False):
     ):
         source = (ROOT / "crates/lab/src/trial/zen.json").read_text()
         files = zen_files(root, json.loads(source.replace("@ORIGIN@", base)), separate)
+        session = None
+        if separate:
+            chooser, session = start_chooser(root, start)
+            extra, snapshot = files
 
         def launch(i, review=False):
+            # Add the second file interactively on the first device. Hand
+            # both paths to the second device for its repeat review.
+            selected = [snapshot] if separate and i == 1 else files
             return start(
                 f"peer-{i}",
                 BIN / "mellow-desktop",
@@ -5505,7 +5512,8 @@ def exercise_zen(root, mixed, separate=False):
                 root / f"db-{i}",
                 "--profile",
                 db / f"peer-{i}.mellow.json",
-                *(["--import-zen", *files] if review else []),
+                *(["--import-zen", *selected] if review else []),
+                env=session,
             )
 
         first = launch(1, True)
@@ -5517,6 +5525,24 @@ def exercise_zen(root, mixed, separate=False):
         right.title(EMPTY)
         time.sleep(0.45)
         left.focus()
+        if separate:
+            chosen = chooser / "Samples" / "Open tabs.json"
+            # Cancellation, unreadable content, then a valid second file.
+            # Each retry has to find the original review still open.
+            for seq, data in enumerate((None, "invalid", files[extra]), 1):
+                key("o")
+                request = chooser / f"asked-{seq}"
+                wait("session file picker", request.exists)
+                assert request.read_text() == "one"
+                if data is None:
+                    (chooser / f"cancel-{seq}").touch()
+                else:
+                    chosen.write_text(data)
+                (chooser / f"send-{seq}").touch()
+                wait("session file reply", (chooser / f"answered-{seq}").exists)
+                time.sleep(0.45)
+                assert not requests, requests
+            assert chosen.read_text() == files[extra]
         zen_frame(left, "pair" if separate else "snapshot")
         # Enter by itself and a browser shortcut must not accept the review
         # or reach the underlying page. Neither peer may load a site.

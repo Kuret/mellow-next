@@ -60,7 +60,11 @@ def serve():
         assert method == "OpenFile"
         _, _, options = parameters.unpack()
         assert options.get("modal") and not options.get("directory")
-        assert options.get("accept_label") == "Review"
+        adding = options.get("accept_label") == "Add open tabs"
+        if adding:
+            assert not options.get("multiple")
+        else:
+            assert options.get("accept_label") == "Review"
         sequence += 1
         seq = sequence
         handle = options["handle_token"]
@@ -73,7 +77,8 @@ def serve():
         def finish():
             if not (root / f"send-{seq}").exists():
                 return True
-            files = [root / "Samples" / "Trail notes.txt"]
+            sample = "Open tabs.json" if adding else "Trail notes.txt"
+            files = [root / "Samples" / sample]
             if multiple:
                 files.append(root / "Samples" / "Ridge.csv")
             cancel = (root / f"cancel-{seq}").exists()
