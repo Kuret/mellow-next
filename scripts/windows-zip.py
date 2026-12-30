@@ -110,6 +110,10 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None):
     if b"RunWinMain" not in helper:
         raise ValueError("The sandbox entry point is missing.")
 
+    # The experimental DLL also exports RunWinMain and speaks the same
+    # protocol. It cannot run with the unmodified CEF in this ZIP.
+    if b"cef_mellow_blocker_status_v2" in helper:
+        raise ValueError("Use the standard CEF helper for the Windows browser ZIP.")
     if WEB not in helper or WEB not in (binaries / EXECUTABLES[0]).read_bytes():
         raise ValueError(
             "Rebuild both the desktop browser and its CEF helper from this checkout."

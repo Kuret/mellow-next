@@ -82,6 +82,13 @@ class WindowsZip(unittest.TestCase):
             file.write_bytes(original)
             self.assertFalse(self.output.exists())
 
+    def test_a_blocker_build_cannot_replace_the_standard_dll(self):
+        helper = self.root / "mellowcef.dll"
+        helper.write_bytes(helper.read_bytes() + b"cef_mellow_blocker_status_v2\0")
+        with self.assertRaisesRegex(ValueError, "standard CEF"):
+            windows["package"](self.root, self.root, self.root, self.output, trial=True)
+        self.assertFalse(self.output.exists())
+
     def test_trial_needs_only_the_desktop_executable_and_cef(self):
         windows["package"](self.root, self.root, self.root, self.output, trial=True)
         with ZipFile(self.output) as archive:
