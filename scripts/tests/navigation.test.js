@@ -26,10 +26,14 @@ function background() {
     tabs: { onRemoved: register("close") },
     webRequest: {
       onBeforeRequest: register("start"),
+      onResponseStarted: register("response"),
+      onCompleted: register("complete"),
       onErrorOccurred: register("error"),
     },
   };
-  vm.runInNewContext(source("requests.js"), { browser });
+  const window = { browser };
+  Object.defineProperty(window, "top", { value: window, configurable: false });
+  vm.runInNewContext(source("requests.js"), window);
   return events;
 }
 const nav = {
@@ -42,9 +46,11 @@ const nav = {
 const sender = { id: "local", tab: { id: 7 }, url: nav.url, frameId: 0 };
 
 test("a top-level GET only authorizes its own active tab", async () => {
-  const { start, ask, error, close } = background();
+  const { start, response, ask, error, close } = background();
   assert.equal(await ask("method", sender), false);
   start(nav);
+  assert.equal(await ask("method", sender), false);
+  response(nav);
   assert.equal(
     await ask("method", { ...sender, url: nav.url + "#part" }),
     true,
@@ -64,17 +70,83 @@ test("a top-level GET only authorizes its own active tab", async () => {
   error(nav);
   assert.ok(!(await ask("method", sender)));
   start(nav);
+  response(nav);
   close(7);
   assert.ok(!(await ask("method", sender)));
 });
 
 test("a redirected POST stays local until a separate GET", async () => {
-  const { start, ask } = background();
+  const { start, response, ask } = background();
   start({ ...nav, method: "POST" });
   assert.equal(await ask("method", sender), false);
   start(nav);
+  response(nav);
   assert.equal(await ask("method", sender), false);
   start({ ...nav, requestId: "next" });
+  response({ ...nav, requestId: "next" });
+  assert.equal(await ask("method", sender), true);
+});
+
+test("a second request cannot turn an overlapping POST into a shareable GET", async () => {
+  const { start, response, complete, ask, error } = background();
+  const next = { ...nav, requestId: "other" };
+  start({ ...nav, method: "POST", url: "https://two.test/submit" });
+  start(next);
+  error(next);
+  start({ ...nav, url: "https://two.test/forward" });
+  start(nav);
+  response(nav);
+  complete(nav);
+  assert.equal(await ask("method", sender), false);
+  start(next);
+  response(nav);
+  assert.equal(await ask("method", sender), false);
+  response(next);
+  complete(next);
+  assert.equal(await ask("method", sender), true);
+});
+
+test("only a matching response proves a top-level GET", async () => {
+  const { start, response, ask, close } = background();
+  for (const other of [
+    { method: "POST" },
+    { url: "https://two.test/elsewhere" },
+    { requestId: "stale" },
+    { incognito: true },
+    { frameId: 1 },
+  ]) {
+    start(nav);
+    response({ ...nav, ...other });
+    assert.equal(await ask("method", sender), false);
+    close(nav.tabId);
+  }
+  response(nav);
+  assert.equal(await ask("method", sender), false);
+});
+
+test("bounded non-GET evidence fails closed only in the affected tab", async () => {
+  const { start, response, complete, ask, close } = background();
+  for (let n = 0; n < 100; ++n) {
+    const post = { ...nav, requestId: String(n), method: "POST" };
+    start(post);
+    complete(post);
+  }
+  start(nav);
+  response(nav);
+  assert.equal(await ask("method", sender), true);
+  for (let n = 0; n < 100; ++n) {
+    start({ ...nav, requestId: "pending" + n, method: "POST" });
+  }
+  start(nav);
+  response(nav);
+  assert.equal(await ask("method", sender), false);
+  const other = { ...nav, tabId: 8 };
+  start(other);
+  response(other);
+  assert.equal(await ask("method", { ...sender, tab: { id: 8 } }), true);
+  close(nav.tabId);
+  start(nav);
+  response(nav);
   assert.equal(await ask("method", sender), true);
 });
 

@@ -5,21 +5,48 @@ const current = new Map();
 const filter = {urls: ["http://*/*", "https://*/*"], types: ["main_frame"]};
 const base = url => url.split("#", 1)[0];
 
+// Request IDs survive redirects. Keep non-GET evidence even if a different
+// navigation starts (or fails) before the redirected GET reaches this tab.
+const local = new Map();
+const isTopRequest = request => request.tabId >= 0 && request.frameId === 0 &&
+  !request.incognito && typeof request.requestId === "string";
+
 browser.webRequest.onBeforeRequest.addListener(request => {
+  if (!isTopRequest(request)) return;
   const {tabId, requestId, url, method} = request;
-  if (tabId < 0 || request.frameId !== 0 || request.incognito) return;
-  const previous = current.get(tabId);
-  const redirect = previous?.id === requestId;
-  current.set(tabId, {
-    id: requestId,
-    target: base(url),
-    safe: method === "GET" && (!redirect || previous.safe),
-  });
+  current.delete(tabId);
+  let denied = local.get(tabId);
+  if (denied === null) return;
+  if (method !== "GET") {
+    denied ??= new Set();
+    denied.add(requestId);
+    // If a terminal event is lost repeatedly, fail closed for this tab.
+    local.set(tabId, denied.size <= 64 ? denied : null);
+    return;
+  }
+  if (denied?.has(requestId)) return;
+  current.set(tabId, {id: requestId, target: base(url), safe: false});
 }, filter);
+browser.webRequest.onResponseStarted.addListener(request => {
+  if (!isTopRequest(request)) return;
+  const entry = current.get(request.tabId);
+  if (entry?.id === request.requestId && request.method === "GET" &&
+      entry.target === base(request.url)) entry.safe = true;
+}, filter);
+function finish(request) {
+  if (!isTopRequest(request)) return;
+  const denied = local.get(request.tabId);
+  if (denied?.delete(request.requestId) && !denied.size) local.delete(request.tabId);
+}
+browser.webRequest.onCompleted.addListener(finish, filter);
 browser.webRequest.onErrorOccurred.addListener(request => {
+  finish(request);
   if (current.get(request.tabId)?.id === request.requestId) current.delete(request.tabId);
 }, filter);
-browser.tabs.onRemoved.addListener(id => current.delete(id));
+browser.tabs.onRemoved.addListener(id => {
+  current.delete(id);
+  local.delete(id);
+});
 browser.runtime.onMessage.addListener((message, sender) => {
   if (message !== "method" || sender.id !== browser.runtime.id ||
       !sender.tab || sender.tab.incognito || sender.frameId !== 0 ||
