@@ -3,6 +3,8 @@ package app.mellownext.lab
 import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -10,14 +12,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +47,13 @@ private fun MobileComparison.notice() =
         else -> null
     }
 
+private fun MobileComparison.historyText(note: MobileComparison.HistoryNote): String {
+    val engine = engines[note.pane]
+    if (!note.moved) return "$engine can’t go back. Use the Back arrow in the other pane."
+    val way = if (note.forward) "forward" else "back"
+    return "Only $engine went $way. Link again when both pages show the same address."
+}
+
 @Composable
 internal fun ComparisonScreen(
     state: BrowserState,
@@ -54,7 +67,7 @@ internal fun ComparisonScreen(
     val waiting = pair.pages.any { it.loading && it.failure == null }
     val notice = pair.notice()
     val stores = remember(pair) { actions.comparisonStores() }
-    BackHandler { state.leaveComparison() }
+    BackHandler { if (!pair.back()) state.leaveComparison() }
     LaunchedEffect(pair, working, pair.ticking) {
         if (working && pair.ticking) pair.runClock()
     }
@@ -225,6 +238,31 @@ internal fun ComparisonScreen(
                         Modifier.weight(1f).fillMaxWidth(),
                     )
                 }
+            pair.historyNote?.let { note ->
+                LaunchedEffect(note) {
+                    delay(4100)
+                    pair.forget(note)
+                }
+                // Drawn over the pages, so neither viewport changes size.
+                // A plain Box lets taps through to the page below.
+                Box(
+                    Modifier.align(Alignment.BottomCenter)
+                        .padding(20.dp)
+                        .widthIn(max = 430.dp)
+                        .shadow(7.dp, RoundedCornerShape(16.dp))
+                        .background(Color(0xff242735))
+                ) {
+                    Text(
+                        pair.historyText(note),
+                        Modifier.padding(horizontal = 17.dp, vertical = 12.dp).semantics {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                        fontSize = 14.sp,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
         }
     }
     pair.inspection?.let { request ->
@@ -303,6 +341,8 @@ private fun ComparisonPane(
     val marker = pair.mismatchPoint
     val shape = if (inspecting) RectangleShape else RoundedCornerShape(14.dp)
     val choose = pair.canLead(i)
+    val back = pair.canTravel(i, false)
+    val forward = pair.canTravel(i, true)
     Column(
         modifier
             .clip(shape)
@@ -325,7 +365,7 @@ private fun ComparisonPane(
                 ) {
                     pair.chooseLeader(i)
                 }
-                .padding(horizontal = 12.dp),
+                .padding(start = 12.dp, end = if (back || forward) 0.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -390,8 +430,35 @@ private fun ComparisonPane(
                         )
                     }
             }
+            // A pane without history keeps its plain header. The accent
+            // marks the pane that the system Back gesture will move.
+            if (back || forward)
+                Row {
+                    if (back)
+                        Tool(
+                            R.drawable.ic_arrow_left,
+                            "Back in ${page.engine}",
+                            working,
+                            if (pair.recent == i) p.accent else p.sub,
+                        ) {
+                            pair.travel(i, false)
+                        }
+                    if (forward)
+                        Tool(R.drawable.ic_arrow_right, "Forward in ${page.engine}", working) {
+                            pair.travel(i, true)
+                        }
+                }
         }
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxWidth().weight(1f).pointerInput(pair, i) {
+                // Watch only. The page still receives the whole gesture.
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    pair.use(i)
+                }
+            },
+            contentAlignment = Alignment.Center,
+        ) {
             val driver = page.driver
             val failure = page.failure
             when {

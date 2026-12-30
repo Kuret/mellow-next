@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import app.mellownext.core.*
@@ -122,6 +123,53 @@ class ComparisonScreenTest {
                     assertNull(pair.fieldChoice)
                     assertTrue(mounts.values.all { it.touches.isEmpty() })
                 }
+                // Each pane walks its own history. Back never reaches the other engine.
+                val (chromium, gecko) = pair.pages.map { mounts.getValue(it) }
+                fun systemBack() =
+                    compose.runOnIdle { activity.get().onBackPressedDispatcher.onBackPressed() }
+                compose.onNodeWithContentDescription("Back in Gecko").assertDoesNotExist()
+                compose.runOnIdle { pair.pages.forEach { it.back = true } }
+                val target =
+                    compose
+                        .onNodeWithContentDescription("Back in Chromium")
+                        .assertIsDisplayed()
+                        .fetchSemanticsNode()
+                        .touchBoundsInRoot
+                assertTrue(minOf(target.width, target.height) >= 48f)
+                compose.onRoot().saveScreen("$screen-history-linked")
+                systemBack()
+                compose
+                    .onNodeWithText("Only Gecko went back.", substring = true)
+                    .assertIsDisplayed()
+                compose.onNodeWithText("Independent").assertIsDisplayed()
+                compose.runOnIdle {
+                    assertSame(pair, state.comparing)
+                    assertEquals(listOf(false), gecko.travels)
+                    assertTrue(chromium.travels.isEmpty())
+                    pair.pages[1].back = false
+                    pair.pages[1].forward = true
+                }
+                compose.onRoot().saveScreen("$screen-history")
+                compose.mainClock.advanceTimeBy(4200)
+                compose.onNodeWithText("went back", substring = true).assertDoesNotExist()
+                val header = compose.onNodeWithText("Chromium").fetchSemanticsNode().boundsInRoot
+                compose.onRoot().performTouchInput {
+                    click(Offset(header.center.x, header.bottom + 90f))
+                }
+                systemBack()
+                compose.onNodeWithContentDescription("Forward in Gecko").performClick()
+                compose.runOnIdle {
+                    assertEquals(listOf(false), chromium.travels)
+                    assertEquals(listOf(false, true), gecko.travels)
+                    assertTrue(gecko.touches.isEmpty())
+                    chromium.touches.clear()
+                    pair.pages.forEach {
+                        it.back = false
+                        it.forward = false
+                    }
+                    pair.link(1)
+                }
+                compose.onNodeWithText("Linked input").assertIsDisplayed()
                 compose
                     .onNodeWithContentDescription("Compare pixels")
                     .assertIsEnabled()
