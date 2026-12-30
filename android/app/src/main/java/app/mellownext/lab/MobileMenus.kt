@@ -1151,6 +1151,10 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
     if (state.row != null)
         Option(R.drawable.ic_code_xml, "Tab engine") { state.show(Card.TabEngine) }
     TabSound(state, state.selected)
+    if (tab?.engine == Engine.Chromium)
+        Note(
+            "WebView filters only the first URL in a redirect chain. Some ads and trackers can get through."
+        )
     if (state.protectedSpace) {
         Note("Android Autofill and extensions are off in this Space. Locking closes all pages.")
         Note(
@@ -1173,7 +1177,7 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
     }
     if (tab?.engine == Engine.Chromium) {
         Note(
-            "Chromium blocks ad and tracker requests using EasyList, EasyPrivacy and AdAway. uBlock Origin is available on Gecko tabs."
+            "Chromium uses EasyList, EasyPrivacy and AdAway. Switch to Gecko to use uBlock Origin."
         )
     } else {
         val blocker = remember { actions.extension() }
