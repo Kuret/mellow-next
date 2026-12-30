@@ -2104,6 +2104,29 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
     undo.pixel(color, x=790)
     assert visits == {"/lake": 4, "/ridge": 6, "/detour": 4}, visits
 
+    # A moved live tab stays focused. Both windows should show it as
+    # the first tab of Field notes, without opening another copy.
+    left.focus()
+    key("1")
+    left.title("Lake journal · Mellow Next")
+    key("n", shift=True, value="Field notes")
+    left.title(EMPTY)
+    key("Page_Up", shift=True)
+    left.title("Lake journal · Mellow Next")
+    wait("journal in the third row", lambda: left.has_site_icon(198, 26))
+    drag(2, 115, rect["height"] - 24)
+    for window in (left, right):
+        wait("journal in the new Space", lambda: window.has_site_icon(126, 26))
+        window.title("Lake journal · Mellow Next")
+        window.pixel(color, x=790)
+    right.focus()
+    key("Page_Up", shift=True)
+    right.title(EMPTY)
+    key("Page_Down", shift=True)
+    right.title("Lake journal · Mellow Next")
+    right.pixel(color, x=790)
+    assert visits == {"/lake": 4, "/ridge": 6, "/detour": 4}, visits
+
 
 def at_comparison_zoom(visits, panes, width, height, tolerance=1):
     # The layout viewport can differ by a CSS pixel between engines.

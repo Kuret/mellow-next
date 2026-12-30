@@ -351,8 +351,21 @@ impl Browser {
     }
     fn update_side(&mut self, cx: &mut Cx) {
         self.revision = self.core.revision();
-        self.core.refresh_workspace(&mut self.sidebar);
-        self.check_selection();
+        let page = self
+            .page()
+            .filter(|page| !page.document.detached())
+            .map(|_| self.active.clone());
+        let space = self.sidebar.space_id.clone();
+        self.core.refresh_page_workspace(&mut self.sidebar, page);
+        if !self.sidebar.locked && self.sidebar.space_id != space {
+            self.selection.clear();
+            if self.row(&self.active).is_some() {
+                self.tab_list.reveal(&self.active);
+                self.saved();
+            }
+        } else {
+            self.check_selection();
+        }
         if self.sidebar.locked {
             if self.core.is_isolated() && self.parked.contains_key(&None) {
                 self.close_partition(cx);
