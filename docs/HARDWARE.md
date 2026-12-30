@@ -43,9 +43,17 @@ The host can take a consistent snapshot with `target/release/mellow-relay backup
 
 In an ordinary Space, choose **Settings → About Mellow Next → Check engines → Run checks**. [The checks](BROWSER.md#check-desktop-engines) use local pages and temporary profiles. They restart each available engine to verify which site data it keeps. Your own tabs stay open. Choose **Copy results** to keep a record of the run. On Linux and Windows, check [renderer restrictions](BUILD.md#check-renderer-restrictions) in the copied report even if every engine shows **Passed**. Then scroll and type with a real mouse wheel, keyboard and IME. The checks send input directly to the page host and can miss a problem between the physical device and the browser.
 
+## Run the Android checks together
+
+On the private download page, open **Personal builds** and choose **Download Mellow Checks · Debug APK**. Install the APK separately from Mellow Next. You can also [build it from source](BUILD.md#android-site-data-on-a-device).
+
+Open **Mellow Checks → Local checks → Run four checks** and keep the app in the foreground. It checks site data, form privacy, WebView blocking and linked input in order. The checks use a local test site, temporary profiles and no sync account. If one check fails, the others still run. **Passed** requires all four checks to pass.
+
+Tap **Copy results** for one report. Choose a check to view its details or run it again. Running one check on its own leaves the combined report unchanged. [Restart](#check-android-site-data-after-a-restart) and [uBlock Origin](#check-android-ublock-origin) need separate steps. If Mellow Checks opens on **Restart** or **uBlock Origin**, finish that check first.
+
 ## Check Android site data
 
-On the private download page, open **Personal builds** and choose **Download Mellow Checks · Debug APK**. Install that APK separately from Mellow Next. Open **Mellow Checks** and tap **Run checks**. Leave the app in the foreground. It uses a local test site, its own app storage and no sync account. You can also [build it from source](BUILD.md#android-site-data-on-a-device).
+To run the site data checks alone, choose **Site data → Run checks** in **Mellow Checks**.
 
 Each engine makes 16 visits and reloads every page. The checks cover two ordinary Spaces, two isolated Spaces and one protected Space. They check cookies, local storage, IndexedDB and whether session storage stays with its tab. They also check that ordinary GeckoView tabs receive a site icon and isolated tabs do not.
 
