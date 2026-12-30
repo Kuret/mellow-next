@@ -8,15 +8,18 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.mellownext.core.*
 import kotlinx.coroutines.runBlocking
@@ -1488,10 +1491,7 @@ class MobileWindowTest {
             val use = "Use Current for 2 pins"
             compose.onNodeWithText(use).performScrollTo().performClick()
             compose.onRoot().saveScreen("zen-pins")
-            compose
-                .onNodeWithText("Use Pinned for 2 pins")
-                .performScrollTo()
-                .performClick()
+            compose.onNodeWithText("Use Pinned for 2 pins").performScrollTo().performClick()
             compose.onNodeWithText(use).performScrollTo().performClick()
             compose.onNodeWithText("Import").performClick()
             compose.runOnIdle {
@@ -1830,7 +1830,17 @@ class MobileWindowTest {
 
     @Config(qualifiers = "w772dp-h740dp-mdpi")
     @Test
-    fun dockedFooterAndPagerSwitchAcrossOrdinaryAndIsolatedSpaces() {
+    fun dockedFooterAndPagerSwitchAcrossOrdinaryAndIsolatedSpaces() = crowdedSpaces()
+
+    @Config(qualifiers = "w320dp-h720dp-mdpi")
+    @Test
+    fun narrowSidebarWithLargeTextSwitchesPastTwelveSpaces() = crowdedSpaces(narrow = true)
+
+    @Config(qualifiers = "w832dp-h354dp-mdpi")
+    @Test
+    fun shortSidebarCanStillReachOpenSpacesWithoutTheFooter() = crowdedSpaces(short = true)
+
+    private fun crowdedSpaces(narrow: Boolean = false, short: Boolean = false) {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         Session.open(folder.newFolder().path, null).use { core ->
             val spaces =
@@ -1869,7 +1879,12 @@ class MobileWindowTest {
                                         lock = { if (state.separate) partitions.lock(state) },
                                     )
                                 }
-                            MobileWindow(state, actions, Modifier.fillMaxSize())
+                            val density = LocalDensity.current
+                            val text =
+                                if (narrow || short) Density(density.density, 1.5f) else density
+                            CompositionLocalProvider(LocalDensity provides text) {
+                                MobileWindow(state, actions, Modifier.fillMaxSize())
+                            }
                         }
                     }
                 }
@@ -1879,7 +1894,31 @@ class MobileWindowTest {
                         hasScrollAction() and hasAnyChild(hasContentDescription(visibleLabel))
                     )
 
-                compose.runOnIdle { assertTrue(root.docked) }
+                fun reveal() {
+                    if (narrow && !compose.runOnIdle { partitions.current.revealing })
+                        compose.onNodeWithContentDescription("Show sidebar").performClick()
+                }
+                compose.runOnIdle { assertEquals(!narrow, root.docked) }
+                reveal()
+                if (short) {
+                    compose.onNodeWithContentDescription(homeName).assertDoesNotExist()
+                    compose.onNodeWithText(homeName).performClick()
+                    compose.onNodeWithText("Field Beta").performScrollTo().assertIsDisplayed()
+                    compose.onNodeWithText("Space 12").performScrollTo().performClick()
+                    compose.onNodeWithText("Tab 12").assertIsDisplayed()
+                    swipeNext("Tab 12")
+                    compose.runOnIdle { assertSame(alpha, partitions.current) }
+                    compose.onNodeWithText("Alpha tab").assertIsDisplayed()
+                    compose.onRoot().saveScreen("short-large-spaces")
+                    compose.onNodeWithText("Field Alpha").performClick()
+                    compose.onNodeWithText("Lock Space").performScrollTo().performClick()
+                    compose.runOnIdle { assertSame(root, partitions.current) }
+                    compose.onNodeWithText("Tab 12").assertIsDisplayed()
+                    swipeNext("Tab 12")
+                    compose.runOnIdle { assertSame(beta, partitions.current) }
+                    compose.onNodeWithText("Beta tab").assertIsDisplayed()
+                    return@use
+                }
                 compose.onNodeWithText("Tab 1").assertIsDisplayed()
                 compose
                     .onNodeWithContentDescription(homeName)
@@ -1926,6 +1965,7 @@ class MobileWindowTest {
                     .assertIsSelected()
                 compose.runOnIdle { assertSame(beta, partitions.current) }
 
+                if (narrow) compose.onRoot().saveScreen("narrow-large-spaces")
                 compose.onNodeWithText("Field Beta").performClick()
                 compose.onNodeWithText("Lock Space").performScrollTo().performClick()
                 compose.runOnIdle {
@@ -1933,6 +1973,7 @@ class MobileWindowTest {
                     assertEquals(13, partitions.spaces().size)
                     assertTrue(partitions.spaces().none { it.label == "Field Beta" })
                 }
+                reveal()
                 compose.onNodeWithText("Tab 12").assertIsDisplayed()
 
                 footer("Space 12").performScrollToIndex(12)
@@ -1949,6 +1990,7 @@ class MobileWindowTest {
                     assertEquals("https://alpha.test/", alpha.current?.url)
                 }
 
+                reveal()
                 footer("Field Alpha").performScrollToIndex(11)
                 compose.onNodeWithContentDescription("Space 12").assertIsDisplayed().performClick()
                 compose.onNodeWithText("Tab 12").assertIsDisplayed()
