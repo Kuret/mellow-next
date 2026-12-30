@@ -131,25 +131,26 @@ struct AppleBrowser: View {
 
   private func keyboard(_ browser: Browsing) -> some View {
     Group {
-      Button("Address") { browser.sheet = browser.row == nil ? .newTab : .location }
-        .keyboardShortcut("l")
-      Button("Find on page") { browser.sheet = .find }.keyboardShortcut("f")
-      Button("Close tab") { browser.close(browser.selected) }.keyboardShortcut("w").disabled(
-        browser.selected.isEmpty)
-      Button("Reopen closed tab") { browser.restore() }.keyboardShortcut(
-        "t", modifiers: [.command, .shift])
+      Button("Address") {
+        browser.shortcut { $0.sheet = $0.row == nil ? .newTab : .location }
+      }.keyboardShortcut("l")
+      Button("Find on page") { browser.shortcut { $0.sheet = .find } }.keyboardShortcut("f")
+      Button("Close tab") { browser.shortcut { $0.close($0.selected) } }.keyboardShortcut("w")
+        .disabled(browser.selected.isEmpty)
+      Button("Reopen closed tab") { browser.shortcut { $0.restore() } }
+        .keyboardShortcut("t", modifiers: [.command, .shift])
       Button("Toggle sidebar") {
-        if browser.wide {
-          browser.settings { $0.compact.toggle() }
-        } else {
-          browser.reveal.toggle()
+        browser.shortcut { model in
+          if model.wide {
+            model.settings { $0.compact.toggle() }
+          } else {
+            model.reveal.toggle()
+          }
         }
       }.keyboardShortcut("b")
-      Button("Reload") { browser.active?.driver?.reload() }.keyboardShortcut("r")
+      Button("Reload") { browser.shortcut { $0.active?.driver?.reload() } }.keyboardShortcut("r")
     }.frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true)
-      .disabled(
-        browser.preview != nil || browser.sheet != nil || browser.download != nil
-          || browser.question != nil || browser.upload != nil)
+      .disabled(!browser.acceptsShortcuts)
   }
 
   var body: some View {

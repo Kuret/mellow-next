@@ -517,7 +517,18 @@ private final class TestDriver: PageDriver {
     if visible && !showing { shown += 1 }
     showing = visible
   }
-  func leaveFullScreen() { fullScreenExits += 1 }
+  var finishing: (@MainActor @Sendable () -> Void)?
+  func leaveFullScreen(_ completion: (@MainActor @Sendable () -> Void)?) {
+    fullScreenExits += 1
+    finishing = completion
+  }
+
+  func finishExit() {
+    fullScreen = false
+    let done = finishing
+    finishing = nil
+    done?()
+  }
   func updatePlayback() {}
   func destroy() {
     showing = false
@@ -650,6 +661,21 @@ private func exerciseCoveredPanes() async throws {
   precondition(browser.panes == split && browser.visibleDivider?.firstPercent == 35)
   precondition(browser.pages[first.id] === left && browser.pages[second.id] === right)
   precondition(leftVideo.fullScreenExits == 0 && rightVideo.fullScreenExits == 0)
+
+  // Keyboard shortcuts wait for the other pane’s player to close.
+  rightVideo.fullScreen = true
+  browser.shortcut { $0.sheet = .find }
+  browser.shortcut { $0.sheet = .location }
+  precondition(rightVideo.fullScreenExits == 1 && browser.sheet == nil)
+  rightVideo.finishExit()
+  precondition(browser.sheet == .find)
+  browser.sheet = nil
+  rightVideo.fullScreen = true
+  browser.shortcut { $0.sheet = .location }
+  browser.present(false)
+  rightVideo.finishExit()
+  precondition(browser.sheet == nil)
+  browser.present(true)
 
   // A remount between resigning active and entering the background must
   // not restart a video, even if the device rotates in between.

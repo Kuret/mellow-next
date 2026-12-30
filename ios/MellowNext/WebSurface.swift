@@ -342,8 +342,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
 
   var fullScreen: Bool { view.fullscreenState != .notInFullscreen }
 
-  func leaveFullScreen() {
-    view.closeAllMediaPresentations(completionHandler: nil)
+  func leaveFullScreen(_ completion: (@MainActor @Sendable () -> Void)?) {
+    view.closeAllMediaPresentations(completionHandler: completion)
   }
 
   // WebKit balances suspend and resume requests. Send each change once,

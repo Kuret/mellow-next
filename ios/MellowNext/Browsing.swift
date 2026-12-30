@@ -53,7 +53,7 @@ protocol PageDriver: AnyObject {
   func find(_ text: String, reverse: Bool)
   func active(_ visible: Bool)
   var fullScreen: Bool { get }
-  func leaveFullScreen()
+  func leaveFullScreen(_ completion: (@MainActor @Sendable () -> Void)?)
   func updatePlayback()
   func destroy()
 }
@@ -234,6 +234,7 @@ final class Browsing {
   private(set) var selected: String {
     didSet {
       if oldValue != selected {
+        waitingForPlayer = nil
         cancelRequests()
         capture.leave()
       }
@@ -362,6 +363,36 @@ final class Browsing {
     return nil
   }
 
+  var acceptsShortcuts: Bool {
+    live && !side.locked && preview == nil && sheet == nil && download == nil
+      && question == nil && upload == nil && capture.prompt == nil && message == nil
+      && access?.isolated == nil && access?.child == nil && access?.prompt == nil
+  }
+
+  @ObservationIgnored private var waitingForPlayer: UUID?
+
+  // UIKit cannot present our sheet while WebKit owns the presentation.
+  // Never apply a delayed shortcut to another tab or an inactive window.
+  func shortcut(_ run: @escaping @MainActor (Browsing) -> Void) {
+    guard acceptsShortcuts, waitingForPlayer == nil else { return }
+    guard let page = fullScreenPage, let driver = page.driver else {
+      run(self)
+      return
+    }
+    let request = UUID()
+    let target = selected
+    let original = active?.key
+    waitingForPlayer = request
+    driver.leaveFullScreen { [weak self, weak page] in
+      guard let self, self.waitingForPlayer == request else { return }
+      self.waitingForPlayer = nil
+      guard let page, self.acceptsShortcuts, self.selected == target, self.active?.key == original,
+        self.panes.contains(where: { self.pages[$0] === page }), self.fullScreenPage == nil
+      else { return }
+      run(self)
+    }
+  }
+
   func watchSidebar(_ enabled: Bool) {
     guard live else { return }
     session.setSidebarCheck(enabled: enabled)
@@ -459,7 +490,7 @@ final class Browsing {
         if download?.owner == page.key { dismissDownload() }
         // A recovery copy can stay in the selected pane. Native full screen
         // would keep covering the window and the notice about this change.
-        page.driver?.leaveFullScreen()
+        page.driver?.leaveFullScreen(nil)
         pages[id] = nil
         let key = page.key.uuidString
         page.local = true
@@ -831,6 +862,7 @@ final class Browsing {
     offered = nil
     capture.leave()
     linkAccess?.close()
+    waitingForPlayer = nil
     preview?.close()
     preview = BrowserPage(preview: link)
     for page in pages.values { page.driver?.active(false) }
@@ -845,6 +877,7 @@ final class Browsing {
   }
 
   func present(_ foreground: Bool) {
+    if !foreground { waitingForPlayer = nil }
     if let preview { preview.driver?.active(canPresent(preview, foreground: foreground)) }
     for page in pages.values {
       page.driver?.active(canPresent(page, foreground: foreground))
