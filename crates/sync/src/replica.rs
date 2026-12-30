@@ -77,6 +77,7 @@ impl Base {
         Arc::make_mut(&mut self.trail).observe(h, closed.filter(|_| result.is_ok()));
         if let Err(reason) = result
             && h.author == me
+            && !recovery::already_restored(&self.model, &command)
         {
             Arc::make_mut(&mut self.lost).push(LostEdit {
                 op: h.op,

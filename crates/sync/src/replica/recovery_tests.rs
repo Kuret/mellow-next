@@ -1,4 +1,5 @@
 mod resizes;
+mod restore;
 mod selections;
 use super::*;
 use crate::recovery::{CLOSED, ClosedTab};

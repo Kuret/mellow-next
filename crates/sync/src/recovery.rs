@@ -209,7 +209,9 @@ impl PeerChanges {
     fn observe(&mut self, h: &Header, cmd: &Command) {
         match cmd {
             Command::Close { id, group } => self.closes.push((*id, Member::from_close(h, *group))),
-            Command::Navigate { id, .. } => {
+            // A peer can win the same restore while our new tab already
+            // has pending navigations based on our own reopen revision.
+            Command::Navigate { id, .. } | Command::Reopen { id, .. } => {
                 self.navigated.insert(*id);
             }
             _ => {}
@@ -413,5 +415,39 @@ impl CatchUp {
         }
         self.changes
             .save(records, &before, None, local, || after.clone())
+    }
+}
+/// Replaying a second copy of the same offline undo must leave the winning
+/// revisions untouched. Only suppress the local conflict when the intended
+/// state is already present. Automatic page titles can vary per device.
+pub(super) fn already_restored(model: &Model, command: &Command) -> bool {
+    match command {
+        Command::Reopen {
+            id,
+            at,
+            title,
+            url,
+            renamed,
+            engine,
+        } if id.get_version_num() == 5 => model.nodes.get(id).is_some_and(|node| {
+            node.parent.value == at.parent
+                && model.space_of(*id) == Some(at.space)
+                && node.tab().is_some_and(|tab| {
+                    tab.url.value == *url
+                        && tab.engine.value == *engine
+                        && tab.renamed == *renamed
+                        && (!renamed || node.title.value == *title)
+                })
+        }),
+        Command::Grid {
+            id,
+            space,
+            prior: None,
+            tree: Some(tree),
+        } if id.get_version_num() == 5 => model
+            .grids
+            .get(id)
+            .is_some_and(|grid| grid.space == *space && grid.tree == *tree),
+        _ => false,
     }
 }
