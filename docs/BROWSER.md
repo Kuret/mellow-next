@@ -420,6 +420,8 @@ The file you import, explicit `--profile` files, lab data and the two-device hos
 
 ## Browser updates
 
+To include the Mellow Next version in a bug report, open **About Mellow Next** on desktop or Android and choose **Version** to copy it. On desktop, you can also type `> version` in Finder and press Enter. On iOS, tap **Version** in **Settings → Experimental build**.
+
 Only builds with a configured [signed release channel](UPDATES.md) have **Settings → Browser updates**. From an ordinary Space, choose **Check for updates** to see the build number and size. Choose **Download build** followed by the build number to start a transfer. Desktop saves the verified archive in Downloads. On Android, choose **Save APK…** after verification and select a new file. You decide when to install the update. The Windows and Android trial has no update channel.
 
 ## Limits of this build

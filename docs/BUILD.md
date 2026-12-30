@@ -6,6 +6,8 @@ Run commands from the repository root. Rustup reads the toolchain pin. Keep Carg
 
 Use a C/C++ toolchain, CMake and Rustup. Only the desktop and engine tests need a display stack.
 
+Run `mellow-relay --version`, `mellow-lab --version` or `mellow-desktop --version` to print the version without opening a profile or starting a service. Builds from a checkout or Git archive include the first 12 characters of the source commit. If the revision is unavailable, the source label reads `local`. The label identifies the base commit and omits uncommitted changes. Use [release signatures](UPDATES.md) to verify a download.
+
 ```sh
 cargo test --locked -p mellow-address -p mellow-blocking -p mellow-model -p mellow-relay -p mellow-sync -p mellow-lab -p mellow-session -p mellow-zen
 cargo build --locked --release -p mellow-lab -p mellow-relay
