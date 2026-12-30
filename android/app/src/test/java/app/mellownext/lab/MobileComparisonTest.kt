@@ -7,6 +7,7 @@ import android.view.View
 import android.view.View.MeasureSpec
 import app.mellownext.core.*
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -104,6 +105,14 @@ class MobileComparisonTest {
             }
         )
         tap(MotionEvent.ACTION_DOWN)
+        assertTrue(receivers.all { it.queries.isEmpty() })
+        // A mouse press still goes through immediately after matching both controls.
+        tap(MotionEvent.ACTION_CANCEL)
+        assertNull(pair.reason)
+        val mouse = MotionEvent.obtain(1L, 5L, MotionEvent.ACTION_DOWN, 100f, 44f, 0)
+        mouse.source = android.view.InputDevice.SOURCE_MOUSE
+        views[1].dispatchTouchEvent(mouse)
+        mouse.recycle()
         answer()
         pair.chooseLeader(0)
         assertEquals(1, pair.leader)
@@ -378,7 +387,7 @@ class MobileComparisonTest {
         pair.useSeparately()
         pair.requestRestart()
         pair.gesture(1, ComparisonAction.PRESS)
-        pair.afterSwipe(1, .2, .5, false)
+        pair.beginSwipe(1, .2, .5, .2, .8, false)
         assertEquals(1, pair.leader)
         assertNull(pair.reason)
         assertFalse(pair.confirming)
@@ -524,84 +533,225 @@ class MobileComparisonTest {
         pages[i].comparison!!.receive(receivers[i], """{"id":$id,"result":$result}""")
     }
 
+    private inner class SwipeViews(private val pair: MobileComparison) {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val native = List(2) { TestComparisonEngine() }
+        val views =
+            List(2) { i ->
+                ComparisonView(context, pair, i, native[i]).apply {
+                    fun exact(n: Int) = MeasureSpec.makeMeasureSpec(n, MeasureSpec.EXACTLY)
+                    measure(exact((i + 1) * 200), exact(250))
+                    layout(0, 0, (i + 1) * 200, 250)
+                }
+            }
+
+        fun touch(action: Int, x: Float, y: Float, i: Int = 1) {
+            val event = MotionEvent.obtain(1L, 5L, action, x, y, 0)
+            try {
+                views[i].dispatchTouchEvent(event)
+            } finally {
+                event.recycle()
+            }
+        }
+
+        fun answer(mapped: Pair<Int, Int>? = null) {
+            pair.reply(1)
+            pair.reply(0, mapped = mapped)
+        }
+
+        fun close() = views.forEach { it.release() }
+    }
+
+    @Test
+    fun aFingerHeldThroughARelayoutCannotClickTheNewDocument() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            for (layout in listOf(true, false)) {
+                touch(MotionEvent.ACTION_DOWN, 120f, 60f)
+                assertTrue(views[1].pressing)
+                pair.invalidate(0, layout)
+                assertFalse(views[1].pressing)
+                touch(MotionEvent.ACTION_UP, 120f, 60f)
+            }
+            assertTrue(receivers.all { it.queries.isEmpty() })
+            assertTrue(native.all { it.touches.isEmpty() })
+            close()
+        }
+    }
+
+    @Test
+    fun aFlickCanStartOnTheReleaseButNeverTurnsIntoAnUncheckedTap() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            touch(MotionEvent.ACTION_DOWN, 168f, 100f)
+            touch(MotionEvent.ACTION_UP, 40f, 105f)
+            assertEquals("PanX", receivers[1].queries.single().getString("purpose"))
+            pair.reply(1)
+            pair.reply(0, "Control")
+            assertEquals(ComparisonPause.CONTROL, pair.reason)
+            assertTrue(native.all { it.touches.isEmpty() })
+            pair.link(1)
+
+            touch(MotionEvent.ACTION_DOWN, 168f, 100f)
+            touch(MotionEvent.ACTION_UP, 40f, 105f)
+            answer()
+            assertNull(pair.reason)
+            native.forEachIndexed { index, page ->
+                val expected =
+                    listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP)
+                assertEquals(expected, page.touches.map { it.first })
+                assertEquals(
+                    -64f * (index + 1),
+                    page.touches.last().second - page.touches.first().second,
+                    .02f,
+                )
+            }
+
+            // The very first batched sample crosses slop vertically. The next is
+            // horizontal and the release has returned to the original point.
+            touch(MotionEvent.ACTION_DOWN, 140f, 140f)
+            val move = MotionEvent.obtain(1, 4, MotionEvent.ACTION_MOVE, 140f, 40f, 0)
+            move.addBatch(5L, 40f, 140f, 1f, 1f, 0)
+            views[1].dispatchTouchEvent(move)
+            move.recycle()
+            touch(MotionEvent.ACTION_UP, 140f, 140f)
+            assertEquals("PanY", receivers[1].queries.single().getString("purpose"))
+            answer()
+            assertTrue(
+                native.all {
+                    it.touches.takeLast(4).map { e -> e.first } ==
+                        listOf(
+                            MotionEvent.ACTION_DOWN,
+                            MotionEvent.ACTION_MOVE,
+                            MotionEvent.ACTION_MOVE,
+                            MotionEvent.ACTION_UP,
+                        )
+                }
+            )
+            assertNull(pair.reason)
+            close()
+        }
+    }
+
+    @Test
+    fun onlyAConfirmedScrollCanRunPastTheEdgeOfTheLeadingPane() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            touch(MotionEvent.ACTION_DOWN, 168f, 130f)
+            touch(MotionEvent.ACTION_MOVE, 168f, 65f)
+            answer()
+            touch(MotionEvent.ACTION_MOVE, 163f, -5f)
+            touch(MotionEvent.ACTION_UP, 163f, -12f)
+            assertNull(pair.reason)
+            assertFalse(views.any { it.pressing })
+            assertTrue(native.all { it.touches.last().first == MotionEvent.ACTION_UP })
+            touch(MotionEvent.ACTION_DOWN, 168f, 130f)
+            touch(MotionEvent.ACTION_UP, 164f, -12f)
+            assertEquals(ComparisonPause.LAYOUT, pair.reason)
+            assertTrue(native.all { it.touches.size == 4 })
+            close()
+        }
+    }
+
+    @Test
+    fun aSwipeUnderSlopInTheNarrowerPaneCancelsBeforeEitherRelease() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+            touch(MotionEvent.ACTION_DOWN, 20f, 100f)
+            touch(MotionEvent.ACTION_UP, 20f + slop * 1.5f, 100f)
+            answer()
+            assertEquals(ComparisonPause.INTERRUPTED, pair.reason)
+            assertTrue(native.all { it.touches.last().first == MotionEvent.ACTION_CANCEL })
+            assertTrue(native.all { it.touches.none { e -> e.first == MotionEvent.ACTION_UP } })
+            close()
+        }
+    }
+
+    @Test
+    fun aSliderDragStillNeedsAllThreeChecks() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            touch(MotionEvent.ACTION_DOWN, 190f, 100f)
+            touch(MotionEvent.ACTION_MOVE, 60f, 105f)
+            touch(MotionEvent.ACTION_UP, 60f, 105f)
+            pair.reply(1, "Control")
+            for (purpose in listOf("Press", "Drag", "Release")) {
+                assertEquals(purpose, receivers[1].queries.single().getString("purpose"))
+                answer()
+            }
+            assertNull(pair.reason)
+            assertTrue(native.all { it.touches.size == 3 })
+            assertTrue(receivers.all { it.queries.isEmpty() })
+            close()
+        }
+    }
+
     @Test
     fun swipeAlignmentUsesLeadingTouchDownPointAndIgnoresTapsAndCancelledSwipes() =
         exercise { pair ->
-            val context = org.robolectric.RuntimeEnvironment.getApplication()
-            val native = List(2) { TestComparisonEngine() }
-            val views =
-                List(2) { i ->
-                    ComparisonView(context, pair, i, native[i]).apply {
-                        fun exact(n: Int) = MeasureSpec.makeMeasureSpec(n, MeasureSpec.EXACTLY)
-                        measure(exact((i + 1) * 200), exact(250))
-                        layout(0, 0, (i + 1) * 200, 250)
-                    }
-                }
-            fun touch(action: Int, x: Float, y: Float, i: Int = 1) {
-                val event = MotionEvent.obtain(1L, 5L, action, x, y, 0)
-                try {
-                    views[i].dispatchTouchEvent(event)
-                } finally {
-                    event.recycle()
-                }
-            }
-            fun answer(mapped: Pair<Int, Int>? = null) {
-                pair.reply(1)
-                pair.reply(0, mapped = mapped)
-            }
+            val input = SwipeViews(pair)
+            val views = input.views
+            val native = input.native
+            val context = input.context
+            fun touch(action: Int, x: Float, y: Float) = input.touch(action, x, y)
+            fun answer(mapped: Pair<Int, Int>? = null) = input.answer(mapped)
             fun ratio(v: Double) = (v * 65535).roundToInt()
 
-            // Vertical swipe starting inside a nested scroller (0.2, 0.2) and releasing outside it
-            // (0.2, 0.88), with a distinct mapped point in the follower pane.
-            touch(MotionEvent.ACTION_DOWN, 80f, 50f)
-            answer(mapped = 52428 to 45875)
-            touch(MotionEvent.ACTION_MOVE, 80f, 220f)
-            answer(mapped = 52428 to 60000)
-            touch(MotionEvent.ACTION_UP, 80f, 220f)
-            answer(mapped = 52428 to 60000)
-            assertTrue(receivers.all { it.queries.isEmpty() })
-            now += 700
-            pair.tick()
-            val verticalAlign = receivers[1].queries.single()
-            assertEquals("AlignY", verticalAlign.getString("purpose"))
-            assertEquals(ratio(0.2), verticalAlign.getJSONObject("at").getInt("x"))
-            assertEquals(ratio(0.2), verticalAlign.getJSONObject("at").getInt("y"))
-            pair.reply(1)
-            pair.reply(0)
-            assertNull(pair.reason)
+            // Wait for the core's monotonic clock. The Kotlin test clock only schedules ticks.
+            fun checkAlignment(axis: String, x: Double, y: Double) {
+                val deadline = System.nanoTime() + 2_000_000_000L
+                while (receivers[1].queries.isEmpty() && System.nanoTime() < deadline) {
+                    Thread.sleep(16)
+                    pair.tick()
+                }
+                val measure = receivers[1].queries.single()
+                assertEquals("Measure$axis", measure.getString("purpose"))
+                assertEquals(ratio(x), measure.getJSONObject("at").getInt("x"))
+                assertEquals(ratio(y), measure.getJSONObject("at").getInt("y"))
+                assertEquals(3, measure.getJSONObject("expected").getJSONArray("node").getInt(0))
+                pair.reply(1)
+                assertEquals("Align$axis", receivers[0].queries.single().getString("purpose"))
+                pair.reply(0)
+                assertNull(pair.reason)
+            }
 
-            // Horizontal swipe starting inside a nested scroller (0.15, 0.4) and releasing outside
-            // it (0.85, 0.44).
+            // Vertical swipe crosses unrelated rows before the two pages answer.
+            touch(MotionEvent.ACTION_DOWN, 80f, 50f)
+            assertTrue(receivers.all { it.queries.isEmpty() })
+            touch(MotionEvent.ACTION_MOVE, 80f, 190f)
+            touch(MotionEvent.ACTION_UP, 80f, 220f)
+            assertTrue(native.all { it.touches.isEmpty() })
+            assertEquals("PanY", receivers[1].queries.single().getString("purpose"))
+            answer(mapped = 52428 to 45875)
+            val swipe =
+                listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP)
+            assertTrue(native.all { it.touches.map { e -> e.first } == swipe })
+            assertTrue(native[0].touches.all { abs(it.second - 160f) < .02f })
+            assertTrue(receivers.all { it.queries.isEmpty() })
+            checkAlignment("Y", 0.2, 0.2)
+
+            // The release can be outside the follower. Keep the signed displacement.
             touch(MotionEvent.ACTION_DOWN, 60f, 100f)
-            answer(mapped = 40000 to 50000)
             touch(MotionEvent.ACTION_MOVE, 340f, 110f)
-            answer(mapped = 55000 to 51000)
+            assertEquals("PanX", receivers[1].queries.single().getString("purpose"))
+            answer(mapped = 40000 to 50000)
             touch(MotionEvent.ACTION_UP, 340f, 110f)
-            answer(mapped = 55000 to 51000)
-            now += 700
-            pair.tick()
-            val horizontalAlign = receivers[1].queries.single()
-            assertEquals("AlignX", horizontalAlign.getString("purpose"))
-            assertEquals(ratio(0.15), horizontalAlign.getJSONObject("at").getInt("x"))
-            assertEquals(ratio(0.4), horizontalAlign.getJSONObject("at").getInt("y"))
-            pair.reply(1)
-            pair.reply(0)
-            assertNull(pair.reason)
+            val follower = native[0].touches.takeLast(3)
+            assertEquals(swipe, follower.map { it.first })
+            assertEquals(140f, follower.last().second - follower.first().second, .02f)
+            assertTrue(follower.last().second > views[0].width)
+            checkAlignment("X", 0.15, 0.4)
 
             // A tap (with or without movement within slop) after a swipe never triggers alignment.
             touch(MotionEvent.ACTION_DOWN, 120f, 60f)
-            answer()
             touch(MotionEvent.ACTION_UP, 120f, 60f)
+            answer()
             answer()
             now += 700
             pair.tick()
             assertTrue(receivers.all { it.queries.isEmpty() })
 
             touch(MotionEvent.ACTION_DOWN, 120f, 60f)
-            answer()
             touch(MotionEvent.ACTION_MOVE, 121f, 60f)
-            answer()
+            assertTrue(receivers.all { it.queries.isEmpty() })
             touch(MotionEvent.ACTION_UP, 121f, 60f)
+            answer()
             answer()
             now += 700
             pair.tick()
@@ -609,7 +759,6 @@ class MobileComparisonTest {
 
             // Cancellation mid-swipe cancels both children and never aligns.
             touch(MotionEvent.ACTION_DOWN, 80f, 50f)
-            answer()
             touch(MotionEvent.ACTION_MOVE, 80f, 220f)
             answer()
             touch(MotionEvent.ACTION_CANCEL, 80f, 220f)
@@ -629,8 +778,8 @@ class MobileComparisonTest {
 
             // A tap after a cancelled swipe also produces no alignment.
             touch(MotionEvent.ACTION_DOWN, 80f, 50f)
-            answer()
             touch(MotionEvent.ACTION_UP, 80f, 50f)
+            answer()
             answer()
             now += 700
             pair.tick()
@@ -654,8 +803,7 @@ class MobileComparisonTest {
             pair.tick()
             assertTrue(receivers.all { it.queries.isEmpty() })
 
-            // Clamped normalized touch-down coordinates are used for afterSwipe and non-finite
-            // coordinates are rejected.
+            // Clamp ordinary points and reject non-finite coordinates.
             assertFalse(
                 views[1].deliver(
                     ComparisonStep(1, ComparisonAction.PRESS, Double.NaN, 0.5, 0, 0, null)
@@ -673,12 +821,8 @@ class MobileComparisonTest {
             )
             now += 700
             pair.tick()
-            val clampedAlign = receivers[1].queries.single()
-            assertEquals("AlignY", clampedAlign.getString("purpose"))
-            assertEquals(0, clampedAlign.getJSONObject("at").getInt("x"))
-            assertEquals(65535, clampedAlign.getJSONObject("at").getInt("y"))
-            pair.reply(1)
-            pair.reply(0)
+            assertEquals(0f, native[1].touches.takeLast(3).first().second, .01f)
+            assertTrue(receivers.all { it.queries.isEmpty() })
 
             views.forEach { it.release() }
 
@@ -732,7 +876,7 @@ class MobileComparisonTest {
         }
 
     @Test
-    fun queuedGesturesNeedBothChecksAndASwipeGetsAProportionalCorrection() = exercise { pair ->
+    fun queuedControlDragsNeedBothChecksAtEveryPoint() = exercise { pair ->
         val sequence =
             listOf(ComparisonAction.PRESS, ComparisonAction.MOVE, ComparisonAction.RELEASE)
         pair.gesture(0, ComparisonAction.PRESS)
@@ -745,12 +889,9 @@ class MobileComparisonTest {
             pair.reply(0)
         }
         assertTrue(receivers.all { it.actions == sequence })
-        pair.afterSwipe(1, 0.2, 0.3, false)
         now += 700
         pair.tick()
-        assertEquals("AlignY", receivers[1].queries.single().getString("purpose"))
-        pair.reply(1)
-        pair.reply(0)
+        assertTrue(receivers.all { it.queries.isEmpty() })
         pair.link(0)
         pair.gesture(0, ComparisonAction.TAB)
         pair.reply(0)

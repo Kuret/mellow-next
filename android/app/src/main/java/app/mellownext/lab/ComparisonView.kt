@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import android.content.Context
+import android.graphics.PointF
 import android.os.Build
 import android.os.SystemClock
 import android.view.*
@@ -25,9 +26,9 @@ internal class ComparisonView(
     private var start: Long? = null
     private var startX = 0f
     private var startY = 0f
-    private var downX = 0.0
-    private var downY = 0.0
-    private var moved = false
+    private var sliding = false
+    private var pending: PointF? = null
+    private val hold = Runnable { pressPending() }
     private var touching = false
     private var picking: Any? = null
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -75,11 +76,18 @@ internal class ComparisonView(
     }
 
     private fun MotionEvent.submit(act: Act, dx: Short = 0, dy: Short = 0) {
-        if (width <= 0 || height <= 0 || x !in 0f..width.toFloat() || y !in 0f..height.toFloat()) {
+        val nx = x.toDouble() / width
+        val ny = y.toDouble() / height
+        // Crossing the divider can finish a scroll. Never clamp a control hit
+        // to an unrelated element at the edge.
+        val captured = sliding && (act == Act.MOVE || act == Act.RELEASE)
+        if (
+            !nx.isFinite() || !ny.isFinite() || (!captured && (nx !in 0.0..1.0 || ny !in 0.0..1.0))
+        ) {
             pair.interrupt(pane, ComparisonPause.LAYOUT)
             return
         }
-        pair.gesture(pane, act, x.toDouble() / width, y.toDouble() / height, dx, dy)
+        pair.gesture(pane, act, nx.coerceIn(0.0, 1.0), ny.coerceIn(0.0, 1.0), dx, dy)
     }
 
     // Consume this entire tap, including an aborted drag or multi-touch
@@ -124,6 +132,58 @@ internal class ComparisonView(
         return true
     }
 
+    private fun takePending(): PointF? {
+        val point = pending ?: return null
+        pending = null
+        removeCallbacks(hold)
+        return point
+    }
+
+    private fun pressPending() {
+        val at = takePending() ?: return
+        if (!touching || !leading || blocked || !pair.ready) {
+            cancel()
+            return
+        }
+        pair.gesture(pane, Act.PRESS, at.x.toDouble() / width, at.y.toDouble() / height)
+    }
+
+    // Decide between a strict tap and a checked scroll before either page receives
+    // ACTION_DOWN. Keep the first meaningful motion even if Android batched it
+    // with a reversal, or the finger came up before the two pages answered.
+    private fun MotionEvent.advance(release: Boolean) {
+        val at = pending
+        if (at != null) {
+            for (index in 0..historySize) {
+                val px = if (index == historySize) x else getHistoricalX(index)
+                val py = if (index == historySize) y else getHistoricalY(index)
+                if (px !in 0f..width.toFloat() || py !in 0f..height.toFloat()) {
+                    pair.interrupt(pane, ComparisonPause.LAYOUT)
+                    return
+                }
+                val dx = px - at.x
+                val dy = py - at.y
+                if (hypot(dx, dy) <= slop) continue
+                takePending()
+                pair.beginSwipe(
+                    pane,
+                    at.x.toDouble() / width,
+                    at.y.toDouble() / height,
+                    px.toDouble() / width,
+                    py.toDouble() / height,
+                    abs(dx) > abs(dy),
+                )
+                if (!release && index == historySize) return
+                break
+            }
+            if (pending != null) {
+                if (!release) return
+                pressPending()
+            }
+        }
+        if (touching) submit(if (release) Act.RELEASE else Act.MOVE)
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (choosing(event) || blocked || pair.fieldChoice != null) return true
         if (pair.separate) return super.dispatchTouchEvent(event)
@@ -131,6 +191,8 @@ internal class ComparisonView(
         if (
             event.pointerCount != 1 ||
                 event.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0 ||
+                (Build.VERSION.SDK_INT >= 29 &&
+                    event.flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED != 0) ||
                 event.buttonState and
                     (MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_TERTIARY) != 0
         ) {
@@ -139,19 +201,37 @@ internal class ComparisonView(
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                touching = pair.ready
                 if (touching) {
-                    parent?.requestDisallowInterceptTouchEvent(true)
+                    pair.interrupt(pane)
+                    return true
+                }
+                if (!pair.ready) return true
+                if (event.x !in 0f..<width.toFloat() || event.y !in 0f..<height.toFloat()) {
+                    pair.interrupt(pane, ComparisonPause.LAYOUT)
+                    return true
+                }
+                touching = true
+                parent?.requestDisallowInterceptTouchEvent(true)
+                if (
+                    event.isFromSource(InputDevice.SOURCE_MOUSE) ||
+                        event.isFromSource(InputDevice.SOURCE_STYLUS)
+                ) {
                     event.submit(Act.PRESS)
+                } else {
+                    pending = PointF(event.x, event.y)
+                    postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
                 }
             }
-            MotionEvent.ACTION_MOVE -> if (touching) event.submit(Act.MOVE)
+            MotionEvent.ACTION_MOVE -> if (touching) event.advance(false)
             MotionEvent.ACTION_UP -> {
-                if (touching) event.submit(Act.RELEASE)
+                if (touching) event.advance(true)
                 touching = false
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
-            MotionEvent.ACTION_CANCEL -> if (touching) pair.interrupt(pane)
+            MotionEvent.ACTION_CANCEL ->
+                if (touching) {
+                    if (pending != null) cancel() else pair.interrupt(pane)
+                }
             else -> pair.interrupt(pane)
         }
         return true
@@ -160,7 +240,7 @@ internal class ComparisonView(
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (blocked || pair.fieldChoice != null) return true
         if (pair.separate) return super.dispatchGenericMotionEvent(event)
-        if (!leading) return true
+        if (!leading || touching) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE -> event.submit(Act.MOVE)
             MotionEvent.ACTION_SCROLL -> {
@@ -200,9 +280,8 @@ internal class ComparisonView(
         if (touching || picking != null) parent?.requestDisallowInterceptTouchEvent(false)
         picking = null
         touching = false
-        moved = false
-        downX = 0.0
-        downY = 0.0
+        takePending()
+        sliding = false
         val down = start ?: return
         start = null
         touch(MotionEvent.ACTION_CANCEL, startX, startY, down)
@@ -259,6 +338,22 @@ internal class ComparisonView(
         }
     }
 
+    // A native swipe retains its touch target. Follow the displacement from
+    // this pane's own checked start, even if the finger passes its edge.
+    private fun slide(step: ComparisonStep): Boolean {
+        val down = start ?: return false
+        if (abs(step.x) > 1 || abs(step.y) > 1) return false
+        val dx = (step.x * width).toFloat()
+        val dy = (step.y * height).toFloat()
+        val end = step.action == Act.PAN_END
+        // Never turn a short movement on a smaller pane into an unchecked tap.
+        if (!sliding && (end || hypot(dx, dy) <= slop)) return false
+        val action = if (end) MotionEvent.ACTION_UP else MotionEvent.ACTION_MOVE
+        sliding = !end
+        if (end) start = null
+        return touch(action, startX + dx, startY + dy, down)
+    }
+
     override fun deliver(step: ComparisonStep): Boolean {
         if (blocked || child.parent !== this || width <= 0 || height <= 0 || step.pane != pane)
             return false
@@ -267,6 +362,8 @@ internal class ComparisonView(
             return true
         }
         if (!step.x.isFinite() || !step.y.isFinite()) return false
+        if (step.action == Act.PAN_MOVE || step.action == Act.PAN_END) return slide(step)
+        if (sliding) return false
         val nx = step.x.coerceIn(0.0, 1.0)
         val ny = step.y.coerceIn(0.0, 1.0)
         val x = (nx * width).toFloat().coerceIn(0f, width - 1f)
@@ -277,40 +374,21 @@ internal class ComparisonView(
                 val down = SystemClock.uptimeMillis()
                 startX = x
                 startY = y
-                downX = nx
-                downY = ny
-                moved = false
                 start = down
                 if (!touch(MotionEvent.ACTION_DOWN, x, y, down)) {
-                    if (start == down) {
-                        start = null
-                        moved = false
-                        downX = 0.0
-                        downY = 0.0
-                    }
+                    if (start == down) start = null
                     return false
                 }
                 return true
             }
             Act.RELEASE -> {
                 val down = start ?: return false
-                val swiped = moved
-                val originX = downX
-                val originY = downY
-                val horizontal = abs(x - startX) > abs(y - startY)
-                touch(MotionEvent.ACTION_UP, x, y, down)
-                if (start != down) return true
                 start = null
-                moved = false
-                downX = 0.0
-                downY = 0.0
-                if (swiped && leading) pair.afterSwipe(pane, originX, originY, horizontal)
+                touch(MotionEvent.ACTION_UP, x, y, down)
             }
             Act.MOVE ->
-                if (start != null) {
-                    moved = moved || hypot(x - startX, y - startY) > slop
-                    touch(MotionEvent.ACTION_MOVE, x, y)
-                } else mouse(MotionEvent.ACTION_HOVER_MOVE, x, y, step)
+                if (start != null) touch(MotionEvent.ACTION_MOVE, x, y)
+                else mouse(MotionEvent.ACTION_HOVER_MOVE, x, y, step)
             Act.WHEEL -> mouse(MotionEvent.ACTION_SCROLL, x, y, step)
             Act.INSPECT -> return false
             else -> {

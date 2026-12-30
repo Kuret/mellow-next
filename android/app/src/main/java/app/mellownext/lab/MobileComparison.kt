@@ -66,10 +66,6 @@ internal class MobileComparison(
     var ticking by mutableStateOf(false)
         private set
 
-    private class Alignment(val at: Long, val x: Double, val y: Double, val horizontal: Boolean)
-
-    private var align: Alignment? = null
-
     val separate
         get() = reason == ComparisonPause.PAUSED
 
@@ -204,6 +200,9 @@ internal class MobileComparison(
         if (layout) channel(i).layoutChanged()
         reset()
         apply(input.invalidate(i, layout))
+        // A finger can still be down in the view while it decides between a tap
+        // and a scroll. No check has reached the shared input queue in that case.
+        outputs.forEach { if (it?.pressing == true) it.cancel() }
     }
 
     fun interrupt(i: Int, why: ComparisonPause = ComparisonPause.INTERRUPTED) {
@@ -326,7 +325,6 @@ internal class MobileComparison(
     private fun reset() {
         fieldChoice = null
         generation++
-        align = null
         ticking = false
         pages.forEach { it.comparison?.cancel() }
     }
@@ -338,7 +336,12 @@ internal class MobileComparison(
         y: Double = 0.5,
         dx: Short = 0,
         dy: Short = 0,
-    ) {
+    ) = submit(i) { input.gesture(i, action, x, y, dx, dy) }
+
+    fun beginSwipe(i: Int, x: Double, y: Double, toX: Double, toY: Double, horizontal: Boolean) =
+        submit(i) { input.beginSwipe(i, x, y, toX, toY, horizontal) }
+
+    private inline fun submit(i: Int, action: () -> ComparisonBatch) {
         if (
             closed ||
                 confirming ||
@@ -350,16 +353,8 @@ internal class MobileComparison(
                 outputs.any { it == null }
         )
             return
-        if (action != ComparisonAction.MOVE) align = null
         pulse()
-        apply(input.gesture(i, action, x, y, dx, dy))
-    }
-
-    fun afterSwipe(i: Int, x: Double, y: Double, horizontal: Boolean) {
-        if (i == leader && !closed && reason == null && inspection == null) {
-            align = Alignment(time() + 680, x, y, horizontal)
-            pulse()
-        }
+        apply(action())
     }
 
     private fun pulse() {
@@ -376,17 +371,8 @@ internal class MobileComparison(
 
     fun tick() {
         if (closed || reason != null || !ticking) return
-        val now = time()
-        if (now >= until) ticking = false
+        if (time() >= until) ticking = false
         apply(input.tick())
-        val sync = align ?: return
-        if (now >= sync.at) {
-            align = null
-            if (now - sync.at <= 300 && ready) {
-                pulse()
-                apply(input.align(leader, sync.x, sync.y, sync.horizontal))
-            }
-        }
     }
 
     private fun apply(batch: ComparisonBatch) {
