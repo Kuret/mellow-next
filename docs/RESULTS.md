@@ -164,6 +164,12 @@ On X11 with 125% display scaling and 125% page zoom, the same pane size gave Chr
 
 On a page with wide scrollbars, the hit test in Chromium landed on a neighboring control when the pointer was over a password field. The [hit test](../crates/compare/src/target.js) now includes the scrollbars when mapping a pointer position into the page. Ten Linux runs with each engine leading at 100% and 125% page zoom stopped at the password fields. The adjacent button received one click in each pane.
 
+### Retrying one comparison pane
+
+On Linux under Sway, the [comparison test](../scripts/browser-smoke.py) terminated Chromium and Gecko in separate runs, once as the leader and once as the follower. All four runs kept the other process and its sample text. After **Retry**, one pane reopened the starting address with an empty field. A click stayed in the surviving pane until the test linked input again. A second window opened only the original tab.
+
+The [Android UI tests](../android/app/src/test/java/app/mellownext/lab/ComparisonScreenTest.kt) simulated a stopped engine on screens 320, 412 and 876 dp wide. All three kept the other pane’s edit. The [comparison tests](../android/app/src/test/java/app/mellownext/lab/MobileComparisonTest.kt) checked repeated retries, delayed cleanup and a pause at a sensitive control. Recovery after a real Android renderer crash still needs a device test.
+
 ### Linked scrolling
 
 Under Wine at 150% scaling, the two lists once stopped at 10.93% and 7.29% after a wheel gesture. In a [repeatable test](../crates/host/tests/web/comparison.rs), the leading list kept moving for 340 ms. Without a later check, the two lists stopped at 10% and 40%. Mellow now rechecks both list positions after the initial correction. Both lists reached 40% with one wheel event each in Chromium and Gecko on Linux and under Wine. A new click, a navigation, a different target or pausing the comparison cancels the extra check.

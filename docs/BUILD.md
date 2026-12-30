@@ -524,6 +524,8 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups --mixed --undo-on-peer
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --linked
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --linked
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --retry-pane Chromium
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --retry-pane Gecko --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --fullscreen
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --links
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --cleanup
@@ -541,6 +543,8 @@ for mode in history offline switcher organize groups fullscreen links cleanup up
     scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --"$mode"
 done
 ```
+
+The `--retry-pane` runs stop a single test renderer after both panes have entered the sample text. The check looks for one new request to the starting address. It verifies that the surviving process keeps its edit, the replacement starts with an empty field and linked input resumes only after an explicit choice. Add or remove `--mixed` to change which engine leads.
 
 The `--linked` runs open a disposable Chromium and Gecko pair. They check a hover, a click, a route change, a drag, a nested scroll, a change of leading engine and a deliberate mismatch. They also load the [Lake trail](TWO-DEVICE.md#try-linked-input) assets in both engines and check that each records exactly one click. The test injects local counters into its own loopback copy. The page on the download server has no reporting code.
 
