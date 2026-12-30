@@ -1,6 +1,7 @@
 //! Local diagnostics. The worker takes no account, browsing state, URL or
 //! output path. A cancelled check must release its profiles before a retry.
 mod run;
+pub(crate) mod storage;
 use mellow_host::RendererStatus;
 use std::{
     sync::mpsc::{self, TryRecvError},
