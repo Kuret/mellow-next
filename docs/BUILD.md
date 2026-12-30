@@ -13,6 +13,8 @@ cargo build --locked --release -p mellow-lab -p mellow-relay
 
 The model owns stable IDs, command ordering rules, folder recovery and split trees. The relay orders encrypted envelopes per stream and commits them to SQLite before publishing. The sync client applies edits in sequence, replays its durable local queue and keeps receipt and application positions separate while locked. The session crate exposes that same state to GPUI and to the generated Kotlin and Swift bindings.
 
+On each connection, the sync client offers [compact sync messages](../crates/wire/src/compact.rs) in the JSON handshake. The relay can then send compact edits and receipts during replay and live delivery. The client waits for the relay to confirm support before uploading compact edits. Earlier builds keep using JSON in both directions. The encrypted content, operation ID and saved log stay the same.
+
 The relay upgrades databases from schema versions 1 through 8 to version 9 when it opens them. It can verify and restore backups from versions 6 through 9. Stop older writers and back up the database with the existing relay binary before upgrading. Existing test streams keep their original access rules. Only a fresh personal relay accepts device linking from the browser. Use matching clients. A protected Space has its own stream, sequence, ciphertext journal and replay cursor. The relay checks membership against the parent at its current epoch. Ordinary records contain the opaque reference, salt and wrapped key. The Space name and tabs stay in the child stream. Creating or unlocking a Space uses the second [Argon2id profile in RFC 9106](https://www.rfc-editor.org/rfc/rfc9106.html#section-4) through [RustCrypto](https://docs.rs/argon2/latest/argon2/). Each attempt needs 64 MiB of working memory. Each protected Space still requires its own password.
 
 The [profile store](../crates/session/src/storage.rs) seals ordinary credentials under a separate random key for each profile. The platform protects that key with [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata), [Android Keystore](https://developer.android.com/privacy-and-security/keystore), [Apple Keychain](https://support.apple.com/guide/security/keychain-data-protection-secb0694df1a/web) or [Secret Service](https://specifications.freedesktop.org/secret-service/latest/). iOS uses device-only access while unlocked. The ad hoc macOS app uses the login keychain. If the key is missing, the browser leaves the unreadable file in place. The standalone lab and explicit profile files stay in plain text.
@@ -628,9 +630,13 @@ scripts/hyprland-test.sh --session-lock --mixed
 scripts/hyprland-test.sh --timing target/hyprland.jsonl --clients 5 --pairs 20
 scripts/hyprland-test.sh --timing target/delay.jsonl --traffic --clients 5 --rtt-ms 150 --mix 1000
 scripts/hyprland-test.sh --timing target/loss.jsonl --netem --traffic --clients 5 --mix 1000
+scripts/hyprland-test.sh --timing target/shared.jsonl --shared-10mbit --direct-tls --traffic --clients 5 --resume 40
+scripts/hyprland-test.sh --timing target/queued.jsonl --shared-10mbit --direct-tls --traffic --clients 5 --upload 40
 ```
 
 Two windows send ten edits per round. The pair changes each round. `--rtt-ms 150` adds 50–75 ms per direction on the connection to the relay. For the packet loss test, put `--netem` immediately after the trace filename. The [network setup](../scripts/with-netem.sh) uses `unshare`, `setpriv`, `ip` and `tc` with the kernel’s netem queue. It adds 45 ms of delay with 5 ms of jitter and 0.4% random packet loss on the private loopback interface. This also affects requests to the local test site. Check the final netem queue statistics on standard error.
+
+Use `--shared-10mbit` immediately after the trace filename to test a shared 10 Mbit/s connection. All clients and the relay share one 10 Mbit/s limit on loopback. The limit covers both directions together. This test adds 45 ms of delay per direction without random packet loss. Use separate runs for `--netem` and `--shared-10mbit`. Both apply only inside a temporary network namespace.
 
 The `--session-lock` checks need `dbus-daemon` and Python with PyGObject. A [test login manager](../scripts/session_lock_test.py) sends lock and sleep notifications on a private D-Bus socket. The test keeps the browser focused and checks that a protected page closes while an ordinary page stays open. It never locks the host or puts it to sleep.
 

@@ -334,6 +334,23 @@ Each run included 2,000 opens, 2,000 renames, 2,000 moves into nested folders, 1
 
 Both runs used Chromium with no added delay. Neither needed a reconnect. Moving a tab into a subfolder took the longest in the two-window test. A split took the longest with five windows. The two-window run took 3,159 seconds and used 612 CPU seconds. The five-window run took 3,338 seconds and used 1,016 CPU seconds. The runner stopped an earlier five-window attempt after 3,892 edits. The table excludes that partial run.
 
+#### Compact sync messages
+
+On a [shared 10 Mbit/s connection](BUILD.md#run-on-hyprland), all 40 uploads of 200 queued edits took over a second to reach the last sidebar with JSON. With [compact messages](../crates/wire/src/compact.rs), all 40 finished within a second. Five Chromium windows, a separate writer and the relay used direct TLS on one Linux host. The test capped their combined traffic in both directions and added 45 ms of delay each way.
+
+| Test | Message format | Median | p95 | Slowest | Relay traffic per trial |
+|---|---|---:|---:|---:|---:|
+| Upload 200 edits | JSON | 1,279 ms | 1,308 ms | 1,312 ms | 996 kB |
+| Upload 200 edits | Compact | 910 ms | 933 ms | 951 ms | 557 kB |
+| Resume after 200 missed edits | JSON | 578 ms | 596 ms | 599 ms | 999 kB |
+| Resume after 200 missed edits | Compact | 482 ms | 513 ms | 517 ms | 561 kB |
+
+Each row covers 40 trials. Upload timing ran from reconnecting the writer until the last sidebar showed the final change. For resume, we timed the returning window from **Resume sync** until its sidebar caught up. Relay traffic includes the entire trial across all connections, including the edits sent while one window was offline. The other windows could already see those edits before the timing began.
+
+With 50–75 ms of added delay each way and no rate limit, the main saving was bandwidth. Over 250 mixed edits per build, relay traffic per edit across five windows fell from 5,072 to 2,919 bytes. The slowest sidebar’s p95 went from 205 ms to 201 ms. We also ran 50 uploads per build with no rate limit, 45 ms of delay, 5 ms of jitter and 0.4% packet loss. Upload p95 fell from 909 ms to 659 ms. The two runs lost different packets.
+
+**Upgrading one device at a time** · Two windows on the earlier build and three on the current build shared a relay. We ran 100 mixed edits and 10 resumes after 200 missed edits on each relay version. Every trial finished within a second. With the earlier relay, the [new clients](../crates/sync/src/transport.rs) stayed on JSON. The new relay served [both formats at once](../crates/sync/tests/compact.rs).
+
 #### Simulated network delay
 
 The [simulator](../crates/lab/src/network.rs) added 50–75 ms in each direction between each window and the relay. The maximum added round trip was 150 ms. We repeated the mixed workload with 10,000 edits per run. Both runs used Chromium on the same host. Moving a tab into a subfolder took the longest in both runs. Every edit appeared on all other sidebars within 356 ms. Neither run needed a reconnect.
