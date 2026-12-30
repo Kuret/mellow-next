@@ -80,7 +80,7 @@ The pages and profiles belong to the checks app. **Unavailable** means this vers
 
 ## Check Android form privacy
 
-Choose **Form privacy → Run checks** in **Mellow Checks**. GeckoView and Chromium each submit an empty form to a local site. A redirect opens a receipt. The page then changes its address without a reload. Both receipt addresses should stay local. The next ordinary link should update the shared tab.
+Choose **Form privacy → Run checks** in **Mellow Checks**. GeckoView and Chromium each submit an empty form to a local site. A redirect opens a receipt. The page reloads, then changes its address without leaving the page. Both receipt addresses should stay local. The next ordinary link should update the shared tab.
 
 Look for **Passed** for each engine. **Unavailable** on Chromium means this version of System WebView lacks separate profiles or navigation tracking. If a check fails, choose **Copy results**. The report omits page addresses. The check reads the shared tab from its own test profile and uses no relay.
 
