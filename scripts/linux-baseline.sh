@@ -22,8 +22,27 @@ for f in Cargo.toml Cargo.lock crates vendor helpers artwork docs scripts; do
     sources+=(--ro-bind "$PWD/$f" "/mnt/$f")
 done
 
+# Pass only the four public release inputs into the offline build. Include
+# the digest in the path so Cargo also notices a root exchanged in place
+# with the same mtime. No access to its directory or signing keys is needed.
+if [[ -v MELLOW_RELEASE_ROOT || -v MELLOW_RELEASE_URL || -v MELLOW_RELEASE_CHANNEL || -v MELLOW_RELEASE_BUILD ]]; then
+    if [[ -v MELLOW_TRIAL || ${MELLOW_RELEASE_ROOT:-} != /* || ! -f ${MELLOW_RELEASE_ROOT:-} ||
+          -z ${MELLOW_RELEASE_URL:-} || -z ${MELLOW_RELEASE_CHANNEL:-} || -z ${MELLOW_RELEASE_BUILD:-} ]]; then
+        echo 'For a personal release, set all four release variables and unset MELLOW_TRIAL.' >&2
+        exit 1
+    fi
+    hash=$(sha256sum < "$MELLOW_RELEASE_ROOT")
+    anchor="/opt/mellow-root-${hash%% *}.json"
+    sources+=(
+        --ro-bind "$MELLOW_RELEASE_ROOT" "$anchor"
+        --setenv MELLOW_RELEASE_ROOT "$anchor"
+        --setenv MELLOW_RELEASE_URL "$MELLOW_RELEASE_URL"
+        --setenv MELLOW_RELEASE_CHANNEL "$MELLOW_RELEASE_CHANNEL"
+        --setenv MELLOW_RELEASE_BUILD "$MELLOW_RELEASE_BUILD"
+    )
+fi
+
 # Keep host configuration, build artifacts and local Cargo credentials out.
-# The pinned toolchain and crate archives are the only host build inputs.
 exec bwrap --die-with-parent --clearenv --unshare-all --new-session \
     --ro-bind "$root" / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run \
     --dir /tmp/home --tmpfs /mnt --tmpfs /opt --tmpfs /var/tmp \
