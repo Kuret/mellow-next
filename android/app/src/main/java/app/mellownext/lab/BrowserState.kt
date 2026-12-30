@@ -5,6 +5,9 @@ import app.mellownext.core.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
+private const val ADDRESS_WARNING =
+    "Couldn’t save the new address. Copy it before closing this page."
+
 internal enum class Card {
     New,
     Address,
@@ -183,7 +186,13 @@ internal class BrowserState(
     var checkingSidebar by mutableStateOf(false)
         private set
 
-    var message by mutableStateOf<String?>(null)
+    private var notice by mutableStateOf<String?>(null)
+    var message: String?
+        get() = notice.takeUnless { it == ADDRESS_WARNING && current?.addressUnsaved != true }
+        set(value) {
+            notice = value
+        }
+
     var wide by mutableStateOf(false)
     var folded by mutableStateOf(emptySet<String>())
     val tabs = mutableStateMapOf<String, MobileTab>()
@@ -435,10 +444,10 @@ internal class BrowserState(
 
     val hasLocalEdits: Boolean
         get() =
-            comparing?.pages?.any { it.edited || it.localResult } == true ||
+            comparing?.pages?.any { it.needsRecovery || it.localResult } == true ||
                 downloads.active != null ||
                 tabs.values.any {
-                    it.edited || it.localResult || it.recovered || it.uploads.current != null
+                    it.needsRecovery || it.localResult || it.recovered || it.uploads.current != null
                 }
 
     suspend fun drain() {
@@ -599,7 +608,8 @@ internal class BrowserState(
                 (id !in panes || parked) &&
                     downloads.active?.page !== tab &&
                     media.grant?.page !== tab &&
-                    !tab.edited &&
+                    !tab.needsRecovery &&
+                    tab.pendingAddresses == 0 &&
                     !tab.localResult &&
                     (!tab.recovered || tab.previous) &&
                     !tab.visible
@@ -721,6 +731,28 @@ internal class BrowserState(
         save()
     }
 
+    // Keep the renderer even if the window is parked between a commit and its
+    // write. Only the last queued address can describe what is on screen now.
+    private suspend fun publishAddress(page: MobileTab, event: LiveDocument.(Session) -> Unit) {
+        val unsaved =
+            try {
+                if (!page.alive || page.recovered || tabs[page.id] !== page) return
+                withContext(io) {
+                    page.document.event(core)
+                    page.document.addressUnsaved()
+                }
+            } finally {
+                page.pendingAddresses--
+            }
+        if (!active || page.pendingAddresses != 0 || !page.alive || tabs[page.id] !== page) return
+        val changed = page.addressUnsaved != unsaved
+        page.addressUnsaved = unsaved
+        if (changed && page === current) {
+            if (unsaved) message = ADDRESS_WARNING
+            else if (notice == ADDRESS_WARNING) message = null
+        }
+    }
+
     private fun newPage(row: Row) =
         MobileTab(
                 row,
@@ -753,6 +785,12 @@ internal class BrowserState(
                         replacement == null
                 },
                 interaction = { if (protectedSpace && active && foreground) core.protectedInput() },
+                writeAddress = { page, event ->
+                    if (tabs[page.id] === page) {
+                        page.pendingAddresses++
+                        queue { publishAddress(page, event) }
+                    }
+                },
             )
             .also {
                 it.document.viewedIn(core, side.spaceId)
@@ -814,7 +852,7 @@ internal class BrowserState(
         if (old.engine == engine) return false
         val request = EngineRequest(entry.id, entry.navigationId, engine, choice, destination)
         unobstruct()
-        if (old.edited || old.localResult)
+        if (old.needsRecovery || old.localResult)
             sheet = Sheet(Card.ConfirmEngine, entry.id, switch = request)
         else applyEngine(request)
         return true
@@ -859,7 +897,8 @@ internal class BrowserState(
         if (old.engine == localEngine(row.requested, old.engine)) return
         if (
             destination == null &&
-                (old.failure != null || (old.driver == null && !old.edited && !old.localResult))
+                (old.failure != null ||
+                    (old.driver == null && !old.needsRecovery && !old.localResult))
         ) {
             discard(id)
             stage(id)
@@ -919,7 +958,7 @@ internal class BrowserState(
                 return@queue
             }
             replacement = null
-            if (original.edited || original.localResult) {
+            if (original.needsRecovery || original.localResult) {
                 preserve(id, original)
                 selected = id
                 message = "The original page is in Recovered on this device."
@@ -928,11 +967,12 @@ internal class BrowserState(
             candidate.lastUsed = ++generation
             val url = candidate.url
             val title = candidate.title
-            withContext(io) {
-                candidate.document.commit(core, url, true)
-                candidate.saveStagedIcon(core)
-                candidate.document.title(core, url, title)
-                candidate.document.finish(core, true)
+            candidate.pendingAddresses++
+            publishAddress(candidate) {
+                commit(it, url, true)
+                candidate.saveStagedIcon(it)
+                title(it, url, title)
+                finish(it, true)
             }
         }
     }
@@ -1226,7 +1266,7 @@ internal class BrowserState(
 
     fun closeTab(id: String, confirm: Boolean = true) {
         val row = side.item(id)
-        if (confirm && (tabs[id]?.edited == true || row?.folder == true)) {
+        if (confirm && (tabs[id]?.needsRecovery == true || row?.folder == true)) {
             show(Card.Close, id)
             return
         }

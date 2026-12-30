@@ -79,6 +79,7 @@ internal class MobileTab(
     val media: MobileMedia? = null,
     private val interaction: () -> Unit = {},
     val comparison: ComparisonChannel? = null,
+    private val writeAddress: (MobileTab, LiveDocument.(Session) -> Unit) -> Unit = dispatch,
 ) {
     init {
         require((sites?.testing == true) == (comparison != null))
@@ -186,6 +187,11 @@ internal class MobileTab(
     var edited by mutableStateOf(false)
         private set
 
+    var addressUnsaved by mutableStateOf(false)
+    var pendingAddresses = 0
+    val needsRecovery
+        get() = edited || addressUnsaved
+
     var recovered by mutableStateOf(false)
         private set
 
@@ -265,8 +271,11 @@ internal class MobileTab(
         hasCommit = true
         localResult = !allowed
         if (recovered) document.recoveredCommit(dest.url, allowed)
-        else if (sameDocument) send { historyChanged(it, dest.url, allowed) }
-        else send { commit(it, dest.url, allowed) }
+        else
+            writeAddress(this) {
+                if (sameDocument) historyChanged(it, dest.url, allowed)
+                else commit(it, dest.url, allowed)
+            }
     }
 
     fun receivedIcon(source: String, raster: SitePixels) {
@@ -330,7 +339,8 @@ internal class MobileTab(
         val change = document.change(session)
         // The renderer updates the screen before the serialized writer catches
         // up. A peer can close the tab while a trusted input or POST is queued.
-        return if (change == Change.RETIRE && (edited || localResult)) Change.PRESERVE else change
+        return if (change == Change.RETIRE && (needsRecovery || localResult)) Change.PRESERVE
+        else change
     }
 
     var previous = false
