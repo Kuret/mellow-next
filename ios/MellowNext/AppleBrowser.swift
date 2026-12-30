@@ -233,15 +233,12 @@ struct AppleBrowser: View {
         if state == .background || !keep { browser.sheet = nil }
         browser.reveal = false
         browser.offered = nil
-        if state == .background { browser.dismissPreview() }
+        if state == .background { browser.closePreview() }
       } else {
         root.session.resumeSync()
         browser.refresh()
       }
-      browser.preview?.driver?.active(state == .active)
-      for (id, page) in browser.pages {
-        page.driver?.active(state == .active && browser.panes.contains(id))
-      }
+      browser.present(state == .active)
     }
     .task { profile.load() }
     .task { await followNetwork() }

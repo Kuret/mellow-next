@@ -818,13 +818,37 @@ final class Browsing {
     linkAccess?.close()
     preview?.close()
     preview = BrowserPage(preview: link)
+    for page in pages.values { page.driver?.active(false) }
+  }
+
+  /// Preview covers every pane of its window. A covered page keeps its web
+  /// view and its place in a split, but cannot play, prompt or fill the screen.
+  func covered(_ page: BrowserPage) -> Bool {
+    preview != nil && preview !== page
+  }
+
+  /// Only the window on screen calls this. The panes can differ from the
+  /// ones that were active before Preview or before the scene changed.
+  func present(_ foreground: Bool) {
+    preview?.driver?.active(foreground)
+    for (id, page) in pages {
+      page.driver?.active(
+        foreground && preview == nil && page.failure == nil && panes.contains(id))
+    }
+  }
+
+  /// Ends Preview in a window that cannot show its panes: before a lock,
+  /// in the background, or when its Space is left.
+  func closePreview() {
+    preview?.close()
+    preview = nil
   }
 
   func dismissPreview(keep: Bool = false) {
     guard let page = preview else { return }
     let canKeep = page.canReopen
-    preview = nil
-    page.close()
+    closePreview()
+    present(true)
     if keep && canKeep, let link = webAddress(url: page.url) {
       offered = IncomingLink(link, in: self)
       sheet = .keep
@@ -927,7 +951,7 @@ final class Browsing {
     dismissDownload()
     sheet = nil
     reveal = false
-    dismissPreview()
+    closePreview()
     offered = nil
     for page in pages.values {
       capture.closed(page)

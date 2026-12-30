@@ -403,6 +403,7 @@ func exerciseBrowser() async throws {
   try exerciseEngineDefaults()
   try await exerciseFollowPeer()
   try await exerciseRecoveredFullScreen()
+  try await exerciseCoveredPanes()
   try await exerciseTabPositions()
   try await exerciseInPageHistory()
   try await exerciseSiteIcons()
@@ -499,6 +500,7 @@ private func exerciseFollowPeer() async throws {
 @MainActor
 private final class TestDriver: PageDriver {
   private(set) var showing = false
+  private(set) var shown = 0
   private(set) var requests = 0
   private(set) var fullScreenExits = 0
   private(set) var destroyed = false
@@ -509,7 +511,11 @@ private final class TestDriver: PageDriver {
   func reload() { requests += 1 }
   func stop() {}
   func find(_ text: String, reverse: Bool) {}
-  func active(_ visible: Bool) { showing = visible }
+  func active(_ visible: Bool) {
+    precondition(!destroyed)
+    if visible && !showing { shown += 1 }
+    showing = visible
+  }
   func leaveFullScreen() { fullScreenExits += 1 }
   func updatePlayback() {}
   func destroy() {
@@ -518,11 +524,12 @@ private final class TestDriver: PageDriver {
   }
 }
 
+// A pane mounts its page again after a rotation or a new split.
 @MainActor
-private func mount(_ page: BrowserPage) -> TestDriver {
-  let driver = TestDriver()
+private func mount(_ page: BrowserPage, in browser: Browsing) -> TestDriver {
+  let driver = (page.driver as? TestDriver) ?? TestDriver()
   page.driver = driver
-  driver.active(true)
+  driver.active(!browser.covered(page))
   return driver
 }
 
@@ -543,7 +550,7 @@ private func exerciseRecoveredFullScreen() async throws {
     browser.commit(page, url: address, share: true)
     browser.finished(page, title: "Video", success: true)
     await browser.drain()
-    return (page, mount(page))
+    return (page, mount(page, in: browser))
   }
 
   // A remote close leaves the draft in the selected pane.
@@ -577,6 +584,105 @@ private func exerciseRecoveredFullScreen() async throws {
   precondition(clean.closed && cleanVideo.destroyed && cleanVideo.fullScreenExits == 0)
   precondition(browser.active?.url == "https://lake.test/last" && browser.message == nil)
   precondition(browser.recovered.count == 2 && closedVideo.fullScreenExits == 1)
+}
+
+@MainActor
+private func exerciseCoveredPanes() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let home = browser.side.spaceId
+  browser.wide = true
+
+  func load(_ id: String) -> (BrowserPage, TestDriver) {
+    let page = browser.pages[id]!
+    browser.commit(page, url: page.url, share: true)
+    browser.finished(page, title: "Video", success: true)
+    return (page, mount(page, in: browser))
+  }
+  func receive(_ address: String) -> TestDriver {
+    browser.incoming(address)
+    return mount(browser.preview!, in: browser)
+  }
+
+  let first = try session.openUrl(space: home, url: "https://lake.test/first")
+  let second = try session.openUrl(space: home, url: "https://lake.test/second")
+  try session.splitTabs(first: first.id, second: second.id, stacked: false)
+  browser.refresh()
+  browser.select(first.id)
+  let (left, leftVideo) = load(first.id)
+  let (right, rightVideo) = load(second.id)
+  await browser.drain()
+  let split = [first.id, second.id]
+  precondition(browser.panes == split && leftVideo.showing && rightVideo.showing)
+
+  // Preview keeps both web views of the split, without media or full screen.
+  var link = receive("https://incoming.test/")
+  precondition(link.showing && !leftVideo.showing && !rightVideo.showing)
+  precondition(browser.panes == split && !left.closed && !right.closed)
+  precondition(browser.pages[first.id] === left && browser.pages[second.id] === right)
+
+  // The scene can leave and return, or rotate, while Preview is open.
+  browser.present(false)
+  precondition(!link.showing && !leftVideo.showing && !rightVideo.showing)
+  browser.present(true)
+  precondition(link.showing && !leftVideo.showing && !rightVideo.showing)
+  browser.wide = false
+  precondition(browser.panes == [first.id] && !mount(left, in: browser).showing)
+  browser.wide = true
+  precondition(!mount(left, in: browser).showing && !mount(right, in: browser).showing)
+
+  // A second link replaces the first one. Dismissing it shows the split again.
+  let replaced = link
+  link = receive("https://incoming.test/next")
+  precondition(replaced.destroyed && link.showing && !leftVideo.showing && !rightVideo.showing)
+  browser.dismissPreview()
+  precondition(browser.preview == nil && link.destroyed && browser.panes == split)
+  precondition(leftVideo.showing && rightVideo.showing)
+  precondition(browser.pages[first.id] === left && browser.pages[second.id] === right)
+  precondition(leftVideo.requests == 0 && rightVideo.requests == 0)
+
+  // The background closes Preview. Its panes wait for the scene.
+  link = receive("https://incoming.test/")
+  browser.closePreview()
+  browser.present(false)
+  precondition(link.destroyed && !leftVideo.showing && !rightVideo.showing)
+  browser.present(true)
+  precondition(leftVideo.showing && rightVideo.showing)
+
+  // A remote close and a remote navigation arrive under Preview.
+  link = receive("https://incoming.test/")
+  left.input()
+  try session.closeTab(tab: second.id)
+  let visit = session.currentVisit(tab: first.id)!
+  _ = try session.navigate(
+    tab: visit.id, expected: visit.navigationId, url: "https://lake.test/next")
+  browser.refresh()
+  precondition(right.closed && rightVideo.destroyed && browser.panes == [first.id])
+  precondition(left.local && left.edited && !left.closed && leftVideo.fullScreenExits == 1)
+  let next = browser.active!
+  precondition(next !== left && next.url == "https://lake.test/next")
+  let nextVideo = mount(next, in: browser)
+  precondition(link.showing && !nextVideo.showing && !leftVideo.showing)
+  browser.dismissPreview()
+  precondition(nextVideo.showing && !leftVideo.showing && !leftVideo.destroyed)
+  precondition(browser.recovered.count == 1 && browser.pages[browser.recovered[0]] === left)
+  precondition(leftVideo.requests == 0 && nextVideo.requests == 0)
+
+  // A lock under Preview closes every page without waking a covered pane.
+  browser.message = nil
+  link = receive("https://incoming.test/")
+  let shown = (nextVideo.shown, leftVideo.shown)
+  browser.hide(confirmed: true)
+  await browser.drain()
+  precondition(browser.side.locked && browser.preview == nil && browser.pages.isEmpty)
+  precondition(link.destroyed && nextVideo.destroyed && leftVideo.destroyed)
+  browser.dismissPreview()
+  browser.resume()
+  await browser.drain()
+  precondition(!browser.side.locked && shown == (nextVideo.shown, leftVideo.shown))
 }
 
 @MainActor

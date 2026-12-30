@@ -256,7 +256,7 @@ final class SpaceAccess {
     isolated?.dismissDownload()
     isolated?.sheet = nil
     isolated?.reveal = false
-    isolated?.dismissPreview()
+    isolated?.closePreview()
     isolated?.offered = nil
     isolated = nil
   }
