@@ -318,7 +318,13 @@ def check_fullscreen(engine, key, window, left, top, width, height, scale, snaps
         assert visits == {"/lookout": 1, "/ridge": 1}, visits
         key("ctrl+r")
         wait_for(lambda: b"Balcony" in checked("xdotool", "getwindowname", window), 20)
+        # The previous player can still be on screen when the new title
+        # arrives. Check for moving video in the embedded player before
+        # sending the one click that must take it full screen.
         restored()
+        point = (left + 390 * scale, top + height / 3)
+        wait_for(lambda: color(snapshot(), point, pink))
+        wait_for(lambda: color(snapshot(), point, teal))
         click(left + 390 * scale, top + height / 3)
         movie()
         key("Escape")
