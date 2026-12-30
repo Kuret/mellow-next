@@ -2,7 +2,7 @@
 //! eligible plans in memory, and bind consent to the exact sidebar reviewed.
 use crate::{LabError, Session, Sidebar, sidebar};
 use mellow_model::{HOME, Id, Model};
-use mellow_zen::{Error, MAX_FILE_BYTES, Plan, Selection};
+use mellow_zen::{Error, Files, MAX_FILE_BYTES, Plan, Selection};
 use std::{collections::BTreeSet, fs::File, io::Read, path::Path, sync::Arc};
 use zeroize::Zeroizing;
 
@@ -83,6 +83,8 @@ pub struct ZenReport {
     pub can_import: bool,
     pub paired: bool,
     pub collected_ms: Option<u64>,
+    pub open_tabs: Option<u32>,
+    pub open_collected_ms: Option<u64>,
     pub only_pins: bool,
     pub spaces: u32,
     pub folders: u32,
@@ -165,6 +167,8 @@ impl Draft {
             can_import: !plan.is_empty(),
             paired,
             collected_ms: s.collected_ms,
+            open_tabs: s.open_tabs.map(|file| file.tabs),
+            open_collected_ms: s.open_tabs.and_then(|file| file.collected_ms),
             only_pins: s.only_pins,
             spaces: s.spaces,
             folders: s.folders,
@@ -254,23 +258,37 @@ impl Session {
 
     fn review_snapshot(
         &self,
-        read: impl FnOnce() -> Result<Vec<u8>, LabError>,
+        replacing: Option<&str>,
+        read: impl FnOnce() -> Result<Files, LabError>,
     ) -> Result<ZenReport, LabError> {
         self.require_unlocked()?;
-        let ticket = Id::new_v4().to_string();
+        let ticket = replacing
+            .map(str::to_owned)
+            .unwrap_or_else(|| Id::new_v4().to_string());
         {
             let mut active = self.zen.lock().map_err(|_| LabError::Save)?;
-            let base = self
-                .client
-                .snapshot()
-                .model
-                .clone()
-                .ok_or(LabError::Locked)?;
-            *active = Some(Draft {
-                ticket: ticket.clone(),
-                base,
-                stage: Stage::Reading,
-            });
+            if replacing.is_some() {
+                // A failed second selection leaves the first review usable.
+                // Cancellation, a lock or another review still wins the race.
+                if !active
+                    .as_ref()
+                    .is_some_and(|d| d.ticket == ticket && !matches!(d.stage, Stage::Reading))
+                {
+                    return Err(LabError::ZenChanged);
+                }
+            } else {
+                let base = self
+                    .client
+                    .snapshot()
+                    .model
+                    .clone()
+                    .ok_or(LabError::Locked)?;
+                *active = Some(Draft {
+                    ticket: ticket.clone(),
+                    base,
+                    stage: Stage::Reading,
+                });
+            }
         }
         self.catch_up_for_import();
         self.require_unlocked()?;
@@ -296,33 +314,61 @@ impl Session {
         if !active.as_ref().is_some_and(|d| d.ticket == ticket) {
             return Err(LabError::ZenChanged);
         }
+        if result.is_err() && replacing.is_none() {
+            *active = None;
+        }
+        let stage = result?;
         let mut draft = active.take().ok_or(LabError::ZenChanged)?;
+        if replacing.is_some() {
+            draft.ticket = Id::new_v4().to_string();
+        }
         draft.base = base;
-        draft.stage = result?;
+        draft.stage = stage;
         draft.publish(self, &mut active, None)
     }
 
     /// File selection is explicit. Never search a profile directory or open
     /// adjacent session databases. Bound both the metadata and the read.
     pub fn review_zen_file(&self, path: &Path) -> Result<ZenReport, LabError> {
-        self.review_snapshot(|| {
-            let info = path.metadata().map_err(|_| LabError::ZenFormat)?;
-            if !info.is_file() {
-                return Err(LabError::ZenFormat);
-            }
-            if info.len() > MAX_FILE_BYTES as u64 {
-                return Err(LabError::ZenSize);
-            }
-            let mut bytes = Zeroizing::new(Vec::new());
-            File::open(path)
-                .map_err(|_| LabError::ZenFormat)?
-                .take(MAX_FILE_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|_| LabError::ZenFormat)?;
+        self.review_zen_paths(&[path], None)
+    }
 
-            Ok(std::mem::take(&mut *bytes))
+    pub fn review_zen_paths(
+        &self,
+        paths: &[&Path],
+        replacing: Option<&str>,
+    ) -> Result<ZenReport, LabError> {
+        self.review_snapshot(replacing, || match paths {
+            [file] if replacing.is_none() => Ok(Files::from(read_file(file)?)),
+            [first, second] => {
+                let mut a = Zeroizing::new(read_file(first)?);
+                let b = read_file(second)?;
+                Ok(Files::pair(std::mem::take(&mut *a), b))
+            }
+            _ => Err(LabError::ZenFiles(Error::Mismatch)),
         })
     }
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>, LabError> {
+    let info = path.metadata().map_err(|_| LabError::ZenFormat)?;
+    if !info.is_file() {
+        return Err(LabError::ZenFormat);
+    }
+    if info.len() > MAX_FILE_BYTES as u64 {
+        return Err(LabError::ZenSize);
+    }
+    let mut bytes = Zeroizing::new(Vec::new());
+    File::open(path)
+        .map_err(|_| LabError::ZenFormat)?
+        .take(MAX_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| LabError::ZenFormat)?;
+
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(LabError::ZenSize);
+    }
+    Ok(std::mem::take(&mut *bytes))
 }
 
 fn import_error(error: Error) -> LabError {
@@ -337,8 +383,18 @@ fn import_error(error: Error) -> LabError {
 #[uniffi::export]
 impl Session {
     pub fn review_zen(&self, bytes: Vec<u8>) -> Result<ZenReport, LabError> {
-        let mut bytes = Zeroizing::new(bytes);
-        self.review_snapshot(|| Ok(std::mem::take(&mut *bytes)))
+        let files = Files::from(bytes);
+        self.review_snapshot(None, || Ok(files))
+    }
+
+    pub fn review_zen_pair(
+        &self,
+        first: Vec<u8>,
+        second: Vec<u8>,
+        replacing: Option<String>,
+    ) -> Result<ZenReport, LabError> {
+        let files = Files::pair(first, second);
+        self.review_snapshot(replacing.as_deref(), || Ok(files))
     }
 
     /// Commit requires a second, fresh ticket. Neither the chooser nor a

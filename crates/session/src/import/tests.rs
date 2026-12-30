@@ -211,16 +211,16 @@ fn large_offline_import_is_durable_as_a_single_local_change() {
 #[test]
 fn a_file_read_cannot_recreate_a_review_after_lock_or_replace_a_newer_choice() {
     let (_dir, s) = setup();
-    let stale = s.review_snapshot(|| {
+    let stale = s.review_snapshot(None, || {
         s.lock().unwrap();
         s.unlock().unwrap();
-        Ok(data())
+        Ok(Files::from(data()))
     });
     assert!(matches!(stale, Err(LabError::ZenChanged)));
     let mut current = None;
-    let stale = s.review_snapshot(|| {
+    let stale = s.review_snapshot(None, || {
         current = Some(s.review_zen(data()).unwrap());
-        Ok(data())
+        Ok(Files::from(data()))
     });
     assert!(matches!(stale, Err(LabError::ZenChanged)));
     assert!(s.confirm_zen(current.unwrap().ticket, vec![]).is_ok());
@@ -624,4 +624,95 @@ fn no_container_is_a_source_choice_only_in_an_open_isolated_space() {
     let shown = work.sidebar();
     assert_eq!(shown.rows[2].url, "https://ridge.test/");
     assert!(shown.essentials.is_empty() && root.sidebar().rows.is_empty());
+}
+
+fn extra_tabs() -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "session":{"lastUpdate":1729000000000u64},
+        "windows":[{
+            "spaces":[{"uuid":"s","name":"Travel"},{"uuid":"p","locked":true}],
+            "tabs":[
+                {"zenSyncId":"a","zenWorkspace":"s","entries":[{"url":"https://ignored.test/"}]},
+                {"zenSyncId":"new","zenWorkspace":"s","entries":[{"url":"https://valley.test/"}]},
+                {"zenSyncId":"container","zenWorkspace":"s","userContextId":4,"entries":[{"url":"https://work.test/"}]},
+                {"zenSyncId":"locked","zenWorkspace":"p","entries":[{"url":"https://locked.test/"}]}
+            ]
+        }]
+    })).unwrap()
+}
+
+#[test]
+fn one_consent_covers_both_files_regardless_of_picker_order() {
+    let (dir, s) = setup();
+    let side = dir.path().join("zen-sessions.jsonlz4");
+    let other = dir.path().join("sessionstore.jsonlz4");
+    std::fs::write(&side, data()).unwrap();
+    std::fs::write(&other, extra_tabs()).unwrap();
+    assert!(matches!(
+        s.review_zen_file(&other),
+        Err(LabError::ZenFiles(Error::MissingSidebar))
+    ));
+    assert!(matches!(
+        s.review_zen_paths(&[&other, &side, &side], None),
+        Err(LabError::ZenFiles(Error::Mismatch))
+    ));
+    let first = s.review_zen_file(&side).unwrap();
+    assert_eq!(first.open_tabs, None);
+    let next = s
+        .review_zen_paths(&[&other, &side], Some(&first.ticket))
+        .unwrap();
+    assert_ne!(first.ticket, next.ticket);
+    assert_eq!((next.tabs, next.open_tabs), (2, Some(1)));
+    assert_eq!(next.open_collected_ms, Some(1729000000000));
+    assert!(s.sidebar().rows.is_empty());
+    assert!(s.confirm_zen(first.ticket, vec![]).is_err());
+    let saved = s.confirm_zen(next.ticket, vec![]).unwrap();
+    let live = s.workspace(saved);
+    assert_eq!(live.rows[2].url, "https://valley.test/");
+    let repeat = s.review_zen_pair(data(), extra_tabs(), None).unwrap();
+    assert_eq!(repeat.open_tabs, Some(0));
+    assert!(!repeat.can_import);
+    assert_eq!(std::fs::read(&side).unwrap(), data());
+    assert_eq!(std::fs::read(&other).unwrap(), extra_tabs());
+}
+
+#[test]
+fn a_failed_addition_keeps_the_first_review_but_cancellation_wins() {
+    let (_dir, s) = setup();
+    let ticket = s.review_zen(data()).unwrap().ticket;
+    assert!(matches!(
+        s.review_zen_pair(data(), data(), Some(ticket.clone())),
+        Err(LabError::ZenFiles(Error::Mismatch))
+    ));
+    assert!(s.confirm_zen(ticket, vec![]).is_ok());
+
+    let work = s.create_isolated("Separate".into()).unwrap();
+    let ticket = work.review_zen(mixed()).unwrap().ticket;
+    let pending = work.review_snapshot(Some(&ticket), || {
+        work.cancel_zen(ticket.clone());
+        Ok(Files::pair(data(), extra_tabs()))
+    });
+    assert!(matches!(pending, Err(LabError::ZenChanged)));
+    assert!(matches!(
+        work.review_zen_pair(data(), extra_tabs(), Some(ticket)),
+        Err(LabError::ZenChanged)
+    ));
+    assert!(work.sidebar().rows.is_empty());
+}
+
+#[test]
+fn an_open_container_can_be_chosen_even_when_the_first_file_had_none() {
+    let (_dir, s) = setup();
+    let work = s.create_isolated("Separate".into()).unwrap();
+    assert!(work.review_zen(data()).unwrap().sources.is_empty());
+    let list = work.review_zen_pair(extra_tabs(), data(), None).unwrap();
+    assert_eq!(list.sources.len(), 1);
+    assert_eq!(list.sources[0].label, "Container 4");
+    let review = work.select_zen_source(list.ticket, 0).unwrap();
+    assert_eq!(review.open_tabs, Some(1));
+    work.confirm_zen(review.ticket, vec![]).unwrap();
+    let live = work.sidebar();
+    assert_eq!(live.rows.len(), 2);
+    assert_eq!(live.rows[1].url, "https://work.test/");
+    assert!(s.sidebar().rows.is_empty());
 }
