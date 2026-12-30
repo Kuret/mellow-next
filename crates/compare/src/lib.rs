@@ -70,6 +70,10 @@ pub enum Purpose {
     Release,
     ScrollX,
     ScrollY,
+    // Locate the original scroller in the leader, even if a nested
+    // list has moved under the pointer. Never apply the old offset.
+    MeasureX,
+    MeasureY,
     AlignX,
     AlignY,
     Keyboard,

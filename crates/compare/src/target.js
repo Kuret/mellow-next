@@ -1,7 +1,9 @@
 // Also embedded in the CEF renderer and the Gecko content actor. Keep the
 // input numeric and the result free of page text, URLs and DOM references.
 function mellowTarget(doc, query, guidePort) {
-  const { id, purpose, at, expected } = query;
+  const { id, purpose, at } = query;
+  const measuring = purpose === "MeasureX" || purpose === "MeasureY";
+  const expected = measuring ? null : query.expected;
   const fail = (Err) => ({ id, result: { Err } });
   try {
     const view = doc.defaultView;
@@ -60,9 +62,10 @@ function mellowTarget(doc, query, guidePort) {
     if (inserting && !expected) return fail("Interrupted");
     if (sampling && guidePort !== undefined) return fail("Sensitive");
     const keyboard = purpose === "Keyboard";
-    const align = purpose === "AlignX" || purpose === "AlignY";
+    const align = measuring || purpose === "AlignX" || purpose === "AlignY";
+    const original = align ? query.expected?.node : null;
     const scrolling = align || purpose === "ScrollX" || purpose === "ScrollY";
-    const horizontal = purpose === "ScrollX" || purpose === "AlignX";
+    const horizontal = purpose === "ScrollX" || purpose === "AlignX" || purpose === "MeasureX";
     const root = doc.scrollingElement || doc.documentElement;
     const viewport = view.visualViewport;
     const width = viewport?.width || view.innerWidth;
@@ -289,26 +292,33 @@ function mellowTarget(doc, query, guidePort) {
           ? el.scrollWidth - el.clientWidth
           : el.scrollHeight - el.clientHeight,
       );
-    function region(el) {
+    function region(el, original) {
       if (sampling) return el;
       if (scrolling) {
+        // After a wheel event, a list may have slid under the pointer.
+        // Look up through the hit's ancestors only. Wheel delivery and
+        // anchor selection must still use the nearest scrolling element.
+        if (original && equal(identity(root, false), original)) return root;
+        let nearest;
         for (let e = el; e && e !== root; e = e.parentElement) {
           if (extent(e) > 0) {
             const style = view.getComputedStyle(e);
             const overflow = horizontal ? style.overflowX : style.overflowY;
-            if (/^(auto|scroll|overlay)$/.test(overflow)) return e;
+            if (!/^(auto|scroll|overlay)$/.test(overflow)) continue;
+            if (!original || equal(identity(e, false), original)) return e;
+            nearest ??= e;
           }
         }
-        return root;
+        return nearest || root;
       }
       return el.closest(control) || el;
     }
-    function hit(x, y) {
+    function hit(x, y, original) {
       if (x < left || x >= left + width || y < top || y >= top + height)
         return null;
       const leaf = doc.elementFromPoint(x, y);
       if (!leaf) return null;
-      return { leaf, element: region(leaf) };
+      return { leaf, element: region(leaf, original) };
     }
     function allowed(leaf) {
       if (sampling) return emptyField(leaf);
@@ -394,7 +404,7 @@ function mellowTarget(doc, query, guidePort) {
     }
     let x = xs(at.x),
       y = ys(at.y);
-    let sample = keyboard ? { leaf: active, element: active } : hit(x, y);
+    let sample = keyboard ? { leaf: active, element: active } : hit(x, y, original);
     if (!sample) return fail("Layout");
     // A follower's matching field can be elsewhere. Only the read-only
     // check may locate it. Application needs the exact point just checked.
@@ -430,7 +440,7 @@ function mellowTarget(doc, query, guidePort) {
       }
       x = box.left + box.width * (expected.within.x / 65535);
       y = box.top + box.height * (expected.within.y / 65535);
-      let mapped = hit(x, y);
+      let mapped = hit(x, y, original);
       if (purpose === "Hover" && mapped && mapped.element !== element) {
         const part = along(element, expected.within, x, y);
         if (part) {

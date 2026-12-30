@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Harbor</title>
+<style>
+  body { margin: 0; height: 300vh; background: #1470d0 }
+  #feed { position: absolute; top: 80vh; left: 15vw; width: 70vw; height: 55vh;
+    overflow-y: auto; background: #eee }
+  #feed div { height: 160vh; background: linear-gradient(#eee, #111) }
+</style>
+<section id="feed"><div></div></section>
+<script>
+  const feed = document.querySelector("#feed");
+  const gecko = CSS.supports("-moz-appearance", "none");
+  let wheels = 0;
+  addEventListener("wheel", event => {
+    if (!event.isTrusted) return;
+    const inside = feed.contains(event.target);
+    document.title = (inside ? "List " : "Page ") + ++wheels;
+    event.preventDefault();
+    // Different distances bring the list underneath the fixed pointer
+    // in both panes, even though neither wheel was sent to the list.
+    const page = document.scrollingElement;
+    page.scrollTop = (page.scrollHeight - page.clientHeight) * (gecko ? .31 : .20);
+  }, { passive: false });
+</script>

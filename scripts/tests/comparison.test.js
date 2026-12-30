@@ -281,6 +281,61 @@ test("only the matched nested scroller aligns, in either direction", () => {
   assert.equal(b.sample("AlignX", a.sample("AlignX").Ok.target).Err, "Control");
 });
 
+test("a panel moving under the pointer does not hijack a page scroll", () => {
+  for (const axis of ["X", "Y"]) {
+    const a = page(), b = page();
+    const length = axis === "Y" ? "scrollHeight" : "scrollWidth";
+    const pos = axis === "Y" ? "scrollTop" : "scrollLeft";
+    a.doc.body[length] = 1100;
+    b.doc.body[length] = 2100;
+    const before = a.sample("Scroll" + axis).Ok.target;
+    const feed = a.make("div", "feed");
+    const other = b.make("div", "feed");
+    feed[length] = other[length] = 800;
+    feed[pos] = 152;
+    other[pos] = 108;
+    a.doc.body[pos] = 337;
+    b.doc.body[pos] = 143;
+    // Measuring the old scroller must never restore its old position.
+    const now = a.sample("Measure" + axis, before).Ok.target;
+    assert.deepEqual(now.node, before.node);
+    assert.ok(Math.abs(now.offset - 11042) < 3);
+    assert.ok(b.sample("Align" + axis, now).Ok);
+    assert.equal(a.doc.body[pos], 337);
+    assert.ok(Math.abs(b.doc.body[pos] - 674) < 1);
+    assert.equal(feed[pos], 152);
+    assert.equal(other[pos], 108);
+    // Initial wheel hit tests still disagree when the leader hit the
+    // page and the follower would send a wheel to an inner list.
+    assert.equal(b.sample("Scroll" + axis, before).Err, "Layout");
+    b.make("iframe", "map");
+    b.doc.body[pos] = 10;
+    assert.equal(b.sample("Align" + axis, now).Err, "Sensitive");
+    assert.equal(b.doc.body[pos], 10);
+  }
+});
+
+test("a scroll measurement can follow an ancestor but never a sibling", () => {
+  const { doc, make, sample } = page();
+  const outer = make("section", "outer");
+  outer.scrollHeight = 1200;
+  const before = sample("ScrollY").Ok.target;
+  const inner = make("aside", "panel");
+  inner.scrollHeight = 1100;
+  inner.parentElement = outer;
+  outer.scrollTop = 550;
+  const measured = sample("MeasureY", before).Ok.target;
+  assert.deepEqual(measured.node, before.node);
+  assert.equal(measured.offset, 16384);
+  assert.equal(outer.scrollTop, 550);
+  assert.equal(inner.scrollTop, 0);
+  inner.parentElement = doc.body;
+  assert.notDeepEqual(sample("MeasureY", before).Ok.target.node, before.node);
+  assert.equal(sample("AlignY", before).Err, "Layout");
+  assert.equal(outer.scrollTop, 550);
+  assert.equal(inner.scrollTop, 0);
+});
+
 test("a rounded end in a short list still reaches the final row in a long one", () => {
   const a = page(),
     b = page();

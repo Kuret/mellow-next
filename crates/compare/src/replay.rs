@@ -64,7 +64,7 @@ struct Step {
     at: Point,
     purpose: Purpose,
     gesture: Option<Gesture>,
-    // Align only if the pointer still lies over the same scroller.
+    // A scroll correction must stay with the original region.
     previous: Option<Target>,
     recheck_scroll: bool,
 }
@@ -89,13 +89,20 @@ impl Waiting {
         self.hits[pane].is_some() || self.missed_focus[pane]
     }
 
-    fn request(self, pane: usize, expected: Option<Target>) -> Instruction {
+    fn request(&self, pane: usize, expected: Option<Target>) -> Instruction {
+        // Only a follower gets an offset to apply. The old measurement
+        // tells the leader which scrolling ancestor to read again.
+        let (purpose, expected) = match (self.step.purpose, expected, self.step.previous) {
+            (Purpose::AlignX, None, Some(old)) => (Purpose::MeasureX, Some(old)),
+            (Purpose::AlignY, None, Some(old)) => (Purpose::MeasureY, Some(old)),
+            (purpose, target, _) => (purpose, target),
+        };
         Instruction {
             pane,
             command: Command::Inspect(Probe {
                 id: self.id,
                 at: self.step.at,
-                purpose: self.step.purpose,
+                purpose,
                 expected,
             }),
         }

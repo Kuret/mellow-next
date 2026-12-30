@@ -173,6 +173,7 @@ impl Site {
                         "/sample" => include_bytes!("web/sample.html").to_vec(),
                         "/compare" | "/case/compare" => include_bytes!("web/compare.html").to_vec(),
                         "/wrapping" => include_bytes!("web/wrapping.html").to_vec(),
+                        "/scroll-chain" => include_bytes!("web/scroll-chain.html").to_vec(),
                         "/movie" if !remote.is_empty() => video::embed(&remote),
                         "/movie" => video::PAGE.as_bytes().to_vec(),
                         #[cfg(all(target_os = "linux", feature = "audio-tests"))]

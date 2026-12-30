@@ -299,14 +299,17 @@ fn wheel_events_are_delivered_once_then_relative_position_is_checked() {
     assert!(!r.settled());
     assert!(r.tick(220).is_empty());
     let p = inspect(&r.tick(250), 0);
-    assert_eq!(p.purpose, Purpose::AlignY);
+    assert_eq!(p.purpose, Purpose::MeasureY);
+    assert_eq!(p.expected, Some(MARK));
     let next = inspect(&r.answer(260, 0, ok(p, HERE)), 1);
     assert_eq!(next.expected, Some(MARK));
+    assert_eq!(next.purpose, Purpose::AlignY);
     assert!(r.answer(270, 1, ok(next, THERE)).is_empty());
     assert!(!r.settled());
     assert!(r.tick(420).is_empty());
     let last = inspect(&r.tick(460), 0);
-    assert_eq!(last.purpose, Purpose::AlignY);
+    assert_eq!(last.purpose, Purpose::MeasureY);
+    assert_eq!(last.expected, Some(MARK));
     let mut changed = ok(last, HERE);
     sample(&mut changed).target.offset = 11800;
     let anchor = ScrollAnchor {
@@ -333,7 +336,8 @@ fn wheel_events_are_delivered_once_then_relative_position_is_checked() {
         sent(horizontal)
     );
     let s = inspect(&r.tick(954), 0);
-    assert_eq!(s.purpose, Purpose::AlignX);
+    assert_eq!(s.purpose, Purpose::MeasureX);
+    assert_eq!(s.expected, Some(MARK));
     let mut mismatched = ok(s, HERE);
     sample(&mut mismatched).target.node = [0; 2];
     assert!(r.answer(955, 0, mismatched).is_empty());
@@ -457,7 +461,8 @@ fn inertial_scroll_waits_for_release_and_uses_the_leading_pane() {
     assert_eq!(next.expected, Some(MARK));
     assert!(r.answer(829, 1, ok(next, THERE)).is_empty());
     let last = inspect(&r.tick(1010), 0);
-    assert_eq!(last.purpose, Purpose::AlignX);
+    assert_eq!(last.purpose, Purpose::MeasureX);
+    assert_eq!(last.expected, Some(MARK));
     let next = inspect(&r.answer(1020, 0, ok(last, HERE)), 1);
     assert!(r.answer(1025, 1, ok(next, THERE)).is_empty());
     assert!(r.tick(1300).is_empty());

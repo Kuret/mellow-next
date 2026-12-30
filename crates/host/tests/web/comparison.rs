@@ -155,12 +155,16 @@ impl Pair {
     }
 
     fn offsets(&mut self) -> Result<[i16; 2]> {
+        self.offsets_at(0.5, 0.65)
+    }
+
+    fn offsets_at(&mut self, x: f64, y: f64) -> Result<[i16; 2]> {
         let mut offsets = [0; 2];
         for (i, offset) in offsets.iter_mut().enumerate() {
             let probe = Probe {
                 id: std::num::NonZeroU32::MAX,
                 purpose: Purpose::ScrollY,
-                at: Point::from_ratio(0.5, 0.65).unwrap(),
+                at: Point::from_ratio(x, y).unwrap(),
                 expected: None,
             };
             self.tabs[i].host.web(A::Compare(probe));
@@ -416,6 +420,24 @@ fn comparison_follows_the_visible_row_across_different_list_layouts() -> Result<
     Ok(())
 }
 
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn comparison_keeps_scrolling_the_page_when_a_list_moves_under_the_pointer() -> Result<()> {
+    let site = Site::new(String::new())?;
+    for (leader, expected) in [(0, 6553), (1, 10158)] {
+        let mut pair = Pair::new(&format!("{}/scroll-chain", site.origin))?;
+        pair.change_leader(leader);
+        let list = pair.scroll(120)?;
+        pair.title("Page 1")?;
+        ensure!(list == [0, 0], "Scrolled the list: {list:?}");
+        let page = pair.offsets_at(0.06, 0.65)?;
+        ensure!(
+            page.iter().all(|v| v.abs_diff(expected) < 70),
+            "Page positions {page:?}"
+        );
+    }
+    Ok(())
+}
 #[test]
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
 fn comparison_keeps_a_late_scroll_in_sync_without_a_second_wheel() -> Result<()> {
