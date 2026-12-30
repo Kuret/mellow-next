@@ -112,7 +112,7 @@
   private func storageResult(_ action: SiteCheckStore.Action) -> String {
     switch action {
     case .regular:
-      return "All 16 site data checks passed. The test stores were removed."
+      return "All 20 site data checks passed. The test stores were removed."
     case .save:
       return "Test data saved in five Spaces."
     case .verify:
@@ -146,7 +146,7 @@
         lines.append(storageResult(action))
       }
       if action != .discard {
-        let total = action == .regular ? 16 : 5
+        let total = action == .regular ? 20 : 5
         lines.append("Visits · \(visit) of \(total) · Test icons · \(icons)")
       }
       if action == .regular {
@@ -198,6 +198,9 @@
     private var count = 0
     private var port: UInt16?
     private var visited = Set<UUID>()
+    /// WebKit gives this store no identifier. Only the unlocked window
+    /// that created it can keep its site data.
+    private weak var temporary: Browsing?
     private var record: ((UUID) throws -> Void)?
     private let load: (SiteVisit) async throws -> Void
     private let erase: (UUID) async throws -> Void
@@ -306,12 +309,22 @@
 
     private func visit(_ slot: UInt8, restored: Bool) async throws {
       try Task.checkCancellation()
-      guard let browser = spaces.current, let store = browser.dataStore,
-        !retired.contains(store), restored ? stores[store] == slot : stores[store] == nil
-      else { throw SiteCheckError.store }
-      stores[store] = slot
-      let seen = !visited.insert(store).inserted
-      if !seen { try record?(store) }
+      guard let browser = spaces.current else { throw SiteCheckError.store }
+      var seen = false
+      if let store = browser.dataStore {
+        guard !retired.contains(store), restored ? stores[store] == slot : stores[store] == nil
+        else { throw SiteCheckError.store }
+        stores[store] = slot
+        seen = !visited.insert(store).inserted
+        if !seen { try record?(store) }
+      } else {
+        // Only a protected Space without saved site data has no identifier.
+        // The same window must find its data. A new one must start empty.
+        guard browser.protectedSpace, port == nil, restored == (temporary === browser) else {
+          throw SiteCheckError.store
+        }
+        temporary = browser
+      }
       let probe = try open(slot)
       browser.submit(probe.url)
       await browser.drain()
@@ -347,23 +360,33 @@
     }
 
     @discardableResult
-    private func protected(_ id: String? = nil) async throws -> String {
+    private func protected(
+      _ id: String? = nil, remember: Bool = true, parked: Bool = false
+    ) async throws -> String {
       try main()
       let password = "Field notes for an offline device check"
       let entry = ordinary.session.protectedSpaces().first { $0.id == id }
       guard id == nil || entry != nil else { throw SiteCheckError.space }
       spaces.start(entry)
+      if parked {
+        // A Space that is still unlocked returns without a password prompt.
+        guard let id, spaces.prompt == nil, spaces.child?.session.partitionId() == id else {
+          throw SiteCheckError.space
+        }
+        return id
+      }
       guard let prompt = spaces.prompt else { throw SiteCheckError.space }
       if id == nil {
         prompt.password = password
         await spaces.submit(prompt)
-        prompt.rememberSites = true
+        prompt.rememberSites = remember
       }
       prompt.password = password
       await spaces.submit(prompt)
-      guard let actual = spaces.child?.session.partitionId(), id == nil || id == actual else {
-        throw SiteCheckError.space
-      }
+      guard let child = spaces.child, let actual = child.session.partitionId(),
+        id == nil || id == actual
+      else { throw SiteCheckError.space }
+      guard id != nil || remember || child.dataStore == nil else { throw SiteCheckError.store }
       return actual
     }
 
@@ -422,6 +445,20 @@
       try await visit(3, restored: true)
       try await clear(3)
 
+      // Without the local choice to keep site data, a protected Space has
+      // no named store. Only WebKit can show that this store outlives its
+      // last tab and a visit to another Space, and that locking ends it.
+      let brief = try await protected(remember: false)
+      guard brief != secret else { throw SiteCheckError.space }
+      try await visit(4, restored: false)
+      try await visit(4, restored: true)
+      try await protected(brief, parked: true)
+      try await visit(4, restored: true)
+      try lock()
+      try await protected(brief)
+      try await visit(4, restored: false)
+      try lock()
+
       try main()
       try await visit(0, restored: true)
       try await clear(0)
@@ -443,7 +480,7 @@
     @State private var form: Result<FormStatus, Error>?
     @State private var visit = 0
     @State private var icons = 0
-    @State private var total = 16
+    @State private var total = 20
     @State private var status = "Preparing the local site…"
     @State private var result: String?
     @State private var running = false
@@ -543,7 +580,7 @@
           )
           Button("Save test data") { Task { await run(.save) } }.buttonStyle(.borderedProminent)
         }
-        Button("Run the 16 checks again") { Task { await run(.regular) } }
+        Button("Run the 20 checks again") { Task { await run(.regular) } }
       case .closeApp:
         Text(
           "Close Mellow Checks in the app switcher. Reopen it within 30 minutes and tap Check saved data."
@@ -584,7 +621,7 @@
       guard !running, Bundle.main.bundleIdentifier?.hasSuffix(".checks") == true else { return }
       running = true
       defer { running = false }
-      total = action == .regular ? 16 : 5
+      total = action == .regular ? 20 : 5
       visit = 0
       icons = 0
       result = nil

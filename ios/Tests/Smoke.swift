@@ -524,7 +524,7 @@ struct BindingSmoke {
   @MainActor
   private func checkSiteReports() {
     let report = SiteCheckReport(
-      action: .regular, visit: 16, icons: 12, failure: nil, form: .success(.passed),
+      action: .regular, visit: 20, icons: 12, failure: nil, form: .success(.passed),
       filters: .success(FilterReport(scripts: .blocked, worker: .unavailable, cosmetic: false))
     ).text(tablet: true, webKit: "WebKit build 8618.2.3")
     for item in [
@@ -539,18 +539,18 @@ struct BindingSmoke {
       action: .regular, visit: 2, icons: 1, failure: error, form: .success(.sharedResult),
       filters: .failure(error)
     ).text(tablet: false, webKit: "WebKit")
-    precondition(failed.contains("iOS") && failed.contains("Visits · 2 of 16"))
+    precondition(failed.contains("iOS") && failed.contains("Visits · 2 of 20"))
     precondition(failed.contains("receipt") && failed.contains("Blocking"))
     precondition(!failed.contains("test.invalid") && !failed.contains("passed"))
 
     let forward = SiteCheckReport(
-      action: .regular, visit: 16, icons: 16, failure: nil,
+      action: .regular, visit: 20, icons: 20, failure: nil,
       form: .failure(SiteCheckError.forward), filters: nil
     ).text(tablet: false, webKit: "WebKit")
     precondition(forward.contains("Form privacy · Couldn’t confirm that Forward shared the separate visit."))
     precondition(!forward.contains("Form privacy · Passed") && !forward.contains("127.0.0.1"))
     let waiting = SiteCheckReport(
-      action: .regular, visit: 16, icons: 16, failure: nil,
+      action: .regular, visit: 20, icons: 20, failure: nil,
       form: .success(.forwardUnconfirmed), filters: nil
     ).text(tablet: false, webKit: "WebKit")
     precondition(waiting.contains("Form privacy · Incomplete") && !waiting.contains("Forward"))
@@ -640,15 +640,25 @@ struct BindingSmoke {
     var observed = Set<UUID>()
     var pages = Set<String>()
     var markers: [String] = []
+    weak var brief: Browsing?
+    var temporaryVisits = 0
     let check = SiteCheckStore(
       parent: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
     try await check.run(.regular) { id in
       precondition(removed.insert(id).inserted && observed.contains(id))
     } load: { visit in
-      let store = visit.browser.dataStore!
       precondition(pages.insert(visit.probe.id).inserted && visit.number == pages.count)
-      precondition(observed.insert(store).inserted != visit.restored)
-      precondition(!removed.contains(store))
+      if let store = visit.browser.dataStore {
+        precondition(observed.insert(store).inserted != visit.restored)
+        precondition(!removed.contains(store))
+      } else {
+        // No identifier names this store. Only the same unlocked window
+        // may find earlier data. Reading it via WebKit needs a device.
+        precondition(visit.browser.protectedSpace && visit.browser.separate)
+        precondition((brief === visit.browser) == visit.restored)
+        brief = visit.browser
+        temporaryVisits += 1
+      }
       if visit.number == 1 {
         let expected = FilterReport(scripts: .blocked, worker: .unavailable, cosmetic: false)
         let report = try await visit.checkFilters { page, id in
@@ -699,8 +709,10 @@ struct BindingSmoke {
       }
     }
     precondition(removed == observed && removed.count == 7)
-    precondition(markers == [0, 0, 1, 1, 2, 1, 1, 1, 2, 3, 3, 3, 3, 0, 0, 2].map { "store-\($0)" })
+    precondition(
+      markers == [0, 0, 1, 1, 2, 1, 1, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 0, 0, 2].map { "store-\($0)" })
+    precondition(temporaryVisits == 4 && brief == nil)
     print(
-      "Swift selected the expected stores across 16 visits and retired all seven test profiles.")
+      "Swift selected the expected stores across 20 visits and retired all seven test profiles.")
   }
 #endif
