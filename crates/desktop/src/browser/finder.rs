@@ -269,8 +269,8 @@ impl Browser {
                     return;
                 }
                 let replace = matches!(kind, Sheet::Go) && self.field.over(&self.active);
-                self.dismiss();
                 if self.preview.is_some() {
+                    self.dismiss();
                     if self.page().is_some_and(|p| p.stalled().is_some()) {
                         self.tell("This page isn’t responding. Mellow Next will keep waiting.");
                     } else if self.page().is_some_and(|p| p.crashed()) {
@@ -283,6 +283,7 @@ impl Browser {
                         .page()
                         .is_some_and(|p| !p.crashed() && !p.document.detached())
                 {
+                    self.dismiss();
                     self.load_in_tab(
                         self.active.clone(),
                         Web::Load(dest.url),
@@ -295,6 +296,7 @@ impl Browser {
                         .navigate(row.id.clone(), row.navigation_id.clone(), dest.url)
                     {
                         Ok(visit) => {
+                            self.dismiss();
                             self.retire(&visit.id, cx);
                             self.update_side(cx);
                             self.select(visit.id, cx);
@@ -302,7 +304,7 @@ impl Browser {
                         Err(e) => self.tell(e.to_string()),
                     }
                 } else {
-                    self.open(dest.url, false, cx);
+                    self.submit_new_tab(self.sidebar.space_id.clone(), dest.url, cx);
                 }
                 w.notify_text_input_changed(&self.focus);
                 cx.notify();

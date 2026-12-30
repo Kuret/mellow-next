@@ -10,13 +10,14 @@ import shlex
 import shutil
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess as sp
 import tempfile
 import time
 import zlib
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import pairwise
@@ -778,15 +779,16 @@ class Window:
         ppm = checked("grim", "-g", f"{origin + offset},12 325x115", "-t", "ppm", "-")
         return ppm.count(bytes.fromhex("2d75db")) >= 48
 
-    def pixel(self, shade, x=550, tolerance=2, y=140):
+    def pixel(self, shade, x=550, tolerance=2, y=140, *, different=False):
         origin = self.get()["rect"]["x"]
         expected = bytes.fromhex(shade)
 
         def painted():
             ppm = checked("grim", "-g", f"{origin + x},{y} 1x1", "-t", "ppm", "-")
-            return all(
+            matches = all(
                 abs(a - b) <= tolerance for a, b in zip(expected, ppm[-3:], strict=True)
             )
+            return matches != different
 
         wait(f"page color {shade}", painted)
 
@@ -4782,7 +4784,7 @@ def exercise_dialogs(root, mixed):
 
 def exercise_address_close(root, mixed):
     with (
-        site() as (base, visits, _),
+        site() as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
     ):
 
@@ -4853,6 +4855,29 @@ def exercise_address_close(root, mixed):
         right.title("Lake journal · Mellow Next")
         right.pixel(color)
         assert visits == {"/lake": 2, "/ridge": 2, "/finished": 1}, visits
+        # A failed page has no live engine to navigate. Its first address
+        # write fails, then the user finishes the address and retries.
+        right.focus()
+        binary = helper_binary(mixed)
+        (pid,) = renderer_children(second, binary)
+        with suspended(second, binary, pid) as fd:
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+        wait("renderer exit", lambda: pid not in renderer_children(second, binary))
+        right.pixel(color, different=True)
+        (path,) = (root / "db-2").glob("*.sqlite")
+        with closing(sqlite3.connect(path, isolation_level=None)) as db2:
+            db2.execute(
+                "CREATE TRIGGER smoke_reject BEFORE INSERT ON journal "
+                "BEGIN SELECT RAISE(FAIL, 'test write failure'); END"
+            )
+            key("l", value=base + "/lake?w")
+            checked("wtype", "-s", "240", "est", "-s", "80")
+            db2.execute("DROP TRIGGER smoke_reject")
+        checked("wtype", "-k", "Return")
+        right.title("West shore · Mellow Next")
+        right.pixel(color)
+        assert not requests["/lake?w"] and visits["/lake?west"] == 1, visits
+        left.pixel("da884a")
         print(
             "After a peer closed one pane, the address opened in a new tab and the other pane kept its draft."
         )
@@ -7319,7 +7344,7 @@ def exercise_protected(root, mixed):
         assert len(windows(APP_ID)) == 2
         assert visits["/lake?west"] == (2 if mixed else 1), visits
         print(
-            "Focus loss locks a Space while its draft question is open. "
+            "Focus loss locks a Space while the lock question is open. "
             "Return then reaches only the ordinary page."
         )
         right.focus()
@@ -7583,7 +7608,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--address-close",
         action="store_true",
-        help="check the address field after a peer closes its split pane",
+        help="check the address field after a peer closes that split pane",
     )
     mode.add_argument("--downloads", action="store_true", help="confirm file downloads")
     mode.add_argument("--tools", action="store_true", help="exercise developer tools")
