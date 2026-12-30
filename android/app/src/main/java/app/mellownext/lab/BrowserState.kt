@@ -173,6 +173,7 @@ internal class BrowserState(
 
     var sheet by mutableStateOf<Sheet?>(null)
     var revealing by mutableStateOf(false)
+    var choosingLink by mutableStateOf(false)
     var foreground by mutableStateOf(true)
     var checkingSidebar by mutableStateOf(false)
         private set

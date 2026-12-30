@@ -58,6 +58,12 @@ internal fun KeepDialog(
     protect: ((String) -> Unit)? = null,
     current: () -> Boolean = { true },
 ) {
+    // On a multi-window device Preview can hand off a link without
+    // pausing the browser Activity first.
+    DisposableEffect(state) {
+        state.choosingLink = true
+        onDispose { state.choosingLink = false }
+    }
     val p = LocalShades.current
     val scope = rememberCoroutineScope()
     val main = window?.root ?: state

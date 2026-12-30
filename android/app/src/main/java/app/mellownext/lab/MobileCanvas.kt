@@ -116,7 +116,11 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
                 it.pending(candidate)
                 // A queued AndroidView update can run while the old pane
                 // is being unmounted to show a comparison.
-                val showing = state.foreground && state.comparing == null && !state.side.locked
+                val showing =
+                    state.foreground &&
+                        state.comparing == null &&
+                        !state.side.locked &&
+                        !state.choosingLink
                 val focused =
                     showing &&
                         !candidate &&

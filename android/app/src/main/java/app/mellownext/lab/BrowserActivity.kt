@@ -454,7 +454,8 @@ class BrowserActivity : ComponentActivity() {
         shortcut(event) || super.onKeyShortcut(keyCode, event)
 
     private fun shortcut(event: KeyEvent): Boolean {
-        if (!showingUi || model?.current?.uploads?.current != null) return false
+        if (!showingUi || model?.choosingLink == true || model?.current?.uploads?.current != null)
+            return false
         if (
             event.action == KeyEvent.ACTION_DOWN &&
                 event.repeatCount == 0 &&

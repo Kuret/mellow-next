@@ -8,6 +8,7 @@ import app.mellownext.core.DropTarget
 import app.mellownext.core.LinkCommand
 import app.mellownext.core.LinkStep
 import app.mellownext.core.Session
+import app.mellownext.core.webAddress
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -803,6 +804,53 @@ class BrowserActivityTest {
             assertTrue(state.current?.edited == true)
             assertFalse(driver.closed)
         } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun keepingAPreviewWhileStillResumedReturnsVideoToItsTab() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as LabApplication
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        val driver = RetainedSurface()
+        var exits = 0
+        try {
+            val owner = screen.get().owner
+            waitForCore { owner.partitions != null && !owner.busy }
+            val state = requireNotNull(owner.partitions).root
+            compose.runOnIdle {
+                owner.welcome = false
+                val visit = state.core.openUrl("", "https://lake.test/film")
+                state.observe()
+                state.select(visit.id)
+                val page = requireNotNull(state.current)
+                page.driver = driver
+                page.committed(visit.url, true)
+                page.finished(true)
+            }
+            val page = requireNotNull(state.current)
+            compose.runOnIdle {
+                page.presentFullscreen(driver, null) { exits++ }
+                assertNotNull(state.fullscreen)
+            }
+            compose.runOnIdle {
+                app.offered.offer(requireNotNull(webAddress("https://ridge.test/")))
+            }
+            compose.onNodeWithText("Keep in a Space").assertIsDisplayed()
+            compose.runOnIdle {
+                assertNull(state.fullscreen)
+                assertFalse(page.focused)
+                assertSame(page, state.current)
+                assertEquals(1, exits)
+                app.offered.clear()
+            }
+            compose.runOnIdle {
+                assertTrue(page.focused)
+                assertEquals(1, driver.attached)
+                assertEquals(0, driver.released)
+            }
+        } finally {
+            app.offered.clear()
             screen.pause().stop().destroy()
         }
     }
