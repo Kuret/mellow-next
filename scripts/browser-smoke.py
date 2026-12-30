@@ -2348,6 +2348,7 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
                 assert visits[f"/observe/{lane}/{kind}"] == 1, visits
         click(435, 674)
         time.sleep(0.4)
+        left.pixel("ffa242", x=435, y=661)
         capture("mismatch")
         assert not any("wrong" in path for path in visits), visits
         checked("wtype", "-k", "Escape")
