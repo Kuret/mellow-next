@@ -680,6 +680,13 @@ impl Browser {
                         check.action,
                         Op::CheckSidebar(!check.active),
                     ));
+                    if check.has_readings {
+                        v.push(Item::new(
+                            "copy",
+                            "Copy timing report",
+                            Op::CopySidebarReport,
+                        ));
+                    }
                 }
                 v.push(Item::new("corner-left-up", "Close", Op::Disabled));
             }

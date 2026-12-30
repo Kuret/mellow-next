@@ -2679,6 +2679,15 @@ def exercise_sidebar_timing(root, mixed):
         press("Escape")
         expect(left, "slow", r"reply.*slowest [0-9]{4,} ms")
         left.focus()
+        press("Down")
+        press("Return")
+        report = checked("wl-paste", "--no-newline").decode()
+        rows = [r.split("\t") for r in report.splitlines() if re.match(r"[0-9]+\t", r)]
+        assert len(rows) == 2 and int(rows[-1][2]) >= 1000, rows
+        assert all(r[1] == "1" and r[3] == f"V1 {r[2]}" for r in rows), rows
+        assert all(t not in report for t in (base, "Oystercatcher", "Sand martin"))
+        print("The copied report kept both replies without the page title or address.")
+        check(left)
         press("Return")
         rename(right, "Ringed plover")
         check(right)

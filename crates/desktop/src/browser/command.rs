@@ -153,6 +153,7 @@ pub(super) enum Op {
     BeforeImport,
     Online(bool),
     CheckSidebar(bool),
+    CopySidebarReport,
     Lock,
     Fullscreen,
     Minimize,
@@ -394,6 +395,7 @@ impl Browser {
                 | Op::Isolated(_)
                 | Op::Online(_)
                 | Op::CheckSidebar(_)
+                | Op::CopySidebarReport
                 | Op::Menu(Panel::SidebarTiming)
                 | Op::Pair
                 | Op::LinkDevice
@@ -731,6 +733,14 @@ impl Browser {
             Op::ImportZen => self.review_zen(None, cx),
             Op::BeforeImport => self.recovery_copy(String::new(), cx),
             Op::Online(online) => self.core.set_online(online),
+            Op::CopySidebarReport => {
+                if let Some(report) = self.core.sidebar_report() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(report));
+                    self.tell("Copied to clipboard.");
+                } else {
+                    self.tell("This sync check has ended.");
+                }
+            }
             Op::CheckSidebar(start) => {
                 self.core.set_sidebar_check(start);
                 self.checking_sidebar = start;
