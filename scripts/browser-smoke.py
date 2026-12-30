@@ -56,6 +56,7 @@ BLUE = "4979bc"
 GREEN = "25ac82"
 GECKO = "dc6d26"
 PLUM = "8251ab"
+ISOLATED_MARKER = "c57e98"
 DRAFT = "four swifts"
 PREEDIT = """<!doctype html><meta charset=utf-8><title>Preedit</title>
 <style>body{background:#4979bc}</style><input id=field autofocus>
@@ -142,10 +143,23 @@ ENTRY = f"""<!doctype html><title>An outside link</title><body bgcolor='#{BLUE}'
 if (document.cookie || localStorage.visit) document.body.style.background = 'red';
 localStorage.visit = 'yes'; document.cookie = 'preview=1; SameSite=Lax';
 </script>"""
-ARTICLE = f"""<!doctype html><title>Loose stone</title>
-<link rel="icon" type="image/png" href="/mark.png">
-<body bgcolor="#{PLUM}"><script>
+ARTICLE_PAGE = """<!doctype html><title>Loose stone</title>
+<link rel="icon" type="image/png" href="/mark.png">"""
+ARTICLE = ARTICLE_PAGE + f"""<body bgcolor="#{PLUM}"><script>
 if (localStorage.visit && document.cookie) document.body.style.background = '#{GREEN}';
+</script>"""
+ARTICLE_STATE = ARTICLE_PAGE + f"""<body><script>
+const marker = localStorage.getItem('visit');
+const cookie = document.cookie;
+if (marker === 'yes' && cookie === 'preview=1') {{
+    document.body.style.background = '#{GREEN}';
+}} else if (marker === 'delta' && cookie === 'preview=delta') {{
+    document.body.style.background = '#{ISOLATED_MARKER}';
+}} else if (marker === null && cookie === '') {{
+    document.body.style.background = '#{PLUM}';
+}} else {{
+    document.body.style.background = 'red';
+}}
 </script>"""
 
 # A muted live video track with no network media, camera or microphone.
@@ -601,6 +615,10 @@ def site(
                 "/detour": f"<!doctype html><title>Later address</title><body bgcolor='#{GREEN}'>",
                 "/stay": ENTRY.replace("SameSite=Lax", "SameSite=Lax; Max-Age=86400"),
                 "/article": ARTICLE,
+                "/article?state": ARTICLE_STATE,
+                "/entry?delta": ENTRY.replace("visit = 'yes'", "visit = 'delta'").replace(
+                    "preview=1;", "preview=delta;"
+                ),
                 "/notes": WIZARD,
                 "/notes?step=3": RIDGE.replace("Marble Ridge", "Review notes")
                 + f"""
@@ -4527,10 +4545,53 @@ def exercise_storage(root, mixed, *, packaged_ubo=False):
         right.pixel(PLUM)
         assert requests["cookie"] == 1
         left.focus()
+
+        def read_state(shade):
+            path = "/article?state"
+            before = visits[path]
+            key("t", value=base + path)
+            wait("read-only storage request", lambda: visits[path] == before + 1)
+            left.pixel(shade)
+
+        def close_last_isolated_tab():
+            wait("isolated article icon", left.has_site_icon)
+            key("w")
+            wait("last isolated tab closed", lambda: not left.has_site_icon())
+
+        def check_isolated(written):
+            read_state(PLUM)
+            key("t", value=base + "/entry?delta")
+            left.pixel(written)
+            read_state(ISOLATED_MARKER)
+
+            key("w")
+            left.pixel(written)
+            key("w")
+            left.pixel(PLUM)
+            close_last_isolated_tab()
+            key("t", value="> back to spaces")
+            left.title("Loose stone · Mellow Next")
+            left.pixel(GREEN)
+
+            # Leaving without locking keeps the empty partition parked.
+            key("t", value="> Delta")
+            left.title("Delta · Isolated Space · Mellow Next")
+            read_state(ISOLATED_MARKER)
+            close_last_isolated_tab()
+            key("t", value="> back to spaces")
+            left.title("Loose stone · Mellow Next")
+            left.pixel(GREEN)
+
         key("n", shift=True, value="Camera club")
         left.title(EMPTY)
-        key("t", value=base + "/article")
+        key("Page_Up", shift=True)
         left.pixel(GREEN)
+        key("w")
+        left.pixel(BLUE)
+        key("w")
+        left.title(EMPTY)
+        key("Page_Down", shift=True)
+        read_state(GREEN)
         print(
             "Two ordinary Spaces share local site data. The peer has a separate session."
         )
@@ -4538,15 +4599,7 @@ def exercise_storage(root, mixed, *, packaged_ubo=False):
         key("t", value="> new isolated")
         checked("wtype", "-s", "150", "-d", "10", "Delta", "-s", "70", "-k", "Return")
         left.title("Delta · Isolated Space · Mellow Next")
-        key("t", value=base + "/article")
-        left.pixel(PLUM)
-        key("t", value=base + "/entry")
-        left.pixel(BLUE)
-        key("t", value=base + "/article")
-        left.pixel(GREEN)
-        key("t", value="> back to spaces")
-        left.title("Loose stone · Mellow Next")
-        left.pixel(GREEN)
+        check_isolated(BLUE)
         print("An isolated Space starts clean, then shares data within its own tabs.")
 
         if mixed:
@@ -4558,18 +4611,21 @@ def exercise_storage(root, mixed, *, packaged_ubo=False):
             default_engine(True)
             key("t", value=base + "/entry")
             left.pixel(GECKO)
-            key("t", value=base + "/article")
+            read_state(GREEN)
+            key("w")
+            left.pixel(GECKO)
+            key("w")
             left.pixel(GREEN)
+            key("n", shift=True, value="Trail club")
+            left.title(EMPTY)
+            read_state(GREEN)
             key("t", value="> Delta")
             left.title("Delta · Isolated Space · Mellow Next")
-            key("t", value=base + "/article")
-            left.pixel(PLUM)
-            key("t", value="> back to spaces")
-            left.title("Loose stone · Mellow Next")
-            left.pixel(GREEN)
+            check_isolated(GECKO)
+            key("w")
+            left.title(EMPTY)
             default_engine(False)
-            key("1")
-            left.pixel(GREEN)
+            read_state(GREEN)
             print(
                 "Gecko shares sign-ins across ordinary tabs and keeps isolated tabs separate."
             )
@@ -4586,7 +4642,7 @@ def exercise_storage(root, mixed, *, packaged_ubo=False):
         assert visits == before
         key("1")
         left.pixel(PLUM)
-        assert visits == before + Counter({"/article": 1})
+        assert visits == before + Counter({"/article?state": 1})
         print(
             "A restart restores the tab list without loading pages or retaining a test sign-in."
         )
