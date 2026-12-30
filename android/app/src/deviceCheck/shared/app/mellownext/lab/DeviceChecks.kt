@@ -72,10 +72,11 @@ internal class GestureChecks {
     }
 
     // Only the stage and fixed outcomes are safe to share. Never copy a URL or page title.
-    fun report(sdk: Int): String {
+    fun report(sdk: Int) = "Mellow Checks · Android API $sdk\n\n" + summary()
+
+    fun summary(): String {
         check(status != CheckStatus.Idle && status != CheckStatus.Running)
         return listOfNotNull(
-                "Mellow Checks · Android API $sdk\n",
                 "Linked input · $name · ${status.label}",
                 detail,
                 issue?.explanation,

@@ -58,9 +58,11 @@ internal class SiteChecks {
         get() = !running && rows.none { it.status == CheckStatus.Idle }
 
     // Only fixed labels, version numbers and check outcomes can enter the clipboard.
-    fun report(sdk: Int): String {
+    fun report(sdk: Int) = "Mellow Checks · Android API $sdk\n\n" + summary()
+
+    fun summary(): String {
         check(hasReport)
-        return "Mellow Checks · Android API $sdk\n\n" + rows.joinToString("\n\n") { it.display() }
+        return rows.joinToString("\n\n") { it.display() }
     }
 
     suspend fun run(

@@ -56,10 +56,11 @@ internal class FormChecks {
     val hasReport
         get() = !running && rows.none { it.status == CheckStatus.Idle }
 
-    fun report(sdk: Int): String {
+    fun report(sdk: Int) = "Mellow Checks · Android API $sdk · Form privacy\n\n" + summary()
+
+    fun summary(): String {
         check(hasReport)
         return buildList {
-                add("Mellow Checks · Android API $sdk · Form privacy")
                 for (row in rows) add("${row.title} · ${row.status.label}\n${row.detail}")
             }
             .joinToString("\n\n")

@@ -94,10 +94,11 @@ internal class WebViewChecks {
         }
     }
 
-    fun report(sdk: Int): String {
+    fun report(sdk: Int) = "Mellow Checks · Android API $sdk\n" + summary()
+
+    fun summary(): String {
         check(status != CheckStatus.Idle && status != CheckStatus.Running)
         return buildList {
-                add("Mellow Checks · Android API $sdk")
                 add("$version · WebView blocking · ${status.label}")
                 add(detail)
                 for ((store, result) in samples) {
