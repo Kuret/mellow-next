@@ -113,7 +113,9 @@ pub(super) fn run() -> bool {
     native_events();
     #[cfg(target_os = "macos")]
     let running = crate::mac::drain();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    let running = native_events();
+    #[cfg(not(any(windows, target_os = "macos")))]
     let running = true;
     cef::do_message_loop_work();
     running
@@ -134,6 +136,30 @@ fn native_events() {
             break;
         }
     }
+}
+
+#[cfg(windows)]
+fn native_events() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WM_QUIT,
+    };
+
+    for _ in 0..32 {
+        let mut message = MSG::default();
+        // SAFETY: a null HWND selects messages for this UI thread. The two
+        // dispatch calls receive only a message just retrieved from its queue.
+        unsafe {
+            if PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) == 0 {
+                break;
+            }
+            if message.message == WM_QUIT {
+                return false;
+            }
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+    true
 }
 
 #[cfg(test)]

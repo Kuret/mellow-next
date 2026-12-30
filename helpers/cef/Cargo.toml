@@ -28,7 +28,7 @@ helper_name = "mellowcef_helper"
 [features]
 default = ["sandbox"]
 sandbox = ["cef/sandbox"]
-experimental-ubo = ["dep:sha2", "dep:libloading", "dep:rustix", "dep:windows-sys"]
+experimental-ubo = ["dep:sha2", "dep:libloading", "dep:rustix"]
 
 [dependencies]
 anyhow = "1"
@@ -48,7 +48,8 @@ libloading = { version = "0.8", optional = true }
 sha2 = { version = "0.10", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", optional = true, features = [
+windows-sys = { version = "0.61", features = [
+    "Win32_UI_WindowsAndMessaging",
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
