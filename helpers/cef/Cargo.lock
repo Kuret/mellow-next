@@ -933,6 +933,7 @@ dependencies = [
  "rustix",
  "sha2",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
