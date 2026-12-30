@@ -124,6 +124,8 @@ Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-U
 
 On Android, open **Page protections** on an ordinary Gecko tab and choose **Install uBlock Origin**. After installation, reload the page. Choose **Open uBlock Origin** for the popup and picker. To inspect requests, choose **uBlock Origin logger** in the same menu. Use the logger’s reload button to see the selected tab’s requests. Choose **Close uBlock Origin** to return to the page. The [device check](HARDWARE.md#check-android-ublock-origin) is still pending.
 
+In Android Chromium tabs, [WebView](https://developer.android.com/reference/android/webkit/WebViewClient#shouldInterceptRequest(android.webkit.WebView,%20android.webkit.WebResourceRequest)) gives the page filter only the first URL in a redirect chain. A redirected request can still reach a site the filter blocks. You can [test WebView blocking](HARDWARE.md#check-android-webview-blocking) on your device. For full uBlock Origin in ordinary Spaces, use Gecko.
+
 On iPhone and iPad, Mellow Next waits for WebKit to load its ad and tracker rules before opening the first page. Compiling the rules can take a few seconds on the first launch and after a filter update. WebKit reuses the compiled rules on later launches. The app also hides matching elements on the page. See [Check site data on iPhone or iPad](APPLE.md#check-site-data-on-iphone-or-ipad) to test blocking.
 
 Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).

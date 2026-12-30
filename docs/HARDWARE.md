@@ -81,6 +81,14 @@ If the app stops during installation or removal, reopen it and remove the test c
 
 In **Mellow Next**, open **Page protections** and choose **Install uBlock Origin**. Open two different test pages in ordinary Gecko tabs and split them. Switch panes from the sidebar, then open **Page protections → uBlock Origin logger** without tapping the page. Check which tab the logger shows. Use its reload button. Only that page should reload. Choose **Close uBlock Origin** and repeat with the other pane. Choose **Open uBlock Origin** and check that the popup shows the selected site. An isolated Space should offer neither **Open uBlock Origin** nor **uBlock Origin logger**.
 
+## Check Android WebView blocking
+
+In **Mellow Checks**, choose **WebView blocking → Run checks**. This uses the same Chromium filter as Mellow Next. The app creates an ordinary Space and an isolated Space with separate test profiles. Each page and its service worker try to fetch an ad directly and through a redirect. The app counts requests at the local test server.
+
+A pass means both Spaces blocked all eight ad requests and the controls loaded. A missing control makes the result inconclusive. An unavailable worker prevents a pass. Use **Copy results** to see which requests got through in each Space. The report includes the WebView version when Android provides it.
+
+[Android WebView](https://developer.android.com/reference/android/webkit/WebViewClient#shouldInterceptRequest(android.webkit.WebView,%20android.webkit.WebResourceRequest)) lets the page filter see only the first URL in a redirect chain. Expect some redirects to get through. The engine lab follows redirects itself, so it can’t show this WebView limit.
+
 ## Test the Windows build
 
 Extract the entire ZIP into a new folder. Launch `Mellow-Next.exe` from the two-device build or `mellow-desktop.exe` from the desktop ZIP. Only the sidebar should have window controls. Drag the empty part of the top row, double-click it, hover over Maximize to check Snap Layouts and resize from each edge. Try Ctrl+T immediately after maximizing and Ctrl+L after restoring. Check Alt+Space, F11, minimizing, Alt+F4 and moving the window between monitors at different scales.
