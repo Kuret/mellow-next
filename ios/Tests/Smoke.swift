@@ -38,6 +38,54 @@ struct BindingSmoke {
     print("Swift observed the offline edits, swapped the split and saw the remote close.")
   }
 
+  // Drive the same visibility gates as the real sidebar. The Kotlin test
+  // controls the draw callbacks here. UIKit rendering needs an Apple host.
+  @MainActor
+  static func exerciseTiming(directory: String, profile: String) throws {
+    let peer = try Session.open(directory: directory, profile: profile)
+    func meet(_ event: String) throws {
+      try FileHandle.standardOutput.write(contentsOf: Data((event + "\n").utf8))
+      guard readLine() == "continue" else { throw CocoaError(.fileReadCorruptFile) }
+    }
+    func waitFor(_ step: String, _ check: () -> Bool) {
+      let deadline = ProcessInfo.processInfo.systemUptime + 15
+      repeat {
+        if check() { return }
+        Thread.sleep(forTimeInterval: 0.01)
+      } while ProcessInfo.processInfo.systemUptime < deadline
+      fatalError("Timed out during the sidebar timing test (\(step)).")
+    }
+
+    waitFor("connection") { peer.sidebarCheck() != nil }
+    let browser = Browsing(session: peer)
+    browser.watchSidebar(true)
+    waitFor("start") { peer.sidebarMark(revision: 0) != nil }
+    precondition(browser.reveal)
+    try meet("ready")
+    waitFor("rename") {
+      browser.refresh()
+      return browser.side.rows.first?.title == "East quay"
+    }
+    let revision = browser.side.sequence
+    let mark = peer.sidebarMark(revision: revision)!
+    precondition(mark.ticket != nil)
+    browser.reveal = false
+    browser.sidebarDrew(mark)
+    browser.wide = true
+    browser.sheet = .sync
+    browser.sidebarDrew(mark)
+    precondition(peer.sidebarMark(revision: revision)?.ticket != nil)
+    try meet("covered")
+    browser.sheet = nil
+    browser.sidebarDrew(mark)
+    precondition(peer.sidebarMark(revision: revision)?.ticket == nil)
+    try meet("drawn")
+    _ = try peer.perform(action: .rename, selected: browser.side.rows[0].id, value: "Ferry")
+    waitFor("both viewers") { peer.sidebarCheck()?.result.contains("2 replies") == true }
+    browser.dispose()
+    precondition(peer.sidebarCheck()?.active == false)
+  }
+
   // Three Kotlin peers and two Swift peers share one disposable relay.
   // Wait on state, not delays, and put no URLs or credentials on the pipe.
   @MainActor
@@ -284,6 +332,10 @@ struct BindingSmoke {
         return
       }
     #endif
+    if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--timing" {
+      try exerciseTiming(directory: CommandLine.arguments[2], profile: CommandLine.arguments[3])
+      return
+    }
     if CommandLine.arguments.count == 5 && CommandLine.arguments[1] == "--spaces" {
       try await exerciseSpaces(
         directory: CommandLine.arguments[2], profile: CommandLine.arguments[3],

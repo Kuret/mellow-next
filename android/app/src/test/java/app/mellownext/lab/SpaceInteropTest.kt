@@ -68,6 +68,63 @@ class SpaceInteropTest {
         }
     }
 
+    @Test(timeout = 90000)
+    fun eachVisibleSidebarHasOneVoteInTheTimingCheck() {
+        val swift = System.getProperty("mellow.swiftPeer")
+        assumeNotNull(swift)
+        val profiles = File(folder.root, "profiles")
+        val relay =
+            start(
+                System.getProperty("mellow.lab"),
+                "local",
+                profiles.path,
+                "3",
+                "80",
+                "--direct-tls",
+            )
+        val output = relay.inputStream.bufferedReader()
+        waitFor("relay") { output.ready() || !relay.isAlive }
+        checkNotNull(output.readLine())
+        fun profile(n: Int) = File(profiles, "peer-$n.mellow.json").path
+        fun client(n: Int) = Session.open(folder.newFolder().path, profile(n)).retain()
+        val writer = client(1)
+        val viewer = client(2)
+        val apple =
+            SwiftPeer(start(checkNotNull(swift), "--timing", folder.newFolder().path, profile(3)))
+        val id = writer.perform(Action.NEW_FOLDER, "", "Harbour")
+        val peers = listOf(writer, viewer)
+        for (peer in peers) {
+            waitFor("initial folder") { synced(peer) { it.rows.singleOrNull()?.id == id } }
+            peer.setSidebarCheck(true)
+            waitFor("start") { peer.sidebarMark(peer.sidebar().sequence) != null }
+        }
+        fun report(peer: Session, expected: String) {
+            waitFor("visible name") {
+                synced(peer) { it.rows.singleOrNull()?.title == expected }
+            }
+            val revision = peer.sidebar().sequence
+            val ticket = checkNotNull(peer.sidebarMark(revision)?.ticket)
+            repeat(2) { peer.sidebarDrawn(revision, ticket) }
+            assertNull(peer.sidebarMark(revision)?.ticket)
+        }
+        apple.expect("ready")
+        writer.perform(Action.RENAME, id, "East quay")
+        apple.proceed()
+        report(viewer, "East quay")
+        apple.expect("covered")
+        waitFor("first reply") { writer.sidebarCheck()?.result?.contains("1 reply") == true }
+        apple.proceed()
+        apple.expect("drawn")
+        waitFor("later reply") { writer.sidebarCheck()?.result?.contains("2 replies") == true }
+        apple.proceed()
+        for (peer in peers) report(peer, "Ferry")
+        apple.complete()
+        for (peer in peers) {
+            assertEquals(3uL, peer.sidebar().sequence)
+            peer.setSidebarCheck(false)
+        }
+    }
+
     @Test(timeout = 120000)
     fun offlineRenameSurvivesLockDuringRemoteNavigation() {
         val swift = System.getProperty("mellow.swiftPeer")
