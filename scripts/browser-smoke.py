@@ -6051,7 +6051,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--retry-pane",
         choices=("Chromium", "Gecko"),
-        help="restart one failed comparison pane",
+        help="retry one failed comparison pane",
     )
     mode.add_argument(
         "--three-engines",

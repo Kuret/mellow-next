@@ -27,7 +27,7 @@ private fun MobileComparison.notice() =
     when (reason) {
         ComparisonPause.PAGE ->
             if (problem?.let { pages.getOrNull(it) }?.let(::canRetry) == true)
-                "Retry opens the starting page in a fresh session. Input stays separate."
+                "Retry opens the starting address in a fresh profile. Input stays separate."
             else "The engines opened different pages or one page didn’t load."
         ComparisonPause.FOCUS -> "The engines focused different controls."
         ComparisonPause.LAYOUT -> "The layout changed during an action."

@@ -46,7 +46,9 @@ fn status(scene: &Comparison) -> String {
             Reason::Sensitive => "Forms and sensitive controls stay in one pane.".into(),
             Reason::Prompt => format!("{engine} requested a dialog, file or new window."),
             Reason::Interrupted if scene.panes[stop.pane].failed => {
-                format!("{engine} stopped. Retry opens the starting page in a fresh session.")
+                format!(
+                    "{engine} stopped. Retry opens the starting address in a fresh profile. Input stays separate."
+                )
             }
             Reason::Interrupted => format!("Input stopped in {engine}."),
             Reason::Timeout => format!("{engine} took too long to respond."),
