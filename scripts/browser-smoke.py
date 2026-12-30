@@ -1840,10 +1840,15 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
             assert held.wait(3) == 0
         time.sleep(0.22)
 
-    def menu(n, index, value=None):
+    def menu(n, index, value=None, shot=None):
         move_to(n)
         send("right")
         time.sleep(0.2)
+        if shot and (folder := os.getenv("MELLOW_GROUP_SCREENS")):
+            checked(
+                "grim", "-g", f"{rect['x']},0 {WIDTH}x{rect['height']}",
+                str(Path(folder) / f"{shot}.png"),
+            )
         checked(
             "wtype", *(["-k", "Down", "-s", "50"] * index), "-k", "Return", "-s", "175"
         )
@@ -1996,6 +2001,35 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
     right.title("Marble Ridge · Mellow Next")
     print(
         "Cancel left the split intact. Closing three tabs kept the draft. One undo restored the nested split in both windows. The peer loaded it on selection."
+    )
+
+    # A and B share the left half, C occupies the right. Move B to the
+    # right edge of A. Both devices must show A | B | C, with C unchanged.
+    left.focus()
+    key("1")
+    left.title("Lake journal · Mellow Next")
+    drag(4, 540, rect["height"] // 4)
+    for window in (left, right):
+        window.pixel(color, x=306, y=rect["height"] - 70)
+        window.pixel(PLUM, x=481)
+        window.pixel(GREEN, x=790)
+    # Detach the inactive B on the left. It remains selected on the peer.
+    menu(4, 9, shot="remove-one")
+    left.pixel(color, x=481)
+    left.pixel(GREEN, x=790)
+    right.title("Marble Ridge · Mellow Next")
+    right.pixel(PLUM, x=306)
+    right.pixel(PLUM, x=790)
+    # Put B back and explicitly remove the full three-way split.
+    drag(4, 360, rect["height"] - 65)
+    left.pixel(PLUM, x=380, y=rect["height"] - 70)
+    right.pixel(GREEN, x=790)
+    menu(4, 10)
+    left.pixel(color, x=790)
+    right.pixel(PLUM, x=790)
+    assert visits == {"/lake": 4, "/ridge": 4, "/detour": 4}, visits
+    print(
+        "Both windows followed the pane move. Removing a tab from the split kept the other panes together. Removing the entire split kept all three pages loaded."
     )
 
 
