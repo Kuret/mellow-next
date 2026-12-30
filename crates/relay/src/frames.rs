@@ -7,6 +7,7 @@ use mellow_wire::{
 };
 use std::{
     collections::VecDeque,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::broadcast;
@@ -16,55 +17,133 @@ const VIEWERS: usize = 32;
 
 #[derive(Clone, Copy)]
 #[cfg_attr(test, derive(Debug))]
-pub(super) struct Report {
+struct Report {
     stream: Stream,
     seq: Seq,
     viewer: Id,
 }
 
+// One entry per opt-in connection. Two overlapping connections for the
+// same device still count as a single viewer. Nothing goes into the log.
+struct Participant {
+    stream: Stream,
+    device: Id,
+    until: Instant,
+}
+
+#[derive(Clone)]
+pub(super) struct Hub {
+    tx: broadcast::Sender<Report>,
+    active: Arc<Mutex<Vec<Arc<Participant>>>>,
+}
+
+impl Hub {
+    pub fn new() -> Self {
+        Self {
+            tx: broadcast::channel(64).0,
+            active: Arc::default(),
+        }
+    }
+
+    fn viewers(&self, author: &Participant, now: Instant) -> Vec<Id> {
+        let mut ids: Vec<_> = self
+            .active
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.stream == author.stream && p.device != author.device && now < p.until)
+            .map(|p| p.device)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+}
+
 struct Sent {
     seq: Seq,
-    seen: Vec<Id>,
+    viewers: Viewers,
+}
+
+enum Viewers {
+    // The original check accepts one report per device. A counted check
+    // also excludes devices that joined after this edit.
+    Seen(Vec<Id>),
+    Waiting(Vec<Id>),
+}
+
+impl Viewers {
+    fn accept(&mut self, device: Id) -> Option<()> {
+        match self {
+            Self::Waiting(ids) => {
+                let index = ids.iter().position(|id| *id == device)?;
+                ids.swap_remove(index);
+            }
+            Self::Seen(ids) => {
+                if ids.len() >= VIEWERS || ids.contains(&device) {
+                    return None;
+                }
+                ids.push(device);
+            }
+        }
+        Some(())
+    }
 }
 
 pub(super) struct Check {
     run: Id,
-    stream: Stream,
-    device: Id,
-    until: Instant,
+    participant: Arc<Participant>,
+    counts: bool,
+    initial: Seq,
     reported: Seq,
     next: Instant,
     pending: Option<Seq>,
-    broadcast: broadcast::Sender<Report>,
+    hub: Hub,
     sent: VecDeque<Sent>,
     reports: broadcast::Receiver<Report>,
 }
 
+impl Drop for Check {
+    fn drop(&mut self) {
+        self.hub
+            .active
+            .lock()
+            .unwrap()
+            .retain(|other| !Arc::ptr_eq(other, &self.participant));
+    }
+}
+
 impl Check {
     pub fn start(
-        reports: &broadcast::Sender<Report>,
+        hub: &Hub,
         run: Id,
         stream: Stream,
         device: Id,
         cursor: Seq,
         now: Instant,
     ) -> Self {
-        Self {
-            run,
+        let participant = Arc::new(Participant {
             stream,
             device,
             until: now + LIFETIME,
+        });
+        hub.active.lock().unwrap().push(participant.clone());
+        Self {
+            run,
+            participant,
+            counts: false,
+            initial: cursor,
             reported: cursor,
             next: now,
             pending: None,
-            broadcast: reports.clone(),
+            hub: hub.clone(),
             sent: VecDeque::new(),
-            reports: reports.subscribe(),
+            reports: hub.tx.subscribe(),
         }
     }
 
     pub fn expire(check: &mut Option<Self>, now: Instant) {
-        if check.as_ref().is_some_and(|c| now >= c.until) {
+        if check.as_ref().is_some_and(|c| now >= c.participant.until) {
             *check = None;
         }
     }
@@ -72,21 +151,43 @@ impl Check {
     // Only the author of recent committed edits on this connection gets
     // reports. Neither a requested sequence nor a reconnect can subscribe
     // to someone else's edit.
-    pub fn committed(&mut self, seq: Seq) {
-        if self.sent.back().is_some_and(|last| seq <= last.seq) {
-            return;
+    pub fn committed(&mut self, seq: Seq) -> Option<Reply> {
+        let now = Instant::now();
+        if seq <= self.initial
+            || now >= self.participant.until
+            || self.sent.back().is_some_and(|last| seq <= last.seq)
+        {
+            return None;
         }
         if self.sent.len() == REVISIONS {
             self.sent.pop_front();
         }
-        self.sent.push_back(Sent {
-            seq,
-            seen: Vec::new(),
-        });
+        let (viewers, notice) = if self.counts {
+            let mut ids = self.hub.viewers(&self.participant, now);
+            let count = u32::try_from(ids.len()).unwrap_or(u32::MAX);
+            // Keep the full denominator even if the check exceeds its reply budget.
+            ids.truncate(VIEWERS);
+            ids.shrink_to_fit();
+            (
+                Viewers::Waiting(ids),
+                Some(Reply::Viewers {
+                    run: self.run,
+                    seq,
+                    count,
+                }),
+            )
+        } else {
+            (Viewers::Seen(Vec::new()), None)
+        };
+        self.sent.push_back(Sent { seq, viewers });
+        notice
     }
 
     fn forward(&mut self, report: Report, now: Instant) -> Option<Reply> {
-        if now >= self.until || self.stream != report.stream || self.device == report.viewer {
+        if now >= self.participant.until
+            || self.participant.stream != report.stream
+            || self.participant.device == report.viewer
+        {
             return None;
         }
         let entry = self
@@ -94,10 +195,7 @@ impl Check {
             .iter_mut()
             .rev()
             .find(|entry| entry.seq == report.seq)?;
-        if entry.seen.len() >= VIEWERS || entry.seen.contains(&report.viewer) {
-            return None;
-        }
-        entry.seen.push(report.viewer);
+        entry.viewers.accept(report.viewer)?;
         Some(Reply::Frame {
             run: self.run,
             seq: report.seq,
@@ -114,9 +212,9 @@ impl Check {
             _ = tokio::time::sleep_until(active.next.into()), if active.pending.is_some() => {
                 let seq = active.pending.take()?;
                 let now = Instant::now();
-                if now < active.until {
+                if now < active.participant.until {
                     let report = active.release(seq, now);
-                    let _ = active.broadcast.send(report);
+                    let _ = active.hub.tx.send(report);
                 }
                 return None;
             }
@@ -126,7 +224,8 @@ impl Check {
     }
 
     fn report(&mut self, run: Id, seq: Seq, cursor: Seq, now: Instant) -> Option<Report> {
-        if run != self.run || seq <= self.reported || seq > cursor || now >= self.until {
+        if run != self.run || seq <= self.reported || seq > cursor || now >= self.participant.until
+        {
             return None;
         }
         self.reported = seq;
@@ -143,16 +242,16 @@ impl Check {
     fn release(&mut self, seq: Seq, now: Instant) -> Report {
         self.next = now + Duration::from_millis(32);
         Report {
-            stream: self.stream,
+            stream: self.participant.stream,
             seq,
-            viewer: self.device,
+            viewer: self.participant.device,
         }
     }
 }
 
 pub(super) fn receive(
     active: &mut Option<Check>,
-    reports: &broadcast::Sender<Report>,
+    hub: &Hub,
     request: Request,
     stream: Stream,
     device: Id,
@@ -160,8 +259,10 @@ pub(super) fn receive(
 ) -> Option<Reply> {
     let now = Instant::now();
     match request {
-        Request::Start(run) => {
-            *active = Some(Check::start(reports, run, stream, device, cursor, now));
+        Request::Start(run) | Request::StartCounted(run) => {
+            let mut check = Check::start(hub, run, stream, device, cursor, now);
+            check.counts = matches!(request, Request::StartCounted(_));
+            *active = Some(check);
             Some(Reply::Started(run))
         }
         Request::Stop => {
@@ -170,7 +271,7 @@ pub(super) fn receive(
         }
         Request::Frame { run, seq } => {
             let frame = active.as_mut()?.report(run, seq, cursor, now)?;
-            let _ = reports.send(frame);
+            let _ = hub.tx.send(frame);
             None
         }
     }
@@ -189,7 +290,7 @@ mod tests {
 
     #[tokio::test]
     async fn reports_only_reach_the_active_author_once_per_viewer() {
-        let (bus, _) = broadcast::channel(8);
+        let bus = Hub::new();
         let source = Id::new_v4();
         let other = Id::new_v4();
         let root = stream();
@@ -214,7 +315,7 @@ mod tests {
             seq: 6,
             viewer: other,
         };
-        bus.send(report).unwrap();
+        bus.tx.send(report).unwrap();
         assert_eq!(Check::next(&mut writer).await, None); // no local write
         writer.as_mut().unwrap().committed(6);
         for bad in [
@@ -235,7 +336,7 @@ mod tests {
             },
             Report { seq: 5, ..report },
         ] {
-            bus.send(bad).unwrap();
+            bus.tx.send(bad).unwrap();
             assert_eq!(Check::next(&mut writer).await, None);
         }
         receive(
@@ -257,7 +358,7 @@ mod tests {
                 viewer: other
             })
         );
-        bus.send(report).unwrap();
+        bus.tx.send(report).unwrap();
         assert_eq!(Check::next(&mut writer).await, None);
         receive(&mut writer, &bus, Request::Stop, root, source, 6);
         assert!(writer.is_none());
@@ -265,7 +366,7 @@ mod tests {
 
     #[test]
     fn rejects_old_or_unsent_revisions_and_limits_bursts() {
-        let (bus, _) = broadcast::channel(8);
+        let bus = Hub::new();
         let now = Instant::now();
         let run = Id::new_v4();
         let mut view = Check::start(&bus, run, stream(), Id::new_v4(), 11, now);
@@ -283,12 +384,13 @@ mod tests {
         let mut active = Some(view);
         Check::expire(&mut active, now + LIFETIME);
         assert!(active.is_none());
-        assert_eq!(bus.receiver_count(), 0);
+        assert_eq!(bus.tx.receiver_count(), 0);
     }
 
     #[tokio::test]
     async fn a_burst_delivers_the_final_draw_without_a_second_request() {
-        let (bus, mut notices) = broadcast::channel(8);
+        let bus = Hub::new();
+        let mut notices = bus.tx.subscribe();
         let now = Instant::now();
         let run = Id::new_v4();
         let mut view = Check::start(&bus, run, stream(), Id::new_v4(), 11, now);
@@ -308,7 +410,7 @@ mod tests {
 
     #[test]
     fn replies_stay_on_the_exact_author_revision_even_after_retries() {
-        let (bus, _) = broadcast::channel(16);
+        let bus = Hub::new();
         let now = Instant::now();
         let run = Id::new_v4();
         let root = stream();
@@ -337,7 +439,7 @@ mod tests {
 
     #[test]
     fn retention_is_bounded_per_revision_and_per_check() {
-        let (bus, _) = broadcast::channel(16);
+        let bus = Hub::new();
         let now = Instant::now();
         let root = stream();
         let mut writer = Check::start(&bus, Id::new_v4(), root, Id::new_v4(), 0, now);
@@ -360,7 +462,49 @@ mod tests {
             }
             assert!(writer.forward(reply(seq), now).is_none());
         }
-        assert_eq!(writer.sent[2].seen.capacity(), 0);
+        assert!(matches!(&writer.sent[2].viewers,Viewers::Seen(ids) if ids.capacity() == 0));
         assert!(writer.forward(reply(6), now + LIFETIME).is_none());
+    }
+    #[test]
+    fn counted_checks_freeze_the_other_active_devices_at_each_commit() {
+        let hub = Hub::new();
+        let now = Instant::now();
+        let root = stream();
+        let run = Id::new_v4();
+        let me = Id::new_v4();
+        let a = Id::new_v4();
+        let b = Id::new_v4();
+        let mut writer = None;
+        assert_eq!(
+            receive(&mut writer, &hub, Request::StartCounted(run), root, me, 9),
+            Some(Reply::Started(run))
+        );
+        let mut writer = writer.unwrap();
+        let start = |stream, device, at| Check::start(&hub, Id::new_v4(), stream, device, 0, at);
+        let same_device = start(root, me, now);
+        let other_stream = start(stream(), b, now);
+        let expired = start(root, b, now - LIFETIME);
+        let first = start(root, a, now);
+        let reconnect = start(root, a, now);
+        let count = |seq, count| Some(Reply::Viewers { run, seq, count });
+        assert!(writer.committed(9).is_none());
+        assert_eq!(writer.committed(10), count(10, 1));
+        drop(first);
+        let next = start(root, b, now);
+        assert!(writer.committed(10).is_none());
+        assert_eq!(writer.committed(11), count(11, 2));
+        let reply = |viewer, seq| Report {
+            stream: root,
+            seq,
+            viewer,
+        };
+        assert!(writer.forward(reply(b, 10), now).is_none());
+        assert!(writer.forward(reply(a, 10), now).is_some());
+        assert!(writer.forward(reply(a, 10), now).is_none());
+        drop((next, reconnect));
+        assert_eq!(writer.committed(12), count(12, 0));
+        assert!(writer.forward(reply(b, 11), now).is_some());
+        drop((same_device, other_stream, expired, writer));
+        assert!(hub.active.lock().unwrap().is_empty());
     }
 }

@@ -46,7 +46,7 @@ struct Relay {
     db: Arc<Mutex<Log>>,
     transfers: Arc<tokio::sync::Semaphore>,
     events: broadcast::Sender<Arc<Entry>>,
-    frames: broadcast::Sender<frames::Report>,
+    frames: frames::Hub,
     changes: tokio::sync::watch::Sender<mellow_wire::devices::Revision>,
     trace: Option<tokio::sync::mpsc::Sender<CommitTrace>>,
 }
@@ -94,7 +94,7 @@ impl Relay {
             db: Arc::new(Mutex::new(db)),
             transfers: Arc::new(tokio::sync::Semaphore::new(4)),
             events: broadcast::channel(128).0,
-            frames: broadcast::channel(64).0,
+            frames: frames::Hub::new(),
             changes: tokio::sync::watch::channel(Default::default()).0,
             trace,
         }
@@ -253,17 +253,22 @@ async fn catch_up(
             head,
             checkpoint,
             frames: offer_frames.then_some(mellow_wire::frames::VERSION),
+            frame_counts: offer_frames.then_some(mellow_wire::frames::COUNTS),
             compact: compact.then_some(mellow_wire::compact::VERSION),
         },
     )
     .await
 }
 
-fn record_frame_receipts(frames: &mut Option<frames::Check>, receipts: &[Reply]) {
+fn record_frame_receipts(frames: &mut Option<frames::Check>, receipts: &mut Vec<Reply>) {
     if let Some(check) = frames {
-        for receipt in receipts {
-            if let Reply::Receipt { seq, .. } = receipt {
-                check.committed(*seq);
+        // Keep receipts first. The client must know which local edit owns
+        // a revision before accepting its optional timing information.
+        for i in 0..receipts.len() {
+            if let Reply::Receipt { seq, .. } = receipts[i]
+                && let Some(message) = check.committed(seq)
+            {
+                receipts.push(Reply::Frames(message));
             }
         }
     }
@@ -460,8 +465,8 @@ async fn session(
                 }
                 if !incoming.is_empty() {
                     let result = append(relay, device, stream, incoming).await?;
-                    let receipts = checked(ws, result).await?;
-                    record_frame_receipts(&mut frames, &receipts);
+                    let mut receipts = checked(ws, result).await?;
+                    record_frame_receipts(&mut frames, &mut receipts);
                     delivery::send_ready(ws, feed.compact, receipts).await?;
                 }
                 if ping { catch_up(relay, ws, feed, &mut cursor,None,false).await?; }
@@ -616,7 +621,7 @@ mod tests {
         };
         let first = edit(author, 1);
         let second = edit(author, 2);
-        let receipts = append(
+        let mut receipts = append(
             &relay,
             author,
             stream,
@@ -625,7 +630,7 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
-        record_frame_receipts(&mut author_check, &receipts);
+        record_frame_receipts(&mut author_check, &mut receipts);
         // Another device commits revision 3 in between.
         let other = edit(viewer_b, 1);
         append(&relay, viewer_b, stream, vec![other])
@@ -633,11 +638,11 @@ mod tests {
             .unwrap()
             .unwrap();
         let third = edit(author, 3);
-        let receipts = append(&relay, author, stream, vec![third])
+        let mut receipts = append(&relay, author, stream, vec![third])
             .await
             .unwrap()
             .unwrap();
-        record_frame_receipts(&mut author_check, &receipts);
+        record_frame_receipts(&mut author_check, &mut receipts);
 
         let frame = |seq, viewer| {
             Some(mellow_wire::frames::Reply::Frame {
@@ -659,11 +664,11 @@ mod tests {
 
         // Repeating the first edit must not clear its previous viewers.
         let fourth = edit(author, 4);
-        let receipts = append(&relay, author, stream, vec![first, fourth])
+        let mut receipts = append(&relay, author, stream, vec![first, fourth])
             .await
             .unwrap()
             .unwrap();
-        record_frame_receipts(&mut author_check, &receipts);
+        record_frame_receipts(&mut author_check, &mut receipts);
         report_from(viewer_a, 1, 5);
         assert_eq!(frames::Check::next(&mut author_check).await, None);
         for seq in [1, 4, 5] {

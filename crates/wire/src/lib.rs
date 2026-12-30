@@ -137,6 +137,9 @@ pub enum Reply {
         /// older clients to understand any new reply variants.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frames: Option<u16>,
+        /// An older client can still start a check without receiving counts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame_counts: Option<u16>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compact: Option<u16>,
     },

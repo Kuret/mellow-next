@@ -87,6 +87,7 @@ fn a_live_page_only_follows_the_final_address_after_reconnect() {
         head,
         checkpoint: None,
         frames: None,
+        frame_counts: None,
         compact: None,
     };
     let send = connected();

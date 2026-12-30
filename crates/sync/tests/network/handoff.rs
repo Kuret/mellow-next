@@ -64,6 +64,7 @@ impl Link {
                 head: 0,
                 checkpoint: None,
                 frames: None,
+                frame_counts: None,
                 compact: None,
             },
         )

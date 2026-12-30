@@ -416,6 +416,7 @@ async fn connected(
                     head,
                     checkpoint,
                     frames: capability,
+                    frame_counts: _,
                     compact,
                 } => {
                     if stream != profile.binding.stream {

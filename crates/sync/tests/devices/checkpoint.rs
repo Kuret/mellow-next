@@ -323,6 +323,7 @@ fn older_peers_without_checkpoint_support_use_the_original_live_protocol() {
             head: 1091,
             checkpoint: None,
             frames: None,
+            frame_counts: None,
             compact: None,
         }
     );
@@ -332,6 +333,7 @@ fn older_peers_without_checkpoint_support_use_the_original_live_protocol() {
         head: 1091,
         checkpoint: Some(1024),
         frames: Some(mellow_wire::frames::VERSION),
+        frame_counts: Some(mellow_wire::frames::COUNTS),
         compact: Some(mellow_wire::compact::VERSION),
     })
     .unwrap();
