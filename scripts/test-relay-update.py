@@ -43,8 +43,8 @@ def build(work, release=None):
     return target
 
 
-def docker_archive(out):
-    path = out / PKG["PRODUCTS"]["relay-docker-amd64"]
+def docker_archive(out, cpu="amd64"):
+    path = out / PKG["PRODUCTS"][f"relay-docker-{cpu}"]
     with tarfile.open(path, "w:gz") as archive:
         for name in ("oci-layout", "index.json", "manifest.json"):
             archive.addfile(tarfile.TarInfo(name))
@@ -255,6 +255,41 @@ def install_and_upgrade(work, static):
         print("The installer rejected damaged, incomplete and mislabeled updates.")
 
 
+def arm_downloads(work, runner):
+    work.mkdir()
+    authority = Authority(work / "signers")
+    with mirror(work / "mirror", work) as server:
+        args = [SCRIPT / "relay-package.sh", "--static", "aarch64"]
+        subprocess.run(
+            args, check=True, stdout=subprocess.DEVNULL,
+            env=dict(
+                os.environ,
+                MELLOW_DIST=str(work / "release"),
+                MELLOW_RELEASE_URL=server.url,
+                MELLOW_RELEASE_ROOT=str(authority.root),
+                MELLOW_RELEASE_CHANNEL="preview",
+                MELLOW_RELEASE_BUILD="10",
+            ),
+        )
+        program = TOOLS.parent / "aarch64-unknown-linux-musl/release" / NAME
+        native = PKG["package"](work / "files", "arm64").rename(
+            work / PKG["PRODUCTS"]["relay-linux-arm64"]
+        )
+        image = docker_archive(work, "arm64")
+        server.repo = authority.publish(
+            TOOLS / "mellow-update", work / "r11", [native, image], 11, 11
+        )
+        env = dict(PATH=os.defpath, HOME=str(work), **server.cert_env)
+        assert run(runner, program, "status", env=env) == "relay-linux-arm64 preview 10"
+        for package, flags in ((native, []), (image, ["--docker"])):
+            result = run(runner, program, "check", *flags, env=env)
+            assert PKG["sha256"](package) in result
+            downloaded = run(runner, program, "download", "11", work, *flags, env=env)
+            assert Path(downloaded).read_bytes() == package.read_bytes()
+        assert len(files_only(server)) == 2
+        print("The ARM64 client selected both ARM64 targets and verified the downloaded files.")
+
+
 def main():
     if not __debug__ or os.uname().machine != "x86_64" or any(
         name.startswith("MELLOW_RELEASE_") or name == "MELLOW_TRIAL"
@@ -263,16 +298,21 @@ def main():
         sys.exit("Use x64 Linux with Python assertions on and no release or trial settings.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--static", action="store_true", help="Exercise the x64 musl package.")
+    parser.add_argument("--arm-runner", type=Path, help="Path to qemu-aarch64-static.")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="mellow-relay-update-") as directory:
         work = Path(directory).resolve()
         try:
             exercise(work)
             install_and_upgrade(work, args.static)
+            if args.arm_runner:
+                arm_downloads(work / "arm", args.arm_runner.resolve())
         finally:
             build(work)
             if args.static:
                 subprocess.run([SCRIPT / "relay-static.sh", "x86_64"], check=True)
+            if args.arm_runner:
+                subprocess.run([SCRIPT / "relay-static.sh", "aarch64"], check=True)
 
 
 if __name__ == "__main__":
