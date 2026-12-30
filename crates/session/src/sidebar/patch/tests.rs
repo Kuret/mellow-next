@@ -36,6 +36,27 @@ fn library(session: &Session, count: u128) {
 }
 
 #[test]
+fn connected_does_not_mean_all_local_edits_have_arrived() {
+    use crate::sidebar::sidebar;
+    use mellow_sync::Connection;
+
+    let dir = tempfile::tempdir().unwrap();
+    let session = Session::desktop(dir.path(), None).unwrap();
+    library(&session, 2);
+    let mut snap = (*session.client.snapshot()).clone();
+    assert!(snap.pending > 0);
+    assert_eq!(sidebar(&snap, false, HOME).status, "Local only");
+    snap.connection = Connection::Offline;
+    assert_eq!(sidebar(&snap, true, HOME).status, "Offline");
+    snap.connection = Connection::Connected;
+    let uploading = sidebar(&snap, true, HOME);
+    assert!(uploading.connected);
+    assert_eq!(uploading.status, "Syncing");
+    snap.pending = 0;
+    assert_eq!(sidebar(&snap, true, HOME).status, "Live");
+}
+
+#[test]
 fn unchanged_runs_keep_their_order_across_insertions_moves_and_closes() {
     let root = tempfile::tempdir().unwrap();
     let session = Session::desktop(root.path(), None).unwrap();

@@ -211,6 +211,7 @@ fn project(
         "Local only"
     } else {
         match s.connection {
+            Connection::Connected if s.pending > 0 => "Syncing",
             Connection::Connected => "Live",
             Connection::Offline => "Offline",
             Connection::Retrying => "Reconnecting",
