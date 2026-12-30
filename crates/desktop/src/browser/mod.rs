@@ -389,7 +389,7 @@ impl Browser {
                     .iter()
                     .chain(&self.sidebar.rows)
                     .find(|row| row.id == *id)
-                    .is_none_or(|row| Adapters::installed().resolve(&row.requested) != engine)
+                    .is_none_or(|row| page.engine_for(&row.requested) != engine)
             {
                 page.cancel_switch(cx);
             }

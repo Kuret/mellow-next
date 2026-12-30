@@ -18,6 +18,15 @@ pub(super) struct SwitchRequest {
 }
 
 impl Browser {
+    /// The engine a deliberate load should leave this tab in. An unloaded
+    /// tab opens a new page, so it alone takes the platform fallback.
+    fn engine_for(&self, id: &str, requested: &str) -> &'static str {
+        match self.pages.get(id) {
+            Some(page) => page.engine_for(requested),
+            None => Adapters::installed().resolve(requested),
+        }
+    }
+
     fn target_engine(&self, row: &Row, change: &EngineChange) -> &'static str {
         let desired = match change {
             EngineChange::Set(value) if value != "Inherit" => value,
@@ -30,7 +39,7 @@ impl Browser {
             EngineChange::Set(_) => &self.sidebar.global_engine,
             EngineChange::Reload | EngineChange::Go(_) => &row.requested,
         };
-        Adapters::installed().resolve(desired)
+        self.engine_for(&row.id, desired)
     }
 
     pub(super) fn load_in_tab(&mut self, id: String, action: Web, at: Pos, cx: &mut Cx) {
@@ -59,7 +68,7 @@ impl Browser {
         if !page.document.detached()
             && !page.crashed()
             && let Some(row) = self.row(&id)
-            && page.engine != Adapters::installed().resolve(&row.requested)
+            && page.engine != page.engine_for(&row.requested)
         {
             let change = match action {
                 Web::Load(url) => EngineChange::Go(url),
@@ -137,8 +146,7 @@ impl Browser {
         let Some(mut row) = self.row(&id).cloned() else {
             return;
         };
-        if row.navigation_id != revision || Adapters::installed().resolve(&row.requested) != engine
-        {
+        if row.navigation_id != revision || self.engine_for(&id, &row.requested) != engine {
             return;
         }
         // Keep the previous navigation revision until the candidate reports

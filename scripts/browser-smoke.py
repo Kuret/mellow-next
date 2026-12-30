@@ -1004,6 +1004,16 @@ def exercise(root, mixed):
             left.pixel(BLUE, x=375)
             time.sleep(0.4)
             assert visits == {"/lake": 8, "/ridge": 2}, visits
+            if not os.getenv("MELLOW_WEBKIT"):
+                # This choice is for another device. It must not move this
+                # live Gecko session back to the local Chromium default.
+                key("e")
+                checked("wtype", "-s", "100", *(["-k", "Down", "-s", "75"] * 3),
+                        "-k", "Return", "-s", "400")
+                right.pixel(GECKO, x=375)
+                choose_engine(True)
+                right.pixel(GECKO, x=375)
+                assert visits == {"/lake": 8, "/ridge": 2}, visits
             checked("wtype", "-s", "90", "-d", "25", DRAFT)
             right.pixel(GREEN, x=375)
             choose_engine(False)

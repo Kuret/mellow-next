@@ -114,6 +114,16 @@ impl Page {
             .filter(|s| !s.cancelled)
             .map(|s| s.next.engine)
     }
+    /// The engine a deliberate load should leave this page in. Only a page
+    /// that has to start again takes the platform fallback.
+    pub fn engine_for(&self, requested: &str) -> &'static str {
+        let installed = Adapters::installed();
+        if self.crashed() {
+            installed.resolve(requested)
+        } else {
+            installed.resolve_live(requested, self.engine)
+        }
+    }
     pub fn cancel_switch(&mut self, cx: &mut App) {
         if let Some(mut pending) = self.replacement.take() {
             pending.next.retire(cx);
@@ -138,7 +148,7 @@ impl Page {
             || self.capture.is_some()
             || self.download.is_some()
             || !self.visible
-            || self.engine == Adapters::installed().resolve(&row.requested)
+            || self.engine == self.engine_for(&row.requested)
         {
             return;
         }

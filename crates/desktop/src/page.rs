@@ -345,6 +345,17 @@ impl Adapters {
             .or_else(|| self.available().next())
             .unwrap_or("Chromium")
     }
+
+    /// The platform fallback only picks an engine for a new page. A live
+    /// page stays in its engine when the preference names one that isn't
+    /// installed here.
+    pub fn resolve_live(self, requested: &str, current: &'static str) -> &'static str {
+        if requested == "Inherit" || self.supports(requested) {
+            self.resolve(requested)
+        } else {
+            current
+        }
+    }
 }
 
 // Each browser test supplies a fresh port inside its private network.
@@ -1404,5 +1415,20 @@ mod tests {
         assert!(!both.supports("WebKit"));
         assert_eq!(Adapters(2).resolve("WebKit"), "Gecko");
         assert_eq!(Adapters(1).resolve("Gecko"), "Chromium");
+    }
+
+    #[test]
+    fn an_engine_for_other_devices_never_moves_a_live_page() {
+        let windows = Adapters(3);
+        assert_eq!(windows.resolve_live("WebKit", "Gecko"), "Gecko");
+        assert_eq!(windows.resolve_live("WebKit", "Chromium"), "Chromium");
+        // A new page for the same preference still takes the fallback.
+        assert_eq!(windows.resolve("WebKit"), "Chromium");
+        // An installed engine and the platform default move it as before.
+        assert_eq!(windows.resolve_live("Chromium", "Gecko"), "Chromium");
+        assert_eq!(windows.resolve_live("Gecko", "Chromium"), "Gecko");
+        assert_eq!(windows.resolve_live("Inherit", "Gecko"), "Chromium");
+        assert_eq!(Adapters(7).resolve_live("WebKit", "Gecko"), "WebKit");
+        assert_eq!(Adapters(2).resolve_live("Chromium", "Gecko"), "Gecko");
     }
 }
