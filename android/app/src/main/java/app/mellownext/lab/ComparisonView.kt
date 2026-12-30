@@ -25,6 +25,8 @@ internal class ComparisonView(
     private var start: Long? = null
     private var startX = 0f
     private var startY = 0f
+    private var downX = 0.0
+    private var downY = 0.0
     private var moved = false
     private var touching = false
     private var picking: Any? = null
@@ -197,15 +199,17 @@ internal class ComparisonView(
         if (touching || picking != null) parent?.requestDisallowInterceptTouchEvent(false)
         picking = null
         touching = false
-        if (start != null) {
-            touch(MotionEvent.ACTION_CANCEL, startX, startY)
-            start = null
-        }
+        moved = false
+        downX = 0.0
+        downY = 0.0
+        val down = start ?: return
+        start = null
+        touch(MotionEvent.ACTION_CANCEL, startX, startY, down)
     }
 
-    private fun touch(action: Int, x: Float, y: Float): Boolean {
+    private fun touch(action: Int, x: Float, y: Float, down: Long? = start): Boolean {
         val now = SystemClock.uptimeMillis()
-        val event = MotionEvent.obtain(start ?: now, now, action, x, y, 0)
+        val event = MotionEvent.obtain(down ?: now, now, action, x, y, 0)
         event.source = InputDevice.SOURCE_TOUCHSCREEN
         return try {
             child.dispatchTouchEvent(event)
@@ -257,22 +261,49 @@ internal class ComparisonView(
     override fun deliver(step: ComparisonStep): Boolean {
         if (blocked || child.parent !== this || width <= 0 || height <= 0 || step.pane != pane)
             return false
-        val x = (step.x * width).toFloat().coerceIn(0f, width - 1f)
-        val y = (step.y * height).toFloat().coerceIn(0f, height - 1f)
+        if (step.action == Act.CANCEL) {
+            cancel()
+            return true
+        }
+        if (!step.x.isFinite() || !step.y.isFinite()) return false
+        val nx = step.x.coerceIn(0.0, 1.0)
+        val ny = step.y.coerceIn(0.0, 1.0)
+        val x = (nx * width).toFloat().coerceIn(0f, width - 1f)
+        val y = (ny * height).toFloat().coerceIn(0f, height - 1f)
         when (step.action) {
             Act.PRESS -> {
                 if (start != null) return false
+                val down = SystemClock.uptimeMillis()
                 startX = x
                 startY = y
+                downX = nx
+                downY = ny
                 moved = false
-                start = SystemClock.uptimeMillis()
-                return touch(MotionEvent.ACTION_DOWN, x, y)
+                start = down
+                if (!touch(MotionEvent.ACTION_DOWN, x, y, down)) {
+                    if (start == down) {
+                        start = null
+                        moved = false
+                        downX = 0.0
+                        downY = 0.0
+                    }
+                    return false
+                }
+                return true
             }
             Act.RELEASE -> {
-                if (start == null) return false
-                touch(MotionEvent.ACTION_UP, x, y)
+                val down = start ?: return false
+                val swiped = moved
+                val originX = downX
+                val originY = downY
+                val horizontal = abs(x - startX) > abs(y - startY)
+                touch(MotionEvent.ACTION_UP, x, y, down)
+                if (start != down) return true
                 start = null
-                if (moved) pair.afterSwipe(pane, step.x, step.y, abs(x - startX) > abs(y - startY))
+                moved = false
+                downX = 0.0
+                downY = 0.0
+                if (swiped && leading) pair.afterSwipe(pane, originX, originY, horizontal)
             }
             Act.MOVE ->
                 if (start != null) {
@@ -280,7 +311,6 @@ internal class ComparisonView(
                     touch(MotionEvent.ACTION_MOVE, x, y)
                 } else mouse(MotionEvent.ACTION_HOVER_MOVE, x, y, step)
             Act.WHEEL -> mouse(MotionEvent.ACTION_SCROLL, x, y, step)
-            Act.CANCEL -> cancel()
             Act.INSPECT -> return false
             else -> {
                 val key = keys[step.action] ?: return false
