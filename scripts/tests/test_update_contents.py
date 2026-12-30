@@ -62,7 +62,7 @@ class BrowserArchive(unittest.TestCase):
             )
         )
 
-    def examine(self, additional=(), content=None, *, include_blocker=True):
+    def examine(self, additional=(), content=None, *, include_blocker=True, stable_root=None):
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp) / "Mellow-Next-Linux-x64.tar.gz"
             with tarfile.open(package, "w:gz") as archive:
@@ -79,7 +79,19 @@ class BrowserArchive(unittest.TestCase):
                     data = (content or {}).get(name, default)
                     item.size = len(data)
                     archive.addfile(item, io.BytesIO(data))
-            check(package, "linux-x64", 1)
+            check(package, "linux-x64", 1, stable_root=stable_root)
+
+    def test_stable_linux_requires_matching_compiled_settings(self):
+        root = b"public"
+        for data in (b"manual", b"MellowRelease/v1/preview/1/6\npublic", b"MellowRelease/v1/stable/2/6\npublic"):
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, "release root"):
+                self.examine(content={"mellow-desktop": data}, stable_root=root)
+        split = b"x" * (1024 * 1024 - 9) + b"MellowRelease/v1/stable/1/6\npublic"
+        self.examine(content={"mellow-desktop": split}, stable_root=root)
+        with self.assertRaisesRegex(ValueError, "Unexpected Linux package entry"):
+            self.examine(
+                ["./mellow-desktop"], content={"mellow-desktop": split}, stable_root=root
+            )
 
     def test_plain_package(self):
         self.examine()

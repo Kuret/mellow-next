@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+import release_desktop
 import release_gecko
 import release_ladybird
 import release_windows
@@ -94,7 +95,7 @@ def check_relay_archive(path):
         raise ValueError(f"Incomplete Linux relay package in {path.name}.")
 
 
-def check_contents(path, product, build):
+def check_contents(path, product, build, *, stable_root=None):
     # This is an extra check against accidentally including a paired test
     # package or a local profile. Build and verify the archive first.
     if product == release_ladybird.PRODUCT:
@@ -113,6 +114,14 @@ def check_contents(path, product, build):
                     continue
                 if not item.isfile() or item.name in files:
                     raise ValueError(f"Unsupported archive entry in {path.name}.")
+                if product == "linux-x64" and stable_root is not None:
+                    if not item.name.startswith("Mellow-Next/") or Path(item.name).as_posix() != item.name:
+                        raise ValueError(f"Unexpected Linux package entry {item.name!r}.")
+                    if item.name == "Mellow-Next/mellow-desktop":
+                        with archive.extractfile(item) as desktop:
+                            release_desktop.check_stream(
+                                desktop, "mellow-desktop", "stable", build, stable_root
+                            )
                 name = item.name.removeprefix("Mellow-Next/")
                 if product == "linux-x64" and item.name != name and name in release_gecko.INPUTS:
                     gecko[name] = hashlib.file_digest(
@@ -214,7 +223,10 @@ def create(args, work):
             release_windows.check_stable(
                 copy, args.build, args.windows_cert_sha256, args.windows_ca, args.root.read_bytes()
             )
-        check_contents(copy, product, args.build)
+        check_contents(
+            copy, product, args.build,
+            stable_root=args.root.read_bytes() if args.channel == "stable" else None,
+        )
         if product == "android" and args.channel == "stable":
             check_stable(copy, args.build, args.android_cert_sha256, args.root.read_bytes())
         expected[product] = (name, digest(copy))
