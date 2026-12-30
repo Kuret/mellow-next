@@ -4,6 +4,8 @@
 mod navigation;
 #[cfg(feature = "mac-webkit")]
 mod rules;
+#[cfg(feature = "mac-webkit")]
+mod sites;
 mod snapshot;
 use super::{Action, Command, Event, Key, Point, Reason, Web};
 use block2::RcBlock;
@@ -15,6 +17,8 @@ use objc2_foundation::{
     MainThreadMarker, NSBundle, NSError, NSPoint, NSProcessInfo, NSRect, NSString, NSURL,
 };
 use objc2_web_kit::{WKContentWorld, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+#[cfg(feature = "mac-webkit")]
+pub use sites::check_webkit_sites;
 use std::{
     cell::{Cell, OnceCell},
     num::NonZeroU32,

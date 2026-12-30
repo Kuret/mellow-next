@@ -6,6 +6,8 @@ mod guide;
 mod macos;
 #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
 pub use guide::GuideCheck;
+#[cfg(all(target_os = "macos", feature = "mac-webkit"))]
+pub use macos::check_webkit_sites;
 #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
 mod steps;
 #[cfg(all(target_os = "linux", feature = "ladybird-site"))]

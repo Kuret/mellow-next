@@ -1,5 +1,7 @@
 //! Local diagnostics. The worker takes no account, browsing state, URL or
 //! output path. A cancelled check must release its profiles before a retry.
+#[cfg(any(test, all(target_os = "macos", feature = "mac-webkit")))]
+pub(crate) mod restart;
 mod run;
 pub(crate) mod storage;
 use mellow_host::RendererStatus;
