@@ -592,3 +592,134 @@ fn detaching_a_pane_keeps_an_independent_resize_in_either_sync_order() {
         task.abort();
     }
 }
+
+#[test]
+fn moving_an_essential_to_a_space_conflicts_with_an_offline_essential_reorder() {
+    use crate::DropTarget::{Before, Essentials, Space};
+    for move_to_space_wins in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_runtime, task, a, b) = paired(dir.path());
+        let work = a.create_space("Work".into()).unwrap();
+        let first = tab(&a, "Alpha");
+        let shared = tab(&a, "Shared");
+        for id in [&first, &shared] {
+            a.relocate(id.clone(), Essentials, String::new()).unwrap();
+        }
+        separate(&a, &b);
+        if move_to_space_wins {
+            b.relocate(shared.clone(), Before, first.clone()).unwrap();
+            a.relocate(shared.clone(), Space, work.clone()).unwrap();
+        } else {
+            b.relocate(shared.clone(), Space, work.clone()).unwrap();
+            a.relocate(shared.clone(), Before, first.clone()).unwrap();
+        }
+        settle(&a);
+        b.set_online(true);
+        wait_for("the competing essential move", || {
+            b.sidebar().conflicts == 1
+        });
+        settle(&b);
+        assert!(a.edit_reviews(String::new()).is_empty());
+        assert!(a.edit_reviews(work.clone()).is_empty());
+        let home_reviews = b.edit_reviews(String::new());
+        let work_reviews = b.edit_reviews(work.clone());
+        assert_eq!(work_reviews.len(), 1);
+        let offer = work_reviews[0].clone();
+        assert_eq!(offer.kind, "Tab position");
+        assert_eq!(offer.blocked, None);
+        if move_to_space_wins {
+            assert!(home_reviews.is_empty());
+            assert!(offer.current.contains("Work"));
+            assert!(offer.mine.contains("Essentials"));
+            assert!(offer.mine.contains("before Alpha"));
+        } else {
+            assert_eq!(home_reviews.len(), 1);
+            assert!(offer.current.contains("Essentials"));
+            assert!(offer.mine.contains("Work"));
+        }
+        b.resolve_edit(offer, true).unwrap();
+        wait_for("the resolved essential placement", || {
+            if move_to_space_wins {
+                let ids: Vec<_> = a.sidebar().essentials.into_iter().map(|r| r.id).collect();
+                ids == [shared.clone(), first.clone()] && a.workspace(work.clone()).rows.is_empty()
+            } else {
+                a.sidebar().essentials.len() == 1
+                    && a.workspace(work.clone())
+                        .rows
+                        .iter()
+                        .any(|r| r.id == shared)
+            }
+        });
+        assert!(b.edit_reviews(String::new()).is_empty());
+        assert!(b.edit_reviews(work).is_empty());
+        task.abort();
+    }
+}
+
+#[test]
+fn closing_a_shared_essential_wins_over_an_offline_move_to_a_space() {
+    use crate::DropTarget::{Essentials, Space};
+    for move_wins_first in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_runtime, task, a, b) = paired(dir.path());
+        let work = a.create_space("Work".into()).unwrap();
+        let shared = tab(&a, "Shared");
+        a.relocate(shared.clone(), Essentials, String::new())
+            .unwrap();
+        separate(&a, &b);
+        if move_wins_first {
+            b.close_tab(shared.clone()).unwrap();
+            a.relocate(shared.clone(), Space, work.clone()).unwrap();
+        } else {
+            b.relocate(shared.clone(), Space, work.clone()).unwrap();
+            a.close_tab(shared.clone()).unwrap();
+        }
+        settle(&a);
+        b.set_online(true);
+        wait_for("the close to win on both devices", || {
+            let at = b.sidebar();
+            at.connected
+                && at.pending == 0
+                && a.current_visit(shared.clone()).is_none()
+                && b.current_visit(shared.clone()).is_none()
+                && a.sidebar().sequence == at.sequence
+        });
+        for peer in [&a, &b] {
+            assert!(peer.sidebar().essentials.is_empty());
+            assert!(peer.workspace(work.clone()).rows.is_empty());
+            assert!(peer.edit_reviews(String::new()).is_empty());
+            assert!(peer.edit_reviews(work.clone()).is_empty());
+        }
+        let (mover, closer) = if move_wins_first { (&a, &b) } else { (&b, &a) };
+        assert!(mover.saved_tabs(String::new()).is_empty());
+        assert_eq!(mover.saved_tabs(work.clone()).len(), 1);
+        assert!(mover.reopen(String::new()).is_err());
+        assert_eq!(closer.saved_tabs(String::new()).len(), 1);
+        assert_eq!(closer.saved_tabs(work.clone()).len(), 1);
+        let restored = if move_wins_first {
+            a.reopen(work.clone()).unwrap()
+        } else {
+            a.reopen(String::new()).unwrap()
+        };
+        assert_ne!(restored.id, shared);
+        wait_for("the reopened tab on the peer", || {
+            b.current_visit(restored.id.clone()).is_some()
+        });
+        for peer in [&a, &b] {
+            if move_wins_first {
+                assert!(peer.sidebar().essentials.is_empty());
+                assert_eq!(peer.workspace(work.clone()).rows.len(), 1);
+                assert_eq!(peer.workspace(work.clone()).rows[0].id, restored.id);
+            } else {
+                assert_eq!(peer.sidebar().essentials.len(), 1);
+                assert_eq!(peer.sidebar().essentials[0].id, restored.id);
+                assert!(peer.workspace(work.clone()).rows.is_empty());
+            }
+            assert!(peer.saved_tabs(String::new()).is_empty());
+            assert!(peer.saved_tabs(work.clone()).is_empty());
+            assert!(peer.reopen(String::new()).is_err());
+            assert!(peer.reopen(work.clone()).is_err());
+        }
+        task.abort();
+    }
+}
