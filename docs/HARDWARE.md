@@ -180,7 +180,9 @@ On Android use **Install uBO** in an ordinary GeckoView session. It downloads th
 
 ### Check sidebar replies
 
-Start [the two-minute check](PERSONAL-SYNC.md#check-when-other-devices-draw-an-edit) on each device in an ordinary Space. Take turns renaming a tab on each device. Wait for one reply per other device before the next rename. Hide a sidebar, rename the tab again and check that one reply is missing. Reveal the sidebar before the next edit and look for the delayed reply. Stop the check on the device whose sidebar you hid and verify that the next edit gets one fewer reply.
+Start [the two-minute check](PERSONAL-SYNC.md#check-when-other-devices-draw-an-edit) on five devices in the same ordinary Space. Keep the same tab visible on every screen. Take turns renaming the tab. On the device where you renamed the tab, open **Check sync timing** and wait for **4 of 4 replied**. Close the **Sidebar timing** view before another device takes its turn.
+
+Hide one sidebar. On another device, rename the tab again. On that device, open **Check sync timing** and look for **3 of 4 replied** with no **Slowest** time. Reveal that sidebar before the next edit and wait for **4 of 4 replied**. Stop the check on the device whose sidebar you just revealed. On another device, rename the tab and look for **3 of 3 replied**. Choose **Copy timing report** before the timer runs out.
 
 ### Measure what the user sees
 
