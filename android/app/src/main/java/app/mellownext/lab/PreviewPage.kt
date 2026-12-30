@@ -3,6 +3,7 @@ package app.mellownext.lab
 import android.content.Context
 import androidx.compose.runtime.*
 import app.mellownext.core.Address
+import app.mellownext.core.siteOrigin
 import app.mellownext.core.webAddress
 import java.util.UUID
 import org.mozilla.geckoview.*
@@ -17,13 +18,44 @@ internal class PreviewNavigation(private val link: Address) {
     val offer: Address?
         get() = link.takeIf { loaded && location != null }
 
+    var fullScreenOrigin by mutableStateOf<String?>(null)
+        private set
+
+    private var leave: (() -> Unit)? = null
+
+    fun presentation(enter: Boolean, visible: Boolean, exit: () -> Unit) {
+        if (!enter) {
+            leave = null
+            fullScreenOrigin = null
+            return
+        }
+        val origin = location?.url?.let(::siteOrigin)
+        if (!visible || !loaded || origin == null) {
+            exit()
+            return
+        }
+        fullScreenOrigin = origin
+        leave = exit
+    }
+
+    fun exitFullScreen(): Boolean {
+        val exit = leave ?: return false
+        leave = null
+        fullScreenOrigin = null
+        exit()
+        return true
+    }
+
     fun begin() {
+        exitFullScreen()
         loaded = false
         location = null
     }
 
     fun arrive(url: String?) {
         location = url?.let(::webAddress)
+        if (fullScreenOrigin != null && location?.url?.let(::siteOrigin) != fullScreenOrigin)
+            exitFullScreen()
     }
 
     fun finish(success: Boolean) {
@@ -48,6 +80,9 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
 
     val offer
         get() = navigation.offer
+
+    val fullScreenOrigin
+        get() = navigation.fullScreenOrigin
 
     var failed by mutableStateOf(false)
         private set
@@ -105,6 +140,13 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
         override fun onCrash(session: GeckoSession) = fail()
 
         override fun onKill(session: GeckoSession) = fail()
+
+        override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+            if (closed || browser !== session) return
+            navigation.presentation(fullScreen, visible) {
+                if (session.isOpen) session.exitFullScreen()
+            }
+        }
 
         override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
             runCatching { response.body?.close() }
@@ -178,10 +220,16 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
 
     fun activate(active: Boolean) {
         visible = active
+        if (!active) navigation.exitFullScreen()
         browser?.takeIf { it.isOpen }?.setActive(active)
     }
 
+    fun leaveVideo() {
+        navigation.exitFullScreen()
+    }
+
     fun previous(): Boolean {
+        if (navigation.exitFullScreen()) return true
         if (closed || !back) return false
         browser?.goBack()
         return true
@@ -190,13 +238,13 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
     override fun close() {
         if (closed) return
         closed = true
+        navigation.begin()
         surface?.releaseSession()
         surface = null
         browser?.takeIf { it.isOpen }?.close()
         browser = null
         runtime?.storageController?.clearDataForSessionContext(contextId)
         runtime = null
-        navigation.begin()
     }
 }
 

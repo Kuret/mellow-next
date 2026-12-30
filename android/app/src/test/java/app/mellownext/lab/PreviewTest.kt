@@ -70,6 +70,35 @@ class PreviewTest {
     }
 
     @Test
+    fun previewVideoLeavesOnBackOrNavigationWithoutKeepingTheRedirect() {
+        val link = checkNotNull(webAddress("https://docs.test/first"))
+        val navigation = PreviewNavigation(link)
+        var exits = 0
+        fun enter(visible: Boolean = true) = navigation.presentation(true, visible) { exits++ }
+        enter()
+        assertNull(navigation.fullScreenOrigin)
+        navigation.arrive("https://lake.test/film?part=4")
+        navigation.finish(true)
+        enter(visible = false)
+        assertEquals(2, exits)
+        enter()
+        assertEquals("https://lake.test", navigation.fullScreenOrigin)
+        navigation.arrive("https://lake.test/film#credits")
+        assertTrue(navigation.exitFullScreen())
+        assertFalse(navigation.exitFullScreen())
+        assertEquals(3, exits)
+        assertEquals(link, navigation.offer)
+        enter()
+        navigation.presentation(false, true) { fail() }
+        assertFalse(navigation.exitFullScreen())
+        enter()
+        navigation.begin()
+        assertEquals(4, exits)
+        assertNull(navigation.fullScreenOrigin)
+        assertNull(navigation.offer)
+    }
+
+    @Test
     fun redirectsAndFormResultsCannotReplaceTheOfferedAddress() {
         val link = checkNotNull(webAddress("https://docs.test/first"))
         val navigation = PreviewNavigation(link)

@@ -46,6 +46,7 @@ class PreviewActivity : ComponentActivity() {
             MellowTheme("System") {
                 val page = current ?: return@MellowTheme
                 key(page) {
+                    if (page.fullScreenOrigin != null) ImmersiveVideo(window)
                     BackHandler { if (!page.previous()) dismiss() }
                     PreviewFrame(page, ::dismiss) { address ->
                         if (page === current && page.offer == address) {
@@ -96,45 +97,54 @@ private fun PreviewFrame(page: PreviewPage, dismiss: () -> Unit, keep: (Address)
     val current = page.location
     val offer = page.offer
     val address = current ?: page.start
-    Column(Modifier.fillMaxSize().background(p.wash).safeDrawingPadding().imePadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Tool(R.drawable.ic_x, "Dismiss Preview", click = dismiss)
-            if (page.back) Tool(R.drawable.ic_arrow_left, "Back") { page.previous() }
-            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                Text(
-                    if (address.url.startsWith("http://")) "Preview · HTTP" else "Preview",
-                    fontSize = 12.sp,
-                    color = p.sub,
+    val origin = page.fullScreenOrigin
+    val insets = if (origin == null) Modifier.safeDrawingPadding().imePadding() else Modifier
+    Box(Modifier.fillMaxSize().background(p.wash)) {
+        Column(Modifier.fillMaxSize().then(insets)) {
+            if (origin == null)
+                Row(
+                    Modifier.fillMaxWidth().padding(end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Tool(R.drawable.ic_x, "Dismiss Preview", click = dismiss)
+                    if (page.back) Tool(R.drawable.ic_arrow_left, "Back") { page.previous() }
+                    Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                        Text(
+                            if (address.url.startsWith("http://")) "Preview · HTTP" else "Preview",
+                            fontSize = 12.sp,
+                            color = p.sub,
+                        )
+                        Text(
+                            address.host,
+                            color = p.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.StartEllipsis,
+                        )
+                    }
+                    TextButton(onClick = { offer?.let(keep) }, enabled = offer != null) {
+                        Text(
+                            if (current != null && current != page.start) "Keep original link"
+                            else "Keep"
+                        )
+                    }
+                }
+            if (origin == null && !page.failed && page.progress in 1..99)
+                LinearProgressIndicator(
+                    progress = { page.progress / 100f },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
                 )
-                Text(
-                    address.host,
-                    color = p.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.StartEllipsis,
+            if (page.failed) {
+                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text("Couldn’t open this Preview.", color = p.sub)
+                }
+            } else {
+                AndroidView(
+                    factory = page::createSurface,
+                    modifier = Modifier.fillMaxSize(),
+                    onRelease = { page.close() },
                 )
-            }
-            TextButton(onClick = { offer?.let(keep) }, enabled = offer != null) {
-                Text(if (current != null && current != page.start) "Keep original link" else "Keep")
             }
         }
-        if (!page.failed && page.progress in 1..99)
-            LinearProgressIndicator(
-                progress = { page.progress / 100f },
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-            )
-        if (page.failed) {
-            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text("Couldn’t open this Preview.", color = p.sub)
-            }
-        } else {
-            AndroidView(
-                factory = page::createSurface,
-                modifier = Modifier.fillMaxSize(),
-                onRelease = { page.close() },
-            )
-        }
+        if (origin != null) FullscreenHint(origin, page::leaveVideo)
     }
 }
