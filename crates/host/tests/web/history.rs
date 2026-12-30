@@ -71,7 +71,8 @@ pub const REDIRECT_RECEIPT: &[u8] = br#"<!doctype html><title>Receipt</title>
 <style>body{margin:0;background:#b3ca81}button,a{display:block;width:200px;height:50px}</style>
 <button onclick="if(location.pathname=='/private-review'){history.replaceState(null,'','/private-step')}
 else{history.pushState(null,'','/private-review');document.title='Review'}">Review</button>
-<a href="/follow">Next</a>"#;
+<a href="/follow">Next</a>
+<button onclick="location.reload()">Reload</button>"#;
 
 #[test]
 #[ignore = "Requires the CEF helper"]
@@ -86,6 +87,8 @@ fn gecko_post_redirect() -> Result<()> {
 }
 
 pub(super) fn post_redirect(open: impl Fn(&str) -> Result<Tab>) -> Result<()> {
+    let site = Site::new(String::new())?;
+    check_refresh(open(&format!("{}/submit-test", site.origin))?, &site)?;
     for different_origin in [false, true] {
         let target = Site::new(String::new())?;
         let source = Site::new(target.origin.clone())?;
@@ -96,6 +99,35 @@ pub(super) fn post_redirect(open: impl Fn(&str) -> Result<Tab>) -> Result<()> {
             &target,
         )?;
     }
+    Ok(())
+}
+
+fn check_refresh(mut tab: Tab, target: &Site) -> Result<()> {
+    let at = |path: &str| format!("{}{path}", target.origin);
+    tab.title("Submit test")?;
+    tab.painted([208, 112, 20, 255])?;
+    tab.click(25.);
+    tab.title("Receipt")?;
+    tab.address(&at("/private-receipt"), false)?;
+    tab.painted([129, 202, 179, 255])?;
+    // The receipt can reload itself without an ordinary link or a new
+    // user-entered address. The response to a 303 is already a GET.
+    tab.seen.clear();
+    tab.click(125.);
+    tab.wait(
+        |e| matches!(e,E::Address {url, share:false, same_document:false} if url == &at("/private-receipt")),
+    )?;
+    tab.title("Receipt")?;
+    tab.painted([129, 202, 179, 255])?;
+    tab.click(25.);
+    tab.wait(|e| matches!(e,E::Address {url, share:false, same_document:true} if url == &at("/private-review")))?;
+    tab.click(75.);
+    tab.address(&at("/public-landing"), true)?;
+    ensure!(
+        !tab.seen
+            .iter()
+            .any(|e| matches!(e,E::Address {url,share:true,..} if url.contains("/private-")))
+    );
     Ok(())
 }
 
