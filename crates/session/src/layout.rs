@@ -10,6 +10,52 @@ pub struct Layout {
     pub revision: String,
     pub panes: Vec<Region>,
     pub dividers: Vec<Region>,
+    pub pair: PanePair,
+}
+
+/// The two tabs a tablet can show around the selected leaf. A collapsed
+/// branch has no handle because moving it would resize hidden panes too.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PanePair {
+    pub tabs: Vec<String>,
+    pub vertical: bool,
+    pub divider_id: Option<String>,
+}
+
+fn leading_tab(branch: &Pane) -> Id {
+    match branch {
+        Pane::Tab { tab, .. } => *tab,
+        Pane::Split { first, .. } => leading_tab(first),
+    }
+}
+
+fn pane_pair(tree: &Pane, focused: Id) -> Option<PanePair> {
+    let Pane::Split {
+        first,
+        second,
+        axis,
+        divider,
+        ..
+    } = tree
+    else {
+        return None;
+    };
+    let leaf = |branch: &Pane| match branch {
+        Pane::Tab { tab, .. } => Some(*tab),
+        Pane::Split { .. } => None,
+    };
+    let (a, b) = (leaf(first), leaf(second));
+    if a != Some(focused) && b != Some(focused) {
+        return pane_pair(first, focused).or_else(|| pane_pair(second, focused));
+    }
+    Some(PanePair {
+        tabs: vec![
+            leading_tab(first).to_string(),
+            leading_tab(second).to_string(),
+        ],
+        vertical: *axis == Axis::Vertical,
+        divider_id: (a.is_some() && b.is_some()).then(|| divider.to_string()),
+    })
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -81,12 +127,16 @@ impl Session {
         let tab = tab.parse().ok()?;
         let snap = self.visible_snapshot();
         let model = snap.model.as_ref()?;
-        let (id, grid) = model.grids.iter().find(|(_, g)| g.tree.contains(tab))?;
+        let (id, grid, pair) = model
+            .grids
+            .iter()
+            .find_map(|(id, grid)| pane_pair(&grid.tree, tab).map(|pair| (id, grid, pair)))?;
         let mut layout = Layout {
             grid_id: id.to_string(),
             revision: grid.revision.to_string(),
             panes: vec![],
             dividers: vec![],
+            pair,
         };
         region(&grid.tree, &mut layout, 0., 0., 1., 1.);
         Some(layout)

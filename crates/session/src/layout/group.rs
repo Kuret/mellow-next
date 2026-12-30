@@ -271,6 +271,27 @@ mod tests {
             assert_eq!(layout.dividers[0].id, pair.dividers[0].id);
             assert_eq!(layout.panes[0].id, pair.panes[0].id);
             assert_eq!(layout.panes[0].width, 0.5);
+            let added_first = matches!(edge, SplitEdge::Left | SplitEdge::Top);
+            let expected = if added_first {
+                [row(2).id, row(1).id]
+            } else {
+                [row(1).id, row(2).id]
+            };
+            assert_eq!(layout.pair.tabs, expected);
+            assert_eq!(
+                layout.pair.vertical,
+                matches!(edge, SplitEdge::Top | SplitEdge::Bottom)
+            );
+            assert_eq!(
+                layout.pair.divider_id.as_ref(),
+                Some(&layout.dividers[1].id)
+            );
+            assert_eq!(s.layout(row(1).id).unwrap().pair, layout.pair);
+
+            let outside = s.layout(row(0).id).unwrap().pair;
+            assert_eq!(outside.tabs, [row(0).id, expected[0].clone()]);
+            assert!(!outside.vertical);
+            assert_eq!(outside.divider_id, None);
             let target = layout
                 .panes
                 .iter()
@@ -338,6 +359,12 @@ mod tests {
         .unwrap();
         let nested = s.layout(row(2).id).unwrap();
         assert_eq!(nested.panes.len(), 6);
+        assert_eq!(nested.pair.tabs, [row(4).id, row(2).id]);
+        assert!(!nested.pair.vertical);
+        assert_eq!(nested.pair.divider_id, None);
+        let dropped = s.layout(row(5).id).unwrap().pair;
+        assert_eq!(dropped.tabs, [row(4).id, row(5).id]);
+        assert!(dropped.vertical && dropped.divider_id.is_some());
         for (i, p) in nested.panes[2..4].iter().enumerate() {
             assert_eq!(p.tab, row(i + 4).id);
             assert_eq!((p.left, p.width, p.height), (0., 0.5, 0.125));

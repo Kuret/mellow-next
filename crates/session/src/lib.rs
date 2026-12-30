@@ -48,7 +48,7 @@ pub use form_check::FormStatus;
 mod filter_check;
 pub use filter_check::{FilterOutcome, FilterReport};
 mod layout;
-pub use layout::{Layout, Region, SplitEdge, split_edge};
+pub use layout::{Layout, PanePair, Region, SplitEdge, split_edge};
 mod organize;
 pub use organize::{DropTarget, TabMatch, TabPick};
 mod navigation;
