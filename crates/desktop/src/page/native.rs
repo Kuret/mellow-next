@@ -170,6 +170,9 @@ pub(super) struct Changes {
 
 impl Changes {
     pub(super) fn committed(&mut self, port: &Endpoint, url: String) {
+        // A fast reload can start and finish between two polls. Emit its
+        // final state even if the previous document had identical controls.
+        self.loading = None;
         self.address = Some(url.clone());
         self.title = None;
         port.event(WebEvent::Address {
@@ -303,7 +306,8 @@ mod tests {
                     same_document: false,
                     ..
                 },
-                WebEvent::Title { .. }
+                WebEvent::Title { .. },
+                WebEvent::Loading { running: false, .. }
             ]
         ));
     }
