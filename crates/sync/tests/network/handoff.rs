@@ -1,5 +1,6 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
+use mellow_sync::Replica;
 use mellow_wire::{Entry, Reply, Request, Stream};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
@@ -10,6 +11,7 @@ struct Link {
     client: Client,
     listener: TcpListener,
     stream: Stream,
+    key: String,
     _profile: tempfile::TempDir,
 }
 
@@ -22,10 +24,11 @@ impl Link {
             epoch: Id::new_v4(),
             scope: Id::new_v4(),
         };
+        let key = Key::generate().encode();
         let profile = Profile {
             endpoint: format!("ws://{}/v1/live", listener.local_addr().unwrap()),
             token: Key::generate().encode(),
-            key: Key::generate().encode(),
+            key: key.clone(),
             binding: Binding {
                 device: Id::new_v4(),
                 stream,
@@ -35,11 +38,13 @@ impl Link {
             client: Client::start(&root.path().join("peer.sqlite"), profile).unwrap(),
             listener,
             stream,
+            key,
             _profile: root,
         }
     }
 
-    async fn join(&self) -> Peer {
+    /// Stop after the request, as a relay that still has entries to replay.
+    async fn accept(&self) -> Peer {
         timeout(Duration::from_secs(2), async {
             let (tcp, _) = self.listener.accept().await.unwrap();
             tcp.set_nodelay(true).unwrap();
@@ -48,20 +53,29 @@ impl Link {
                 request(&mut socket).await,
                 Request::Follow { cursor: 0, .. }
             ));
-            self.watermark(&mut socket).await;
-            until(&self.client, |s| s.connection == Connection::Connected).await;
             socket
         })
         .await
         .expect("waiting for a new connection")
     }
 
+    async fn join(&self) -> Peer {
+        let mut socket = self.accept().await;
+        self.watermark(&mut socket).await;
+        until(&self.client, |s| s.connection == Connection::Connected).await;
+        socket
+    }
+
     async fn watermark(&self, socket: &mut Peer) {
+        self.head(socket, 0).await;
+    }
+
+    async fn head(&self, socket: &mut Peer, head: u64) {
         reply(
             socket,
             Reply::Watermark {
                 stream: self.stream,
-                head: 0,
+                head,
                 checkpoint: None,
                 frames: None,
                 frame_counts: None,
@@ -77,6 +91,20 @@ impl Link {
                 .await
                 .is_err()
         );
+    }
+
+    /// Two edits by another device, as the relay would replay them.
+    fn missed(&self) -> [Entry; 2] {
+        let binding = Binding {
+            device: Id::new_v4(),
+            stream: self.stream,
+        };
+        let key = Key::decode(&self.key).unwrap();
+        let mut author = Replica::open(std::path::Path::new(":memory:"), binding, key).unwrap();
+        [1, 2].map(|seq| {
+            let envelope = author.local(page()).unwrap();
+            Entry { seq, envelope }
+        })
     }
 }
 
@@ -197,4 +225,60 @@ async fn lifecycle_events_cannot_override_offline_or_a_relay_stop() {
         link.client.snapshot().connection,
         Connection::Paused(Stop::Access)
     );
+}
+
+#[tokio::test]
+async fn foreground_keeps_a_replay_that_is_still_advancing() {
+    let link = Link::start().await;
+    let [first, second] = link.missed();
+    let mut peer = link.accept().await;
+    reply(&mut peer, Reply::Entry(first)).await;
+    until(&link.client, |s| s.received == 1).await;
+    for _ in 0..2 {
+        link.client.resume_sync();
+    }
+    link.quiet().await;
+    assert_eq!(link.client.snapshot().connection, Connection::Connecting);
+    reply(&mut peer, Reply::Entry(second)).await;
+    link.head(&mut peer, 2).await;
+    until(&link.client, |s| {
+        s.connection == Connection::Connected && s.applied == 2
+    })
+    .await;
+    link.quiet().await;
+}
+
+#[tokio::test]
+async fn foreground_redials_a_handshake_or_replay_that_shows_no_fresh_progress() {
+    let link = Link::start().await;
+    let [first, second] = link.missed();
+    let stalled = || async {
+        timeout(Duration::from_secs(2), link.listener.accept())
+            .await
+            .expect("waiting for a redial")
+            .unwrap()
+    };
+    // A cold start has heard nothing on this route yet.
+    let _cold = stalled().await;
+    link.client.resume_sync();
+    let mut closed = link.accept().await;
+    reply(&mut closed, Reply::Entry(first.clone())).await;
+    until(&link.client, |s| s.received == 1).await;
+    // That entry is recent, but it arrived on the socket being replaced.
+    link.client.network_changed();
+    let _unanswered = stalled().await;
+    link.client.resume_sync();
+    let mut silent = link.accept().await;
+    reply(&mut silent, Reply::Entry(first.clone())).await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    link.client.resume_sync();
+    let mut peer = link.accept().await;
+    for entry in [first, second] {
+        reply(&mut peer, Reply::Entry(entry)).await;
+    }
+    link.head(&mut peer, 2).await;
+    until(&link.client, |s| {
+        s.connection == Connection::Connected && s.applied == 2
+    })
+    .await;
 }

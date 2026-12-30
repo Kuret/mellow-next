@@ -7,6 +7,10 @@ use std::{
 };
 use tokio_tungstenite::tungstenite::Error;
 
+/// One 64 KiB checkpoint chunk takes about this long at 512 kbit/s. Any
+/// longer silence in a replay or download may be a dead route.
+pub(crate) const CATCH_UP: Duration = Duration::from_secs(1);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Interruption {
     Timeout,
@@ -88,6 +92,23 @@ struct Observations {
     upload: Option<Duration>,
     busy_since: Option<SystemTime>,
     interruption: Option<Interruption>,
+    catch_up: Option<SystemTime>,
+}
+
+/// Signs of life from one socket that is still fetching what it missed.
+/// They end with that socket, so the next handshake starts with none.
+pub(crate) struct CatchUp<'a>(&'a Monitor);
+
+impl CatchUp<'_> {
+    pub fn advanced(&self) {
+        self.0.caught_up_at(Some(SystemTime::now()));
+    }
+}
+
+impl Drop for CatchUp<'_> {
+    fn drop(&mut self) {
+        self.0.caught_up_at(None);
+    }
 }
 
 #[derive(Default)]
@@ -120,6 +141,24 @@ impl Monitor {
         if let Some(sent) = sent {
             data.upload = Some(sent.elapsed());
         }
+    }
+
+    pub fn catch_up(&self) -> CatchUp<'_> {
+        CatchUp(self)
+    }
+
+    fn caught_up_at(&self, at: Option<SystemTime>) {
+        // Also runs while unwinding. Never panic a second time there.
+        if let Ok(mut data) = self.0.lock() {
+            data.catch_up = at;
+        }
+    }
+
+    /// Called only on a wake. Time spent suspended counts as silence,
+    /// and a clock that was set back proves nothing about the route.
+    pub fn catching_up(&self, now: SystemTime) -> bool {
+        let last = self.0.lock().unwrap().catch_up;
+        last.is_some_and(|at| now.duration_since(at).is_ok_and(|age| age < CATCH_UP))
     }
 
     fn sample(&self, now: SystemTime) -> Health {
@@ -162,6 +201,20 @@ mod tests {
         assert!(!check(Some(older), None));
         assert!(check(Some(older), Some(older)));
         assert!(check(Some(Duration::from_secs(6)), None));
+    }
+
+    #[test]
+    fn catch_up_evidence_expires_and_ends_with_its_socket() {
+        let data = Monitor::default();
+        let now = SystemTime::now();
+        let socket = data.catch_up();
+        assert!(!data.catching_up(now));
+        socket.advanced();
+        assert!(data.catching_up(SystemTime::now()));
+        assert!(!data.catching_up(SystemTime::now() + CATCH_UP));
+        assert!(!data.catching_up(SystemTime::UNIX_EPOCH));
+        drop(socket);
+        assert!(!data.catching_up(SystemTime::now()));
     }
 
     #[test]

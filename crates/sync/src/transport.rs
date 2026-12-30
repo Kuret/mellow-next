@@ -264,6 +264,7 @@ async fn connected(
     known: Option<mellow_wire::devices::Revision>,
     cached: &std::sync::OnceLock<mellow_wire::Seq>,
 ) -> Result<Option<Stop>> {
+    let catch_up = shared.monitor.catch_up();
     let Some(mut socket) = authenticated(&profile.endpoint, "/v1/live", &profile.token).await?
     else {
         return Ok(Some(Stop::Access));
@@ -385,6 +386,7 @@ async fn connected(
             } else {
                 checking_path = false;
                 deadline.as_mut().reset(tokio::time::Instant::now() + IO);
+                catch_up.advanced();
                 can_join.take()
             };
             match reply? {

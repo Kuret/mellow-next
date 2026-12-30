@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
     sync::{Arc, Mutex, OnceLock},
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 use tokio::{sync::watch, task::JoinHandle};
 use zeroize::Zeroize;
@@ -318,6 +318,9 @@ impl Client {
             Connection::Connected if !self.health().stale_at_wake() => {
                 self.shared.resumed.send_replace(())
             }
+            // A replay or checkpoint that just advanced is its own probe.
+            // Redialing would only repeat the handshake or the download.
+            Connection::Connecting if self.shared.monitor.catching_up(SystemTime::now()) => (),
             Connection::Connected | Connection::Connecting | Connection::Retrying => {
                 self.network_changed()
             }
