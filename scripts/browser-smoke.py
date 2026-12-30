@@ -2233,7 +2233,7 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
     wait("journal in the third row", lambda: left.has_site_icon(198, 26))
     drag(2, 115, rect["height"] - 24)
     for window in (left, right):
-        wait("journal in the new Space", lambda: window.has_site_icon(126, 26))
+        wait("journal in the new Space", lambda pane=window: pane.has_site_icon(126, 26))
         window.title("Lake journal · Mellow Next")
         window.pixel(color, x=790)
     right.focus()
