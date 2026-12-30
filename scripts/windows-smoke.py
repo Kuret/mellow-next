@@ -2,8 +2,10 @@
 """Exercise both engines from a local Windows ZIP on a private Sway display under Wine."""
 
 import argparse
+import hashlib
 import json
 import os
+import runpy
 import shutil
 import subprocess as sp
 import sys
@@ -14,7 +16,7 @@ from zipfile import ZipFile
 from wayland_test import ROOT, headless_display
 
 
-def test_binary(suite="web"):
+def test_binary(suite="web", *, extension=False):
     target = "x86_64-pc-windows-gnullvm"
     result = sp.check_output(
         [
@@ -28,6 +30,7 @@ def test_binary(suite="web"):
             "mellow-host",
             "--test",
             suite,
+            *(["--features", "extension-tests"] if extension else []),
             "--message-format=json",
         ],
         cwd=ROOT,
@@ -72,6 +75,29 @@ def extract(archive, folder, compositor=False):
             raise ValueError(f"The Windows ZIP is missing {helper}.")
 
 
+def stage_blocker_test(folder, helper, addon):
+    """Keep these files in the disposable test prefix, outside the browser ZIP."""
+    packaging = runpy.run_path(str(ROOT / "scripts/windows-zip.py"))
+    packaging["verify_runtime"](folder / "cef")
+    image = helper.read_bytes()
+    if not all(marker in image for marker in (
+        b"RunWinMain", packaging["WEB"], b"cef_mellow_blocker_status_v2",
+        b"cef_mellow_background_v1",
+    )):
+        raise ValueError("Build the experimental Windows helper with the experimental-ubo feature.")
+    expected = runpy.run_path(str(ROOT / "scripts/cef-extensions.py"))["SHA256"]
+    stage = folder / "cef-ubo"
+    with addon.open("rb") as source:
+        if hashlib.file_digest(source, "sha256").hexdigest() != expected:
+            raise ValueError("Use the pinned Chromium ZIP for uBlock Origin.")
+        source.seek(0)
+        shutil.copytree(folder / "cef", stage)
+        with ZipFile(source) as archive:
+            archive.extractall(stage)
+    (stage / "uBlock0.chromium").rename(stage / "mellow-ublock")
+    (stage / "mellowcef.dll").write_bytes(image)
+
+
 def run(
     archive,
     executable,
@@ -82,6 +108,7 @@ def run(
     x11=False,
     reopen=False,
     dedicated=False,
+    stock_ubo=None,
 ):
     home = directory / "home"
     home.mkdir(mode=0o700, exist_ok=x11)
@@ -126,11 +153,21 @@ def run(
         folder = prefix / "drive_c/Mellow"
         extract(archive, folder, compositor)
         shutil.copyfile(executable, folder / "test.exe")
-        sp.run(
+        filters = [pattern]
+        if stock_ubo:
+            stage_blocker_test(folder, *stock_ubo)
+            env["MELLOW_CEF_UBO"] = r"C:\Mellow\cef-ubo\mellowcef.exe"
+            filters = [
+                "chromium_stock::unavailable_extension_stops_both_launch_paths",
+                "chromium_ubo::modified_extension_cannot_load_a_tab",
+                "chromium_ubo::comparison_refuses_an_existing_profile",
+            ]
+        tests = sp.run(
             [
                 "wine",
                 r"C:\Mellow\test.exe",
-                pattern,
+                *filters,
+                *(["--exact"] if stock_ubo else []),
                 "--ignored",
                 "--nocapture",
                 "--test-threads=1",
@@ -141,9 +178,15 @@ def run(
             ],
             cwd=folder,
             env=env,
-            check=True,
+            check=False,
+            stdout=sp.PIPE if stock_ubo else None,
             timeout=960 if starts is None else 60 + starts * 45,
         )
+        if stock_ubo:
+            sys.stdout.buffer.write(tests.stdout)
+        tests.check_returncode()
+        if stock_ubo and any(f"test {name} ... ok".encode() not in tests.stdout for name in filters):
+            raise RuntimeError("The Windows test missed a uBlock Origin check.")
     finally:
         if prefix.is_dir():
             sp.run(["wineserver", "-k"], env=env, timeout=10, check=False)
@@ -155,6 +198,10 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     tests = parser.add_mutually_exclusive_group()
     tests.add_argument("--filter", default="", help="match part of a Rust test name")
+    tests.add_argument(
+        "--stock-ubo", type=Path, nargs=2, metavar=("DLL", "UBO_ZIP"),
+        help="Check that the experimental DLL refuses stock CEF before loading a page.",
+    )
     tests.add_argument(
         "--starts",
         type=int,
@@ -193,7 +240,9 @@ if __name__ == "__main__":
         pattern = "gecko_starts" if args.gecko_starts is not None else "chromium_starts"
     elif args.reopen or args.dedicated:
         parser.error("Use --reopen or --dedicated with --starts or --gecko-starts.")
-    binary = test_binary("startup" if starts is not None else "web")
+    binary = test_binary(
+        "startup" if starts is not None else "web", extension=bool(args.stock_ubo)
+    )
     with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
         root = Path(work).resolve()
         with headless_display(root, 1280, 800) as start:
@@ -212,4 +261,5 @@ if __name__ == "__main__":
                 args.x11,
                 args.reopen,
                 args.dedicated,
+                args.stock_ubo,
             )
