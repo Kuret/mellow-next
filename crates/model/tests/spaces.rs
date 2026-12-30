@@ -83,9 +83,9 @@ fn deleting_a_space_can_never_delete_tabs_or_the_home_space() {
         },
     );
     reject(&mut m, Command::RemoveEmptySpace { id, prior });
-    apply(&mut m, Command::Close { id: f });
+    apply(&mut m, Command::close(f));
     reject(&mut m, Command::RemoveEmptySpace { id, prior });
-    apply(&mut m, Command::Close { id: tab });
+    apply(&mut m, Command::close(tab));
     apply(&mut m, Command::RemoveEmptySpace { id, prior });
     reject(&mut m, Command::NewSpace { id });
 }
@@ -159,7 +159,7 @@ fn essentials_are_ordered_tabs_independent_of_space_lifetime_and_defaults() {
         },
     );
     assert_eq!(m.requested(one), Some(Engine::Chromium));
-    apply(&mut m, Command::Close { id: one });
+    apply(&mut m, Command::close(one));
     let prior = m.nodes[&two].parent.revision;
     apply(
         &mut m,

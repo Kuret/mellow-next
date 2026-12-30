@@ -100,7 +100,7 @@ async fn restore_all_streams_after_rotation_then_pair_again() -> Result<()> {
         .keys()
         .next()
         .unwrap();
-    owner.client.edit(Command::Close { id: tab })?;
+    owner.client.edit(Command::close(tab))?;
     vault.edit(page())?;
     work.edit(page())?;
     settle(&owner.client, 72).await;

@@ -58,7 +58,7 @@ fn edits(client: &Client) {
                     prior,
                     at: child,
                 });
-                add(Command::Close { id });
+                add(Command::close(id));
             }
             let a = Id::new_v4();
             let b = Id::new_v4();

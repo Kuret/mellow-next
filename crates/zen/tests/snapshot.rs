@@ -150,8 +150,7 @@ fn repeat_imports_do_not_duplicate_navigate_reopen_or_move_existing_tabs() {
     let mut m = apply(p.into_commands(&[tile].into()));
     assert_eq!(m.label(tile), Some("tile"));
     let first = m.spaces[&m.space_order[0]].roots[0];
-    m.apply(Id::new_v4(), &Command::Close { id: first })
-        .unwrap();
+    m.apply(Id::new_v4(), &Command::close(first)).unwrap();
     src["tabs"][0]["entries"][0]["url"] = json!("https://changed.test");
     src["lastCollected"] = json!(42);
     let rerun = prepare(serde_json::to_vec(&src).unwrap(), SCOPE, &m).unwrap();

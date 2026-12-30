@@ -139,7 +139,7 @@ fn sample_in(step: u64, view: &Model, space: Id) -> (&'static str, Command) {
                 },
             },
         ),
-        _ => ("close", Command::Close { id: id(transient) }),
+        _ => ("close", Command::close(id(transient))),
     }
 }
 

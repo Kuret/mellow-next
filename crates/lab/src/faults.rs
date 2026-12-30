@@ -39,7 +39,7 @@ fn choose(rng: &mut StdRng, view: &Model, step: u64) -> Command {
     let node = &view.nodes[&id];
     let choice = rng.gen_range(0..14u8);
     if all.len() > 64 && choice < 4 {
-        return Command::Close { id };
+        return Command::close(id);
     }
     match choice {
         0 | 1 => return open(),
@@ -50,7 +50,7 @@ fn choose(rng: &mut StdRng, view: &Model, step: u64) -> Command {
                 title: format!("Folder {step}"),
             };
         }
-        3 | 4 if all.len() > 4 => return Command::Close { id },
+        3 | 4 if all.len() > 4 => return Command::close(id),
         5 | 6 => {
             return Command::Move {
                 id,

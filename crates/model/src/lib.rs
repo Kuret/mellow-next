@@ -274,6 +274,12 @@ pub enum Command {
     },
 }
 
+impl Command {
+    pub fn close(id: Id) -> Self {
+        Self::Close { id }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Error, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Conflict {
     #[error("The item is missing or closed.")]

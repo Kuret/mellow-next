@@ -59,7 +59,7 @@ fn crash_replay_lost_receipt_and_private_local_files() {
     assert_eq!(a.last_edit(), Some(event.header.op));
     a.receive(entry).unwrap();
     assert!(a.pending().unwrap().is_empty());
-    assert_eq!(a.local(Command::Close { id }).unwrap().header.counter, 2);
+    assert_eq!(a.local(Command::close(id)).unwrap().header.counter, 2);
     assert!(Replica::open(&path, bind, Key::generate()).is_err());
     assert!(Replica::open(&path, peer(bind.stream), Key::decode(&key).unwrap()).is_err());
     for file in std::fs::read_dir(dir.path()).unwrap() {
@@ -334,7 +334,7 @@ fn the_recovery_record_and_pending_edit_commit_together() {
     let close = |r: &mut Replica| {
         r.local_with(5, |_, prior: &mut String| {
             *prior = "closed".into();
-            Ok(Command::Close { id })
+            Ok(Command::close(id))
         })
     };
     let sqlite = rusqlite::Connection::open(&path).unwrap();

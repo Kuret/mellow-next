@@ -29,7 +29,7 @@ fn edit(index: u64, model: &Model) -> Command {
                 at: Placement::end(HOME),
             }
         } else {
-            Command::Close { id: marker }
+            Command::close(marker)
         };
     }
     sample_in(index - round - 1, model, space).1

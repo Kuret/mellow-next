@@ -67,8 +67,7 @@ fn the_copy_is_adjacent_with_a_separate_navigation_and_engine() {
     assert_eq!(m.requested(pair.copy), Some(Engine::Gecko));
     assert_eq!(m.children(parent), [pair.source, pair.copy]);
     assert_eq!(m.grids[&pair.grid].revision, operation);
-    m.apply(Id::new_v4(), &Command::Close { id: pair.copy })
-        .unwrap();
+    m.apply(Id::new_v4(), &Command::close(pair.copy)).unwrap();
     assert!(m.grids.is_empty());
     assert_eq!(m.children(parent), [pair.source]);
     m.validate().unwrap();
@@ -134,7 +133,7 @@ fn a_rejected_comparison_never_leaves_a_duplicate_tab() {
     reject(changed, pair.clone());
     let mut closed = m.clone();
     closed
-        .apply(Id::new_v4(), &Command::Close { id: pair.source })
+        .apply(Id::new_v4(), &Command::close(pair.source))
         .unwrap();
     reject(closed, pair.clone());
     let mut essential = m.clone();

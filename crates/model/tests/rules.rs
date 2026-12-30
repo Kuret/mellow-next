@@ -58,7 +58,7 @@ fn competing_moves_cannot_make_cycles_and_deleted_parents_recover_children() {
         },
         Conflict::Cycle,
     );
-    edit(&mut m, 4, Command::Close { id: id(1) });
+    edit(&mut m, 4, Command::close(id(1)));
     edit(
         &mut m,
         5,
@@ -122,13 +122,13 @@ fn field_edits_commute_and_late_navigations_cannot_resurrect() {
     ] {
         reject(&mut m, navigate(url), Conflict::Invalid);
     }
-    edit(&mut m, 5, Command::Close { id: id(2) });
+    edit(&mut m, 5, Command::close(id(2)));
     reject(
         &mut m,
         navigate("https://example.test/new"),
         Conflict::Missing,
     );
-    edit(&mut m, 6, Command::Close { id: id(2) });
+    edit(&mut m, 6, Command::close(id(2)));
 }
 
 fn tab(n: u128) -> Pane {
@@ -171,7 +171,7 @@ fn layouts_are_atomic_unique_and_pruned_without_reusing_ids() {
         grid(6, split(15, tab(4), tab(4))),
         Conflict::InvalidGrid,
     );
-    edit(&mut m, 7, Command::Close { id: id(3) });
+    edit(&mut m, 7, Command::close(id(3)));
     assert_eq!(m.grids[&id(5)].tree, pair);
     reject(
         &mut m,
@@ -183,7 +183,7 @@ fn layouts_are_atomic_unique_and_pruned_without_reusing_ids() {
         },
         Conflict::Stale,
     );
-    edit(&mut m, 8, Command::Close { id: id(1) });
+    edit(&mut m, 8, Command::close(id(1)));
     assert!(m.grids.is_empty());
     reject(&mut m, grid(5, split(16, tab(2), tab(4))), Conflict::Reused);
     assert_eq!(
@@ -315,7 +315,7 @@ fn page_titles_follow_the_navigation_and_never_undo_a_rename() {
     edit(&mut m, 8, title(7));
     assert_eq!(m.label(id(1)), Some("Handbook"));
     reject(&mut m, nav(3), Conflict::Stale);
-    edit(&mut m, 9, Command::Close { id: id(1) });
+    edit(&mut m, 9, Command::close(id(1)));
     reject(&mut m, title(7), Conflict::Missing);
 }
 #[test]
@@ -347,7 +347,7 @@ fn snapshots_share_unchanged_tabs_without_changing_their_wire_format() {
     let restored: Model = serde_json::from_value(encoded).unwrap();
     assert_eq!(restored, model);
     drop(before);
-    edit(&mut model, 4, Command::Close { id: id(1) });
+    edit(&mut model, 4, Command::close(id(1)));
     assert!(first.upgrade().is_none());
 }
 #[test]

@@ -366,7 +366,7 @@ pub fn build(
                 title,
             }
         }
-        Action::Close => Command::Close { id },
+        Action::Close => Command::close(id),
         Action::TabEngine => {
             let field = &tab()?.engine;
             Command::Engine {

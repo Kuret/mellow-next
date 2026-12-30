@@ -26,7 +26,7 @@ fn filler(add: &mut dyn FnMut(Command) -> Id) {
     for _ in 0..INTERVAL / 2 {
         let id = Id::new_v4();
         add(opened(id, "not-seen"));
-        add(Command::Close { id });
+        add(Command::close(id));
     }
 }
 
@@ -250,7 +250,7 @@ async fn unknown_close_order_uses_replay_instead_of_guessing_undo() {
     let active = Id::new_v4();
     peer.edit(opened(active, "live")).unwrap();
     settled(me, end + 1).await;
-    peer.edit(Command::Close { id: active }).unwrap();
+    peer.edit(Command::close(active)).unwrap();
     settled(me, end + 2).await;
     let closed = me.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
     assert_eq!(closed.len(), 3);
@@ -349,7 +349,7 @@ async fn first_sync_can_be_followed_by_two_gaps_and_recovery_across_the_tail() {
     let checkpoint = first + INTERVAL + 1;
     settled(peer, checkpoint).await;
     stored(&dir, stream, checkpoint, Revision::default()).await;
-    peer.edit(Command::Close { id: tab }).unwrap();
+    peer.edit(Command::close(tab)).unwrap();
     settled(peer, checkpoint + 1).await;
     me.set_online(true);
     let joined = checkpoint + 2;

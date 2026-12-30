@@ -33,7 +33,7 @@ fn pair() -> Result<(Replica, Replica)> {
                 url: "https://control.test/".into(),
                 at: Placement::end(HOME),
             });
-            add(Command::Close { id: item });
+            add(Command::close(item));
         }
         Ok(())
     })?;

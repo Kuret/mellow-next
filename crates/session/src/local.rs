@@ -124,7 +124,7 @@ impl Session {
                 ClosedTab::from_model(m, id)
                     .context("This tab is missing.")?
                     .push(list);
-                Ok(Command::Close { id })
+                Ok(Command::close(id))
             })
             .map_err(|_| LabError::Save)?;
         Ok(())

@@ -549,7 +549,7 @@ impl Replica {
         let mut list = self.read_local::<Vec<ClosedTab>>(CLOSED)?;
         ClosedTab::push_selection(model, tabs, &mut list)?;
         let sealed = self.records()?.seal(CLOSED, &list)?;
-        let commands = tabs.iter().map(|&id| (Id::new_v4(), Command::Close { id }));
+        let commands = tabs.iter().map(|&id| (Id::new_v4(), Command::close(id)));
         self.write_commands(commands, Some((CLOSED, sealed)), Some(tabs))
     }
 

@@ -174,7 +174,7 @@ fn a_live_page_only_follows_the_final_address_after_reconnect() {
     send.send(Reply::Entry(transient)).unwrap();
     send.send(Reply::Entry(Entry {
         seq: 5,
-        envelope: peer.local(Command::Close { id }).unwrap(),
+        envelope: peer.local(Command::close(id)).unwrap(),
     }))
     .unwrap();
     wait_for("the close", || core.sidebar().sequence == 5);

@@ -516,7 +516,7 @@ async fn personal_round_trip(code: &str, external: bool) {
             },
         })
         .await;
-        edit(Command::Close { id }).await;
+        edit(Command::close(id)).await;
     }
     timings.sort();
     println!(

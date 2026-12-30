@@ -111,7 +111,7 @@ fn the_local_projection_survives_an_offline_close_with_or_without_a_lock() {
                     url: url.into(),
                 })
                 .unwrap();
-            let close = phone.local(Command::Close { id }).unwrap();
+            let close = phone.local(Command::close(id)).unwrap();
             let mut messages = vec![Entry {
                 seq: 2,
                 envelope: close,
@@ -184,7 +184,7 @@ fn a_failed_undo_write_cannot_advance_an_applied_cursor() {
         desk.receive(initial).unwrap();
         let close = Entry {
             seq: 2,
-            envelope: phone.local(Command::Close { id }).unwrap(),
+            envelope: phone.local(Command::close(id)).unwrap(),
         };
         desk.db.execute_batch("CREATE TRIGGER fail_undo BEFORE INSERT ON local_state BEGIN SELECT RAISE(ABORT,'quota'); END;").unwrap();
         if locked {
@@ -218,8 +218,8 @@ fn invisible_opens_duplicate_closes_and_our_own_ack_do_not_fill_undo() {
     let create = ids.map(|id| phone.local(open(id)).unwrap());
     desk.receive_batch(&[entry(1, create[0].clone()), entry(2, create[1].clone())])
         .unwrap();
-    let ours = desk.local(Command::Close { id: ids[1] }).unwrap();
-    let close = |id| Command::Close { id };
+    let ours = desk.local(Command::close(ids[1])).unwrap();
+    let close = Command::close;
     desk.receive_batch(&[
         entry(3, create[2].clone()),
         entry(4, phone.local(close(ids[0])).unwrap()),
@@ -370,11 +370,11 @@ fn an_unreadable_remote_edit_received_while_locked_cannot_hide_local_work() {
     let mut broken = phone.local(open(Id::new_v4())).unwrap();
     broken.sealed.push('*');
     let tail = [
-        phone.local(Command::Close { id: gone }).unwrap(),
+        phone.local(Command::close(gone)).unwrap(),
         phone.local(open(keep)).unwrap(),
         broken,
         ours.clone(),
-        phone.local(Command::Close { id: keep }).unwrap(),
+        phone.local(Command::close(keep)).unwrap(),
     ];
     for (i, envelope) in tail.into_iter().enumerate() {
         desk.receive(Entry {
@@ -461,7 +461,7 @@ fn a_generic_batch_cannot_remove_several_existing_items() {
         owner.local(open(id)).unwrap();
     }
     let before = owner.pending().unwrap();
-    let proposal = || ids.map(|id| Command::Close { id });
+    let proposal = || ids.map(Command::close);
     assert!(
         owner
             .local_batch(|_, add| {
@@ -487,7 +487,7 @@ fn a_generic_batch_cannot_remove_several_existing_items() {
             for _ in 0..3 {
                 let id = Id::new_v4();
                 add(open(id));
-                add(Command::Close { id });
+                add(Command::close(id));
             }
             Ok(())
         })
@@ -589,11 +589,11 @@ fn reconnect_undo_uses_the_local_address_even_when_navigation_and_close_arrive_s
                 },
                 Entry {
                     seq: 3,
-                    envelope: phone.local(Command::Close { id }).unwrap(),
+                    envelope: phone.local(Command::close(id)).unwrap(),
                 },
                 Entry {
                     seq: 4,
-                    envelope: phone.local(Command::Close { id }).unwrap(),
+                    envelope: phone.local(Command::close(id)).unwrap(),
                 },
             ];
             if split {
@@ -632,7 +632,7 @@ fn reconnect_preserves_a_new_local_navigation_before_a_late_close() {
     desk.local(navigate(id, start, "during-replay")).unwrap();
     desk.receive(Entry {
         seq: 2,
-        envelope: phone.local(Command::Close { id }).unwrap(),
+        envelope: phone.local(Command::close(id)).unwrap(),
     })
     .unwrap();
     let saved = desk.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
