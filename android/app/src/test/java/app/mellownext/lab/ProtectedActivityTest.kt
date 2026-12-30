@@ -417,8 +417,55 @@ class ProtectedActivityTest {
         }
     }
 
+    private fun changeDisplay(
+        screen: org.robolectric.android.controller.ActivityController<out ComponentActivity>,
+        check: (Boolean) -> Unit,
+    ) {
+        val activity = screen.get()
+        fun change(update: Configuration.() -> Unit) {
+            val config = Configuration(screen.get().resources.configuration).apply(update)
+            screen.configurationChange(config)
+            compose.waitForIdle()
+            assertSame(activity, screen.get())
+            val light =
+                config.uiMode and Configuration.UI_MODE_NIGHT_MASK !=
+                    Configuration.UI_MODE_NIGHT_YES
+            check(light)
+        }
+
+        change {
+            uiMode =
+                (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                    Configuration.UI_MODE_NIGHT_YES
+        }
+        change {
+            keyboard = Configuration.KEYBOARD_QWERTY
+            navigation = Configuration.NAVIGATION_DPAD
+        }
+        change { densityDpi = 240 }
+        change { fontScale = 1.25f }
+        change {
+            uiMode =
+                (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                    Configuration.UI_MODE_NIGHT_NO
+        }
+    }
+
     @Test
-    fun themeAndInputDeviceChangesKeepTheProtectedDraftInPlace() {
+    fun themeAndInputDeviceChangesKeepTheActiveWindowInPlace() {
+        // Mellow Checks has its own manifest. Robolectric would otherwise invent
+        // a BrowserActivity with none of the real app's configuration handlers.
+        if (app.packageName == "app.mellownext.checks") {
+            val checks = Robolectric.buildActivity(SiteCheckActivity::class.java).setup()
+            try {
+                waitFor("Run four checks")
+                changeDisplay(checks) { compose.onNodeWithText("Run four checks").assertExists() }
+            } finally {
+                checks.pause().stop().destroy()
+            }
+            return
+        }
+
         app.profiles.open()
         val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
         try {
@@ -444,15 +491,8 @@ class ProtectedActivityTest {
                 }
             }
 
-            fun change(update: Configuration.() -> Unit) {
-                val config = Configuration(screen.get().resources.configuration).apply(update)
-                screen.configurationChange(config)
-                compose.waitForIdle()
-                assertSame(activity, screen.get())
+            changeDisplay(screen) { light ->
                 val window = activity.window
-                val light =
-                    config.uiMode and Configuration.UI_MODE_NIGHT_MASK !=
-                        Configuration.UI_MODE_NIGHT_YES
                 val insets = WindowCompat.getInsetsController(window, window.decorView)
                 assertEquals(light, insets.isAppearanceLightStatusBars)
                 assertSame(state, spaces.current)
@@ -463,23 +503,6 @@ class ProtectedActivityTest {
                     0,
                     activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE,
                 )
-            }
-
-            change {
-                uiMode =
-                    (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                        Configuration.UI_MODE_NIGHT_YES
-            }
-            change {
-                keyboard = Configuration.KEYBOARD_QWERTY
-                navigation = Configuration.NAVIGATION_DPAD
-            }
-            change { densityDpi = 240 }
-            change { fontScale = 1.25f }
-            change {
-                uiMode =
-                    (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                        Configuration.UI_MODE_NIGHT_NO
             }
             activity.onTopResumedActivityChanged(false)
             assertFalse(draft.alive)
