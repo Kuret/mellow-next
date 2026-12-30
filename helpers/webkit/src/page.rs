@@ -13,9 +13,11 @@ use webkit6::{
 pub const WORLD: &str = "MellowPage";
 const EDITED: &str = r#"
 (() => {
-    let pending = false;
+    let pending = false, dirty = false;
     function edited(e) {
-        if (e.isTrusted && !pending) {
+        if (!e.isTrusted) return;
+        dirty = true;
+        if (!pending) {
             pending = true;
             window.webkit.messageHandlers.edited.postMessage(true);
             setTimeout(() => { pending = false; }, 100);
@@ -30,6 +32,14 @@ const EDITED: &str = r#"
     addEventListener("focusout", () => window.webkit.messageHandlers.blur.postMessage(true), true);
     addEventListener("input", edited, true);
     addEventListener("change", edited, true);
+    // The page cache brings a document back with its draft, but its commit
+    // looks like a new document. WebKit sends that commit before it fires
+    // a persisted pageshow, so this report follows the restored address.
+    // It says only that this frame was edited, never where or what.
+    addEventListener("pageshow", e => {
+        if (e.isTrusted && e.persisted && dirty)
+            window.webkit.messageHandlers.edited.postMessage(true);
+    }, true);
 })();"#;
 
 const SELECTION: &str = r#"
