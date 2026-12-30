@@ -3366,48 +3366,54 @@ def exercise_cleanup(root, mixed):
         print("Clean exits removed all temporary homes without another launch.")
 
 
+def start_chooser(root, start):
+    import sys
+    from xml.sax.saxutils import escape
+
+    # Hyprland already needs a bus before launching this fixture.
+    # Keep the mock portal off the compositor's bus in both setups.
+    chooser = root / "mellow-browser-chooser"
+    chooser.mkdir(mode=0o700)
+    address = f"unix:path={chooser}/bus"
+    session = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address)
+    folder = chooser / "Samples"
+    folder.mkdir()
+    (chooser / "stand-in").touch()
+    config = root / "chooser.conf"
+    config.write_text(f"""<busconfig>
+      <type>session</type><auth>EXTERNAL</auth>
+      <listen>{escape(address)}</listen>
+      <policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+    </busconfig>""")
+    start(
+        "dbus",
+        "dbus-daemon",
+        "--nofork",
+        "--nopidfile",
+        "--config-file=" + str(config),
+    )
+    wait("private bus", lambda: (chooser / "bus").is_socket())
+    portal = start(
+        "portal", sys.executable, ROOT / "scripts/tests/file_chooser.py",
+        env=dict(session, XDG_RUNTIME_DIR=str(chooser)),
+    )
+    wait(
+        "portal startup",
+        lambda: (chooser / "portal-ready").exists() or portal.poll() is not None,
+    )
+    assert portal.poll() is None, (root / "portal").read_text()
+    return chooser, session
+
+
 def exercise_uploads(root, mixed, *, webkit=False):
     with (
         site(webkit=webkit) as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
     ):
-        import sys
-        from xml.sax.saxutils import escape
-
-        # Hyprland already needs a bus before launching this fixture.
-        # Keep the mock portal off the compositor's bus in both setups.
-        chooser = root / "mellow-browser-chooser"
-        chooser.mkdir(mode=0o700)
-        address = f"unix:path={chooser}/bus"
-        session = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address)
+        chooser, session = start_chooser(root, start)
         folder = chooser / "Samples"
-        folder.mkdir()
         (folder / "Trail notes.txt").write_text("Willow pass")
         (folder / "Ridge.csv").write_text("distance,altitude")
-        (chooser / "stand-in").touch()
-        config = root / "chooser.conf"
-        config.write_text(f"""<busconfig>
-          <type>session</type><auth>EXTERNAL</auth>
-          <listen>{escape(address)}</listen>
-          <policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
-        </busconfig>""")
-        start(
-            "dbus",
-            "dbus-daemon",
-            "--nofork",
-            "--nopidfile",
-            "--config-file=" + str(config),
-        )
-        wait("private bus", lambda: (chooser / "bus").is_socket())
-        portal = start(
-            "portal", sys.executable, ROOT / "scripts/tests/file_chooser.py",
-            env=dict(session, XDG_RUNTIME_DIR=str(chooser)),
-        )
-        wait(
-            "portal startup",
-            lambda: (chooser / "portal-ready").exists() or portal.poll() is not None,
-        )
-        assert portal.poll() is None, (root / "portal").read_text()
 
         def launch(i):
             return start(
