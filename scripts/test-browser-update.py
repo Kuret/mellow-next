@@ -41,7 +41,7 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").digest()
 
 
-def inspect(work, browser, server, package, output):
+def inspect(work, browser, server, package, output, *, channel="preview", current=False):
     sandbox = work / "wayland"
     sandbox.mkdir()
     with headless_display(sandbox, 1180, 800, keyring=True) as start:
@@ -95,8 +95,13 @@ def inspect(work, browser, server, package, output):
             wait_for(lambda: list((state / "updates").glob("*/verified.json")))
         finally:
             time.sleep(0.3)
-            proof("available")
+            proof("current" if current else "available")
         assert not any("/targets/" in path for path, _ in server.requests)
+        if current:
+            assert list(downloads.iterdir()) == []
+            checked("wtype", "-k", "Escape", "-M", "ctrl", "-k", "q", "-m", "ctrl")
+            assert window.wait(timeout=10) == 0
+            return
         server.fault = "pause"
         checked("wtype", "-k", "Return")
         try:
@@ -127,7 +132,7 @@ def inspect(work, browser, server, package, output):
         try:
             waited = wait_for(
                 lambda: next(
-                    downloads.glob("preview-2-Mellow-Next-Linux-x64.tar.gz"), None
+                    downloads.glob(f"{channel}-2-Mellow-Next-Linux-x64.tar.gz"), None
                 ),
                 seconds=90,
             )

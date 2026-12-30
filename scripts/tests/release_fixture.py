@@ -83,6 +83,7 @@ class Authority:
         previous=None,
         keys=None,
         ok=True,
+        channel="preview",
     ):
         args = [
             ROOT / "scripts/update-repository.py",
@@ -93,7 +94,7 @@ class Authority:
             "--out",
             out,
             "--channel",
-            "preview",
+            channel,
             "--build",
             build,
             "--revision",
