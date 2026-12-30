@@ -624,7 +624,19 @@ private func exerciseRemovingPanes() async throws {
   precondition(browser.selected == b && browser.panes == [b, c])
   precondition(browser.visibleDivider?.vertical == true)
 
+  let grid = browser.layout!
+  let outside = try session.openUrl(space: home, url: "https://lake.test/outside").id
+  let other = try session.openUrl(space: home, url: "https://lake.test/other").id
+  try session.splitTabs(first: outside, second: other, stacked: true)
+  browser.refresh()
+  let foreign = browser.pickup(browser.side.item(outside)!)
+  precondition(browser.splitDestination(foreign, on: b) == nil)
+  let own = browser.pickup(browser.side.item(c)!)
+  browser.dock(own, on: browser.side.item(b)!.pick, edge: .left)
+  await browser.drain()
   let nested = browser.layout!
+  precondition(browser.panes == [c, b] && nested.pair.dividerId == grid.pair.dividerId)
+  precondition(!nested.pair.vertical && browser.active === draft)
   browser.removeSplit(nested, only: b)
   await browser.drain()
   precondition(browser.layout == nil && browser.active === draft && draft.edited)
@@ -1966,7 +1978,7 @@ private func exerciseTabPositions() async throws {
   precondition(browser.splitDestination(source, on: second.id) == target)
   precondition(browser.splitDestination(browser.pickup(hotels), on: second.id) == nil)
   precondition(
-    browser.splitDestination(browser.pickup(browser.side.item(link.id)!), on: second.id) == nil)
+    browser.splitDestination(browser.pickup(browser.side.item(link.id)!), on: second.id) == target)
   browser.dock(source, on: target, edge: splitEdge(x: 0.3, y: 0.91)!)
   await browser.drain()
   precondition(browser.selected == extra.id && browser.layout?.panes.count == 3)

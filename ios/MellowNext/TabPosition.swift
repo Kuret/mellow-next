@@ -166,7 +166,7 @@ extension Browsing {
     else { return nil }
     let additions = Set(source.tabs.map(\.id)).subtracting([id])
     guard !additions.isEmpty,
-      side.rows.filter({ additions.contains($0.id) && !$0.folder && !$0.split }).count
+      side.rows.filter({ additions.contains($0.id) && !$0.folder && (!$0.split || $0.gridId == target.gridId) }).count
         == additions.count
     else { return nil }
     return target.pick
