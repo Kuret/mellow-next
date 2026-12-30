@@ -2159,6 +2159,10 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None):
         time.sleep(0.4)
         capture("mismatch")
         assert not any("wrong" in path for path in visits), visits
+        # The ring belongs to the action point in the leading pane.
+        # Its position must not follow the cursor while input is paused.
+        move(105, 50)
+        left.pixel("ffa242", x=x + 181, y=661)
         # Reviewing a mismatch must not enable a paused control, clear
         # the mismatch or change the current input leader.
         key("d")
@@ -2167,6 +2171,7 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None):
         checked("wtype", "-s", "75", "-k", "Escape")
         time.sleep(0.18)
         left.title("Compare engines · Mellow Next")
+        left.pixel("ffa242", x=x + 181, y=661)
         # A hover mismatch must hold even a slightly delayed click until
         # the user explicitly chooses to work separately. The caption of
         # the other pane cannot implicitly authorize a retry either.

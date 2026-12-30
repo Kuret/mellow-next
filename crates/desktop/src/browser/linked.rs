@@ -42,6 +42,9 @@ fn status(scene: &Comparison) -> String {
             Reason::Page => "The pages went to different addresses.".into(),
             Reason::Focus => format!("{engine} focused a different control."),
             Reason::Layout => format!("The control moved or is covered in {engine}."),
+            Reason::Control if scene.mismatch_point().is_some() => {
+                format!("No match in {engine} for the marked control.")
+            }
             Reason::Control => format!("The controls in {engine} don’t match."),
             Reason::Sensitive => "Forms and sensitive controls stay in one pane.".into(),
             Reason::Prompt => format!("{engine} requested a dialog, file or new window."),
@@ -790,6 +793,31 @@ impl Browser {
                         .bg(rgba(0x15192c18))
                         .rounded(radius),
                 );
+            }
+            if scene.leader() == i
+                && let Some(at) = scene.mismatch_point()
+            {
+                let (x, y) = at.pixels(
+                    f32::from(pane.bounds.size.width) as f64,
+                    f32::from(pane.bounds.size.height) as f64,
+                );
+                // Keep the middle transparent so small controls remain visible.
+                for (radius, width, color) in [
+                    (16., 1., 0x251d18),
+                    (15., 4., 0xffa242),
+                    (11., 1., 0x251d18),
+                ] {
+                    card = card.child(
+                        div()
+                            .absolute()
+                            .left(px(x as f32 - radius))
+                            .top(px(y as f32 - radius))
+                            .size(px(2. * radius))
+                            .rounded_full()
+                            .border(px(width))
+                            .border_color(rgb(color)),
+                    );
+                }
             }
             root = root.child(card);
             if let Some(bounds) = pane.caption {

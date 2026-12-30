@@ -517,6 +517,11 @@ impl Comparison {
     pub fn leader(&self) -> usize {
         self.replay.leader()
     }
+    pub fn mismatch_point(&self) -> Option<Point> {
+        self.replay
+            .mismatch_point()
+            .filter(|_| self.panes.iter().all(Pane::ready))
+    }
     pub fn stopped(&self) -> Option<Stopped> {
         self.replay.stopped()
     }
@@ -591,11 +596,10 @@ impl Comparison {
             self.pause(pane, reason);
             return;
         }
-        if !self.linked() {
-            if let Some(pressed) = self.pressed.take() {
-                self.panes[pressed].send(Command::Cancel);
-            }
-            return;
+        if !self.linked()
+            && let Some(pressed) = self.pressed.take()
+        {
+            self.panes[pressed].send(Command::Cancel);
         }
         let commands = self.replay.invalidate(pane, reason);
         self.apply(commands);
