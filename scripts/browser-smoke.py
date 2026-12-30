@@ -233,6 +233,12 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
 
     class Page(BaseHTTPRequestHandler):
         def do_POST(self):
+            if self.path == "/send":
+                visits["POST"] += 1
+                self.send_response(303)
+                self.send_header("Location", "/receipt")
+                self.end_headers()
+                return
             if self.path != "/result":
                 self.send_error(404)
                 return
@@ -499,6 +505,15 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
                     </script>""",
                 "/shared": "OK",
                 "/questions": QUESTIONS,
+                "/booking": f"""<!doctype html><title>Booking</title><body bgcolor='#{BLUE}'>
+                    <form method=post action="/send"><button autofocus>Send</button></form>""",
+                "/receipt": f"""<!doctype html><title>Private receipt</title><body bgcolor='#{PLUM}'>
+                    <a href="/finished" autofocus>Next</a>
+                    <script>setTimeout(() => {{
+                        history.pushState(null, "", "/receipt?review")
+                        document.body.bgColor = "#{GREEN}"
+                    }}, 250)</script>""",
+                "/finished": """<!doctype html><title>Trail guide</title><body bgcolor='#da884a'>Map""",
                 "/form": f"""<!doctype html><body bgcolor='#{BLUE}'>
                     <form method=post action="/result"><button autofocus>Send</button></form>""",
                 "/files": f"""<!doctype html><title>Trail map</title>
@@ -2850,6 +2865,54 @@ def exercise_offline(root, mixed):
             peer.pixel(PLUM, x=795)
         assert visits == loaded, visits
         print("Both windows adopted the reviewed split without reloading either pane.")
+
+
+def exercise_form_redirect(root, mixed, *, webkit=False):
+    with (
+        site(webkit=webkit) as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        clients = []
+        for i in (1, 2):
+            process = start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+            wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
+            clients.append(process)
+        left, right = map(Window, clients)
+        time.sleep(0.35)
+        left.focus()
+        if mixed or webkit:
+            default_engine(mixed, webkit=webkit)
+        color = GECKO if mixed else BLUE
+        key("t", value=base + "/booking")
+        left.pixel(color)
+        left.title("Booking · Mellow Next")
+        time.sleep(0.45)
+        right.focus()
+        key("1")
+        right.title("Booking · Mellow Next")
+        right.pixel(color)
+        left.focus()
+        checked("wtype", "-s", "200", "-k", "Return")
+        left.pixel(GREEN)
+        time.sleep(0.6)
+        assert requests["/receipt"] == 1 and not requests["/receipt?review"], requests
+        right.title("Booking · Mellow Next")
+        right.pixel(color)
+        checked("wtype", "-k", "Return")
+        left.pixel("da884a")
+        right.pixel("da884a")
+        right.title("Trail guide · Mellow Next")
+        assert requests["/receipt"] == 1 and not requests["/receipt?review"], requests
+        assert visits["POST"] == 1 and visits["/finished"] == 2, visits
+        assert not requests["/send"] and visits["/booking"] == 2, requests
+        print("Only the submitting window saw the receipt. Both windows opened the next link.")
 
 
 def exercise_history(root, mixed):
@@ -6145,6 +6208,11 @@ if __name__ == "__main__":
         help="recover a navigation after an offline conflict",
     )
     mode.add_argument(
+        "--form-redirect",
+        action="store_true",
+        help="check that a redirected form result stays on the submitting device",
+    )
+    mode.add_argument(
         "--history",
         action="store_true",
         help="keep drafts through page history changes",
@@ -6259,10 +6327,10 @@ if __name__ == "__main__":
         cli.error("Use --undo-on-peer with --groups.")
     if args.webkit and (
         args.mixed or not any(
-            (args.preedit, args.fullscreen, args.device_sites, args.downloads, args.uploads, args.tools, args.reader)
+            (args.preedit, args.fullscreen, args.device_sites, args.downloads, args.uploads, args.tools, args.reader, args.form_redirect)
         )
     ):
-        cli.error("Use --webkit with --preedit, --reader, --fullscreen, --downloads, --uploads, --tools or --device-sites.")
+        cli.error("Use --webkit with --preedit, --reader, --fullscreen, --downloads, --uploads, --tools, --form-redirect or --device-sites.")
     if args.ladybird and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
         cli.error("Use scripts/ladybird-window.sh --sites to test Secure cookies over HTTPS.")
     if args.webkit and args.device_sites and not os.getenv("MELLOW_FIXTURE_TLS"):
@@ -6315,6 +6383,8 @@ if __name__ == "__main__":
             if args.sidebar_timing
             else exercise_offline
             if args.offline
+            else partial(exercise_form_redirect, webkit=args.webkit)
+            if args.form_redirect
             else exercise_history
             if args.history
             else exercise_switcher
