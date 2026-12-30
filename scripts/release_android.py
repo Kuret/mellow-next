@@ -7,6 +7,8 @@ import subprocess
 import zipfile
 from xml.etree import ElementTree
 
+from release_certificate import fingerprint
+
 
 def manifest_version(badging):
     match = re.match(
@@ -32,17 +34,6 @@ REQUIRED = {
     "libxul.so",
     "libjnidispatch.so",
 }
-
-
-def fingerprint(value):
-    """Allow a SHA-256 fingerprint with or without colons."""
-    if not re.fullmatch(
-        r"[a-fA-F0-9]{64}|(?:[a-fA-F0-9]{2}:){31}[a-fA-F0-9]{2}", value
-    ):
-        raise ValueError(
-            "Use the SHA-256 fingerprint of the trusted Android signing certificate."
-        )
-    return value.replace(":", "").lower()
 
 
 def require_certificate(verified, expected):
