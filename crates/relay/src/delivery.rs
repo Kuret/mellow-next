@@ -10,11 +10,16 @@ pub(super) const BUFFER: usize = 16 * 1024;
 
 pub(super) async fn send_ready(
     ws: &mut WebSocket,
+    compact: bool,
     replies: impl IntoIterator<Item = Reply>,
 ) -> Result<()> {
     for reply in replies {
-        let text = serde_json::to_string(&reply)?;
-        timeout(IO, ws.feed(Message::Text(text.into()))).await??;
+        let frame = if compact && let Some(data) = mellow_wire::compact::reply(&reply) {
+            Message::Binary(data.into())
+        } else {
+            Message::Text(serde_json::to_string(&reply)?.into())
+        };
+        timeout(IO, ws.feed(frame)).await??;
     }
     timeout(IO, ws.flush()).await??;
     Ok(())

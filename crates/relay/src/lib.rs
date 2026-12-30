@@ -195,15 +195,26 @@ async fn checked<T>(ws: &mut WebSocket, result: Result<T, Stop>) -> Result<T> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Feed {
+    device: Id,
+    stream: Stream,
+    compact: bool,
+}
+
 async fn catch_up(
     relay: &Relay,
     ws: &mut WebSocket,
-    device: Id,
-    stream: Stream,
+    feed: Feed,
     cursor: &mut Seq,
     checkpoint: Option<Seq>,
     offer_frames: bool,
 ) -> Result<()> {
+    let Feed {
+        device,
+        stream,
+        compact,
+    } = feed;
     let since = *cursor;
     let head = checked(
         ws,
@@ -225,7 +236,7 @@ async fn catch_up(
             .last()
             .ok_or_else(|| anyhow!("Missing replay entries."))?
             .seq;
-        delivery::send_ready(ws, entries.into_iter().map(Reply::Entry)).await?;
+        delivery::send_ready(ws, compact, entries.into_iter().map(Reply::Entry)).await?;
         *cursor = through;
     }
     send(
@@ -235,7 +246,7 @@ async fn catch_up(
             head,
             checkpoint,
             frames: offer_frames.then_some(mellow_wire::frames::VERSION),
-            compact: None,
+            compact: compact.then_some(mellow_wire::compact::VERSION),
         },
     )
     .await
@@ -250,15 +261,15 @@ async fn session(
     let Some(Ok(Message::Text(first))) = timeout(IO, ws.recv()).await? else {
         return Ok(());
     };
-    let (version, stream, mut cursor, child, linked, positions) =
+    let (version, stream, mut cursor, child, linked, positions, offered) =
         match serde_json::from_str(&first)? {
             Request::Follow {
                 version,
                 stream,
                 cursor,
                 positions,
-                compact: _,
-            } => (version, stream, cursor, None, None, positions),
+                compact,
+            } => (version, stream, cursor, None, None, positions, compact),
             Request::FollowSpace {
                 version,
                 parent,
@@ -266,7 +277,7 @@ async fn session(
                 cursor,
                 create,
                 positions,
-                compact: _,
+                compact,
             } => (
                 version,
                 stream,
@@ -274,6 +285,7 @@ async fn session(
                 Some((parent, create)),
                 None,
                 positions,
+                compact,
             ),
             Request::FollowLinked {
                 version,
@@ -285,7 +297,7 @@ async fn session(
                 revision,
                 checkpoint,
                 positions,
-                compact: _,
+                compact,
             } if parent.is_some() || !create => (
                 version,
                 stream,
@@ -293,9 +305,15 @@ async fn session(
                 parent.map(|id| (id, create)),
                 Some((revision, card, checkpoint)),
                 positions,
+                compact,
             ),
             _ => return Ok(()),
         };
+    let feed = Feed {
+        device,
+        stream,
+        compact: offered == Some(mellow_wire::compact::VERSION),
+    };
     if version != VERSION {
         return send(ws, &Reply::Stop(Stop::Unsupported)).await;
     }
@@ -380,16 +398,7 @@ async fn session(
     let mut heartbeat = interval(Duration::from_secs(3));
     heartbeat.tick().await;
     let mut frames = None;
-    catch_up(
-        relay,
-        ws,
-        device,
-        stream,
-        &mut cursor,
-        cached,
-        child.is_none(),
-    )
-    .await?;
+    catch_up(relay, ws, feed, &mut cursor, cached, child.is_none()).await?;
     let _connected = observer
         .as_ref()
         .filter(|_| child.is_none())
@@ -411,12 +420,15 @@ async fn session(
                 let mut incoming = Vec::new();
                 let mut ping = false;
                 for message in messages {
-                    let body = match message {
-                        Ok(Message::Text(body)) => body,
+                    let request = match message {
+                        Ok(Message::Text(body)) => serde_json::from_str(&body).map_err(|_| Stop::Invalid),
+                        Ok(Message::Binary(data)) if feed.compact => mellow_wire::compact::request(&data),
+                        Ok(Message::Binary(_)) => Err(Stop::Unsupported),
                         Ok(Message::Ping(_) | Message::Pong(_)) => continue,
                         _ => return Ok(()),
                     };
-                    match serde_json::from_str(&body) {
+                    match request {
+                        Err(reason) => return send(ws, &Reply::Stop(reason)).await,
                         Ok(Request::Push(envelope)) => incoming.push(envelope),
                         Ok(Request::Ping) => ping = true,
                         Ok(Request::Frames(request)) => {
@@ -437,9 +449,9 @@ async fn session(
                     {
                         check.committed(*seq);
                     }
-                    delivery::send_ready(ws, receipts).await?;
+                    delivery::send_ready(ws, feed.compact, receipts).await?;
                 }
-                if ping { catch_up(relay, ws, device, stream, &mut cursor,None,false).await?; }
+                if ping { catch_up(relay, ws, feed, &mut cursor,None,false).await?; }
             }
             event = live.recv() => {
                 let ws = socket.get_mut();
@@ -452,10 +464,10 @@ async fn session(
                     let Some(seq) = entries.last().map(|e| e.seq) else { continue };
                     let permission = relay.with_log(move |log| log.follow(device, stream, seq)).await?;
                     checked(ws, permission).await?;
-                    delivery::send_ready(ws, entries.into_iter().map(|e| Reply::Entry((*e).clone()))).await?;
+                    delivery::send_ready(ws, feed.compact, entries.into_iter().map(|e| Reply::Entry((*e).clone()))).await?;
                     cursor = seq;
                 } else {
-                    catch_up(relay, ws, device, stream, &mut cursor,None,false).await?;
+                    catch_up(relay, ws, feed, &mut cursor,None,false).await?;
                 }
             },
             frame = frames::Check::next(&mut frames) => {
@@ -465,7 +477,7 @@ async fn session(
             },
             _ = heartbeat.tick() => {
                 frames::Check::expire(&mut frames, std::time::Instant::now());
-                catch_up(relay, socket.get_mut(), device, stream, &mut cursor,None,false).await?;
+                catch_up(relay, socket.get_mut(), feed, &mut cursor,None,false).await?;
             },
         }
     }
