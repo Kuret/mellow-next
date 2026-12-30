@@ -9,6 +9,7 @@ internal enum class CheckKind(val title: String) {
     Input("Linked input"),
     Restart("Restart"),
     Filters("uBlock Origin"),
+    WebView("WebView blocking"),
 }
 
 internal class GestureChecks {
@@ -88,6 +89,7 @@ internal class DeviceChecks(
 ) {
     val restart = RestartChecks(phase)
     val filters = FilterChecks(filter)
+    val webView = WebViewChecks()
     val sites = SiteChecks()
     val gestures = GestureChecks()
     var selected by
@@ -105,7 +107,8 @@ internal class DeviceChecks(
             sites.running ||
                 gestures.status == CheckStatus.Running ||
                 restart.running ||
-                filters.running
+                filters.running ||
+                webView.status == CheckStatus.Running
 
     val closingTest
         get() =
@@ -116,6 +119,7 @@ internal class DeviceChecks(
         get() =
             !running &&
                 when (selected) {
+                    CheckKind.WebView -> webView.status != CheckStatus.Idle
                     CheckKind.Filters -> filters.hasReport
                     CheckKind.Restart -> restart.hasReport
                     CheckKind.Sites -> sites.hasReport
@@ -132,6 +136,7 @@ internal class DeviceChecks(
     suspend fun run(host: FrameLayout) {
         if (running) return
         when (selected) {
+            CheckKind.WebView -> webView.start(host)
             CheckKind.Filters -> {
                 val trial = (host.context.applicationContext as LabApplication).filterTrial
                 filters.run(trial::phase) { phase, remove, update, record ->
@@ -152,6 +157,7 @@ internal class DeviceChecks(
     fun report(sdk: Int): String {
         check(hasReport)
         return when (selected) {
+            CheckKind.WebView -> webView.report(sdk)
             CheckKind.Filters -> filters.report(sdk)
             CheckKind.Restart -> restart.report(sdk)
             CheckKind.Sites -> sites.report(sdk)

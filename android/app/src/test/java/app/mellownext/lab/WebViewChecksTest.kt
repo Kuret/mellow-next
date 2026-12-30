@@ -1,0 +1,72 @@
+package app.mellownext.lab
+
+import app.mellownext.core.FilterOutcome.*
+import app.mellownext.core.FilterReport
+import kotlinx.coroutines.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class WebViewChecksTest {
+    private val complete = FilterReport(BLOCKED, BLOCKED, false)
+
+    @Test
+    fun onlyAllEightBlockedRequestsPass() = runBlocking {
+        val checks = WebViewChecks()
+        for (outcome in app.mellownext.core.FilterOutcome.entries) {
+            for (store in WebViewStore.entries) {
+                for (worker in listOf(true, false)) {
+                    checks.run({ true }) {
+                        for (current in WebViewStore.entries) {
+                            measure(current) {
+                                when {
+                                    current != store -> complete
+                                    worker -> complete.copy(worker = outcome)
+                                    else -> complete.copy(scripts = outcome)
+                                }
+                            }
+                        }
+                    }
+                    val expected =
+                        when {
+                            outcome == BLOCKED -> CheckStatus.Passed
+                            worker && outcome == UNAVAILABLE -> CheckStatus.Unavailable
+                            else -> CheckStatus.Failed
+                        }
+                    assertEquals(expected, checks.status)
+                }
+            }
+        }
+        checks.run({ false }) { fail() }
+        assertEquals(CheckStatus.Unavailable, checks.status)
+        assertTrue(checks.samples.isEmpty())
+    }
+
+    @Test
+    fun cancellationAndMissingVisitsCannotLeaveASuccessfulReport() = runBlocking {
+        val checks = DeviceChecks()
+        checks.select(CheckKind.WebView)
+        val job =
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                checks.webView.run({ true }) {
+                    measure(WebViewStore.Shared) { complete }
+                    measure(WebViewStore.Isolated) { awaitCancellation() }
+                }
+            }
+        assertTrue(checks.running)
+        assertFalse(checks.hasReport)
+        checks.select(CheckKind.Restart)
+        assertEquals(CheckKind.WebView, checks.selected)
+        job.cancelAndJoin()
+        assertTrue(checks.hasReport)
+        assertEquals(CheckStatus.Stopped, checks.webView.status)
+        checks.webView.run({ true }) { measure(WebViewStore.Shared) { complete } }
+        assertEquals(CheckStatus.Failed, checks.webView.status)
+        checks.webView.run({ true }) { error("https://example.test/unexpected") }
+        val report = checks.report(35)
+        assertFalse(report.contains("https"))
+        assertFalse(report.contains("Passed"))
+        checks.select(CheckKind.Filters)
+        assertFalse(checks.hasReport)
+        assertFalse(DeviceChecks(filter = FilterPhase.Verify).canSelect(CheckKind.WebView))
+    }
+}

@@ -2,6 +2,7 @@ package app.mellownext.lab
 
 import androidx.compose.runtime.*
 import app.mellownext.core.FilterOutcome
+import app.mellownext.core.FilterReport
 import kotlinx.coroutines.*
 
 private fun FilterOutcome.label() =
@@ -15,10 +16,12 @@ private fun FilterOutcome.label() =
         FilterOutcome.WAITING -> "incomplete"
     }
 
+internal val FilterReport.requestSummary
+    get() = "Scripts · ${scripts.label()}\nService worker · ${worker.label()}"
+
 internal val FilterSample.summary
     get() =
-        "Scripts · ${report.scripts.label()}\nService worker · ${report.worker.label()}\n" +
-            if (report.cosmetic) "Sample ad hidden" else "Sample ad visible"
+        report.requestSummary + if (report.cosmetic) "\nSample ad hidden" else "\nSample ad visible"
 
 internal class FilterChecks(initial: FilterPhase = FilterPhase.Install) {
     var phase by mutableStateOf(initial)

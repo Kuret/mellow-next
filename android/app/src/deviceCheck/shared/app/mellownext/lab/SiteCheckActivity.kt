@@ -155,7 +155,7 @@ internal fun CheckScreen(
                     .background(p.edge, RoundedCornerShape(14.dp))
                     .padding(4.dp)
             ) {
-                val columns = if (maxWidth < 480.dp * LocalDensity.current.fontScale) 2 else 4
+                val columns = if (maxWidth < 480.dp * LocalDensity.current.fontScale) 2 else 3
                 Column {
                     for (row in CheckKind.entries.chunked(columns)) {
                         Row(Modifier.fillMaxWidth()) {
@@ -205,6 +205,12 @@ internal fun CheckScreen(
                 )
                 for (sample in run.samples) {
                     CheckCard(sample.step.label, sample.status, sample.summary, null, 0f)
+                }
+            } else if (checks.selected == CheckKind.WebView) {
+                val run = checks.webView
+                CheckCard(run.version, run.status, run.detail, null, null)
+                for ((store, sample) in run.samples) {
+                    CheckCard(store.label, sample.webViewStatus, sample.requestSummary, null, 0f)
                 }
             } else if (checks.selected == CheckKind.Restart) {
                 val restart = checks.restart
@@ -268,7 +274,9 @@ internal fun CheckScreen(
                         )
                 } else if (!checks.hasReport && checks.selected != CheckKind.Restart)
                     Text(
-                        if (checks.selected == CheckKind.Sites)
+                        if (checks.selected == CheckKind.WebView)
+                            "Two local pages use Chromium’s built-in blocking in separate test profiles."
+                        else if (checks.selected == CheckKind.Sites)
                             "Each engine visits a local test page $visitCount times and reloads each page. Mellow Next keeps its own browser profile."
                         else
                             "Both engines use a local test page and temporary profiles. No typing is needed.",

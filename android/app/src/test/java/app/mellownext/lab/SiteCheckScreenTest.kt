@@ -303,4 +303,46 @@ class SiteCheckScreenTest {
             screen.pause().stop().destroy()
         }
     }
+
+    @Test
+    fun webViewCheckReportsWhichRequestsGotThrough() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val checks = DeviceChecks()
+        var copied = ""
+        try {
+            screen.get().setContent {
+                MellowTheme("Dusk") {
+                    CheckScreen(
+                        checks,
+                        start = {
+                            runBlocking {
+                                checks.webView.run({ true }) {
+                                    measure(WebViewStore.Shared) {
+                                        FilterReport(REDIRECT_ALLOWED, BLOCKED, false)
+                                    }
+                                    measure(WebViewStore.Isolated) {
+                                        FilterReport(BLOCKED, DIRECT_ALLOWED, false)
+                                    }
+                                }
+                            }
+                        },
+                        stop = {},
+                        copy = { copied = checks.report(35) },
+                    )
+                }
+            }
+            compose.onNodeWithText("WebView blocking").performClick().assertIsSelected()
+            compose.onNodeWithText("Run checks").performScrollTo().performClick()
+            compose.onNodeWithText("Ordinary Space").assertExists()
+            compose.onNodeWithText("Isolated Space").assertExists()
+            compose.onAllNodesWithText("Failed").assertCountEquals(3)
+            compose.onNodeWithText("Copy results").performScrollTo().performClick()
+            assertTrue(copied.contains("Scripts · only the redirected request got through"))
+            assertTrue(copied.contains("Service worker · only the direct request got through"))
+            assertFalse(copied.contains("uBlock Origin"))
+            compose.onRoot().saveScreen("checks-webview")
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
 }
