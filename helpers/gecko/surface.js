@@ -62,6 +62,8 @@ function makeSurface() {
   // Match a validated viewport to the document without retaining the
   // WindowGlobalParent and its network channel between draws.
   let observedWindowId = null;
+  let presentedWindowId = null;
+  let presentedGeneration = -1;
   let zoom = 1;
   let requested = 1;
   // layout.css.devPixelsPerPx is process-wide. In a shared process use
@@ -130,6 +132,14 @@ function makeSurface() {
       Math.abs(h * zoom - pageHeight) <= Math.max(1, zoom)
     );
   }
+  function current(source, revision) {
+    return (
+      !closed &&
+      !frozen &&
+      generation === revision &&
+      source === active.browsingContext?.currentWindowGlobal
+    );
+  }
   // GTK resizes the window independently of the content process. A
   // correctly sized Wayland buffer can still contain the previous layout.
   // Never wait on the input channel, or trust a page to supply the ticket.
@@ -141,13 +151,7 @@ function makeSurface() {
         if (await ready(source)) {
           if (closed || frozen || generation !== revision) return;
           const painted = await source.getActor("Mellow").sendQuery("Painted");
-          if (
-            painted &&
-            !closed &&
-            !frozen &&
-            generation === revision &&
-            source === active.browsingContext?.currentWindowGlobal
-          ) {
+          if (painted && current(source, revision)) {
             const packet = new DataView(new ArrayBuffer(8));
             packet.setUint32(0, 0x4d4c5231); // MLR1
             packet.setUint32(4, ticket, true);
@@ -200,41 +204,28 @@ function makeSurface() {
     last = Date.now();
     let snapshot;
     try {
+      // Only a viewport change on the same document may reuse the
+      // compositor's last buffer. A late capture can outlive a navigation.
+      const repeat =
+        presentedWindowId === source.innerWindowId &&
+        presentedGeneration !== before;
       if (observedWindowId !== source.innerWindowId) {
-        const matched = await ready(source);
-        if (
-          closed ||
-          frozen ||
-          before !== generation ||
-          source !== active.browsingContext?.currentWindowGlobal
-        )
-          return;
+        let matched = await ready(source);
+        if (!current(source, before)) return;
+        if (matched && repeat && active === browser) {
+          // A zoom can keep the pixel dimensions. Wait for content to
+          // finish painting unless a local debugger has paused the page.
+          const painted = await source.getActor("Mellow").sendQuery("Painted");
+          if (!current(source, before)) return;
+          matched = painted || !!toolbox;
+        }
         if (!matched) {
           if (++attempts > 40) throw new Error("Gecko viewport out of sync.");
           activeUntil = Date.now() + 100;
           return;
         }
-        if (frames && active === browser) {
-          // A zoom or back-to-back resize can keep the compositor buffer's
-          // pixel dimensions. Wait for the content paint to settle before
-          // asking the headless compositor to repeat its frame.
-          const painted = await source.getActor("Mellow").sendQuery("Painted");
-          if (
-            closed ||
-            frozen ||
-            before !== generation ||
-            source !== active.browsingContext?.currentWindowGlobal
-          )
-            return;
-          if (!painted && !toolbox) {
-            if (++attempts > 40) throw new Error("Gecko viewport out of sync.");
-            activeUntil = Date.now() + 100;
-            return;
-          }
-        }
         attempts = 0;
         previous = null;
-        frames?.restore();
         activeUntil = Date.now() + 110;
         observedWindowId = source.innerWindowId;
       }
@@ -251,7 +242,9 @@ function makeSurface() {
           throw new Error("Missing local toolbox.");
       }
       if (frames) {
-        if (frames.draw(width, height, density, requestedPaint)) {
+        if (frames.draw(width, height, density, requestedPaint, repeat)) {
+          presentedWindowId = source.innerWindowId;
+          presentedGeneration = before;
           failures = 0;
           activeUntil = Date.now() + 110;
         }
@@ -272,13 +265,7 @@ function makeSurface() {
           "#ffffff",
           { drawView: true },
         );
-      if (
-        closed ||
-        frozen ||
-        before !== generation ||
-        source !== active.browsingContext?.currentWindowGlobal
-      )
-        return;
+      if (!current(source, before)) return;
       // drawSnapshot rounds out in CSS pixels. Crop any excess physical
       // pixels without scaling text or shifting the hit targets.
       const columns = Math.min(Math.round(width * density), snapshot.width);
@@ -481,10 +468,7 @@ function makeSurface() {
       ++generation;
       previous = null;
       frozen = value;
-      if (!value) {
-        frames?.restore();
-        wake();
-      }
+      if (!value) wake();
     },
   };
 }

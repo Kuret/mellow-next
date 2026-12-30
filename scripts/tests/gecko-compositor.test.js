@@ -77,6 +77,7 @@ function setup({ badSize, unavailable, textures, handle } = {}) {
     menu,
     frames,
     draw: (invalid = false) => frames.draw(1, 1, 1, invalid),
+    repeat: () => frames.draw(1, 1, 1, false, true),
   };
 }
 
@@ -93,8 +94,7 @@ test("a completed WebRender frame goes straight to the wire once", () => {
     ],
   ]);
   assert.deepEqual(s.canvas, {});
-  s.frames.restore();
-  assert.ok(s.draw());
+  assert.ok(s.repeat());
   assert.equal(s.draw(), false);
   assert.deepEqual(s.sent[0], s.sent[1]);
   assert.deepEqual(
@@ -152,16 +152,13 @@ test("sibling windows share a bounded transfer queue through late receipts", () 
   assert.equal(left.draw(), false);
   assert.ok(right.draw());
   assert.equal(right.sent[0][0][4], 2);
-  right.frames.restore();
-  assert.ok(right.draw());
+  assert.ok(right.repeat());
   assert.equal(right.sent[1][0][4], 3);
   assert.equal(textures.next(), 0);
-  right.frames.restore();
-  assert.ok(right.draw());
+  assert.ok(right.repeat());
   assert.deepEqual(right.sent[2][1], [0x12, 0x34, 0xab, 255]);
   textures.received(2);
-  right.frames.restore();
-  assert.ok(right.draw());
+  assert.ok(right.repeat());
   assert.equal(right.sent[3][0][4], 4);
   textures.received(4);
   assert.deepEqual(released, [2, 4]);
@@ -206,343 +203,222 @@ const surfaceSource = fs.readFileSync(
   "utf8",
 );
 
-function surfaceSetup({ direct = true } = {}) {
-  const framesSent = [];
-  const timers = new Map();
-  let nextTimer = 1;
-  let now = 1000;
-  let compositorFresh = true;
-  let compositorSize = [320, 240];
-  let compositorPixel = [0x12, 0x34, 0xab, 255];
-  let viewport = { width: 320, height: 240, ratio: 1 };
-  let chromeRect = { width: 320, height: 240 };
-  let pendingQuery = null;
-  let pendingSnapshot = null;
-  const snapshotPixel = [0xab, 0x34, 0x12, 255];
+// There is only one scheduled capture. Advance one draw at a time and
+// let its asynchronous actor replies finish unless a test holds one.
+const idle = () => new Promise(setImmediate);
+const small = { width: 320, height: 240, scale: 1024 };
+const large = { width: 480, height: 320, scale: 1024 };
 
-  const actor = {
-    sendQuery(name) {
-      if (pendingQuery && pendingQuery.name === name) {
-        const entry = pendingQuery;
-        pendingQuery = null;
-        return new Promise((resolve) => {
-          entry.resolve = resolve;
-        });
-      }
-      if (name === "Viewport") {
-        return Promise.resolve([
-          viewport.width,
-          viewport.height,
-          viewport.ratio,
-        ]);
-      }
-      if (name === "Painted") return Promise.resolve(true);
-      throw new Error("Unexpected query: " + name);
-    },
-  };
-  const globalWindow = {
+function surfaceSetup(direct = true) {
+  const sent = [];
+  const frame = { ...small, fresh: true, pixel: 0x12 };
+  const style = { setProperty() {} };
+  const viewport = [320, 240, 1];
+  let timer, rect, held;
+  let now = 1000;
+  function size(width, height) {
+    rect = { width, height };
+  }
+  function reply(name, value) {
+    if (held?.name !== name) return Promise.resolve(value);
+    const gate = held;
+    held = null;
+    return new Promise((resolve) => {
+      gate.release = (result = value) => resolve(result);
+    });
+  }
+  const page = {
     innerWindowId: 10,
-    getActor: (name) => {
-      assert.equal(name, "Mellow");
-      return actor;
-    },
-    drawSnapshot(rect, scale) {
-      const width = Math.round(rect.width * scale);
-      const height = Math.round(rect.height * scale);
-      const snap = {
-        width,
-        height,
-        pixel: [...snapshotPixel],
-        close() {},
-      };
-      if (pendingSnapshot) {
-        const entry = pendingSnapshot;
-        pendingSnapshot = null;
-        return new Promise((resolve) => {
-          entry.resolve = () => resolve(snap);
-        });
-      }
-      return Promise.resolve(snap);
-    },
-  };
-  const browser = {
-    style: { setProperty() {} },
-    currentURI: { spec: "https://example.test/" },
-    fullZoom: 1,
-    browsingContext: { currentWindowGlobal: globalWindow },
-    getBoundingClientRect: () => ({ ...chromeRect }),
-  };
-  const canvas = {
-    width: 0,
-    height: 0,
-    pixel: null,
-    getContext() {
-      return {
-        drawImage(snap) {
-          canvas.pixel = snap.pixel;
-        },
-        getImageData(_x, _y, w, h) {
-          const data = new Uint8ClampedArray(w * h * 4);
-          for (let i = 0; i < data.length; i += 4) data.set(canvas.pixel, i);
-          return { data };
-        },
-      };
-    },
-  };
-  const win = {
-    devicePixelRatio: 1,
-    resizeTo(w, h) {
-      chromeRect = { width: w, height: h };
-    },
-    windowUtils: {
-      takeMellowFrame(width, height, repeat) {
-        if (
-          width !== compositorSize[0] ||
-          height !== compositorSize[1] ||
-          (!compositorFresh && !repeat)
-        )
-          return null;
-        compositorFresh = false;
-        const buf = new Uint8Array(width * height * 4);
-        for (let i = 0; i < buf.length; i += 4) buf.set(compositorPixel, i);
-        return buf.buffer;
-      },
-    },
-    docShell: {
-      treeOwner: {
-        QueryInterface: () => ({
-          setSize(w, h) {
-            chromeRect = {
-              width: w / win.devicePixelRatio,
-              height: h / win.devicePixelRatio,
-            };
-          },
-        }),
-      },
-    },
+    getActor: () => ({
+      sendQuery: (name) => reply(name, name === "Viewport" ? viewport : true),
+    }),
+    drawSnapshot: (bounds) => reply("Snapshot", { ...bounds, close() {} }),
   };
   const context = {
     Ci: {},
     DOMRect: class {
       constructor(x, y, width, height) {
-        this.x = x;
-        this.y = y;
         this.width = width;
         this.height = height;
       }
     },
     Date: { now: () => now },
-    setTimeout(fn, delay) {
-      const id = nextTimer++;
-      timers.set(id, { fn, at: now + delay });
-      return id;
+    setTimeout(fn) {
+      timer = fn;
+      return 1;
     },
-    clearTimeout(id) {
-      timers.delete(id);
+    clearTimeout() {
+      timer = null;
     },
     nativeWayland: false,
     attached: null,
     closed: false,
-    env: {
-      get: (key) =>
-        key === "MELLOW_HEADLESS_COMPOSITOR" && direct ? "1" : "",
-    },
+    env: { get: () => (direct ? "1" : "") },
     document: {
-      documentElement: { style: { setProperty() {} } },
+      documentElement: { style },
       getElementById: () => null,
-      createElementNS: () => canvas,
+      createElementNS: () => ({
+        getContext: () => ({
+          drawImage() {},
+          getImageData: (x, y, w, h) => ({
+            data: new Uint8ClampedArray(w * h * 4),
+          }),
+        }),
+      }),
       synchronouslyUpdateRemoteBrowserDimensions() {},
     },
-    browser,
-    window: win,
+    browser: {
+      style,
+      currentURI: { spec: "https://example.test/" },
+      fullZoom: 1,
+      browsingContext: { currentWindowGlobal: page },
+      getBoundingClientRect: () => rect,
+    },
+    window: {
+      devicePixelRatio: 1,
+      resizeTo: size,
+      docShell: { treeOwner: { QueryInterface: () => ({ setSize: size }) } },
+      windowUtils: {
+        takeMellowFrame(w, h, repeat) {
+          if (
+            w !== frame.width ||
+            h !== frame.height ||
+            (!frame.fresh && !repeat)
+          )
+            return null;
+          frame.fresh = false;
+          const pixels = new Uint8Array(w * h * 4);
+          pixels[0] = frame.pixel;
+          return pixels.buffer;
+        },
+      },
+    },
     socket: { bufferedAmount: 0 },
     web: () => true,
-    dropdown: () => ({
-      visible: false,
-      hide() {},
-      paint() {},
-    }),
-    Services: { prefs: { setStringPref() {} } },
-    logFailure(error) {
-      throw error;
-    },
-    quit(error) {
-      throw error;
-    },
+    dropdown: () => ({ hide() {}, paint() {} }),
+    quit: assert.fail,
     transmit(header, pixels) {
-      const view = new DataView(header);
-      framesSent.push({
-        width: view.getUint32(4, true),
-        height: view.getUint32(8, true),
-        firstPixel: [...new Uint8Array(pixels, 0, 4)],
-      });
+      sent.push([
+        new DataView(header).getUint32(4, true),
+        new Uint8Array(pixels)[0],
+      ]);
     },
   };
   const surface = vm.runInNewContext(
     source + "\n" + surfaceSource + "\nmakeSurface()",
     context,
   );
-  async function flush() {
-    for (let i = 0; i < 6; i++) await Promise.resolve();
-  }
-  async function step(advance = 300) {
-    now += advance;
-    for (const [id, entry] of [...timers]) {
-      if (entry.at <= now) {
-        timers.delete(id);
-        entry.fn();
-      }
-    }
-    await flush();
-  }
+  surface.resize(small);
   return {
     surface,
-    framesSent,
-    step,
-    flush,
-    setViewport(width, height, ratio = 1) {
-      viewport = { width, height, ratio };
+    frame,
+    page,
+    sent,
+    viewport,
+    hold(name) {
+      held = { name };
+      return held;
     },
-    setCompositor(width, height, fresh, pixel = compositorPixel) {
-      compositorSize = [width, height];
-      compositorFresh = fresh;
-      compositorPixel = pixel;
-    },
-    holdQuery(name) {
-      const entry = { name, resolve: null };
-      pendingQuery = entry;
-      return entry;
-    },
-    holdSnapshot() {
-      const entry = { resolve: null };
-      pendingSnapshot = entry;
-      return entry;
+    async step(count) {
+      now += 1500;
+      const draw = timer;
+      timer = null;
+      draw();
+      await idle();
+      assert.equal(sent.length, count);
     },
   };
 }
 
-test("back-to-back resizes and zooms returning to identical pixels still emit a compositor frame", async () => {
-  const s = surfaceSetup({ direct: true });
-  s.surface.resize({ width: 320, height: 240, scale: 1024 });
-  await s.step();
-  assert.equal(s.framesSent.length, 1);
-  // Steady-state polling keeps deduplicating unchanged frames.
-  await s.step();
-  assert.equal(s.framesSent.length, 1);
+for (const direct of [true, false]) {
+  const mode = direct ? "compositor" : "snapshot";
+  test(
+    mode + " repeats unchanged pixels once after a quick reversal",
+    async () => {
+      const { surface, step } = surfaceSetup(direct);
+      await step(1);
+      await step(1);
+      surface.resize(large);
+      surface.resize(small);
+      await step(2);
+      await step(2);
+      surface.zoom(125);
+      surface.zoom(100);
+      await step(3);
+      await step(3);
+    },
+  );
+}
 
-  // Back-to-back resize returning to the same viewport with no fresh composite.
-  s.surface.resize({ width: 480, height: 320, scale: 1024 });
-  s.surface.resize({ width: 320, height: 240, scale: 1024 });
-  await s.step();
-  assert.equal(s.framesSent.length, 2);
-  await s.step();
-  assert.equal(s.framesSent.length, 2);
-
-  // Back-to-back zoom returning to the same zoom with no fresh composite.
-  s.surface.zoom(125);
-  s.surface.zoom(100);
-  await s.step();
-  assert.equal(s.framesSent.length, 3);
-  await s.step();
-  assert.equal(s.framesSent.length, 3);
+test("a new document cannot repeat the previous compositor frame", async () => {
+  const { surface, frame, page, sent, step } = surfaceSetup();
+  await step(1);
+  surface.resize(large);
+  page.innerWindowId++;
+  surface.resize(small);
+  await step(1);
+  frame.fresh = true;
+  frame.pixel = 0x23;
+  await step(2);
+  assert.deepEqual(sent[1], [320, 0x23]);
 });
 
-test("compositor mode waits for the new viewport paint and discards stale in-flight captures", async () => {
-  const s = surfaceSetup({ direct: true });
-  s.surface.resize({ width: 320, height: 240, scale: 1024 });
-  await s.step();
-  assert.equal(s.framesSent.length, 1);
-
-  // Stale content size blocks capture, and stale compositor buffer size is rejected.
-  s.surface.resize({ width: 480, height: 320, scale: 1024 });
-  await s.step();
-  assert.equal(s.framesSent.length, 1);
-  s.setViewport(480, 320, 1);
-  await s.step();
-  assert.equal(s.framesSent.length, 1);
-  s.setCompositor(480, 320, true, [0x22, 0x33, 0x44, 255]);
-  await s.step();
-  assert.equal(s.framesSent.length, 2);
-  assert.equal(s.framesSent[1].width, 480);
-  await s.step();
-  assert.equal(s.framesSent.length, 2);
-
-  // Same-size zoom must not repeat stale 100% pixels before Painted completes,
-  // and a failed Painted check retries rather than repeating stale pixels.
-  const paintGate = s.holdQuery("Painted");
-  s.surface.zoom(125);
-  s.setViewport(384, 256, 1.25);
-  await s.step();
-  assert.ok(paintGate.resolve);
-  assert.equal(s.framesSent.length, 2);
-  paintGate.resolve(false);
-  await s.flush();
-  assert.equal(s.framesSent.length, 2);
-  s.setCompositor(480, 320, false, [0x55, 0x66, 0x77, 255]);
-  await s.step();
-  assert.equal(s.framesSent.length, 3);
-  assert.deepEqual(s.framesSent[2].firstPixel, [0x55, 0x66, 0x77, 255]);
-
-  // A back-to-back zoom arriving while Viewport is in flight aborts it and
-  // still emits a frame for the final generation.
-  const viewportGate = s.holdQuery("Viewport");
-  s.surface.zoom(150);
-  await s.step();
-  assert.ok(viewportGate.resolve);
-  s.surface.zoom(125);
-  viewportGate.resolve([384, 256, 1.25]);
-  await s.flush();
-  assert.equal(s.framesSent.length, 3);
-  await s.step();
-  assert.equal(s.framesSent.length, 4);
-  await s.step();
-  assert.equal(s.framesSent.length, 4);
-
-  // A back-to-back resize arriving while Painted is in flight aborts it and
-  // still emits a frame for the final generation.
-  const secondPaint = s.holdQuery("Painted");
-  s.surface.resize({ width: 480, height: 320, scale: 1024 });
-  await s.step();
-  assert.ok(secondPaint.resolve);
-  s.surface.resize({ width: 320, height: 240, scale: 1024 });
-  s.surface.resize({ width: 480, height: 320, scale: 1024 });
-  secondPaint.resolve(true);
-  await s.flush();
-  assert.equal(s.framesSent.length, 4);
-  await s.step();
-  assert.equal(s.framesSent.length, 5);
-  await s.step();
-  assert.equal(s.framesSent.length, 5);
+test("a paint that finishes after navigation cannot resume the previous page", async () => {
+  const { surface, page, sent, hold, step } = surfaceSetup();
+  await step(1);
+  const gate = hold("Painted");
+  surface.resize(small);
+  await step(1);
+  surface.active.browsingContext.currentWindowGlobal = {
+    ...page,
+    innerWindowId: 20,
+  };
+  gate.release();
+  await idle();
+  assert.equal(sent.length, 1);
+  await step(1);
 });
 
-test("snapshot mode emits a new frame after resize or zoom even with an in-flight capture", async () => {
-  const s = surfaceSetup({ direct: false });
-  s.surface.resize({ width: 320, height: 240, scale: 1024 });
-  await s.step();
-  assert.equal(s.framesSent.length, 1);
-  // Steady-state snapshot dedup suppresses identical pixels.
-  await s.step(1500);
-  assert.equal(s.framesSent.length, 1);
-
-  // Back-to-back resize while a steady-state snapshot is in flight.
-  const snapGate = s.holdSnapshot();
-  await s.step(1500);
-  assert.ok(snapGate.resolve);
-  s.surface.resize({ width: 480, height: 320, scale: 1024 });
-  s.surface.resize({ width: 320, height: 240, scale: 1024 });
-  snapGate.resolve();
-  await s.flush();
-  assert.equal(s.framesSent.length, 1);
-  await s.step();
-  assert.equal(s.framesSent.length, 2);
-  await s.step(1500);
-  assert.equal(s.framesSent.length, 2);
-
-  // Back-to-back zoom returning to identical pixels.
-  s.surface.zoom(125);
-  s.surface.zoom(100);
-  await s.step();
-  assert.equal(s.framesSent.length, 3);
-  await s.step(1500);
-  assert.equal(s.framesSent.length, 3);
+test("compositor waits for matching content, backing size and zoom paint", async () => {
+  const { surface, frame, viewport, step, hold, sent } = surfaceSetup();
+  await step(1);
+  surface.resize(large);
+  await step(1);
+  viewport.splice(0, 3, 480, 320, 1);
+  await step(1);
+  Object.assign(frame, large, { fresh: true });
+  await step(2);
+  assert.equal(sent[1][0], 480);
+  const paint = hold("Painted");
+  surface.zoom(125);
+  viewport.splice(0, 3, 384, 256, 1.25);
+  await step(2);
+  paint.release(false);
+  await idle();
+  assert.equal(sent.length, 2);
+  frame.pixel = 0x55;
+  await step(3);
+  assert.deepEqual(sent[2], [480, 0x55]);
 });
+
+for (const name of ["Viewport", "Painted", "Snapshot"]) {
+  test("a reversal cancels an outstanding " + name + " reply", async () => {
+    const { surface, hold, step, sent } = surfaceSetup(name !== "Snapshot");
+    await step(1);
+    const gate = hold(name);
+    if (name !== "Snapshot") surface.resize(small);
+    await step(1);
+    if (name === "Viewport") {
+      surface.zoom(125);
+      surface.zoom(100);
+    } else {
+      surface.resize(large);
+      surface.resize(small);
+    }
+    gate.release();
+    await idle();
+    assert.equal(sent.length, 1);
+    await step(2);
+    await step(2);
+  });
+}

@@ -5,7 +5,6 @@ function compositorFrames(menu, canvas, ctx, textures) {
   if (typeof utils.takeMellowFrame !== "function")
     throw new Error("Missing Gecko compositor support.");
   const base = window.docShell.treeOwner.QueryInterface(Ci.nsIBaseWindow);
-  let repeat = false;
   let overlaid = false;
   function swizzle(pixels) {
     for (let i = 0; i < pixels.length; ++i) {
@@ -24,10 +23,7 @@ function compositorFrames(menu, canvas, ctx, textures) {
         true,
       );
     },
-    restore() {
-      repeat = true;
-    },
-    draw(width, height, density, invalidated) {
+    draw(width, height, density, invalidated, repeat = false) {
       const columns = Math.round(width * density);
       const rows = Math.round(height * density);
       const paint = menu.visible;
@@ -39,7 +35,6 @@ function compositorFrames(menu, canvas, ctx, textures) {
         offer,
       );
       if (frame == null) return false;
-      repeat = false;
       overlaid = paint;
       if (typeof frame === "number") {
         if (!offer) throw new Error("Unexpected shared texture.");
