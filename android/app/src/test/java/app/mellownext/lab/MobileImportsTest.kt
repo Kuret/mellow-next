@@ -25,6 +25,23 @@ internal val zenSource =
     """
         .trimIndent()
 
+internal val zenOpenTabs =
+    """
+    {
+      "session":{"lastUpdate":1798333200000},
+      "windows":[{
+        "spaces":[{"uuid":"trip","name":"Travel journal"},{"uuid":"hidden","locked":true}],
+        "tabs":[
+          {"zenSyncId":"a","zenWorkspace":"trip","entries":[{"url":"https://duplicate.test/","title":"Duplicate"}]},
+          {"zenSyncId":"open-1","zenWorkspace":"trip","entries":[{"url":"https://valley.test/","title":"Cedar Valley"}]},
+          {"zenSyncId":"open-container","zenWorkspace":"trip","userContextId":4,"entries":[{"url":"https://bench.test/","title":"Bench Notes"}]},
+          {"zenSyncId":"open-locked","zenWorkspace":"hidden","entries":[{"url":"https://vault.test/","title":"Field Ledger"}]}
+        ]
+      }]
+    }
+    """
+        .trimIndent()
+
 class MobileImportsTest {
     @get:Rule val folder = TemporaryFolder()
 
@@ -167,6 +184,250 @@ class MobileImportsTest {
                 state.drain()
                 assertNull(core.beforeImport(""))
                 assertEquals(2, state.side.spaces.size)
+            } finally {
+                gate.countDown()
+                state.close()
+            }
+        }
+    }
+
+    @Test
+    fun twoFileReviewWorksInEitherOrderAndPreventsDuplicates(): Unit = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val state = BrowserState(core)
+            try {
+                state.imports.reviewPair(
+                    openFirst = { zenOpenTabs.byteInputStream() },
+                    openSecond = { zenSource.byteInputStream() },
+                )
+                val combined = requireNotNull(state.imports.report)
+                assertTrue(combined.canImport)
+                assertEquals(2u, combined.tabs)
+                assertEquals(1u, combined.openTabs)
+                assertEquals(1798333200000uL, combined.openCollectedMs)
+                assertTrue(core.sidebar().rows.isEmpty())
+                state.imports.confirm(emptySet())
+                state.drain()
+                val urls = state.side.rows.filter { !it.folder }.map { it.url }
+                assertEquals(listOf("https://ridge.test/", "https://valley.test/"), urls)
+                assertTrue(state.tabs.isEmpty())
+
+                state.imports.reviewPair(
+                    openFirst = { zenSource.byteInputStream() },
+                    openSecond = { zenOpenTabs.byteInputStream() },
+                )
+                val repeat = requireNotNull(state.imports.report)
+                assertFalse(repeat.canImport)
+                assertEquals(0u, repeat.tabs)
+                assertEquals(0u, repeat.openTabs)
+                assertEquals(1798333200000uL, repeat.openCollectedMs)
+            } finally {
+                state.close()
+            }
+        }
+    }
+
+    @Test
+    fun failedSecondFileKeepsLiveTicketAndValidSecondReplacesIt(): Unit = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val state = BrowserState(core)
+            try {
+                state.imports.review { zenSource.byteInputStream() }
+                val first = requireNotNull(state.imports.report)
+                assertNull(first.openTabs)
+                assertEquals(1u, first.tabs)
+
+                state.imports.addOpenTabs(
+                    openFirst = { zenSource.byteInputStream() },
+                    openSecond = { zenSource.byteInputStream() },
+                )
+                assertSame(first, state.imports.report)
+                assertEquals(ZEN_MISMATCH_MESSAGE, state.message)
+                assertFalse(state.imports.adding)
+
+                state.imports.addOpenTabs(
+                    openFirst = { zenSource.byteInputStream() },
+                    openSecond = { zenOpenTabs.byteInputStream() },
+                )
+                val merged = requireNotNull(state.imports.report)
+                assertNotEquals(first.ticket, merged.ticket)
+                assertEquals(2u, merged.tabs)
+                assertEquals(1u, merged.openTabs)
+                assertEquals(1798333200000uL, merged.openCollectedMs)
+                assertThrows(LabException.ZenChanged::class.java) {
+                    core.confirmZen(first.ticket, emptyList())
+                }
+                assertTrue(core.sidebar().rows.isEmpty())
+
+                state.imports.confirm(emptySet())
+                state.drain()
+                assertEquals(
+                    listOf("https://ridge.test/", "https://valley.test/"),
+                    state.side.rows.filter { !it.folder }.map { it.url },
+                )
+            } finally {
+                state.close()
+            }
+        }
+    }
+
+    @Test
+    fun addingOpenTabsWorksFromEmptyReviewAndIsolatedChooser(): Unit = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val state = BrowserState(core)
+            try {
+                state.imports.review { zenSource.byteInputStream() }
+                state.imports.confirm(emptySet())
+                state.drain()
+
+                // First file alone now has nothing new (!canImport && sources.isEmpty -> replacing = null)
+                state.imports.review { zenSource.byteInputStream() }
+                val empty = requireNotNull(state.imports.report)
+                assertFalse(empty.canImport)
+                assertTrue(empty.sources.isEmpty())
+                state.imports.addOpenTabs(
+                    openFirst = { zenSource.byteInputStream() },
+                    openSecond = { zenOpenTabs.byteInputStream() },
+                )
+                val added = requireNotNull(state.imports.report)
+                assertTrue(added.canImport)
+                assertEquals(1u, added.tabs)
+                assertEquals(1u, added.openTabs)
+                state.imports.confirm(emptySet())
+                state.drain()
+                assertEquals(
+                    listOf("https://ridge.test/", "https://valley.test/"),
+                    state.side.rows.filter { !it.folder }.map { it.url },
+                )
+            } finally {
+                state.close()
+            }
+
+            core.createIsolated("Workshop").use { workshop ->
+                val isolated = BrowserState(workshop)
+                try {
+                    // Empty isolated result: first file has no containers, second adds Container 4
+                    isolated.imports.review { zenSource.byteInputStream() }
+                    val none = requireNotNull(isolated.imports.report)
+                    assertTrue(none.sources.isEmpty())
+                    assertFalse(none.canImport)
+
+                    isolated.imports.addOpenTabs(
+                        openFirst = { zenSource.byteInputStream() },
+                        openSecond = { zenSource.byteInputStream() },
+                    )
+                    assertSame(none, isolated.imports.report)
+                    assertEquals(ZEN_MISMATCH_MESSAGE, isolated.message)
+
+                    isolated.imports.addOpenTabs(
+                        openFirst = { zenSource.byteInputStream() },
+                        openSecond = { zenOpenTabs.byteInputStream() },
+                    )
+                    val chooser = requireNotNull(isolated.imports.report)
+                    assertEquals("Container 4", chooser.sources.single().label)
+                    assertNull(chooser.openTabs)
+                    isolated.imports.select(0)
+                    isolated.drain()
+                    val selected = requireNotNull(isolated.imports.report)
+                    assertEquals(1u, selected.openTabs)
+                    assertEquals(1798333200000uL, selected.openCollectedMs)
+                    isolated.imports.confirm(emptySet())
+                    isolated.drain()
+                    assertEquals(
+                        "https://bench.test/",
+                        isolated.side.rows.single { !it.folder }.url,
+                    )
+
+                    // Live isolated chooser: failed addition keeps chooser ticket usable.
+                    val withContainer =
+                        zenSource.replace(
+                            "\"zenWorkspace\":\"trip\"",
+                            "\"zenWorkspace\":\"trip\",\"userContextId\":4",
+                        )
+                    isolated.imports.review { withContainer.byteInputStream() }
+                    val liveChooser = requireNotNull(isolated.imports.report)
+                    assertEquals("Container 4", liveChooser.sources.single().label)
+                    isolated.imports.addOpenTabs(
+                        openFirst = { withContainer.byteInputStream() },
+                        openSecond = { withContainer.byteInputStream() },
+                    )
+                    assertSame(liveChooser, isolated.imports.report)
+                    assertEquals(ZEN_MISMATCH_MESSAGE, isolated.message)
+                    isolated.imports.select(0)
+                    isolated.drain()
+                    val preserved = requireNotNull(isolated.imports.report)
+                    assertNotEquals(liveChooser.ticket, preserved.ticket)
+                    assertEquals("Container 4", preserved.source)
+                    assertNull(preserved.openTabs)
+                    assertTrue(preserved.canImport)
+                } finally {
+                    isolated.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun cancellationAndLockWinOverInFlightOpenTabsAddition(): Unit = runBlocking {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val state = BrowserState(core)
+            val gate = CountDownLatch(1)
+            val ready = CountDownLatch(1)
+            try {
+                state.imports.review { zenSource.byteInputStream() }
+                val first = requireNotNull(state.imports.report)
+                val adding =
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        state.imports.addOpenTabs(
+                            openFirst = { zenSource.byteInputStream() },
+                            openSecond = {
+                                ready.countDown()
+                                check(gate.await(8, TimeUnit.SECONDS))
+                                zenOpenTabs.byteInputStream()
+                            },
+                        )
+                    }
+                check(ready.await(5, TimeUnit.SECONDS))
+                assertTrue(state.imports.adding)
+                assertTrue(state.back())
+                assertNull(state.imports.report)
+                assertFalse(state.imports.adding)
+                gate.countDown()
+                adding.join()
+                assertNull(state.imports.report)
+                assertFalse(state.imports.showing)
+                assertThrows(LabException.ZenChanged::class.java) {
+                    core.confirmZen(first.ticket, emptyList())
+                }
+                assertTrue(core.sidebar().rows.isEmpty())
+
+                // Lock during in-flight addition must not preserve the previous review.
+                val lockGate = CountDownLatch(1)
+                val lockReady = CountDownLatch(1)
+                state.imports.review { zenSource.byteInputStream() }
+                val beforeLock = requireNotNull(state.imports.report)
+                val lockedRun =
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        state.imports.addOpenTabs(
+                            openFirst = { zenSource.byteInputStream() },
+                            openSecond = {
+                                lockReady.countDown()
+                                check(lockGate.await(8, TimeUnit.SECONDS))
+                                zenOpenTabs.byteInputStream()
+                            },
+                        )
+                    }
+                check(lockReady.await(5, TimeUnit.SECONDS))
+                core.lock()
+                lockGate.countDown()
+                lockedRun.join()
+                assertNull(state.imports.report)
+                assertFalse(state.imports.showing)
+                assertFalse(state.imports.adding)
+                core.unlock()
+                assertThrows(LabException.ZenChanged::class.java) {
+                    core.confirmZen(beforeLock.ticket, emptyList())
+                }
             } finally {
                 gate.countDown()
                 state.close()

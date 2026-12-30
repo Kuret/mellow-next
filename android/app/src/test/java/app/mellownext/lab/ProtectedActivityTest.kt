@@ -172,12 +172,14 @@ class ProtectedActivityTest {
             compose.runOnIdle {
                 assertFalse(gate.request("unknown", link = link))
                 assertFalse(gate.request(id, link = link.copy(url = "file:///test")))
-                assertFalse(gate.request(id, snapshot = android.net.Uri.parse("file:///snapshot")))
-                assertFalse(gate.request(id, snapshot = uri, link = link))
+                assertFalse(
+                    gate.request(id, snapshots = listOf(android.net.Uri.parse("file:///snapshot")))
+                )
+                assertFalse(gate.request(id, snapshots = listOf(uri), link = link))
                 assertFalse(gate.request(id, title = "Another"))
                 assertFalse(gate.request(null, link = link))
                 assertTrue(gate.request(id, link = link))
-                assertFalse(gate.request(id, snapshot = uri))
+                assertFalse(gate.request(id, snapshots = listOf(uri)))
             }
             compose.onNodeWithText("Unlock Protected Space 1").assertIsDisplayed()
             screen.pause()

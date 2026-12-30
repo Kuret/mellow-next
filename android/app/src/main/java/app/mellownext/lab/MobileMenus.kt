@@ -44,6 +44,7 @@ internal class MobileActions(
     val switchProfile: () -> Unit = {},
     val profile: () -> Unit = {},
     val zen: () -> Unit = {},
+    val addOpenTabs: () -> Unit = {},
     val lock: () -> Unit = {},
     val protect: (String) -> Unit = {},
     val createProtected: (String) -> Unit = {},

@@ -1,6 +1,5 @@
 package app.mellownext.lab
 
-import android.content.ContentResolver
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
@@ -36,7 +35,7 @@ internal class ProtectedAccess(private val activity: BrowserActivity) {
         val source: BrowserState,
         val entry: ProtectedEntry?,
         val title: String,
-        val snapshot: Uri?,
+        val snapshots: List<Uri>,
         val link: Address?,
     ) {
         var ticket by mutableStateOf<String?>(null)
@@ -56,7 +55,7 @@ internal class ProtectedAccess(private val activity: BrowserActivity) {
     fun request(
         id: String?,
         title: String? = null,
-        snapshot: Uri? = null,
+        snapshots: List<Uri> = emptyList(),
         link: Address? = null,
     ): Boolean {
         val window = activity.owner.partitions ?: return false
@@ -71,14 +70,19 @@ internal class ProtectedAccess(private val activity: BrowserActivity) {
                 root.sidebar().locked
         )
             return false
-        if (listOfNotNull(title, snapshot, link).size > 1 || (id != null && title != null))
+        val selectedSnapshots = snapshots.toList()
+        if (
+            listOfNotNull(title, selectedSnapshots.takeIf { it.isNotEmpty() }, link).size > 1 ||
+                (id != null && title != null)
+        )
             return false
-        if (snapshot != null && snapshot.scheme != ContentResolver.SCHEME_CONTENT) return false
+        if (selectedSnapshots.isNotEmpty() && validateZenUris(selectedSnapshots) != null)
+            return false
         if (link != null && (id == null || webAddress(link.url) != link)) return false
         val entry =
             if (id == null) null
             else root.protectedSpaces().firstOrNull { it.id == id } ?: return false
-        val offer = Prompt(window, source, entry, title.orEmpty(), snapshot, link)
+        val offer = Prompt(window, source, entry, title.orEmpty(), selectedSnapshots, link)
         activity.secureDisplay()
         source.dismiss()
         id?.let { window.protectedState(it) }
@@ -99,9 +103,9 @@ internal class ProtectedAccess(private val activity: BrowserActivity) {
             return false
         prompt = null
         offer.link?.let { incoming = Destination(state, requireNotNull(offer.entry).label, it) }
-        offer.snapshot?.let { uri ->
+        if (offer.snapshots.isNotEmpty()) {
             activity.lifecycleScope.launch {
-                state.imports.reviewDocument(uri, activity.contentResolver)
+                state.imports.reviewDocuments(offer.snapshots, activity.contentResolver)
             }
         }
         return true
