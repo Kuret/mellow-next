@@ -534,6 +534,8 @@ scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignore
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --switcher
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --history
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --form-redirect
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --form-redirect --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --offline
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --sidebar-timing
 cargo build --locked -p mellow-wayland --example smoke-pointer --example smoke-ime
@@ -578,6 +580,8 @@ The `--groups` runs select nonadjacent tabs and move them into a nested folder. 
 The `--fullscreen` runs play a muted local video in a split, first on its own page and then in a frame from another origin. They check the compositor’s full-screen flag and the pixels at the screen edges during playback, then check that Escape or the player’s controls restore both panes.
 
 The `--sidebar-timing` test needs Tesseract with English data. On a private relay with direct TLS, two browsers take turns renaming a tab. The test reads the result in each window and checks that a covered sidebar waits to reply and a stopped check sends nothing. Add `--mixed` to run the test with Gecko.
+
+The `--form-redirect` test submits a booking form in one of two windows. Only that window should load the receipt. Both should open the next link. Run it with Chromium. Use `--mixed` for Gecko or with `--webkit` for WebKitGTK.
 
 The `--history` runs follow a form through `pushState` and `replaceState`, a remote close and undo in both windows. The `--offline` runs pause sync in one window and navigate the same tab in both. They verify the previous page’s Back history, the winning address and the number of page requests before and after restoring the last offline address. They then rename the same tab in both windows, cancel the first review and apply the local name on the second attempt. Both windows must update without fetching another page. The last part creates a split independently in each window, with the tabs in opposite orders. Choosing the local layout must put the panes in the same order in both windows without reloading either page.
 

@@ -75,6 +75,10 @@ A video’s full-screen button hides the sidebar and other panes. Leave full scr
 
 A new tab from another device appears in the sidebar. Select it to load the page. If you’re already viewing that tab, it follows the new address automatically, even in a split. A background tab waits until you select it. A redirect during that automatic load stays on this device and does not change the shared address.
 
+**Forms on desktop** · When a site redirects you after a POST, the form result address stays on this device. Following an ordinary link shares the new address. Gecko also keeps a redirected form local when it can’t verify the original method.
+
+Earlier previews with Gecko or WebKitGTK could sync the form result address. In the tests, the form data stayed local. Updating won’t remove addresses that other devices already received. Keep using test data.
+
 - **A tab closed elsewhere** · Press **Ctrl+Shift+T** on either device to reopen the last address that device had for the tab. To pick an older address, open **History → Recently closed** or **History → Closed** on Android. A close wins over a move or rename. Reopening creates a new tab.
 - **Sync found two different addresses** · Choose **Open page** to load the shared address or **Return to previous page** to keep reading your local copy. The previous page can keep its scroll position and Back history while it stays in memory. Desktop Finder also accepts `> previous page`.
 - **Both devices browsed offline** · The first address the relay accepts for that version of the tab wins. On the other device, select the last address you visited under **History → Offline addresses** or **History → Offline** on Android. This opens a separate tab and leaves the shared tab unchanged.
