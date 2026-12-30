@@ -79,6 +79,8 @@ The pages and profiles belong to the checks app. **Unavailable** means this vers
 
 If the app stops during installation or removal, reopen it and remove the test copy before starting over. Check the popup, picker and site exceptions separately in the [engine lab](#check-blocking-and-storage-in-the-engine-lab).
 
+In **Mellow Next**, open **Page protections** and choose **Install uBlock Origin**. Open two different test pages in ordinary Gecko tabs and split them. Switch panes from the sidebar, then open **Page protections → uBlock Origin logger** without tapping the page. Check which tab the logger shows. Use its reload button. Only that page should reload. Choose **Close uBlock Origin** and repeat with the other pane. Choose **Open uBlock Origin** and check that the popup shows the selected site. An isolated Space should offer neither **Open uBlock Origin** nor **uBlock Origin logger**.
+
 ## Test the Windows build
 
 Extract the entire ZIP into a new folder. Launch `Mellow-Next.exe` from the two-device build or `mellow-desktop.exe` from the desktop ZIP. Only the sidebar should have window controls. Drag the empty part of the top row, double-click it, hover over Maximize to check Snap Layouts and resize from each edge. Try Ctrl+T immediately after maximizing and Ctrl+L after restoring. Check Alt+Space, F11, minimizing, Alt+F4 and moving the window between monitors at different scales.
