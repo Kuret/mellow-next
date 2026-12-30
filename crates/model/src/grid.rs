@@ -92,6 +92,13 @@ impl Pane {
         }
     }
 
+    /// Take one tab out of the layout. Its sibling takes over the parent's
+    /// area, and every other pane, divider and percentage stays as it was.
+    /// `None` means that no pane would remain.
+    pub fn detach(self, tab: Id) -> Option<Self> {
+        self.prune(&[tab].into())
+    }
+
     fn prune(self, removed: &BTreeSet<Id>) -> Option<Self> {
         match self {
             Self::Tab { tab, .. } => (!removed.contains(&tab)).then_some(self),
@@ -271,5 +278,59 @@ impl Model {
             },
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn leaf(n: u128) -> Pane {
+        Pane::Tab {
+            pane: Id::from_u128(n + 100),
+            tab: Id::from_u128(n),
+        }
+    }
+
+    fn join(n: u128, axis: Axis, first_percent: u8, first: Pane, second: Pane) -> Pane {
+        Pane::Split {
+            divider: Id::from_u128(n + 200),
+            axis,
+            first_percent,
+            first: Box::new(first),
+            second: Box::new(second),
+        }
+    }
+
+    #[test]
+    fn detaching_a_leaf_collapses_only_its_own_branch() {
+        let inner = join(2, Axis::Vertical, 30, leaf(2), leaf(3));
+        let right = join(3, Axis::Horizontal, 70, inner.clone(), leaf(4));
+        let tree = join(1, Axis::Horizontal, 40, leaf(1), right.clone());
+        let tab = Id::from_u128;
+        assert_eq!(
+            tree.clone().detach(tab(2)),
+            Some(join(
+                1,
+                Axis::Horizontal,
+                40,
+                leaf(1),
+                join(3, Axis::Horizontal, 70, leaf(3), leaf(4)),
+            ))
+        );
+        assert_eq!(
+            tree.clone().detach(tab(4)),
+            Some(join(1, Axis::Horizontal, 40, leaf(1), inner))
+        );
+        assert_eq!(tree.clone().detach(tab(1)), Some(right));
+        assert_eq!(tree.clone().detach(tab(9)), Some(tree));
+    }
+
+    #[test]
+    fn detaching_from_a_pair_leaves_one_leaf_and_then_nothing() {
+        let pair = join(1, Axis::Vertical, 25, leaf(1), leaf(2));
+        assert_eq!(pair.clone().detach(Id::from_u128(1)), Some(leaf(2)));
+        assert_eq!(pair.detach(Id::from_u128(2)), Some(leaf(1)));
+        assert_eq!(leaf(1).detach(Id::from_u128(1)), None);
     }
 }
