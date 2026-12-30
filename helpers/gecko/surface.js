@@ -203,6 +203,8 @@ function makeSurface() {
       if (observedWindowId !== source.innerWindowId) {
         const matched = await ready(source);
         if (
+          closed ||
+          frozen ||
           before !== generation ||
           source !== active.browsingContext?.currentWindowGlobal
         )
@@ -212,8 +214,28 @@ function makeSurface() {
           activeUntil = Date.now() + 100;
           return;
         }
+        if (frames && active === browser) {
+          // A zoom or back-to-back resize can keep the compositor buffer's
+          // pixel dimensions. Wait for the content paint to settle before
+          // asking the headless compositor to repeat its frame.
+          const painted = await source.getActor("Mellow").sendQuery("Painted");
+          if (
+            closed ||
+            frozen ||
+            before !== generation ||
+            source !== active.browsingContext?.currentWindowGlobal
+          )
+            return;
+          if (!painted && !toolbox) {
+            if (++attempts > 40) throw new Error("Gecko viewport out of sync.");
+            activeUntil = Date.now() + 100;
+            return;
+          }
+        }
         attempts = 0;
         previous = null;
+        frames?.restore();
+        activeUntil = Date.now() + 110;
         observedWindowId = source.innerWindowId;
       }
       if (toolbox) {
