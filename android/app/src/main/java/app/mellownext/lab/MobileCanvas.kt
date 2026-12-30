@@ -243,12 +243,13 @@ private fun Pages(
 ) {
     val p = LocalShades.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Resize only a real two-pane divider. More complex layouts have a
-        // locally projected pair, which has no one-to-one shared divider.
-        val divider = layout?.dividers?.singleOrNull()
-        val stacked = divider?.vertical ?: (maxHeight > maxWidth)
+        val divider = layout?.dividers?.firstOrNull { it.id == layout.pair.dividerId }
+        val stacked = layout?.pair?.vertical == true
         val fraction = (divider?.firstPercent?.toInt() ?: 50) / 100f
-        var live by remember(layout?.gridId, layout?.revision) { mutableFloatStateOf(fraction) }
+        var live by
+            remember(layout?.gridId, layout?.revision, divider?.id) {
+                mutableFloatStateOf(fraction)
+            }
         val size =
             with(LocalDensity.current) {
                 ((if (stacked) maxHeight else maxWidth) - 8.dp).toPx().coerceAtLeast(1f)

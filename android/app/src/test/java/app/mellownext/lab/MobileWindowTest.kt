@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.unit.dp
@@ -1021,7 +1022,56 @@ class MobileWindowTest {
                 assertEquals(new, saved.panes[1].tab)
                 assertEquals(mdn, saved.panes[2].tab)
                 assertEquals(0.5f, saved.panes[2].top)
+                assertEquals(listOf(new, mdn), panes)
             }
+        }
+
+    @Test
+    @Config(qualifiers = "w900dp-h880dp-mdpi")
+    fun aDockedDragBelowTheSecondPaneKeepsBothTabsInView() =
+        window(factory = { Surface(it) }) {
+            val mdn = side.rows.single { it.title == "MDN Web Docs" }.id
+            val added = side.rows.single { it.title == "Firefox Source Docs" }.id
+            compose.runOnIdle { select(mdn) }
+            drag(row("Firefox Source Docs"), Offset(750f, 790f), false)
+            compose.runOnIdle {
+                assertEquals(mdn, paneDrag.target?.tab?.id)
+                assertEquals(SplitEdge.BOTTOM, paneDrag.target?.edge)
+            }
+            compose.onRoot().performTouchInput { up() }
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertEquals(listOf(mdn, added), panes)
+                assertEquals(mdn, selected)
+            }
+            compose.onRoot().saveScreen("nested-bottom")
+            compose.runOnIdle {
+                val shown = paneDrag.slots.values.associate { it.first to it.second.boundsInRoot() }
+                assertTrue(shown.getValue(mdn).bottom <= shown.getValue(added).top)
+            }
+            val tree = checkNotNull(layout)
+            val outside = tree.panes.first().tab
+            compose.onRoot().performTouchInput { swipe(Offset(580f, 440f), Offset(580f, 548f)) }
+            compose.runOnIdle {
+                runBlocking { drain() }
+                val resized = checkNotNull(layout)
+                assertEquals(tree.dividers.first(), resized.dividers.first())
+                assertEquals(tree.panes.first(), resized.panes.first())
+                assertTrue(resized.dividers.last().firstPercent > 55u)
+                select(outside)
+                assertEquals(listOf(outside, mdn), panes)
+            }
+            compose.onNodeWithContentDescription("Resize split").assertDoesNotExist()
+            compose.runOnIdle {
+                focus(mdn)
+                assertEquals(mdn, selected)
+                core.perform(Action.RENAME, added, "Firefox docs")
+                observe()
+                assertEquals(listOf(outside, mdn), panes)
+                select(mdn)
+                assertEquals(listOf(mdn, added), panes)
+            }
+            compose.onNodeWithContentDescription("Resize split").assertExists()
         }
 
     @Test

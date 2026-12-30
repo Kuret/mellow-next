@@ -93,13 +93,8 @@ internal fun Sidebar.visibleRows(folded: Set<String>): List<Row> {
  * A narrow device projects one pane, a wider one two. The shared tree is never rewritten to fit the
  * screen.
  */
-internal fun Layout.project(focused: String, wide: Boolean): List<String> {
-    val all = panes.map { it.tab }
-    if (!wide || focused !in all) return listOf(focused)
-    val index = all.indexOf(focused)
-    val start = (index / 2 * 2).coerceAtMost((all.size - 2).coerceAtLeast(0))
-    return all.drop(start).take(2)
-}
+internal fun Layout.project(focused: String, wide: Boolean): List<String> =
+    if (wide && focused in pair.tabs) pair.tabs else listOf(focused)
 
 internal class BrowserState(
     val core: Session,
@@ -435,7 +430,17 @@ internal class BrowserState(
         side = core.readSidebar(side.spaceId, side)
         selection.prune(side, folded)
         if (selected !in recovered && row == null) selected = ""
-        layout = core.layout(selected)
+        // Tapping the other visible pane must not replace its neighbour
+        // when an unrelated edit refreshes the sidebar.
+        val next = core.layout(selected)
+        val shown = layout
+        if (
+            shown == null ||
+                shown.gridId != next?.gridId ||
+                shown.revision != next.revision ||
+                selected !in shown.pair.tabs
+        )
+            layout = next
     }
 
     fun observe() {

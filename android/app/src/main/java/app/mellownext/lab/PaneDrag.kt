@@ -93,12 +93,14 @@ internal class PaneDrag {
         val batch = held ?: return
         val pane = target ?: return
         val prior = revision
-        val focus = if (state.wide) pane.tab.id else batch.tabs.first { it.id != pane.tab.id }.id
+        val active = state.selected
+        val added = batch.tabs.first { it.id != pane.tab.id }.id
         state.editTabs(
             batch.space,
             { splitAt(batch.space, batch.tabs, pane.tab, prior, pane.edge) },
         ) {
-            if (state.foreground) state.select(focus)
+            if (state.foreground && state.selected == active)
+                state.select(if (state.wide) pane.tab.id else added)
         }
     }
 }
