@@ -202,6 +202,8 @@ internal class MobileTab(
         get() = webAddress(url)?.host ?: ""
 
     var findText = ""
+    // Failure or cancellation only affects implicit loads of this live page.
+    var declinedEngine by mutableStateOf<Engine?>(null)
 
     private fun send(block: LiveDocument.(Session) -> Unit) {
         if (alive && !recovered) dispatch(this, block)

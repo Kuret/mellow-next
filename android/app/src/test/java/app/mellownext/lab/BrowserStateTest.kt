@@ -995,4 +995,149 @@ class BrowserStateTest {
                 restricted.close()
             }
         }
+
+    @Test
+    fun failedOrCancelledReplacementRoutesReloadAndTypedAddressToRunningEngineUntilCleared() =
+        runBrowser {
+            val id = openTab("lake.test")
+            val live = requireNotNull(current)
+            val driver = RecordingDriver()
+            live.driver = driver
+            live.committed(live.url, true)
+            live.finished(true)
+            drain()
+            assertEquals(Engine.Gecko, live.engine)
+
+            // Failed hidden replacement keeps the synced preference but suppresses implicit
+            // retries.
+            requestEngine(id, "Chromium")
+            drain()
+            val failed = requireNotNull(replacement)
+            assertEquals(Engine.Chromium, failed.engine)
+            failed.started()
+            failed.finished(false)
+            settleSwitch(failed)
+            drain()
+            assertFalse(failed.alive)
+            assertNull(replacement)
+            assertSame(live, current)
+            assertEquals("Chromium", row?.tabEngine)
+            assertEquals("Chromium", row?.requested)
+            assertEquals(Engine.Gecko, reloadEngine(requireNotNull(row)))
+
+            reload()
+            drain()
+            assertNull(replacement)
+            assertSame(live, current)
+            assertEquals(1, driver.reloads)
+
+            open("ridge.test/trail", id)
+            drain()
+            assertNull(replacement)
+            assertSame(live, current)
+            assertEquals(listOf("https://ridge.test/trail"), driver.loaded)
+
+            // Explicit re-selection clears suppression and starts a new replacement.
+            requestEngine(id, "Chromium")
+            drain()
+            val retried = requireNotNull(replacement)
+            assertEquals(Engine.Chromium, retried.engine)
+
+            // Explicit cancellation also suppresses implicit retries while keeping the preference.
+            cancelSwitch()
+            assertFalse(retried.alive)
+            assertNull(replacement)
+            assertEquals("Chromium", row?.requested)
+            assertEquals(Engine.Gecko, reloadEngine(requireNotNull(row)))
+
+            reload()
+            drain()
+            assertNull(replacement)
+            assertEquals(2, driver.reloads)
+
+            open("creek.test", id)
+            drain()
+            assertNull(replacement)
+            assertEquals(listOf("https://ridge.test/trail", "https://creek.test/"), driver.loaded)
+
+            // A remote change of effective preference clears suppression even if changed back.
+            core.perform(Action.TAB_ENGINE, id, "Inherit")
+            observe()
+            core.perform(Action.TAB_ENGINE, id, "Chromium")
+            observe()
+            reload()
+            drain()
+            val pending = requireNotNull(replacement)
+            assertEquals(Engine.Chromium, pending.engine)
+
+            // Existing behavior during a real pending launch is preserved.
+            open("peak.test", id)
+            drain()
+            assertFalse(pending.alive)
+            val updated = requireNotNull(replacement)
+            assertEquals(Engine.Chromium, updated.engine)
+            assertEquals("https://peak.test/", updated.url)
+            assertEquals(2, driver.loaded.size)
+            cancelSwitch()
+        }
+
+    @Test
+    fun suppressedSwitchStillGuardsEditedPagesOnExplicitReselectionAndStaleChoices() = runBrowser {
+        val id = openTab("editor.test")
+        val live = requireNotNull(current)
+        val driver = RecordingDriver()
+        live.driver = driver
+        live.committed(live.url, true)
+        live.finished(true)
+        live.userInput()
+        drain()
+
+        core.perform(Action.GLOBAL_ENGINE, "", "Chromium")
+        observe()
+        reload()
+        assertEquals(Card.ConfirmEngine, sheet?.card)
+        applyEngine(requireNotNull(sheet?.switch))
+        drain()
+        assertNotNull(replacement)
+
+        // Explicit cancel via Back suppresses implicit retries on the live edited page.
+        assertTrue(back())
+        assertNull(replacement)
+        assertSame(live, current)
+        assertTrue(live.alive && live.edited && !live.recovered)
+        assertEquals("Chromium", row?.requested)
+
+        reload()
+        drain()
+        assertNull(sheet)
+        assertNull(replacement)
+        assertEquals(1, driver.reloads)
+
+        open("notes.test", id)
+        drain()
+        assertNull(sheet)
+        assertNull(replacement)
+        assertEquals(listOf("https://notes.test/"), driver.loaded)
+
+        // Explicit re-selection still guards the edited page; dismissing keeps suppression intact.
+        requestEngine(id, "Chromium")
+        assertEquals(Card.ConfirmEngine, sheet?.card)
+        dismiss()
+        reload()
+        drain()
+        assertNull(sheet)
+        assertNull(replacement)
+        assertEquals(2, driver.reloads)
+
+        // Stale confirmation after a peer navigation cannot load or overwrite the new document.
+        requestEngine(id, "Chromium")
+        val stale = requireNotNull(sheet?.switch)
+        core.navigate(id, requireNotNull(row).navigationId, "https://peer.test/")
+        applyEngine(stale)
+        drain()
+        assertNull(replacement)
+        assertEquals("Inherit", side.item(id)?.tabEngine)
+        assertEquals("peer.test", side.item(id)?.host)
+        assertSame(live, tabs[recovered.single()])
+    }
 }

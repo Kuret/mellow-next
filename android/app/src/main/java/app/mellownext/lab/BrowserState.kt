@@ -426,15 +426,30 @@ internal class BrowserState(
         observe()
     }
 
+    private fun followEnginePreferences() {
+        for ((id, tab) in tabs) {
+            val declined = tab.declinedEngine ?: continue
+            val item = side.item(id) ?: continue
+            if (localEngine(item.requested, tab.engine) != declined) tab.declinedEngine = null
+        }
+    }
+
+    /**
+     * Reload and address entry stay with a working page after a failed switch. Choosing an engine
+     * from the menu still tries it immediately.
+     */
     fun reloadEngine(entry: Row): Engine {
         val tab = tabs[entry.id]?.takeIf { it.alive && it.failure == null }
-        return localEngine(entry.requested, tab?.engine)
+        val target = localEngine(entry.requested, tab?.engine)
+        if (tab == null || tab.declinedEngine != target) return target
+        return if (tab.engine == Engine.Chromium && !canUseChromium) target else tab.engine
     }
 
     private fun update(neighbor: String? = null, following: Boolean = false) {
         val space = side.spaceId
         val page = selected.takeIf { following || current?.recovered == false }
         side = core.readSidebar(space, side, page)
+        followEnginePreferences()
         if (!side.locked && space != side.spaceId) {
             selection.clear()
             if (page != null && row != null) save()
@@ -497,7 +512,7 @@ internal class BrowserState(
                 candidate.id != selected ||
                     row?.requested?.let { localEngine(it, current) } != candidate.engine
             )
-                cancelSwitch()
+                abortSwitch()
         }
         if (side.locked) {
             clearPages()
@@ -511,7 +526,7 @@ internal class BrowserState(
         previous: Boolean = false,
         following: Boolean = false,
     ) {
-        if (replacement?.id == id) cancelSwitch()
+        if (replacement?.id == id) abortSwitch()
         tabs.remove(id)
         val key = "saved-${++generation}"
         tab.recover(previous)
@@ -532,7 +547,7 @@ internal class BrowserState(
     }
 
     private fun discard(id: String) {
-        if (replacement?.id == id) cancelSwitch()
+        if (replacement?.id == id) abortSwitch()
         copies.remove(id)
         tabs.remove(id)?.destroy()
     }
@@ -568,7 +583,7 @@ internal class BrowserState(
         leaveComparison(discard = true)
         paneDrag.end()
         selection.clear()
-        cancelSwitch()
+        abortSwitch()
         tabs.values.toList().forEach { it.destroy() }
         tabs.clear()
         savedIcons = emptyMap()
@@ -639,7 +654,7 @@ internal class BrowserState(
         paneDrag.end()
         selection.clear()
         current?.exitFullscreen()
-        cancelSwitch()
+        abortSwitch()
         dismiss()
         revealing = false
     }
@@ -778,6 +793,7 @@ internal class BrowserState(
                     !foreground
             )
                 return@queue
+            current?.declinedEngine = null
             if (request.choice != null) {
                 withContext(io) { core.perform(Action.TAB_ENGINE, entry.id, request.choice) }
                 update()
@@ -808,8 +824,24 @@ internal class BrowserState(
         }
     }
 
-    fun cancelSwitch() {
+    fun cancelSwitch() = stopSwitch(suppress = foreground)
+
+    private fun abortSwitch() = stopSwitch(suppress = false)
+
+    private fun stopSwitch(suppress: Boolean) {
         val candidate = replacement ?: return
+        if (suppress) {
+            val original = tabs[candidate.id]
+            val requested = side.item(candidate.id)?.requested
+            if (
+                original != null &&
+                    original.failure == null &&
+                    requested != null &&
+                    localEngine(requested, original.engine) == candidate.engine
+            ) {
+                original.declinedEngine = candidate.engine
+            }
+        }
         replacement = null
         candidate.destroy()
     }
@@ -827,11 +859,11 @@ internal class BrowserState(
                     row?.requested?.let { localEngine(it, original.engine) } != candidate.engine ||
                     !foreground
             ) {
-                cancelSwitch()
+                abortSwitch()
                 return@queue
             }
             if (!candidate.canReplace) {
-                cancelSwitch()
+                stopSwitch(suppress = true)
                 message =
                     "Couldn’t open this page in ${candidate.engine}. The original is still open."
                 return@queue
@@ -869,7 +901,7 @@ internal class BrowserState(
     fun focus(id: String) {
         if (id == selected || id !in panes || id !in tabs) return
         current?.exitFullscreen()
-        cancelSwitch()
+        abortSwitch()
         selected = id
         tabs[id]?.lastUsed = ++generation
         save()
@@ -881,11 +913,12 @@ internal class BrowserState(
             return
         }
         current?.exitFullscreen()
-        cancelSwitch()
+        abortSwitch()
         dismiss()
         selection.clear()
         choices[side.spaceId] = selected
         side = core.readSidebar(id)
+        followEnginePreferences()
         selected =
             choices[side.spaceId]?.takeIf { side.item(it) != null || it in recovered }.orEmpty()
         layout = core.layout(selected)
@@ -1158,6 +1191,7 @@ internal class BrowserState(
         dismiss()
         queue {
             withContext(io) { core.perform(action, id, value) }
+            if (action == Action.TAB_ENGINE) tabs[id]?.declinedEngine = null
             update()
             if (action == Action.TAB_ENGINE && id == selected) changeEngine(id)
         }
