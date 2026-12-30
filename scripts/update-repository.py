@@ -14,7 +14,7 @@ from pathlib import Path
 
 import release_gecko
 import release_ladybird
-from release_android import version_code
+from release_android import check_stable, version_code
 
 ROOT = Path(__file__).resolve().parent.parent
 NAMES = json.loads((ROOT / "crates/update/products.json").read_text())
@@ -193,6 +193,10 @@ def checked_inputs(paths, channel):
 def create(args, work):
     # Only the listed regular files enter the repository. No folder walks
     # through a build or key directory, and no references to mutable files.
+    if args.android_cert_sha256 is not None and (
+        args.channel != "stable" or not any(PRODUCTS.get(p.name) == "android" for p in args.package)
+    ):
+        raise ValueError("Use --android-cert-sha256 with a stable Android APK.")
     packages = work / "packages"
     packages.mkdir()
     repo = work / "repository"
@@ -202,6 +206,8 @@ def create(args, work):
         copy = packages / name
         shutil.copyfile(path, copy)
         check_contents(copy, product, args.build)
+        if product == "android" and args.channel == "stable":
+            check_stable(copy, args.build, args.android_cert_sha256, args.root.read_bytes())
         expected[product] = (name, digest(copy))
 
     command = [
@@ -307,6 +313,10 @@ def main():
         help="Local signing key for a release role. Repeat for each key.",
     )
     parser.add_argument("--channel", choices=("preview", "stable"), required=True)
+    parser.add_argument(
+        "--android-cert-sha256",
+        help="SHA-256 fingerprint of the trusted app signing certificate for stable Android releases.",
+    )
     parser.add_argument(
         "--build", required=True, type=number, help="Build number of these packages"
     )
