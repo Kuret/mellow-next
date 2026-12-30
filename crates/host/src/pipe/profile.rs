@@ -1128,6 +1128,7 @@ fn supervise(
         None
     };
     let label = backend.label();
+    let saved_chromium = lease.is_some() && matches!(backend, Backend::Chromium { .. });
     let dir = TemporaryHome::new(label)?;
     let staging = dir.path().join("transfers");
     std::fs::create_dir(&staging)?;
@@ -1292,7 +1293,29 @@ fn supervise(
             let _ = retire.try_send(());
             break;
         }
-        if let Some(status) = child.try_wait()? {
+        let disconnected = frames.is_finished() || commands.is_finished();
+        let mut exit = child.try_wait()?;
+        if saved_chromium && disconnected && exit.is_none() {
+            // The profile check can close the pipes just before the OS
+            // publishes the exit code. Only wait on a broken connection.
+            let deadline = Instant::now() + Duration::from_millis(250);
+            while exit.is_none() && !hub.stop.load(Ordering::Acquire) && Instant::now() < deadline {
+                thread::park_timeout(Duration::from_millis(10));
+                exit = child.try_wait()?;
+            }
+        }
+        if let Some(status) = exit {
+            if saved_chromium {
+                match status.code() {
+                    Some(mellow_surface::CHROMIUM_PROFILE_NEWER) => bail!(
+                        "A newer Chromium version used this site data. Update Mellow Next or choose another engine."
+                    ),
+                    Some(mellow_surface::CHROMIUM_PROFILE_UNVERIFIED) => bail!(
+                        "Couldn’t check the Chromium version for this site data. Check the disk or choose another engine."
+                    ),
+                    _ => {}
+                }
+            }
             bail!("{label} stopped ({status}).")
         }
         if let Some(check) = hub.renderer.get() {
@@ -1300,7 +1323,7 @@ fn supervise(
         }
         // A release can race the loop condition above. If the writer
         // just sent Shutdown, still allow the process to flush its store.
-        if frames.is_finished() || commands.is_finished() {
+        if disconnected {
             if hub.stop.load(Ordering::Acquire) {
                 break;
             }

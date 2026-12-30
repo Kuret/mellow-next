@@ -233,29 +233,41 @@ fn gecko_partition_zoom() -> Result<()> {
     check_gecko_zoom(Tab { host, seen: vec![] }, &url)
 }
 fn rejected_chromium_store(store: mellow_sites::Store) -> Result<()> {
+    rejected_store(store, |profile, url, size| {
+        profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)
+    })?;
+    Ok(())
+}
+
+pub(super) fn rejected_store(
+    store: mellow_sites::Store,
+    launch: impl FnOnce(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<String> {
     let observer = TcpListener::bind("127.0.0.1:0")?;
     observer.set_nonblocking(true)?;
     let mut profile = SiteData::saved(store);
-    let host = profile.chromium(
-        env::var("MELLOW_CEF_OSR")?.into(),
+    let host = launch(
+        &mut profile,
         format!("http://{}/private", observer.local_addr()?),
         Size::new(720, 460),
-        true,
     )?;
     let start = Instant::now();
-    while host.error().is_none() {
+    let reason = loop {
+        if let Some(reason) = host.error() {
+            break reason;
+        }
         ensure!(
             start.elapsed() < Duration::from_secs(8),
-            "Chromium did not reject the profile."
+            "The engine did not reject the profile."
         );
         thread::sleep(Duration::from_millis(8));
-    }
+    };
     drop((host, profile));
     assert_eq!(
         observer.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
-    Ok(())
+    Ok(reason)
 }
 
 #[test]
@@ -281,6 +293,73 @@ fn browser_refuses_a_long_windows_path_before_loading() -> Result<()> {
     std::fs::create_dir(&long)?;
     let store = mellow_sites::Store::reserve(&long, mellow_model::Id::new_v4())?;
     rejected_chromium_store(store)
+}
+
+fn incompatible_profile(
+    engine: mellow_sites::Engine,
+    name: &str,
+    marker: &str,
+    reason: &str,
+    launch: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>,
+) -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(home.path(), mellow_model::Id::new_v4())?;
+    let lease = store.claim(engine)?;
+    let path = lease.path().join(name);
+    std::fs::write(&path, marker)?;
+    drop(lease);
+    let actual = rejected_store(store.clone(), &launch)?;
+    ensure!(actual.contains(reason), "{actual}");
+    assert_eq!(std::fs::read_to_string(&path)?, marker);
+    assert_eq!(std::fs::read_dir(path.parent().unwrap())?.count(), 1);
+    std::fs::remove_file(path)?;
+    // No requests and no automatic fallback. A compatible build can
+    // still open the same profile.
+    let site = Site::new(String::new())?;
+    let mut owner = SiteData::saved(store);
+    let host = launch(
+        &mut owner,
+        format!("{}/read-state", site.origin),
+        Size::new(720, 460),
+    )?;
+    Tab { host, seen: vec![] }.title("Ready guest - - - - -")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the Chromium helper"]
+fn browser_refuses_a_newer_profile_before_loading() -> Result<()> {
+    incompatible_profile(
+        mellow_sites::Engine::Chromium,
+        "Mellow Chromium Version",
+        "999.0.1.1\n",
+        "newer Chromium",
+        |profile, url, size| profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true),
+    )
+}
+
+#[test]
+#[ignore = "requires the Chromium helper"]
+fn browser_refuses_a_damaged_profile_version_before_loading() -> Result<()> {
+    incompatible_profile(
+        mellow_sites::Engine::Chromium,
+        "Mellow Chromium Version",
+        "158.",
+        "check the Chromium version",
+        |profile, url, size| profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true),
+    )
+}
+
+#[test]
+#[ignore = "requires the Gecko helper"]
+fn gecko_refuses_a_newer_profile_before_loading() -> Result<()> {
+    incompatible_profile(
+        mellow_sites::Engine::Gecko,
+        "compatibility.ini",
+        "[Compatibility]\nLastVersion=999.0.1_123/123\n",
+        "newer Gecko",
+        |profile, url, size| profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size),
+    )
 }
 
 #[test]
