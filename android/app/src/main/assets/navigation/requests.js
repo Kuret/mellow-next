@@ -232,3 +232,12 @@ browser.runtime.onMessage.addListener((message, sender) => {
     rememberRewrite(sender.tab.id, sender.documentId, sender.url, entry);
   }
 });
+
+// A frame may only tell its own top document that it was edited. The browser
+// drops the message if that document has left the tab.
+browser.runtime.onMessage.addListener((message, sender) => {
+  if (sender.id !== browser.runtime.id || !sender.tab || sender.tab.incognito ||
+      !(sender.frameId > 0) || message?.type !== "frame-edited" ||
+      typeof message.top !== "string" || !message.top) return;
+  browser.tabs.sendMessage(sender.tab.id, "frame-edited", {documentId: message.top}).catch(() => {});
+});

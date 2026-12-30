@@ -18,14 +18,20 @@
   };
   let edited = false;
   let shared = false;
+  const markEdited = () => {
+    if (edited) return;
+    edited = true;
+    reportEdit();
+  };
   const mark = event => {
-    if (!edited && event.isTrusted) {
-      edited = true;
-      reportEdit();
-    }
+    if (event.isTrusted) markEdited();
   };
   window.addEventListener("input", mark, true);
   window.addEventListener("change", mark, true);
+  // Our background script relays edits from this document's embedded frames.
+  browser.runtime.onMessage.addListener((message, sender) => {
+    if (sender.id === browser.runtime.id && message === "frame-edited") markEdited();
+  });
   // A cached document returns with its fields, but the app sees a new visit.
   window.addEventListener("pageshow", event => {
     if (!event.isTrusted || !event.persisted) return;

@@ -14,16 +14,26 @@ const source = (name) =>
     "utf8",
   );
 
-function background() {
+function background(relayed = []) {
   const events = {};
   const register = (name) => ({
     addListener(fn) {
       events[name] = fn;
     },
   });
+  const asks = [];
+  events.ask = (message, from) => {
+    const replies = asks.map((fn) => fn(message, from));
+    return replies.find((reply) => reply !== undefined);
+  };
   const browser = {
-    runtime: { id: "local", onMessage: register("ask") },
-    tabs: { onRemoved: register("close") },
+    runtime: { id: "local", onMessage: { addListener: (fn) => asks.push(fn) } },
+    tabs: {
+      onRemoved: register("close"),
+      sendMessage: async (...args) => {
+        relayed.push(structuredClone(args));
+      },
+    },
     webNavigation: { onCommitted: register("commit") },
     webRequest: {
       onBeforeRequest: register("start"),
@@ -509,6 +519,7 @@ test("address rewrites preserve visit proof only for verified unedited documents
     let currentUrl = url;
     const browser = {
       runtime: {
+        onMessage: { addListener() {} },
         sendNativeMessage: async (target, event) =>
           nativeEvents.push([target, event]),
         sendMessage: async (message) => {
@@ -626,6 +637,7 @@ test("the content script only reports a method or a trusted edit", async () => {
   window.top = window;
   const browser = {
     runtime: {
+      onMessage: { addListener() {} },
       sendNativeMessage: async (target, event) => sent.push([target, event]),
       sendMessage: async (message) => {
         messages.push(message);
@@ -667,6 +679,7 @@ test("the content script only reports a method or a trusted edit", async () => {
   vm.runInNewContext(source("document.js"), {
     browser: {
       runtime: {
+        onMessage: { addListener() {} },
         sendNativeMessage: async (target, event) =>
           brokenSent.push([target, event]),
         sendMessage: async (message) => {
@@ -692,8 +705,15 @@ function editedDocument(share, reply = () => undefined) {
     },
   };
   window.top = window;
+  let relay;
   const browser = {
     runtime: {
+      id: "local",
+      onMessage: {
+        addListener(fn) {
+          relay = fn;
+        },
+      },
       sendNativeMessage(target, event) {
         assert.equal(target, "mellow_navigation");
         sent.push(event);
@@ -703,7 +723,7 @@ function editedDocument(share, reply = () => undefined) {
     },
   };
   vm.runInNewContext(source("document.js"), { browser, window });
-  return { sent, events };
+  return { sent, events, relay };
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -750,6 +770,159 @@ test("an edit repeats only when the app asks for it after the address", async ()
   await settle();
   assert.deepEqual(sent, ["edited", "edited"]);
   assert.equal(waiting.length, 0);
+});
+
+// The mock has no sendNativeMessage, so a frame that tries to use it fails.
+function embeddedFrame({ top = {}, getDocumentId = () => "top-document" } = {}) {
+  const sent = [];
+  const events = {};
+  const window = {
+    addEventListener(key, fn) {
+      events[key] = fn;
+    },
+  };
+  window.top = top ?? window;
+  const browser = {
+    runtime: {
+      getDocumentId(target) {
+        assert.equal(target, window.top);
+        return getDocumentId();
+      },
+      sendMessage: async (message) => {
+        sent.push(structuredClone(message));
+      },
+    },
+  };
+  const document = {};
+  let written;
+  class MutationObserver {
+    constructor(fn) {
+      written = fn;
+    }
+    observe(target, options) {
+      assert.equal(target, document);
+      assert.deepEqual({ ...options }, { childList: true });
+    }
+  }
+  vm.runInNewContext(source("frame.js"), { browser, window, document, MutationObserver });
+  return {
+    sent,
+    events,
+    write() {
+      for (const key of Object.keys(events)) delete events[key];
+      written();
+    },
+  };
+}
+
+test("a frame only names its top document after a trusted edit", async () => {
+  const report = { type: "frame-edited", top: "top-document" };
+  for (const key of ["input", "change"]) {
+    const { sent, events } = embeddedFrame();
+    events.pageshow({ isTrusted: true, persisted: true });
+    events[key]({ isTrusted: false, data: "sensitive" });
+    assert.deepEqual(sent, []);
+    events[key]({ isTrusted: true, data: "sensitive", target: { value: "sensitive" } });
+    events.input({ isTrusted: true });
+    events.change({ isTrusted: true });
+    assert.deepEqual(sent, [report]);
+    events.pageshow({ isTrusted: false, persisted: true });
+    events.pageshow({ isTrusted: true, persisted: false });
+    assert.deepEqual(sent, [report]);
+    events.pageshow({ isTrusted: true, persisted: true });
+    assert.deepEqual(sent, [report, report]);
+  }
+  // An editor that writes its frame removes the listeners, not the edit.
+  const editor = embeddedFrame();
+  editor.write();
+  editor.events.input({ isTrusted: true });
+  editor.write();
+  editor.events.input({ isTrusted: true });
+  assert.deepEqual(editor.sent, [report]);
+  editor.events.pageshow({ isTrusted: true, persisted: true });
+  assert.deepEqual(editor.sent, [report, report]);
+  // The top document has its own script. A departed one has no ID.
+  assert.deepEqual(embeddedFrame({ top: null }).events, {});
+  const departed = embeddedFrame({
+    getDocumentId() {
+      throw new Error("unavailable");
+    },
+  });
+  assert.deepEqual(departed.events, {});
+});
+
+test("the background passes a frame edit only to the document it names", async () => {
+  const relayed = [];
+  const { start, response, ask } = background(relayed);
+  const frame = { ...sender, frameId: 3, documentId: "frame-document", url: "https://pay.test/" };
+  const edit = { type: "frame-edited", top: sender.documentId };
+  assert.equal(ask({ ...edit, url: "https://pay.test/", value: "sensitive" }, frame), undefined);
+  assert.deepEqual(relayed, [[7, "frame-edited", { documentId: sender.documentId }]]);
+  for (const other of [
+    { id: "other" },
+    { tab: undefined },
+    { tab: { id: 7, incognito: true } },
+    { frameId: 0 },
+    { frameId: undefined },
+  ]) {
+    ask(edit, { ...frame, ...other });
+  }
+  for (const message of [null, "frame-edited", { type: "frame-edited" }, { ...edit, top: 7 }]) {
+    ask(message, frame);
+  }
+  assert.equal(relayed.length, 1);
+
+  // A frame still can't claim a GET, read the icon proof or register an entry.
+  start(nav);
+  response(nav);
+  for (const message of [methodQuery, "icon", { type: "entry", entry: "e-frame" }]) {
+    assert.equal(ask(message, frame), undefined);
+  }
+  assert.equal(relayed.length, 1);
+  assert.equal(await ask(methodQuery, sender), true);
+});
+
+test("the top document reports a frame edit once and again after a cached return", async () => {
+  const restore = { isTrusted: true, persisted: true };
+  const { sent, events, relay } = editedDocument(true);
+  await settle();
+  relay("frame-edited", { id: "other" });
+  for (const message of ["get", "edited", "icon:AAAA", { type: "frame-edited" }]) {
+    relay(message, { id: "local" });
+  }
+  assert.deepEqual(sent, ["get"]);
+  assert.equal(relay("frame-edited", { id: "local" }), undefined);
+  relay("frame-edited", { id: "local" });
+  events.input({ isTrusted: true });
+  assert.deepEqual(sent, ["get", "edited"]);
+  events.pageshow(restore);
+  assert.deepEqual(sent, ["get", "edited", "get", "edited"]);
+
+  // A form result stays local when one of its frames is edited.
+  const local = editedDocument(false);
+  await settle();
+  local.relay("frame-edited", { id: "local" });
+  local.events.pageshow(restore);
+  assert.deepEqual(local.sent, ["edited", "edited"]);
+});
+
+test("only the edit script runs in frames and permissions stay the same", () => {
+  const manifest = JSON.parse(source("manifest.json"));
+  const embedded = manifest.content_scripts.filter((script) => script.all_frames);
+  assert.deepEqual(
+    embedded.map((script) => script.js),
+    [["frame.js"]],
+  );
+  assert.equal(manifest.incognito, "not_allowed");
+  assert.deepEqual(manifest.permissions, [
+    "geckoViewAddons",
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "webRequest",
+    "webNavigation",
+    "https://*/*",
+    "http://*/*",
+  ]);
 });
 
 async function iconTrial(options = {}) {
