@@ -401,7 +401,7 @@ async fn connected(
                     }
                     // If the transfer is interrupted, unavailable or invalid,
                     // request replay with the original journal overlap.
-                    let _ = checkpoint::join(shared, profile, cursor).await;
+                    let _ = checkpoint::join(shared, profile, cursor, &catch_up).await;
                     cursor = shared.db.lock().unwrap().received();
                     verify_tip = cursor != 0;
                     send(
