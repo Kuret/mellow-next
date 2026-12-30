@@ -22,7 +22,7 @@ internal const val ZEN_READ_FALLBACK = "Couldn’t read this file. Choose a Zen 
 internal const val ZEN_PAIR_READ_FALLBACK =
     "Couldn’t read one of these files. Choose the Zen snapshot and its session file again."
 internal const val ZEN_OPEN_TABS_READ_FALLBACK =
-    "Couldn’t read this file. Choose a copy of sessionstore.jsonlz4 or a Zen session backup."
+    "Couldn’t read this file. Choose a copy of sessionstore.jsonlz4 from the same Zen profile."
 
 internal fun validZenUri(uri: Uri): Boolean =
     uri.scheme == ContentResolver.SCHEME_CONTENT &&

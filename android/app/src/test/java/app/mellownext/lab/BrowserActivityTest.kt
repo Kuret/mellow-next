@@ -1055,7 +1055,7 @@ class BrowserActivityTest {
             }
             compose.waitUntil(10000) {
                 compose
-                    .onAllNodesWithText("Open tabs file · 1 new · ", substring = true)
+                    .onAllNodesWithText("Session file · 1 new · ", substring = true)
                     .fetchSemanticsNodes()
                     .isNotEmpty()
             }
@@ -1168,7 +1168,7 @@ class BrowserActivityTest {
             }
             compose.waitUntil(10000) {
                 compose
-                    .onAllNodesWithText("Open tabs file · 1 new · ", substring = true)
+                    .onAllNodesWithText("Session file · 1 new · ", substring = true)
                     .fetchSemanticsNodes()
                     .isNotEmpty()
             }

@@ -155,7 +155,7 @@ class ProtectedActivityTest {
             compose.onNodeWithText("Locked Space 1 · Field itinerary").performClick()
             waitFor("Import")
             compose
-                .onNodeWithText("Open tabs file · 1 new · ", substring = true)
+                .onNodeWithText("Session file · 1 new · ", substring = true)
                 .assertIsDisplayed()
             compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
             assertTrue(root.sidebar().rows.isEmpty())

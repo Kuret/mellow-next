@@ -1478,8 +1478,9 @@ class MobileWindowTest {
                 }
             }
             compose
-                .onNodeWithText("Open tabs file · 0 new · ", substring = true)
+                .onNodeWithText("Session file · 0 new · ", substring = true)
                 .assertIsDisplayed()
+            compose.onRoot().saveScreen("zen-pair")
             compose
                 .onNodeWithText("The only new tabs were pinned in Zen.", substring = true)
                 .assertDoesNotExist()

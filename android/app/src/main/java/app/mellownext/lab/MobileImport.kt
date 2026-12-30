@@ -275,8 +275,8 @@ private fun ColumnScope.Review(
         Spacer(Modifier.height(6.dp))
         r.openTabs?.let { count ->
             val detail =
-                openDate?.let { "Open tabs file · $count new · $it" }
-                    ?: "Open tabs file · $count new"
+                openDate?.let { "Session file · $count new · $it" }
+                    ?: "Session file · $count new"
             InfoLine(R.drawable.ic_file_up, detail)
         }
         if (r.existing > 0u)
