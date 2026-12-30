@@ -18,17 +18,20 @@ use std::cell::RefCell;
 
 const WATCH: &str = r#"
 (() => {
-    let reported = false;
+    let edited = false;
+    const report = () => window.webkit.messageHandlers.mellowEdited.postMessage(1);
     const mark = event => {
-        if (reported || !event.isTrusted) return;
-        reported = true;
-        window.webkit.messageHandlers.mellowEdited.postMessage(1);
+        if (edited || !event.isTrusted) return;
+        edited = true;
+        report();
     };
     for (const kind of ["beforeinput", "input", "change"]) {
         window.addEventListener(kind, mark, true);
     }
+    // A restored document keeps its fields, but its commit clears the draft
+    // mark. WebKit sends that commit before pageshow, so report it again.
     window.addEventListener("pageshow", e => {
-        if (e.isTrusted && e.persisted) reported = false;
+        if (edited && e.isTrusted && e.persisted) report();
     }, true);
 })();
 "#;
