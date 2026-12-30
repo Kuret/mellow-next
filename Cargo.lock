@@ -4365,6 +4365,7 @@ dependencies = [
  "tokio-tungstenite",
  "unicode-normalization",
  "url",
+ "uuid",
  "webpki-roots 1.0.12",
  "zeroize",
 ]
