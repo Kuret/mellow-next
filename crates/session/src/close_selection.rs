@@ -35,7 +35,7 @@ impl Session {
         }
         let title = format!("Close {} tabs?", tabs.len());
         let detail = if self.paired {
-            "These tabs will close on all linked devices. Choose “Reopen closed tab” here to reopen them together."
+            "These tabs will close on all linked devices. Choose “Reopen closed tab” to restore the group."
         } else {
             "Choose “Reopen closed tab” to restore these tabs together."
         };
