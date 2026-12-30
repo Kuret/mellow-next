@@ -32,6 +32,7 @@ experimental-ubo = ["dep:sha2", "dep:libloading", "dep:rustix", "dep:windows-sys
 
 [dependencies]
 anyhow = "1"
+tempfile = "3"
 mellow-surface = { path = "../../crates/surface" }
 mellow-blocking = { path = "../../crates/blocking" }
 url = "2"
