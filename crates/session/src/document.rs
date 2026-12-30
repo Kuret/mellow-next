@@ -152,7 +152,7 @@ impl Document {
     }
 
     pub fn reconcile(&mut self, core: &Session) -> Change {
-        let Some(visit) = &self.visit else {
+        let Some(visit) = &mut self.visit else {
             return Change::Unchanged;
         };
         let snapshot = core.visible_snapshot();
@@ -167,21 +167,34 @@ impl Document {
             return Change::Retire;
         }
         if let Ok(id) = visit.id.parse()
-            && let Some(data) = model.tab(id)
-            && data.url.revision.to_string() == visit.navigation_id
+            && let Some(tab) = model.tab(id)
         {
-            if model.nodes[&id].parent.value != Parent::Essentials
-                && let Some(space) = model.space_of(id)
-            {
-                self.origin = Some(Origin {
-                    scope: core.files.binding.stream.scope,
-                    space,
-                });
+            let revision = tab.url.revision.to_string();
+            let current = revision == visit.navigation_id;
+            let same_get = self.has_commit
+                && !self.private_result
+                && self.url == visit.url
+                && self.url == tab.url.value;
+            if current || (same_get && !snapshot.replaying) {
+                if !current {
+                    // Simultaneous undo can yield the same tab and address
+                    // with a different winning operation. Keep scroll, Back
+                    // and drafts, but never republish from the old load.
+                    visit.navigation_id = revision;
+                    self.following = true;
+                    self.record = false;
+                    self.may_cache_icon = false;
+                }
+                if model.nodes[&id].parent.value != Parent::Essentials
+                    && let Some(space) = model.space_of(id)
+                {
+                    self.origin = Some(Origin {
+                        scope: core.files.binding.stream.scope,
+                        space,
+                    });
+                }
+                return Change::Unchanged;
             }
-            return Change::Unchanged;
-        }
-        let replacement = visit.id.parse().ok().and_then(|id| model.tab(id));
-        if let Some(tab) = replacement {
             // A checkpoint and every batch before the first watermark can
             // still be superseded. Never give these URLs to an active engine.
             // A lock or close still retires the current document immediately.
@@ -484,6 +497,77 @@ mod tests {
             "https://mobile.example/next"
         );
         assert_eq!(core.recent().len(), 1);
+    }
+
+    #[test]
+    fn matching_get_keeps_its_live_document_when_a_peer_wins_the_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        for draft in [true, false] {
+            let mut page = tab(&core);
+            let before = page.visit.clone().unwrap();
+            page.committed(&core, before.url.clone(), true);
+            page.dirty = draft;
+            let other = core
+                .navigate(
+                    before.id.clone(),
+                    before.navigation_id.clone(),
+                    "https://second.example/".into(),
+                )
+                .unwrap();
+            let winner = core
+                .navigate(other.id, other.navigation_id, before.url.clone())
+                .unwrap();
+            assert_ne!(before.navigation_id, winner.navigation_id);
+            assert_eq!(page.reconcile(&core), Change::Unchanged);
+            assert_eq!(page.navigation_id(), Some(winner.navigation_id.as_str()));
+            assert_eq!(page.dirty, draft);
+            assert!(!page.detached() && !page.should_follow() && !page.was_replaced());
+            let saved = core.sidebar().pending;
+            page.title_changed(&core, &winner.url, "Late title".into());
+            page.loaded(&core, true);
+            assert!(!page.remember_icon(&core, &winner.url, 2, 2, vec![0; 16]));
+            assert_eq!(core.sidebar().pending, saved);
+            assert!(core.recent().is_empty());
+
+            page.local_action();
+            page.committed(&core, "https://third.example/".into(), true);
+            assert_eq!(
+                core.current_visit(before.id).unwrap().url,
+                "https://third.example/"
+            );
+        }
+    }
+
+    #[test]
+    fn matching_address_alone_cannot_adopt_an_uncommitted_or_private_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        for private in [true, false] {
+            let mut page = tab(&core);
+            let before = page.visit.clone().unwrap();
+            if private {
+                page.committed(&core, before.url.clone(), false);
+            }
+            let other = core
+                .navigate(
+                    before.id,
+                    before.navigation_id,
+                    "https://second.example/".into(),
+                )
+                .unwrap();
+            core.navigate(other.id, other.navigation_id, before.url)
+                .unwrap();
+            assert_eq!(
+                page.reconcile(&core),
+                if private {
+                    Change::Preserve
+                } else {
+                    Change::Retire
+                }
+            );
+            assert!(page.detached());
+        }
     }
 
     #[test]
