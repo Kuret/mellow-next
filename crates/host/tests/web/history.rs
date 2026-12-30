@@ -349,3 +349,95 @@ pub(super) async fn form_check(open: impl Fn(&str) -> Result<Tab>) -> Result<()>
     }
     Ok(())
 }
+
+pub const BFCACHE_FORM: &[u8] = br#"<!doctype html><meta charset=utf-8>
+<title>Form ready</title>
+<style>body{margin:0;background:#1470d0}input,a{box-sizing:border-box;display:block;width:220px;height:50px;margin:0}</style>
+<input id=field type=text><a href="/bfcache-clean">Clean</a>
+<script>
+  let restores = 0;
+  field.oninput = e => { if (e.isTrusted) document.title = "Form edited" };
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  addEventListener("pageshow", e => {
+    if (e.persisted) document.title = "Restored " + ++restores + (field.value ? " draft" : " empty");
+  });
+</script>"#;
+
+pub const BFCACHE_CLEAN: &[u8] = br#"<!doctype html><title>Clean ready</title>
+<style>body{background:#b3ca81}</style>"#;
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_bfcache_edited() -> Result<()> {
+    restored_draft(Tab::gecko)
+}
+
+pub(super) fn restored_draft(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
+    const SAMPLE: &str = "ridge-7391";
+    let site = Site::new(String::new())?;
+    let form = format!("{}/bfcache-form", site.origin);
+    let clean = format!("{}/bfcache-clean", site.origin);
+    let mut tab = open(&form)?;
+
+    // Read the stream in order. A dirty flag before Address is cleared by
+    // the commit, even if both events arrived in the same batch.
+    let loaded = |tab: &mut Tab, url: &str, title: &str, edited: bool| -> Result<()> {
+        let start = Instant::now();
+        let mut committed = false;
+        let mut titled = false;
+        let mut marked = false;
+        loop {
+            for event in tab.host.events() {
+                ensure!(!format!("{event:?}").contains(SAMPLE));
+                match event {
+                    E::Address {
+                        url: at,
+                        share: true,
+                        same_document: false,
+                    } if at == url => {
+                        committed = true;
+                        marked = false;
+                    }
+                    E::Edited if committed => marked = true,
+                    E::Edited if url == form => bail!("Edit arrived before the form's address"),
+                    E::Title {
+                        url: at,
+                        title: text,
+                    } if at == url && text == title => titled = true,
+                    _ => {}
+                }
+            }
+            ensure!(!marked || edited, "Unexpected edit at {title}");
+            if committed && titled && marked == edited {
+                return tab.painted(if url == form {
+                    [208, 112, 20, 255]
+                } else {
+                    [129, 202, 179, 255]
+                });
+            }
+            if let Some(reason) = tab.host.error() {
+                bail!("{reason}")
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(8),
+                "Waiting for {title}: committed={committed} titled={titled} edited={marked}"
+            );
+            thread::sleep(Duration::from_millis(8));
+        }
+    };
+    loaded(&mut tab, &form, "Form ready", false)?;
+    for (title, edited) in [("Restored 1 empty", false), ("Restored 2 draft", true)] {
+        if edited {
+            tab.click(25.);
+            tab.host.web(A::Text(SAMPLE.into()));
+            tab.wait(|e| matches!(e, E::Edited))?;
+            tab.title("Form edited")?;
+            ensure!(!format!("{:?}", tab.seen).contains(SAMPLE));
+        }
+        tab.click(75.);
+        loaded(&mut tab, &clean, "Clean ready", false)?;
+        tab.host.web(A::Back);
+        loaded(&mut tab, &form, title, edited)?;
+    }
+    Ok(())
+}

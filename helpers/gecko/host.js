@@ -195,7 +195,7 @@ function startView({ extension, action }, owners) {
     ? pageDialogs(view, (open) => input.setDialog(open))
     : null;
   const uploads = attached
-    ? fileChooser(view, attached.transfers.directory)
+    ? fileChooser(view, attached.transfers.directory, (doc) => input.edited(doc))
     : null;
   const media = attached?.media?.(
     browser,
@@ -400,6 +400,7 @@ function startView({ extension, action }, owners) {
         checking = { visit, windowId: source?.innerWindowId };
         const localReload = !!(flags & wp.LOCATION_CHANGE_RELOAD) && !share;
         committedWindowId = null;
+        input.committed(null);
         current = "";
         share = false;
         try {

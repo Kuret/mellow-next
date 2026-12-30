@@ -14,6 +14,25 @@ function makeInput(view, protection, tools, beforeDispatch) {
   let nextField = 0;
   let committedDocument = null;
 
+  // Back can restore a whole document without another input event.
+  // Keep only its top-level window ID, even for an edit in a subframe.
+  const drafts = new Set();
+  function edited(source) {
+    const id = source?.topWindowContext?.innerWindowId;
+    if (
+      !source?.isCurrentGlobal ||
+      !source.isActiveInTab ||
+      !id ||
+      id !== browser.browsingContext?.currentWindowGlobal?.innerWindowId
+    )
+      return;
+    drafts.delete(id);
+    drafts.add(id);
+    if (drafts.size > 128) drafts.delete(drafts.values().next().value);
+    // An early edit waits for the method query and Address.
+    if (id === committedDocument) emit("Edited");
+  }
+
   // Autofocus can precede the reply to the parent’s IsGet query. Retain
   // that focus, but never offer its handle to the previous address.
   function publishField() {
@@ -123,7 +142,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
       const rect = view.compositionBounds(data);
       if (rect) emit({ CompositionBounds: rect });
     } else if (name === "Edited") {
-      emit("Edited");
+      edited(source);
     } else if (name === "Refused") {
       emit("Refused");
     } else if (
@@ -370,8 +389,10 @@ function makeInput(view, protection, tools, beforeDispatch) {
       // the document, and a real navigation cancels it at location change.
       permittedUntil = contextUntil = 0;
     },
+    edited,
     committed(windowId) {
       committedDocument = windowId;
+      if (drafts.has(windowId)) emit("Edited");
       publishField();
     },
     reset() {

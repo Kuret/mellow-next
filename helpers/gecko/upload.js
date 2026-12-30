@@ -68,7 +68,7 @@ function installFilePicker(owners) {
     );
 }
 
-function fileChooser(view, directory) {
+function fileChooser(view, directory, edited) {
   let next = 0,
     hidden = false,
     active = null,
@@ -147,7 +147,7 @@ function fileChooser(view, directory) {
     emit({
       Upload: { Closed: { id: pending.id, selected: files.length > 0 } },
     });
-    if (files.length) emit("Edited");
+    if (files.length) edited(pending.document);
     pending.callback(files);
   }
   function cancel() {

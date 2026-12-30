@@ -60,7 +60,9 @@ function fixture() {
       reader: { changed() {} },
       find: { reset() {} },
       view: { active: browser, wake() {}, menu: { hide() {} } },
-      emit({ Address, SignInField }) {
+      emit(message) {
+        if (message === "Edited") events.push(message);
+        const { Address, SignInField } = message;
         if (Address) events.push(structuredClone(Address));
         if (SignInField !== undefined) events.push(SignInField);
       },
@@ -94,7 +96,14 @@ function fixture() {
       serial,
       browser.browsingContext.currentWindowGlobal,
     );
-  return { visit, events, focus, context: browser.browsingContext };
+  const edit = (id, flags = {}) =>
+    report(browser, "Edited", null, {
+      topWindowContext: { innerWindowId: id },
+      isCurrentGlobal: true,
+      isActiveInTab: true,
+      ...flags,
+    });
+  return { visit, events, focus, edit, context: browser.browsingContext };
 }
 
 test("a reload preserves a local receipt until a separate navigation", async () => {
@@ -267,4 +276,30 @@ test("repeated observations of one pending document can still confirm a GET", as
   resolve(true);
   await first;
   assert.deepEqual(events.map((e) => e.share), [true]);
+});
+
+test("Back reasserts edits only for the restored document, after its address", async () => {
+  const { visit, edit, events } = fixture();
+  await visit(11, "form", () => true);
+  edit(11);
+  await visit(12, "form", () => true);
+  edit(11);
+  edit(12, { isActiveInTab: false });
+  edit(12, { isCurrentGlobal: false });
+  await visit(11, "form", () => true);
+  await visit(11, "review", () => true, true);
+  assert.deepEqual(events.map(e => e.share ?? e), [true, "Edited", true, true, "Edited", true]);
+});
+
+test("input during a method check waits for the correct commit without promoting a receipt", async () => {
+  const { visit, edit, events } = fixture();
+  let resolve;
+  const pending = visit(11, "receipt", () => new Promise(reply => { resolve = reply; }));
+  edit(11);
+  assert.deepEqual(events, []);
+  resolve(false);
+  await pending;
+  await visit(12, "next", () => true);
+  await visit(11, "receipt", () => true);
+  assert.deepEqual(events.map(e => e.share ?? e), [false, "Edited", true, false, "Edited"]);
 });

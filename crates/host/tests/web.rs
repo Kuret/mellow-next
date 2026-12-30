@@ -238,6 +238,8 @@ impl Site {
                         "/long-reader" => format!("<!doctype html><title>Gazetteer</title><main>{}<button autofocus>Last entry</button></main>", "<p>Other towns</p>".repeat(480)).into_bytes(),
                         "/ime" => composition::EDITOR.to_vec(),
                         "/editor" => history::ENTRY.to_vec(),
+                        "/bfcache-form" => history::BFCACHE_FORM.to_vec(),
+                        "/bfcache-clean" => history::BFCACHE_CLEAN.to_vec(),
                         "/submit-test" => history::REDIRECT_FORM.to_vec(),
                         "/accept" if request.starts_with("POST ") => {
                             status=format!("303 See Other\r\nLocation: {remote}/private-next");
