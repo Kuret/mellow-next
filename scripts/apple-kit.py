@@ -148,6 +148,8 @@ def bindings(source, core, target, env):
         "mellow-session",
         "-p",
         "mellow-bindgen",
+        "--features",
+        "mellow-session/apple-webkit",
         cwd=source,
         env=env,
     )
@@ -171,7 +173,12 @@ def bindings(source, core, target, env):
     header = (core / "MellowCoreFFI.h").read_text()
     symbols = set(re.findall(r"\b((?:uniffi|ffi)_mellow_session_\w+)\(", header))
     require(
-        "uniffi_mellow_session_fn_free_session" in symbols,
+        {
+            "uniffi_mellow_session_fn_free_session",
+            "uniffi_mellow_session_fn_func_webkit_filter_id",
+            "uniffi_mellow_session_fn_func_webkit_request_rules",
+            "uniffi_mellow_session_fn_func_webkit_cosmetic_style",
+        }.issubset(symbols),
         "Missing Swift session interface.",
     )
     return {"_" + name for name in symbols}
@@ -195,6 +202,8 @@ def build(source, project, target):
             "--locked",
             "-p",
             "mellow-session",
+            "--features",
+            "apple-webkit",
             "--target",
             triple,
             "--crate-type",

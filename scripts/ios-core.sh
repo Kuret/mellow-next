@@ -16,10 +16,11 @@ esac
 out="target/generated/ios"
 (
   unset SDKROOT IPHONEOS_DEPLOYMENT_TARGET MACOSX_DEPLOYMENT_TARGET CC CXX LD AR
-  cargo build --locked -p mellow-session -p mellow-bindgen
-  target/debug/mellow-bindgen generate --library target/debug/libmellow_session.dylib \
+  export CARGO_TARGET_DIR="$PWD/target/swift-smoke/host"
+  cargo build --locked -p mellow-session -p mellow-bindgen --features mellow-session/apple-webkit
+  "$CARGO_TARGET_DIR/debug/mellow-bindgen" generate --library "$CARGO_TARGET_DIR/debug/libmellow_session.dylib" \
     --language swift --out-dir "$out" --no-format
   cp "$out/MellowCoreFFI.modulemap" "$out/module.modulemap"
 )
-cargo rustc --release --locked -p mellow-session --target "$triple" --crate-type staticlib
+cargo rustc --release --locked -p mellow-session --features apple-webkit --target "$triple" --crate-type staticlib
 cp "target/$triple/release/libmellow_session.a" "$BUILT_PRODUCTS_DIR/libmellow_session.a"
