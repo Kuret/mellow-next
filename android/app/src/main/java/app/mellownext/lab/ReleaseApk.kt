@@ -55,6 +55,7 @@ internal data class ReleaseApk(val build: Int, val bytes: Long, val sha256: Stri
             return false
         val old = current.applicationInfo ?: return false
         val app = target.applicationInfo ?: return false
+        if (app.flags and ApplicationInfo.FLAG_TEST_ONLY != 0) return false
         if (
             app.minSdkVersion > Build.VERSION.SDK_INT || app.targetSdkVersion < old.targetSdkVersion
         )

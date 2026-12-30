@@ -78,6 +78,13 @@ class ReleaseApkTest {
         assertFalse(
             apk.upgrades(
                 current,
+                metadata().apply { applicationInfo!!.flags = ApplicationInfo.FLAG_TEST_ONLY },
+                41,
+            )
+        )
+        assertFalse(
+            apk.upgrades(
+                current,
                 metadata().apply { applicationInfo!!.flags = ApplicationInfo.FLAG_DEBUGGABLE },
                 41,
             )
