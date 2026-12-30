@@ -126,11 +126,19 @@ private struct TabCommands: View {
         Button("Split with…", systemImage: "rectangle.split.2x1") {
           browser.sheet = .split(item.id)
         }
-        if item.split {
-          Button("Swap panes", systemImage: "arrow.left.arrow.right") {
+        if item.split, let split = browser.session.layout(tab: item.id) {
+          let nested = split.panes.count > 2
+          Button(nested ? "Swap with next pane" : "Swap panes", systemImage: "arrow.left.arrow.right") {
             browser.edit(.swap, item.id)
           }
-          Button("Remove split", systemImage: "rectangle") { browser.edit(.split, item.id) }
+          if nested {
+            Button("Remove tab from split", systemImage: "arrow.up.right") {
+              browser.removeSplit(split, only: item.id)
+            }
+          }
+          Button(nested ? "Remove entire split" : "Remove split", systemImage: "rectangle") {
+            browser.removeSplit(split)
+          }
         }
       }
     }

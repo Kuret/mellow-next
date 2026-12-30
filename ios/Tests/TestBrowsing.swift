@@ -404,6 +404,7 @@ func exerciseBrowser() async throws {
   try await exerciseFollowPeer()
   try await exerciseRecoveredFullScreen()
   try await exerciseCoveredPanes()
+  try await exerciseRemovingPanes()
   try await exerciseTabPositions()
   try await exerciseInPageHistory()
   try await exerciseSiteIcons()
@@ -598,6 +599,44 @@ private func exerciseRecoveredFullScreen() async throws {
   precondition(clean.closed && cleanVideo.destroyed && cleanVideo.fullScreenExits == 0)
   precondition(browser.active?.url == "https://lake.test/last" && browser.message == nil)
   precondition(browser.recovered.count == 2 && closedVideo.fullScreenExits == 1)
+}
+
+@MainActor
+private func exerciseRemovingPanes() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let home = browser.side.spaceId
+  browser.wide = true
+  let a = try session.openUrl(space: home, url: "https://lake.test/first").id
+  let b = try session.openUrl(space: home, url: "https://lake.test/draft").id
+  let c = try session.openUrl(space: home, url: "https://lake.test/third").id
+  try session.splitTabs(first: a, second: b, stacked: false)
+  browser.refresh()
+  browser.select(b)
+  let draft = browser.active!
+  draft.input()
+  let target = browser.side.item(b)!.pick
+  browser.dock(browser.pickup(browser.side.item(c)!), on: target, edge: .bottom)
+  await browser.drain()
+  precondition(browser.selected == b && browser.panes == [b, c])
+  precondition(browser.visibleDivider?.vertical == true)
+
+  let nested = browser.layout!
+  browser.removeSplit(nested, only: b)
+  await browser.drain()
+  precondition(browser.layout == nil && browser.active === draft && draft.edited)
+  let pair = session.layout(tab: a)!
+  precondition(pair.panes.map(\.tab) == [a, c])
+  browser.removeSplit(nested)
+  await browser.drain()
+  precondition(browser.message != nil && session.layout(tab: c)?.revision == pair.revision)
+  browser.removeSplit(pair)
+  await browser.drain()
+  precondition(session.layout(tab: a) == nil && session.layout(tab: c) == nil)
+  precondition(browser.active === draft && draft.edited && !draft.closed)
 }
 
 @MainActor

@@ -149,6 +149,16 @@ extension Browsing {
     }
   }
 
+  func removeSplit(_ split: Layout, only tab: String? = nil) {
+    write { core in
+      if let tab {
+        try core.detachPane(grid: split.gridId, expected: split.revision, tab: tab)
+      } else {
+        try core.removeSplit(grid: split.gridId, expected: split.revision)
+      }
+    }
+  }
+
   func splitDestination(_ source: TabPickup, on id: String) -> TabPick? {
     guard !source.folder, !side.locked, preview == nil, sheet == nil, panes.contains(id),
       source.current(in: side), source.revision == layout?.revision,
