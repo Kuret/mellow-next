@@ -8,6 +8,22 @@ use std::num::NonZeroU32;
 
 pub type ViewId = NonZeroU32;
 
+/// Compare the published numeric components. A shorter release, e.g.
+/// Firefox 162.0, has implicit trailing zeros. Reject development suffixes
+/// instead of guessing at their place in the stable release order.
+pub fn engine_release(version: &str) -> Option<[u32; 4]> {
+    let mut parts = [0; 4];
+    let mut count = 0;
+    for component in version.split('.') {
+        if !component.as_bytes().iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        *parts.get_mut(count)? = component.parse().ok()?;
+        count += 1;
+    }
+    (count >= 2 && parts[0] != 0).then_some(parts)
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub enum ProfileCommand {
     /// Ask the profile's UI thread to reply before disclosing a new address.
@@ -248,6 +264,29 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn release_numbers_compare_components_instead_of_strings() {
+        let v = |value| engine_release(value).unwrap();
+        assert_eq!(v("162.0"), v("162.0.0"));
+        assert!(v("162.0.9") < v("162.0.10"));
+        assert!(v("158.0.8127.89") < v("158.0.8127.108"));
+        assert!(v("162.1") > v("162.0.99"));
+        for invalid in [
+            "",
+            "0.1",
+            "1",
+            "1.2.",
+            "1..2",
+            "1.2.3.4.5",
+            "+1.2",
+            "1.2a",
+            "1.2\n",
+            "162.0.4294967296",
+        ] {
+            assert!(engine_release(invalid).is_none());
+        }
     }
 
     #[test]
