@@ -363,6 +363,14 @@ impl Adapters {
 // Each browser test supplies a fresh port inside its private network.
 // Keep this independent of saved, synced and Preview engine choices.
 #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+fn ladybird_fixture(url: &str) -> bool {
+    std::env::var("MELLOW_LADYBIRD_SITE_PORT")
+        .ok()
+        .and_then(|port| port.parse().ok())
+        .is_some_and(|port| ladybird_site(url, port))
+}
+
+#[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
 fn ladybird_site(url: &str, port: std::num::NonZeroU16) -> bool {
     if cfg!(feature = "ladybird-audio-test") {
         return url == format!("http://127.0.0.1:{port}/tone-a");
@@ -438,12 +446,7 @@ impl Page {
         let size = viewport(bounds).scaled(scale);
         let engine = Adapters::installed().resolve(requested);
         #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
-        let engine = if storage.is_some()
-            && std::env::var("MELLOW_LADYBIRD_SITE_PORT")
-                .ok()
-                .and_then(|port| port.parse().ok())
-                .is_some_and(|port| ladybird_site(&document.url, port))
-        {
+        let engine = if storage.is_some() && ladybird_fixture(&document.url) {
             "Ladybird"
         } else {
             engine

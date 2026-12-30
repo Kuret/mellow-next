@@ -77,7 +77,7 @@ private:
             return url.port() == m_start.port() && !url.query().has_value() && !url.fragment().has_value()
                 && (path == "/reader"sv || path == "/long-reader"sv);
         if (m_start.serialize_path() == "/picker"sv || m_start.serialize_path() == "/write-filter"sv
-            || m_start.serialize_path() == "/dynamic"sv)
+            || m_start.serialize_path() == "/dynamic"sv || m_start.serialize_path() == "/lookout"sv)
             return url == m_start;
         if (m_start.serialize_path() == "/editor"sv && url.port() == m_start.port()) {
             if (path == "/draft"sv)

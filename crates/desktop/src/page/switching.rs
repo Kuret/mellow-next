@@ -137,6 +137,12 @@ impl Page {
     /// The engine a deliberate load should leave this page in. Only a page
     /// that has to start again takes the platform fallback.
     pub fn engine_for(&self, requested: &str) -> &'static str {
+        // The lab pins a few controlled pages to Ladybird locally. Reload
+        // must agree with the route taken by spawn for those fixtures.
+        #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+        if self.engine == "Ladybird" && ladybird_fixture(&self.document.url) {
+            return self.engine;
+        }
         let installed = Adapters::installed();
         if self.crashed() {
             installed.resolve(requested)

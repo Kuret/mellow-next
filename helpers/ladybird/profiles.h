@@ -273,7 +273,7 @@ struct ProfileTest {
         if (pane->form)
             pane->composition.watch(stream, id);
         if (url->serialize_path() == "/reader"sv || url->serialize_path() == "/editor"sv || url->serialize_path() == "/corner"sv || url->serialize_path() == "/picker"sv
-            || url->serialize_path() == "/write-filter"sv || url->serialize_path() == "/dynamic"sv)
+            || url->serialize_path() == "/write-filter"sv || url->serialize_path() == "/dynamic"sv || url->serialize_path() == "/lookout"sv)
             pane->history.emplace(page, loop, stream, id, *url);
         if (Core::Environment::get("MELLOW_FILTER"sv).has_value()) {
             pane->toolbar.emplace(page, loop, stream, id);
