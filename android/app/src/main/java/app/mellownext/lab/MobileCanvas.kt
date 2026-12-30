@@ -231,39 +231,47 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
 }
 
 @Composable
-private fun SplitPages(
+private fun Pages(
     state: BrowserState,
     actions: MobileActions,
     ids: List<String>,
-    layout: Layout,
+    layout: Layout?,
 ) {
     val p = LocalShades.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Resize only a real two-pane divider. More complex layouts have a
         // locally projected pair, which has no one-to-one shared divider.
-        val divider = layout.dividers.singleOrNull()
+        val divider = layout?.dividers?.singleOrNull()
         val stacked = divider?.vertical ?: (maxHeight > maxWidth)
         val fraction = (divider?.firstPercent?.toInt() ?: 50) / 100f
-        var live by remember(layout.revision) { mutableFloatStateOf(fraction) }
+        var live by remember(layout?.gridId, layout?.revision) { mutableFloatStateOf(fraction) }
         val size =
             with(LocalDensity.current) {
                 ((if (stacked) maxHeight else maxWidth) - 8.dp).toPx().coerceAtLeast(1f)
             }
         val share = live.coerceIn(.18f, .82f)
-        if (stacked) {
-            Column(Modifier.fillMaxSize()) {
-                Pane(state, ids[0], actions, Modifier.fillMaxWidth().weight(share))
-                if (state.fullscreen == null) Spacer(Modifier.height(8.dp))
-                Pane(state, ids[1], actions, Modifier.fillMaxWidth().weight(1f - share))
-            }
-        } else {
-            Row(Modifier.fillMaxSize()) {
-                Pane(state, ids[0], actions, Modifier.fillMaxHeight().weight(share))
-                if (state.fullscreen == null) Spacer(Modifier.width(8.dp))
-                Pane(state, ids[1], actions, Modifier.fillMaxHeight().weight(1f - share))
+        // Keep the selected AndroidView in the same keyed group while the
+        // Fold changes size or a synced divider moves. Releasing it tells
+        // the engine the page is hidden and dismisses full-screen video.
+        val split = ids.size == 2 && state.fullscreen == null
+        val first = (size * share).roundToInt()
+        for ((index, id) in ids.withIndex()) {
+            key(id) {
+                val extent =
+                    with(LocalDensity.current) {
+                        if (index == 0) first.toDp() else (size - first).coerceAtLeast(0f).toDp()
+                    }
+                val edge = if (index == 0) Alignment.TopStart else Alignment.BottomEnd
+                val pane =
+                    when {
+                        !split -> Modifier.fillMaxSize()
+                        stacked -> Modifier.align(edge).fillMaxWidth().height(extent)
+                        else -> Modifier.align(edge).fillMaxHeight().width(extent)
+                    }
+                Pane(state, id, actions, pane)
             }
         }
-        if (divider != null && state.fullscreen == null) {
+        if (divider != null && split) {
             val pos = with(LocalDensity.current) { (size * share).toDp() } - 12.dp
             val handle =
                 if (stacked)
@@ -321,8 +329,7 @@ internal fun MobileCanvas(state: BrowserState, actions: MobileActions, modifier:
                     docked = state.docked,
                     covered = !state.docked && state.revealing,
                 )
-            layout != null && visible.size == 2 -> SplitPages(state, actions, visible, layout)
-            else -> Pane(state, state.selected, actions, Modifier.fillMaxSize())
+            else -> Pages(state, actions, visible, layout)
         }
         if (state.fullscreen == null && layout != null && layout.panes.size > visible.size) {
             val all = layout.panes.map { it.tab }

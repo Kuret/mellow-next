@@ -5,10 +5,13 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.unit.dp
 import app.mellownext.core.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -31,6 +34,7 @@ class MobileWindowTest {
         theme: String = "Mist",
         right: Boolean = false,
         factory: (MobileTab) -> NativePage = { error("Unexpected load") },
+        viewport: () -> Modifier = { Modifier },
         test: BrowserState.() -> Unit,
     ) {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -43,7 +47,7 @@ class MobileWindowTest {
                 val actions = MobileActions(factory = factory)
                 activity.get().setContent {
                     MellowTheme(state.prefs.appearance) {
-                        MobileWindow(state, actions, Modifier.fillMaxSize())
+                        MobileWindow(state, actions, viewport().fillMaxSize())
                     }
                 }
                 state.test()
@@ -1348,6 +1352,86 @@ class MobileWindowTest {
             compose.onNodeWithText("New tab").assertDoesNotExist()
             compose.onNodeWithContentDescription("Show sidebar").assertIsDisplayed()
         }
+
+    @Config(qualifiers = "w772dp-h740dp-mdpi")
+    @Test
+    fun videoStaysAttachedAcrossFoldAndPeerLayoutChanges() {
+        val width = mutableStateOf(772.dp)
+        window(
+            "Dusk",
+            factory = { Surface(it) },
+            viewport = { Modifier.requiredWidth(width.value) },
+        ) {
+            compose.runOnIdle {
+                val one = core.openUrl(side.spaceId, "https://ridge.test/watch")
+                val two = core.openUrl(side.spaceId, "https://lake.test/watch")
+                core.splitTabs(one.id, two.id, false)
+                observe()
+                select(two.id)
+            }
+            compose.onNodeWithContentDescription("Resize split").assertExists()
+            val page = current!!
+            val video = page.driver as Surface
+            val companion = panes.first { it != page.id }
+            var exits = 0
+
+            fun stillPlaying() {
+                compose.runOnIdle {
+                    assertSame(page, current)
+                    assertSame(video, fullscreen?.driver)
+                    assertTrue(page.focused && page.visible)
+                    assertEquals(1, video.attached)
+                    assertEquals(0, video.releases)
+                    assertEquals(0, exits)
+                }
+                compose.onNodeWithContentDescription("Resize split").assertDoesNotExist()
+            }
+
+            compose.runOnIdle {
+                page.committed(page.url, true)
+                page.finished(true)
+                page.presentFullscreen(video, null) { exits++ }
+            }
+            stillPlaying()
+            compose.runOnIdle { width.value = 390.dp }
+            stillPlaying()
+            compose.runOnIdle {
+                assertFalse(wide)
+                width.value = 772.dp
+            }
+            stillPlaying()
+            compose.runOnIdle {
+                assertTrue(wide)
+                val grid = checkNotNull(layout)
+                core.setDivider(grid.gridId, grid.revision, grid.dividers.single().id, 60u, true)
+                observe()
+            }
+            stillPlaying()
+            compose.runOnIdle {
+                core.closeTab(companion)
+                observe()
+                assertNull(layout)
+            }
+            stillPlaying()
+            compose.runOnIdle {
+                val third = core.openUrl(side.spaceId, "https://hill.test/watch")
+                core.splitTabs(page.id, third.id, true)
+                observe()
+            }
+            stillPlaying()
+            compose.runOnIdle {
+                assertTrue(back())
+                assertEquals(1, exits)
+            }
+            compose.onNodeWithContentDescription("Resize split").assertExists()
+            compose.runOnIdle {
+                assertTrue(checkNotNull(layout).dividers.single().vertical)
+                assertEquals(1, video.attached)
+                assertEquals(0, video.releases)
+                assertNull(fullscreen)
+            }
+        }
+    }
 
     @Config(qualifiers = "w772dp-h740dp-mdpi")
     @Test
