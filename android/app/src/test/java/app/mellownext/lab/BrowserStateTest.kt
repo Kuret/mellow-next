@@ -539,6 +539,38 @@ class BrowserStateTest {
     }
 
     @Test
+    fun aSpaceMoveAtFirstPaintRechecksTheDestinationEngine() = runBrowser {
+        val home = side.spaceId
+        val other = core.createSpace("Other")
+        val id = openTab("meadow.test")
+        core.perform(Action.SPACE_ENGINE, home, "Chromium")
+        core.perform(Action.SPACE_ENGINE, other, "Gecko")
+        observe()
+        val old = requireNotNull(current)
+        old.driver = RecordingDriver()
+        old.committed(old.url, true)
+        old.finished(true)
+        reload()
+        drain()
+        val candidate = requireNotNull(replacement)
+        assertEquals(Engine.Chromium, candidate.engine)
+        candidate.started()
+        candidate.committed(candidate.url, true)
+        candidate.finished(true)
+        assertTrue(candidate.canReplace)
+
+        // The sidebar still shows the source Space when the candidate completes.
+        core.relocate(id, DropTarget.SPACE, other)
+        settleSwitch(candidate)
+        drain()
+        assertFalse(candidate.alive)
+        assertNull(replacement)
+        assertSame(old, current)
+        assertEquals(other, side.spaceId)
+        assertEquals("Gecko", row?.requested)
+    }
+
+    @Test
     fun pendingDefaultSwitchIsCancelledIfTheRequestedEngineChangesAgain() = runBrowser {
         open("lake.test")
         drain()
