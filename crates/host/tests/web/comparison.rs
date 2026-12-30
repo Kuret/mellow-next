@@ -455,6 +455,59 @@ fn comparison_follows_the_visible_row_across_different_list_layouts() -> Result<
 
 #[test]
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn comparison_keeps_the_visible_row_when_the_lead_returns_at_another_zoom() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut pair = Pair::new(&format!("{}/compare#berths", site.origin))?;
+    let at = Point::from_ratio(0.5, 0.65).unwrap();
+    let mut zoom = 100;
+    // Each engine scrolls to its own part of the row. Every handover must
+    // replace the position left by the other leader, at both zoom levels.
+    for (i, (percent, leader)) in [(100, 0), (125, 1), (125, 0), (100, 1), (100, 0)]
+        .into_iter()
+        .enumerate()
+    {
+        let step = format!("step {i}, pane {leader} leading at {percent}%");
+        if percent != zoom {
+            // As in the shell, zooming drops the pending scroll recheck.
+            let lead = pair.replay.leader();
+            assert!(pair.replay.invalidate(lead, Reason::Layout).is_empty());
+            assert!(pair.replay.settled(), "{step}");
+            for (tab, port) in pair.tabs.iter_mut().zip(&mut pair.ports) {
+                port.reset();
+                tab.host.web(A::Zoom(percent));
+            }
+            pair.title("Resized")?;
+            thread::sleep(Duration::from_millis(150));
+            zoom = percent;
+        }
+        pair.change_leader(leader);
+        pair.wheel(0, 120).context(step.clone())?;
+        pair.title(&format!("Wheel {}", i + 1))?;
+        let expected = [16384_u16, 49151][leader];
+        for pane in [0, 1] {
+            let anchor = pair
+                .target(pane, at, Purpose::AlignY, None)?
+                .anchor
+                .with_context(|| format!("No visible row in pane {pane}, {step}"))?;
+            ensure!(
+                anchor.item.abs_diff(expected) < 1100,
+                "Pane {pane}, {step}: {anchor:?}"
+            );
+            let extra = format!("Wheel {}", i + 2);
+            ensure!(
+                !pair.tabs[pane]
+                    .seen
+                    .iter()
+                    .any(|e| matches!(e, E::Title { title, .. } if *title == extra)),
+                "Pane {pane} got a second wheel, {step}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
 fn comparison_keeps_scrolling_the_page_when_a_list_moves_under_the_pointer() -> Result<()> {
     let site = Site::new(String::new())?;
     for (leader, expected) in [(0, 6553), (1, 10158)] {
