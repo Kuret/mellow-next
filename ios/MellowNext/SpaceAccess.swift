@@ -93,7 +93,7 @@ final class SpaceAccess {
       destination = primary
     } else {
       guard let target = parked[id], !target.session.sidebar().locked,
-        !target.protectedSpace || target.session.protectedActive()
+        !target.protectedSpace || target.session.protectedInput()
       else { return }
       destination = target
     }
@@ -144,7 +144,7 @@ final class SpaceAccess {
     guard prompt == nil, child == nil, isolated == nil, !root.sidebar().locked else { return }
     request = nil
     if let entry, let known = parked[entry.id], known.protectedSpace,
-      known.session.protectedActive()
+      known.session.protectedInput()
     {
       known.refresh()
       child = enteredSpace(known)

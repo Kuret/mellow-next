@@ -174,7 +174,7 @@ internal class BrowserPartitions(
                 SpaceKind.ORDINARY -> root
                 else -> states.firstOrNull { it.sitePartition?.id == space.id } ?: return false
             }
-        if (target.protectedSpace && !target.core.protectedActive()) {
+        if (target.protectedSpace && !target.core.protectedInput()) {
             lock(target)
             return false
         }
@@ -183,8 +183,12 @@ internal class BrowserPartitions(
         return true
     }
 
-    fun protectedState(id: String): BrowserState? = states.firstOrNull {
-        it.protectedSpace && it.sitePartition?.id == id && it.core.protectedActive()
+    fun protectedState(id: String, reviewingLink: Boolean): BrowserState? {
+        val state =
+            states.firstOrNull { it.protectedSpace && it.sitePartition?.id == id } ?: return null
+        return state.takeIf {
+            if (reviewingLink) it.core.protectedActive() else it.core.protectedInput()
+        }
     }
 
     // Only the foreground window that collected the password can take

@@ -83,7 +83,7 @@ impl Browser {
                 self.switch_space(choice.id, cx);
             }
         } else {
-            self.enter_open_partition(&choice.id, cx);
+            self.enter_open_partition(&choice.id, isolated::Entry::Select, cx);
         }
     }
 

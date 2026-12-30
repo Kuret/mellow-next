@@ -265,6 +265,29 @@ mod tests {
     }
 
     #[test]
+    fn choosing_an_empty_space_renews_only_an_unexpired_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Session::desktop(dir.path(), None).unwrap();
+        let child = crate::protected::tests::new_space(&root);
+        let Access::Protected(timer) = &child.access else {
+            panic!()
+        };
+        let old = Instant::now() - (LIMIT - Duration::from_secs(5));
+        timer.lock().unwrap().as_mut().unwrap().last_active = old;
+        assert!(child.protected_active());
+        assert!(child.protected_display(false));
+        assert_eq!(timer.lock().unwrap().as_ref().unwrap().last_active, old);
+        // Selecting an open Space is local input, including when its last
+        // live page has been evicted and cannot report a visible frame.
+        let selected = Instant::now();
+        assert!(child.protected_input());
+        assert!(timer.lock().unwrap().as_ref().unwrap().last_active >= selected);
+        timer.lock().unwrap().as_mut().unwrap().last_active = Instant::now() - LIMIT;
+        assert!(!child.protected_input());
+        assert!(child.sidebar().locked);
+    }
+
+    #[test]
     fn frequent_checks_do_not_renew_idle_time() {
         let mut grant = Grant::new();
         let (start, wall) = (grant.check, grant.wall);

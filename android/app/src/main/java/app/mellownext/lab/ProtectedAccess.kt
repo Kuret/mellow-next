@@ -85,7 +85,7 @@ internal class ProtectedAccess(private val activity: BrowserActivity) {
         val offer = Prompt(window, source, entry, title.orEmpty(), selectedSnapshots, link)
         activity.secureDisplay()
         source.dismiss()
-        id?.let { window.protectedState(it) }
+        id?.let { window.protectedState(it, reviewingLink = link != null) }
             ?.let {
                 return enter(offer, it)
             }

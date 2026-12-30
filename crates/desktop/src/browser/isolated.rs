@@ -4,6 +4,11 @@ use super::*;
 
 pub(super) type Parked = HashMap<Option<String>, Partition>;
 
+pub(super) enum Entry {
+    Select,
+    ReviewLink,
+}
+
 pub(super) struct Partition {
     core: Arc<Session>,
     prefs: Preferences,
@@ -129,11 +134,15 @@ impl Browser {
         self.change_partition(other, cx);
     }
 
-    pub(super) fn enter_open_partition(&mut self, id: &str, cx: &mut Cx) -> bool {
+    pub(super) fn enter_open_partition(&mut self, id: &str, entry: Entry, cx: &mut Cx) -> bool {
         let Some(mut space) = self.parked.remove(&Some(id.to_owned())) else {
             return false;
         };
-        if !space.available() {
+        let available = match entry {
+            Entry::Select if space.core.is_protected() => space.core.protected_input(),
+            _ => space.available(),
+        };
+        if !available {
             space.retire(cx);
             cx.notify();
             return false;

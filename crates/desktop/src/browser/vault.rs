@@ -232,7 +232,7 @@ impl Browser {
             return;
         }
         if let Some(item) = &entry
-            && self.enter_open_partition(&item.id, cx)
+            && self.enter_open_partition(&item.id, isolated::Entry::Select, cx)
         {
             return;
         }
@@ -269,7 +269,7 @@ impl Browser {
             .any(|sp| sp.kind == SpaceKind::Protected && sp.id == entry.id)
         {
             self.end_preview(cx);
-            if self.enter_open_partition(&entry.id, cx) {
+            if self.enter_open_partition(&entry.id, isolated::Entry::ReviewLink, cx) {
                 self.review_protected_link(entry.label, url);
             }
             return;
