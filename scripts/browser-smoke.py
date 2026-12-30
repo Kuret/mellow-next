@@ -2087,6 +2087,23 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
     assert visits == {"/lake": 4, "/ridge": 6, "/detour": 4}, visits
     print("Reopening a single closed pane restored its position without reloading its siblings.")
 
+    # Both windows now have Ridge selected. Closing Ridge should leave
+    # Lake visible beside the detour. The last close dissolves the pair.
+    key("w")
+    undo.title("Lake journal · Mellow Next")
+    undo.pixel(color, x=380, y=rect["height"] - 70)
+    undo.pixel(GREEN, x=790)
+    undo.focus()
+    key("2")
+    undo.title("Later address · Mellow Next")
+    peer.focus()
+    key("2")
+    peer.title("Later address · Mellow Next")
+    key("w")
+    undo.title("Lake journal · Mellow Next")
+    undo.pixel(color, x=790)
+    assert visits == {"/lake": 4, "/ridge": 6, "/detour": 4}, visits
+
 
 def at_comparison_zoom(visits, panes, width, height, tolerance=1):
     # The layout viewport can differ by a CSS pixel between engines.

@@ -437,7 +437,27 @@ impl Browser {
             && self.active != preview::KEY
             && !self.recovered_here(&self.active)
         {
-            self.active.clear();
+            // A peer may have closed the pane we were reading. Stay on
+            // its visible sibling when possible, without opening a new
+            // page or leaving a recovered draft. A full-screen page and
+            // a single tab have no other pane on screen.
+            let previous = self.layout.as_ref().filter(|layout| {
+                !self.presenting() && layout.panes.iter().any(|pane| pane.tab == self.active)
+            });
+            let next = previous.and_then(|layout| {
+                layout
+                    .pair
+                    .tabs
+                    .iter()
+                    .chain(layout.panes.iter().map(|pane| &pane.tab))
+                    .find(|tab| self.row(tab).is_some())
+                    .cloned()
+            });
+            self.active = next.unwrap_or_default();
+            if !self.active.is_empty() {
+                self.tab_list.reveal(&self.active);
+                self.saved();
+            }
         }
         self.refresh_switcher();
         self.layout = self.core.layout(self.active.clone());
