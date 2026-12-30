@@ -3,7 +3,7 @@
 //! The index uses weak references so it can't hold a closed page alive.
 use super::{Row, Sidebar, project};
 use crate::Session;
-use mellow_model::{Axis, Engine, HOME, Id, Node};
+use mellow_model::{Axis, Engine, HOME, Id, Node, Parent};
 use std::{
     collections::HashMap,
     sync::{Arc, Weak},
@@ -110,6 +110,18 @@ impl Changes {
 #[uniffi::export]
 impl Session {
     pub fn workspace_patch(&self, space: String, cursor: String) -> SidebarPatch {
+        self.page_workspace_patch(space, cursor, None)
+    }
+
+    /// Keep a displayed page selected when a peer files it in a different
+    /// Space. A shared Essential has no preferred Space. A move across an
+    /// isolation boundary creates a new tab in a different stream.
+    pub fn page_workspace_patch(
+        &self,
+        space: String,
+        cursor: String,
+        page: Option<String>,
+    ) -> SidebarPatch {
         let selected = space.parse().unwrap_or(HOME);
         // Expiry can lock the client and clear this index. Check it before
         // entering the mutex; read the current snapshot inside the mutex.
@@ -124,6 +136,15 @@ impl Session {
                 runs: vec![],
             };
         };
+        let selected = page
+            .and_then(|id| id.parse().ok())
+            .filter(|id| {
+                model.nodes.get(id).is_some_and(|node| {
+                    node.tab().is_some() && node.parent.value != Parent::Essentials
+                })
+            })
+            .and_then(|id| model.space_of(id))
+            .unwrap_or(selected);
         let global = if self.vault.is_some() {
             self.inherited_engine()
         } else {
@@ -181,7 +202,15 @@ impl SidebarPatch {
 impl Session {
     /// Apply to the same unmodified view that supplied the cursor.
     pub fn refresh_workspace(&self, side: &mut Sidebar) {
-        let patch = self.workspace_patch(side.space_id.clone(), std::mem::take(&mut side.cursor));
+        self.refresh_page_workspace(side, None);
+    }
+
+    pub fn refresh_page_workspace(&self, side: &mut Sidebar, page: Option<String>) {
+        let patch = self.page_workspace_patch(
+            side.space_id.clone(),
+            std::mem::take(&mut side.cursor),
+            page,
+        );
         *side = patch.materialize(std::mem::take(&mut side.rows));
     }
 }

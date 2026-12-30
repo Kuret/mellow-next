@@ -175,6 +175,50 @@ fn the_index_alone_cannot_keep_a_closed_node_alive() {
     assert!(view.locked && view.rows.is_empty() && view.essentials.is_empty());
 }
 #[test]
+fn the_live_page_can_follow_its_folder_or_leave_essentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Session::desktop(dir.path(), None).unwrap();
+    let home = HOME.to_string();
+    let away = s.create_space("Travel".into()).unwrap();
+    let folder = s
+        .perform(Action::NewFolder, home.clone(), "Notes".into())
+        .unwrap();
+    let tab = s
+        .open_url(home.clone(), "https://itinerary.test".into())
+        .unwrap()
+        .id;
+    s.relocate(tab.clone(), DropTarget::Inside, folder.clone())
+        .unwrap();
+    let mut side = full(&s);
+    let shown = Some(tab.clone());
+    s.relocate(folder.clone(), DropTarget::Space, away.clone())
+        .unwrap();
+    let patch = s.page_workspace_patch(home.clone(), side.cursor.clone(), shown.clone());
+    assert!(patch.runs.is_empty());
+    assert_eq!(patch.fresh.space_id, away);
+    assert_eq!(patch.fresh.rows[1].id, tab);
+    // Browsing another page or reviewing a group must not follow the move.
+    s.refresh_page_workspace(&mut side, Some(folder));
+    assert_eq!(side.space_id, home);
+    assert!(side.rows.is_empty());
+    s.refresh_page_workspace(&mut side, shown.clone());
+    assert_eq!(side.space_id, away);
+    s.relocate(tab.clone(), DropTarget::Essentials, String::new())
+        .unwrap();
+    s.refresh_page_workspace(&mut side, shown.clone());
+    assert_eq!(side.space_id, away);
+    assert_eq!(side.essentials[0].id, tab);
+    s.relocate(tab.clone(), DropTarget::Space, home.clone())
+        .unwrap();
+    s.refresh_page_workspace(&mut side, shown.clone());
+    assert_eq!(side.space_id, home);
+    assert_eq!(side.rows[0].id, tab);
+    s.lock().unwrap();
+    let patch = s.page_workspace_patch(away, side.cursor, shown);
+    assert!(patch.fresh.locked && patch.fresh.rows.is_empty() && patch.runs.is_empty());
+}
+
+#[test]
 fn copies_cannot_cross_profiles_even_with_the_same_ids() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
