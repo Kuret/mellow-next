@@ -11,7 +11,7 @@ builder = runpy.run_path(
     str(Path(__file__).resolve().parents[1] / "relay-installer.py")
 )
 BASE = "https://sync.example.org:9444/preview/server"
-TOOLS = ["mellow-relay", "mellow-rescue", "mellow-sync"]
+TOOLS = ["mellow-relay", "mellow-rescue", "mellow-sync", "mellow-relay-update"]
 
 
 class RelayInstaller(unittest.TestCase):
@@ -129,7 +129,7 @@ cp "$TEST_ARCHIVES/${{4##*/}}" "$3" """,
         self.install(cpu="aarch64", path=str(self.root))
         self.version("ARM64-v1")
 
-    def test_upgrades_all_three_tools_together_without_touching_data(self):
+    def test_upgrades_all_tools_together_without_touching_data(self):
         self.install()
         self.version("X64-v1")
         old_release = self.current.resolve()
@@ -144,6 +144,14 @@ cp "$TEST_ARCHIVES/${{4##*/}}" "$3" """,
         self.version("X64-v2")
         self.assertEqual(marker.read_text(), "test data")
         self.assertTrue(old_release.is_dir())
+
+    def test_adds_the_updater_to_a_previous_installation(self):
+        self.install()
+        for path in (self.dest, self.current.resolve()):
+            (path / "mellow-relay-update").unlink()
+        self.build("v2")
+        self.install()
+        self.version("X64-v2")
 
     def test_arm64_uses_the_right_archive_in_a_custom_directory(self):
         self.dest = self.home / "other bin"
@@ -161,8 +169,9 @@ cp "$TEST_ARCHIVES/${{4##*/}}" "$3" """,
         self.assertIn(b"checksum", self.install(success=False).stderr)
         self.build("v2", missing="mellow-sync")
         self.install(success=False)
-        self.build("v2", broken="mellow-rescue")
-        self.install(success=False)
+        for tool in ("mellow-rescue", "mellow-relay-update"):
+            self.build("v2", broken=tool)
+            self.install(success=False)
         self.assertEqual(self.current.readlink(), link)
         self.version("X64-v1")
         self.assertEqual(list(self.current.parent.glob(".install.*")), [])

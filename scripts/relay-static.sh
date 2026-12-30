@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-build both Linux executables with bundled SQLite and AWS-LC.
+# Cross-build the Linux commands with bundled SQLite and AWS-LC.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export MELLOW_CPU=${1:-}
@@ -17,7 +17,9 @@ export "CARGO_TARGET_${triple^^}_LINKER=rust-lld"
 cargo build --locked --release --target "$target" \
     -p mellow-relay -p mellow-sync --features mellow-sync/restore \
     --bin mellow-relay --bin mellow-rescue
-for file in "${CARGO_TARGET_DIR:-target}/$target/release"/mellow-{relay,rescue}; do
+# Keep update dependencies out of the service and its container image.
+cargo build --locked --release --target "$target" -p mellow-update --bin mellow-relay-update
+for file in "${CARGO_TARGET_DIR:-target}/$target/release"/mellow-{relay,rescue,relay-update}; do
     info=$(readelf --file-header --program-headers --dynamic "$file")
     grep -Eq "Machine:[[:space:]]+$machine$" <<<"$info"
     if grep -Eq 'INTERP|\(NEEDED\)' <<<"$info"; then

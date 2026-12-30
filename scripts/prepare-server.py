@@ -116,6 +116,7 @@ def stage_files(source, stage, url):
         programs = {
             "mellow-relay": folder / "mellow-relay",
             "mellow-rescue": folder / "mellow-rescue",
+            "mellow-relay-update": folder / "mellow-relay-update",
             "mellow-sync": ROOT / "scripts/mellow-sync",
             "PERSONAL-SYNC.md": ROOT / "docs/PERSONAL-SYNC.md",
         }

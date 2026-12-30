@@ -7,6 +7,7 @@ if [[ $# == 0 ]]; then
     [[ $(uname -sm) == 'Linux x86_64' ]] || { echo "Build this package on x64 Linux or use --static." >&2; exit 1; }
     cargo build --locked --release -p mellow-relay
     cargo build --locked --release -p mellow-sync --features restore --bin mellow-rescue
+    cargo build --locked --release -p mellow-update --bin mellow-relay-update
     bin="${CARGO_TARGET_DIR:-target}/release"
     arch=x64
 elif [[ $# == 2 && $1 == --static ]]; then
@@ -24,7 +25,7 @@ trap 'rm -rf -- "$stage"' EXIT
 name=Mellow-Next-Relay
 archive="$name-Linux-$arch.tar.gz"
 mkdir "$stage/$name"
-install -m 700 "$bin/mellow-relay" "$bin/mellow-rescue" scripts/mellow-sync "$stage/$name"
+install -m 700 "$bin/mellow-relay" "$bin/mellow-rescue" "$bin/mellow-relay-update" scripts/mellow-sync "$stage/$name"
 install -m 600 docs/PERSONAL-SYNC.md "$stage/$name"
 tar --sort=name --mtime="@${SOURCE_DATE_EPOCH:-0}" -C "$stage" --owner=0 --group=0 -cf - "$name" | gzip -n >"$stage/$archive"
 gzip -t "$stage/$archive"

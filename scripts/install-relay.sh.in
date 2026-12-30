@@ -68,7 +68,7 @@ install_relay() {
     dest=$(cd -P "$dest" && pwd -P)
     [ "$dest" != / ] || fail "Choose a directory other than /."
     check_parent "$dest"
-    programs='mellow-relay mellow-rescue mellow-sync'
+    programs='mellow-relay mellow-rescue mellow-sync mellow-relay-update'
     for tool in $programs; do check_link "$tool"; done
     releases=$dest/.mellow-next-relay
     mkdir -p "$releases"
@@ -94,6 +94,7 @@ install_relay() {
         fail "The package is missing the setup guide."
     "$app/mellow-relay" --help >/dev/null
     "$app/mellow-rescue" --help >/dev/null
+    "$app/mellow-relay-update" --help >/dev/null
     release=$releases/$expected
     if [ -e "$release" ] || [ -L "$release" ]; then
         check_parent "$release"
