@@ -508,11 +508,17 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
                 "/booking": f"""<!doctype html><title>Booking</title><body bgcolor='#{BLUE}'>
                     <form method=post action="/send"><button autofocus>Send</button></form>""",
                 "/receipt": f"""<!doctype html><title>Private receipt</title><body bgcolor='#{PLUM}'>
-                    <a href="/finished" autofocus>Next</a>
+                    <button autofocus onclick="location.reload()">Refresh</button>
                     <script>setTimeout(() => {{
                         history.pushState(null, "", "/receipt?review")
                         document.body.bgColor = "#{GREEN}"
                     }}, 250)</script>""",
+                "/receipt?review": """<!doctype html><title>Refreshed receipt</title>
+                    <body bgcolor="#8251ab"><a href="/finished" autofocus>Next</a>
+                    <script>setTimeout(() => {
+                        history.replaceState(null, "", "/receipt?confirm")
+                        document.body.bgColor = "#407861"
+                    }, 250)</script>""",
                 "/finished": """<!doctype html><title>Trail guide</title><body bgcolor='#da884a'>Map""",
                 "/form": f"""<!doctype html><body bgcolor='#{BLUE}'>
                     <form method=post action="/result"><button autofocus>Send</button></form>""",
@@ -2905,14 +2911,23 @@ def exercise_form_redirect(root, mixed, *, webkit=False):
         assert requests["/receipt"] == 1 and not requests["/receipt?review"], requests
         right.title("Booking · Mellow Next")
         right.pixel(color)
+        # Reload the rewritten address with a bodyless request. Any copy on
+        # the peer would load the same URL or the next history entry.
+        checked("wtype", "-k", "Return")
+        left.pixel("407861")
+        time.sleep(0.6)
+        assert requests["/receipt?review"] == 1 and not requests["/receipt?confirm"], requests
+        right.title("Booking · Mellow Next")
+        right.pixel(color)
         checked("wtype", "-k", "Return")
         left.pixel("da884a")
         right.pixel("da884a")
         right.title("Trail guide · Mellow Next")
-        assert requests["/receipt"] == 1 and not requests["/receipt?review"], requests
+        assert requests["/receipt"] == requests["/receipt?review"] == 1, requests
+        assert not requests["/receipt?confirm"], requests
         assert visits["POST"] == 1 and visits["/finished"] == 2, visits
         assert not requests["/send"] and visits["/booking"] == 2, requests
-        print("Only the submitting window saw the receipt. Both windows opened the next link.")
+        print("Only the submitting window saw the receipt and its refresh. Both windows opened the next link.")
 
 
 def exercise_history(root, mixed):
