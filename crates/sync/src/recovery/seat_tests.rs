@@ -83,3 +83,26 @@ fn a_layout_is_only_restored_onto_the_revision_it_was_compared_with() {
     assert_eq!(seen, [first, fresh, last]);
     assert_eq!(tree.detach(fresh), Some(current.tree.clone()));
 }
+
+#[test]
+fn the_same_address_in_every_pane_does_not_make_two_layouts_identical() {
+    let (model, _) = split();
+    let (&id, current) = model.grids.iter().next().unwrap();
+    let displayed = |tree| Command::Grid {
+        id,
+        space: current.space,
+        prior: Some(Id::new_v4()),
+        tree: Some(tree),
+    };
+    assert!(already_restored(&model, &displayed(current.tree.clone())));
+    let mut desired = current.tree.clone();
+    if let Pane::Split { first_percent, .. } = &mut desired {
+        *first_percent += 1;
+    }
+    assert!(!already_restored(&model, &displayed(desired)));
+    let mut swapped = current.tree.clone();
+    if let Pane::Split { first, second, .. } = &mut swapped {
+        std::mem::swap(first, second);
+    }
+    assert!(!already_restored(&model, &displayed(swapped)));
+}

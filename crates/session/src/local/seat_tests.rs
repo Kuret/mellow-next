@@ -228,3 +228,52 @@ fn a_close_on_another_device_can_be_undone_into_the_same_pane_here() {
     }
     task.abort();
 }
+
+#[test]
+fn two_devices_returning_one_tab_to_its_split_apply_the_same_layout_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_runtime, task, desk, phone) = paired(dir.path());
+    let [a, b, c] = tabs(&desk);
+    desk.split_tabs(a.clone(), b.clone(), false).unwrap();
+    desk.split_tabs(b.clone(), c.clone(), true).unwrap();
+    resize(&desk, &a, 0, 62, false);
+    wait_for("the resized split", || {
+        phone
+            .layout(a.clone())
+            .is_some_and(|l| l.panes.len() == 3 && l.dividers[0].first_percent == 62)
+    });
+
+    desk.close_tab(c).unwrap();
+    wait_for("the closed pane", || {
+        phone.saved_tabs(String::new()).len() == 1 && desk.sidebar().pending == 0
+    });
+    phone.set_online(false);
+    wait_for("the phone to go offline", || !phone.sidebar().connected);
+    let remote = phone.reopen(String::new()).unwrap();
+    let local = desk.reopen(String::new()).unwrap();
+    assert_eq!(remote.id, local.id);
+    let first = desk.layout(local.id.clone()).unwrap();
+    let second = phone.layout(remote.id.clone()).unwrap();
+    assert_eq!(first.grid_id, second.grid_id);
+    assert_ne!(first.revision, second.revision);
+    wait_for("the desktop to publish its undo", || {
+        desk.sidebar().pending == 0
+    });
+    phone.set_online(true);
+    wait_for("both undos to settle", || {
+        phone.sidebar().connected && phone.sidebar().pending == 0
+    });
+
+    for s in [&desk, &phone] {
+        let restored = s.layout(local.id.clone()).unwrap();
+        assert_eq!(restored.grid_id, first.grid_id);
+        assert_eq!(restored.revision, first.revision);
+        assert_eq!(restored.dividers[0].first_percent, 62);
+        assert_eq!(restored.panes.len(), 3);
+        assert_eq!(order(s).len(), 3);
+        assert!(s.saved_tabs(String::new()).is_empty());
+        assert_eq!(s.sidebar().conflicts, 0);
+        assert!(s.edit_reviews(String::new()).is_empty());
+    }
+    task.abort();
+}

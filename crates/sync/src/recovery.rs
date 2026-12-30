@@ -602,12 +602,16 @@ pub(super) fn already_restored(model: &Model, command: &Command) -> bool {
                         && (!renamed || node.title.value == *title)
                 })
         }),
+        // A single pane can return to an existing (randomly named)
+        // split. Both peers may propose the very same tree at the same
+        // old revision. A different size, order, pane or divider is still
+        // a real conflict, even if the visible URLs happen to match.
         Command::Grid {
             id,
             space,
-            prior: None,
+            prior,
             tree: Some(tree),
-        } if id.get_version_num() == 5 => model
+        } if prior.is_some() || id.get_version_num() == 5 => model
             .grids
             .get(id)
             .is_some_and(|grid| grid.space == *space && grid.tree == *tree),
