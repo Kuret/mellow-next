@@ -71,7 +71,6 @@ fn bound_router(
     trace: Option<tokio::sync::mpsc::Sender<CommitTrace>>,
     generation: Generation,
 ) -> Router {
-    let (events, _) = broadcast::channel(128);
     let mut routes = Router::new().route("/v1/live", get(upgrade));
     if db.is_personal() {
         routes = routes
@@ -80,19 +79,27 @@ fn bound_router(
             .route("/v1/devices", get(register::upgrade))
             .route("/v1/recovery", get(register::upgrade));
     }
-    routes.with_state(Relay {
-        generation,
-        transport: db.transport().ok(),
-        db: Arc::new(Mutex::new(db)),
-        transfers: Arc::new(tokio::sync::Semaphore::new(4)),
-        events,
-        frames: broadcast::channel(64).0,
-        changes: tokio::sync::watch::channel(Default::default()).0,
-        trace,
-    })
+    routes.with_state(Relay::new(db, trace, generation))
 }
 
 impl Relay {
+    fn new(
+        db: Log,
+        trace: Option<tokio::sync::mpsc::Sender<CommitTrace>>,
+        generation: Generation,
+    ) -> Self {
+        Self {
+            generation,
+            transport: db.transport().ok(),
+            db: Arc::new(Mutex::new(db)),
+            transfers: Arc::new(tokio::sync::Semaphore::new(4)),
+            events: broadcast::channel(128).0,
+            frames: broadcast::channel(64).0,
+            changes: tokio::sync::watch::channel(Default::default()).0,
+            trace,
+        }
+    }
+
     async fn with_log<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Log) -> Result<T> + Send + 'static,
@@ -500,17 +507,8 @@ mod tests {
         let mut db = Log::create(&db_path).unwrap();
         let stream = db.add_stream().unwrap();
         let (device, _) = db.enroll(stream).unwrap();
-        let (events, mut live) = broadcast::channel(16);
-        let relay = Relay {
-            generation: Generation::default(),
-            transport: db.transport().ok(),
-            db: Arc::new(Mutex::new(db)),
-            transfers: Arc::new(tokio::sync::Semaphore::new(4)),
-            events,
-            frames: broadcast::channel(64).0,
-            changes: tokio::sync::watch::channel(Default::default()).0,
-            trace: None,
-        };
+        let relay = Relay::new(db, None, Generation::default());
+        let mut live = relay.events.subscribe();
         let edit = |counter| Envelope {
             header: Header {
                 version: VERSION,
@@ -572,17 +570,7 @@ mod tests {
         let (viewer_b, _) = db.enroll(stream).unwrap();
         let (viewer_c, _) = db.enroll(stream).unwrap();
         let (viewer_d, _) = db.enroll(stream).unwrap();
-        let (events, _) = broadcast::channel(16);
-        let relay = Relay {
-            generation: Generation::default(),
-            transport: db.transport().ok(),
-            db: Arc::new(Mutex::new(db)),
-            transfers: Arc::new(tokio::sync::Semaphore::new(4)),
-            events,
-            frames: broadcast::channel(64).0,
-            changes: tokio::sync::watch::channel(Default::default()).0,
-            trace: None,
-        };
+        let relay = Relay::new(db, None, Generation::default());
         let edit = |who, counter| Envelope {
             header: Header {
                 version: VERSION,
