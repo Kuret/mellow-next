@@ -168,7 +168,7 @@ impl Browser {
         {
             // Never replace a visible action with a different grant button.
             self.menu = None;
-            self.pointer = 0;
+            self.pointer = Default::default();
             return true;
         }
         changed

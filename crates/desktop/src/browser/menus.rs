@@ -1553,6 +1553,22 @@ impl Browser {
         };
         (title.to_owned(), details.to_owned())
     }
+    /// Moves the highlight to the row under the mouse. Returns whether it
+    /// moved.
+    fn point_at(&mut self, index: usize) -> bool {
+        let Some((panel, _)) = &self.menu else {
+            return false;
+        };
+        if matches!(panel, Media(_)) {
+            return false;
+        }
+        let entries = self.items(panel);
+        if index >= entries.len() || self.pointer.find(&entries) == Some(index) {
+            return false;
+        }
+        self.pointer.pick(&entries, index);
+        true
+    }
     pub(super) fn render_menu(&self, window: &Window, cx: &mut Cx) -> AnyElement {
         let p = self.theme;
         let (panel, at) = self.menu.as_ref().unwrap();
@@ -1732,6 +1748,7 @@ impl Browser {
         }
         menu = menu.child(header);
         let announced = self.announces_choice();
+        let pointed = self.pointer.find(&entries);
         for (i, item) in entries.into_iter().enumerate() {
             let color = if item.danger { p.danger } else { p.ink };
             if item.line {
@@ -1745,7 +1762,7 @@ impl Browser {
                     .flex_none()
                     .role(Role::Button)
                     .aria_label(item.label.clone())
-                    .when(announced && self.pointer == i, |row| {
+                    .when(announced && pointed == Some(i), |row| {
                         row.aria_active_descendant()
                     })
                     .cursor_pointer()
@@ -1753,12 +1770,10 @@ impl Browser {
                     .rounded(px(7.))
                     .text_color(color)
                     .gap(px(10.))
-                    .when(self.pointer == i, |row| row.bg(p.hover))
+                    .when(pointed == Some(i), |row| row.bg(p.hover))
                     .hover(|row| row.bg(p.hover))
                     .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
-                        if *inside && this.pointer != i && !matches!(this.menu, Some((Media(_), _)))
-                        {
-                            this.pointer = i;
+                        if *inside && this.point_at(i) {
                             cx.notify();
                         }
                     }))
@@ -1805,7 +1820,59 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{DropTarget, Op, Session, move_folders, split_items};
+    use super::choice::Choice;
+    use super::{DropTarget, Entry, Op, Session, Sheet, move_folders, split_items};
+
+    #[test]
+    fn enter_never_runs_the_row_that_took_the_place_of_the_highlighted_one() {
+        let row = |label: &str, op| Entry::new("", label, op);
+        let split = |label: &str, below| row(label, Op::Sheet(Sheet::Split("tab".into(), below)));
+        let rename = || row("Rename", Op::Sheet(Sheet::Rename("tab".into())));
+        let mute = || row("Mute tab", Op::Mute("tab".into(), true));
+        let close = || row("Close tab", Op::Close("tab".into()));
+        let before = [
+            rename(),
+            split("Split side by side", false),
+            split("Split top and bottom", true),
+            mute(),
+            close(),
+        ];
+        // Another device adds the tab to Essentials, which cannot be split.
+        let essential = [rename(), mute(), close()];
+        // Another device closes the tab.
+        let closed = [row("Close local copy", Op::Close("tab".into()))];
+        let highlight = |index| {
+            let mut pointer = Choice::default();
+            pointer.pick(&before, index);
+            pointer
+        };
+        let runs =
+            |pointer: &Choice, list: &[Entry]| pointer.find(list).map(|i| list[i].op.clone());
+
+        // “Mute tab” moves up two rows. It used to leave nothing highlighted
+        // while Enter closed the tab.
+        let pointer = highlight(3);
+        assert!(matches!(runs(&pointer, &before), Some(Op::Mute(..))));
+        assert_eq!(pointer.find(&essential), Some(1));
+        assert!(matches!(runs(&pointer, &essential), Some(Op::Mute(..))));
+        assert!(runs(&pointer, &closed).is_none());
+
+        // “Close tab” takes the place of a split row. Enter waits for a key
+        // that highlights it.
+        let mut pointer = highlight(2);
+        assert!(runs(&pointer, &essential).is_none());
+        let down = |i: usize| Some((i + 1) % essential.len());
+        assert_eq!(pointer.step(&essential, down), Some(2));
+        assert!(matches!(runs(&pointer, &essential), Some(Op::Close(_))));
+        assert_eq!(pointer.step(&essential, down), Some(0));
+
+        // The first row is highlighted when a menu opens.
+        let pointer = highlight(0);
+        assert!(matches!(runs(&pointer, &essential), Some(Op::Sheet(_))));
+        assert!(runs(&pointer, &closed).is_none());
+        // A menu that opened empty runs nothing until a key picks a row.
+        assert!(runs(&Choice::default(), &before).is_none());
+    }
 
     #[test]
     fn only_a_larger_split_needs_two_removal_choices() {

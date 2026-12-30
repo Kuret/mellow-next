@@ -146,7 +146,9 @@ pub struct Browser {
     field: input::Field,
     composition: preedit::Composition,
     menu: Option<(Panel, Pos)>,
-    pointer: usize,
+    /// The highlighted menu row. Sync can move or remove rows while a menu
+    /// is open, so this follows the row instead of its place in the list.
+    pointer: choice::Choice,
     choice: choice::Choice,
     choice_scroll: ScrollHandle,
     mouse_page: Option<(String, WebButton)>,
@@ -286,7 +288,7 @@ impl Browser {
             field: input::Field::default(),
             composition: Default::default(),
             menu: None,
-            pointer: 0,
+            pointer: Default::default(),
             choice: Default::default(),
             choice_scroll: ScrollHandle::new(),
             mouse_page: None,
@@ -1046,13 +1048,15 @@ impl Browser {
         self.cancel_picker();
         self.editing = None;
         self.menu = None;
-        self.pointer = 0;
+        self.pointer = Default::default();
         self.choice = Default::default();
         self.choice_scroll = ScrollHandle::new();
         self.field = input::Field::default();
     }
     fn popup(&mut self, panel: Panel, at: Pos) {
         self.dismiss();
+        let entries = self.items(&panel);
+        self.pointer.pick(&entries, 0);
         self.menu = Some((panel, at));
     }
 }

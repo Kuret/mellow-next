@@ -179,17 +179,14 @@ impl Browser {
             let page = page.saturating_sub(1);
             choice_index(key, shift, index, entries.len(), page, menu)
         };
-        let index = if menu {
-            next(self.pointer)
+        let choice = if menu {
+            &mut self.pointer
         } else {
-            self.choice.step(entries, next)
+            &mut self.choice
         };
-        let Some(index) = index else {
+        let Some(index) = choice.step(entries, next) else {
             return false;
         };
-        if menu {
-            self.pointer = index;
-        }
         // The menu's header and separators are separate scroll children.
         let before = if menu {
             1 + entries[..=index].iter().filter(|entry| entry.line).count()
@@ -423,11 +420,12 @@ impl Browser {
                     cx.stop_propagation();
                     return;
                 }
-                self.run(
-                    entries[self.pointer.min(entries.len() - 1)].op.clone(),
-                    w,
-                    cx,
-                );
+                // A peer can move or close a tab while the menu is open. Run
+                // the highlighted row, never the one that took its place.
+                match self.pointer.find(&entries) {
+                    Some(index) => self.run(entries[index].op.clone(), w, cx),
+                    None => cx.stop_propagation(),
+                }
                 return;
             }
             if !cmd && self.move_choice(keyname, shift, &entries, true) {
