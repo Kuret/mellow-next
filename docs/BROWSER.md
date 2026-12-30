@@ -77,6 +77,8 @@ A new tab from another device appears in the sidebar. Select it to load the page
 
 **Forms on desktop** · When a site redirects you after a POST, the form result address stays on this device. Following an ordinary link shares the new address. Gecko also keeps a redirected form local when it can’t verify the original method.
 
+On Android, Chromium shares a redirected address only when System WebView can confirm the original request was a GET. If it can’t confirm the method, the page still opens. The address stays local until you follow an ordinary link.
+
 Earlier previews with Gecko or WebKitGTK could sync the form result address. In the tests, the form data stayed local. Updating won’t remove addresses that other devices already received. Keep using test data.
 
 - **A tab closed elsewhere** · Press **Ctrl+Shift+T** on either device to reopen the last address that device had for the tab. To pick an older address, open **History → Recently closed** or **History → Closed** on Android. A close wins over a move or rename. Reopening creates a new tab.
