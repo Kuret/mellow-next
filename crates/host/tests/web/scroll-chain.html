@@ -6,16 +6,30 @@
   #feed { position: absolute; top: 80vh; left: 15vw; width: 70vw; height: 55vh;
     overflow-y: auto; background: #eee }
   #feed div { height: 160vh; background: linear-gradient(#eee, #111) }
+  body.edge #feed { top: 35vh; height: 60vh }
+  @supports (-moz-appearance: none) { body.edge { height: 500vh } }
+  body.across { width: 300vw; height: 100vh; overflow-y: hidden }
+  body.across #feed { top: 45vh; left: 30vw; width: 60vw; height: 50vh; overflow: auto }
+  body.across #feed div { width: 160vw; height: 1vh }
+  @supports (-moz-appearance: none) { body.across { width: 500vw } }
 </style>
 <section id="feed"><div></div></section>
 <script>
   const feed = document.querySelector("#feed");
+  const across = location.hash === "#across";
+  const edge = across || location.hash === "#edge";
   const gecko = CSS.supports("-moz-appearance", "none");
+  if (edge) {
+    document.body.className = across ? "across" : "edge";
+    if (across) feed.scrollLeft = feed.scrollWidth;
+    else feed.scrollTop = feed.scrollHeight;
+  }
   let wheels = 0;
   addEventListener("wheel", event => {
     if (!event.isTrusted) return;
     const inside = feed.contains(event.target);
     document.title = (inside ? "List " : "Page ") + ++wheels;
+    if (edge) return; // Let the engines chain to the page naturally.
     event.preventDefault();
     // Different distances bring the list underneath the fixed pointer
     // in both panes, even though neither wheel was sent to the list.

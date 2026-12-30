@@ -292,6 +292,16 @@ function mellowTarget(doc, query, guidePort) {
           ? el.scrollWidth - el.clientWidth
           : el.scrollHeight - el.clientHeight,
       );
+    const pos = horizontal ? "scrollLeft" : "scrollTop";
+    function positionOf(el) {
+      const length = extent(el);
+      if (!length) return 0;
+      // WebKit can stop at 124 in a nominal 125px range at 125% zoom.
+      // Keep short ranges, right-to-left and reverse flows intact.
+      const actual = el[pos];
+      const atEnd = length - Math.abs(actual) <= Math.min(1, length / 100);
+      return Math.round(32767 * (atEnd ? Math.sign(actual) : actual / length));
+    }
     function region(el, original) {
       if (sampling) return el;
       if (scrolling) {
@@ -412,6 +422,18 @@ function mellowTarget(doc, query, guidePort) {
     if (!locate && !allowed(sample.leaf)) return fail("Sensitive");
     let element = sample.element;
     let node = identity(element, keyboard);
+    // At a list edge, a native wheel may move the containing page or
+    // panel. Follow that parent only if its position actually changed
+    // and the list stayed at the edge or slid away from the pointer.
+    const parent = measuring && query.expected?.outer;
+    if (parent && (!equal(node, original) || positionOf(element) === query.expected.offset)) {
+      const scroller = region(sample.leaf, parent.node);
+      if (equal(identity(scroller, false), parent.node) &&
+          positionOf(scroller) !== parent.offset) {
+        element = scroller;
+        node = parent.node;
+      }
+    }
     let box = bounds(element);
     if (expected && !keyboard && !inserting) {
       if (!equal(node, expected.node)) {
@@ -558,11 +580,10 @@ function mellowTarget(doc, query, guidePort) {
         };
       }
     }
-    let anchor;
+    let anchor, outer;
     let offset = 0;
     if (scrolling) {
       const length = extent(element);
-      const pos = horizontal ? "scrollLeft" : "scrollTop";
       if (align && expected) {
         if (!length && expected.offset !== 0) return fail("Layout");
         let goal = (expected.offset / 32767) * length;
@@ -588,16 +609,21 @@ function mellowTarget(doc, query, guidePort) {
           });
         }
       }
-      // scrollHeight and clientHeight are rounded independently. WebKit at
-      // 125% scale can stop at 124 in a nominal 125px range. Sending that
-      // fraction would leave a 40,000px peer 320px short of the end. Limit
-      // the tolerance on tiny ranges and keep the sign for RTL and reverse.
-      if (length) {
-        const actual = element[pos];
-        const atEnd = length - Math.abs(actual) <= Math.min(1, length / 100);
-        offset = Math.round(32767 * (atEnd ? Math.sign(actual) : actual / length));
-        if (align && !expected && offset && !atEnd)
-          anchor = visibleItem(0.5) || visibleItem(0.25);
+      offset = positionOf(element);
+      const edge = !offset || Math.abs(offset) === 32767;
+      if (align && !expected && !edge)
+        anchor = visibleItem(0.5) || visibleItem(0.25);
+      if (!align && edge && element !== root) {
+        const style = view.getComputedStyle(element);
+        const behavior = horizontal
+          ? style.overscrollBehaviorX
+          : style.overscrollBehaviorY;
+        if (behavior !== "contain" && behavior !== "none") {
+          const scroller = region(element.parentElement);
+          if (extent(scroller) > 0) {
+            outer = { node: identity(scroller, false), offset: positionOf(scroller) };
+          }
+        }
       }
     }
     const within = keyboard
@@ -613,7 +639,7 @@ function mellowTarget(doc, query, guidePort) {
     return {
       id,
       result: {
-        Ok: { at: position, target: { page, node, focus, within, offset, anchor } },
+        Ok: { at: position, target: { page, node, focus, within, offset, anchor, outer } },
       },
     };
   } catch {

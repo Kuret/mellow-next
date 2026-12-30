@@ -159,11 +159,15 @@ impl Pair {
     }
 
     fn offsets_at(&mut self, x: f64, y: f64) -> Result<[i16; 2]> {
+        self.positions(x, y, Purpose::ScrollY)
+    }
+
+    fn positions(&mut self, x: f64, y: f64, purpose: Purpose) -> Result<[i16; 2]> {
         let mut offsets = [0; 2];
         for (i, offset) in offsets.iter_mut().enumerate() {
             let probe = Probe {
                 id: std::num::NonZeroU32::MAX,
-                purpose: Purpose::ScrollY,
+                purpose,
                 at: Point::from_ratio(x, y).unwrap(),
                 expected: None,
             };
@@ -179,9 +183,14 @@ impl Pair {
     }
 
     fn scroll(&mut self, dy: i16) -> Result<[i16; 2]> {
+        self.wheel(0, dy)?;
+        self.offsets()
+    }
+
+    fn wheel(&mut self, dx: i16, dy: i16) -> Result<()> {
         self.apply(0.5, 0.65, Action::Motion)?;
         thread::sleep(Duration::from_millis(80));
-        self.apply(0.5, 0.65, Action::Wheel { dx: 0, dy })?;
+        self.apply(0.5, 0.65, Action::Wheel { dx, dy })?;
         thread::sleep(Duration::from_millis(420));
         let actions = self.replay.tick(self.now());
         ensure!(!actions.is_empty());
@@ -191,7 +200,7 @@ impl Pair {
             "{:?}",
             self.replay.stopped()
         );
-        self.offsets()
+        Ok(())
     }
 
     fn change_leader(&mut self, pane: usize) {
@@ -438,6 +447,45 @@ fn comparison_keeps_scrolling_the_page_when_a_list_moves_under_the_pointer() -> 
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn comparison_tracks_a_wheel_chained_past_the_end_of_a_list() -> Result<()> {
+    let site = Site::new(String::new())?;
+    for leader in [0, 1] {
+        let mut pair = Pair::new(&format!("{}/scroll-chain#edge", site.origin))?;
+        pair.change_leader(leader);
+        ensure!(pair.offsets()? == [32767, 32767]);
+        pair.scroll(120)?;
+        pair.title("List 1")?;
+        let [a, b] = pair.offsets_at(0.06, 0.65)?;
+        ensure!(
+            a > 0 && b > 0 && a.abs_diff(b) < 70,
+            "Page positions {a} {b}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn comparison_tracks_a_wheel_chained_past_the_end_of_a_row() -> Result<()> {
+    let site = Site::new(String::new())?;
+    for leader in [0, 1] {
+        let mut pair = Pair::new(&format!("{}/scroll-chain#across", site.origin))?;
+        pair.change_leader(leader);
+        ensure!(pair.positions(0.5, 0.65, Purpose::ScrollX)? == [32767, 32767]);
+        pair.wheel(120, 0)?;
+        pair.title("List 1")?;
+        let [a, b] = pair.positions(0.5, 0.16, Purpose::ScrollX)?;
+        ensure!(
+            a > 0 && b > 0 && a.abs_diff(b) < 70,
+            "Page positions {a} {b}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
 fn comparison_keeps_a_late_scroll_in_sync_without_a_second_wheel() -> Result<()> {

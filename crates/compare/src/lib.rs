@@ -46,6 +46,14 @@ pub struct ScrollAnchor {
     pub viewport: u16,
 }
 
+/// A scrollable parent that could receive a wheel at a nested list's edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScrollParent {
+    pub node: [u32; 2],
+    pub offset: i16,
+}
+
 /// A hint from the source engine for a single action. These opaque checksums
 /// detect unintended differences. Never use them as a security boundary.
 /// A receiver must also hit-test and enforce its own control restrictions.
@@ -60,6 +68,8 @@ pub struct Target {
     pub offset: i16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<ScrollAnchor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outer: Option<ScrollParent>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

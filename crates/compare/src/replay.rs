@@ -69,6 +69,28 @@ struct Step {
     recheck_scroll: bool,
 }
 
+impl Step {
+    fn same_scroller(self, current: Target) -> bool {
+        let Some(old) = self.previous else {
+            return true;
+        };
+        if old.matches(current).is_ok() {
+            return true;
+        }
+        // A wheel may have reached the scrollable parent. Require the
+        // original page, focus and parent, plus actual movement there.
+        old.outer.is_some_and(|parent| {
+            parent.offset != current.offset
+                && Target {
+                    node: parent.node,
+                    ..old
+                }
+                .matches(current)
+                .is_ok()
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct FocusCheck {
     target: Target,
@@ -533,9 +555,7 @@ impl Replay {
             {
                 return self.stop(pane, Reason::Control);
             }
-            if let Some(old) = wait.step.previous
-                && old.matches(sample.target).is_err()
-            {
+            if !wait.step.same_scroller(sample.target) {
                 // Content moved under a completed wheel gesture. Never
                 // position an unrelated scroller to compensate.
                 self.pending = None;
@@ -587,6 +607,17 @@ impl Replay {
                     } else {
                         Purpose::AlignY
                     };
+                    // Only follow a chained wheel when all panes started
+                    // at the same end of a list with the same parent.
+                    let mut source = source;
+                    if let Some(parent) = source.outer
+                        && !wait.hits[..self.count].iter().flatten().all(|hit| {
+                            hit.target.offset == source.offset
+                                && hit.target.outer.map(|v| v.node) == Some(parent.node)
+                        })
+                    {
+                        source.outer = None;
+                    }
                     self.settle = Some(Step {
                         entered: now.saturating_add(SETTLE_MS),
                         at: gesture.at,
@@ -609,9 +640,14 @@ impl Replay {
             // A native animation can finish after the first correction, or
             // coast through it in a follower. Sample the same scroller once
             // more. Never dispatch another wheel or keep chasing page code.
+            let outer = wait
+                .step
+                .previous
+                .filter(|old| old.node == source.node && old.offset == source.offset)
+                .and_then(|old| old.outer);
             self.settle = Some(Step {
                 entered: now.saturating_add(VERIFY_SCROLL_MS),
-                previous: Some(source),
+                previous: Some(Target { outer, ..source }),
                 recheck_scroll: false,
                 ..wait.step
             });

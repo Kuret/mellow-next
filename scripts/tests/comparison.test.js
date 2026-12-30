@@ -336,6 +336,67 @@ test("a scroll measurement can follow an ancestor but never a sibling", () => {
   assert.equal(inner.scrollTop, 0);
 });
 
+test("a wheel can follow the scroll parent only after it moves at a list edge", () => {
+  for (const [axis, sign] of [["Y", 1], ["X", -1]]) {
+    const { doc, make, sample } = page();
+    const length = axis === "Y" ? "scrollHeight" : "scrollWidth";
+    const pos = axis === "Y" ? "scrollTop" : "scrollLeft";
+    doc.body[length] = 2200;
+    const parent = make("section", "panel");
+    parent[length] = 1100;
+    const list = make("div", "feed");
+    list.parentElement = parent;
+    list[length] = 700;
+    const before = () => sample("Scroll" + axis).Ok.target;
+    const measure = (from) => sample("Measure" + axis, from).Ok.target;
+    list[pos] = sign * 300;
+    assert.equal(before().outer, undefined);
+    list[pos] = sign * 600;
+    const end = before();
+    assert.equal(end.outer.offset, 0);
+    assert.deepEqual(measure(end).node, end.node);
+    parent[pos] = 500 * sign;
+    const chained = measure(end);
+    assert.deepEqual(chained.node, end.outer.node);
+    assert.ok(Math.abs(chained.offset - 16384 * sign) <= 1);
+    // A follower adjusts the panel, leaving the list and page untouched.
+    parent[pos] = 75 * sign;
+    assert.ok(sample("Align" + axis, chained).Ok);
+    assert.ok(Math.abs(parent[pos] - 500 * sign) < 1);
+    assert.equal(list[pos], sign * 600);
+    assert.equal(doc.body[pos], 0);
+    // The list itself moved. Don't pin the panel to an unrelated change.
+    list[pos] = sign * 405;
+    assert.deepEqual(measure(end).node, end.node);
+    list[pos] = 0;
+    assert.ok(before().outer);
+    for (const behavior of ["none", "contain"]) {
+      doc.defaultView.getComputedStyle = () => ({
+        overflowX: "auto", overflowY: "auto",
+        ["overscrollBehavior" + axis]: behavior,
+      });
+      assert.equal(before().outer, undefined);
+    }
+  }
+});
+
+test("a list can move clear of the pointer while its page is scrolling", () => {
+  const { doc, make, sample } = page();
+  doc.body.scrollHeight = 2100;
+  const list = make("div", "feed");
+  list.scrollHeight = 500;
+  list.scrollTop = 400;
+  const hit = sample("ScrollY").Ok.target;
+  assert.ok(hit.outer);
+  doc.body.scrollTop = 280;
+  list.getBoundingClientRect = () => ({ top: -300, left: 0, width: 200, height: 200 });
+  const result = sample("MeasureY", hit).Ok.target;
+  assert.deepEqual(result.node, hit.outer.node);
+  assert.ok(Math.abs(result.offset - 4587) < 1);
+  assert.equal(doc.body.scrollTop, 280);
+  assert.equal(list.scrollTop, 400);
+});
+
 test("a rounded end in a short list still reaches the final row in a long one", () => {
   const a = page(),
     b = page();

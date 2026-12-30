@@ -9,6 +9,7 @@ const MARK: Target = Target {
     within: HERE,
     offset: 8192,
     anchor: None,
+    outer: None,
 };
 
 fn action(action: Action) -> Gesture {
@@ -342,6 +343,101 @@ fn wheel_events_are_delivered_once_then_relative_position_is_checked() {
     sample(&mut mismatched).target.node = [0; 2];
     assert!(r.answer(955, 0, mismatched).is_empty());
     assert_eq!(r.stopped(), None);
+}
+
+#[test]
+fn only_a_shared_edge_can_transfer_scroll_to_a_moving_parent() {
+    let outer = ScrollParent {
+        node: [76, 80],
+        offset: 122,
+    };
+    let edge = Target {
+        offset: 32767,
+        outer: Some(outer),
+        ..MARK
+    };
+    let page = Target {
+        node: outer.node,
+        offset: 3400,
+        ..MARK
+    };
+    let wheel = Action::Wheel { dx: 0, dy: 87 };
+    let reply = |probe: Probe, at, target| Reply::Hit {
+        id: probe.id,
+        result: Ok(Sample { at, target }),
+    };
+    for (peer, measured, correct) in [
+        (edge, page, true),
+        (
+            edge,
+            Target {
+                offset: outer.offset,
+                ..page
+            },
+            false,
+        ),
+        (
+            edge,
+            Target {
+                node: [7, 8],
+                ..page
+            },
+            false,
+        ),
+        (
+            edge,
+            Target {
+                page: [7, 8],
+                ..page
+            },
+            false,
+        ),
+        (
+            edge,
+            Target {
+                focus: [7, 8],
+                ..page
+            },
+            false,
+        ),
+        (
+            Target {
+                outer: None,
+                ..edge
+            },
+            page,
+            false,
+        ),
+        (Target { offset: 0, ..edge }, page, false),
+        (
+            Target {
+                outer: Some(ScrollParent {
+                    node: [1, 21],
+                    ..outer
+                }),
+                ..edge
+            },
+            page,
+            false,
+        ),
+    ] {
+        let mut r = Replay::new(2, 0).unwrap();
+        let start = inspect(&r.input(0, 0, action(wheel)), 0);
+        let other = inspect(&r.answer(1, 0, reply(start, HERE, edge)), 1);
+        assert_eq!(Probe::parse(&other.json()), Some(other));
+        assert_eq!(r.answer(3, 1, reply(other, THERE, peer)), sent(wheel));
+        let check = inspect(&r.tick(260), 0);
+        let out = r.answer(268, 0, reply(check, HERE, measured));
+        if correct {
+            let align = inspect(&out, 1);
+            assert_eq!(align.purpose, Purpose::AlignY);
+            assert_eq!(align.expected, Some(page));
+        } else {
+            assert!(out.is_empty());
+            assert!(r.settled());
+        }
+        assert_eq!(r.stopped(), None);
+    }
 }
 
 #[test]

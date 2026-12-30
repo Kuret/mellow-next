@@ -285,6 +285,7 @@ mod tests {
                     within: point,
                     offset: 0,
                     anchor: None,
+                    outer: None,
                 },
             }),
         }
