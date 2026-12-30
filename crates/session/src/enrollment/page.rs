@@ -138,7 +138,7 @@ impl DeviceLink {
             ),
             Verify => (
                 "Verify this device",
-                "Enter these eight digits on the device that gave you the link code. Once you approve the request there, finish linking here.",
+                "Enter these eight digits on the device that gave you the link code. Keep this screen open. This device connects after approval.",
                 "Finish linking",
             ),
             Install => (
@@ -153,17 +153,17 @@ impl DeviceLink {
             ),
             Share => (
                 "Link another device",
-                "On your new device, choose Link this device in Sync, then scan or paste the code. It expires in ten minutes.",
+                "On the new device, choose Link this device in Sync. Scan or paste the code within ten minutes. Keep this screen open for the request.",
                 "Check for request",
             ),
             Approve => (
                 "Approve this device",
-                "Enter the eight digits shown on your new device. Approve only a request you started.",
+                "Enter the eight digits shown on your new device. Approve only a request you just started.",
                 "Approve",
             ),
             Sent => (
                 "Access approved",
-                "Choose Finish linking on the new device, then check here to confirm it is connected.",
+                "Keep setup open on both devices. This screen will close when the new device connects.",
                 "Check connection",
             ),
         };

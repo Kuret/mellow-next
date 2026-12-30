@@ -164,8 +164,10 @@ The originals, history, sign-ins, drafts and local engine default stay on the de
 
 1. On a linked device, choose **Sync → Add a device → Create link code**. Keep the screen private. The code lasts ten minutes.
 2. On the new device, choose **Sync → Link this device**. Scan the QR code on a supported phone or paste the code. Match the address and the server ID, if shown, with the linked device, then choose **Request access**.
-3. On the linked device, choose **Check for request**. Enter the eight digits shown on the new device. Approve only a request you just started.
-4. Choose **Finish linking** on the new device. If interrupted, open **Sync** again and choose **Resume**. Open a test tab on one device. The other sidebar should show it without loading the page until you select it.
+3. On the linked device, wait for the request. Enter the eight digits shown on the new device. Approve only a request you just started.
+4. Keep setup open on both devices until the new device connects. Then open a test tab on either device. The other sidebar should show it without loading the page until you select it.
+
+If you leave setup, open **Sync** again and choose **Add a device** or **Link this device** as before. If you see **Resume**, choose it to finish connecting. To check without waiting, use **Check for request** on the linked device or **Finish linking** on the new one. After approval, **Check connection** confirms that the new device has joined.
 
 On the first sync, Mellow Next can start from an encrypted copy of your tabs, folders and splits, then catch up on recent changes. After a long time offline, it checks the last edit this device saved, uses a newer copy when it can verify one and sends your offline edits. If it can’t verify the copy, it reads the missing edits from the relay. The sidebar can update in stages. Open pages wait for sync to catch up before following a changed address.
 
