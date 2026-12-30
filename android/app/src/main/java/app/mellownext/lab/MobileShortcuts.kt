@@ -2,6 +2,19 @@ package app.mellownext.lab
 
 import android.view.KeyEvent
 
+internal fun MobileComparison.historyShortcut(event: KeyEvent): Boolean {
+    if (!event.hasModifiers(KeyEvent.META_ALT_ON)) return false
+    val forward =
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> false
+            KeyEvent.KEYCODE_DPAD_RIGHT -> true
+            else -> return false
+        }
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && fieldChoice == null)
+        travel(recent, forward)
+    return true
+}
+
 internal fun MobileComparison.leaderShortcut(event: KeyEvent): Boolean {
     if (separate || confirming) return false
     if (
@@ -29,7 +42,7 @@ internal fun MobileComparison.leaderShortcut(event: KeyEvent): Boolean {
 internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
     val state = this
     comparing?.let { pair ->
-        if (pair.leaderShortcut(event)) return true
+        if (pair.historyShortcut(event) || pair.leaderShortcut(event)) return true
         if (
             event.action == KeyEvent.ACTION_DOWN &&
                 event.repeatCount == 0 &&

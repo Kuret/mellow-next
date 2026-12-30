@@ -253,6 +253,44 @@ class MobileComparisonTest {
     }
 
     @Test
+    fun altArrowsOnlyMoveTheLastUsedComparisonPane() = exercise { pair ->
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val native = List(2) { TestComparisonEngine() }
+        val views =
+            List(2) { i ->
+                pair.pages[i].driver = native[i]
+                ComparisonView(context, pair, i, native[i])
+            }
+        val left = key(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.META_ALT_ON)
+        val right = key(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.META_ALT_ON)
+        assertFalse(pair.historyShortcut(key(KeyEvent.KEYCODE_DPAD_LEFT)))
+        assertTrue(views[1].dispatchKeyEvent(left))
+        assertNull(pair.reason)
+        pair.pages.forEach {
+            it.back = true
+            it.forward = true
+        }
+        pair.toggleField()
+        assertTrue(views[1].dispatchKeyEvent(right))
+        assertNull(pair.reason)
+        assertFalse(pair.requestClose())
+        assertTrue(native.all { it.travels.isEmpty() })
+        assertTrue(views[1].dispatchKeyEvent(left))
+        assertTrue(pair.separate)
+        assertTrue(views[1].dispatchKeyEvent(KeyEvent.changeAction(left, KeyEvent.ACTION_UP)))
+        assertTrue(
+            pair.historyShortcut(key(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.META_ALT_ON, repeat = 1))
+        )
+        assertEquals(listOf(false), native[1].travels)
+        pair.use(0)
+        assertTrue(views[1].dispatchKeyEvent(right))
+        assertEquals(listOf(true), native[0].travels)
+        assertEquals(listOf(false), native[1].travels)
+        assertTrue(native.all { it.keys.isEmpty() })
+        assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
+    }
+
+    @Test
     fun backMovesOnePaneThroughItsOwnHistoryAndNeverTheOther() = exercise { pair ->
         val native = List(2) { TestComparisonEngine() }
         pair.pages.forEachIndexed { i, page -> page.driver = native[i] }

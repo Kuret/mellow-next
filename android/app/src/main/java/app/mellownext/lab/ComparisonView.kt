@@ -177,6 +177,7 @@ internal class ComparisonView(
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode in systemKeys) return false
         if (blocked) return true
+        if (pair.historyShortcut(event)) return true
         if (pair.separate) return super.dispatchKeyEvent(event)
         // AndroidView can receive hardware keys before the Activity shortcut handler.
         if (pair.leaderShortcut(event) || KeyEvent.isModifierKey(event.keyCode)) return true
