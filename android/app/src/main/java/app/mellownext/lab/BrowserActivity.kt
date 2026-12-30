@@ -372,32 +372,33 @@ class BrowserActivity : ComponentActivity() {
                                     state.current?.uploads?.current == null &&
                                     state.downloads.active == null
                             )
-                                app.offered.pending?.let { offer ->
-                                    val window = partitions ?: return@let
-                                    fun current() =
-                                        awake &&
-                                            !owner.busy &&
-                                            partitions === window &&
-                                            window.current === state &&
-                                            app.offered.pending === offer
-                                    key(offer) {
-                                        KeepDialog(
-                                            state,
-                                            offer.address,
-                                            dismiss = {
-                                                if (app.offered.pending === offer)
-                                                    app.offered.clear()
-                                            },
-                                            window = window,
-                                            current = ::current,
-                                            protect = { id ->
-                                                if (
-                                                    current() &&
-                                                        access.request(id, link = offer.address)
-                                                )
-                                                    app.offered.clear()
-                                            },
-                                        )
+                                partitions?.let { window ->
+                                    app.offered.ForSession(window.root.core) { offer ->
+                                        fun current() =
+                                            awake &&
+                                                !owner.busy &&
+                                                partitions === window &&
+                                                window.current === state &&
+                                                app.offered.pending === offer
+                                        key(offer) {
+                                            KeepDialog(
+                                                state,
+                                                offer.address,
+                                                dismiss = {
+                                                    if (app.offered.pending === offer)
+                                                        app.offered.clear()
+                                                },
+                                                window = window,
+                                                current = ::current,
+                                                protect = { id ->
+                                                    if (
+                                                        current() &&
+                                                            access.request(id, link = offer.address)
+                                                    )
+                                                        app.offered.clear()
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                         }

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import app.mellownext.core.Address
+import app.mellownext.core.Session
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -27,7 +28,14 @@ import kotlinx.coroutines.launch
  * Only a local tap in Preview can offer a link. Never accept destination extras from other apps.
  */
 internal class OfferedLink {
-    class Offer(val address: Address)
+    class Offer(val address: Address) {
+        private var session: Session? = null
+
+        fun claim(owner: Session): Boolean {
+            if (session == null) session = owner
+            return session === owner
+        }
+    }
 
     var pending by mutableStateOf<Offer?>(null)
         private set
@@ -42,6 +50,21 @@ internal class OfferedLink {
     fun clear() {
         pending = null
     }
+}
+
+@Composable
+internal fun OfferedLink.ForSession(
+    session: Session,
+    content: @Composable (OfferedLink.Offer) -> Unit,
+) {
+    val offer = pending ?: return
+    var accepted by remember(offer, session) { mutableStateOf(false) }
+    LaunchedEffect(offer, session) {
+        if (pending === offer) {
+            if (offer.claim(session)) accepted = true else clear()
+        }
+    }
+    if (accepted && pending === offer) content(offer)
 }
 
 // Child Spaces have their own Home IDs. A folder choice belongs to the exact

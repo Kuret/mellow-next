@@ -120,6 +120,51 @@ class PreviewTest {
     }
 
     @Test
+    fun displayedOfferDoesNotFollowAReplacementSession() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val offered = OfferedLink()
+        val root = screen.get().cacheDir
+        val first = Session.open(root.resolve("source").path, null)
+        val second = Session.open(root.resolve("replacement").path, null)
+        val session = androidx.compose.runtime.mutableStateOf(first)
+        val visible = androidx.compose.runtime.mutableStateOf(false)
+        val address = requireNotNull(webAddress("https://docs.test/private"))
+        try {
+            screen.get().setContent {
+                if (visible.value) {
+                    offered.ForSession(session.value) { offer ->
+                        androidx.compose.material3.Text(offer.address.url)
+                    }
+                }
+            }
+            // A new offer can wait for initial session startup.
+            compose.runOnIdle { offered.offer(address) }
+            compose.runOnIdle { visible.value = true }
+            compose.onNodeWithText(address.url).assertIsDisplayed()
+            compose.runOnIdle { visible.value = false }
+            compose.runOnIdle { visible.value = true }
+            compose.onNodeWithText(address.url).assertIsDisplayed()
+            compose.runOnIdle { session.value = second }
+            compose.waitForIdle()
+            compose.onNodeWithText(address.url).assertDoesNotExist()
+            assertNull(offered.pending)
+            // An offer not yet displayed can be claimed by the newly opened session.
+            compose.runOnIdle {
+                visible.value = false
+                offered.offer(address)
+                session.value = first
+                session.value = second
+                visible.value = true
+            }
+            compose.onNodeWithText(address.url).assertIsDisplayed()
+        } finally {
+            screen.pause().stop().destroy()
+            first.close()
+            second.close()
+        }
+    }
+
+    @Test
     fun dismissKeepsNoRecordAndTheSecondConfirmationTargetsTheRightSpace() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val app = screen.get().application as LabApplication
