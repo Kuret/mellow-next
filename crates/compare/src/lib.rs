@@ -36,6 +36,16 @@ impl Point {
     }
 }
 
+/// A named content item that crosses the same point in two scroll regions.
+/// The name stays in the renderer. Both positions are fractions of 65535.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScrollAnchor {
+    pub key: [u32; 2],
+    pub item: u16,
+    pub viewport: u16,
+}
+
 /// A hint from the source engine for a single action. These opaque checksums
 /// detect unintended differences. Never use them as a security boundary.
 /// A receiver must also hit-test and enforce its own control restrictions.
@@ -48,6 +58,8 @@ pub struct Target {
     pub within: Point,
     /// Signed for right-to-left horizontal scroll containers.
     pub offset: i16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<ScrollAnchor>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

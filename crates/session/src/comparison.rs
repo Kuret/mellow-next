@@ -284,6 +284,7 @@ mod tests {
                     node: [5, 6],
                     within: point,
                     offset: 0,
+                    anchor: None,
                 },
             }),
         }

@@ -8,6 +8,7 @@ const MARK: Target = Target {
     node: [5, 6],
     within: HERE,
     offset: 8192,
+    anchor: None,
 };
 
 fn action(action: Action) -> Gesture {
@@ -308,8 +309,19 @@ fn wheel_events_are_delivered_once_then_relative_position_is_checked() {
     assert_eq!(last.purpose, Purpose::AlignY);
     let mut changed = ok(last, HERE);
     sample(&mut changed).target.offset = 11800;
+    let anchor = ScrollAnchor {
+        key: [u32::MAX, 1],
+        item: 24567,
+        viewport: u16::MAX / 2,
+    };
+    sample(&mut changed).target.anchor = Some(anchor);
+    assert_eq!(Reply::parse(&changed.json()), Some(changed));
     let check = inspect(&r.answer(470, 0, changed), 1);
     assert_eq!(check.expected.unwrap().offset, 11800);
+    assert_eq!(check.expected.unwrap().anchor, Some(anchor));
+    assert_eq!(Probe::parse(&check.json()), Some(check));
+    assert!(Probe::parse(&check.json().replace("24567", "65536")).is_none());
+    assert!(Probe::parse(&check.json().replace("24567", r#""item-id""#)).is_none());
     assert!(!r.settled());
     assert!(r.answer(480, 1, ok(check, THERE)).is_empty());
     assert!(r.settled());
