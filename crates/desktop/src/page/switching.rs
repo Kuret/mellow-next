@@ -155,6 +155,17 @@ impl Page {
             pending: FirstPaint::default(),
         });
     }
+    pub fn wake_on_output(&self, wake: &std::task::Waker) -> bool {
+        let subscribed = self
+            .host
+            .as_ref()
+            .is_none_or(|host| host.wake_on_output(wake));
+        if let Some(pending) = &self.replacement {
+            return pending.next.wake_on_output(wake) && subscribed;
+        }
+        subscribed
+    }
+
     pub fn poll(&mut self, core: &Session, out: &mut Vec<Signal>, cx: &mut App) -> bool {
         let changed = self.poll_current(core, out, cx);
         let Some(mut pending) = self.replacement.take() else {

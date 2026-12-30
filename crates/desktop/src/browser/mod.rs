@@ -76,6 +76,19 @@ use theme::*;
 
 type Cx<'a> = Context<'a, Browser>;
 
+#[derive(Default)]
+struct Output(tokio::sync::Notify);
+
+impl std::task::Wake for Output {
+    fn wake(self: Arc<Self>) {
+        self.0.notify_one();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.notify_one();
+    }
+}
+
 pub struct Browser {
     focus: FocusHandle,
     closing: Option<close::Review>,
@@ -180,20 +193,34 @@ impl Browser {
             include_bytes!("../../../../artwork/stillwater.jpg").to_vec(),
         ));
         cx.spawn_in(window, async move |entity, cx| {
-            let mut interval = 12;
+            let output = Arc::new(Output::default());
+            let waker = std::task::Waker::from(output.clone());
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(interval))
-                    .await;
-                let Ok((next, wake)) =
-                    entity.update(cx, |this, cx| (this.tick(cx), this.inbox.take_activation()))
-                else {
+                let started = Instant::now();
+                let Ok((changes, interval, activate)) = entity.update(cx, |this, cx| {
+                    let changes = this.core.sidebar_changed();
+                    let interval = this.tick(&waker, cx);
+                    (changes, interval, this.inbox.take_activation())
+                }) else {
                     break;
                 };
-                if wake {
+                if activate {
                     let _ = cx.update(|window, _| window.activate_window());
                 }
-                interval = next;
+                // Race the fallback against both sources of visible updates.
+                // Coalesce bursts from all views and leave time for user input
+                // even if a page continuously publishes new events.
+                let executor = cx.background_executor();
+                let earliest = (started + Duration::from_millis(4))
+                    .max(Instant::now() + Duration::from_millis(1));
+                tokio::select! {
+                    _ = changes => {},
+                    _ = output.0.notified() => {},
+                    _ = executor.timer(Duration::from_millis(interval)) => continue,
+                }
+                if let Some(delay) = earliest.checked_duration_since(Instant::now()) {
+                    executor.timer(delay).await;
+                }
             }
         })
         .detach();
@@ -549,7 +576,7 @@ impl Browser {
         self.peek = false;
         self.prefs = Preferences::default();
     }
-    fn tick(&mut self, cx: &mut Cx) -> u64 {
+    fn tick(&mut self, output: &std::task::Waker, cx: &mut Cx) -> u64 {
         #[cfg(windows)]
         self.check_windows_lock(cx);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -645,7 +672,9 @@ impl Browser {
             change = true;
         }
         let mut signals = Vec::new();
+        let mut subscribed = true;
         for (id, page) in self.pages.iter_mut() {
+            subscribed &= page.wake_on_output(output);
             let mut queue = vec![];
             change |= page.poll(&self.core, &mut queue, cx);
             signals.extend(queue.into_iter().map(|s| (id.clone(), s)));
@@ -751,10 +780,18 @@ impl Browser {
         }
         if self.linked.is_some() {
             7
-        } else if self.pages.is_empty() && self.edge.is_none() {
+        } else if !subscribed
+            || self.core.is_protected()
+            || self.edge.is_some()
+            || self.outlet.is_some()
+            || self.editing.is_some()
+            || self.question_input()
+        {
+            12
+        } else if self.pages.is_empty() {
             32
         } else {
-            12
+            50
         }
     }
     fn retire_idle(&mut self, cx: &mut Cx) {
