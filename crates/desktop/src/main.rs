@@ -21,7 +21,7 @@ struct Options {
     trace: bool,
     lab: bool,
     preview: Option<String>,
-    zen: Option<PathBuf>,
+    zen: Option<Vec<PathBuf>>,
 }
 
 fn options() -> Result<Options> {
@@ -56,16 +56,19 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
             "--trace" => trace = true,
             "--lab" => lab = true,
             "--import-zen" => {
-                let path = args.next().context("Choose a Zen snapshot to review.")?;
+                let paths: Vec<_> = args.take(3).collect();
                 if lab
                     || trace
-                    || path.is_empty()
-                    || path.starts_with("--")
-                    || args.next().is_some()
+                    || !(1..=2).contains(&paths.len())
+                    || paths.iter().any(|path| {
+                        path.is_empty()
+                            || path.starts_with("--")
+                            || mellow_address::page(path).is_some()
+                    })
                 {
-                    bail!("Pass one Zen snapshot as the final browser argument.");
+                    bail!("Pass a Zen snapshot and an optional session file after --import-zen.");
                 }
-                zen = Some(PathBuf::from(path));
+                zen = Some(paths.into_iter().map(PathBuf::from).collect());
                 break;
             }
             _ if arg == "--preview" || mellow_address::page(&arg).is_some() => {
@@ -85,7 +88,7 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
                 break;
             }
             _ => bail!(
-                "Use mellow-desktop [--data DIR] [--profile FILE] [--name LABEL] [--lab] [--trace] [--exit-after SECONDS] [--preview URL | --import-zen FILE]."
+                "Use mellow-desktop [--data DIR] [--profile FILE] [--name LABEL] [--lab] [--trace] [--exit-after SECONDS] [--preview URL | --import-zen SNAPSHOT [SESSION]]."
             ),
         }
     }
@@ -401,10 +404,30 @@ mod tests {
     #[test]
     fn review_zen_is_explicit_and_never_part_of_a_link_or_lab_session() {
         let options = parse(&["--data", "dir", "--import-zen", "zen-sessions.jsonlz4"]).unwrap();
-        assert_eq!(options.zen, Some(PathBuf::from("zen-sessions.jsonlz4")));
+        assert_eq!(
+            options.zen,
+            Some(vec![PathBuf::from("zen-sessions.jsonlz4")])
+        );
+        let pair = parse(&[
+            "--import-zen",
+            "open tabs/previous.jsonlz4",
+            "zen-sessions.jsonlz4",
+        ])
+        .unwrap();
+        assert_eq!(
+            pair.zen,
+            Some(vec![
+                PathBuf::from("open tabs/previous.jsonlz4"),
+                PathBuf::from("zen-sessions.jsonlz4")
+            ])
+        );
         assert!(options.preview.is_none());
         for args in [
             vec!["--import-zen"],
+            vec!["--import-zen", "first", "second", "third"],
+            vec!["--import-zen", "first", "--preview"],
+            vec!["--import-zen", "first", ""],
+            vec!["--import-zen", "https://example.test/"],
             vec!["--import-zen", "--lab"],
             vec!["--lab", "--import-zen", "session"],
             vec!["--trace", "--import-zen", "session"],

@@ -54,7 +54,7 @@ pub(super) const TITLE: &str = "Protected Space · Mellow Next";
 pub(super) struct Gate {
     entry: Option<ProtectedEntry>,
     title: String,
-    snapshot: Option<std::path::PathBuf>,
+    snapshot: Option<Vec<std::path::PathBuf>>,
     incoming: Option<(Arc<Session>, String)>,
     link: Option<Box<link::LinkSheet>>,
     input: Arc<()>,
@@ -283,7 +283,7 @@ impl Browser {
     pub(super) fn prompt_zen(
         &mut self,
         entry: Option<ProtectedEntry>,
-        path: std::path::PathBuf,
+        paths: Vec<std::path::PathBuf>,
         cx: &mut Cx,
     ) {
         if self.gate.is_some() || self.core.is_isolated() {
@@ -291,9 +291,9 @@ impl Browser {
         }
         self.prompt(entry, cx);
         if let Some(gate) = &mut self.gate {
-            gate.snapshot = Some(path);
+            gate.snapshot = Some(paths);
         } else if self.core.is_protected() {
-            self.review_zen(Some(path), cx);
+            self.review_zen(Some(paths), cx);
         }
     }
 
@@ -437,8 +437,8 @@ impl Browser {
                             "Space created. Couldn’t save site data. Check Settings → Site data.",
                         );
                     }
-                    if let Some(path) = snapshot {
-                        this.review_zen(Some(path), cx);
+                    if let Some(paths) = snapshot {
+                        this.review_zen(Some(paths), cx);
                     }
                     if let Some((label, url)) = incoming {
                         this.review_protected_link(label, url);

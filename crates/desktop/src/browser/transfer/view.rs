@@ -240,16 +240,17 @@ fn review(
             cx,
         );
     }
-    let time = r
-        .collected_ms
-        .and_then(|ms| i64::try_from(ms).ok())
-        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
-        .map(|t| {
-            t.to_zoned(jiff::tz::TimeZone::system())
-                .strftime("%-d %B %Y · %H:%M")
-                .to_string()
-        })
-        .unwrap_or_else(|| "Zen session snapshot".into());
+    let date = |value: Option<u64>| {
+        value
+            .and_then(|ms| i64::try_from(ms).ok())
+            .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+            .map(|t| {
+                t.to_zoned(jiff::tz::TimeZone::system())
+                    .strftime("%-d %B %Y · %H:%M")
+                    .to_string()
+            })
+    };
+    let time = date(r.collected_ms).unwrap_or_else(|| "Zen session snapshot".into());
     let mut panel = popup_card(p).w(px(554.)).child(heading(
         p,
         "file-up",
@@ -313,6 +314,13 @@ fn review(
         }
     }
     body = body.child(metrics);
+    if let Some(count) = r.open_tabs {
+        let detail = match date(r.open_collected_ms) {
+            Some(date) => format!("Open tabs file · {count} new · {date}"),
+            None => format!("Open tabs file · {count} new"),
+        };
+        body = body.child(note(p, "file-up", detail));
+    }
     if r.existing > 0 {
         body = body.child(note(
             p,
@@ -361,7 +369,7 @@ fn review(
     if let Some(message) = &r.skipped_note {
         body = body.child(note(p, "circle-alert", message.clone()));
     }
-    if r.only_pins {
+    if r.only_pins && r.open_tabs.is_none() {
         body = body.child(note(p,"bookmark","The only new tabs were pinned in Zen. Zen may have saved ordinary tabs in a separate session file."));
     }
     if let Some(pin) = r.pins.get(index) {

@@ -10,12 +10,12 @@ pub(super) enum Transfer {
     Busy(&'static str, Arc<()>),
     Local(local::Copy),
     Destinations {
-        file: PathBuf,
+        files: Vec<PathBuf>,
         entries: Vec<mellow_session::ProtectedEntry>,
         index: usize,
     },
     Review {
-        file: Option<PathBuf>,
+        files: Vec<PathBuf>,
         report: Box<ZenReport>,
         current: HashSet<String>,
         index: usize,
@@ -55,7 +55,7 @@ impl Browser {
         }
     }
 
-    pub(super) fn review_zen(&mut self, source: Option<PathBuf>, cx: &mut Cx) {
+    pub(super) fn review_zen(&mut self, source: Option<Vec<PathBuf>>, cx: &mut Cx) {
         if self.transfer.is_some()
             || self.importing
             || self.sidebar.locked
@@ -68,7 +68,7 @@ impl Browser {
             cx.prompt_for_paths(PathPromptOptions {
                 files: true,
                 directories: false,
-                multiple: false,
+                multiple: true,
                 prompt: Some("Review Zen snapshot".into()),
             })
         });
@@ -78,23 +78,25 @@ impl Browser {
         let pending = token.clone();
         cx.spawn(async move |this, cx| {
             let result = async move {
-                let file = match selection {
+                let files = match selection {
                     Some(picker) => picker
                         .await
                         .map_err(|_| LabError::ZenFormat)?
-                        .map_err(|_| LabError::ZenFormat)?
-                        .and_then(|mut items| items.pop()),
+                        .map_err(|_| LabError::ZenFormat)?,
                     None => source,
                 };
-                let Some(path) = file else { return Ok(None) };
+                let Some(paths) = files.filter(|files| !files.is_empty()) else {
+                    return Ok(None);
+                };
                 if pending.upgrade().is_none() {
                     return Ok(None);
                 }
                 worker
                     .spawn(async move {
+                        let files = paths.iter().map(PathBuf::as_path).collect::<Vec<_>>();
                         session
-                            .review_zen_file(&path)
-                            .map(|report| Some((report, path)))
+                            .review_zen_paths(&files, None)
+                            .map(|report| Some((report, paths)))
                     })
                     .await
             }
@@ -111,9 +113,13 @@ impl Browser {
                     }
                     this.transfer = None;
                     match result {
-                        Ok(Some((report, path))) => {
+                        Ok(Some((report, paths))) => {
                             this.transfer = Some(Transfer::Review {
-                                file: (!this.core.is_isolated()).then_some(path),
+                                files: if this.core.is_protected() {
+                                    vec![]
+                                } else {
+                                    paths
+                                },
                                 report: Box::new(report),
                                 current: HashSet::new(),
                                 index: 0,
@@ -134,25 +140,23 @@ impl Browser {
     }
 
     // A native picker would deactivate and close a protected window. Pick
-    // the file first. The unlocked child reads it again and issues its own
+    // files first. The unlocked child reads them again and issues its own
     // review ticket. Only that ticket can authorize changes in that Space.
     fn protected_import(&mut self, cx: &mut Cx) {
-        let Some(Transfer::Review {
-            report,
-            file: Some(path),
-            ..
-        }) = &self.transfer
-        else {
+        let Some(Transfer::Review { report, files, .. }) = &self.transfer else {
             return;
         };
-        if self.core.is_isolated() || (report.protected_tabs == 0 && report.protected_spaces == 0) {
+        if files.is_empty()
+            || self.core.is_isolated()
+            || (report.protected_tabs == 0 && report.protected_spaces == 0)
+        {
             return;
         }
-        let file = path.clone();
+        let files = files.clone();
         let entries = self.core.protected_spaces();
         self.dismiss_transfer();
         self.transfer = Some(Transfer::Destinations {
-            file,
+            files,
             entries,
             index: 0,
         });
@@ -161,13 +165,13 @@ impl Browser {
 
     fn choose_import(&mut self, which: usize, cx: &mut Cx) {
         match &self.transfer {
-            Some(Transfer::Destinations { file, entries, .. }) if which <= entries.len() => {
+            Some(Transfer::Destinations { files, entries, .. }) if which <= entries.len() => {
                 let entry = entries.get(which).cloned();
-                let path = file.clone();
+                let paths = files.clone();
                 self.transfer = None;
-                self.prompt_zen(entry, path, cx);
+                self.prompt_zen(entry, paths, cx);
             }
-            Some(Transfer::Review { report, .. }) if which < report.sources.len() => {
+            Some(Transfer::Review { report, files, .. }) if which < report.sources.len() => {
                 match self
                     .core
                     .select_zen_source(report.ticket.clone(), which as u32)
@@ -175,7 +179,7 @@ impl Browser {
                     Ok(report) => {
                         self.transfer = Some(Transfer::Review {
                             report: Box::new(report),
-                            file: None,
+                            files: files.clone(),
                             current: HashSet::new(),
                             index: 0,
                         })

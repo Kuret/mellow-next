@@ -173,7 +173,7 @@ impl Browser {
     pub fn new(
         core: Arc<Session>,
         inbox: Inbox,
-        zen: Option<std::path::PathBuf>,
+        zen: Option<Vec<std::path::PathBuf>>,
         updates: std::path::PathBuf,
         window: &mut Window,
         cx: &mut Cx,
