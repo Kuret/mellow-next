@@ -5765,6 +5765,42 @@ def exercise_incoming(root, mixed):
         left.title(EMPTY)
         print("A form result cannot be kept or resubmitted as a new tab.")
 
+        checked(*command(1), "--preview", base + "/lake?west")
+        left.title(preview_title)
+        left.pixel(BLUE)
+        checked("wtype", "-s", "180", "-d", "20", DRAFT)
+        left.pixel(GREEN)
+        checked(*command(1), "--preview", base + "/finished")
+        time.sleep(0.25)
+        left.title(preview_title)
+        left.pixel(GREEN)
+        assert visits["/lake?west"] == 1 and not visits["/finished"], visits
+        checked("wtype", "-s", "100", "-k", "Escape", "-s", "120", "-k", "Escape")
+        time.sleep(0.25)
+        left.title(preview_title)
+        left.pixel(GREEN)
+        assert visits["/lake?west"] == 1 and not visits["/finished"], visits
+        checked("wtype", "-s", "100", "-k", "Escape", "-s", "120", "-k", "Return")
+        left.title(preview_title)
+        left.pixel("da884a")
+        assert visits["/lake?west"] == 1 and visits["/finished"] == 1, visits
+        checked("wtype", "-s", "100", "-k", "Escape")
+        left.title(EMPTY)
+        key("1")
+        key("t", shift=True)
+        time.sleep(0.2)
+        left.title(EMPTY)
+        right.focus()
+        key("1")
+        time.sleep(0.3)
+        right.title(EMPTY)
+        assert visits["/lake?west"] == 1 and visits["/finished"] == 1, visits
+        assert len(windows(APP_ID)) == 2
+        left.focus()
+        print(
+            "A second link waited while Preview had a draft. Cancelling kept the draft. Dismissing Preview opened the second link. Neither link synced."
+        )
+
         key("n", value="Trails")
         if mixed:
             default_engine(True)
