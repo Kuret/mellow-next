@@ -241,6 +241,38 @@ impl Session {
         }
         Ok(())
     }
+
+    /// Take one pane out of a split and keep its tab open. A split of two
+    /// ends, as one pane is not a layout. Reject it if a peer changed that grid.
+    pub fn detach_pane(&self, grid: String, expected: String, tab: String) -> Result<(), LabError> {
+        let id = grid.parse().map_err(|_| LabError::Pair)?;
+        let prior = expected.parse().map_err(|_| LabError::Changed)?;
+        let tab = tab.parse().map_err(|_| LabError::Tab)?;
+        self.require_unlocked()?;
+        // Check under the writer lock, so a racing edit is a stale request
+        // and not a failed save.
+        self.client
+            .edit_batch(|m, push| {
+                let g = m
+                    .grids
+                    .get(&id)
+                    .filter(|g| g.revision == prior)
+                    .ok_or(LabError::Changed)?;
+                if !g.tree.contains(tab) {
+                    return Err(LabError::Pair.into());
+                }
+                let rest = g.tree.clone().detach(tab);
+                push(Command::Grid {
+                    id,
+                    space: g.space,
+                    prior: Some(prior),
+                    tree: rest.filter(|tree| matches!(tree, Pane::Split { .. })),
+                });
+                Ok(())
+            })
+            .map_err(|error| error.downcast().unwrap_or(LabError::Save))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -326,5 +358,149 @@ mod tests {
         s.relocate(a, DropTarget::Essentials, String::new())
             .unwrap();
         assert!(s.layout(b).is_none());
+    }
+
+    fn tabs<const N: usize>(s: &Session) -> [String; N] {
+        std::array::from_fn(|n| {
+            s.open_url("".into(), format!("https://pane{n}.test/"))
+                .unwrap()
+                .id
+        })
+    }
+
+    fn open(s: &Session) -> Vec<String> {
+        s.sidebar().rows.into_iter().map(|row| row.id).collect()
+    }
+
+    fn detach(s: &Session, layout: &Layout, tab: &str) -> Result<(), LabError> {
+        s.detach_pane(layout.grid_id.clone(), layout.revision.clone(), tab.into())
+    }
+
+    #[test]
+    fn detaching_a_nested_pane_keeps_its_tab_and_every_other_pane() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Session::desktop(d.path(), None).unwrap();
+        let [a, b, c, e] = tabs(&s);
+        s.split_tabs(a.clone(), b.clone(), false).unwrap();
+        s.split_tabs(a.clone(), c.clone(), true).unwrap();
+        s.split_tabs(b.clone(), e.clone(), true).unwrap();
+        for (divider, percent, stacked) in [(0, 65, false), (2, 30, true)] {
+            let l = s.layout(a.clone()).unwrap();
+            let id = l.dividers[divider].id.clone();
+            s.set_divider(l.grid_id, l.revision, id, percent, stacked)
+                .unwrap();
+        }
+        let before = s.layout(a.clone()).unwrap();
+        let listed = open(&s);
+        assert_eq!(
+            before.panes.iter().map(|p| &p.tab).collect::<Vec<_>>(),
+            [&a, &c, &b, &e]
+        );
+        detach(&s, &before, &c).unwrap();
+        assert!(s.layout(c.clone()).is_none());
+        assert_eq!(open(&s), listed);
+        assert!(s.current_visit(c.clone()).is_some());
+        let after = s.layout(a.clone()).unwrap();
+        assert_eq!(after.grid_id, before.grid_id);
+        assert_ne!(after.revision, before.revision);
+        let ids = |list: &[Region]| -> Vec<_> {
+            list.iter()
+                .map(|r| (r.id.clone(), r.tab.clone(), r.vertical, r.first_percent))
+                .collect()
+        };
+        // Only the detached pane and the divider beside it are gone.
+        let (mut panes, mut dividers) = (ids(&before.panes), ids(&before.dividers));
+        panes.remove(1);
+        dividers.remove(1);
+        assert_eq!(ids(&after.panes), panes);
+        assert_eq!(ids(&after.dividers), dividers);
+        let [first, second, third] = after.panes.as_slice() else {
+            panic!()
+        };
+        assert_eq!((first.left, first.top), (0., 0.));
+        assert_eq!((first.width, first.height), (0.65, 1.));
+        for (now, old) in [(second, &before.panes[2]), (third, &before.panes[3])] {
+            assert_eq!(
+                (now.left, now.top, now.width, now.height),
+                (old.left, old.top, old.width, old.height)
+            );
+        }
+        // The outer branch collapses the same way, onto the nested split.
+        detach(&s, &after, &a).unwrap();
+        let last = s.layout(b.clone()).unwrap();
+        assert_eq!(ids(&last.panes), panes[1..]);
+        assert_eq!(ids(&last.dividers), dividers[1..]);
+        assert_eq!((last.panes[0].width, last.panes[0].height), (1., 0.3));
+        assert_eq!(open(&s), listed);
+    }
+
+    #[test]
+    fn detaching_from_a_pair_ends_the_split_and_keeps_both_tabs() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Session::desktop(d.path(), None).unwrap();
+        let [a, b, c] = tabs(&s);
+        s.split_tabs(a.clone(), b.clone(), true).unwrap();
+        let pair = s.layout(a.clone()).unwrap();
+        let listed = open(&s);
+        detach(&s, &pair, &b).unwrap();
+        assert!(s.layout(a.clone()).is_none());
+        assert!(s.layout(b.clone()).is_none());
+        assert_eq!(open(&s), listed);
+        assert!(s.sidebar().rows.iter().all(|row| !row.split));
+        assert!(matches!(detach(&s, &pair, &a), Err(LabError::Changed)));
+        // Both tabs are free to join a new split.
+        s.split_tabs(c.clone(), b.clone(), false).unwrap();
+        s.split_tabs(c.clone(), a.clone(), false).unwrap();
+        let next = s.layout(c).unwrap();
+        assert_ne!(next.grid_id, pair.grid_id);
+        assert_eq!(next.panes.len(), 3);
+    }
+
+    #[test]
+    fn a_stale_or_foreign_detach_changes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Session::desktop(d.path(), None).unwrap();
+        let [a, b, c, e, f] = tabs(&s);
+        s.split_tabs(a.clone(), b.clone(), false).unwrap();
+        let old = s.layout(a.clone()).unwrap();
+        s.split_tabs(a.clone(), c.clone(), true).unwrap();
+        s.split_tabs(e.clone(), f.clone(), false).unwrap();
+        let current = s.layout(a.clone()).unwrap();
+        let other = s.layout(e.clone()).unwrap();
+        let same = |l: &Layout| {
+            let now = s.layout(l.panes[0].tab.clone()).unwrap();
+            assert_eq!((&now.grid_id, &now.revision), (&l.grid_id, &l.revision));
+            assert_eq!(now.panes.len(), l.panes.len());
+        };
+        let call = |grid: &str, revision: &str, tab: &str| {
+            s.detach_pane(grid.into(), revision.into(), tab.into())
+        };
+        let (grid, revision) = (current.grid_id.as_str(), current.revision.as_str());
+        let unknown = Id::new_v4().to_string();
+        for result in [
+            detach(&s, &old, &b),
+            call(grid, &other.revision, &b),
+            call(grid, "", &b),
+            call(&unknown, revision, &b),
+        ] {
+            assert!(matches!(result, Err(LabError::Changed)));
+        }
+        for result in [
+            call(grid, revision, &e),
+            call(grid, revision, &unknown),
+            call("", revision, &b),
+        ] {
+            assert!(matches!(result, Err(LabError::Pair)));
+        }
+        assert!(matches!(call(grid, revision, ""), Err(LabError::Tab)));
+        s.lock().unwrap();
+        assert!(matches!(detach(&s, &current, &b), Err(LabError::Locked)));
+        s.unlock().unwrap();
+        same(&current);
+        same(&other);
+        detach(&s, &current, &b).unwrap();
+        assert!(matches!(detach(&s, &current, &c), Err(LabError::Changed)));
+        assert_eq!(s.layout(a).unwrap().panes.len(), 2);
+        same(&other);
     }
 }
