@@ -101,7 +101,7 @@ pub(crate) struct Shared {
 impl Shared {
     pub fn status(&self, connection: Connection) {
         if connection != Connection::Connected {
-            self.frames.connected(false);
+            self.frames.connected(None, None);
         }
         self.view.send_if_modified(|snap| {
             if snap.held.is_some() || snap.connection == connection {

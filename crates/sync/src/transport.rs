@@ -416,7 +416,7 @@ async fn connected(
                     head,
                     checkpoint,
                     frames: capability,
-                    frame_counts: _,
+                    frame_counts,
                     compact,
                 } => {
                     if stream != profile.binding.stream {
@@ -439,8 +439,8 @@ async fn connected(
                         // A legacy relay ignores the offer and stays on JSON.
                         upload.compact = compact == Some(mellow_wire::compact::VERSION);
                         shared.frames.connected(
-                            shared.parent.is_none()
-                                && capability == Some(mellow_wire::frames::VERSION),
+                            capability.filter(|_| shared.parent.is_none()),
+                            frame_counts,
                         );
                         shared.verified_account();
                         refill = true;

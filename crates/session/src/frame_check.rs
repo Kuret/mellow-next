@@ -159,14 +159,17 @@ mod tests {
             total: 36,
             edits: vec![
                 FrameReading {
+                    expected: None,
                     revision: Some(5),
                     replies: vec![(2, Duration::ZERO), (1, Duration::from_micros(999_001))],
                 },
                 FrameReading {
+                    expected: None,
                     revision: Some(9),
                     replies: vec![],
                 },
                 FrameReading {
+                    expected: None,
                     revision: None,
                     replies: vec![],
                 },
