@@ -85,3 +85,5 @@ pub(super) fn five(
 
 #[cfg(test)]
 mod five_tests;
+#[cfg(test)]
+mod spaces_tests;
