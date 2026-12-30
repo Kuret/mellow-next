@@ -217,7 +217,7 @@ impl Check<'_> {
                         continue;
                     }
                     FormResult::SharedResult => {
-                        return Err("the engine marked a form result for sync");
+                        return Err("the engine marked the receipt for sync");
                     }
                     FormResult::Invalid => return Err("unexpected form submission"),
                 };
