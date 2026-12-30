@@ -22,13 +22,13 @@ internal data class FormLine(
             when (status) {
                 CheckStatus.Idle -> "Ready to submit a test form."
                 CheckStatus.Passed ->
-                    "The receipt stayed on this device. The tab updated when the next link opened."
+                    "The receipt stayed on this device. The shared tab updated when the next link opened."
                 CheckStatus.Unavailable -> "This WebView can’t keep a separate test profile."
                 CheckStatus.Stopped -> "The check stopped before it finished."
                 CheckStatus.Failed ->
                     when (stage) {
                         FormStatus.SHARED_RESULT ->
-                            "The engine marked a form result for sharing or the shared address changed too soon."
+                            "The engine marked the receipt for sharing or the shared address changed before the next link."
                         FormStatus.FOLLOWING -> "The next link didn’t update the shared tab."
                         FormStatus.REVIEWING -> "Couldn’t confirm the receipt’s second address."
                         else -> "Couldn’t complete the form check."

@@ -279,7 +279,7 @@ internal fun CheckScreen(
                 } else if (!checks.hasReport && checks.selected != CheckKind.Restart)
                     Text(
                         if (checks.selected == CheckKind.Forms)
-                            "Each engine submits an empty form on this device. Only the next link should change the shared tab. The check never contacts a sync server."
+                            "Each engine submits an empty form on this device. Only the next link should change the shared tab. The check uses no relay."
                         else if (checks.selected == CheckKind.WebView)
                             "Mellow checks Chromium’s built-in blocking in an ordinary Space and an isolated Space, each with its own test profile."
                         else if (checks.selected == CheckKind.Sites)
