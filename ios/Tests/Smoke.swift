@@ -514,12 +514,42 @@ struct BindingSmoke {
     print("Swift session checks passed")
     try await exerciseBrowser()
     #if MELLOW_SITE_CHECK
+      checkSiteReports()
       try await checkSiteVisits()
     #endif
   }
 }
 
 #if MELLOW_SITE_CHECK
+  @MainActor
+  private func checkSiteReports() {
+    let report = SiteCheckReport(
+      action: .regular, visit: 16, icons: 12, failure: nil, form: .success(.passed),
+      filters: .success(FilterReport(scripts: .blocked, worker: .unavailable, cosmetic: false))
+    ).text(tablet: true, webKit: "WebKit build 8618.2.3")
+    for item in [
+      "iPadOS", buildLabel(), "WebKit build 8618.2.3", "Test icons · 12", "Form privacy · Passed",
+      "Page requests · Blocked", "Service worker requests · Unavailable",
+    ] {
+      precondition(report.contains(item))
+    }
+
+    let error = NSError(domain: "https://test.invalid/profile", code: 5)
+    let failed = SiteCheckReport(
+      action: .regular, visit: 2, icons: 1, failure: error, form: .success(.sharedResult),
+      filters: .failure(error)
+    ).text(tablet: false, webKit: "WebKit")
+    precondition(failed.contains("iOS") && failed.contains("Visits · 2 of 16"))
+    precondition(failed.contains("receipt") && failed.contains("Blocking"))
+    precondition(!failed.contains("test.invalid") && !failed.contains("passed"))
+
+    let restart = SiteCheckReport(
+      action: .verify, visit: 5, icons: 5, failure: nil, form: nil, filters: nil
+    ).text(tablet: true, webKit: "WebKit")
+    precondition(restart.contains("restart check") && !restart.contains("Form privacy"))
+    precondition(!restart.contains("Blocking"))
+  }
+
   @MainActor
   private func exerciseForm(_ visit: SiteVisit) async throws {
     let result = try await visit.checkForm { page, id, initial in

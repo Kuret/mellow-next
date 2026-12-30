@@ -78,6 +78,98 @@
     case space, store, tab, page, timeout, mismatch, cleanup, origin, busy, restart
   }
 
+  private func filterOutcome(_ value: FilterOutcome) -> String {
+    switch value {
+    case .blocked: return "Blocked"
+    case .allowed: return "Allowed"
+    case .directAllowed: return "Only the direct request was allowed"
+    case .redirectAllowed: return "Only the redirected request was allowed"
+    case .waiting: return "Incomplete"
+    case .unavailable: return "Unavailable"
+    case .invalid: return "Inconclusive"
+    }
+  }
+
+  private func checkExplanation(_ error: Error) -> String {
+    guard let error = error as? SiteCheckError else { return "The test couldn’t finish." }
+    switch error {
+    case .space: return "The browser couldn’t switch Spaces."
+    case .store: return "The browser used an unexpected site data store."
+    case .tab: return "A tab did not open or close as expected."
+    case .page: return "WebKit couldn’t load the test page."
+    case .timeout: return "The page did not report its results within 45 seconds."
+    case .mismatch: return "The site data did not match the expected values."
+    case .cleanup: return "WebKit couldn’t remove a test store."
+    case .origin: return "The local test site couldn’t reopen on the same port."
+    case .busy: return "A check is already running in another window."
+    case .restart:
+      return "Close Mellow Checks in the app switcher and reopen it within 30 minutes."
+    }
+  }
+
+  @MainActor
+  private func storageResult(_ action: SiteCheckStore.Action) -> String {
+    switch action {
+    case .regular:
+      return "All 16 site data checks passed. The test stores were removed."
+    case .save:
+      return "Test data saved in five Spaces."
+    case .verify:
+      return "All five Spaces passed the restart check. The test stores were removed."
+    case .discard:
+      return "Test data cleared."
+    }
+  }
+
+  /// Report only build information, visit counts and fixed outcomes. WebKit
+  /// errors can contain the address of the test site or a profile path.
+  @MainActor
+  struct SiteCheckReport {
+    let action: SiteCheckStore.Action
+    let visit: Int
+    let icons: Int
+    let failure: Error?
+    let form: Result<FormStatus, Error>?
+    let filters: Result<FilterReport, Error>?
+
+    func text(tablet: Bool, webKit: String) -> String {
+      let system = ProcessInfo.processInfo.operatingSystemVersion
+      let os = tablet ? "iPadOS" : "iOS"
+      var lines = [
+        "Mellow Checks · \(os) \(system.majorVersion).\(system.minorVersion).\(system.patchVersion)",
+        "Build \(buildLabel()) · \(webKit)", "",
+      ]
+      if let failure {
+        lines.append(checkExplanation(failure))
+      } else {
+        lines.append(storageResult(action))
+      }
+      if action != .discard {
+        let total = action == .regular ? 16 : 5
+        lines.append("Visits · \(visit) of \(total) · Test icons · \(icons)")
+      }
+      if action == .regular {
+        switch form {
+        case .success(.passed): lines.append("Form privacy · Passed")
+        case .success(.sharedResult):
+          lines.append(
+            "Form privacy · The receipt was marked for sharing or the shared address changed too soon."
+          )
+        case .failure(let error): lines.append("Form privacy · \(checkExplanation(error))")
+        default: lines.append("Form privacy · Incomplete")
+        }
+        switch filters {
+        case .success(let report):
+          lines.append("Page requests · \(filterOutcome(report.scripts))")
+          lines.append("Service worker requests · \(filterOutcome(report.worker))")
+        case .failure(let error): lines.append("Blocking · \(checkExplanation(error))")
+        case nil: lines.append("Blocking · Incomplete")
+        }
+      }
+      return lines.joined(separator: "\n")
+    }
+  }
+
   struct SiteFixtures: Codable, Equatable {
     let port: UInt16
     let ordinary: String
@@ -340,6 +432,8 @@
 
 #if MELLOW_SITE_CHECK && os(iOS)
   import SwiftUI
+  import UIKit
+  import UniformTypeIdentifiers
 
   @MainActor
   struct SiteDataCheckView: View {
@@ -355,6 +449,8 @@
     @State private var phase: SiteCheckPhase?
     @State private var failure: String?
     @State private var started = false
+    @State private var report: String?
+    @State private var copied = false
     private let store = SiteCheckStore(parent: .applicationSupportDirectory)
 
     var body: some View {
@@ -400,18 +496,26 @@
                   case .success:
                     Text("Couldn’t complete the form check.").foregroundStyle(.orange)
                   case .failure(let error):
-                    Text("Form privacy check failed. \(explanation(error))")
+                    Text("Form privacy check failed. \(checkExplanation(error))")
                       .foregroundStyle(.orange)
                   }
                 }
                 if let filters {
                   switch filters {
                   case .success(let report):
-                    LabeledContent("Page requests", value: outcome(report.scripts))
-                    LabeledContent("Service worker requests", value: outcome(report.worker))
+                    LabeledContent("Page requests", value: filterOutcome(report.scripts))
+                    LabeledContent("Service worker requests", value: filterOutcome(report.worker))
                   case .failure(let error):
-                    Text("Blocking check failed. \(explanation(error))")
+                    Text("Blocking check failed. \(checkExplanation(error))")
                       .foregroundStyle(.orange)
+                  }
+                }
+                if let report {
+                  Button(copied ? "Results copied" : "Copy results") {
+                    UIPasteboard.general.setItems(
+                      [[UTType.utf8PlainText.identifier: report]],
+                      options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 120)])
+                    copied = true
                   }
                 }
                 options
@@ -471,7 +575,7 @@
         phase = try store.phase()
         if phase == .start { await run(.regular) }
       } catch {
-        failure = explanation(error)
+        failure = checkExplanation(error)
       }
     }
 
@@ -483,6 +587,9 @@
       visit = 0
       icons = 0
       result = nil
+      report = nil
+      copied = false
+      var storageFailure: Error?
       filters = nil
       form = nil
       failure = nil
@@ -515,33 +622,17 @@
           }
           if sample.receivedIcon { icons += 1 }
         }
-        switch action {
-        case .regular:
-          result = "All 16 site data checks passed. The test stores were removed."
-        case .save:
-          result = "Test data saved in five Spaces."
-        case .verify:
-          result = "All five Spaces passed the restart check. The test stores were removed."
-        case .discard:
-          result = "Test data cleared."
-        }
+        result = storageResult(action)
         status = "Site data check complete"
       } catch {
-        failure = explanation(error)
+        storageFailure = error
+        failure = checkExplanation(error)
       }
+      report = SiteCheckReport(
+        action: action, visit: visit, icons: icons, failure: storageFailure, form: form,
+        filters: filters
+      ).text(tablet: UIDevice.current.userInterfaceIdiom == .pad, webKit: WebKitRuntime.current)
       phase = try? store.phase()
-    }
-
-    private func outcome(_ value: FilterOutcome) -> String {
-      switch value {
-      case .blocked: return "Blocked"
-      case .allowed: return "Allowed"
-      case .directAllowed: return "Only the direct request was allowed"
-      case .redirectAllowed: return "Only the redirected request was allowed"
-      case .waiting: return "Incomplete"
-      case .unavailable: return "Unavailable"
-      case .invalid: return "Inconclusive"
-      }
     }
 
     private func checkFilters(_ sample: SiteVisit) async {
@@ -617,23 +708,6 @@
         try await Task.sleep(for: .milliseconds(35))
       }
       throw SiteCheckError.timeout
-    }
-
-    private func explanation(_ error: Error) -> String {
-      guard let error = error as? SiteCheckError else { return "The test couldn’t finish." }
-      switch error {
-      case .space: return "The browser couldn’t switch Spaces."
-      case .store: return "The browser used an unexpected site data store."
-      case .tab: return "A tab did not open or close as expected."
-      case .page: return "WebKit couldn’t load the test page."
-      case .timeout: return "The page did not report its results within 45 seconds."
-      case .mismatch: return "The site data did not match the expected values."
-      case .cleanup: return "WebKit couldn’t remove a test store."
-      case .origin: return "The local test site couldn’t reopen on the same port."
-      case .busy: return "A check is already running in another window."
-      case .restart:
-        return "Close Mellow Checks in the app switcher and reopen it within 30 minutes."
-      }
     }
   }
 #endif
