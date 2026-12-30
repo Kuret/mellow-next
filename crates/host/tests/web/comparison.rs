@@ -291,6 +291,36 @@ fn mirrored_actions() -> Result<()> {
 
 #[test]
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn comparison_hover_tracks_wrapped_content() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut pair = Pair::new(&format!("{}/wrapping", site.origin))?;
+    // The opening paragraph is one line in Chromium and two in Gecko.
+    // The same coordinates land on an adjacent paragraph in the other pane.
+    pair.apply(0.1, 70.0 / 460.0, Action::Motion)?;
+    pair.title("East shore")?;
+    // The link fits on one line in Chromium. The equivalent point in
+    // Gecko's bounding box lands on the text to the left of the first line.
+    let link = Point::from_ratio(180.0 / 720.0, 219.0 / 460.0).unwrap();
+    pair.send(link, Action::Motion)?;
+    pair.tabs[0].title("Trail 1")?;
+    pair.tabs[1].title("Trail 2")?;
+    pair.change_leader(1);
+    pair.apply(0.1, 98.0 / 460.0, Action::Motion)?;
+    pair.title("East shore")?;
+    pair.change_leader(0);
+    pair.send(link, Action::Press)?;
+    assert_eq!(
+        pair.replay.stopped(),
+        Some(Stopped {
+            pane: 1,
+            reason: Reason::Layout
+        })
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
 fn unsafe_or_mismatched_target_stops_both_panes() -> Result<()> {
     let site = Site::new(String::new())?;
     let mut pair = Pair::new(&format!("{}/compare", site.origin))?;

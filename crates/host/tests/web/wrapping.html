@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Lakes</title>
+<style>
+  body { margin: 0; background: #1470d0; font: 20px/28px monospace }
+  p { margin: 0 }
+  main { position: absolute; top: 28px; width: 48ch }
+  section { position: absolute; top: 210px; width: 40ch }
+  @supports (-moz-appearance:none) {
+    main { width: 24ch }
+    section { width: 18ch }
+  }
+</style>
+<main>
+  <p>The road to the lake is open all year.</p>
+  <p>East shore</p>
+  <p>West shore</p>
+</main>
+<section>Read about <a href="#trail">Aerial trail on Lake One</a></section>
+<script>
+  const link = document.querySelector('a');
+  const lines = link.getClientRects().length;
+  for (const item of document.querySelectorAll("p, a")) {
+    item.onpointerenter = () => {
+      document.title = item === link ? "Trail " + lines : item.textContent;
+    };
+    item.onpointerdown = () => { document.title = "Pressed"; };
+  }
+</script>
