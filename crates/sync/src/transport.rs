@@ -281,7 +281,7 @@ async fn connected(
     let positions = shared.continuity().siblings(stream.scope);
     let follow = if let Some((revision, account)) = known.zip(shared.account.get()) {
         Request::FollowLinked {
-            compact: None,
+            compact: Some(mellow_wire::compact::VERSION),
             version: VERSION,
             parent: shared.parent,
             stream,
@@ -295,7 +295,7 @@ async fn connected(
     } else {
         match shared.parent {
             Some(parent) => Request::FollowSpace {
-                compact: None,
+                compact: Some(mellow_wire::compact::VERSION),
                 version: VERSION,
                 parent,
                 stream,
@@ -304,7 +304,7 @@ async fn connected(
                 create: cursor == 0,
             },
             None => Request::Follow {
-                compact: None,
+                compact: Some(mellow_wire::compact::VERSION),
                 version: VERSION,
                 stream,
                 cursor: cursor.saturating_sub(1),
@@ -370,6 +370,9 @@ async fn connected(
                 .filter_map(|message| match message {
                     Ok(Message::Text(body)) => Some(Ok(serde_json::from_str::<Reply>(&body)
                         .unwrap_or(Reply::Stop(Stop::Unsupported)))),
+                    Ok(Message::Binary(data)) => Some(Ok(
+                        mellow_wire::compact::response(&data).unwrap_or_else(Reply::Stop)
+                    )),
                     Ok(Message::Close(_)) => Some(Err(anyhow::anyhow!("Connection closed."))),
                     Err(error) => Some(Err(error.into())),
                     _ => None,
@@ -413,7 +416,7 @@ async fn connected(
                     head,
                     checkpoint,
                     frames: capability,
-                    compact: _,
+                    compact,
                 } => {
                     if stream != profile.binding.stream {
                         return Ok(Some(Stop::WrongStream));
@@ -431,6 +434,9 @@ async fn connected(
                     }
                     drop(db);
                     if !ready {
+                        // Only the first verified watermark authorizes binary uploads.
+                        // A legacy relay ignores the offer and stays on JSON.
+                        upload.compact = compact == Some(mellow_wire::compact::VERSION);
                         shared.frames.connected(
                             shared.parent.is_none()
                                 && capability == Some(mellow_wire::frames::VERSION),

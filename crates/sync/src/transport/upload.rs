@@ -16,6 +16,7 @@ const _: () = assert!(MAX_FRAME <= BYTES / 2);
 /// the durable outbox after validating its overlap with the relay.
 #[derive(Default)]
 pub(super) struct Upload {
+    pub(super) compact: bool,
     after: u64,
     outstanding: BTreeMap<Id, (Instant, usize)>,
     bytes: usize,
@@ -74,10 +75,16 @@ impl Upload {
                     header.counter > self.after && !self.outstanding.contains_key(&header.op),
                     "Invalid operation header."
                 );
-                let raw = serde_json::to_string(&Request::Push(envelope))?;
-                ensure!(raw.len() <= MAX_FRAME, "Edit too large.");
-                self.track(header.op, header.counter, raw.len());
-                timeout(IO, socket.feed(Message::Text(raw.into()))).await??;
+                let frame = if self.compact
+                    && let Some(data) = mellow_wire::compact::push(&envelope)
+                {
+                    Message::Binary(data.into())
+                } else {
+                    Message::Text(serde_json::to_string(&Request::Push(envelope))?.into())
+                };
+                ensure!(frame.len() <= MAX_FRAME, "Edit too large.");
+                self.track(header.op, header.counter, frame.len());
+                timeout(IO, socket.feed(frame)).await??;
             }
             // Flush immediately, even when the page holds a single edit.
             // No timer or future local write is needed to release a tail.
