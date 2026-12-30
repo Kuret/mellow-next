@@ -370,4 +370,18 @@ extension Browsing {
   func chooseVisible(_ id: String) {
     linkAccess?.choose(id, from: self)
   }
+
+  // Follow the visible strip and wrap at either end. Read it again after
+  // full screen closes, because a Space can lock or move while we wait.
+  func stepSpace(back: Bool = false) {
+    guard linkAccess?.current === self, visibleSpaces.count > 1 else { return }
+    shortcut { browser in
+      let spaces = browser.visibleSpaces
+      guard spaces.count > 1,
+        let index = spaces.firstIndex(where: { $0.id == browser.activeSpace })
+      else { return }
+      let next = (index + (back ? spaces.count - 1 : 1)) % spaces.count
+      browser.chooseVisible(spaces[next].id)
+    }
+  }
 }

@@ -453,6 +453,7 @@ func exerciseBrowser() async throws {
   try await exerciseIsolatedWindow()
   try await exerciseSpaceRow()
   try await exerciseLongSpaceRow()
+  try await exerciseSpaceKeys()
   try await exerciseSiteReset()
   try await exerciseProtectedSiteStorage()
   try await exerciseRestoredDrafts()
@@ -2437,6 +2438,118 @@ private func exerciseLongSpaceRow() async throws {
   journal.chooseVisible(home)
   precondition(access.current === ordinary && ordinary.activeSpace == home)
   precondition(ordinary.active == nil && !draft.closed)
+}
+
+@MainActor
+private func exerciseSpaceKeys() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let ordinary = Browsing(session: root)
+  defer { ordinary.dispose() }
+  guard let access = ordinary.access else { fatalError("Missing Space access") }
+  let home = ordinary.activeSpace
+  ordinary.stepSpace()
+  precondition(access.current === ordinary && ordinary.activeSpace == home)
+
+  let trail = try root.createSpace(title: "Trail")
+  // This Space exists on the device but has never been opened in the window.
+  let archive = try root.createIsolated(title: "Archive")
+  ordinary.refresh()
+  ordinary.chooseVisible(trail)
+  ordinary.submit("https://lake.test")
+  await ordinary.drain()
+  let draft = ordinary.active!
+  draft.input()
+  access.open(nil, title: "Journal", from: ordinary)
+  await ordinary.drain()
+  guard let journal = access.isolated else { fatalError("Missing isolated window") }
+  journal.submit("https://notes.test")
+  await journal.drain()
+  let note = journal.active!
+  note.input()
+  precondition(journal.visibleSpaces.map(\.id) == [home, trail, journal.activeSpace])
+  precondition(!journal.visibleSpaces.contains { $0.id == archive.isolatedId() })
+
+  // Go around the strip in both directions without closing either draft.
+  journal.stepSpace()
+  precondition(access.current === ordinary && ordinary.activeSpace == home)
+  ordinary.stepSpace()
+  precondition(ordinary.activeSpace == trail && ordinary.active === draft)
+  ordinary.stepSpace()
+  precondition(access.current === journal && journal.active === note)
+  journal.stepSpace(back: true)
+  precondition(access.current === ordinary && ordinary.activeSpace == trail)
+  ordinary.stepSpace(back: true)
+  precondition(ordinary.activeSpace == home)
+  ordinary.stepSpace(back: true)
+  precondition(access.current === journal && !note.closed && !draft.closed)
+
+  // A window behind the current one cannot switch, and an editor keeps its Space.
+  ordinary.stepSpace()
+  precondition(access.current === journal && ordinary.activeSpace == home)
+  journal.sheet = .renameSpace
+  journal.stepSpace()
+  precondition(access.current === journal && journal.sheet == .renameSpace)
+  journal.sheet = nil
+  journal.message = "Read this first."
+  journal.stepSpace()
+  precondition(access.current === journal)
+  journal.message = nil
+  journal.stepSpace(back: true)
+  precondition(ordinary.activeSpace == trail)
+  ordinary.sheet = ordinary.addressPanel
+  ordinary.stepSpace()
+  precondition(access.current === ordinary && ordinary.sheet == .location(draft.tab))
+  ordinary.sheet = nil
+  ordinary.incoming("https://incoming.test")
+  ordinary.stepSpace()
+  precondition(access.current === ordinary && ordinary.preview != nil)
+  ordinary.dismissPreview(foreground: true)
+
+  // Wait for the player. Leaving the app cancels the switch.
+  let video = mount(draft, in: ordinary)
+  video.fullScreen = true
+  ordinary.stepSpace(back: true)
+  ordinary.present(false)
+  video.finishExit()
+  precondition(ordinary.activeSpace == trail)
+  ordinary.present(true)
+
+  // The next Space locks before the player closes. Go to the one after it.
+  video.fullScreen = true
+  ordinary.stepSpace()
+  precondition(ordinary.activeSpace == trail && video.fullScreenExits == 2)
+  access.lock(journal)
+  video.finishExit()
+  precondition(access.current === ordinary && ordinary.activeSpace == home)
+  precondition(note.closed && !draft.closed)
+  journal.stepSpace()
+  ordinary.stepSpace(back: true)
+  precondition(access.isolated == nil && ordinary.activeSpace == trail)
+
+  // The password prompt blocks the shortcut. Leaving the app removes the
+  // protected Space from the strip, so cycling cannot reopen it or ask again.
+  access.start(title: "Diary")
+  guard let request = access.prompt else { fatalError("Missing password prompt") }
+  ordinary.stepSpace()
+  precondition(access.prompt === request && ordinary.activeSpace == trail)
+  for _ in 1...2 {
+    request.password = "cedar trees under the snow"
+    await access.submit(request)
+  }
+  guard let diary = access.child else { fatalError("Missing protected window") }
+  diary.stepSpace()
+  precondition(access.current === ordinary && ordinary.activeSpace == home)
+  ordinary.stepSpace(back: true)
+  precondition(access.current === diary)
+  access.close()
+  precondition(access.current === ordinary && diary.side.locked)
+  diary.stepSpace()
+  ordinary.stepSpace(back: true)
+  precondition(ordinary.activeSpace == trail)
+  ordinary.stepSpace()
+  precondition(ordinary.activeSpace == home && access.child == nil && access.prompt == nil)
 }
 
 @MainActor

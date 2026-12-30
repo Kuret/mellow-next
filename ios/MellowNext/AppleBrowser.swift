@@ -149,6 +149,12 @@ struct AppleBrowser: View {
         }
       }.keyboardShortcut("b")
       Button("Reload") { browser.shortcut { $0.active?.driver?.reload() } }.keyboardShortcut("r")
+      Group {
+        Button("Previous Space") { browser.stepSpace(back: true) }
+          .keyboardShortcut(.pageUp, modifiers: [.command, .shift])
+        Button("Next Space") { browser.stepSpace() }
+          .keyboardShortcut(.pageDown, modifiers: [.command, .shift])
+      }.disabled(browser.visibleSpaces.count < 2)
     }.frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true)
       .disabled(!browser.acceptsShortcuts)
   }
