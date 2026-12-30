@@ -368,6 +368,7 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
                   document.getElementById("secret").oninput=()=>signal("typed");
                   next.addEventListener("mouseenter",()=>signal("hover"));
                   next.addEventListener("click",()=>{
+                    signal(sample.value?"filled":"empty");
                     signal("clicked-at/"+innerWidth+"/"+innerHeight);
                     signal("click");
                   });
@@ -1933,7 +1934,7 @@ def choose_pair():
         comparison_item(5)
 
 
-def exercise_linked(left, right, send, base, visits, mixed):
+def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None):
     bounds = left.get()["rect"]
     height = bounds["height"]
 
@@ -1963,6 +1964,9 @@ def exercise_linked(left, right, send, base, visits, mixed):
     time.sleep(0.35)
     title = left.get()["name"]
     assert visits["/compare"] == 1
+    if retry_pane:
+        engines = [helper_binary(False), helper_binary(True)]
+        initial = [renderer_children(left, binary) for binary in engines]
     choose_pair()
     time.sleep(0.32)
     capture("start")
@@ -1992,6 +1996,73 @@ def exercise_linked(left, right, send, base, visits, mixed):
             assert visits[f"/observe/{i}/sample-insert"] == 1
             for label in ["sample-click", "sample-focus", "unexpected"]:
                 assert not visits[f"/observe/{i}/{label}"]
+        if retry_pane:
+            # Kill only the requested comparison process. Even when the
+            # original tab uses the same engine, it must stay untouched.
+            dead = int(retry_pane == "Gecko")
+            live = 1 - dead
+            before = [renderer_children(left, binary) for binary in engines]
+            (target,) = before[dead] - initial[dead]
+            (survivor,) = before[live] - initial[live]
+            ready = [visits[f"/observe/{i}/ready"] for i in [0, 1]]
+            with suspended(left, engines[dead], target) as fd:
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+            wait(
+                "failed helper exited",
+                lambda: target not in renderer_children(left, engines[dead]),
+            )
+            time.sleep(0.35)
+            capture("stopped")
+            right.title(EMPTY)
+            assert visits["/compare"] == 3, visits
+            click((409, 766)[dead], height // 2 - 12)
+            wait("one replacement", lambda: visits["/compare"] == 4)
+            for x in (480, 840):
+                left.pixel("1470d0", x=x, y=50)
+            time.sleep(0.45)
+            capture("retried")
+            assert renderer_children(left, engines[live]) == initial[live] | {survivor}
+            (replacement,) = renderer_children(left, engines[dead]) - initial[dead]
+            assert replacement != target
+            for i in [0, 1]:
+                assert visits[f"/observe/{i}/ready"] == ready[i] + (i == dead), visits
+            # A retry cannot rearm input. A mismatched control works in
+            # just one pane, until the user deliberately chooses a leader.
+            click((232, 590)[live] + 181, 674)
+            wait("independent action", lambda: visits[f"/observe/{live}/wrong"] == 1)
+            time.sleep(0.22)
+            assert not visits[f"/observe/{dead}/wrong"], visits
+            click(520, 50)
+            click(868, 50)
+            click(90, 189 if mixed else 108)
+            time.sleep(0.25)
+            capture("relinked")
+            click(805 if mixed else 299, 117)
+            both("click")
+            wait("surviving draft", lambda: visits[f"/observe/{live}/filled"] == 1)
+            wait("fresh session", lambda: visits[f"/observe/{dead}/empty"] == 1)
+            for i in [0, 1]:
+                assert visits[f"/observe/{i}/click"] == 1, visits
+            checked("wtype", "-s", "40", "-k", "Escape")
+            time.sleep(0.2)
+            comparison_item(1)
+            left.title(title)
+            left.pixel("1470d0", x=560, y=50)
+            wait(
+                "only original renderer",
+                lambda: all(
+                    renderer_children(left, binary) == initial[i]
+                    for i, binary in enumerate(engines)
+                ),
+            )
+            right.title(EMPTY)
+            right.focus()
+            key("1")
+            right.pixel("1470d0", x=560, y=50)
+            time.sleep(0.25)
+            assert visits["/compare"] == 5, visits
+            print(f"{retry_pane} retried independently, draft kept, relinked, peer unchanged")
+            return
         # The differing button positions must light up in the captured
         # follower frame, with neither engine receiving input during review.
         key("d")
@@ -2328,7 +2399,7 @@ def shell_environment(base, ladybird):
 
 def exercise_pointer(
     root, mixed, links=False, fullscreen=False, groups=False, undo_on_peer=False, linked=False,
-    three=False, four=False, webkit=False, ladybird=False
+    three=False, four=False, webkit=False, ladybird=False, retry_pane=None
 ):
     width = 1820 if four else 1430 if three else WIDTH
     binary = ROOT / "target/debug/examples/smoke-pointer"
@@ -2391,8 +2462,8 @@ def exercise_pointer(
             default_engine(mixed, webkit=webkit)
         if three or four:
             return exercise_multi(left, right, send, base, visits, mixed, four)
-        if linked:
-            return exercise_linked(left, right, send, base, visits, mixed)
+        if linked or retry_pane:
+            return exercise_linked(left, right, send, base, visits, mixed, retry_pane)
         if groups:
             return exercise_groups(left, right, send, base, visits, mixed, undo_on_peer)
         if fullscreen:
@@ -5978,6 +6049,11 @@ if __name__ == "__main__":
         "--linked", action="store_true", help="test linked input in two local engines"
     )
     mode.add_argument(
+        "--retry-pane",
+        choices=("Chromium", "Gecko"),
+        help="restart one failed comparison pane",
+    )
+    mode.add_argument(
         "--three-engines",
         action="store_true",
         help="compare Chromium, Gecko and WebKit",
@@ -6044,7 +6120,7 @@ if __name__ == "__main__":
         cli.error("Use scripts/ladybird-window.sh to include Ladybird.")
     if (args.webkit or args.three_engines or args.four_engines) and not os.getenv("MELLOW_WEBKIT"):
         raise SystemExit("Set MELLOW_WEBKIT to the WebKitGTK helper.")
-    if (args.mixed or args.linked or args.three_engines or args.four_engines) and not (
+    if (args.mixed or args.linked or args.retry_pane or args.three_engines or args.four_engines) and not (
         os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
     ):
         raise SystemExit("Set MELLOW_GECKO to the private Gecko renderer.")
@@ -6066,6 +6142,7 @@ if __name__ == "__main__":
                 groups=args.groups,
                 undo_on_peer=args.undo_on_peer,
                 linked=args.linked,
+                retry_pane=args.retry_pane,
                 three=args.three_engines,
                 four=args.four_engines,
                 webkit=args.webkit,
@@ -6076,6 +6153,7 @@ if __name__ == "__main__":
             or args.fullscreen
             or args.groups
             or args.linked
+            or args.retry_pane
             or args.three_engines
             or args.four_engines
             else exercise_sidebar_timing

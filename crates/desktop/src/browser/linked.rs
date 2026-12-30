@@ -10,6 +10,7 @@ pub(super) enum Control {
     Pause,
     Lead(usize),
     Resume,
+    Retry(usize),
     Sample,
     Reset(bool),
     End(bool),
@@ -44,6 +45,9 @@ fn status(scene: &Comparison) -> String {
             Reason::Control => format!("The controls in {engine} don’t match."),
             Reason::Sensitive => "Forms and sensitive controls stay in one pane.".into(),
             Reason::Prompt => format!("{engine} requested a dialog, file or new window."),
+            Reason::Interrupted if scene.panes[stop.pane].failed => {
+                format!("{engine} stopped. Retry opens the starting page in a fresh session.")
+            }
             Reason::Interrupted => format!("Input stopped in {engine}."),
             Reason::Timeout => format!("{engine} took too long to respond."),
             Reason::Paused => "Each pane works independently.".into(),
@@ -169,6 +173,7 @@ impl Browser {
             Control::Sample => scene.toggle_sample(),
             Control::Lead(i) => scene.resume(i),
             Control::Resume => scene.resume(scene.leader()),
+            Control::Retry(i) => scene.retry_failed(i, cx),
             Control::Reset(false) | Control::End(false) if scene.edited => {
                 scene.pause(scene.leader(), Reason::Paused);
                 self.popup(
@@ -216,7 +221,9 @@ impl Browser {
     fn engine_row(&self, scene: &Comparison, pane: &Pane, i: usize, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
         let leading = scene.leader() == i;
-        let action = if scene.linked() && leading {
+        let action = if pane.failed {
+            "Retry"
+        } else if scene.linked() && leading {
             "Leading"
         } else if scene.can_link() {
             "Lead"
@@ -224,7 +231,11 @@ impl Browser {
             ""
         };
         let version = engine_version(pane);
-        let title = format!("Lead with {}", pane.engine);
+        let title = if pane.failed {
+            format!("Retry {}", pane.engine)
+        } else {
+            format!("Lead with {}", pane.engine)
+        };
         let mut row = vbox()
             .id(("comparison-engine", i))
             .role(Role::Button)
@@ -250,10 +261,18 @@ impl Browser {
         if !pane.url.is_empty() {
             row = row.child(caption(pane.url.clone(), p.sub).w_full().truncate());
         }
-        if scene.can_link() && (!scene.linked() || !leading) {
-            row = row.cursor_pointer().hover(move |e| e.bg(p.hover)).on_click(
-                cx.listener(move |this, _, w, cx| this.run(Op::Linked(Control::Lead(i)), w, cx)),
-            );
+        let command = if pane.failed {
+            Some(Control::Retry(i))
+        } else if scene.can_link() && (!scene.linked() || !leading) {
+            Some(Control::Lead(i))
+        } else {
+            None
+        };
+        if let Some(command) = command {
+            row = row
+                .cursor_pointer()
+                .hover(move |e| e.bg(p.hover))
+                .on_click(cx.listener(move |this, _, w, cx| this.run(Op::Linked(command), w, cx)));
         }
         row
     }
@@ -664,13 +683,31 @@ impl Browser {
                 root = root.child(place(pane.bounds).overflow_hidden().child(view));
                 card = card.bg(gpui::transparent_black()).occlude();
             }
-            if !pane.has_content() || pane.stalled() {
-                let label = if pane.failed {
-                    format!(
-                        "{} stopped. Restart the comparison to try again.",
-                        pane.engine
-                    )
-                } else if pane.stalled() {
+            if pane.failed {
+                let label = format!("Retry {}", pane.engine);
+                card = card.child(
+                    center().absolute().inset_0().size_full().child(
+                        hbox()
+                            .id(("retry-pane", i))
+                            .role(Role::Button)
+                            .aria_label(label.clone())
+                            .rounded(px(9.))
+                            .bg(p.panel)
+                            .text_color(p.ink)
+                            .py(px(10.))
+                            .px(px(13.))
+                            .gap(px(7.))
+                            .cursor_pointer()
+                            .hover(move |row| row.bg(p.active))
+                            .child(icon("rotate-cw", 15.).text_color(p.accent))
+                            .child(ellipsis(label))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.run(Op::Linked(Control::Retry(i)), w, cx)
+                            })),
+                    ),
+                );
+            } else if !pane.has_content() || pane.stalled() {
+                let label = if pane.stalled() {
                     format!("{} isn’t responding.", pane.engine)
                 } else {
                     format!("Starting {}…", pane.engine)

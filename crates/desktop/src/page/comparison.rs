@@ -467,6 +467,47 @@ impl Comparison {
         .expect("preserve a valid engine selection");
     }
 
+    /// Replace a dead process only. The address is the original GET, never
+    /// a redirect, submission or URL read from another engine. Keep live
+    /// pages, drafts, zoom and size. Linking always requires a new decision.
+    pub fn retry_failed(&mut self, index: usize, cx: &mut App) {
+        if self.inspecting()
+            || self.pressed.is_some()
+            || !self.panes.get(index).is_some_and(|p| p.failed)
+        {
+            return;
+        }
+        self.pause(index, Reason::Interrupted);
+        // A separate mismatch or a sensitive control still needs an
+        // explicit choice even if a different pane failed afterwards.
+        if self
+            .stopped()
+            .is_some_and(|s| s.pane == index && s.reason == Reason::Interrupted)
+        {
+            self.separate();
+        }
+        self.sample_armed = false;
+        self.capture_failed = false;
+        self.mismatch = None;
+        if self.pointer == Some(index) {
+            self.pointer = None;
+        }
+        let cell = self.page_size.cell(self.area, index, self.panes.len());
+        let pane = &mut self.panes[index];
+        pane.close(cx);
+        *pane = Pane::new(
+            pane.engine,
+            &self.original,
+            cell,
+            self.scale,
+            self.engines.supports("Ladybird"),
+            self.page_size,
+        );
+        if self.zoom != 100 {
+            pane.zoom(self.zoom);
+        }
+    }
+
     pub fn close(&mut self, cx: &mut App) {
         self.exit_inspection(cx);
         for pane in &mut self.panes {
