@@ -347,6 +347,82 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_individual_undo_updates_the_remaining_group_anchors() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_runtime, task, desk, phone) = peers::paired(dir.path());
+        let rows = setup(&desk, 6);
+        let before = order(&desk);
+        desk.split_tabs(rows[1].id.clone(), rows[2].id.clone(), false)
+            .unwrap();
+        peers::wait_for("the original split", || {
+            phone.layout(rows[1].id.clone()).is_some()
+        });
+        desk.close_selected(review(&desk, &rows, &[1, 2, 3, 5]))
+            .unwrap();
+        peers::wait_for("the whole group", || {
+            phone.saved_tabs(String::new()).len() == 4
+        });
+        let token = desk.saved_tabs(String::new())[1].token.clone();
+        let second = phone.saved_tabs(String::new())[1].token.clone();
+        let restored = phone.restore_tab(String::new(), second).unwrap();
+        peers::wait_for("the individually restored tab", || {
+            desk.current_visit(restored.id.clone()).is_some()
+        });
+        assert_eq!(desk.saved_tabs(String::new()).len(), 3);
+        assert!(desk.restore_tab(String::new(), token).is_err());
+        desk.reopen(String::new()).unwrap();
+        assert_eq!(order(&desk), before);
+        assert_eq!(desk.sidebar().rows[2].id, restored.id);
+        assert!(desk.layout(restored.id).is_none());
+        peers::wait_for("the remaining group", || phone.sidebar().rows.len() == 6);
+        assert_eq!(order(&phone), before);
+        assert!(phone.saved_tabs(String::new()).is_empty());
+        assert!(phone.reopen(String::new()).is_err());
+        task.abort();
+    }
+
+    #[test]
+    fn reopening_a_tab_on_one_device_advances_undo_on_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_runtime, task, desk, phone) = peers::paired(dir.path());
+        let rows = setup(&desk, 2);
+        peers::wait_for("both tabs", || phone.sidebar().rows.len() == 2);
+        for row in &rows {
+            desk.close_tab(row.id.clone()).unwrap();
+        }
+        peers::wait_for("both closes", || phone.sidebar().rows.is_empty());
+        let latest = phone.reopen(String::new()).unwrap();
+        peers::wait_for("the newest tab", || {
+            desk.current_visit(latest.id.clone()).is_some()
+        });
+        assert_eq!(latest.url, rows[1].url);
+        let prior = desk.reopen(String::new()).unwrap();
+        assert_eq!(prior.url, rows[0].url);
+        assert_eq!(
+            order(&desk),
+            rows.iter().map(|row| row.url.clone()).collect::<Vec<_>>()
+        );
+        peers::wait_for("both reopened tabs", || {
+            phone.current_visit(prior.id.clone()).is_some()
+        });
+        assert!(phone.reopen(String::new()).is_err());
+        // Closing again never revives a previous undo or reuses its ID.
+        phone.close_tab(latest.id.clone()).unwrap();
+        peers::wait_for("the second close", || {
+            desk.current_visit(latest.id.clone()).is_none()
+        });
+        assert_eq!(desk.saved_tabs(String::new()).len(), 1);
+        let again = desk.reopen(String::new()).unwrap();
+        assert_ne!(again.id, latest.id);
+        peers::wait_for("the next restore", || {
+            phone.current_visit(again.id.clone()).is_some()
+        });
+        assert!(phone.reopen(String::new()).is_err());
+        assert!(desk.reopen(String::new()).is_err());
+        task.abort();
+    }
+
+    #[test]
     fn grouping_undo_preserves_names_folders_and_engine_overrides_across_sync() {
         restore_on_linked_device(false);
         restore_on_linked_device(true);
@@ -387,6 +463,8 @@ mod tests {
             let rows = watch.sidebar().rows;
             rows.len() == 5 && rows[2].split && rows[4].split
         });
+        assert!(watch.saved_tabs(String::new()).is_empty());
+        assert!(watch.reopen(String::new()).is_err());
         let restored = b.sidebar().rows;
         assert_eq!(restored[2].title, "Named");
         assert_eq!(restored[2].tab_engine, "Gecko");

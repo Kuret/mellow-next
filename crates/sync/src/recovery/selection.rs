@@ -72,7 +72,6 @@ impl Member {
             return;
         }
         tab.incoming = Some(self);
-        tab.original = Some(id);
         // Keep the first view of each split. Subsequent commits may have
         // already removed panes and collapsed branches.
         if !stack.iter().any(|entry| {

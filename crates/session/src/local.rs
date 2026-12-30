@@ -121,6 +121,7 @@ impl Session {
                     revision.is_none_or(|expected| expected == tab.url.revision),
                     "The address changed."
                 );
+                ClosedTab::retain_unrestored(m, list);
                 ClosedTab::from_model(m, id)
                     .context("This tab is missing.")?
                     .push(list);
@@ -203,9 +204,12 @@ impl Session {
         else {
             return vec![];
         };
-        self.client
+        let mut saved = self
+            .client
             .read_local::<Vec<ClosedTab>>(CLOSED)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        ClosedTab::retain_unrestored(&model, &mut saved);
+        saved
             .into_iter()
             .filter(|tab| available_in(tab, space, &model))
             .filter_map(|tab| {
@@ -263,6 +267,7 @@ fn restore_group(
     space: Id,
     token: Option<Id>,
 ) -> Result<Vec<Command>, LabError> {
+    ClosedTab::retain_unrestored(model, list);
     let first = list
         .iter()
         .position(|tab| {
@@ -317,10 +322,12 @@ fn restore_group(
         {
             at = Placement::end(space);
         }
-        let id = Id::new_v4();
-        if member && let Some(old) = entry.original {
+        let id = entry.restored_id().unwrap_or_else(Id::new_v4);
+        if let Some(old) = entry.original {
             fresh.insert(old, id);
-            after.insert(old, Some(id));
+            if member {
+                after.insert(old, Some(id));
+            }
         }
         if member
             && token.is_none()
@@ -337,18 +344,7 @@ fn restore_group(
             renamed: entry.renamed,
         });
     }
-    for entry in &mut remain {
-        if entry.group == group {
-            for id in [&mut entry.at.before, &mut entry.at.after]
-                .into_iter()
-                .flatten()
-            {
-                if let Some(&next) = fresh.get(id) {
-                    *id = next;
-                }
-            }
-        }
-    }
+    ClosedTab::update_neighbors(&mut remain, &fresh);
     for (space, mut tree) in splits {
         if rebind_split(&mut tree, &fresh) {
             commands.push(Command::Grid {

@@ -68,7 +68,7 @@ impl ClosedTab {
             )),
             displaced: false,
             group: None,
-            original: None,
+            original: Some(id),
             split: None,
             incoming: None,
             renamed: tab.renamed,
@@ -83,6 +83,42 @@ impl ClosedTab {
         let token = self.token?;
         (!self.displaced && token.get_version_num() == 5)
             .then(|| uuid::Uuid::new_v5(&token, b"restored-tab-v1"))
+    }
+
+    /// A snapshot can skip the reopen command, so inspect the IDs in the
+    /// projection (including tombstones). Remove only an exact restore of
+    /// our version. An offline destination remains a separate choice.
+    pub fn retain_unrestored(model: &Model, list: &mut Vec<Self>) {
+        let mut replacements = BTreeMap::new();
+        list.retain(|entry| {
+            let Some(id) = entry.restored_id() else {
+                return true;
+            };
+            if model.tab(id).is_none() && !model.closed.contains(&id) {
+                return true;
+            }
+            if let Some(old) = entry.original {
+                replacements.insert(old, id);
+            }
+            false
+        });
+        Self::update_neighbors(list, &replacements);
+    }
+
+    /// Keep a partially restored selection in order on every device. Split
+    /// membership still refers to the old IDs, so a separate undo cannot
+    /// pull a live tab back into a split that has already closed.
+    pub fn update_neighbors(list: &mut [Self], replacements: &BTreeMap<Id, Id>) {
+        for entry in list {
+            for id in [&mut entry.at.before, &mut entry.at.after]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(&next) = replacements.get(id) {
+                    *id = next;
+                }
+            }
+        }
     }
 
     pub fn push(self, list: &mut Vec<Self>) {
@@ -131,6 +167,7 @@ impl ClosedTab {
 
     pub(crate) fn push_selection(model: &Model, tabs: &[Id], list: &mut Vec<Self>) -> Result<()> {
         ensure!(tabs.len() > 1, "Expected several tabs.");
+        Self::retain_unrestored(model, list);
         let group = Id::new_v4();
         let mut positions = BTreeMap::new();
         let mut batch = Vec::with_capacity(tabs.len());
@@ -138,7 +175,6 @@ impl ClosedTab {
             ensure!(positions.insert(id, batch.len()).is_none(), "Repeated tab.");
             let mut item = Self::from_model(model, id).context("This tab is missing.")?;
             item.group = Some(group);
-            item.original = Some(id);
             batch.push(item);
         }
         for grid in model.grids.values() {
@@ -323,7 +359,11 @@ impl PeerChanges {
             }
             let stack = match list.as_mut() {
                 Some(stack) => stack,
-                None => list.insert(records.read(CLOSED)?),
+                None => {
+                    let mut current = records.read(CLOSED)?;
+                    ClosedTab::retain_unrestored(visible, &mut current);
+                    list.insert(current)
+                }
             };
             if !displaced && replay.is_some() {
                 stack.retain(|entry: &ClosedTab| !entry.displaced || entry.token != Some(revision));
