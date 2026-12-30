@@ -1,5 +1,9 @@
 import Foundation
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 @main
 struct BindingSmoke {
   // In the interop run, two independent JVM sessions have edited the same split.
@@ -517,6 +521,49 @@ struct BindingSmoke {
 
 #if MELLOW_SITE_CHECK
   @MainActor
+  private func exerciseForm(_ visit: SiteVisit) async throws {
+    let result = try await visit.checkForm { page, id, initial in
+      let client = URLSession(configuration: .ephemeral)
+      defer { client.invalidateAndCancel() }
+      let entry = URL(string: initial.url)!
+      precondition(entry.host == "127.0.0.1" && entry.lastPathComponent == "entry")
+      let browser = visit.browser
+      @MainActor func sample() async -> FormStatus {
+        await browser.drain()
+        return visit.origin.formProgress(
+          id: id, initial: initial, visible: page.url, shareable: page.shareable)
+      }
+      @MainActor func load(_ step: String, _ expected: String, share: Bool) async throws {
+        let url = entry.deletingLastPathComponent().appendingPathComponent(step)
+        var request = URLRequest(url: url)
+        if step == "send" {
+          request.httpMethod = "POST"
+          request.httpBody = Data()
+        }
+        let (_, response) = try await client.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+          let landed = response.url, landed.lastPathComponent == expected
+        else { throw SiteCheckError.page }
+        browser.commit(page, url: landed.absoluteString, share: share)
+        browser.finished(page, title: nil, success: true)
+      }
+      try await load("entry", "entry", share: true)
+      let posted = await sample()
+      precondition(posted == .submitting)
+      try await load("send", "receipt", share: false)
+      let receipt = await sample()
+      precondition(receipt == .reviewing)
+      let next = entry.deletingLastPathComponent().appendingPathComponent("review")
+      browser.inPage(page, url: next.absoluteString, title: nil)
+      let reviewed = await sample()
+      precondition(reviewed == .following)
+      try await load("link", "done", share: true)
+      return await sample()
+    }
+    precondition(result == .passed && visit.browser.active === visit.page && !visit.page.closed)
+  }
+
+  @MainActor
   private func checkSiteVisits() async throws {
     var removed = Set<UUID>()
     var observed = Set<UUID>()
@@ -527,6 +574,10 @@ struct BindingSmoke {
     try await check.run(.regular) { id in
       precondition(removed.insert(id).inserted && observed.contains(id))
     } load: { visit in
+      let store = visit.browser.dataStore!
+      precondition(pages.insert(visit.probe.id).inserted && visit.number == pages.count)
+      precondition(observed.insert(store).inserted != visit.restored)
+      precondition(!removed.contains(store))
       if visit.number == 1 {
         let expected = FilterReport(scripts: .blocked, worker: .unavailable, cosmetic: false)
         let report = try await visit.checkFilters { page, id in
@@ -535,16 +586,13 @@ struct BindingSmoke {
           return expected
         }
         precondition(report == expected && visit.browser.active === visit.page)
+        try await exerciseForm(visit)
         do {
           _ = try await visit.checkFilters { _, _ in throw SiteCheckError.timeout }
           preconditionFailure("An interrupted filter check must report its failure")
         } catch SiteCheckError.timeout {}
         precondition(visit.browser.active === visit.page && !visit.page.closed)
       }
-      let store = visit.browser.dataStore!
-      precondition(pages.insert(visit.probe.id).inserted && visit.number == pages.count)
-      precondition(observed.insert(store).inserted != visit.restored)
-      precondition(!removed.contains(store))
       markers.append(visit.probe.url.components(separatedBy: "/").last!)
       // Feed the test app's marker to the real write queue and icon store.
       // Reading the asset via WebKit itself is covered only on a device.

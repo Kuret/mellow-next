@@ -17,15 +17,32 @@
     func checkFilters(
       load: (BrowserPage, String) async throws -> FilterReport
     ) async throws -> FilterReport {
+      try await withTestPage(make: origin.filterPage, load: load)
+    }
+
+    func checkForm(
+      load: (BrowserPage, String, Visit) async throws -> FormStatus
+    ) async throws -> FormStatus {
+      try await withTestPage(make: origin.formPage) { target, id in
+        guard let initial = origin.currentVisit(tab: target.tab), initial.url == target.url else {
+          throw SiteCheckError.tab
+        }
+        return try await load(target, id, initial)
+      }
+    }
+
+    private func withTestPage<T>(
+      make: () throws -> Page, load: (BrowserPage, String) async throws -> T
+    ) async throws -> T {
       guard number == 1, sessionAtOpen == nil, !browser.separate, browser.active === page else {
         throw SiteCheckError.tab
       }
-      let test = try origin.filterPage()
+      let test = try make()
       browser.submit(test.url)
       await browser.drain()
       guard let target = browser.active, target !== page, !target.closed, target.url == test.url
       else { throw SiteCheckError.tab }
-      let result: Result<FilterReport, Error>
+      let result: Result<T, Error>
       do {
         result = .success(try await load(target, test.id))
       } catch {
@@ -328,6 +345,7 @@
   struct SiteDataCheckView: View {
     @State private var active: (page: BrowserPage, browser: Browsing)?
     @State private var filters: Result<FilterReport, Error>?
+    @State private var form: Result<FormStatus, Error>?
     @State private var visit = 0
     @State private var icons = 0
     @State private var total = 16
@@ -366,6 +384,25 @@
                 } else if let result {
                   Label(result, systemImage: "checkmark.circle")
                     .foregroundStyle(.green)
+                }
+                if let form {
+                  switch form {
+                  case .success(.passed):
+                    Label(
+                      "The receipt stayed on this device. The shared tab updated when the next link opened.",
+                      systemImage: "checkmark.circle"
+                    ).foregroundStyle(.green)
+                  case .success(.sharedResult):
+                    Text(
+                      "The engine marked the receipt for sharing or the shared address changed before the next link."
+                    )
+                    .foregroundStyle(.orange)
+                  case .success:
+                    Text("Couldn’t complete the form check.").foregroundStyle(.orange)
+                  case .failure(let error):
+                    Text("Form privacy check failed. \(explanation(error))")
+                      .foregroundStyle(.orange)
+                  }
                 }
                 if let filters {
                   switch filters {
@@ -447,6 +484,7 @@
       icons = 0
       result = nil
       filters = nil
+      form = nil
       failure = nil
       status = action == .discard ? "Removing test data…" : "Preparing the local site…"
       do {
@@ -455,6 +493,8 @@
         } load: { sample in
           if action == .regular, sample.number == 1 {
             await checkFilters(sample)
+            try Task.checkCancellation()
+            await checkForm(sample)
             try Task.checkCancellation()
           }
           visit = sample.number
@@ -524,6 +564,40 @@
         filters = .success(report)
       } catch {
         filters = .failure(error)
+      }
+    }
+
+    private func checkForm(_ sample: SiteVisit) async {
+      status = "Checking form privacy…"
+      do {
+        let outcome = try await sample.checkForm { page, id, initial in
+          active = (page, sample.browser)
+          defer { active = nil }
+          let deadline = ContinuousClock.now.advanced(by: .seconds(45))
+          while ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            await sample.browser.drain()
+            guard page.failure == nil, !page.closed, sample.browser.active === page else {
+              throw SiteCheckError.page
+            }
+            if page.committed && !page.loading {
+              let stage = sample.origin.formProgress(
+                id: id, initial: initial, visible: page.url, shareable: page.shareable)
+              switch stage {
+              case .passed, .sharedResult, .invalid: return stage
+              case .loading: break
+              case .submitting: status = "Checking the receipt after a redirect"
+              case .reviewing: status = "Checking the receipt’s second address"
+              case .following: status = "Following an ordinary link"
+              }
+            }
+            try await Task.sleep(for: .milliseconds(35))
+          }
+          throw SiteCheckError.timeout
+        }
+        form = .success(outcome)
+      } catch {
+        form = .failure(error)
       }
     }
 
