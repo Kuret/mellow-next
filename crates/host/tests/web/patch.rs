@@ -102,6 +102,19 @@ fn profile_patch(
         "read-state",
         "Ready cookie local - index cache worker",
     )?;
+    if before.1 != after.1 {
+        let refusal = partitions::rejected_store(regular.clone(), |profile, url, size| {
+            launch(profile, env::var(before.0)?.into(), url, size)
+        })?;
+        ensure!(refusal.contains(&format!("newer {engine}")), "{refusal}");
+        println!("{engine} {} refused the profile from {}", before.1, after.1);
+        run(
+            &regular,
+            false,
+            "read-state",
+            "Ready cookie local - index cache worker",
+        )?;
+    }
     run(&isolated, false, "read-state", "Ready guest - - - - -")?;
     run(
         &isolated,
