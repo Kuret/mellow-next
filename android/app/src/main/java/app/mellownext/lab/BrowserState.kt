@@ -1054,22 +1054,14 @@ internal class BrowserState(
         val engine = page?.driver
         if (entry != null && page?.failure == null && switchIfNeeded(entry, destination = dest))
             return
+        val addressSheet = sheet?.takeIf { it.card == Card.Address && it.id == inTab }
         unobstruct()
         if (page != null && !page.recovered && page.failure == null && engine != null) {
             page.localAction()
             engine.go(dest)
             return
         }
-        queue {
-            val visit =
-                withContext(io) {
-                    if (entry == null) core.openUrl(space, dest)
-                    else core.navigate(entry.id, entry.navigationId, dest)
-                }
-            if (entry != null) discard(entry.id)
-            update()
-            if (side.spaceId == space) select(visit.id)
-        }
+        saveAddress(space, dest, entry, addressSheet?.copy(hint = value))
     }
 
     /** Open an address from New tab in the Space where that sheet was opened. */
@@ -1085,38 +1077,56 @@ internal class BrowserState(
             return
         }
         unobstruct()
+        saveAddress(space, dest, null, request.copy(hint = value))
+    }
+
+    private fun saveAddress(space: String, dest: String, entry: Row?, editor: Sheet?) {
         val changes = spaceChanges
         val sheets = sheetChanges
         val selection = selected
+        fun stillCurrent() =
+            active &&
+                foreground &&
+                !side.locked &&
+                sheet == null &&
+                sheetChanges == sheets &&
+                spaceChanges == changes &&
+                selected == selection
+
         queue {
             val visit =
                 try {
-                    withContext(io) { core.openUrl(space, dest) }
+                    withContext(io) {
+                        if (entry == null) core.openUrl(space, dest)
+                        else core.navigate(entry.id, entry.navigationId, dest)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     if (
-                        active &&
-                            foreground &&
-                            !side.locked &&
-                            sheet == null &&
+                        editor != null &&
+                            stillCurrent() &&
                             runCatching {
                                     !core.sidebar().locked &&
                                         (!protectedSpace || core.protectedActive())
                                 }
-                                .getOrDefault(false) &&
-                            sheetChanges == sheets &&
-                            spaceChanges == changes &&
-                            selected == selection
+                                .getOrDefault(false)
                     )
-                        sheet = request.copy(hint = value)
+                        sheet = editor
                     throw e
                 }
+            val focus = editor == null || stillCurrent()
+            if (entry != null) discard(entry.id)
             update()
             if (side.locked) return@queue
-            // The page behind the sheet may have taken the sidebar elsewhere.
-            // Return for the new tab, unless the person chose another Space.
-            if (side.spaceId != space && changes == spaceChanges) changeSpace(space)
+            if (!focus) {
+                // A later gesture owns the editor and focus. A visible split pane can
+                // still show its new document without taking either one.
+                if (active && foreground && entry != null && entry.id in panes) stage(entry.id)
+                return@queue
+            }
+            // The page behind New tab may have taken the sidebar elsewhere.
+            if (editor?.card == Card.New && side.spaceId != space) changeSpace(space)
             if (side.spaceId == space) select(visit.id)
         }
     }

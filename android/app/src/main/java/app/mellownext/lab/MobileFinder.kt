@@ -312,7 +312,10 @@ internal fun MobileFinder(
     val find = kind == Card.Find
     val initial =
         when (kind) {
-            Card.Address -> state.tabs[sheet.id]?.url ?: state.side.item(sheet.id)?.url.orEmpty()
+            Card.Address ->
+                sheet.hint.ifEmpty {
+                    state.tabs[sheet.id]?.url ?: state.side.item(sheet.id)?.url.orEmpty()
+                }
             Card.Rename -> state.side.item(sheet.id)?.title.orEmpty()
             Card.RenameSpace -> state.side.spaceName
             else -> sheet.hint
