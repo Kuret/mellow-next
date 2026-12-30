@@ -23,6 +23,7 @@ enum Stage {
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct ZenPin {
     pub tab: String,
+    pub essential: bool,
     pub pinned_url: String,
     pub current_url: String,
 }
@@ -201,6 +202,7 @@ impl Draft {
                 .iter()
                 .map(|p| ZenPin {
                     tab: p.tab.to_string(),
+                    essential: p.essential,
                     pinned_url: p.pinned_url.clone(),
                     current_url: p.current_url.clone(),
                 })

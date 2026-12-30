@@ -25,6 +25,47 @@ fn setup() -> (tempfile::TempDir, Session) {
 }
 
 #[test]
+fn current_addresses_for_ordinary_pins_leave_essentials_alone() {
+    let (_directory, session) = setup();
+    let mut snapshot: serde_json::Value = serde_json::from_slice(&data()).unwrap();
+    for host in ["lake", "valley"] {
+        snapshot["tabs"].as_array_mut().unwrap().push(json!({
+            "zenSyncId":host, "zenWorkspace":"s", "pinned":true,
+            "entries":[{"url":format!("https://{host}.test/article")}],
+            "_zenPinnedInitialState":{"entry":{"url":format!("https://{host}.test/")}}
+        }));
+    }
+    let report = session
+        .review_zen(serde_json::to_vec(&snapshot).unwrap())
+        .unwrap();
+    assert_eq!(report.pins.len(), 3);
+    let ordinary: Vec<_> = report
+        .pins
+        .into_iter()
+        .filter(|p| !p.essential)
+        .map(|p| p.tab)
+        .collect();
+    assert_eq!(ordinary.len(), 2);
+    let space = session.confirm_zen(report.ticket, ordinary).unwrap();
+    let imported = session.workspace(space);
+    assert_eq!(imported.essentials[0].url, "https://lake.test/");
+    let urls: Vec<_> = imported
+        .rows
+        .iter()
+        .filter(|row| !row.folder)
+        .map(|r| r.url.as_str())
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "https://ridge.test/",
+            "https://lake.test/article",
+            "https://valley.test/article"
+        ]
+    );
+}
+
+#[test]
 fn preview_requires_explicit_one_time_consent_for_the_exact_review() {
     let (dir, s) = setup();
     let first = s.review_zen(data()).unwrap();

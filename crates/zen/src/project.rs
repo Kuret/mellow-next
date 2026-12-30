@@ -41,6 +41,7 @@ pub struct Summary {
 #[derive(Debug, Clone)]
 pub struct PinChoice {
     pub tab: Id,
+    pub essential: bool,
     pub pinned_url: String,
     pub current_url: String,
     current_title: String,
@@ -496,6 +497,7 @@ impl Board {
         if let Some(other) = alternative {
             plan.changes.push(PinChoice {
                 tab,
+                essential,
                 pinned_url: main.url.clone(),
                 current_url: other.url,
                 current_title: other.title,
