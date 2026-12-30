@@ -27,7 +27,7 @@ The test uses temporary browser data and no relay. Wait for the result on screen
 
 ## Mac
 
-1. Extract `Mellow-Next-Apple-source.zip`. Open Terminal in the extracted `Mellow-Next` folder. Use macOS 14 or newer with Xcode, the command line tools, CMake and Rustup.
+1. Extract `Mellow-Next-Apple-source.zip`. Open Terminal in the extracted `Mellow-Next` folder. Use macOS 14 or newer with Xcode, the command line tools, CMake, Ninja, Python 3.9 or newer and Rustup.
 2. Run `scripts/desktop-lab.sh scripts/macos-app.sh` for Chromium. To include Gecko and uBlock Origin, first install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11 or newer, Node.js, rsync and 7-Zip, then run `MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh`. The first build downloads the engine components and can use several gigabytes of disk space.
 3. Open **Mellow Next.app** in the directory printed by the builder. The app uses a local ad hoc signature. Use **⌘E** to select an engine in a two-engine build.
 

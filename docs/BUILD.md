@@ -400,13 +400,13 @@ MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
     target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5
 ```
 
-**macOS** · Use macOS 14 or newer with Xcode, its command line tools, CMake and Rustup. For Gecko, install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11+, Node.js, rsync and 7-Zip. Build the private app with both engines by running
+**macOS** · Use macOS 14 or newer with Xcode, its command line tools, CMake, Ninja, Python 3.9 or newer and Rustup. For Gecko, install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11+, Node.js, rsync and 7-Zip. Build the private app with both engines by running
 
 ```sh
 MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh
 ```
 
-Omit `MELLOW_WITH_GECKO` to build with Chromium only. Run `scripts/macos-app.sh` directly for a sidebar test without the engines. The app builder signs the nested helpers before the main app and prints its path. Use that path in the first line below. Run these checks in Terminal before trying a two-window demo.
+Omit `MELLOW_WITH_GECKO` to build with Chromium only. Run `scripts/macos-app.sh` directly for a sidebar test without the engines. The [Chromium builder](../scripts/macos-cef.py) uses the release binaries and framework from one Cargo build. It checks each architecture and signs the libraries, [versioned framework](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/cmake/cef_macros.cmake.in#L219-L241) and helpers before signing the Chromium app. `scripts/macos-app.sh` verifies the copied Chromium app, signs the finished app and prints its path. Use that path in the first line below. Run these checks in Terminal before trying a two-window demo.
 
 ```sh
 app="/path/to/Mellow Next.app"
