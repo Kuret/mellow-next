@@ -30,6 +30,15 @@ class TestCrossTiming(unittest.TestCase):
                 {(0, n) for n in range(1, count)} | {(n, 0) for n in range(1, count)},
             )
 
+    def test_read_only_the_requested_revision_with_all_expected_replies(self):
+        parse = self.driver["parse_replies"]
+        text = "Revision 12 · 4 replies · Slowest 387 ms"
+        self.assertEqual(parse(text, 12, 4), 387)
+        self.assertIsNone(parse(text, 1, 4))
+        self.assertIsNone(parse(text, 12, 1))
+        self.assertIsNone(parse("Revision 12 · No replies yet", 12, 1))
+        self.assertEqual(parse("Revision 3 - 1reply - Slowest 32 ms", 3, 1), 32)
+
     def test_one_capture_compensates_for_the_two_frame_heights(self):
         shot = Mock()
         connection = Mock()

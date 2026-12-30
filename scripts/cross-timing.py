@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 import runpy
 import shutil
 import subprocess as sp
@@ -151,6 +152,76 @@ def launch(root, start, env, args):
     return windows, relay
 
 
+def parse_replies(words, revision, count):
+    # Match the entire heading. The instructions below it also mention replies.
+    line = re.sub(r"\s+", "", words.lower())
+    suffix = "reply" if count == 1 else "replies"
+    match = re.search(
+        rf"revision{revision}\D{count}{suffix}\Dslowest([0-9]+)ms", line
+    )
+    return int(match[1]) if match else None
+
+
+def check_replies(trace, screen, positions, focus, metadata):
+    """Use each window as author. Read only the test display, never the relay logs."""
+    def read(index, mode):
+        x, y = positions[index]
+        region = screen.get_image(
+            x, y - timing["START"], WIDTH, HEIGHT, X.ZPixmap, 0xFFFFFFFF
+        )
+        frame = Image.frombytes("RGB", (WIDTH, HEIGHT), region.data, "raw", "BGRX")
+        pixels = frame.resize((WIDTH * 2, HEIGHT * 2)).tobytes()
+        return sp.run(
+            ["tesseract", "stdin", "stdout", "--psm", str(mode)],
+            input=f"P6\n{WIDTH * 2} {HEIGHT * 2}\n255\n".encode() + pixels,
+            capture_output=True,
+            check=True,
+            timeout=6,
+        ).stdout.decode()
+
+    def menu(i):
+        focus(i)
+        finder("> check sync timing")
+        enter()
+        time.sleep(0.25)
+
+    count = len(positions)
+    for i in range(count):
+        menu(i)
+        enter()
+        time.sleep(0.2)
+        wait_for(lambda n=i: "sync check" in read(n, 11).lower())
+    records = []
+    for i in range(count):
+        focus(i)
+        key("ctrl+n")
+        time.sleep(0.16)
+        checked("xdotool", "type", "--delay", "10", f"Trail {i + 1}")
+        enter()
+        time.sleep(0.2)
+        menu(i)
+
+        def result(n=i):
+            return next(
+                (
+                    ms for mode in (11, 6)
+                    if (ms := parse_replies(read(n, mode), n + 1, count - 1))
+                ),
+                None,
+            )
+
+        ms = wait_for(result, seconds=15)
+        record = dict(
+            metadata, sender=i + 1, revision=i + 1, replies=count - 1, slowest_reply_ms=ms
+        )
+        trace.write(json.dumps(record) + "\n")
+        trace.flush()
+        records.append(record)
+        key("Escape")
+        time.sleep(0.1)
+    return records
+
+
 def trial(root, args, trace, traffic):
     with window_session(root, keyring=True) as start:
         os.environ.update(
@@ -227,6 +298,8 @@ def trial(root, args, trace, traffic):
                     relay, root, traffic, args.clients + bool(args.resume or args.upload), args.rtt_ms
                 )
             )
+            if args.check_replies:
+                return check_replies(trace, screen, positions, focus, metadata)
             if args.upload:
                 return timing["upload_trials"](
                     root, relay, templates, args.upload, trace, metadata, sample
@@ -272,6 +345,9 @@ def main():
         "--hidden", type=int, metavar="PAIRS",
         help="Hide a sidebar, then reveal it one second after each edit",
     )
+    workload.add_argument(
+        "--check-replies", action="store_true", help="Read each sidebar timing result"
+    )
     workload.add_argument("--resume", type=int)
     workload.add_argument("--upload", type=int)
     parser.add_argument("--engine", choices=["Chromium", "Gecko"])
@@ -279,9 +355,9 @@ def main():
     parser.add_argument("--direct-tls", action="store_true")
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
-    sync_only = args.resume is not None or args.upload is not None
+    sync_only = args.resume is not None or args.upload is not None or args.check_replies
     if sync_only and args.engine is not None:
-        parser.error("Resume and upload trials do not load pages. Use --engine with --pairs or --hidden.")
+        parser.error("Use --engine with --pairs or --hidden.")
     if not sync_only and args.engine is None:
         args.engine = "Chromium"
     if args.resume is not None and not 1 <= args.resume <= 1000:
@@ -300,6 +376,9 @@ def main():
     ):
         traffic = {}
         rows = trial(Path(directory).resolve(), args, trace, traffic)
+    if args.check_replies:
+        print(json.dumps({"clients": args.clients, "readings": rows}, indent=2))
+        return
     describe = timing["describe"]
     field = "resume_us" if args.resume else "remote_us"
     peer = "receiver" if args.resume else "sender"
