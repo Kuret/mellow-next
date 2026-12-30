@@ -179,24 +179,32 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
             )
         else SiteSymbol(row?.host ?: page?.host.orEmpty(), page, saved = row?.let(state::savedIcon))
         Spacer(Modifier.width(11.dp))
-        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
             Text(
                 title,
                 fontSize = 15.sp,
+                lineHeight = 19.sp,
                 color = if (active || folder) p.ink else p.sub,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 fontWeight = if (active || folder) FontWeight.Medium else FontWeight.Normal,
             )
             if (page?.recovered == true)
-                Text("Only on this device", fontSize = 12.sp, color = p.quiet)
+                Text("Only on this device", fontSize = 12.sp, lineHeight = 16.sp, color = p.quiet)
             else if (
                 row?.split == true &&
                     page != null &&
                     id in state.panes &&
                     state.panes.mapNotNull { state.tabs[it]?.engine }.any { it != page.engine }
             )
-                Text(page.engine.name, fontSize = 12.sp, color = p.quiet)
+                Text(
+                    page.engine.name,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = p.quiet,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
         }
         if (row?.split == true) {
             Spacer(Modifier.width(4.dp))
@@ -216,12 +224,12 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
                 )
             }
         } else if (state.selection.enabled) {
-            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 if (marked) Glyph(R.drawable.ic_check, size = 19.dp, color = p.accent)
             }
         } else if (active) {
             Tool(R.drawable.ic_x, "Close tab", size = 18.dp) { state.closeTab(id) }
-        } else Spacer(Modifier.width(12.dp))
+        } else Spacer(Modifier.width(if (row?.split == true) 48.dp else 12.dp))
     }
 }
 

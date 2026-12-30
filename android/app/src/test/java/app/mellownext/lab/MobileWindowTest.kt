@@ -990,6 +990,16 @@ class MobileWindowTest {
             val new = side.rows.single { it.title == "Firefox Source Docs" }.id
             compose.runOnIdle { select(mdn) }
             compose.runOnIdle { assertTrue(docked) }
+            val markers =
+                compose
+                    .onAllNodesWithContentDescription("Split", useUnmergedTree = true)
+                    .fetchSemanticsNodes()
+            assertEquals(2, markers.size)
+            assertEquals(markers[0].boundsInRoot.center.x, markers[1].boundsInRoot.center.x, 1f)
+            val splitTab = compose.onNodeWithText("MDN Web Docs").fetchSemanticsNode().boundsInRoot
+            val ordinaryTab =
+                compose.onNodeWithText("The Paris Review").fetchSemanticsNode().boundsInRoot
+            assertEquals(ordinaryTab.height, splitTab.height, 1f)
             val previous = checkNotNull(layout)
             drag(row("Firefox Source Docs"), Offset(750f, 120f), false)
             compose.runOnIdle {
