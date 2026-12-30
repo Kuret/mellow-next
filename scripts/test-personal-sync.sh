@@ -51,7 +51,7 @@ stop_relay() {
     server=
 }
 start_relay() {
-    "$program" serve &
+    "$program" serve "$@" &
     server=$!
     endpoint=$(<"$MELLOW_RELAY_HOME/endpoint")
     url="https://${endpoint#wss://}"
@@ -101,12 +101,25 @@ fi
 stop_relay
 
 if [[ -n ${MELLOW_DRILL_RESCUE:-} ]]; then
+    # Restore the unattended copy from a live relay with a recovery slot.
+    mkdir -m 700 "$work/daily"
+    start_relay --daily-backups "$work/daily"
+    for ((i=0; i<100; ++i)); do
+        kill -0 "$server"
+        if copy=$("$program" list-backups "$work/daily" 2>/dev/null) && [[ -f $copy ]]; then
+            break
+        fi
+        sleep 0.1
+    done
+    ((i < 100))
+    "$program" verify "$copy"
+    stop_relay
     mode=()
     if $direct; then
         endpoint="$MELLOW_LISTEN"
         mode=(--direct)
     fi
-    python3 -B scripts/tests/rescue_prompt.py "$MELLOW_DRILL_RESCUE" "$work/backup.sqlite" \
+    python3 -B scripts/tests/rescue_prompt.py "$MELLOW_DRILL_RESCUE" "$copy" \
         "$work/new" "$endpoint" "$MELLOW_DRILL_SNAPSHOT" "${mode[@]}"
     if $direct; then
         if cmp -s "$work/new/relay/relay.key" "$MELLOW_RELAY_HOME/relay.key"; then
