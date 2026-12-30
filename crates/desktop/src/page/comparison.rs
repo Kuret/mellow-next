@@ -751,20 +751,7 @@ impl Comparison {
         {
             self.pause(i, Reason::Interrupted);
         }
-        if self.linked()
-            && self.panes.iter().all(Pane::ready)
-            && let Some(index) = self.diverged()
-        {
-            // A click can commit at slightly different times in each engine.
-            // Suppress input throughout the gap. Never navigate the slower pane.
-            if self.mismatch.get_or_insert_with(Instant::now).elapsed()
-                >= Duration::from_millis(450)
-            {
-                self.pause(index, Reason::Page);
-            }
-        } else {
-            self.mismatch = None;
-        }
+        self.check_mismatch(now);
         if self.linked() && self.can_link() {
             self.was_ready = true;
             for (i, reply) in answers {
@@ -783,6 +770,23 @@ impl Comparison {
             changed = true;
         }
         changed
+    }
+
+    fn check_mismatch(&mut self, now: Instant) {
+        if self.linked()
+            && self.panes.iter().all(Pane::ready)
+            && let Some(index) = self.diverged()
+        {
+            // A click can commit at slightly different times in each engine.
+            // Suppress input throughout the gap. Never navigate the slower pane.
+            if now.saturating_duration_since(*self.mismatch.get_or_insert(now))
+                >= Duration::from_millis(450)
+            {
+                self.pause(index, Reason::Page);
+            }
+        } else {
+            self.mismatch = None;
+        }
     }
 
     fn gesture(&mut self, pane: usize, at: Point, action: Action) {
@@ -805,8 +809,9 @@ impl Comparison {
     }
 
     pub fn navigate_key(&mut self, key: Key) {
-        if !self.inspecting() && self.linked() {
-            self.gesture(self.leader(), Point::default(), Action::Navigation(key));
+        let leader = self.leader();
+        if self.linked() && self.interactive(leader) {
+            self.gesture(leader, Point::default(), Action::Navigation(key));
         }
     }
 
@@ -1118,5 +1123,286 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordedHost {
+        web: Arc<std::sync::Mutex<Vec<Web>>>,
+        inputs: Arc<std::sync::Mutex<Vec<Input>>>,
+    }
+
+    impl RecordedHost {
+        fn take_web(&self) -> Vec<Web> {
+            std::mem::take(&mut self.web.lock().unwrap())
+        }
+
+        fn take_inputs(&self) -> Vec<Input> {
+            std::mem::take(&mut self.inputs.lock().unwrap())
+        }
+    }
+
+    impl Host for RecordedHost {
+        fn web(&self, action: Web) {
+            self.web.lock().unwrap().push(action);
+        }
+        fn send(&mut self, input: Input) {
+            self.inputs.lock().unwrap().push(input);
+        }
+        fn take_frame(&self) -> Option<mellow_host::Frame> {
+            None
+        }
+        fn error(&self) -> Option<String> {
+            None
+        }
+        fn frozen(&self) -> bool {
+            false
+        }
+        fn freeze(&self, _frozen: bool) {}
+        fn stop(&self) {}
+    }
+
+    fn test_scene(ready: bool) -> (Comparison, [RecordedHost; 2]) {
+        let area = rect(0., 0., 720., 486.);
+        let page_size = PageSize::default();
+        let hosts = [RecordedHost::default(), RecordedHost::default()];
+        let panes = hosts
+            .iter()
+            .enumerate()
+            .map(|(i, host)| {
+                let mut pane = Pane::new(
+                    "Test",
+                    "https://example.test/",
+                    page_size.cell(area, i, 2),
+                    1.,
+                    false,
+                    page_size,
+                );
+                pane.failed = false;
+                pane.host = Some(Box::new(host.clone()));
+                pane.url = "https://example.test/".into();
+                if ready {
+                    pane.shared = true;
+                    pane.loading = false;
+                    pane.image = image(1, 1, vec![0; 4]);
+                    pane.awaiting_frame = false;
+                }
+                pane
+            })
+            .collect();
+        let scene = Comparison {
+            panes,
+            engines: Adapters(0),
+            focus: 0,
+            zoom: 100,
+            area,
+            scale: 1.,
+            page_size,
+            char_key: None,
+            edited: false,
+            site_input: false,
+            sample_armed: false,
+            inspection: None,
+            gathering: None,
+            capture_failed: false,
+            original: "https://example.test/".into(),
+            start: Instant::now(),
+            mismatch: None,
+            was_ready: ready,
+            replay: Replay::new(2, 0).unwrap(),
+            pressed: None,
+            pointer: None,
+        };
+        (scene, hosts)
+    }
+
+    #[test]
+    fn navigation_keys_wait_for_initial_load_and_new_frames_without_claiming_address_mismatch() {
+        let all_keys = [
+            Key::Tab,
+            Key::BackTab,
+            Key::Left,
+            Key::Right,
+            Key::Up,
+            Key::Down,
+            Key::Home,
+            Key::End,
+        ];
+
+        // Initial load: both addresses match, but panes are still loading and awaiting first frame.
+        let (mut loading_scene, hosts) = test_scene(false);
+        assert!(loading_scene.linked());
+        assert!(!loading_scene.can_link());
+        assert!(!loading_scene.interactive(0));
+        let center = loading_scene.panes[0].bounds.center();
+        loading_scene.press(0, center);
+        loading_scene.scroll(0, center, 0, 120);
+        for key in all_keys {
+            loading_scene.navigate_key(key);
+        }
+        assert_eq!(loading_scene.stopped(), None);
+        assert!(loading_scene.linked());
+        assert!(loading_scene.replay.settled());
+        assert!(hosts[0].take_web().is_empty());
+        assert!(hosts[1].take_web().is_empty());
+        assert!(hosts[0].take_inputs().is_empty());
+        assert!(hosts[1].take_inputs().is_empty());
+
+        // Ready pair after zoom or resize: both addresses still match, awaiting a fresh frame.
+        let (mut scene, hosts) = test_scene(true);
+        assert!(scene.can_link());
+        scene.set_zoom(125);
+        let _ = hosts[0].take_web();
+        let _ = hosts[1].take_web();
+        assert!(scene.linked());
+        assert!(!scene.can_link());
+        for key in all_keys {
+            scene.navigate_key(key);
+        }
+        assert_eq!(scene.stopped(), None);
+        assert!(scene.linked());
+        assert!(hosts[0].take_web().is_empty());
+        assert!(hosts[1].take_web().is_empty());
+
+        // After resize while ready, navigation keys also wait for the new frame.
+        for pane in &mut scene.panes {
+            pane.awaiting_frame = false;
+        }
+        assert!(scene.can_link());
+        scene.resize(rect(0., 0., 840., 520.), 1.);
+        let _ = hosts[0].take_inputs();
+        let _ = hosts[1].take_inputs();
+        assert!(scene.linked());
+        assert!(!scene.can_link());
+        for key in all_keys {
+            scene.navigate_key(key);
+        }
+        assert_eq!(scene.stopped(), None);
+        assert!(scene.linked());
+        assert!(hosts[0].take_web().is_empty());
+        assert!(hosts[1].take_web().is_empty());
+
+        // Once the new frames arrive, navigation keys probe the leader again.
+        for pane in &mut scene.panes {
+            pane.awaiting_frame = false;
+        }
+        assert!(scene.can_link());
+        scene.navigate_key(Key::Tab);
+        assert_eq!(scene.stopped(), None);
+        assert!(!scene.replay.settled());
+        let sent = hosts[0].take_web();
+        assert!(matches!(
+            sent.as_slice(),
+            [Web::Compare(probe)] if probe.purpose == mellow_host::compare::Purpose::Keyboard
+        ));
+        assert!(hosts[1].take_web().is_empty());
+    }
+
+    #[test]
+    fn real_mismatch_pending_gestures_sensitive_timeout_and_independent_keys_stay_intact() {
+        use mellow_host::compare::{Purpose, Reply};
+
+        // Real address mismatch still suppresses input during the grace window,
+        // then pauses with Reason::Page on the diverged pane.
+        let (mut scene, hosts) = test_scene(true);
+        scene.panes[1].url = "https://example.test/other".into();
+        let t0 = Instant::now();
+        scene.check_mismatch(t0);
+        assert!(scene.linked());
+        assert!(!scene.interactive(0));
+        scene.navigate_key(Key::Tab);
+        assert_eq!(scene.stopped(), None);
+        assert!(hosts[0].take_web().is_empty());
+        scene.check_mismatch(t0 + Duration::from_millis(450));
+        assert_eq!(
+            scene.stopped(),
+            Some(Stopped {
+                pane: 1,
+                reason: Reason::Page,
+            })
+        );
+
+        // A pending keyboard gesture still stops with Reason::Page on navigation.
+        let (mut scene, hosts) = test_scene(true);
+        scene.navigate_key(Key::Down);
+        let probe = match hosts[0].take_web().as_slice() {
+            [Web::Compare(probe)] => *probe,
+            other => panic!("expected one keyboard probe, got {other:?}"),
+        };
+        assert_eq!(probe.purpose, Purpose::Keyboard);
+        scene.invalidate(1, Reason::Page);
+        assert_eq!(
+            scene.stopped(),
+            Some(Stopped {
+                pane: 1,
+                reason: Reason::Page,
+            })
+        );
+
+        // Sensitive control reply during a linked navigation key pauses with Reason::Sensitive.
+        let (mut scene, hosts) = test_scene(true);
+        scene.navigate_key(Key::Tab);
+        let probe = match hosts[0].take_web().as_slice() {
+            [Web::Compare(probe)] => *probe,
+            other => panic!("expected one keyboard probe, got {other:?}"),
+        };
+        let now = scene.now();
+        let commands = scene
+            .replay
+            .answer(now, 0, Reply::stopped(probe.id, Reason::Sensitive));
+        scene.apply(commands);
+        assert_eq!(
+            scene.stopped(),
+            Some(Stopped {
+                pane: 0,
+                reason: Reason::Sensitive,
+            })
+        );
+        // While awaiting a decision, independent input stays blocked.
+        let key_event = Web::Key {
+            code: 9,
+            modifiers: 0,
+            text: String::new(),
+            down: true,
+        };
+        scene.independent(key_event.clone());
+        assert!(hosts[0].take_web().is_empty());
+        // Once separated, paused independent input reaches the focused pane only.
+        scene.separate();
+        scene.navigate_key(Key::Tab);
+        assert!(hosts[0].take_web().is_empty());
+        scene.independent(key_event);
+        assert_eq!(hosts[0].take_web().len(), 1);
+        assert!(hosts[1].take_web().is_empty());
+
+        // Timeout on an unanswered linked navigation key still pauses with Reason::Timeout.
+        let (mut scene, hosts) = test_scene(true);
+        scene.navigate_key(Key::End);
+        assert_eq!(hosts[0].take_web().len(), 1);
+        let later = scene.now() + 700;
+        let commands = scene.replay.tick(later);
+        scene.apply(commands);
+        assert_eq!(
+            scene.stopped(),
+            Some(Stopped {
+                pane: 0,
+                reason: Reason::Timeout,
+            })
+        );
+
+        // A pending pointer press whose release arrives after readiness drops
+        // still pauses rather than silently dropping the release.
+        let (mut scene, _hosts) = test_scene(true);
+        let center = scene.panes[0].bounds.center();
+        scene.press(0, center);
+        assert_eq!(scene.pressed, Some(0));
+        scene.panes[1].awaiting_frame = true;
+        scene.release(center);
+        assert_eq!(
+            scene.stopped(),
+            Some(Stopped {
+                pane: 0,
+                reason: Reason::Page,
+            })
+        );
     }
 }

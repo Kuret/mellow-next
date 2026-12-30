@@ -23,6 +23,38 @@ pub(super) enum Control {
     Live,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LinkedKey {
+    Ignore,
+    Navigate(Key),
+    PauseSensitive,
+}
+
+fn linked_key(interactive: bool, k: &Keystroke, held: bool) -> LinkedKey {
+    if !interactive {
+        return LinkedKey::Ignore;
+    }
+    if !k.modifiers.alt
+        && let Some(key) = match k.key.as_str() {
+            "tab" if k.modifiers.shift => Some(Key::BackTab),
+            "tab" => Some(Key::Tab),
+            "left" => Some(Key::Left),
+            "right" => Some(Key::Right),
+            "up" => Some(Key::Up),
+            "down" => Some(Key::Down),
+            "home" => Some(Key::Home),
+            "end" => Some(Key::End),
+            _ => None,
+        }
+    {
+        LinkedKey::Navigate(key)
+    } else if !held {
+        LinkedKey::PauseSensitive
+    } else {
+        LinkedKey::Ignore
+    }
+}
+
 fn engine_version(pane: &Pane) -> &str {
     if pane.failed {
         "Stopped"
@@ -750,7 +782,10 @@ impl Browser {
                         cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                             this.focus.focus(w, cx);
                             if let Some(scene) = &mut this.linked {
-                                if scene.linked() && keys::flags(e.modifiers) != 0 {
+                                if scene.linked()
+                                    && scene.interactive(i)
+                                    && keys::flags(e.modifiers) != 0
+                                {
                                     scene.pause(i, Reason::Sensitive);
                                 } else {
                                     scene.press(i, e.position);
@@ -918,23 +953,13 @@ impl Browser {
                 _ => {}
             }
         } else if scene.linked() {
-            let key = match name {
-                "tab" if k.modifiers.shift => Some(Key::BackTab),
-                "tab" => Some(Key::Tab),
-                "left" => Some(Key::Left),
-                "right" => Some(Key::Right),
-                "up" => Some(Key::Up),
-                "down" => Some(Key::Down),
-                "home" => Some(Key::Home),
-                "end" => Some(Key::End),
-                _ => None,
-            };
-            if let Some(key) = key
-                && !k.modifiers.alt
-            {
-                scene.navigate_key(key);
-            } else if !e.is_held {
-                scene.pause(scene.leader(), Reason::Sensitive);
+            match linked_key(scene.interactive(scene.leader()), k, e.is_held) {
+                LinkedKey::Navigate(key) => scene.navigate_key(key),
+                LinkedKey::PauseSensitive => scene.pause(scene.leader(), Reason::Sensitive),
+                LinkedKey::Ignore => {
+                    cx.stop_propagation();
+                    return;
+                }
             }
         } else if let Some(event) = keys::key(k, true) {
             if cfg!(target_os = "windows")
@@ -953,5 +978,74 @@ impl Browser {
         }
         cx.stop_propagation();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Key, LinkedKey, linked_key};
+    use gpui::Keystroke;
+
+    #[test]
+    fn linked_keyboard_gating_ignores_keys_until_the_leader_is_interactive() {
+        for spec in [
+            "tab",
+            "shift-tab",
+            "left",
+            "right",
+            "up",
+            "down",
+            "home",
+            "end",
+            "a",
+            "enter",
+            "space",
+            "alt-left",
+            "alt-right",
+        ] {
+            let key = Keystroke::parse(spec).unwrap();
+            assert_eq!(linked_key(false, &key, false), LinkedKey::Ignore, "{spec}");
+            assert_eq!(linked_key(false, &key, true), LinkedKey::Ignore, "{spec}");
+        }
+    }
+
+    #[test]
+    fn ready_linked_keyboard_routes_navigation_and_pauses_sensitive_keys() {
+        let cases = [
+            ("tab", Key::Tab),
+            ("shift-tab", Key::BackTab),
+            ("left", Key::Left),
+            ("right", Key::Right),
+            ("up", Key::Up),
+            ("down", Key::Down),
+            ("home", Key::Home),
+            ("end", Key::End),
+        ];
+        for (spec, expected) in cases {
+            let key = Keystroke::parse(spec).unwrap();
+            assert_eq!(
+                linked_key(true, &key, false),
+                LinkedKey::Navigate(expected),
+                "{spec}"
+            );
+            assert_eq!(
+                linked_key(true, &key, true),
+                LinkedKey::Navigate(expected),
+                "{spec} held"
+            );
+        }
+        for spec in ["a", "enter", "space", "alt-left", "alt-right", "alt-tab"] {
+            let key = Keystroke::parse(spec).unwrap();
+            assert_eq!(
+                linked_key(true, &key, false),
+                LinkedKey::PauseSensitive,
+                "{spec}"
+            );
+            assert_eq!(
+                linked_key(true, &key, true),
+                LinkedKey::Ignore,
+                "{spec} held"
+            );
+        }
     }
 }
