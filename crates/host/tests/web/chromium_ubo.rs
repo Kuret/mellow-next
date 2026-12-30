@@ -15,65 +15,65 @@ fn tab(owner: &mut SiteData, url: &str, size: Size) -> Result<Tab> {
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn cold_start() -> Result<()> {
     let mut profile = SiteData::default();
     check_ubo_blocking(|url, size| tab(&mut profile, url, size))
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn navigation_under_the_dashboard() -> Result<()> {
     let mut profile = SiteData::default();
     check_ubo_behind_controls(|url, size| tab(&mut profile, url, size))
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn logger() -> Result<()> {
     let mut profile = SiteData::default();
     check_ubo_logger(|url, size| tab(&mut profile, url, size))
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn picker() -> Result<()> {
     let mut profile = SiteData::default();
     check_ubo_picker(|url, size| tab(&mut profile, url, size))
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn partition() -> Result<()> {
     partitions::exercise(launch)
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn picker_rules_stay_in_one_partition() -> Result<()> {
     partitions::partition_picker(launch)
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn stalled_restart_preserves_saved_data() -> Result<()> {
     partitions::stalled_restart(mellow_sites::Engine::ChromiumUblock, launch)
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn saved_profile() -> Result<()> {
     partitions::saved_profile(launch)
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn typed_rule() -> Result<()> {
     partitions::typed_rule(launch)
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn saved_filter() -> Result<()> {
     partitions::saved_filter(launch)
 }
@@ -91,7 +91,7 @@ fn saved_filter_after_update() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn modified_extension_cannot_load_a_tab() -> Result<()> {
     use std::{
         fs,
@@ -116,8 +116,18 @@ fn modified_extension_cannot_load_a_tab() -> Result<()> {
     let binary = fs::canonicalize(env::var("MELLOW_CEF_UBO")?)?;
     let runtime = binary.parent().unwrap();
     let scratch = tempfile::tempdir()?;
-    let helper = scratch.path().join("mellowcef");
+    let helper = scratch.path().join(binary.file_name().unwrap());
     fs::copy(&binary, &helper)?;
+    #[cfg(windows)]
+    for name in [
+        "mellowcef.exe.manifest",
+        "mellowcef.dll",
+        "libcef.dll",
+        "chrome_elf.dll",
+        "icudtl.dat",
+    ] {
+        fs::copy(runtime.join(name), scratch.path().join(name))?;
+    }
     let package = scratch.path().join("mellow-ublock");
     copy_tree(&runtime.join("mellow-ublock"), &package)?;
     // A one-byte change preserves the expected file lengths and inventory.
@@ -166,17 +176,17 @@ fn modified_extension_cannot_load_a_tab() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn chromium_filter_list() -> Result<()> {
     filter_list::check(launch)
 }
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn chromium_dynamic_rule() -> Result<()> {
     dynamic::check(launch)
 }
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn comparison_blocks_on_first_load() -> Result<()> {
     check_ubo_blocking(|url, size| {
         let host = mellow_host::compare_chromium(url.into(), size)?;
@@ -187,7 +197,7 @@ fn comparison_blocks_on_first_load() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn comparison_discards_its_site_data() -> Result<()> {
     let source = Site::new(String::new())?;
     let size = Size::new(720, 460);
@@ -208,7 +218,7 @@ fn comparison_discards_its_site_data() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 fn comparison_refuses_an_existing_profile() -> Result<()> {
     use std::process::Command;
     let helper = std::fs::canonicalize(env::var("MELLOW_CEF_UBO")?)?;

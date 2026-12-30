@@ -48,9 +48,9 @@ async fn first_page() -> Result<()> {
     .await
 }
 
-#[cfg(all(target_os = "linux", feature = "extension-tests"))]
+#[cfg(all(any(target_os = "linux", windows), feature = "extension-tests"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires a separate Linux CEF with uBlock Origin"]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
 async fn chromium_extension() -> Result<()> {
     let mut data = mellow_host::SiteData::default();
     verify(
