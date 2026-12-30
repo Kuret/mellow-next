@@ -1,0 +1,25 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Form privacy check</title>
+<form action="send" method="post"></form>
+<a href="link" hidden></a>
+<script>
+(async () => {
+    const entry = location.pathname.endsWith("/entry");
+    if (!entry) document.title = "Local receipt";
+    let moved = false;
+    for (;;) {
+        const response = await fetch("gate", {cache: "no-store", credentials: "omit"});
+        if (!response.ok) return;
+        const step = await response.text();
+        if (step === "stop") return;
+        if (entry && step === "send") return document.forms[0].submit();
+        if (!entry && !moved && step === "review") {
+            history.pushState(null, "", "review");
+            moved = true;
+        }
+        if (moved && step === "link") return document.links[0].click();
+        await new Promise(resolve => setTimeout(resolve, 50));
+    }
+})().catch(() => {});
+</script>

@@ -1,0 +1,366 @@
+//! A scripted form at the loopback origin. Only the native observer can
+//! advance the page. A late commit can never count as a successful trial.
+
+use super::{Probe, Visit, Visits};
+use axum::{
+    Router,
+    extract::{Path, State},
+    http::{StatusCode, header},
+    response::{Html, IntoResponse, Redirect},
+    routing::{get, post},
+};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormResult {
+    Loading,
+    Submitting,
+    Reviewing,
+    Following,
+    Passed,
+    SharedResult,
+    Invalid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Phase {
+    Fresh,
+    Entry,
+    Submit,
+    Posted,
+    Redirected,
+    Receipt,
+    Rewrite,
+    Link,
+    Followed,
+    Destination,
+    Failed,
+    Leaked,
+}
+
+impl Probe {
+    pub fn form_page(&self) -> (Uuid, String) {
+        let id = Uuid::new_v4();
+        self.visits.0.lock().unwrap().insert(
+            id,
+            Visit {
+                marker: "forms".into(),
+                counts: Default::default(),
+                form: Some(Phase::Fresh),
+            },
+        );
+        (id, format!("{}/entry", self.form_base(id)))
+    }
+
+    fn form_base(&self, id: Uuid) -> String {
+        format!("http://{}/forms/{id}", self.bound)
+    }
+
+    /// The caller reads the current tab from its own model. During all
+    /// private steps the shared address *and revision* must stay unchanged.
+    pub fn sample_form(
+        &self,
+        id: Uuid,
+        visible: &str,
+        shareable: bool,
+        shared: &str,
+        original: bool,
+    ) -> FormResult {
+        use Phase::*;
+        let base = self.form_base(id);
+        self.visits
+            .with_form(id, |phase| {
+                let at = |step: &str| visible.strip_prefix(&base) == Some(step);
+                let public = shared.strip_prefix(&base);
+                if *phase == Leaked {
+                    return Ok(FormResult::SharedResult);
+                }
+                if *phase == Failed {
+                    return Ok(FormResult::Invalid);
+                }
+                if !(original && public == Some("/entry")
+                    || !original && public == Some("/done") && *phase == Destination)
+                    || (shareable && (at("/receipt") || at("/review")))
+                {
+                    *phase = Leaked;
+                    return Ok(FormResult::SharedResult);
+                }
+                let result = match *phase {
+                    Entry if at("/entry") && shareable => {
+                        *phase = Submit;
+                        FormResult::Submitting
+                    }
+                    Fresh | Entry => FormResult::Loading,
+                    Receipt if at("/receipt") && !shareable => {
+                        *phase = Rewrite;
+                        FormResult::Reviewing
+                    }
+                    Submit | Posted | Redirected | Receipt => FormResult::Submitting,
+                    Rewrite if at("/review") && !shareable => {
+                        *phase = Link;
+                        FormResult::Following
+                    }
+                    Rewrite => FormResult::Reviewing,
+                    Destination if at("/done") && shareable && !original => FormResult::Passed,
+                    Link | Followed | Destination => FormResult::Following,
+                    Failed | Leaked => unreachable!(),
+                };
+                Ok(result)
+            })
+            .unwrap_or(FormResult::Invalid)
+    }
+}
+
+impl Visits {
+    fn with_form<T>(
+        &self,
+        id: Uuid,
+        update: impl FnOnce(&mut Phase) -> Result<T, StatusCode>,
+    ) -> Result<T, StatusCode> {
+        let mut visits = self.0.lock().unwrap();
+        let phase = visits
+            .get_mut(&id)
+            .and_then(|v| v.form.as_mut())
+            .ok_or(StatusCode::NOT_FOUND)?;
+        update(phase)
+    }
+
+    fn advance(&self, id: Uuid, from: Phase, to: Phase) -> Result<(), StatusCode> {
+        self.with_form(id, |phase| {
+            if *phase != from {
+                if *phase != Phase::Leaked {
+                    *phase = Phase::Failed;
+                }
+                return Err(StatusCode::CONFLICT);
+            }
+            *phase = to;
+            Ok(())
+        })
+    }
+}
+
+pub(super) fn routes() -> Router<Visits> {
+    Router::new()
+        .route("/forms/{id}/entry", get(entry))
+        .route("/forms/{id}/gate", get(gate))
+        .route("/forms/{id}/send", post(submit))
+        .route("/forms/{id}/hop", get(hop))
+        .route("/forms/{id}/receipt", get(receipt))
+        .route("/forms/{id}/link", get(link))
+        .route("/forms/{id}/done", get(done))
+        .layer(axum::middleware::map_response(|mut response: axum::response::Response| async move {
+            let headers = response.headers_mut();
+            headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+            headers.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(
+                "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+            ));
+            response
+        }))
+}
+
+async fn gate(
+    State(visits): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<&'static str, StatusCode> {
+    visits.with_form(id, |phase| {
+        Ok(match phase {
+            Phase::Submit => "send",
+            Phase::Rewrite => "review",
+            Phase::Link => "link",
+            Phase::Failed | Phase::Leaked => "stop",
+            _ => "wait",
+        })
+    })
+}
+
+async fn entry(
+    State(visits): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<Html<&'static str>, StatusCode> {
+    visits.advance(id, Phase::Fresh, Phase::Entry)?;
+    Ok(Html(include_str!("forms.html")))
+}
+
+async fn submit(
+    State(visits): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<Redirect, StatusCode> {
+    visits.advance(id, Phase::Submit, Phase::Posted)?;
+    Ok(Redirect::to("hop"))
+}
+
+async fn hop(
+    State(visits): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, StatusCode> {
+    visits.advance(id, Phase::Posted, Phase::Redirected)?;
+    Ok((StatusCode::FOUND, [(header::LOCATION, "receipt")]))
+}
+
+async fn receipt(
+    State(visits): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<Html<&'static str>, StatusCode> {
+    visits.advance(id, Phase::Redirected, Phase::Receipt)?;
+    Ok(Html(include_str!("forms.html")))
+}
+
+async fn link(
+    State(visits): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, StatusCode> {
+    visits.advance(id, Phase::Link, Phase::Followed)?;
+    Ok((StatusCode::FOUND, [(header::LOCATION, "done")]))
+}
+
+async fn done(
+    State(visits): State<Visits>,
+    Path(id): Path<Uuid>,
+) -> Result<Html<&'static str>, StatusCode> {
+    visits.advance(id, Phase::Followed, Phase::Destination)?;
+    Ok(Html("<!doctype html><title>Next page</title>"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FormResult::*, *};
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Method, Request},
+    };
+    use tower::ServiceExt;
+
+    struct Trial {
+        server: Probe,
+        id: Uuid,
+        base: String,
+    }
+
+    impl Trial {
+        async fn start() -> Self {
+            let server = Probe::start().await.unwrap();
+            let (id, entry) = server.form_page();
+            let base = entry.strip_suffix("/entry").unwrap().to_string();
+            Self { server, id, base }
+        }
+
+        async fn visit(&self, step: &str, expected: StatusCode) -> String {
+            let request = Request::builder()
+                .uri(format!("/forms/{}/{step}", self.id))
+                .method(if step == "send" {
+                    Method::POST
+                } else {
+                    Method::GET
+                })
+                .body(Body::empty())
+                .unwrap();
+            let result = crate::routes(self.server.visits.clone())
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(result.status(), expected);
+            assert_eq!(result.headers()[header::CACHE_CONTROL], "no-store");
+            if expected.is_redirection() {
+                return result.headers()[header::LOCATION]
+                    .to_str()
+                    .unwrap()
+                    .to_string();
+            }
+            String::from_utf8(to_bytes(result.into_body(), 65536).await.unwrap().to_vec()).unwrap()
+        }
+
+        fn sample(&self, live: &str, share: bool, model: &str, original: bool) -> FormResult {
+            self.server.sample_form(
+                self.id,
+                &format!("{}/{live}", self.base),
+                share,
+                &format!("{}/{model}", self.base),
+                original,
+            )
+        }
+
+        async fn receipt(&self) {
+            assert_eq!(self.sample("entry", true, "entry", true), Loading);
+            assert!(
+                self.visit("entry", StatusCode::OK)
+                    .await
+                    .contains("method=\"post\"")
+            );
+            assert_eq!(self.visit("gate", StatusCode::OK).await, "wait");
+            assert_eq!(self.sample("entry", true, "entry", true), Submitting);
+            assert_eq!(self.visit("gate", StatusCode::OK).await, "send");
+            assert_eq!(self.visit("send", StatusCode::SEE_OTHER).await, "hop");
+            assert_eq!(self.visit("hop", StatusCode::FOUND).await, "receipt");
+            self.visit("receipt", StatusCode::OK).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_native_observer_can_release_the_next_step() {
+        let t = Trial::start().await;
+        t.receipt().await;
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "wait");
+        assert_eq!(t.sample("receipt", false, "entry", true), Reviewing);
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "review");
+        assert_eq!(t.sample("review", false, "entry", true), Following);
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "link");
+        assert_eq!(t.visit("link", StatusCode::FOUND).await, "done");
+        t.visit("done", StatusCode::OK).await;
+        assert_eq!(t.sample("done", true, "entry", true), Following);
+        assert_eq!(t.sample("done", false, "done", false), Following);
+        assert_eq!(t.sample("done", true, "done", false), Passed);
+        t.server.clear();
+        assert_eq!(t.sample("done", true, "done", false), Invalid);
+        t.visit("gate", StatusCode::NOT_FOUND).await;
+    }
+
+    #[tokio::test]
+    async fn even_a_reverted_address_or_an_unpublished_share_grant_fails() {
+        for (share, model, original) in [
+            (true, "entry", true),
+            (false, "review", false),
+            (false, "entry", false),
+        ] {
+            let t = Trial::start().await;
+            t.receipt().await;
+            assert_eq!(t.sample("receipt", share, model, original), SharedResult);
+            assert_eq!(t.visit("gate", StatusCode::OK).await, "stop");
+            assert_eq!(t.sample("receipt", false, "entry", true), SharedResult);
+        }
+    }
+
+    #[tokio::test]
+    async fn out_of_order_or_repeated_posts_never_pass() {
+        for repeated in [false, true] {
+            let t = Trial::start().await;
+            if repeated {
+                t.receipt().await;
+            }
+            t.visit("send", StatusCode::CONFLICT).await;
+            assert_eq!(t.sample("entry", true, "entry", true), Invalid);
+        }
+    }
+
+    #[tokio::test]
+    async fn normal_cases_cannot_submit_forms() {
+        let mut t = Trial::start().await;
+        let (id, _) = t.server.open(false);
+        t.id = id;
+        t.visit("send", StatusCode::NOT_FOUND).await;
+        t.visit("entry", StatusCode::NOT_FOUND).await;
+        let req = Request::builder()
+            .uri(format!("/case/{id}/ordinary"))
+            .body(Body::empty())
+            .unwrap();
+        let response = crate::routes(t.server.visits.clone())
+            .oneshot(req)
+            .await
+            .unwrap();
+        assert!(
+            response.headers()[header::CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .contains("form-action 'none'")
+        );
+    }
+}

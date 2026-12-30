@@ -1,5 +1,7 @@
 //! A disposable, loopback-only origin shared by the test engines. No route accepts
 //! a destination URL, returns sync information or controls the native application.
+mod forms;
+pub use forms::FormResult;
 #[cfg(feature = "ladybird-guide")]
 pub mod guide;
 
@@ -50,6 +52,7 @@ pub struct Counters {
 struct Visit {
     marker: String,
     counts: Counters,
+    form: Option<forms::Phase>,
 }
 
 #[derive(Clone, Default)]
@@ -158,6 +161,7 @@ impl Probe {
             Visit {
                 marker: space.to_owned(),
                 counts: Counters::default(),
+                form: None,
             },
         );
         (id, format!("http://{}/case/{id}/{space}", self.bound))
@@ -201,6 +205,7 @@ fn routes(visits: Visits) -> Router {
         .route("/ads/{id}/worker-redirected", get(worker_redirected))
         .route("/audit/{id}/{event}", get(audit))
         .layer(axum::middleware::map_response(local_only))
+        .merge(forms::routes())
         .with_state(visits)
 }
 
@@ -228,6 +233,9 @@ async fn page(
     headers: axum::http::HeaderMap,
 ) -> Result<Html<String>, StatusCode> {
     let expected = visits.marker(id)?;
+    if expected == "forms" {
+        return Err(StatusCode::NOT_FOUND);
+    }
     if space == "guard" && expected == "guard" {
         return Ok(Html(
             include_str!("guard.html").replace("@id", &id.to_string()),
