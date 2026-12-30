@@ -44,6 +44,7 @@ class ComparisonScreenTest {
         Session.open(folder.newFolder().path, null).use { core ->
             val start = core.openUrl("", "https://lake.example/compare")
             val state = BrowserState(core, profiles = true)
+            var mismatch = false
             try {
                 state.select(start.id)
                 runBlocking { state.drain() }
@@ -65,6 +66,14 @@ class ComparisonScreenTest {
                                             page,
                                             """{"id":"$id","viewport":{"width":$width,"height":436}}""",
                                         )
+                                    } else if (mismatch) {
+                                        val id = query.getLong("id")
+                                        val at = query.getJSONObject("at")
+                                        val result =
+                                            if (page.engine == Engine.Gecko) """{"Err":"Control"}"""
+                                            else
+                                                """{"Ok":{"at":$at,"target":{"page":[1,2],"node":[3,4],"focus":[5,6],"within":$at,"offset":0}}}"""
+                                        channel.receive(page, """{"id":$id,"result":$result}""")
                                     }
                                 }
                             }
@@ -161,7 +170,14 @@ class ComparisonScreenTest {
                     assertTrue(change(KeyEvent.KEYCODE_1))
                     assertEquals(0, pair.leader)
                 }
-                compose.runOnIdle { pair.interrupt(1, ComparisonPause.CONTROL) }
+                compose.runOnIdle {
+                    mismatch = true
+                    pair.gesture(0, ComparisonAction.PRESS, 0.32, 0.51)
+                    mismatch = false
+                }
+                compose.onNodeWithText("Marked action").assertIsDisplayed()
+                compose.onNodeWithText("No matching control").assertIsDisplayed()
+                compose.onRoot().saveScreen("$screen-mismatch")
                 compose.onNodeWithText("Input paused").assertIsDisplayed()
                 compose.runOnIdle {
                     assertTrue(
@@ -189,6 +205,7 @@ class ComparisonScreenTest {
                     compose.onNodeWithText(label).assertIsDisplayed().performClick()
                 }
                 option("Use separately", "Input paused")
+                compose.onNodeWithText("Marked action").assertDoesNotExist()
                 compose.onNodeWithText("Independent").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Compare pixels").assertDoesNotExist()
                 compose.onNodeWithText("Gecko").assertIsNotEnabled()

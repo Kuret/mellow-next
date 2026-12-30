@@ -44,6 +44,9 @@ internal class MobileComparison(
     var problem by mutableStateOf<Int?>(null)
         private set
 
+    var mismatchPoint by mutableStateOf<ComparisonPoint?>(null)
+        private set
+
     var restarting by mutableStateOf(false)
         private set
 
@@ -312,6 +315,7 @@ internal class MobileComparison(
     private fun apply(batch: ComparisonBatch) {
         val epoch = generation
         leader = batch.leader
+        mismatchPoint = batch.mismatchPoint
         if (batch.reason != null) {
             reset()
             reason = batch.reason

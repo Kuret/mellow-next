@@ -10,8 +10,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
@@ -186,7 +188,9 @@ internal fun ComparisonScreen(
                     Tool(R.drawable.ic_refresh_cw, "Restart both", click = pair::requestRestart)
                 Tool(R.drawable.ic_x, "Close comparison") { state.leaveComparison() }
             }
-        if (notice != null)
+        // A new line above the panes would resize the viewports and
+        // invalidate the very point we are trying to show.
+        if (notice != null && pair.mismatchPoint == null)
             Text(
                 notice,
                 Modifier.padding(horizontal = 9.dp).padding(bottom = 8.dp).semantics {
@@ -296,6 +300,7 @@ private fun ComparisonPane(
             else -> p.sub
         }
     val inspecting = pair.inspection != null
+    val marker = pair.mismatchPoint
     val shape = if (inspecting) RectangleShape else RoundedCornerShape(14.dp)
     val choose = pair.canLead(i)
     Column(
@@ -351,12 +356,19 @@ private fun ComparisonPane(
             if (driving) Text("Lead", fontSize = 12.sp, color = accent)
             Column(Modifier.weight(1f)) {
                 Text(
-                    page.host,
+                    when {
+                        marker == null -> page.host
+                        lead -> "Marked action"
+                        else -> "No matching control"
+                    },
+                    modifier =
+                        if (marker == null) Modifier
+                        else Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
-                    color = p.quiet,
+                    color = if (marker == null) p.quiet else if (lead) p.ink else p.error,
                 )
                 if (measuring)
                     channel.viewport?.let { size ->
@@ -438,6 +450,14 @@ private fun ComparisonPane(
                         )
                     }
             }
+            if (marker != null && lead && !inspecting && failure == null)
+                Canvas(Modifier.matchParentSize()) {
+                    val point =
+                        Offset(size.width * marker.x.toFloat(), size.height * marker.y.toFloat())
+                    val radius = 13.dp.toPx()
+                    drawCircle(Color(0xff251d18), radius, point, style = Stroke(6.dp.toPx()))
+                    drawCircle(Color(0xffffa242), radius, point, style = Stroke(4.dp.toPx()))
+                }
             if (page.loading && failure == null)
                 LinearProgressIndicator(
                     progress = { page.progress / 100f },

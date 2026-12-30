@@ -427,11 +427,14 @@ class MobileComparisonTest {
 
     @Test
     fun aMismatchBeforePressNeverSilentlyLetsOneClickThrough() = exercise { pair ->
-        pair.gesture(1, ComparisonAction.MOVE)
+        pair.gesture(1, ComparisonAction.MOVE, 0.4, 0.7)
         pair.gesture(1, ComparisonAction.PRESS)
         pair.reply(1)
         pair.reply(0, "Control")
         assertEquals(ComparisonPause.CONTROL, pair.reason)
+        val point = requireNotNull(pair.mismatchPoint)
+        assertEquals(.4, point.x, .0001)
+        assertEquals(.7, point.y, .0001)
         pair.chooseLeader(0)
         assertEquals(ComparisonPause.CONTROL, pair.reason)
         assertEquals(1, pair.leader)
@@ -439,6 +442,7 @@ class MobileComparisonTest {
         pair.gesture(1, ComparisonAction.PRESS)
         assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
         pair.useSeparately()
+        assertNull(pair.mismatchPoint)
         assertTrue(pair.separate)
         pair.chooseLeader(0)
         assertTrue(pair.separate)
