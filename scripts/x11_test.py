@@ -5,6 +5,8 @@ import runpy
 import secrets
 import subprocess as sp
 import time
+from contextlib import ExitStack
+from threading import Event
 
 from PIL import ImageGrab
 from wayland_test import ROOT, checked, site_owners, wait_for
@@ -252,7 +254,16 @@ def check_fullscreen(engine, key, window, left, top, width, height, scale, snaps
 
             wait_for(both_edges, 15)
 
-    with checks["movie_site"]() as (base, visits, _):
+    finish_video_frame = Event()
+    with (
+        checks["movie_site"](finish_video_frame=finish_video_frame) as (
+            base,
+            visits,
+            requests,
+        ),
+        ExitStack() as stack,
+    ):
+        stack.callback(finish_video_frame.set)
         if engine == "Gecko":
             enter("ctrl+t", "> default engine")
             key("Down")
@@ -273,6 +284,16 @@ def check_fullscreen(engine, key, window, left, top, width, height, scale, snaps
         for shortcut in exits:
             click(left + 390 * scale, top + height / 3)
             movie()
+            if shortcut == "Escape":
+                key("b")
+                wait_for(lambda: requests["/fullscreen-frame/started"], 15)
+                movie()
+                assert not requests["fullscreen-frame-timeout"], requests
+            elif shortcut is None:
+                # The same load stays pending across Escape and re-entry.
+                assert not requests["fullscreen-frame-timeout"], requests
+                finish_video_frame.set()
+                wait_for(lambda: requests["/fullscreen-frame/loaded"], 15)
             if shortcut:
                 key(shortcut)
             else:
