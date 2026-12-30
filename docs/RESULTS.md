@@ -39,6 +39,8 @@ The [Mac release rehearsal](UPDATES.md#sign-the-mac-app) inspected 31 code items
 
 The [optional Mac tab build](APPLE.md#try-webkit-in-tabs-and-splits) passed Clippy for Apple Silicon and Intel from Linux. Linux tests covered navigation policy, pending edits, history changes, the engine switch and clearing a retired store after an interrupted attempt. They also checked that Mac shortcuts leave copy, paste and undo to the focused view. The build script selected the expected feature and network settings for all four combinations of WebKit flags.
 
+In the optional Mac tab build, GPUI now sizes an AppKit pane that holds the WebKit view. [WebKit](https://developer.apple.com/documentation/webkit/wkwebview/fullscreenstate-swift.property) can move the page into its own full-screen window and put it back when the video leaves full screen. Both Mac targets passed Clippy with this change.
+
 The Mac app and both native checks still need to run on macOS. In particular, check keyboard focus across panes and confirm that a hidden WebKit tab can produce its first snapshot during an engine switch before the old page closes.
 
 ## Mac WebKit site data

@@ -66,11 +66,13 @@ app="/path/to/Mellow Next.app"
 "$app/Contents/MacOS/mellow-desktop" --check-webkit-sites
 ```
 
-Use the app path printed by the builder. Both checks run without a relay. The first opens local pages in WebKit tabs, tests storage across tabs, reloads a page and checks an in-page address change. It must remove both test stores. The second [tests a restart](#check-webkit-site-data).
+Use the app path printed by the builder. Both checks run without a relay. The first checks the pane size and the full-screen setting, opens local pages in WebKit tabs, tests storage across tabs, reloads a page and checks an in-page address change. It must remove both test stores. The second [tests a restart](#check-webkit-site-data).
 
 Open the app and press **⌘E** to switch a tab to WebKit. Try it next to Chromium in a split. Click in each pane, scroll, type accented text and check **⌘L**, **⌘T** and **⌘W** while the page has focus. Type a draft in WebKit, close that tab from another device and check the local recovery copy. Lock an isolated Space and verify that no page or audio remains.
 
-Use HTTPS or a local test server on `127.0.0.1` or `[::1]`. Local pages stay on that origin. WebKit allows GET requests and blocks form submissions, downloads, uploads, new windows and media capture. Blocking uses WebKit content rules. Reload after changing protection. Muting pauses playback. Full-screen video, extension controls and the browser’s sign-in mode are unavailable in WebKit tabs.
+In an ordinary Space, start a video in the WebKit pane of a split. Use the player’s full-screen control. The video should fill the display. Press **Escape** and check that the split returns to its previous size and that keyboard focus returns to the page. Repeat the full-screen check after resizing the window. With the video in full screen, close the tab on a second device. The full-screen video window should close with the tab. Check that the other pane stays usable. Preview, isolated Spaces and linked comparisons keep WebKit’s full-screen option off.
+
+Use HTTPS or a local test server on `127.0.0.1` or `[::1]`. Local pages stay on that origin. WebKit allows GET requests and blocks form submissions, downloads, uploads, new windows and media capture. Blocking uses WebKit content rules. Reload after changing protection. Muting pauses playback. Extension controls and the browser’s sign-in mode are unavailable in WebKit tabs.
 
 ### Check WebKit site data
 
