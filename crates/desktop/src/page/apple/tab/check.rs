@@ -156,7 +156,19 @@ impl Windowless {
     fn new(site: &Probe, storage: &mut Storage, slot: u8) -> Result<Self> {
         let bounds = Bounds::new(Default::default(), size(px(720.), px(460.)));
         let (id, url) = site.saved_storage(slot);
-        let (tab, host) = Tab::open(storage, &url, bounds)?;
+        let ordinary = slot == 0;
+        let (tab, host) = Tab::open(storage, &url, bounds, ordinary)?;
+        // SAFETY: Read the active view's copy of its preferences on the main thread.
+        let enabled = unsafe {
+            tab.view
+                .configuration()
+                .preferences()
+                .isElementFullscreenEnabled()
+        };
+        ensure!(
+            enabled == ordinary,
+            "The full-screen setting doesn’t match this Space."
+        );
         // Only the pane receives a new GPUI frame. Its child should follow
         // both directions of a resize before the first navigation.
         let pane = Pane::new(&tab.view);

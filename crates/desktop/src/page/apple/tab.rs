@@ -16,8 +16,8 @@ use objc2::{MainThreadOnly, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::NSImage;
 use objc2_foundation::{MainThreadMarker, NSError, NSPoint, NSRect, NSSize, NSString};
 use objc2_web_kit::{
-    WKContentWorld, WKFindConfiguration, WKFindResult, WKSnapshotConfiguration, WKWebView,
-    WKWebViewConfiguration,
+    WKContentWorld, WKFindConfiguration, WKFindResult, WKFullscreenState, WKSnapshotConfiguration,
+    WKWebView, WKWebViewConfiguration,
 };
 use pane::Pane;
 use std::{
@@ -36,7 +36,7 @@ pub(in crate::page) struct Tab {
     network: Network,
     view: Retained<WKWebView>,
     port: Endpoint,
-    _partition: Rc<Partition>,
+    partition: Rc<Partition>,
     proof: Option<(u64, Arc<AtomicU8>)>,
     find_request: Option<Rc<()>>,
     blocked: bool,
@@ -56,6 +56,7 @@ impl Tab {
         storage: &mut Storage,
         address: &str,
         bounds: Bounds<Pixels>,
+        ordinary: bool,
     ) -> Result<(Self, Box<dyn Host>)> {
         let mtm = MainThreadMarker::new().context("WebKit requires the main window thread.")?;
         let partition = storage.webkit(mtm)?;
@@ -68,6 +69,11 @@ impl Tab {
             config.setWebsiteDataStore(&partition.data);
             let network = Network::prepare_tab(&config, address, mtm, port.clone())
                 .context("WebKit couldn’t open this address. Use HTTPS or a local test page.")?;
+            // Use WebKit's own full-screen window. The shell's F11 state
+            // and the independent comparison controller must not change.
+            config
+                .preferences()
+                .setElementFullscreenEnabled(ordinary && !storage.is_restricted());
             let frame = NSRect::new(NSPoint::ZERO, size(bounds));
             let view =
                 WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config);
@@ -89,7 +95,7 @@ impl Tab {
                 network,
                 view,
                 port,
-                _partition: partition,
+                partition,
                 proof: None,
                 find_request: None,
                 blocked: true,
@@ -145,10 +151,7 @@ impl Tab {
         }
         for request in self.port.drain() {
             match request {
-                Request::Hidden(hidden) => {
-                    self.hidden = hidden;
-                    self.media();
-                }
+                Request::Hidden(hidden) => self.set_hidden(hidden),
                 Request::Pulse(id, document) => self.pulse(id, document),
                 Request::Web(action) => self.web(action),
             }
@@ -204,6 +207,39 @@ impl Tab {
         });
     }
 
+    pub(in crate::page) fn set_hidden(&mut self, hidden: bool) {
+        if self.hidden == hidden {
+            return;
+        }
+        self.hidden = hidden;
+        if hidden {
+            self.dismiss_media();
+        }
+        self.view.setHidden(hidden);
+        self.media();
+    }
+
+    pub(in crate::page) fn leave_fullscreen(&self) {
+        // SAFETY: Query only this tab's main-thread view. WebKit owns the
+        // presentation window even while GPUI's window isn't active.
+        let state = unsafe { self.view.fullscreenState() };
+        if matches!(
+            state,
+            WKFullscreenState::EnteringFullscreen | WKFullscreenState::InFullscreen
+        ) {
+            self.dismiss_media();
+        }
+    }
+
+    fn dismiss_media(&self) {
+        // SAFETY: Main-thread WebKit call. Closes the page's full-screen
+        // window and picture-in-picture without toggling the GPUI window.
+        unsafe {
+            self.view
+                .closeAllMediaPresentationsWithCompletionHandler(None)
+        }
+    }
+
     fn media(&self) {
         let suspended = self.muted || self.hidden;
         // SAFETY: Suspending all playback is local to this web view.
@@ -235,6 +271,7 @@ impl Tab {
                 WebAction::Reload { fresh: false } => {
                     self.view.reload();
                 }
+                WebAction::ExitFullscreen => self.dismiss_media(),
                 WebAction::Stop => self.view.stopLoading(),
                 WebAction::Zoom(percent) => self.view.setPageZoom(f64::from(percent) / 100.),
                 WebAction::Mute(muted) => {
@@ -310,16 +347,28 @@ impl Tab {
 
 impl Drop for Tab {
     fn drop(&mut self) {
-        self.view.setHidden(true);
         self.network.close();
         // SAFETY: Silence and stop before either the weak delegate or
-        // the store lease can go away. Outstanding callbacks own only Rust state.
+        // the store lease can go away. WebKit completes dismissal on the main thread.
         unsafe {
             self.view
                 .setAllMediaPlaybackSuspended_completionHandler(true, None);
+            self.view.setHidden(true);
             self.view.stopLoading();
             self.view.setNavigationDelegate(None);
             self.view.setUIDelegate(None);
+            // Keep the placeholder's parent and storage lease through
+            // WebKit's asynchronous return from its presentation window.
+            if self.view.fullscreenState() != WKFullscreenState::NotInFullscreen {
+                let closing = (self.mounted.take(), self.partition.clone());
+                let done = RcBlock::new(move || {
+                    let _ = &closing;
+                });
+                self.view
+                    .closeAllMediaPresentationsWithCompletionHandler(Some(&done));
+            } else {
+                self.dismiss_media();
+            }
         }
     }
 }

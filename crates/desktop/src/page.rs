@@ -382,6 +382,8 @@ impl Page {
             bounds,
             scale,
             (storage.is_restricted() == core.is_protected()).then_some(storage),
+            #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+            !core.is_isolated(),
         )
     }
 
@@ -391,7 +393,15 @@ impl Page {
         bounds: Bounds<Pixels>,
         scale: f32,
     ) -> Self {
-        Self::spawn(Document::preview(dest), requested, bounds, scale, None)
+        Self::spawn(
+            Document::preview(dest),
+            requested,
+            bounds,
+            scale,
+            None,
+            #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+            false,
+        )
     }
 
     pub fn detached_address(&self) -> Option<&str> {
@@ -410,6 +420,7 @@ impl Page {
         bounds: Bounds<Pixels>,
         scale: f32,
         storage: Option<&mut Storage>,
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))] ordinary: bool,
     ) -> Self {
         let size = viewport(bounds).scaled(scale);
         let engine = Adapters::installed().resolve(requested);
@@ -473,7 +484,7 @@ impl Page {
         let (result, native) = if engine == "WebKit" {
             let mut temporary = Storage::default();
             let owner = storage.unwrap_or(&mut temporary);
-            match apple::Tab::open(owner, &document.url, bounds) {
+            match apple::Tab::open(owner, &document.url, bounds, ordinary) {
                 Ok((tab, host)) => (Ok(host), Some(tab)),
                 Err(error) => (Err(error.to_string()), None),
             }
@@ -708,6 +719,10 @@ impl Page {
         self.host.is_none()
     }
     pub fn leave_fullscreen(&mut self) {
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        if let Some(tab) = self.native.as_ref() {
+            tab.leave_fullscreen();
+        }
         if self.fullscreen.take().is_some()
             && let Some(host) = &self.host
         {
@@ -758,6 +773,11 @@ impl Page {
             if !visible {
                 self.health.pause();
                 self.hover.clear();
+            }
+            #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+            if let Some(tab) = self.native.as_mut() {
+                // A Space swap can park the entire page before its next poll.
+                tab.set_hidden(!visible);
             }
             host.freeze(!visible);
             self.visible = visible;
