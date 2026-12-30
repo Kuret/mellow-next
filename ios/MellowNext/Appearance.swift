@@ -164,24 +164,28 @@ struct Landing: View {
             Text(time.date, format: .dateTime.weekday(.wide).month(.wide).day())
               .font(.subheadline.weight(.medium))
           }
-          Button {
-            browser.sheet = .newTab
-          } label: {
-            Label("Search or enter an address", systemImage: "magnifyingglass")
-              .font(.callout.weight(.medium)).padding(.horizontal, 21)
-              .frame(minHeight: 48).background(.black.opacity(0.24), in: Capsule())
-              .overlay(Capsule().stroke(.white.opacity(0.32), lineWidth: 0.7))
-          }.buttonStyle(.plain).padding(.top, 18)
+          if !browser.docked && !browser.reveal {
+            Button {
+              browser.sheet = .newTab
+            } label: {
+              Label("Search or enter an address", systemImage: "magnifyingglass")
+                .font(.callout.weight(.medium)).padding(.horizontal, 21)
+                .frame(minHeight: 48).background(.black.opacity(0.24), in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.32), lineWidth: 0.7))
+            }.buttonStyle(.plain).padding(.top, 18)
+          }
         }.foregroundStyle(.white).shadow(color: .black.opacity(0.34), radius: 12, y: 3)
           .padding(16).offset(y: area.size.height * -0.11)
       }.frame(width: area.size.width, height: area.size.height)
         .overlay(alignment: .bottomTrailing) {
-          Button {
-            browser.sheet = .settings
-          } label: {
-            Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
-              .background(.black.opacity(0.2), in: Circle()).foregroundStyle(.white)
-          }.accessibilityLabel("Customize").padding(14)
+          if browser.docked || !browser.reveal {
+            Button {
+              browser.sheet = .settings
+            } label: {
+              Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
+                .background(.black.opacity(0.2), in: Circle()).foregroundStyle(.white)
+            }.accessibilityLabel("Customize").padding(14)
+          }
         }
     }
   }
