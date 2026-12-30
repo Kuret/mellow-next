@@ -71,6 +71,12 @@ use tokio::runtime::Runtime;
 
 uniffi::setup_scaffolding!();
 
+/// Shared by the native shells, including source kits built without Git.
+#[uniffi::export]
+pub fn build_label() -> String {
+    mellow_version::LABEL.into()
+}
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum LabError {
