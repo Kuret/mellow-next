@@ -14,6 +14,7 @@ use std::{
 };
 
 pub const CLOSED: u32 = 3;
+const KEEP: usize = 30;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ClosedTab {
@@ -72,7 +73,7 @@ impl ClosedTab {
     fn trim(list: &mut Vec<Self>) {
         // Keep 30 recent records, extending the boundary to avoid splitting
         // a single undo. At most one group can extend beyond the boundary.
-        let mut keep = 30;
+        let mut keep = KEEP;
         if let Some(group) = list.get(keep - 1).and_then(|entry| entry.group) {
             keep += list[keep..]
                 .iter()
@@ -85,6 +86,27 @@ impl ClosedTab {
                 .count();
         }
         list.truncate(keep);
+    }
+
+    // A peer can have longer local URLs than the device that reviewed the
+    // close. A group that overflows our encrypted slot must not block all
+    // future delivery. Restore individual entries at the retention boundary.
+    // Authentication, disk and other failures still roll the receipt back.
+    fn save_peer_undo(records: &LocalRecords<'_>, mut stack: Vec<Self>) -> Result<()> {
+        if let Some(sealed) = records.try_seal(CLOSED, &stack)? {
+            return LocalRecords::write_sealed(records.db, CLOSED, &sealed);
+        }
+        let cut = stack.get(KEEP).and_then(|item| item.group);
+        stack.truncate(KEEP);
+        for item in &mut stack {
+            if item.incoming.is_some() || (cut.is_some() && item.group == cut) {
+                item.incoming = None;
+                item.group = None;
+                item.original = None;
+                item.split = None;
+            }
+        }
+        records.write(CLOSED, &stack)
     }
 
     pub(crate) fn push_selection(model: &Model, tabs: &[Id], list: &mut Vec<Self>) -> Result<()> {
@@ -292,7 +314,7 @@ impl PeerChanges {
             }
         }
         if let Some(stack) = list {
-            records.write(CLOSED, &stack)?;
+            ClosedTab::save_peer_undo(records, stack)?;
         }
         Ok(())
     }

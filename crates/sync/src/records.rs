@@ -1,7 +1,7 @@
 //! Device-only records use the enclosing journal transaction when provided.
 //! The numeric slot and device binding are authenticated separately from commands.
 use crate::{Binding, Key};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use mellow_wire::VERSION;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -29,11 +29,15 @@ impl LocalRecords<'_> {
     }
 
     pub fn seal(&self, slot: u32, value: &impl Serialize) -> Result<String> {
+        self.try_seal(slot, value)?
+            .context("Local record too large.")
+    }
+
+    pub fn try_seal(&self, slot: u32, value: &impl Serialize) -> Result<Option<String>> {
         let sealed = self
             .key
             .seal(("local", VERSION, self.binding, slot), value)?;
-        ensure!(sealed.len() <= 8 * 1024 * 1024, "Local record too large.");
-        Ok(sealed)
+        Ok((sealed.len() <= 8 * 1024 * 1024).then_some(sealed))
     }
 
     pub fn write(&self, slot: u32, value: &impl Serialize) -> Result<()> {

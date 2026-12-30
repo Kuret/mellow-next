@@ -152,3 +152,35 @@ fn an_unrelated_close_between_two_receipts_is_not_part_of_the_selection() {
     assert!(list[..3].iter().all(|item| item.group == Some(group)));
     assert!(list[3].group.is_none());
 }
+#[test]
+fn longer_local_addresses_do_not_let_a_remote_group_block_sync() {
+    // At 8,000 characters these tabs cannot all fit in our encrypted undo
+    // slot. The other device reviewed only short URLs. Delivery must finish.
+    let ids = (0..800).map(|_| Id::new_v4()).collect::<Vec<_>>();
+    let (mut phone, mut desk, _) = setup(&ids);
+    let path = "x".repeat(8000);
+    desk.local_batch(|view, add| {
+        for &id in &ids {
+            add(Command::Navigate {
+                id,
+                prior: view.tab(id).unwrap().url.revision,
+                url: format!("https://sample.test/{path}/{id}"),
+            });
+        }
+        Ok(())
+    })
+    .unwrap();
+    phone.close_reviewed(&ids, |_| Ok(())).unwrap();
+    let next = Id::new_v4();
+    phone.local(open(next)).unwrap();
+    let batch = entries(&phone);
+    desk.receive_batch(&batch).unwrap();
+    assert_eq!(desk.applied(), batch.last().unwrap().seq);
+    assert!(desk.view().unwrap().tab(next).is_some());
+    let list = saved(&desk);
+    assert_eq!(list.len(), 30);
+    assert!(
+        list.iter()
+            .all(|item| item.group.is_none() && item.url.contains(&path))
+    );
+}
