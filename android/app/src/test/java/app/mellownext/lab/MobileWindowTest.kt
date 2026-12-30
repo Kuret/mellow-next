@@ -1075,6 +1075,42 @@ class MobileWindowTest {
         }
 
     @Test
+    @Config(qualifiers = "w900dp-h880dp-mdpi")
+    fun aTabCanLeaveANestedSplitWithoutLosingItsDraft() =
+        window(factory = { Surface(it) }) {
+            val mdn = side.rows.single { it.title == "MDN Web Docs" }.id
+            val added = side.rows.single { it.title == "Firefox Source Docs" }.id
+            val original = checkNotNull(core.layout(mdn)).panes.first().tab
+            val draft = compose.runOnIdle {
+                core.splitTabs(mdn, added, true)
+                observe()
+                select(mdn)
+                checkNotNull(current).also { it.userInput() }
+            }
+            compose.onNodeWithText("MDN Web Docs").performTouchInput { longClick() }
+            compose.onNodeWithText("Remove entire split").assertExists()
+            compose.onNodeWithText("Remove tab from split").performScrollTo()
+            compose.onRoot().saveScreen("detach")
+            compose.onNodeWithText("Remove tab from split").performClick()
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertSame(draft, current)
+                assertTrue(draft.edited)
+                assertNull(layout)
+                assertEquals(listOf(original, added), core.layout(added)?.panes?.map { it.tab })
+            }
+            compose.onNodeWithText("Firefox Source Docs").performTouchInput { longClick() }
+            compose.onNodeWithText("Remove tab from split").assertDoesNotExist()
+            compose.onNodeWithText("Remove split").performScrollTo().performClick()
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertNull(core.layout(added))
+                assertTrue(side.rows.none { it.split })
+                assertSame(draft, current)
+            }
+        }
+
+    @Test
     fun holdingALinkAndDraggingItIntoAFolderCommitsOnRelease() = window {
         compose.runOnIdle { revealing = true }
         val from = row("The Paris Review")

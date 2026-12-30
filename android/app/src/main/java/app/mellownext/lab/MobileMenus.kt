@@ -927,10 +927,33 @@ private fun TabActions(state: BrowserState, id: String) {
             if (!tile) {
                 Option(R.drawable.ic_columns_2, "Split with…") { state.show(Card.Split, id) }
                 if (item.split) {
-                    Option(R.drawable.ic_arrow_left_right, "Swap panes") {
-                        state.action(Action.SWAP, id)
+                    val split = remember(state.core, id, item.gridId) { state.core.layout(id) }
+                    if (split != null) {
+                        val nested = split.panes.size > 2
+                        Option(
+                            R.drawable.ic_arrow_left_right,
+                            if (nested) "Swap with next pane" else "Swap panes",
+                        ) {
+                            state.action(Action.SWAP, id)
+                        }
+                        if (nested) {
+                            Option(R.drawable.ic_arrow_up_right, "Remove tab from split") {
+                                state.editTabs(
+                                    side.spaceId,
+                                    { detachPane(split.gridId, split.revision, id) },
+                                )
+                            }
+                        }
+                        Option(
+                            R.drawable.ic_x,
+                            if (nested) "Remove entire split" else "Remove split",
+                        ) {
+                            state.editTabs(
+                                side.spaceId,
+                                { removeSplit(split.gridId, split.revision) },
+                            )
+                        }
                     }
-                    Option(R.drawable.ic_x, "Remove split") { state.action(Action.SPLIT, id) }
                 }
             }
             Divider()
