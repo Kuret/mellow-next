@@ -221,6 +221,12 @@ The [Linux test](../scripts/browser-smoke.py) tried **Keep** in one pane while t
 
 The [Android UI tests](../android/app/src/test/java/app/mellownext/lab/ComparisonScreenTest.kt) used simulated engines at 320, 412 and 876 dp. A mismatch replaced the host in each pane header without resizing either page. The ring disappeared after **Use separately**.
 
+### Back and Forward in a comparison
+
+In the [Linux test](../scripts/browser-smoke.py), pressing Tab and Down while one engine was loading left input linked. A click changed the address in both engines. Back and Forward moved only the selected pane, first with Chromium leading and then with Gecko. Cancelling Back kept a typed edit. Confirming it moved just that page.
+
+In [Android UI tests](../android/app/src/test/java/app/mellownext/lab/ComparisonScreenTest.kt) with simulated pages, pausing input used to shrink the panes by 12 to 25 pixels. Both panes now keep their size at 320, 412 and 876 dp. The tests also checked system Back, the arrows and the confirmation before leaving an edited page. Live phone engines still need a device check.
+
 ### Retrying one comparison pane
 
 On Linux under Sway, the [comparison test](../scripts/browser-smoke.py) terminated Chromium and Gecko in separate runs, once as the leader and once as the follower. All four runs kept the other process and its sample text. After **Retry**, one pane reopened the starting address with an empty field. A click stayed in the surviving pane until the test linked input again. A second window opened only the original tab.
@@ -571,6 +577,12 @@ The table combines complete batches. Two further runs ended with a termination s
 - **Checking an encrypted backup** · A modified ciphertext passed the SQLite checks. The [offline replay](../crates/sync/src/restore.rs) rejected it. It also rejected an unrelated stream and a missing protected Space. A backup with 76 edits in three streams passed and the recovery code stayed active. The Linux x64 and emulated ARM64 packages also checked an encrypted backup and its restored copy with 105 edits in two streams.
 - **Space key files** · On Linux, the [restore tests](../crates/sync/tests/devices/restore.rs) checked two protected Spaces with the same password and a passwordless isolated Space between them. A key file worked with a later backup of its Space. Changing the Space number, using a key file from an earlier relay or entering a short replacement password stopped recovery. In a [direct TLS rehearsal](../scripts/tests/rescue_prompt.py), the terminal hid every secret. After restoring 105 edits, a device joined the new relay and opened its protected tab with the replacement password.
 - **Restore to a new relay** · The packaged Linux client restored 105 edits across two streams on one host. The terminal hid the recovery code and Space password. The new relay used the same private Tailscale address with a new identity. It rejected the old code. Two new clients recovered a folder, two tabs and 25 closures. The first client unlocked the protected Space and recovered its tab. A new edit reached both clients. Separate tests restored an isolated Space after device removal. An incorrect password, damaged entry, missing Space or a directory appearing mid-restore left no partial output.
+
+### Returning to a sync in progress
+
+The [checkpoint test](../crates/sync/tests/devices/checkpoint.rs) delayed a real download over a local connection. The app returned to the foreground twice after receiving the first chunk. Both times the transfer continued on the same connection. The new device installed the 512-edit checkpoint, replayed one more edit and matched the original device. The [replay tests](../crates/sync/tests/network/handoff.rs) also checked that a stalled connection still restarts.
+
+In a [cold start test](../crates/session/src/protected/tests.rs), an isolated Space reported the failed relay connection, kept a new tab offline and uploaded it after the relay restarted.
 
 ### First sync with a checkpoint
 
