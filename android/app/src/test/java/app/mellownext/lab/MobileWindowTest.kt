@@ -1451,11 +1451,11 @@ class MobileWindowTest {
                         .trimIndent(),
                 )
             compose.runOnIdle { runBlocking { imports.review { snapshot.byteInputStream() } } }
-            val use = "Use current addresses for 2 pins"
+            val use = "Use Current for 2 pins"
             compose.onNodeWithText(use).performScrollTo().performClick()
             compose.onRoot().saveScreen("zen-pins")
             compose
-                .onNodeWithText("Restore original addresses for 2 pins")
+                .onNodeWithText("Use Pinned for 2 pins")
                 .performScrollTo()
                 .performClick()
             compose.onNodeWithText(use).performScrollTo().performClick()

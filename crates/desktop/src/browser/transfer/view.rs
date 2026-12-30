@@ -419,7 +419,7 @@ fn review(
                         .flex_1()
                         .font_weight(FontWeight::MEDIUM)
                         .child(if pin.essential {
-                            "Address for this tile"
+                            "Address for this Essential"
                         } else {
                             "Address for this pin"
                         }),
@@ -459,9 +459,9 @@ fn review(
         }
         if let Some((count, use_current)) = ordinary_pin_action(r, current) {
             let label = if use_current {
-                format!("Use current addresses for {count} pins")
+                format!("Use Current for {count} pins")
             } else {
-                format!("Restore original addresses for {count} pins")
+                format!("Use Pinned for {count} pins")
             };
             options = options.child(
                 hbox()

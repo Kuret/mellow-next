@@ -309,7 +309,7 @@ private fun ColumnScope.Review(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (pin.essential) "Address for this tile"
+                        if (pin.essential) "Address for this Essential"
                         else "Address for this pin",
                         Modifier.weight(1f),
                         color = p.ink,
@@ -349,8 +349,8 @@ private fun ColumnScope.Review(
                 },
             ) {
                 Text(
-                    if (reset) "Restore original addresses for ${ordinaryPins.size} pins"
-                    else "Use current addresses for ${ordinaryPins.size} pins"
+                    if (reset) "Use Pinned for ${ordinaryPins.size} pins"
+                    else "Use Current for ${ordinaryPins.size} pins"
                 )
             }
         }

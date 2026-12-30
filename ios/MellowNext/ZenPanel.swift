@@ -162,14 +162,14 @@ struct ZenPanel: View {
         let reset = pins.isSubset(of: current)
         Button(
           reset
-            ? "Restore original addresses for \(pins.count) pins"
-            : "Use current addresses for \(pins.count) pins"
+            ? "Use Pinned for \(pins.count) pins"
+            : "Use Current for \(pins.count) pins"
         ) {
           if reset { current.subtract(pins) } else { current.formUnion(pins) }
         }.disabled(adding)
       }
       ForEach(report.pins, id: \.tab) { pin in
-        Section(pin.essential ? "Address for this tile" : "Address for this pin") {
+        Section(pin.essential ? "Address for this Essential" : "Address for this pin") {
           addressChoice(pin, latest: false)
           addressChoice(pin, latest: true)
         }
