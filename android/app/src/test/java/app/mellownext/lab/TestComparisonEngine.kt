@@ -7,6 +7,7 @@ internal class TestComparisonEngine(private val mark: Boolean = false) : NativeP
     val touches = mutableListOf<Pair<Int, Float>>()
     val generic = mutableListOf<Int>()
     val keys = mutableListOf<Int>()
+    val travels = mutableListOf<Boolean>()
     var released = false
     var closed = false
 
@@ -49,9 +50,13 @@ internal class TestComparisonEngine(private val mark: Boolean = false) : NativeP
 
     override fun reload() = Unit
 
-    override fun back() = Unit
+    override fun back() {
+        travels += false
+    }
 
-    override fun forward() = Unit
+    override fun forward() {
+        travels += true
+    }
 
     override fun find(text: String, backward: Boolean) = Unit
 

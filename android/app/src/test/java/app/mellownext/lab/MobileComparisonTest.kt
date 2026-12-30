@@ -253,6 +253,63 @@ class MobileComparisonTest {
     }
 
     @Test
+    fun backMovesOnePaneThroughItsOwnHistoryAndNeverTheOther() = exercise { pair ->
+        val native = List(2) { TestComparisonEngine() }
+        pair.pages.forEachIndexed { i, page -> page.driver = native[i] }
+        assertFalse(pair.back())
+        pair.pages.forEach { it.back = true }
+        pair.toggleField()
+        assertFalse(pair.back())
+        assertFalse(pair.requestClose())
+        assertTrue(native.all { it.travels.isEmpty() })
+        assertNull(pair.reason)
+
+        assertTrue(pair.back())
+        assertTrue(pair.separate)
+        assertEquals(listOf(false), native[1].travels)
+        assertTrue(native[0].travels.isEmpty())
+        assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
+        assertTrue(pair.historyNote!!.let { it.pane == 1 && it.moved && !it.forward })
+        pair.pages[1].run {
+            back = false
+            forward = true
+            started()
+            committed(url, true)
+            finished(true)
+        }
+        assertTrue(pair.separate)
+
+        // Closing now would also discard the earlier page in the other pane.
+        assertTrue(pair.back())
+        assertFalse(pair.historyNote!!.moved)
+        assertEquals(listOf(false), native[1].travels)
+        assertTrue(native[0].travels.isEmpty())
+        pair.use(0)
+        assertEquals(0, pair.recent)
+        assertTrue(pair.back())
+        assertEquals(listOf(false), native[0].travels)
+        pair.pages[0].back = false
+        assertFalse(pair.back())
+
+        assertTrue(pair.travel(1, true))
+        assertEquals(listOf(false, true), native[1].travels)
+        assertEquals(1, pair.recent)
+        assertNull(pair.historyNote)
+        pair.requestRestart()
+        assertFalse(pair.travel(1, true))
+        assertFalse(pair.requestClose())
+        pair.link(0)
+        assertNull(pair.reason)
+        pair.use(1)
+        assertEquals(0, pair.recent)
+        assertTrue(pair.travel(1, true))
+        assertTrue(pair.separate)
+        assertTrue(pair.historyNote!!.forward)
+        assertEquals(listOf(false), native[0].travels)
+        assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
+    }
+
+    @Test
     fun onlyAGuardedPairCanFreezeWhileTheUnderlyingInputRemainsUntouched() = exercise { pair ->
         pair.inspect()
         val attempt = requireNotNull(pair.inspection)

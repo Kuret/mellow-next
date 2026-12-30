@@ -73,6 +73,18 @@ internal class MobileComparison(
     val separate
         get() = reason == ComparisonPause.PAUSED
 
+    private var used by mutableStateOf<Int?>(null)
+
+    /** Back follows the leader, or the pane last touched or moved while separate. */
+    val recent
+        get() = used ?: leader
+
+    /** One pane moved alone, or Back found no earlier page in it. */
+    class HistoryNote(val pane: Int, val forward: Boolean, val moved: Boolean)
+
+    var historyNote by mutableStateOf<HistoryNote?>(null)
+        private set
+
     val engines = listOf(Engine.Chromium, Engine.Gecko)
     private val currentPages = mutableStateListOf(page(0, sites), page(1, sites))
     val pages: List<MobileTab>
@@ -207,6 +219,47 @@ internal class MobileComparison(
         apply(input.pause())
     }
 
+    fun use(i: Int) {
+        if (!closed && separate && i in pages.indices) used = i
+    }
+
+    fun canTravel(i: Int, forward: Boolean): Boolean {
+        val page = pages.getOrNull(i) ?: return false
+        return !closed &&
+            page.alive &&
+            page.driver != null &&
+            page.comparison?.closed != true &&
+            if (forward) page.forward else page.back
+    }
+
+    // Each engine walks its own history. Never repeat a browser control
+    // in the other pane or load one engine's address in the other.
+    fun travel(i: Int, forward: Boolean): Boolean {
+        if (confirming || inspection != null || !canTravel(i, forward)) return false
+        val linked = !separate
+        if (linked) useSeparately()
+        if (!separate) return false
+        used = i
+        historyNote = if (linked) HistoryNote(i, forward, true) else null
+        pages[i].travel(forward)
+        return true
+    }
+
+    /** False leaves Back to the caller: an open overlay, or no pane has an earlier page. */
+    fun back(): Boolean {
+        if (closed || fieldChoice != null || inspection != null || confirming) return false
+        val i = recent
+        if (travel(i, false)) return true
+        // Closing here would also discard the history of the other pane.
+        if (pages.indices.none { it != i && canTravel(it, false) }) return false
+        historyNote = HistoryNote(i, false, false)
+        return true
+    }
+
+    fun forget(note: HistoryNote) {
+        if (historyNote === note) historyNote = null
+    }
+
     fun canLead(i: Int) =
         i in pages.indices &&
             i != leader &&
@@ -316,6 +369,8 @@ internal class MobileComparison(
         val epoch = generation
         leader = batch.leader
         mismatchPoint = batch.mismatchPoint
+        if (batch.reason != ComparisonPause.PAUSED) used = null
+        if (batch.reason == null) historyNote = null
         if (batch.reason != null) {
             reset()
             reason = batch.reason
