@@ -18,7 +18,10 @@ native-webkit = [
   "mellow-host/ladybird-guide", "mellow-probe/ladybird-guide",
 ]
 # The ordinary-tab experiment is separate from disposable comparisons.
-mac-webkit-tabs = ["mac-webkit"]
+mac-webkit-tabs = [
+  "mac-webkit", "objc2-web-kit/WKUserScript", "objc2-web-kit/WKScriptMessage",
+  "objc2-web-kit/WKScriptMessageHandler", "objc2-web-kit/WKFindConfiguration", "objc2-web-kit/WKFindResult",
+]
 # A separate opt-in for disposable WebKit comparisons in the Mac app.
 mac-webkit = [
   "native-webkit", "dep:mellow-blocking",

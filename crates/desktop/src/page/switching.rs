@@ -21,6 +21,10 @@ struct FirstPaint {
 }
 
 impl FirstPaint {
+    fn native_ready(&self, painted: bool) -> bool {
+        painted && self.version && self.committed
+    }
+
     fn push(
         &mut self,
         events: Vec<WebEvent>,
@@ -83,6 +87,7 @@ impl Switch {
         }
     }
     fn ready(&mut self) -> Result<bool, ()> {
+        self.next.advance_native();
         let Some(host) = &self.next.host else {
             return Err(());
         };
@@ -90,7 +95,8 @@ impl Switch {
             return Err(());
         }
         let paint = host.take_surface();
-        self.pending.push(host.events(), paint)
+        let painted = self.pending.push(host.events(), paint)?;
+        Ok(painted || self.pending.native_ready(self.next.native_painted()))
     }
 }
 
@@ -210,6 +216,20 @@ mod tests {
             size,
             pixels: vec![0; 240 * 150 * 4],
         }))
+    }
+    #[test]
+    fn native_replacement_requires_a_fresh_render_without_a_bitmap_surface() {
+        let mut state = FirstPaint::default();
+        assert!(!state.native_ready(true));
+        state
+            .push(vec![WebEvent::Version("26.4".into())], None)
+            .unwrap();
+        assert!(!state.native_ready(true));
+        state.push(vec![address(true)], None).unwrap();
+        assert!(!state.native_ready(false));
+        assert!(state.native_ready(true));
+        assert!(state.paint.is_none());
+        assert!(!state.native_ready(false));
     }
     #[test]
     fn swapping_needs_a_runtime_version_a_committed_get_and_a_frame() {

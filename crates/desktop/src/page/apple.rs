@@ -1,5 +1,6 @@
 //! One native WebKit store per desktop partition. All Apple objects stay on
 //! the AppKit thread, including the last reference after a Space is locked.
+mod tab;
 use anyhow::{Context, Result, ensure};
 use block2::RcBlock;
 use mellow_host::SiteData;
@@ -17,6 +18,7 @@ use std::{
     sync::mpsc::{SyncSender, sync_channel},
     time::{Duration, Instant},
 };
+pub(super) use tab::Tab;
 
 #[derive(Default)]
 pub struct Storage {

@@ -112,6 +112,8 @@ pub struct Page {
     pub char_key: Option<(u16, u32)>,
     size: Size,
     host: Option<Box<dyn Host>>,
+    #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+    native: Option<apple::Tab>,
     inspector: inspector::Inspector,
     reader: reader::Reader,
     health: health::Health,
@@ -422,7 +424,8 @@ impl Page {
             "Ladybird" => std::env::var_os("MELLOW_LADYBIRD").map(std::path::PathBuf::from),
             _ => experiment.or_else(mellow_host::cef_helper),
         };
-        let result = path
+        let launch = |storage: Option<&mut Storage>| {
+            path
             .filter(|path| path.is_file())
             .ok_or_else(|| {
                 format!(
@@ -442,11 +445,27 @@ impl Page {
                     ("WebKit", None) => mellow_host::browse_webkit(path, url, size),
                     #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
                     ("Chromium", Some(profile)) if ublock => profile.chromium_ubo(path, url, size),
+                    #[cfg(not(target_os = "linux"))]
+                    ("WebKit", _) => Err(anyhow::anyhow!("WebKit requires a native view here.")),
                     (_, Some(profile)) => profile.chromium(path, url, size, true),
                     (_, None) => mellow_host::browse(path, url, size, true),
                 }
                 .map_err(|e| e.to_string())
-            });
+            })
+        };
+        #[cfg(not(all(target_os = "macos", feature = "mac-webkit-tabs")))]
+        let result = launch(storage);
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        let (result, native) = if engine == "WebKit" {
+            let mut temporary = Storage::default();
+            let owner = storage.unwrap_or(&mut temporary);
+            match apple::Tab::open(owner, &document.url, bounds) {
+                Ok((tab, host)) => (Ok(host), Some(tab)),
+                Err(error) => (Err(error.to_string()), None),
+            }
+        } else {
+            (launch(storage), None)
+        };
         let (host, failure) = match result {
             Ok(host) => (Some(host), None),
             Err(message) => (None, Some(message)),
@@ -484,6 +503,8 @@ impl Page {
             zoom: 100,
             bounds,
             host,
+            #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+            native,
             inspector: Default::default(),
             reader: Default::default(),
             visible: true,
@@ -563,6 +584,27 @@ impl Page {
                 .host
                 .as_ref()
                 .is_some_and(|host| !host.uses_saved_site_data())
+    }
+
+    #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+    pub fn native_view(&self, w: &mut gpui::Window, cx: &mut App) -> Option<gpui::NativeView> {
+        self.native.as_ref()?.mount(w, cx)
+    }
+
+    fn native_painted(&self) -> bool {
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        {
+            self.native.as_ref().is_some_and(apple::Tab::painted)
+        }
+        #[cfg(not(all(target_os = "macos", feature = "mac-webkit-tabs")))]
+        false
+    }
+
+    fn advance_native(&mut self) {
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        if let Some(tab) = &mut self.native {
+            tab.advance(self.bounds);
+        }
     }
 
     pub fn engine_label(&self) -> String {
@@ -832,6 +874,8 @@ impl Page {
         self.drop_download();
         self.close_inspector();
         self.clear(cx);
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        self.native.take();
         if let Some(host) = self.host.take() {
             host.stop();
             cx.background_executor()
@@ -841,6 +885,7 @@ impl Page {
     }
 
     fn poll_current(&mut self, core: &Session, out: &mut Vec<Signal>, cx: &mut App) -> bool {
+        self.advance_native();
         let Some(host) = &self.host else { return false };
         if let Some(error) = host.error() {
             if self.download.is_some() {
@@ -867,7 +912,8 @@ impl Page {
         let changed = self.apply(core, events, frame, out, cx);
         // Consume queued frames and prompts before deciding whether the
         // engine is late. A hidden or suspended tab can be hours old.
-        let waiting = self.image.is_none()
+        let painted = self.image.is_some() || self.native_painted();
+        let waiting = !painted
             && self.question.is_none()
             && self.attachment.is_none()
             && self.capture.is_none()
@@ -879,7 +925,7 @@ impl Page {
             self.health.need_frame(now, waiting);
         }
         if self.visible
-            && self.image.is_some()
+            && painted
             && let Some(host) = &self.host
         {
             // A breakpoint can pause the page intentionally. Its inspector

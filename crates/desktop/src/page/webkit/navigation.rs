@@ -1,5 +1,7 @@
-//! A network pane is owned by a single disposable comparison. The delegate
-//! has no reference to a session, clipboard, file chooser, or desktop window.
+//! A network delegate is owned by a single view. It has no reference
+//! to a session, clipboard, file chooser, or desktop window.
+#[cfg(feature = "mac-webkit-tabs")]
+mod observer;
 use super::{policy::Site, rules::Rules};
 use block2::DynBlock;
 use objc2::{
@@ -26,6 +28,8 @@ pub(in crate::page) fn address(url: &NSURL) -> Option<String> {
 
 struct State {
     site: Site,
+    #[cfg(feature = "mac-webkit-tabs")]
+    tab: Option<observer::Tab>,
     active: RefCell<Option<Retained<WKNavigation>>>,
     stamp: Cell<u64>,
     finished: Cell<bool>,
@@ -161,6 +165,22 @@ define_class!(
             }
         }
 
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn committed(&self, _view: &WKWebView, _navigation: Option<&WKNavigation>) {
+            #[cfg(feature = "mac-webkit-tabs")]
+            {
+                let state = self.ivars();
+                if let Some(tab) = &state.tab
+                    && state.current(_navigation)
+                    && !state.closed.get()
+                    && !state.failed.get()
+                    && !tab.commit(_view, &state.site)
+                {
+                    state.failed.set(true);
+                }
+            }
+        }
+
         #[unsafe(method(webView:didFinishNavigation:))]
         fn finished(&self, _view: &WKWebView, navigation: Option<&WKNavigation>) {
             let state = self.ivars();
@@ -172,8 +192,20 @@ define_class!(
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn stopped(&self, _view: &WKWebView, navigation: Option<&WKNavigation>, _reason: &NSError) {
-            if self.ivars().current(navigation) {
-                self.ivars().failed.set(true);
+            let state = self.ivars();
+            if state.current(navigation) {
+                // A failed provisional request has not replaced the page.
+                // Keep its draft, back stack and address.
+                #[cfg(feature = "mac-webkit-tabs")]
+                if let Some(tab) = &state.tab
+                    && tab.has_document()
+                {
+                    state.active.take();
+                    state.finished.set(true);
+                    state.refuse();
+                    return;
+                }
+                state.failed.set(true);
             }
         }
 
@@ -286,6 +318,8 @@ pub(in crate::page) struct Network {
     delegate: Retained<Delegate>,
     content: Retained<WKUserContentController>,
     pending: Option<(Rules, Retained<NSURLRequest>)>,
+    #[cfg(feature = "mac-webkit-tabs")]
+    installed: Option<Retained<objc2_web_kit::WKContentRuleList>>,
 }
 
 impl Network {
@@ -294,7 +328,23 @@ impl Network {
         first: &str,
         mtm: MainThreadMarker,
     ) -> Option<Self> {
-        let site = Site::from_url(first)?;
+        Self::configure(
+            config,
+            first,
+            mtm,
+            Site::from_url(first)?,
+            #[cfg(feature = "mac-webkit-tabs")]
+            None,
+        )
+    }
+
+    fn configure(
+        config: &WKWebViewConfiguration,
+        first: &str,
+        mtm: MainThreadMarker,
+        site: Site,
+        #[cfg(feature = "mac-webkit-tabs")] tab: Option<observer::Tab>,
+    ) -> Option<Self> {
         let url = NSURL::URLWithString(&NSString::from_str(first))?;
         if address(&url)?.as_str() != first {
             return None;
@@ -302,6 +352,8 @@ impl Network {
         let request = NSURLRequest::requestWithURL(&url);
         let state = State {
             site,
+            #[cfg(feature = "mac-webkit-tabs")]
+            tab,
             active: RefCell::default(),
             stamp: Cell::new(0),
             finished: Cell::new(false),
@@ -324,6 +376,8 @@ impl Network {
             delegate,
             content,
             pending: Some((Rules::start(mtm)?, request)),
+            #[cfg(feature = "mac-webkit-tabs")]
+            installed: None,
         })
     }
 
@@ -350,6 +404,10 @@ impl Network {
             unsafe {
                 self.content.addContentRuleList(&list);
                 view.loadRequest(request).ok_or(())?;
+            }
+            #[cfg(feature = "mac-webkit-tabs")]
+            {
+                self.installed = Some(list);
             }
             self.pending = None;
         }
@@ -384,5 +442,13 @@ impl Network {
 
     pub(in crate::page) fn close(&self) {
         self.delegate.ivars().closed.set(true);
+        #[cfg(feature = "mac-webkit-tabs")]
+        if self.delegate.ivars().tab.is_some() {
+            // SAFETY: Each tab owns its own content controller.
+            unsafe {
+                self.content.removeAllScriptMessageHandlers();
+                self.content.removeAllUserScripts();
+            }
+        }
     }
 }

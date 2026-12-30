@@ -1,7 +1,11 @@
 //! macOS comparison policy. Test it on every host, without loading AppKit.
 use mellow_address::parse_web;
 
-pub(super) struct Site(String);
+pub(super) enum Site {
+    Origin(String),
+    #[cfg(any(test, feature = "mac-webkit-tabs"))]
+    Https,
+}
 
 impl Site {
     // Limit unencrypted developer pages to canonical numeric loopback. Keep
@@ -10,11 +14,29 @@ impl Site {
         let url = parse_web(input)?;
         (input == url.as_str()
             && (url.scheme() == "https" || matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))))
-        .then(|| Self(url.origin().ascii_serialization()))
+        .then(|| Self::Origin(url.origin().ascii_serialization()))
+    }
+
+    #[cfg(any(test, feature = "mac-webkit-tabs"))]
+    pub(super) fn tab(first: &str) -> Option<Self> {
+        let origin = Self::from_url(first)?;
+        // A loopback test stays on its initial port. A public tab can
+        // change HTTPS origins but must never downgrade to developer HTTP.
+        Some(if first.starts_with("https://") {
+            Self::Https
+        } else {
+            origin
+        })
     }
 
     pub(super) fn contains(&self, candidate: &str) -> bool {
-        Self::from_url(candidate).is_some_and(|other| other.0 == self.0)
+        match self {
+            Self::Origin(expected) => {
+                matches!(Self::from_url(candidate), Some(Self::Origin(found)) if found == *expected)
+            }
+            #[cfg(any(test, feature = "mac-webkit-tabs"))]
+            Self::Https => candidate.starts_with("https://") && Self::from_url(candidate).is_some(),
+        }
     }
 
     pub(super) fn request(
@@ -68,6 +90,37 @@ mod tests {
         ] {
             assert!(Site::from_url(url).is_none(), "{url}");
         }
+    }
+
+    #[test]
+    fn ordinary_tabs_can_follow_https_links_without_relaxing_the_comparison_policy() {
+        let tab = Site::tab("https://store.example/start").unwrap();
+        let other = "https://docs.example/manual?q=123";
+        assert!(tab.request(other, Some("GET"), false, false));
+        assert!(tab.response(other, "text/html", None));
+        assert!(
+            !Site::from_url("https://store.example/start")
+                .unwrap()
+                .contains(other)
+        );
+        assert!(!tab.request(other, Some("POST"), false, false));
+        assert!(!tab.request(other, Some("GET"), false, true));
+        assert!(!tab.request(other, Some("GET"), true, false));
+        assert!(!tab.response(other, "text/html", Some("attachment")));
+        for target in [
+            "http://127.0.0.1:8080/",
+            "http://other.example/",
+            "https://me@docs.example/",
+            "https://docs.example/?mellow-link-v1:secret",
+            "file:///etc/hosts",
+            "data:text/html,test",
+        ] {
+            assert!(!tab.contains(target), "{target}");
+        }
+        let local = Site::tab("http://127.0.0.1:8080/").unwrap();
+        assert!(local.contains("http://127.0.0.1:8080/entry"));
+        assert!(!local.contains("http://127.0.0.1:9000/"));
+        assert!(!local.contains(other));
     }
 
     #[test]

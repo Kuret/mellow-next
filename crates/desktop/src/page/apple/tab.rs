@@ -1,0 +1,310 @@
+//! Directly mounted WKWebView. The shell still owns navigation history,
+//! sync decisions, recovery, engine switching, and site data lifetime.
+use super::{Partition, Storage};
+use crate::page::{
+    native::{Endpoint, Request},
+    webkit::{self, navigation::Network},
+};
+use anyhow::{Context, Result, ensure};
+use block2::RcBlock;
+use gpui::{App, Bounds, NativeView, Pixels, Window};
+use mellow_host::{BlockerPanel, Host, WebAction, WebEvent};
+use objc2::{MainThreadOnly, rc::Retained, runtime::AnyObject};
+use objc2_app_kit::NSImage;
+use objc2_foundation::{MainThreadMarker, NSError, NSPoint, NSRect, NSSize, NSString};
+use objc2_web_kit::{
+    WKContentWorld, WKFindConfiguration, WKFindResult, WKSnapshotConfiguration, WKWebView,
+    WKWebViewConfiguration,
+};
+use std::{
+    cell::OnceCell,
+    num::NonZeroU32,
+    ptr::NonNull,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
+};
+
+pub(in crate::page) struct Tab {
+    mounted: OnceCell<NativeView>,
+    network: Network,
+    view: Retained<WKWebView>,
+    port: Endpoint,
+    _partition: Rc<Partition>,
+    proof: Option<(u64, Arc<AtomicU8>)>,
+    blocked: bool,
+    muted: bool,
+    hidden: bool,
+}
+
+fn size(bounds: Bounds<Pixels>) -> NSSize {
+    NSSize::new(
+        f64::from(f32::from(bounds.size.width).clamp(1., 16384.)),
+        f64::from(f32::from(bounds.size.height).clamp(1., 16384.)),
+    )
+}
+
+impl Tab {
+    pub(in crate::page) fn open(
+        storage: &mut Storage,
+        address: &str,
+        bounds: Bounds<Pixels>,
+    ) -> Result<(Self, Box<dyn Host>)> {
+        let mtm = MainThreadMarker::new().context("WebKit requires the main window thread.")?;
+        let partition = storage.webkit(mtm)?;
+        let port = Endpoint::default();
+        // SAFETY: Configure the checked partition and delegates before
+        // constructing this UI-thread view. Network::advance is the only
+        // entry point for the initial request and waits for content rules.
+        let (network, view) = unsafe {
+            let config = WKWebViewConfiguration::new(mtm);
+            config.setWebsiteDataStore(&partition.data);
+            let network = Network::prepare_tab(&config, address, mtm, port.clone())
+                .context("WebKit can open HTTPS links and local test pages here.")?;
+            let frame = NSRect::new(NSPoint::ZERO, size(bounds));
+            let view =
+                WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config);
+            let bound = view.configuration().websiteDataStore();
+            ensure!(
+                std::ptr::eq(&*bound, &*partition.data),
+                "WebKit couldn’t use this Space’s site data."
+            );
+            network.bind(&view);
+            (network, view)
+        };
+        let host = port.host(partition._lease.is_some());
+        let version = WebEvent::Version(webkit::version());
+        ensure!(version.valid(), "WebKit didn’t report its version.");
+        port.event(version);
+        Ok((
+            Self {
+                mounted: OnceCell::new(),
+                network,
+                view,
+                port,
+                _partition: partition,
+                proof: None,
+                blocked: true,
+                muted: false,
+                hidden: false,
+            },
+            host,
+        ))
+    }
+
+    pub(in crate::page) fn mount(&self, w: &mut Window, cx: &mut App) -> Option<NativeView> {
+        if self.mounted.get().is_none() {
+            // SAFETY: GPUI retains the live NSView and detaches it when the
+            // last handle is dropped. It belongs to this window only.
+            let view = unsafe { NativeView::new(NonNull::from(&*self.view).cast(), w, cx) };
+            if let Ok(view) = view {
+                let _ = self.mounted.set(view);
+            } else {
+                self.port
+                    .fail("WebKit couldn’t display this page in the window.");
+            }
+        }
+        self.mounted.get().cloned()
+    }
+
+    pub(in crate::page) fn painted(&self) -> bool {
+        self.proof.as_ref().is_some_and(|(stamp, ack)| {
+            *stamp == self.network.stamp() && ack.load(Ordering::Acquire) == 1
+        })
+    }
+
+    pub(in crate::page) fn advance(&mut self, bounds: Bounds<Pixels>) {
+        if self.update(bounds).is_err() {
+            self.port.fail("WebKit couldn’t finish loading this page.");
+        }
+    }
+
+    fn update(&mut self, bounds: Bounds<Pixels>) -> Result<(), ()> {
+        // A switch candidate has no visible element yet. Let WebKit lay
+        // out the page at the intended size before retiring the old engine.
+        if self.mounted.get().is_none() && self.view.frame().size != size(bounds) {
+            self.view.setFrameSize(size(bounds));
+            self.proof = None;
+        }
+        let began = self.network.preparing_filters();
+        self.network.advance(&self.view)?;
+        if began && !self.network.preparing_filters() {
+            self.protection();
+            self.media();
+        }
+        for request in self.port.drain() {
+            match request {
+                Request::Hidden(hidden) => {
+                    self.hidden = hidden;
+                    self.media();
+                }
+                Request::Pulse(id, document) => self.pulse(id, document),
+                Request::Web(action) => self.web(action),
+            }
+        }
+        if self.network.preparing_filters() {
+            return Ok(());
+        }
+        self.network.observe(&self.view)?;
+        if self.network.ready() {
+            let stamp = self.network.stamp();
+            if let Some((old, proof)) = &self.proof
+                && *old == stamp
+            {
+                if proof.load(Ordering::Acquire) == 2 {
+                    return Err(());
+                }
+            } else {
+                self.request_proof(stamp);
+            }
+        }
+        Ok(())
+    }
+
+    fn request_proof(&mut self, stamp: u64) {
+        let ack = Arc::new(AtomicU8::new(0));
+        self.proof = Some((stamp, ack.clone()));
+        let answer = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            ack.store(
+                if !image.is_null() && error.is_null() {
+                    1
+                } else {
+                    2
+                },
+                Ordering::Release,
+            );
+        });
+        // SAFETY: Wait for an updated render of one point. No pixels are
+        // retained or displayed, and a late reply has its own generation.
+        unsafe {
+            let config = WKSnapshotConfiguration::new(self.view.mtm());
+            config.setRect(NSRect::new(NSPoint::ZERO, NSSize::new(1., 1.)));
+            config.setAfterScreenUpdates(true);
+            self.view
+                .takeSnapshotWithConfiguration_completionHandler(Some(&config), &answer);
+        }
+    }
+
+    fn protection(&self) {
+        self.port.event(WebEvent::Protection {
+            enabled: self.blocked,
+            badge: String::new(),
+            panel: BlockerPanel::Closed,
+        });
+    }
+
+    fn media(&self) {
+        let suspended = self.muted || self.hidden;
+        // SAFETY: Suspending all playback is local to this web view.
+        unsafe {
+            self.view
+                .setAllMediaPlaybackSuspended_completionHandler(suspended, None);
+        }
+    }
+
+    fn web(&mut self, action: WebAction) {
+        // SAFETY: All commands are bounded by the port and consumed on the
+        // application thread. The policy delegate validates every request.
+        unsafe {
+            match action {
+                WebAction::Back => {
+                    self.view.goBack();
+                }
+                WebAction::Forward => {
+                    self.view.goForward();
+                }
+                WebAction::Load(url) => {
+                    if self.network.load(&self.view, &url).is_none() {
+                        self.port.event(WebEvent::Refused);
+                    }
+                }
+                WebAction::Reload { fresh: true } => {
+                    self.view.reloadFromOrigin();
+                }
+                WebAction::Reload { fresh: false } => {
+                    self.view.reload();
+                }
+                WebAction::Stop => self.view.stopLoading(),
+                WebAction::Zoom(percent) => self.view.setPageZoom(f64::from(percent) / 100.),
+                WebAction::Mute(muted) => {
+                    self.muted = muted;
+                    self.media();
+                }
+                WebAction::Shield(enable) => {
+                    if self.blocked != enable && self.network.shield(enable).is_some() {
+                        self.blocked = enable;
+                        self.view.reload();
+                    }
+                    self.protection();
+                }
+                WebAction::Find { text, forward, .. } => self.find(&text, forward),
+                _ => {}
+            }
+        }
+    }
+
+    fn find(&self, text: &str, forward: bool) {
+        let port = self.port.clone();
+        let reply = RcBlock::new(move |found: NonNull<WKFindResult>| {
+            // SAFETY: Only read this non-null result inside the callback.
+            let yes = u32::from(unsafe { found.as_ref().matchFound() });
+            port.event(WebEvent::Matches {
+                index: yes,
+                total: yes,
+            });
+        });
+        // SAFETY: The view copies this request and callback on the main thread.
+        unsafe {
+            let opts = WKFindConfiguration::new(self.view.mtm());
+            opts.setWraps(true);
+            opts.setBackwards(!forward);
+            self.view.findString_withConfiguration_completionHandler(
+                &NSString::from_str(text),
+                Some(&opts),
+                &reply,
+            );
+        }
+    }
+
+    fn pulse(&self, id: NonZeroU32, document: bool) {
+        if !document {
+            self.port.event(WebEvent::Pulse(id));
+            return;
+        }
+        let port = self.port.clone();
+        let done = RcBlock::new(move |_value: *mut AnyObject, error: *mut NSError| {
+            if error.is_null() {
+                port.event(WebEvent::Pulse(id));
+            }
+        });
+        // SAFETY: A constant expression tests only renderer responsiveness.
+        unsafe {
+            let world = WKContentWorld::defaultClientWorld(self.view.mtm());
+            self.view
+                .evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                    &NSString::from_str("1"),
+                    None,
+                    &world,
+                    Some(&done),
+                );
+        }
+    }
+}
+
+impl Drop for Tab {
+    fn drop(&mut self) {
+        self.view.setHidden(true);
+        self.network.close();
+        // SAFETY: Silence and stop before either the weak delegate or
+        // the store lease can go away. Outstanding callbacks own only Rust state.
+        unsafe {
+            self.view
+                .setAllMediaPlaybackSuspended_completionHandler(true, None);
+            self.view.stopLoading();
+            self.view.setNavigationDelegate(None);
+            self.view.setUIDelegate(None);
+        }
+    }
+}
