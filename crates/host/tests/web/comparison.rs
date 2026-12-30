@@ -162,24 +162,32 @@ impl Pair {
         self.positions(x, y, Purpose::ScrollY)
     }
 
+    fn target(
+        &mut self,
+        pane: usize,
+        at: Point,
+        purpose: Purpose,
+        expected: Option<Target>,
+    ) -> Result<Target> {
+        let probe = Probe {
+            id: std::num::NonZeroU32::MAX,
+            at,
+            purpose,
+            expected,
+        };
+        self.tabs[pane].host.web(A::Compare(probe));
+        self.wait_reply(pane, probe)?
+            .hit()
+            .map(|hit| hit.target)
+            .map_err(|e| anyhow::anyhow!("{purpose:?} in pane {pane}: {e:?}"))
+    }
+
     fn positions(&mut self, x: f64, y: f64, purpose: Purpose) -> Result<[i16; 2]> {
-        let mut offsets = [0; 2];
-        for (i, offset) in offsets.iter_mut().enumerate() {
-            let probe = Probe {
-                id: std::num::NonZeroU32::MAX,
-                purpose,
-                at: Point::from_ratio(x, y).unwrap(),
-                expected: None,
-            };
-            self.tabs[i].host.web(A::Compare(probe));
-            *offset = self
-                .wait_reply(i, probe)?
-                .hit()
-                .map_err(|e| anyhow::anyhow!("{e:?}"))?
-                .target
-                .offset;
-        }
-        Ok(offsets)
+        let at = Point::from_ratio(x, y).unwrap();
+        Ok([
+            self.target(0, at, purpose, None)?.offset,
+            self.target(1, at, purpose, None)?.offset,
+        ])
     }
 
     fn scroll(&mut self, dy: i16) -> Result<[i16; 2]> {
@@ -229,25 +237,20 @@ async fn mobile_linked_input() -> Result<()> {
         pair.apply(0.25, 0.2, Action::Press)?;
         pair.apply(0.25, 0.2, Action::Release)?;
         pair.title(&format!("Linked {taps} {before}"))?;
-        let mut nodes = [[0u32; 2]; 2];
-        for (i, node) in nodes.iter_mut().enumerate() {
-            let probe = Probe {
-                id: std::num::NonZeroU32::MAX,
-                purpose: Purpose::Hover,
-                at: Point::from_ratio(0.5, swipe_y).unwrap(),
-                expected: None,
-            };
-            pair.tabs[i].host.web(A::Compare(probe));
-            *node = pair
-                .wait_reply(i, probe)?
-                .hit()
-                .map_err(|e| anyhow::anyhow!("{e:?}"))?
-                .target
-                .node;
-        }
+        let at = Point::from_ratio(0.5, swipe_y).unwrap();
         ensure!(
-            nodes[0] != nodes[1],
+            pair.target(0, at, Purpose::Hover, None)?.node
+                != pair.target(1, at, Purpose::Hover, None)?.node,
             "Expected the panes to hit different rows with the list at the {before} (y={swipe_y})"
+        );
+        // A genuine swipe compares lists. A tap still needs the exact row.
+        let start = pair.target(leader, at, Purpose::PanY, None)?;
+        let other = pair.target(1 - leader, at, Purpose::PanY, Some(start))?;
+        assert_eq!(start.matches(other), Ok(()));
+        assert_eq!(start.offset, other.offset);
+        assert_eq!(
+            start.node,
+            pair.target(leader, at, Purpose::ScrollY, None)?.node
         );
         pair.scroll(dy)?;
         pair.title(&format!("Linked {taps} {after}"))?;

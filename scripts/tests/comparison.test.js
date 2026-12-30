@@ -254,6 +254,90 @@ test("neither side can direct mirrored clicks into sensitive controls", () => {
   }
 });
 
+test("a swipe starts on the same list even when different rows are under the finger", () => {
+  function list(offset, row) {
+    const p = page();
+    const box = p.make("section", "steps", offset);
+    box.scrollHeight = 600;
+    box.scrollWidth = 350;
+    const label = p.make("span", row, offset);
+    label.parentElement = box;
+    return { ...p, box, label };
+  }
+  const a = list(0, ""), b = list(400, "count");
+  for (const purpose of ["PanX", "PanY"]) {
+    const start = a.sample(purpose).Ok;
+    const follower = b.sample(purpose, start.target).Ok;
+    assert.deepEqual(follower.target.node, start.target.node);
+    assert.ok(Math.abs(follower.at.x / 65535 - 0.5) < 0.001);
+    assert.equal(b.box.scrollTop, 0);
+    assert.equal(b.box.scrollLeft, 0);
+  }
+  for (const purpose of ["Press", "Drag", "Release"]) {
+    const start = a.sample(purpose).Ok;
+    assert.equal(b.sample(purpose, start.target).Err, "Control");
+  }
+  const target = a.sample("PanY").Ok.target;
+  b.box.id = "unrelated";
+  assert.equal(b.sample("PanY", target).Err, "Control");
+  b.box.id = "steps";
+  b.box.scrollHeight = 100;
+  assert.equal(b.sample("PanY", target).Err, "Layout");
+  assert.ok(b.sample("PanX", a.sample("PanX").Ok.target).Ok);
+});
+
+test("touch scrolling never relaxes a control, frame or custom drag into a list hit", () => {
+  const a = page();
+  a.doc.body.scrollHeight = 1800;
+  const start = a.sample("PanY").Ok.target;
+  for (const [type, attrs, expected] of [
+    ["input", {}, "Sensitive"],
+    ["label", {}, "Sensitive"],
+    ["iframe", {}, "Sensitive"],
+    ["my-widget", {}, "Sensitive"],
+    ["button", {}, "Control"],
+    ["a", {}, "Control"],
+    ["span", { onclick: "open()" }, "Control"],
+    ["span", { draggable: "true" }, "Control"],
+    ["div", { role: "slider" }, "Control"],
+    ["canvas", {}, "Control"],
+  ]) {
+    const p = page();
+    p.doc.body.scrollHeight = 1800;
+    p.make(type, "different", 0, attrs);
+    assert.equal(p.sample("PanY").Err, expected, type);
+    assert.equal(p.sample("PanY", start).Err, expected, type);
+  }
+  const b = page();
+  b.doc.body.scrollHeight = b.doc.body.scrollWidth = 1600;
+  const panel = b.make("div", "panel");
+  b.make("p", "").parentElement = panel;
+  b.doc.defaultView.getComputedStyle = (el) => ({
+    touchAction: el === panel ? "pan-x pinch-zoom" : "auto",
+  });
+  assert.equal(b.sample("PanY", start).Err, "Control");
+  assert.ok(b.sample("PanX").Ok);
+  assert.ok(b.sample("Press").Ok);
+});
+
+test("a swipe checks the mapped start and uses the visible part of a clipped scroller", () => {
+  const a = page(), b = page();
+  const first = a.make("div", "feed");
+  const second = b.make("div", "feed", 400);
+  first.scrollHeight = second.scrollHeight = 3400;
+  first.getBoundingClientRect = () => ({ left: 0, top: -300, width: 200, height: 900 });
+  second.getBoundingClientRect = () => ({ left: 400, top: -40, width: 200, height: 440 });
+  const start = a.sample("PanY").Ok.target;
+  const mapped = b.sample("PanY", start).Ok;
+  assert.ok(Math.abs(mapped.at.y / 65535 - 0.2) < 0.001);
+  const overlay = b.make("button", "other", 400);
+  overlay.getBoundingClientRect = () => ({ left: 400, top: 180, width: 200, height: 60 });
+  overlay.parentElement = second;
+  assert.equal(b.sample("PanY", start).Err, "Control");
+  overlay.localName = "input";
+  assert.equal(b.sample("PanY", start).Err, "Sensitive");
+});
+
 test("only the matched nested scroller aligns, in either direction", () => {
   const a = page(),
     b = page();

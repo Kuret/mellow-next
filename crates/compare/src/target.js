@@ -64,8 +64,11 @@ function mellowTarget(doc, query, guidePort) {
     const keyboard = purpose === "Keyboard";
     const align = measuring || purpose === "AlignX" || purpose === "AlignY";
     const original = align ? query.expected?.node : null;
-    const scrolling = align || purpose === "ScrollX" || purpose === "ScrollY";
-    const horizontal = purpose === "ScrollX" || purpose === "AlignX" || purpose === "MeasureX";
+    const pan = purpose === "PanX" || purpose === "PanY";
+    const scrolling = pan || align || purpose === "ScrollX" || purpose === "ScrollY";
+    const horizontal =
+      purpose === "PanX" || purpose === "ScrollX" ||
+      purpose === "AlignX" || purpose === "MeasureX";
     const root = doc.scrollingElement || doc.documentElement;
     const viewport = view.visualViewport;
     const width = viewport?.width || view.innerWidth;
@@ -92,9 +95,9 @@ function mellowTarget(doc, query, guidePort) {
       if (el === root && scrolling) return { left, top, width, height };
       const box = el.getBoundingClientRect();
       // Different list lengths put the same fraction of a tall background
-      // outside a peer's scroller. Hover over the visible part instead.
+      // outside a peer's scroller. Map hovers and pans to the visible part.
       // Keep the full target for buttons, presses, drags and releases.
-      if (purpose !== "Hover" || el.matches(control)) return box;
+      if (!pan && (purpose !== "Hover" || el.matches(control))) return box;
       let x0 = Math.max(left, box.left),
         x1 = Math.min(left + width, box.left + box.width),
         y0 = Math.max(top, box.top),
@@ -332,9 +335,28 @@ function mellowTarget(doc, query, guidePort) {
     }
     function allowed(leaf) {
       if (sampling) return emptyField(leaf);
+      if (pan) return !unsafe(leaf);
       if (scrolling || purpose === "Hover")
         return !leaf.closest("iframe,frame,object,embed,portal");
       return !unsafe(leaf);
+    }
+    // Only a finger that already crossed Android's drag threshold can
+    // request a pan. Controls and custom gestures need exact drag hits.
+    function canPan({ leaf, element }) {
+      if (leaf.closest(control + ",canvas,form,[onclick],[onpointerdown],[ontouchstart]"))
+        return false;
+      const axis = horizontal ? "pan-x" : "pan-y";
+      for (let e = leaf; e; e = e.parentElement) {
+        const style = view.getComputedStyle(e);
+        const touch = style.touchAction || "auto";
+        if (touch !== "auto" && touch !== "manipulation" && !touch.split(" ").includes(axis))
+          return false;
+        if (e === element) {
+          const overflow = horizontal ? style.overflowX : style.overflowY;
+          return overflow !== "hidden" && overflow !== "clip";
+        }
+      }
+      return false;
     }
     // Different line wrapping puts unnamed text a row or two away from
     // the same screen point. For a hover alone, compare what surrounds
@@ -420,6 +442,8 @@ function mellowTarget(doc, query, guidePort) {
     // check may locate it. Application needs the exact point just checked.
     const locate = sampling && expected && !inserting;
     if (!locate && !allowed(sample.leaf)) return fail("Sensitive");
+    if (pan && (!canPan(sample) || (!expected && !extent(sample.element))))
+      return fail("Control");
     let element = sample.element;
     let node = identity(element, keyboard);
     // At a list edge, a native wheel may move the containing page or
@@ -473,6 +497,7 @@ function mellowTarget(doc, query, guidePort) {
       }
       if (!mapped || mapped.element !== element) return fail("Layout");
       if (!allowed(mapped.leaf)) return fail("Sensitive");
+      if (pan && (!canPan(mapped) || !extent(mapped.element))) return fail("Control");
     }
     if (expected && !equal(node, expected.node)) return fail("Control");
     if (!keyboard && !(box.width > 0 && box.height > 0)) return fail("Layout");

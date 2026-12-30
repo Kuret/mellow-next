@@ -92,6 +92,9 @@ pub enum Purpose {
     // fixed sample. Neither request carries text or keyboard input.
     SampleField,
     InsertSample,
+    // Native touch after the finger has moved beyond the tap threshold.
+    PanX,
+    PanY,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
