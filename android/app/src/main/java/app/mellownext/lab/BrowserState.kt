@@ -426,9 +426,14 @@ internal class BrowserState(
         observe()
     }
 
-    private fun update(neighbor: String? = null) {
-        side = core.readSidebar(side.spaceId, side)
-        selection.prune(side, folded)
+    private fun update(neighbor: String? = null, following: Boolean = false) {
+        val space = side.spaceId
+        val page = selected.takeIf { following || current?.recovered == false }
+        side = core.readSidebar(space, side, page)
+        if (!side.locked && space != side.spaceId) {
+            selection.clear()
+            if (page != null && row != null) save()
+        } else selection.prune(side, folded)
         if (selected !in recovered && row == null) {
             // Reuse a pane that was already on screen. Selecting through
             // select() would load pages that only just came into view.
@@ -471,7 +476,7 @@ internal class BrowserState(
             }
         }
         val hidden = side.locked
-        update(neighbor)
+        update(neighbor, following = selected in follow)
         if (!side.locked && follow.isNotEmpty())
             panes
                 .filter { it in follow }

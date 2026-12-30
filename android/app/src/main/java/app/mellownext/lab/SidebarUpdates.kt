@@ -5,8 +5,12 @@ import app.mellownext.core.Sidebar
 
 // The cursor and rows always travel together. Reuse an immutable slice
 // only after the core confirms its node, ancestors and layout still match.
-internal fun Session.readSidebar(space: String, previous: Sidebar? = null): Sidebar {
-    val patch = workspacePatch(space, previous?.cursor.orEmpty())
+internal fun Session.readSidebar(
+    space: String,
+    previous: Sidebar? = null,
+    page: String? = null,
+): Sidebar {
+    val patch = pageWorkspacePatch(space, previous?.cursor.orEmpty(), page)
     val next = patch.fresh
     if (patch.runs.isEmpty()) return next
     val old = checkNotNull(previous).rows

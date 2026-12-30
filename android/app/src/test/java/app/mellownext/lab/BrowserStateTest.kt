@@ -724,7 +724,7 @@ class BrowserStateTest {
     }
 
     @Test
-    fun aPeerCloseNeverSelectsAHiddenPaneOrFollowsAMove() = runBrowser {
+    fun aPeerCloseNeverSelectsAHiddenPane() = runBrowser {
         // A phone shows one pane. Closing it still leads to the start page.
         val a = openTab("one.test")
         val b = openTab("two.test")
@@ -752,17 +752,23 @@ class BrowserStateTest {
         assertEquals("", selected)
         assertNotNull(side.item(e))
 
-        // A tab moved to another Space is still open. The selection doesn't follow or jump.
+        // Moving the focused tab out of the split leaves its live page selected.
         val home = side.spaceId
         val f = openTab("six.test")
         val g = openTab("seven.test")
         split(f, g)
         drain()
         assertEquals(listOf(f, g), panes)
-        core.relocate(f, DropTarget.SPACE, core.createSpace("Elsewhere"))
+        val elsewhere = core.createSpace("Elsewhere")
+        val kept = requireNotNull(tabs[f])
+        core.relocate(f, DropTarget.SPACE, elsewhere)
         observe()
-        assertEquals("", selected)
-        assertEquals(home, side.spaceId)
+        assertEquals(f, selected)
+        assertSame(kept, current)
+        assertEquals(elsewhere, side.spaceId)
+        assertNull(layout)
+        assertNull(side.item(g))
+        changeSpace(home)
         assertNotNull(side.item(g))
 
         // A close made on this device keeps its own companion rule.
@@ -772,6 +778,42 @@ class BrowserStateTest {
         closeTab(b)
         drain()
         assertEquals(g, selected)
+    }
+
+    @Test
+    fun aLiveEssentialFollowsItsNewSpaceWithoutReloadingOrLosingADraft() = runBrowser {
+        val home = side.spaceId
+        val elsewhere = core.createSpace("Elsewhere")
+        val tab = openTab("map.test")
+        val page = requireNotNull(current)
+        page.committed(page.url, true)
+        page.finished(true)
+        drain()
+        core.relocate(tab, DropTarget.ESSENTIALS, "")
+        observe()
+        changeSpace(elsewhere)
+        select(tab)
+        drain()
+        page.userInput()
+        assertSame(page, current)
+        assertEquals(elsewhere, side.spaceId)
+        core.relocate(tab, DropTarget.SPACE, home)
+        observe()
+        assertEquals(home, side.spaceId)
+        assertEquals(tab, selected)
+        assertSame(page, current)
+        assertTrue(page.edited && page.alive && !page.recovered)
+        drain()
+        assertEquals(home, core.preferences().spaceId)
+        assertEquals(tab, core.preferences().selectedTab)
+
+        // A background move must leave the page in front alone.
+        val next = openTab("guide.test")
+        core.relocate(tab, DropTarget.SPACE, elsewhere)
+        observe()
+        assertEquals(home, side.spaceId)
+        assertEquals(next, selected)
+        assertNull(side.item(tab))
     }
 
     @Test
