@@ -65,7 +65,7 @@ impl Tab {
             let config = WKWebViewConfiguration::new(mtm);
             config.setWebsiteDataStore(&partition.data);
             let network = Network::prepare_tab(&config, address, mtm, port.clone())
-                .context("WebKit can open HTTPS links and local test pages here.")?;
+                .context("WebKit couldn’t open this address. Use HTTPS or a local test page.")?;
             let frame = NSRect::new(NSPoint::ZERO, size(bounds));
             let view =
                 WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config);

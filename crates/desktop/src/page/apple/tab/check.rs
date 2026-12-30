@@ -27,7 +27,7 @@ const LIMIT: Duration = Duration::from_secs(40);
 pub fn check_webkit_tabs() -> ExitCode {
     match autoreleasepool(|_| run()) {
         Ok(()) => {
-            println!("WebKit · Tab checks passed. Both test stores were removed.");
+            println!("WebKit · Tab checks passed. Removed both test stores.");
             ExitCode::SUCCESS
         }
         Err(reason) => {
@@ -129,7 +129,7 @@ fn exercise(site: &Probe, ordinary: &Store, isolated: &Store) -> Result<()> {
         let called = Cell::new(false);
         let busy = store.erase_with_apple_webkit(|_| {
             called.set(true);
-            anyhow::bail!("An active WebKit store reached cleanup.")
+            anyhow::bail!("Cleanup ran while a WebKit tab still held the store.")
         });
         ensure!(
             busy.is_err() && !called.get(),

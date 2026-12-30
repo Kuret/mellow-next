@@ -80,7 +80,7 @@ impl Endpoint {
         }
         if q.requests.len() >= LIMIT {
             drop(q);
-            self.fail("WebKit couldn’t keep up. Reload the page to try again.");
+            self.fail("WebKit received too many commands. Reload the page to try again.");
             return;
         }
         if let Request::Hidden(hidden) = request {

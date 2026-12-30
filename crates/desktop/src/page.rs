@@ -460,7 +460,7 @@ impl Page {
                     #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
                     ("Chromium", Some(profile)) if ublock => profile.chromium_ubo(path, url, size),
                     #[cfg(not(target_os = "linux"))]
-                    ("WebKit", _) => Err(anyhow::anyhow!("WebKit requires a native view here.")),
+                    ("WebKit", _) => Err(anyhow::anyhow!("This build can’t open WebKit in a tab.")),
                     (_, Some(profile)) => profile.chromium(path, url, size, true),
                     (_, None) => mellow_host::browse(path, url, size, true),
                 }

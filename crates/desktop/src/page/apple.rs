@@ -69,7 +69,7 @@ impl Storage {
             let data = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&name, mtm) };
             ensure!(
                 unsafe { data.isPersistent() && data.identifier().as_ref() == Some(&name) },
-                "WebKit could not open this Space’s site data."
+                "WebKit couldn’t open this Space’s site data."
             );
             Partition {
                 data,
@@ -80,7 +80,7 @@ impl Storage {
             let data = unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
             ensure!(
                 unsafe { !data.isPersistent() && data.identifier().is_none() },
-                "WebKit could not open temporary site data."
+                "WebKit couldn’t open temporary site data."
             );
             Partition { data, _lease: None }
         };
