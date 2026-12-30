@@ -36,6 +36,40 @@ fn webkit_saved_profile() -> Result<()> {
     partitions::saved_profile(launch)
 }
 
+pub(super) const LAST_WRITE: &str = r#"<!doctype html><script>
+    const previous = localStorage.getItem('trail') ?? 'empty';
+    const step = location.hash.slice(1);
+    if (step === 'erase') localStorage.removeItem('trail');
+    else if (step !== 'read') localStorage.setItem('trail', step);
+    document.title = 'Previous ' + previous;
+</script>"#;
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_last_local_write_survives_shutdown() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let dir = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    for (step, before) in [
+        ("lake", "empty"),
+        ("hill", "lake"),
+        ("erase", "hill"),
+        ("read", "empty"),
+    ] {
+        let mut profile = SiteData::saved(store.clone());
+        let host = launch(
+            &mut profile,
+            format!("{}/last-write#{step}", site.origin),
+            Size::new(720, 460),
+        )?;
+        // Tear down the whole profile immediately after the synchronous
+        // change. No further page work should be needed to save it.
+        Tab { host, seen: vec![] }.title(&format!("Previous {before}"))?;
+    }
+    store.erase()?;
+    Ok(())
+}
+
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_page() -> Result<()> {

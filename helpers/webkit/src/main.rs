@@ -27,6 +27,12 @@ fn version() -> (u32, u32, u32) {
     )
 }
 
+// The supervisor stops reading when it asks us to exit. Late UI callbacks
+// must not abort the storage drain with a broken-pipe error.
+thread_local! {
+    static CLOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[derive(Clone, Copy)]
 struct Output(ViewId);
 
@@ -38,6 +44,9 @@ impl Output {
     }
 
     fn write(self, packet: Option<Packet>) {
+        if CLOSING.get() {
+            return;
+        }
         if (ProfileReply { id: self.0, packet })
             .write(&mut io::stdout().lock())
             .is_err()
@@ -211,6 +220,12 @@ fn main() -> Result<()> {
             }
         }
         heartbeat.remove();
+        if saved.is_some() && last_id.is_some() {
+            CLOSING.set(true);
+            targets.borrow_mut().clear();
+            pages.clear();
+            session::finish_writes(&network).await;
+        }
         Ok(())
     })
 }

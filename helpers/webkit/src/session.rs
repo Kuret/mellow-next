@@ -2,8 +2,26 @@ use anyhow::{Context, Result, ensure};
 use std::{env, fs, path::Path};
 use webkit6::{
     CookiePersistentStorage, NetworkSession, TLSErrorsPolicy, UserContentFilter,
-    UserContentFilterStore, glib,
+    UserContentFilterStore, WebsiteDataTypes, glib,
 };
+
+// WebKitGTK has no public flush call. With 2.54.6 the network process
+// batches localStorage changes for 500 ms. Keep pumping the main loop
+// after closing the views, then let already queued storage work finish
+// before the supervisor reaps this helper's process group. Fetch is a
+// round trip to that queue, not a request to commit a transaction.
+pub async fn finish_writes(session: &NetworkSession) {
+    use std::time::Duration;
+
+    glib::timeout_future(Duration::from_millis(650)).await;
+    if let Some(manager) = session.website_data_manager() {
+        let _ = glib::future_with_timeout(
+            Duration::from_secs(2),
+            manager.fetch_future(WebsiteDataTypes::LOCAL_STORAGE),
+        )
+        .await;
+    }
+}
 
 fn utf8(path: &Path) -> Result<&str> {
     path.to_str()

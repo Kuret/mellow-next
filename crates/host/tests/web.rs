@@ -160,6 +160,8 @@ impl Site {
                         "/case/guide" => webkit::guide_scroll_check(),
                         #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
                         "/read-controls" => include_bytes!("web/read-controls.html").to_vec(),
+                        #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
+                        "/last-write" => webkit::LAST_WRITE.as_bytes().to_vec(),
                         "/sign-in" => sign_in::form(&remote).into_bytes(),
                         "/sign-in-frame" => sign_in::FRAME.as_bytes().to_vec(),
                         "/sign-in-autofocus" => sign_in::AUTOFOCUS.as_bytes().to_vec(),
