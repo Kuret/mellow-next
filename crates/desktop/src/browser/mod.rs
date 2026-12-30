@@ -475,8 +475,9 @@ impl Browser {
         pages.sort_by_key(|(_, page)| std::cmp::Reverse(page.touched));
         pages
     }
-    fn preserve(&mut self, id: &str, page: Page) -> String {
+    fn preserve(&mut self, id: &str, mut page: Page) -> String {
         debug_assert!(page.document.detached());
+        page.leave_fullscreen();
         self.recovery += 1;
         let kept = format!("local-{}", self.recovery);
         if let Some(icon) = self.icons.remove(id) {
