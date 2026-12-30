@@ -130,8 +130,14 @@ impl Monitor {
         }
     }
 
-    pub fn interrupted(&self, error: &anyhow::Error) {
-        self.0.lock().unwrap().interruption = Some(error.into());
+    pub fn interrupted(&self, error: &anyhow::Error) -> Interruption {
+        let cause = error.into();
+        self.set_interruption(Some(cause));
+        cause
+    }
+
+    pub fn set_interruption(&self, cause: Option<Interruption>) {
+        self.0.lock().unwrap().interruption = cause;
     }
 
     pub fn response(&self, sent: Option<Instant>) {

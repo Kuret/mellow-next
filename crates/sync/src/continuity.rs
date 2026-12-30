@@ -1,7 +1,7 @@
 //! The relay is shared by ordinary and isolated Spaces. A restored copy can
 //! be missing just one stream. Share only opaque positions and the decision
 //! across connections. Neither the browser model nor a Space key is needed.
-use crate::client::Shared;
+use crate::{Interruption, client::Shared};
 use mellow_wire::{Id, Position, Seq, Stop, Stream};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -9,7 +9,7 @@ use tokio::sync::watch;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Check {
-    Waiting,
+    Waiting(Option<Interruption>),
     Ready,
     Paused(Stop),
 }
@@ -31,7 +31,7 @@ impl Shared {
             let initial = if self.parent.is_some() {
                 Check::Ready
             } else {
-                Check::Waiting
+                Check::Waiting(None)
             };
             Continuity {
                 decision: watch::channel(initial).0,
@@ -42,10 +42,24 @@ impl Shared {
         })
     }
 
+    // Until the ordinary stream has verified this server, the other streams
+    // can't dial it. Report why they're waiting without copying contact times
+    // or letting a later failure affect a stream that can already connect.
+    pub fn waiting_for_account(&self, cause: Interruption) {
+        if self.parent.is_none() {
+            self.continuity().decision.send_if_modified(|check| {
+                let Check::Waiting(last) = check else {
+                    return false;
+                };
+                last.replace(cause) != Some(cause)
+            });
+        }
+    }
+
     pub fn verified_account(&self) {
         if self.parent.is_none() {
             self.continuity().decision.send_if_modified(|check| {
-                if *check != Check::Waiting {
+                if !matches!(check, Check::Waiting(_)) {
                     return false;
                 }
                 *check = Check::Ready;
@@ -79,7 +93,7 @@ impl Shared {
 pub(crate) struct Switch<'a>(&'a Continuity);
 impl Switch<'_> {
     pub fn confirmed(&self) {
-        self.0.decision.send_replace(Check::Waiting);
+        self.0.decision.send_replace(Check::Waiting(None));
     }
 }
 impl Drop for Switch<'_> {

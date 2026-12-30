@@ -92,8 +92,13 @@ async fn active_network(
                 }
                 continue;
             }
-            Check::Waiting if shared.parent.is_some() => {
-                shared.status(Connection::Connecting);
+            Check::Waiting(cause) if shared.parent.is_some() => {
+                shared.monitor.set_interruption(cause);
+                shared.status(if cause.is_some() {
+                    Connection::Retrying
+                } else {
+                    Connection::Connecting
+                });
                 tokio::select! {
                     _ = changes.changed() => (),
                     _ = online.changed() => (),
@@ -136,7 +141,8 @@ async fn active_network(
                 }
             }
             Err(error) => {
-                shared.monitor.interrupted(&error);
+                let cause = shared.monitor.interrupted(&error);
+                shared.waiting_for_account(cause);
                 if shared.view.borrow().connection == Connection::Connected {
                     wait = 100;
                 }

@@ -344,6 +344,57 @@ fn isolated_spaces_keep_history_essentials_and_closed_tabs_in_their_own_partitio
 }
 
 #[test]
+fn isolated_tabs_report_an_unreachable_relay_before_the_first_sync() {
+    let dir = tempdir().unwrap();
+    let (service, task, a, b) = paired(dir.path());
+    let endpoint = read_profile(&a.files.source).unwrap().endpoint.clone();
+    let address = endpoint
+        .strip_prefix("ws://")
+        .unwrap()
+        .strip_suffix("/v1/live")
+        .unwrap();
+    drop((a, b));
+    task.abort();
+    drop(service);
+
+    let root = Session::desktop(&dir.path().join("laptop"), None).unwrap();
+    wait_for("the first missed connection", || {
+        root.sync_details().contains("Couldn’t reach")
+    });
+    let child = root.create_isolated(NAME.into()).unwrap();
+    child.open_url(String::new(), LINK.into()).unwrap();
+    wait_for("the isolated Space to report the failed connection", || {
+        child.sidebar().status == "Reconnecting"
+    });
+    assert!(child.sync_details().contains("Couldn’t reach"));
+    assert!(child.sync_details().contains("No server response"));
+    assert!(child.sidebar().pending > 0);
+
+    let service = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let listener = service
+        .block_on(tokio::net::TcpListener::bind(address))
+        .unwrap();
+    let relay = mellow_relay::Log::open(&dir.path().join("relay.sqlite")).unwrap();
+    let task = service.spawn(async move {
+        axum::serve(listener, mellow_relay::router(relay))
+            .await
+            .unwrap();
+    });
+    root.network_changed();
+    wait_for("the isolated edit to reach the restored connection", || {
+        child.sidebar().status == "Live" && child.sidebar().pending == 0
+    });
+    assert!(child.sync_details().contains("Server responded"));
+    assert!(!child.sync_details().contains("Couldn’t reach"));
+    assert_eq!(child.sidebar().rows[0].url, LINK);
+    task.abort();
+}
+
+#[test]
 fn isolated_replicas_sync_without_a_password_or_an_ordinary_copy() {
     let dir = tempdir().unwrap();
     let (service, task, a, b) = paired(dir.path());
