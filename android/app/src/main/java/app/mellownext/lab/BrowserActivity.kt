@@ -28,7 +28,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.*
@@ -299,6 +301,13 @@ class BrowserActivity : ComponentActivity() {
                                     )
                                 }
                                 owner.link?.let { page ->
+                                    if (awake && !busy && owner.linkError == null) {
+                                        LaunchedEffect(page, state) {
+                                            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                                                owner.watchLink(page)
+                                            }
+                                        }
+                                    }
                                     DeviceLinkDialog(
                                         state.core,
                                         page,

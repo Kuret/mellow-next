@@ -212,6 +212,43 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
         }
     }
 
+    suspend fun watchLink(page: DeviceLink) {
+        val window = partitions ?: return
+        when (page.step) {
+            LinkStep.SHARE,
+            LinkStep.VERIFY,
+            LinkStep.SENT -> Unit
+            else -> return
+        }
+        fun waiting() =
+            page === link &&
+                !busy &&
+                linkError == null &&
+                window === partitions &&
+                window.current === window.root &&
+                !window.root.side.locked
+
+        var seconds = 3L
+        repeat(120) {
+            delay(seconds * 1000)
+            if (!waiting()) return
+            val progress =
+                try {
+                    withContext(Dispatchers.IO) { window.root.core.linkReady(page.id, page.step) }
+                } catch (e: LabException) {
+                    if (e !is LabException.LinkOffline && e !is LabException.LinkBusy) return
+                    seconds = (seconds * 2).coerceAtMost(30L)
+                    return@repeat
+                }
+            if (progress) {
+                currentCoroutineContext().ensureActive()
+                if (waiting()) changeLink(page, LinkCommand.NEXT, "")
+                return
+            }
+            seconds = 5L
+        }
+    }
+
     fun changeLink(page: DeviceLink, action: LinkCommand, value: String) {
         val window = partitions ?: return
         if (page !== link || !canLink(window)) return
