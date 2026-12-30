@@ -81,6 +81,12 @@ A video’s full-screen button hides the sidebar and other panes. Leave full scr
 
 A new tab from another device appears in the sidebar. Select it to load the page. If you’re already viewing that tab, it follows the new address automatically, even in a split. A background tab waits until you select it. A redirect during that automatic load stays on this device and does not change the shared address.
 
+If another device moves the page you’re reading to another ordinary Space, this device switches to that Space. The page stays open with your scroll position and any draft. Moving a background tab leaves your view alone.
+
+If another device closes the selected tab in a split, a pane that was already visible takes its place. If you had unsaved edits, the draft stays selected under **Recovered on this device**.
+
+On a Fold or iPad, resizing a split on another device keeps the same two panes in view.
+
 **Forms on desktop** · When a site redirects you after a POST, the form result address stays on this device. Following an ordinary link shares the new address. Gecko also keeps a redirected form local when it can’t verify the original method.
 
 On Android, Chromium shares a redirected address only when System WebView can confirm the original request was a GET. If it can’t confirm the method, the page still opens. The address stays local until you follow an ordinary link.
