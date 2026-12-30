@@ -139,6 +139,23 @@ impl Session {
         })
     }
 
+    /// A preference can change without a navigation. Check both against
+    /// the current tab before letting a replacement publish its first page.
+    pub fn engine_for_visit(&self, tab: String, revision: String) -> Option<String> {
+        let id: Id = tab.parse().ok()?;
+        let snap = self.visible_snapshot();
+        let model = snap.model.as_ref()?;
+        if model.tab(id)?.url.revision.to_string() != revision {
+            return None;
+        }
+        let requested = if self.vault.is_some() {
+            model.requested_with_default(id, self.inherited_engine())
+        } else {
+            model.requested(id)
+        };
+        Some(crate::sidebar::name(requested))
+    }
+
     /// The shell opens an engine only in response to a local gesture. Blank targets
     /// create a new tab. An existing tab always supplies the revision it displayed.
     pub fn open_url(&self, space: String, url: String) -> Result<Visit, LabError> {
@@ -321,6 +338,36 @@ impl Session {
 mod tests {
     use super::*;
     use crate::Action;
+
+    #[test]
+    fn a_switch_checks_the_current_preference_for_the_same_visit() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let visit = s
+            .open_url("".into(), "https://example.test/lake".into())
+            .unwrap();
+        let requested = || s.engine_for_visit(visit.id.clone(), visit.navigation_id.clone());
+        assert_eq!(requested().as_deref(), Some("Inherit"));
+        s.perform(Action::GlobalEngine, "".into(), "Gecko".into())
+            .unwrap();
+        assert_eq!(requested().as_deref(), Some("Gecko"));
+        s.perform(Action::SpaceEngine, s.sidebar().space_id, "Chromium".into())
+            .unwrap();
+        assert_eq!(requested().as_deref(), Some("Chromium"));
+        s.perform(Action::TabEngine, visit.id.clone(), "WebKit".into())
+            .unwrap();
+        assert_eq!(requested().as_deref(), Some("WebKit"));
+        let next = s
+            .navigate(
+                visit.id.clone(),
+                visit.navigation_id.clone(),
+                "https://example.test/pier".into(),
+            )
+            .unwrap();
+        assert!(requested().is_none());
+        s.lock().unwrap();
+        assert!(s.engine_for_visit(next.id, next.navigation_id).is_none());
+    }
 
     #[test]
     fn page_links_are_new_neighbours_with_one_explicit_engine_choice() {
