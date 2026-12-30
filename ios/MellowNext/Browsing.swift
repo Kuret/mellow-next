@@ -296,8 +296,10 @@ final class Browsing {
   var upload: SiteUpload? { didSet { if upload != nil { offeredLink = nil } } }
   var download: FileDownload? { didSet { if download != nil { offeredLink = nil } } }
   var pendingMoves: [AddressMove] = []
+  @ObservationIgnored private var sheetGeneration: UInt64 = 0
   var sheet: Panel? {
     didSet {
+      if oldValue != sheet { sheetGeneration &+= 1 }
       if oldValue == .copyLocal && sheet != .copyLocal { cancelLocalCopy() }
       if oldValue == .keep && sheet != .keep { offered = nil }
       if sheet != nil { cancelRequests() }
@@ -682,21 +684,19 @@ final class Browsing {
     let row = self.row.flatMap { row in
       row.id == tab && session.currentVisit(tab: row.id) != nil ? row : nil
     }
-    // Keep New tab open until the write succeeds. A peer can remove
-    // its original Space even between the last refresh and this save.
-    let editor = origin == nil ? nil : sheet
-    if editor != nil {
-      guard !openingTab else { return }
-      openingTab = true
-    } else {
-      sheet = nil
-    }
+    // Keep the editor open until the write succeeds. A peer can close the
+    // tab or remove its Space even between the last refresh and this save.
+    let editor = origin == nil && tab == nil ? nil : sheet
+    let generation = sheetGeneration
+    if editor != nil && openingTab { return }
     reveal = false
     if row != nil, let page = active, page.failure == nil, let driver = page.driver {
+      sheet = nil
       page.document?.localAction()
       driver.load(dest.url)
       return
     }
+    if editor == nil { sheet = nil } else { openingTab = true }
     write(onFinish: { [weak self] in
       if editor != nil { self?.openingTab = false }
     }, { core in
@@ -708,7 +708,15 @@ final class Browsing {
       guard let self else { return }
       if let row { drop(row.id) }
       if let editor {
-        guard sheet == editor else { return }
+        guard sheet == editor && generation == sheetGeneration else {
+          // The address is saved. Load it if its pane is still visible, but
+          // leave the current focus and any newer panel alone.
+          if let row {
+            update()
+            if panes.contains(row.id) { stage(row.id) }
+          }
+          return
+        }
         sheet = nil
       }
       if origin != nil { choose(space) }

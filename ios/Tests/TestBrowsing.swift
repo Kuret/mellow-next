@@ -1033,6 +1033,84 @@ private func exerciseAddressTarget() async throws {
     precondition(session.currentVisit(tab: b)?.url == "https://lake.test/b")
   }
 
+  // A peer closes the tab after submission, before the queued save runs.
+  // The editor keeps its input. A retry opens a new tab, not the neighbor.
+  do {
+    let (a, b) = try await edit()
+    let kept = browser.pages[b]!
+    kept.input()
+    browser.submit(next, in: a)
+    try session.closeTab(tab: a)
+    await browser.drain()
+    precondition(browser.sheet == .location(a) && browser.selected == b)
+    precondition(browser.message == "This tab or split changed. Try again.")
+    precondition(browser.pages[b] === kept && kept.edited && !kept.closed)
+    precondition(session.currentVisit(tab: b)?.url == "https://lake.test/b")
+    browser.message = nil
+    browser.submit(next, in: a)
+    await browser.drain()
+    openedFresh(besides: [a, b])
+    precondition(session.currentVisit(tab: b)?.url == "https://lake.test/b")
+  }
+
+  // A peer closes the tab before submission and removes its empty Space.
+  // The failed save must not close the editor either.
+  do {
+    let work = try session.createSpace(title: "Work")
+    let tab = try session.openUrl(space: work, url: "https://lake.test/work").id
+    browser.refresh()
+    browser.choose(work)
+    browser.select(tab)
+    await browser.drain()
+    browser.sheet = browser.addressPanel
+    browser.message = nil
+    try session.closeTab(tab: tab)
+    try session.removeSpace(space: work)
+    let count = session.workspace(space: home).rows.count
+    browser.submit(next, in: tab)
+    await browser.drain()
+    precondition(browser.message == "This Space is no longer available.")
+    precondition(browser.sheet == .location(tab) && browser.side.spaceId == home)
+    precondition(session.workspace(space: home).rows.count == count)
+    browser.sheet = nil
+    browser.message = nil
+  }
+
+  // Selecting the neighbor during the save keeps the focus there. The
+  // submitted address still loads in its own pane.
+  do {
+    let (a, b) = try await edit()
+    browser.submit(next, in: a)
+    browser.submit("https://lake.test/duplicate", in: a)
+    precondition(browser.sheet == .location(a))
+    browser.select(b)
+    await browser.drain()
+    precondition(browser.selected == b && browser.panes == [a, b] && browser.sheet == nil)
+    precondition(session.currentVisit(tab: a)?.url == next && browser.pages[a]?.url == next)
+    precondition(session.currentVisit(tab: b)?.url == "https://lake.test/b")
+  }
+
+  // A panel opened during the save stays open with its own input.
+  do {
+    let (a, _) = try await edit()
+    browser.submit(next, in: a)
+    browser.sheet = browser.newTabPanel
+    await browser.drain()
+    precondition(browser.sheet == .newTab(home) && browser.selected == a)
+    precondition(browser.active?.url == next && browser.message == nil)
+  }
+
+  // Reopening the same editor creates a different interaction, too.
+  do {
+    let (a, _) = try await edit()
+    browser.submit(next, in: a)
+    browser.sheet = nil
+    browser.sheet = .location(a)
+    await browser.drain()
+    precondition(browser.sheet == .location(a) && browser.selected == a)
+    precondition(browser.active?.url == next && browser.message == nil)
+  }
+
   // Without a target, the address always opens in a new tab.
   let (a, b) = try await edit()
   browser.submit(next)
