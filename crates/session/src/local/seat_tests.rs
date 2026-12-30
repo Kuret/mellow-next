@@ -1,4 +1,8 @@
-use crate::{Session, layout::Layout};
+use crate::{
+    Session,
+    layout::Layout,
+    peers::{paired, wait_for},
+};
 
 fn tabs<const N: usize>(s: &Session) -> [String; N] {
     std::array::from_fn(|n| {
@@ -172,4 +176,55 @@ fn history_and_a_tab_outside_the_split_reopen_as_plain_tabs() {
     assert_eq!(order(&s)[..3], [full.panes[0].tab.clone(), back.id, c]);
     assert!(s.reopen(String::new()).is_err());
     assert_eq!(s.sidebar().rows.len(), 4);
+}
+
+#[test]
+fn a_close_on_another_device_can_be_undone_into_the_same_pane_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_service, task, desk, phone) = paired(dir.path());
+    let [a, b, c, p, q] = tabs(&desk);
+    desk.split_tabs(a.clone(), b.clone(), false).unwrap();
+    desk.split_tabs(b.clone(), c.clone(), true).unwrap();
+    desk.split_tabs(p.clone(), q.clone(), true).unwrap();
+    let panes = |s: &Session, tab: &String| s.layout(tab.clone()).map_or(0, |l| l.panes.len());
+    wait_for("both splits", || {
+        panes(&phone, &a) == 3 && panes(&phone, &p) == 2
+    });
+    let before = phone.layout(a.clone()).unwrap();
+    desk.close_tab(b.clone()).unwrap();
+    wait_for("the close", || panes(&phone, &a) == 2);
+    let back = phone.reopen(String::new()).unwrap();
+    let after = phone.layout(a.clone()).unwrap();
+    assert_eq!(after.grid_id, before.grid_id);
+    assert_eq!(shape(&after, &back.id, &b), shape(&before, "", ""));
+    assert_eq!(ids(&after, &back.id), ids(&before, &b));
+    wait_for("the restored pane", || {
+        panes(&desk, &back.id) == 3 && phone.sidebar().pending == 0
+    });
+    // The closing device had the same undo. It must not add a second tab.
+    assert!(desk.reopen(String::new()).is_err());
+    // A pair ends on this device while it is locked.
+    let pair = phone.layout(p.clone()).unwrap();
+    phone.lock().unwrap();
+    desk.close_tab(q.clone()).unwrap();
+    wait_for("the second close to leave", || desk.sidebar().pending == 0);
+    phone.unlock().unwrap();
+    wait_for("the second close", || {
+        phone.current_visit(q.clone()).is_none()
+    });
+    assert!(phone.layout(p.clone()).is_none());
+    let back = phone.reopen(String::new()).unwrap();
+    let after = phone.layout(p.clone()).unwrap();
+    assert_ne!(after.grid_id, pair.grid_id);
+    assert_eq!(shape(&after, &back.id, &q), shape(&pair, "", ""));
+    assert_eq!(ids(&after, &back.id), ids(&pair, &q));
+    wait_for("the rebuilt pair", || {
+        panes(&desk, &back.id) == 2 && phone.sidebar().pending == 0
+    });
+    for s in [&desk, &phone] {
+        assert_eq!(s.sidebar().rows.len(), 5);
+        assert_eq!(s.sidebar().conflicts, 0);
+        assert!(s.reopen(String::new()).is_err());
+    }
+    task.abort();
 }

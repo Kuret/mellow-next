@@ -489,11 +489,13 @@ impl PeerChanges {
             if !displaced && replay.is_some() {
                 stack.retain(|entry: &ClosedTab| !entry.displaced || entry.token != Some(revision));
             }
+            let model = replay.map_or(visible, |start| &start.initial);
             if let Some(member) = member {
-                let model = replay.map_or(visible, |start| &start.initial);
                 member.save(tab, id, model, stack);
-            } else {
+            } else if displaced {
                 tab.push(stack);
+            } else {
+                tab.seated(model).push(stack);
             }
         }
         if let Some(stack) = list {
