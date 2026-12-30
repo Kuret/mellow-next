@@ -209,8 +209,17 @@ internal class ChromiumPage(
                                 navigation.isSameDocument,
                                 get,
                                 navigation.didCommitErrorPage(),
+                                page = navigation.page,
+                                traversal =
+                                    navigation.isHistory ||
+                                        navigation.isReload ||
+                                        navigation.isRestore,
                             )
                         }
+                    }
+
+                    override fun onPageDeleted(page: androidx.webkit.Page) {
+                        if (!closed) locations.deleted(page)
                     }
                 },
             )

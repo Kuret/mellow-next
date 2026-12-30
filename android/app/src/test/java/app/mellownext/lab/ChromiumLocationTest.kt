@@ -79,6 +79,76 @@ class ChromiumLocationTest {
     }
 
     @Test
+    fun twoCachedVisitsToTheSameAddressKeepTheirOwnDecisions() {
+        val receipt = Any()
+        val separate = Any()
+        locations.completed(url, false, false, page = receipt)
+        locations.completed(step, true, false, page = receipt)
+        assertEquals(ChromiumLocation.Commit(false, false), locations.visible(step))
+        locations.completed(step, false, true, page = separate)
+        assertEquals(ChromiumLocation.Commit(true, false), locations.visible(step))
+        locations.completed(step, false, true, page = receipt, traversal = true)
+        assertEquals(ChromiumLocation.Commit(false, false), locations.visible(step))
+        locations.completed(review, true, true, page = receipt)
+        assertEquals(ChromiumLocation.Commit(false, true), locations.visible(review))
+        locations.completed(step, false, false, page = separate, traversal = true)
+        assertEquals(ChromiumLocation.Commit(true, false), locations.visible(step))
+    }
+
+    @Test
+    fun anEvictedReceiptNeedsANewDeliberateVisit() {
+        val receipt = Any()
+        locations.completed(url, false, false, page = receipt)
+        locations.completed(step, true, false, page = receipt)
+        locations.deleted(receipt)
+        locations.completed(step, false, true, page = Any())
+        assertEquals(ChromiumLocation.Commit(true, false), locations.visible(step))
+        locations.completed(step + "#back", false, true, page = Any(), traversal = true)
+        assertEquals(ChromiumLocation.Commit(false, false), locations.visible(step + "#back"))
+        locations.completed(url, false, true, traversal = true)
+        assertEquals(ChromiumLocation.Commit(false, false), locations.visible(url))
+        locations.completed(review, false, true, traversal = true)
+        assertEquals(ChromiumLocation.Commit(true, false), locations.visible(review))
+    }
+
+    @Test
+    fun aLateRewriteFromACachedGetCannotChangeTheDisplayedReceipt() {
+        val public = Any()
+        val receipt = Any()
+        locations.completed(url, false, true, page = public)
+        locations.completed(step, false, false, page = receipt)
+        locations.completed(step, true, false, page = public)
+        assertEquals(ChromiumLocation.Commit(false, false), locations.visible(step))
+        locations.completed(review, true, false, page = receipt)
+        assertEquals(ChromiumLocation.Commit(false, true), locations.visible(review))
+        locations.deleted(receipt)
+        assertFalse(locations.belongs(step, review))
+        assertNull(locations.visible(review))
+    }
+
+    @Test
+    fun unknownHistoryAfterManyLocalStepsCannotPublishAnUnprovenVisit() {
+        repeat(150) { index -> locations.completed("$url/$index", false, false) }
+        locations.completed(step, false, true, traversal = true)
+        assertEquals(ChromiumLocation.Commit(false, false), locations.visible(step))
+        locations.completed(step, false, true, traversal = false)
+        assertEquals(ChromiumLocation.Commit(true, false), locations.visible(step))
+    }
+
+    @Test
+    fun deletedOrMismatchedPagesCannotConferPermission() {
+        val item = Any()
+        locations.completed(url, false, true, page = item)
+        locations.deleted(item)
+        locations.completed(url, false, false, page = item, traversal = true)
+        assertEquals(ChromiumLocation.Commit(false, false), locations.visible(url))
+        locations.completed(url, false, true, page = item)
+        val other = "https://other.test/view"
+        locations.completed(other, false, false, page = item, traversal = true)
+        assertEquals(ChromiumLocation.Commit(false, false), locations.visible(other))
+    }
+
+    @Test
     fun aLegacyViewRetainsTheFormButRequiresAnExactRequest() {
         val old = ChromiumLocation(requests, nativeEvents = false)
         requests.request(url, true)
@@ -89,6 +159,11 @@ class ChromiumLocationTest {
         assertEquals(ChromiumLocation.Commit(false, true), old.visible(url))
         old.started()
         requests.request(url, true)
+        assertEquals(ChromiumLocation.Commit(false, false), old.visible(url))
+        requests.open(url)
+        old.started()
         assertEquals(ChromiumLocation.Commit(true, false), old.visible(url))
+        old.started()
+        assertEquals(ChromiumLocation.Commit(false, false), old.visible(url))
     }
 }

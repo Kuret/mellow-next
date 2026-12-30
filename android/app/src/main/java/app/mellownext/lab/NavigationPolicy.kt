@@ -47,6 +47,7 @@ internal class NavigationPolicy {
     fun request(url: String, get: Boolean, redirect: Boolean = false) {
         val source = address(url)
         direct = if (get && !redirect) source else null
+        if (typed != direct) typed = null
         val load = current ?: return
         if (redirect || source != load.first) return
         if (!get) load.blocked = true else if (!load.redirected) load.get = true
@@ -67,6 +68,15 @@ internal class NavigationPolicy {
         val load = current?.takeIf { it.key === key } ?: return false
         current = null
         return load.get && !load.blocked && address(url) == load.target
+    }
+
+    // On older providers a callback for Back can look just like a fresh GET.
+    // Once a local result has used this address, require an explicit loadUrl.
+    @Synchronized
+    fun legacyCommit(url: String, ambiguous: Boolean): Boolean {
+        val requested = typed
+        typed = null
+        return canShare(url) && (!ambiguous || requested == direct)
     }
 
     // Providers without NavigationListener can prove only a direct request.
