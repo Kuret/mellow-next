@@ -55,6 +55,10 @@ impl Browser {
     ) -> Stateful<Div> {
         let p = self.theme;
         let close = area == WindowControlArea::Close;
+        let assist = {
+            let op = op.clone();
+            cx.listener(move |this, _: &(), w, cx| this.run(op.clone(), w, cx))
+        };
         center()
             .id(if area == WindowControlArea::Max {
                 "window-size"
@@ -104,9 +108,14 @@ impl Browser {
                     w.prevent_default();
                 }),
             )
+            // Without its own action, GPUI turns a screen reader's Invoke into
+            // mouse events. The click handler below ignores those on Windows.
+            .when(cfg!(target_os = "windows"), |el| {
+                el.on_a11y_action(AccessibleAction::Click, move |_, w, cx| assist(&(), w, cx))
+            })
             .on_click(cx.listener(move |this, event: &ClickEvent, w, cx| {
                 // Let Windows handle its own non-client button release. GPUI
-                // still delivers keyboard and accessibility activation here.
+                // still delivers keyboard activation here.
                 if !cfg!(target_os = "windows") || !matches!(event, ClickEvent::Mouse(_)) {
                     this.run(op.clone(), w, cx)
                 }
