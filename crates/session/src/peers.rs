@@ -17,25 +17,26 @@ pub(super) fn wait_for(what: &str, check: impl Fn() -> bool) {
     }
 }
 
-pub(super) fn paired(
+fn linked<const N: usize>(
     dir: &Path,
+    names: [&str; N],
+    workers: usize,
 ) -> (
     tokio::runtime::Runtime,
     tokio::task::JoinHandle<()>,
-    Arc<Session>,
-    Arc<Session>,
+    [Arc<Session>; N],
 ) {
     let mut relay = Log::create(&dir.join("relay.sqlite")).unwrap();
     let stream = relay.add_stream().unwrap();
     let key = Key::generate();
     let service = Builder::new_multi_thread()
-        .worker_threads(2)
+        .worker_threads(workers)
         .enable_all()
         .build()
         .unwrap();
     let listener = service.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
     let endpoint = format!("ws://{}/v1/live", listener.local_addr().unwrap());
-    let mut enroll = |name: &str| {
+    let peers = names.map(|name| {
         let (device, token) = relay.enroll(stream).unwrap();
         let credential = Profile {
             endpoint: endpoint.clone(),
@@ -48,16 +49,39 @@ pub(super) fn paired(
             serde_json::to_vec(&credential).unwrap(),
         )
         .unwrap()
-    };
-    let a = enroll("laptop");
-    let b = enroll("phone");
+    });
     let task = service.spawn(async move {
         axum::serve(listener, mellow_relay::router(relay))
             .await
             .unwrap()
     });
-    wait_for("the two peers", || {
-        a.sidebar().connected && b.sidebar().connected
+    wait_for("the peers", || {
+        peers.iter().all(|peer| peer.sidebar().connected)
     });
+    (service, task, peers)
+}
+
+pub(super) fn paired(
+    dir: &Path,
+) -> (
+    tokio::runtime::Runtime,
+    tokio::task::JoinHandle<()>,
+    Arc<Session>,
+    Arc<Session>,
+) {
+    let (service, task, [a, b]) = linked(dir, ["laptop", "phone"], 2);
     (service, task, a, b)
 }
+
+pub(super) fn five(
+    dir: &Path,
+) -> (
+    tokio::runtime::Runtime,
+    tokio::task::JoinHandle<()>,
+    [Arc<Session>; 5],
+) {
+    linked(dir, ["fold", "linux", "macos", "windows", "ios"], 4)
+}
+
+#[cfg(test)]
+mod five_tests;
