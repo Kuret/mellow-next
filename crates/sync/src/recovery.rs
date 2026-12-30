@@ -1,6 +1,8 @@
 //! Device-local undo uses the last visible address in this encrypted stream.
 //! Only this device keeps the undo stack and the addresses it lost during replay.
 pub mod reviews;
+#[cfg(test)]
+mod seat_tests;
 mod selection;
 use crate::records::LocalRecords;
 use anyhow::{Context, Result, ensure};
@@ -37,6 +39,68 @@ pub struct ClosedTab {
     pub split: Option<Pane>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     incoming: Option<Member>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seat: Option<Seat>,
+}
+
+/// The split one tab left when it closed on its own, as this device saw it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct Seat {
+    tree: Pane,
+    /// A pair ends with its tab and leaves no layout to compare. Only the
+    /// exact tombstones of that close show that its sibling stayed alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alone: Option<Id>,
+}
+
+fn tombstones(tab: Id, closed: &BTreeSet<Id>) -> Id {
+    let bytes: Vec<u8> = closed.iter().flat_map(|id| id.into_bytes()).collect();
+    Id::new_v5(&tab, &bytes)
+}
+
+/// Put a restored tab where the old one was. Its pane and the divider that
+/// collapsed with it get new IDs. Every other pane and divider keeps its own.
+fn rebind(tree: &mut Pane, old: Id, fresh: Id) -> Option<Id> {
+    let Pane::Split {
+        divider,
+        first,
+        second,
+        ..
+    } = tree
+    else {
+        return None;
+    };
+    let mut seated = false;
+    let mut roots = [Id::nil(); 2];
+    for (root, side) in roots.iter_mut().zip([first, second]) {
+        *root = match &mut **side {
+            Pane::Tab { pane, tab } if *tab == old => {
+                seated = true;
+                *tab = fresh;
+                *pane = Id::new_v5(&fresh, b"restored-pane-v1");
+                *pane
+            }
+            Pane::Tab { pane, .. } => *pane,
+            Pane::Split { divider, .. } => *divider,
+        };
+    }
+    if seated {
+        *divider = Id::new_v5(&roots[0], roots[1].as_bytes());
+        return Some(*divider);
+    }
+    let Pane::Split { first, second, .. } = tree else {
+        return None;
+    };
+    rebind(first, old, fresh)
+        .or_else(|| rebind(second, old, fresh))
+        .map(|_| root(tree))
+}
+
+fn root(tree: &Pane) -> Id {
+    match tree {
+        Pane::Tab { pane, .. } => *pane,
+        Pane::Split { divider, .. } => *divider,
+    }
 }
 
 impl ClosedTab {
@@ -71,9 +135,66 @@ impl ClosedTab {
             original: Some(id),
             split: None,
             incoming: None,
+            seat: None,
             renamed: tab.renamed,
             title: model.label(id).unwrap_or_default().to_owned(),
             url: tab.url.value.clone(),
+        })
+    }
+
+    /// Remember the split around a tab that closes on its own. A selection
+    /// keeps its own record of the splits it closed in full.
+    pub fn seated(mut self, model: &Model) -> Self {
+        let Some(id) = self.original else {
+            return self;
+        };
+        self.seat = model
+            .grids
+            .iter()
+            .find(|(_, grid)| grid.tree.contains(id))
+            .map(|(grid, found)| {
+                let pair = matches!(found.tree.clone().detach(id), Some(Pane::Tab { .. }));
+                Seat {
+                    tree: found.tree.clone(),
+                    alone: pair.then(|| {
+                        let mut closed = model.closed.clone();
+                        closed.extend([id, *grid]);
+                        tombstones(id, &closed)
+                    }),
+                }
+            });
+        self
+    }
+
+    /// The layout command that puts the restored tab back in its pane, only
+    /// while every other pane, divider and size is exactly as the close left
+    /// it. Never guess from the tabs alone, and never replace a changed split.
+    pub fn reseat(&self, model: &Model, fresh: Id) -> Option<Command> {
+        let seat = self.seat.as_ref()?;
+        let old = self.original?;
+        let space = self.at.space;
+        let mut tree = seat.tree.clone();
+        let top = rebind(&mut tree, old, fresh)?;
+        let (id, prior) = match seat.tree.clone().detach(old)? {
+            rest @ Pane::Split { .. } => {
+                let (id, grid) = model.grids.iter().find(|(_, grid)| grid.tree == rest)?;
+                (grid.space == space).then_some((*id, Some(grid.revision)))?
+            }
+            Pane::Tab { tab, .. } => {
+                if seat.alone != Some(tombstones(old, &model.closed))
+                    || model.space_of(tab) != Some(space)
+                    || model.grids.values().any(|grid| grid.tree.contains(tab))
+                {
+                    return None;
+                }
+                (Id::new_v5(&top, b"restored-grid-v1"), None)
+            }
+        };
+        Some(Command::Grid {
+            id,
+            space,
+            prior,
+            tree: Some(tree),
         })
     }
 
