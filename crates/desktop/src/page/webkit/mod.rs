@@ -12,6 +12,36 @@ pub(super) fn allowed(url: &str) -> bool {
     policy::Site::from_url(url).is_some()
 }
 
+#[cfg(any(test, all(target_os = "macos", feature = "native-webkit")))]
+fn numeric_version(value: &str) -> Option<String> {
+    let parts: Vec<_> = value.split('.').collect();
+    if parts.len() < 2
+        || parts
+            .iter()
+            .any(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let version = parts[..parts.len().min(4)].join(".");
+    (version.len() <= 40).then_some(version)
+}
+
+#[cfg(test)]
+#[test]
+fn webkit_builds_fit_the_browser_version_field() {
+    for version in ["26.2", "20620.2.4.11.5", "620.2.4.11.5.1"] {
+        let version = numeric_version(version).unwrap();
+        assert!(mellow_host::WebEvent::Version(version).valid());
+    }
+    assert_eq!(
+        numeric_version("20620.2.4.11.5").as_deref(),
+        Some("20620.2.4.11")
+    );
+    for input in ["", "17", "17.a", "17.2.", "12.3.4.5.bad", "1..2"] {
+        assert!(numeric_version(input).is_none());
+    }
+}
+
 #[cfg(all(target_os = "macos", feature = "native-webkit"))]
 pub(super) fn version() -> String {
     use objc2::ClassType;
@@ -23,8 +53,9 @@ pub(super) fn version() -> String {
         if let Some(value) = bundle.objectForInfoDictionaryKey(&NSString::from_str(key))
             && let Some(s) = value.downcast_ref::<NSString>()
             && (1..=64).contains(&s.length())
+            && let Some(number) = numeric_version(&s.to_string())
         {
-            return s.to_string();
+            return number;
         }
     }
     "WKWebView".into()
