@@ -2,11 +2,13 @@ import io
 import json
 import os
 import runpy
+import socket
+import subprocess as sp
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 scripts = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(scripts), *sys.path]):
@@ -336,6 +338,132 @@ class TestBrowserTiming(unittest.TestCase):
             for i in range(2 * count):
                 seen.add((timing["resume_receiver"](i, count), i % 2))
             self.assertEqual(seen, {(n, k) for n in range(count) for k in (0, 1)})
+
+    def wake(self, frames, *, opening=True, peer=None):
+        self.trace = io.StringIO()
+        views = {"blank": (set(), set()), "torn": (self.label, self.label)}
+        views["old"], views["new"] = (
+            (self.empty, self.inserted) if opening else (self.inserted, self.empty)
+        )
+        shots = [(at * 1000, 5, [views[peer or "new"], views[name]]) for at, name in frames]
+        return timing["wake_action"](
+            self.trace, 1, 1, "open" if opening else "close", [self.label] * 2,
+            Mock(), {"missed": 200}, sample=lambda _: shots.pop(0), start=0,
+        )
+
+    def test_wake_times_local_state_and_catch_up_separately(self):
+        for opening in (True, False):
+            row = self.wake(
+                [(9, "blank"), (40, "old"), (60, "old"), (390, "new"), (100390, "new")], opening=opening
+            )
+            self.assertEqual(row["first_visible"], "local")
+            self.assertEqual((row["first_visible_us"], row["caught_up_us"]), (40, 390))
+            self.assertEqual(json.loads(self.trace.getvalue()), row)
+
+    def test_wake_does_not_claim_a_local_frame_it_never_captured(self):
+        row = self.wake([(9, "blank"), (45, "new"), (100045, "new")])
+        self.assertEqual(row["first_visible"], "caught_up")
+        self.assertEqual(row["first_visible_us"], row["caught_up_us"])
+
+    def test_wake_requires_a_fresh_stable_window_after_regression(self):
+        for opening in (True, False):
+            row = self.wake([(40, "new"), (80, "old"), (100, "new"),
+                             (100099, "new"), (100100, "new")], opening=opening)
+            self.assertEqual((row["first_visible"], row["first_visible_us"]), ("caught_up", 40))
+            self.assertEqual(row["caught_up_us"], 100)
+            self.assertEqual(row["samples"], 5)
+
+    def test_wake_transient_current_does_not_succeed_at_timeout(self):
+        late = timing["TIMEOUT_US"]
+        with self.assertRaises(RuntimeError):
+            self.wake([(40, "new"), (80, "old"), (late, "old")])
+        row = json.loads(self.trace.getvalue())
+        self.assertEqual((row["first_visible"], row["first_visible_us"]), ("caught_up", 40))
+        self.assertIsNone(row["caught_up_us"])
+        self.assertTrue(row["timeout"])
+
+    def test_wake_first_counts_distinguish_old_from_caught_up(self):
+        rows = [{"first_visible": "local"}, {"first_visible": "caught_up"},
+                {"first_visible": "caught_up"}]
+        self.assertEqual(timing["wake_first_counts"](rows),
+                         {"first_visible_local": 1, "first_visible_caught_up": 2})
+
+    def test_wake_rejects_unreadable_vanishing_or_missing_edits(self):
+        late = timing["TIMEOUT_US"]
+        for frames, state, timeout in [
+            ([(40, "torn")], "unreadable", False),
+            ([(40, "old"), (60, "torn")], "local", False),
+            ([(40, "old"), (60, "blank")], "local", False),
+            ([(40, "old"), (late, "old")], "local", True),
+            ([(late, "blank")], None, True),
+        ]:
+            with self.subTest(frames=frames):
+                with self.assertRaises(RuntimeError):
+                    self.wake(frames)
+                row = json.loads(self.trace.getvalue())
+                self.assertEqual((row["first_visible"], row["timeout"]), (state, timeout))
+                self.assertIsNone(row["caught_up_us"])
+        with self.assertRaises(RuntimeError):
+            self.wake([(40, "new"), (100040, "new")], peer="old")
+
+    def test_exited_sibling_does_not_hide_the_process_being_suspended(self):
+        children = Mock()
+        children.read_text.return_value = "7 9 10"
+        binary = Path("/test/mellow-desktop")
+        with (
+            patch.object(Path, "glob", return_value=[children]),
+            patch.object(Path, "resolve", side_effect=[FileNotFoundError(), binary, Path("/test/other")]),
+        ):
+            self.assertEqual(timing["renderer_children"](Mock(pid=5), binary), {9})
+
+    def test_wake_observes_a_real_stopped_process_and_its_connection(self):
+        live, stopped = timing["live_connections"], timing["process_stopped"]
+        code = (
+            "import socket,sys; s=socket.create_connection(('127.0.0.1',int(sys.argv[1])));"
+            "print('up',flush=True); sys.stdin.readline(); s.close();"
+            "print('down',flush=True); sys.stdin.readline()"
+        )
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            child = sp.Popen(
+                [sys.executable, "-c", code, str(server.getsockname()[1])],
+                stdin=sp.PIPE, stdout=sp.PIPE, text=True,
+            )
+            with child:
+                try:
+                    self.assertEqual(child.stdout.readline(), "up\n")
+                    self.assertEqual(live(child.pid), 1)
+                    child.stdin.write("\n")
+                    child.stdin.flush()
+                    self.assertEqual(child.stdout.readline(), "down\n")
+                    self.assertEqual(live(child.pid), 0)
+                    parent = Mock(pid=os.getpid())
+                    binary = Path(f"/proc/{child.pid}/exe").resolve(strict=True)
+                    with timing["suspended"](parent, binary, child.pid):
+                        timing["wait_for"](lambda: stopped(child.pid))
+                    timing["wait_for"](lambda: not stopped(child.pid))
+                    self.assertIsNone(child.poll())
+                finally:
+                    child.kill()
+
+    def test_wake_refuses_edits_the_kernel_could_receive(self):
+        trials = timing["wake_trials"]
+        author = Mock()
+        process = Mock(pid=os.getpid())
+        # Connected, offline after the command, then connected once stopped.
+        live = Mock(side_effect=[1, 0, 1])
+        with (
+            patch.dict(
+                trials.__globals__, relay_signal=Mock(), live_connections=live,
+                process_stopped=Mock(return_value=True), suspended=MagicMock(),
+            ),
+            self.assertRaisesRegex(RuntimeError, "reconnected before"),
+        ):
+            trials(
+                None, author, Mock(), [process] * 2, [self.label] * 2, 1, io.StringIO(), {},
+                finder=Mock(), enter=Mock(), toggle=Mock(), wake=Mock(),
+                sample=lambda _: (0, 0, [(set(), set())] * 2),
+            )
+        author.stdin.write.assert_not_called()
 
     def test_upload_includes_every_window_even_when_the_first_receives_early(self):
         upload = timing["upload_trials"]

@@ -60,11 +60,16 @@ def renderer_children(browser, binary):
     result = set()
     for path in Path(f"/proc/{browser.pid}/task").glob("*/children"):
         try:
-            for child in path.read_text().split():
+            children = path.read_text().split()
+        except FileNotFoundError:
+            continue
+        for child in children:
+            try:
                 if Path(f"/proc/{child}/exe").resolve(strict=True) == binary:
                     result.add(int(child))
-        except FileNotFoundError:
-            pass
+            except FileNotFoundError:
+                # A finished sibling must not hide a later live child.
+                continue
     return result
 
 

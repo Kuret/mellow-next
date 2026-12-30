@@ -14,6 +14,7 @@ import time
 from contextlib import ExitStack, contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from browser_stages import stage_capture
@@ -41,6 +42,8 @@ STEP = 36
 ROWS = 23
 MASK_STRIDE = 256
 TIMEOUT_US = 5_000_000
+WAKE_STABLE_US = 100_000
+ASLEEP_S = 3  # The browser treats a gap of over two seconds as a wake.
 
 
 @contextmanager
@@ -365,6 +368,156 @@ def resume_trials(
             dict(metadata, missed=200, through=target),
             sample=sample,
         )
+        results.append(record)
+    return results
+
+
+def process_stopped(pid):
+    state = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1]
+    return state.startswith(b"T ")
+
+
+def live_connections(pid):
+    """Count established IPv4 connections in one process, without its helpers."""
+    owned = set()
+    for entry in Path(f"/proc/{pid}/fd").iterdir():
+        try:
+            target = os.readlink(entry)
+        except FileNotFoundError:
+            continue
+        if target.startswith("socket:["):
+            owned.add(target[8:-1])
+    rows = Path(f"/proc/{pid}/net/tcp").read_text().splitlines()[1:]
+    return sum(row[3] == "01" and row[9] in owned for row in map(str.split, rows))
+
+
+def wake_action(trace, number, receiver, kind, templates, send, metadata, *, sample, start):
+    """Classify the first sidebar capture after a wake, then wait for the missed edits.
+
+    These are captures of the test display. They do not time when the
+    model received the edits, and a capture can miss an earlier frame.
+    """
+    opened = kind == "open"
+    first = state = caught_up = None
+    samples = captured_us = 0
+    stable_since = None
+    send()
+    while True:
+        end, cost, frame = sample(len(templates))
+        elapsed = (end - start) // 1000
+        samples += 1
+        captured_us = max(captured_us, cost)
+        row = frame[receiver]
+        if not collapsed(row):
+            current = visible(templates[receiver], row, opened)
+            local = visible(templates[receiver], row, not opened)
+            if first is None:
+                first = elapsed
+                state = "caught_up" if current else "local" if local else "unreadable"
+            if current:
+                if stable_since is None:
+                    stable_since = elapsed
+                if elapsed - stable_since >= WAKE_STABLE_US:
+                    caught_up = stable_since
+                    break
+            elif local:
+                stable_since = None
+            else:
+                break
+        elif first is not None:
+            # The sidebar disappeared again before it caught up.
+            break
+        if elapsed >= TIMEOUT_US:
+            break
+    behind = [
+        i + 1 for i, row in enumerate(frame)
+        if i != receiver and not visible(templates[i], row, opened)
+    ]
+    record = {
+        **metadata,
+        "action": number,
+        "kind": kind,
+        "clients": len(templates),
+        "receiver": receiver + 1,
+        "first_visible_us": first,
+        "first_visible": state,
+        "caught_up_us": caught_up,
+        "samples": samples,
+        "slowest_capture_us": captured_us,
+        "timeout": elapsed >= TIMEOUT_US and caught_up is None,
+        "other_windows_behind": behind,
+    }
+    trace.write(json.dumps(record) + "\n")
+    trace.flush()
+    if caught_up is None or behind:
+        raise RuntimeError("The sidebar did not catch up with the missed edits.", record)
+    return record
+
+
+def wake_first_counts(rows):
+    return {
+        "first_visible_local": sum(r["first_visible"] == "local" for r in rows),
+        "first_visible_caught_up": sum(r["first_visible"] == "caught_up" for r in rows),
+    }
+
+
+def wake_trials(
+    root, author, focus, processes, templates, rounds, trace, metadata, *,
+    finder, enter, toggle, wake, sample
+):
+    """Stop one browser while it misses 200 edits, then continue the same process."""
+    count = len(templates)
+    relay_signal(root, author, b"Ready")
+    results = []
+    for i in range(rounds):
+        receiver = resume_receiver(i, count)
+        opening = i % 2 == 0
+        process = processes[receiver]
+        focus(receiver)
+        # Without this check, finding no connection later would prove nothing.
+        if not live_connections(process.pid):
+            raise RuntimeError("The browser has no relay connection to close.")
+        finder("> work offline")
+        enter()
+        wait_for(lambda pid=process.pid: not live_connections(pid))
+        toggle()
+        wait_for(lambda n=receiver: collapsed(sample(count)[2][n]))
+        # Leave the command ready, so that one key can reconnect on waking.
+        finder("> resume sync")
+
+        def others_current(receiver=receiver, opening=opening):
+            frame = sample(count)[2]
+            return collapsed(frame[receiver]) and all(
+                visible(templates[n], row, opening)
+                for n, row in enumerate(frame) if n != receiver
+            )
+
+        target = (i + 1) * 200
+        if metadata.get("folder_tabs"):
+            target += metadata["folder_tabs"] + 2
+        binary = Path(f"/proc/{process.pid}/exe").resolve(strict=True)
+        parent = SimpleNamespace(pid=os.getpid())
+        with suspended(parent, binary, process.pid):
+            wait_for(lambda pid=process.pid: process_stopped(pid))
+            asleep = time.monotonic_ns()
+            # With a live socket, the kernel would receive the edits for it.
+            if live_connections(process.pid):
+                raise RuntimeError("The browser reconnected before it was suspended.")
+            author.stdin.write(b"batch\n")
+            author.stdin.flush()
+            relay_signal(root, author, f"Applied {target}".encode(), seconds=25)
+            wait_for(others_current, seconds=5)
+            time.sleep(max(0, ASLEEP_S - (time.monotonic_ns() - asleep) / 1e9))
+            if not process_stopped(process.pid) or live_connections(process.pid):
+                raise RuntimeError("The browser did not stay suspended and offline.")
+            start = time.monotonic_ns()
+        record = wake_action(
+            trace, i + 1, receiver, "open" if opening else "close", templates, wake,
+            dict(metadata, missed=200, through=target, suspended_us=(start - asleep) // 1000),
+            sample=sample, start=start,
+        )
+        if process.poll() is not None:
+            raise RuntimeError("The browser exited during the wake trial.")
         results.append(record)
     return results
 
@@ -720,14 +873,14 @@ def observe_failure(loads, path):
 def trial(
     root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None,
     stall_seconds=None, folder_tabs=0, uploads=0, direct_tls=False, failure_frame=None,
-    hidden=False, record_stages=False,
+    hidden=False, record_stages=False, wakes=0,
 ):
     metadata = link_parameters(rtt_ms)
     if direct_tls:
         metadata["direct_tls"] = True
     if engine:
         metadata["engine"] = engine
-    author = bool(resumes or uploads or folder_tabs)
+    author = bool(resumes or wakes or uploads or folder_tabs)
     if stall_seconds is not None:
         metadata["seconds_before_edit"] = stall_seconds
     pointer_binary = ROOT / "target/debug/examples/smoke-pointer"
@@ -796,7 +949,7 @@ def trial(
             metadata.update(
                 folder_tabs=folder_tabs,
                 setup_s=seed_folder(
-                    root, relay, pointer, focus, labels, folder_tabs, not (resumes or uploads)
+                    root, relay, pointer, focus, labels, folder_tabs, not (resumes or wakes or uploads)
                 ),
             )
             offset = 2
@@ -863,6 +1016,22 @@ def trial(
                 enter=wayland_enter,
                 sample=sample,
             )
+        if wakes:
+            return wake_trials(
+                root,
+                relay,
+                focus,
+                [browsers[peer["pid"]] for peer in peers],
+                templates,
+                wakes,
+                trace,
+                metadata,
+                finder=wayland_finder,
+                enter=wayland_enter,
+                toggle=wayland_toggle,
+                wake=wayland_wake,
+                sample=sample,
+            )
         if mix:
             def pause(author):
                 browser = browsers[peers[author]["pid"]]
@@ -905,6 +1074,12 @@ def wayland_toggle():
 
 def wayland_enter():
     checked("wtype", "-k", "Return")
+
+
+def wayland_wake():
+    # Choose the waiting Resume sync command, then show the sidebar. In the
+    # other order, Ctrl+B would dismiss Finder and leave sync offline.
+    checked("wtype", "-k", "Return", "-M", "ctrl", "-k", "b", "-m", "ctrl")
 
 
 def wayland_finder(value):
@@ -1127,6 +1302,12 @@ def main():
         help="Time resume after 200 missed edits",
     )
     workload.add_argument(
+        "--wake",
+        type=int,
+        metavar="ROUNDS",
+        help="Suspend a browser while it misses 200 edits, then time its first sidebar capture and catch-up",
+    )
+    workload.add_argument(
         "--upload",
         type=int,
         metavar="ROUNDS",
@@ -1167,11 +1348,11 @@ def main():
     args = parser.parse_args()
     handoff = bool(os.getenv("MELLOW_TEST_HANDOFF"))
     if args.stages and (handoff or any(
-        v is not None for v in (args.hidden, args.resume, args.upload)
+        v is not None for v in (args.hidden, args.resume, args.wake, args.upload)
     )):
         parser.error("Use --stages with --pairs or --mix. Omit --handoff.")
     if handoff and any(v is not None for v in (
-        args.hidden, args.mix, args.resume, args.upload, args.folder_tabs,
+        args.hidden, args.mix, args.resume, args.wake, args.upload, args.folder_tabs,
     )):
         parser.error("Use --handoff with --pairs in a fresh browser profile.")
     if args.folder_tabs is not None and not 2 <= args.folder_tabs <= 10_000:
@@ -1180,15 +1361,17 @@ def main():
         args.mix is None or not 0 <= args.stall_renderer <= 60
     ):
         parser.error("Use --stall-renderer with --mix and a wait of 0 to 60 seconds.")
-    sync_only = args.resume is not None or args.upload is not None
+    sync_only = any(v is not None for v in (args.resume, args.wake, args.upload))
     if sync_only and args.engine is not None:
         parser.error(
-            "Resume and upload trials do not load pages. Use --engine with --pairs, --hidden or --mix."
+            "Resume, wake and upload trials do not load pages. Use --engine with --pairs, --hidden or --mix."
         )
     if not sync_only and args.engine is None:
         args.engine = "Chromium"
     if args.resume is not None and not 1 <= args.resume <= 1000:
         parser.error("Choose between 1 and 1,000 resume trials.")
+    if args.wake is not None and not 1 <= args.wake <= 1000:
+        parser.error("Choose between 1 and 1,000 wake trials.")
     if args.upload is not None and not 1 <= args.upload <= 1000:
         parser.error("Choose between 1 and 1,000 upload trials.")
     if args.mix is not None and not 1 <= args.mix <= 2000:
@@ -1226,6 +1409,7 @@ def main():
             args.failure_frame,
             args.hidden is not None,
             record_stages=args.stages,
+            wakes=args.wake or 0,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
@@ -1249,6 +1433,13 @@ def main():
             summary["accepted"] = describe(rows, "accept_us")
     elif args.resume:
         summary.update(missed_per_trial=200, resume=describe(rows, "resume_us"))
+    elif args.wake:
+        summary.update(
+            missed_per_trial=200,
+            **wake_first_counts(rows),
+            first_visible=describe(rows, "first_visible_us"),
+            caught_up=describe(rows, "caught_up_us"),
+        )
     elif handoff:
         summary.update(engine=args.engine, handoff=describe(rows, "remote_us"))
     elif args.hidden:
