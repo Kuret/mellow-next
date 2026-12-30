@@ -72,4 +72,84 @@ class GeckoLocationTest {
             assertFalse(nav.share)
         }
     }
+
+    @Test
+    fun anEditBeforeItsAddressIsRequestedAgainOnlyAfterTheMove() {
+        val nav = GeckoLocation()
+        val elsewhere = "https://one.test/elsewhere"
+        nav.start()
+        nav.move(elsewhere)
+        nav.start()
+        var requests = 0
+        assertFalse(nav.edited(url) { requests++ })
+        assertEquals(0, requests)
+        assertFalse(nav.move(url))
+        assertEquals(1, requests)
+        assertFalse(nav.share)
+        assertTrue(nav.edited(url) { fail("The address is known") })
+        nav.move(review)
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun anEditCanArriveBeforeTheStartOfItsRestoredVisit() {
+        val nav = GeckoLocation()
+        nav.start()
+        nav.move("https://one.test/elsewhere")
+        var requests = 0
+        assertFalse(nav.edited(url) { requests++ })
+        nav.start()
+        assertEquals(0, requests)
+        nav.move(url)
+        assertEquals(1, requests)
+        assertTrue(nav.edited(url) { fail("The address is known") })
+    }
+
+    @Test
+    fun aDepartedEditNeverCountsForAnotherVisitToItsAddress() {
+        val nav = GeckoLocation()
+        nav.start()
+        nav.move(url)
+        nav.start()
+        var accepted = false
+        // The departed document can't answer the request, so nothing marks the new visit.
+        if (nav.edited(url) {}) accepted = true
+        nav.move(url)
+        assertFalse(accepted)
+
+        // Even a live document can't place its edit at a different address.
+        nav.start()
+        assertFalse(nav.edited(url) { accepted = nav.edited(url) {} })
+        nav.move("https://two.test/elsewhere")
+        assertFalse(accepted)
+    }
+
+    @Test
+    fun anEditAfterAnInlineRewriteWaitsForThatAddress() {
+        val nav = GeckoLocation(url)
+        nav.start()
+        nav.move(url)
+        var requests = 0
+        assertFalse(nav.edited(review) { requests++ })
+        assertTrue(nav.move(review))
+        assertEquals(1, requests)
+        assertTrue(nav.edited(review) { fail("The address is known") })
+        assertTrue(nav.share)
+    }
+
+    @Test
+    fun onlyTheLatestWaitingDocumentCanRetryAnEdit() {
+        val replies = mutableListOf<Boolean>()
+        val nav = GeckoLocation()
+        assertFalse(nav.edited(url) { replies.add(it) })
+        assertFalse(nav.edited(review) { replies.add(it) })
+        assertEquals(listOf(false), replies)
+        nav.move(review)
+        assertEquals(listOf(false, true), replies)
+        nav.start()
+        assertFalse(nav.edited(url) { replies.add(it) })
+        nav.close()
+        nav.move(url)
+        assertEquals(listOf(false, true, false), replies)
+    }
 }

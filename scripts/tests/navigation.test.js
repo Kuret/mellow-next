@@ -649,6 +649,7 @@ test("the content script only reports a method or a trusted edit", async () => {
     ["mellow_navigation", "get"],
     ["mellow_navigation", "edited"],
     ["mellow_navigation", "get"],
+    ["mellow_navigation", "edited"],
   ]);
 
   // A throwing navigation.currentEntry getter still falls back to entry: null safely.
@@ -680,6 +681,77 @@ test("the content script only reports a method or a trusted edit", async () => {
   assert.deepEqual(brokenMessages, [{ type: "method", entry: null }]);
   assert.deepEqual(brokenSent, [["mellow_navigation", "get"]]);
 });
+
+function editedDocument(share, reply = () => undefined) {
+  const sent = [];
+  const events = {};
+  const window = {
+    addEventListener(key, fn) {
+      assert.ok(!events[key], `one ${key} listener`);
+      events[key] = fn;
+    },
+  };
+  window.top = window;
+  const browser = {
+    runtime: {
+      sendNativeMessage(target, event) {
+        assert.equal(target, "mellow_navigation");
+        sent.push(event);
+        return Promise.resolve(reply(event));
+      },
+      sendMessage: async () => share,
+    },
+  };
+  vm.runInNewContext(source("document.js"), { browser, window });
+  return { sent, events };
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a restored document repeats its edit after its method", async () => {
+  const restore = { isTrusted: true, persisted: true };
+  const { sent, events } = editedDocument(true);
+  await settle();
+  events.pageshow(restore);
+  assert.deepEqual(sent, ["get", "get"]);
+  events.input({ isTrusted: true, data: "sensitive" });
+  events.pageshow({ isTrusted: false, persisted: true });
+  events.pageshow({ isTrusted: true, persisted: false });
+  assert.deepEqual(sent, ["get", "get", "edited"]);
+  for (let i = 0; i < 2; ++i) events.pageshow(restore);
+  await settle();
+  assert.deepEqual(sent.slice(3), ["get", "edited", "get", "edited"]);
+
+  // A new document at the same address starts without an edit.
+  const fresh = editedDocument(true);
+  await settle();
+  fresh.events.pageshow(restore);
+  assert.deepEqual(fresh.sent, ["get", "get"]);
+
+  // A form result reports its edit but never claims a GET.
+  const local = editedDocument(false);
+  await settle();
+  local.events.input({ isTrusted: true });
+  local.events.pageshow(restore);
+  assert.deepEqual(local.sent, ["edited", "edited"]);
+});
+
+test("an edit repeats only when the app asks for it after the address", async () => {
+  const waiting = [];
+  const { sent, events } = editedDocument(false, (event) =>
+    event === "edited" ? new Promise((resolve) => waiting.push(resolve)) : undefined,
+  );
+  events.input({ isTrusted: true });
+  await settle();
+  assert.deepEqual(sent, ["edited"]);
+  waiting.shift()(true);
+  await settle();
+  assert.deepEqual(sent, ["edited", "edited"]);
+  waiting.shift()(null);
+  await settle();
+  assert.deepEqual(sent, ["edited", "edited"]);
+  assert.equal(waiting.length, 0);
+});
+
 async function iconTrial(options = {}) {
   const events = [];
   const requests = [];

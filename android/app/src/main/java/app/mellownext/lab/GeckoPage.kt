@@ -239,7 +239,11 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
                 readGeckoIcon(message)?.let { page.receivedIcon(source, it) }
             }
             when (message) {
-                "edited" -> if (navigation.belongs(source)) page.userInput()
+                "edited" -> {
+                    val repeat = GeckoResult<Any>()
+                    if (!navigation.edited(source) { repeat.complete(it) }) return repeat
+                    page.userInput()
+                }
                 "get" ->
                     if (page.failure == null)
                         navigation.verifiedGet(source)?.let { live ->
@@ -393,6 +397,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         page.fullscreenEnded(this)
         page.comparison?.close()
         closed = true
+        navigation.close()
         protection?.cancel()
         protection = null
         firstLoad.stop()

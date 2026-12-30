@@ -16,6 +16,7 @@ internal class GeckoLocation(var typed: String? = null) {
 
     private var initial: String? = null
     private var proof: String? = null
+    private var unplaced: ((Boolean) -> Unit)? = null
 
     fun start() {
         initial = null
@@ -35,6 +36,7 @@ internal class GeckoLocation(var typed: String? = null) {
         }
         typed = null
         current = next
+        resolveEdit(true)
         return inPage
     }
 
@@ -50,6 +52,26 @@ internal class GeckoLocation(var typed: String? = null) {
         if (share) return null
         share = true
         return url
+    }
+
+    /**
+     * Returns true if the edit belongs to the active document. Otherwise only the latest sender may
+     * retry after the next address. Its URL can't tell a departed document from a new visit to the
+     * same address.
+     */
+    fun edited(source: String, again: (Boolean) -> Unit): Boolean {
+        if (belongs(source)) return true
+        resolveEdit(false)
+        unplaced = again
+        return false
+    }
+
+    fun close() = resolveEdit(false)
+
+    private fun resolveEdit(retry: Boolean) {
+        val answer = unplaced
+        unplaced = null
+        answer?.invoke(retry)
     }
 
     fun belongs(source: String) = source == current || source == initial
