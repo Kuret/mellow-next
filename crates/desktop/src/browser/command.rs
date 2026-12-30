@@ -26,6 +26,7 @@ pub(super) enum Panel {
     Appearance,
     Provider,
     Sync,
+    SidebarTiming,
     SwitchProfile,
     CheckingDevices(Instant, &'static str),
     Devices(Arc<Vec<mellow_session::SyncDevice>>),
@@ -151,6 +152,7 @@ pub(super) enum Op {
     ImportZen,
     BeforeImport,
     Online(bool),
+    CheckSidebar(bool),
     Lock,
     Fullscreen,
     Minimize,
@@ -391,6 +393,8 @@ impl Browser {
                 Op::Sheet(Sheet::NewSpace | Sheet::NewIsolated)
                 | Op::Isolated(_)
                 | Op::Online(_)
+                | Op::CheckSidebar(_)
+                | Op::Menu(Panel::SidebarTiming)
                 | Op::Pair
                 | Op::LinkDevice
                 | Op::ChangeServer
@@ -727,6 +731,10 @@ impl Browser {
             Op::ImportZen => self.review_zen(None, cx),
             Op::BeforeImport => self.recovery_copy(String::new(), cx),
             Op::Online(online) => self.core.set_online(online),
+            Op::CheckSidebar(start) => {
+                self.core.set_sidebar_check(start);
+                self.checking_sidebar = start;
+            }
             Op::Lock => {
                 if self.importing {
                     return;

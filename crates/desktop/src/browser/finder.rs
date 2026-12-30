@@ -90,7 +90,7 @@ impl Browser {
                             | Op::RecoveryCode
                             | Op::CopyLocal
                             | Op::ManageDevices(None)
-                            | Op::Menu(Panel::SwitchProfile)
+                            | Op::Menu(Panel::SwitchProfile | Panel::SidebarTiming)
                     )
                 }))
                 .chain(self.saved_menus())

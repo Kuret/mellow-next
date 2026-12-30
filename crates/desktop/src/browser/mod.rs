@@ -140,6 +140,7 @@ pub struct Browser {
     time: String,
     date: String,
     clock_tick: Instant,
+    checking_sidebar: bool,
     last_title: String,
 }
 
@@ -262,6 +263,7 @@ impl Browser {
             time: time.strftime("%H:%M").to_string(),
             date: time.strftime("%A, %-d %B").to_string(),
             clock_tick: Instant::now(),
+            checking_sidebar: false,
             last_title: String::new(),
         };
         this.guard_window(window, cx);
@@ -588,7 +590,16 @@ impl Browser {
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
             self.expire_partitions(false, cx);
             self.clock_tick = Instant::now();
-            change |= self.sidebar.paired && matches!(self.menu, Some((Panel::Sync, _)));
+            change |= self.sidebar.paired
+                && matches!(self.menu, Some((Panel::Sync | Panel::SidebarTiming, _)));
+            if self.checking_sidebar {
+                self.checking_sidebar = self
+                    .ordinary_core()
+                    .unwrap_or(&self.core)
+                    .sidebar_check()
+                    .is_some_and(|check| check.active);
+                change = true;
+            }
             for space in self.parked.values_mut() {
                 change |= space.poll(cx);
             }

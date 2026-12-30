@@ -901,6 +901,88 @@ impl Browser {
                 cx.listener(move |this, _, w, cx| this.run(Op::Select(select.clone()), w, cx)),
             )
     }
+    fn mark_visible(&self) -> bool {
+        self.checking_sidebar
+            && (self.docked() || self.peek)
+            && !self.sidebar.locked
+            && self.linked.is_none()
+            && self.preview.is_none()
+            && self.gate.is_none()
+            && self.editing.is_none()
+            && self.menu.is_none()
+            && self.question.is_none()
+            && self.picker.is_none()
+            && self.closing.is_none()
+    }
+
+    fn timing_mark(&self, cx: &mut Cx) -> Option<Stateful<Div>> {
+        if !self.checking_sidebar {
+            return None;
+        }
+        let mark = self.core.sidebar_mark(self.sidebar.sequence)?;
+        let p = self.theme;
+        let mut row = hbox()
+            .id("sidebar-timing")
+            .relative()
+            .h(px(28.))
+            .flex_shrink_0()
+            .px(px(9.))
+            .gap(px(7.))
+            .rounded(px(7.))
+            .bg(p.field)
+            .cursor_pointer()
+            .text_size(px(12.))
+            .text_color(p.sub)
+            .child(icon("cloud-sync", 14.).text_color(p.sub))
+            .child(ellipsis(mark.label))
+            .on_click(
+                cx.listener(|this, _, w, cx| this.run(Op::Menu(Panel::SidebarTiming), w, cx)),
+            );
+        if let Some(ticket) = mark.ticket
+            && self.mark_visible()
+        {
+            let entity = cx.weak_entity();
+            let session = Arc::downgrade(&self.core);
+            let revision = mark.revision;
+            row = row.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, w, _| {
+                        let display = w.viewport_size();
+                        if !w.is_visible()
+                            || bounds.top() < px(0.)
+                            || bounds.bottom() > display.height
+                            || bounds.left() < px(0.)
+                            || bounds.right() > display.width
+                            || bounds.size.height < px(20.)
+                        {
+                            return;
+                        }
+                        w.on_next_frame(move |w, cx| {
+                            if !w.is_visible() {
+                                return;
+                            }
+                            let (Some(entity), Some(core)) = (entity.upgrade(), session.upgrade())
+                            else {
+                                return;
+                            };
+                            let browser = entity.read(cx);
+                            if Arc::ptr_eq(&browser.core, &core)
+                                && browser.mark_visible()
+                                && browser.sidebar.sequence == revision
+                            {
+                                core.sidebar_drawn(revision, ticket);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+        }
+        Some(row)
+    }
+
     pub(super) fn sidebar(&mut self, w: &Window, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
         let width = f32::from(self.prefs.sidebar_width);
@@ -971,6 +1053,9 @@ impl Browser {
                     .child(icon("chevron-right", 13.).text_color(p.sub))
                     .on_click(cx.listener(|this, _, w, cx| this.run(Op::Menu(Panel::Sync), w, cx))),
             );
+        }
+        if let Some(mark) = self.timing_mark(cx) {
+            rail = rail.child(mark);
         }
         rail.child(self.footer(w, cx))
     }

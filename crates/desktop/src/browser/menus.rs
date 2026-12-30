@@ -673,6 +673,16 @@ impl Browser {
                     );
                 }
             }
+            SidebarTiming => {
+                if let Some(check) = self.core.sidebar_check() {
+                    v.push(Item::new(
+                        "cloud-sync",
+                        check.action,
+                        Op::CheckSidebar(!check.active),
+                    ));
+                }
+                v.push(Item::new("corner-left-up", "Close", Op::Disabled));
+            }
             Sync if self.core.is_isolated() => {
                 v.extend(self.review_menu());
                 v.push(Item::new("lock", "Lock Space", Op::Lock).hint("Ctrl Shift L"));
@@ -760,6 +770,13 @@ impl Browser {
                             "Switch to synced tabs…"
                         },
                         Menu(SwitchProfile),
+                    ));
+                }
+                if self.core.sidebar_check().is_some() {
+                    v.push(Item::new(
+                        "monitor",
+                        "Check sync timing…",
+                        Menu(SidebarTiming),
                     ));
                 }
                 v.push(Item::new("eye-off", "Hide this session…", Menu(Hide)));
@@ -1173,6 +1190,22 @@ impl Browser {
             Sites => return self.site_header(),
             SiteInterval => return self.interval_header(),
             ConfirmSites(change) => return change.header(&self.core),
+            SidebarTiming => {
+                return match self.core.sidebar_check() {
+                    Some(check) => (
+                        if check.result.is_empty() {
+                            "Sidebar timing".into()
+                        } else {
+                            check.result
+                        },
+                        check.detail,
+                    ),
+                    None => (
+                        "Sidebar timing".into(),
+                        "Connect to a relay that supports this check.".into(),
+                    ),
+                };
+            }
             Sync if self.importing => ("Connecting…", ""),
             Sync if self.core.is_isolated() || s.paired => {
                 let mut summary = format!(
@@ -1447,7 +1480,7 @@ impl Browser {
             None
         };
         let width = match panel {
-            EngineChecks => 380.,
+            EngineChecks | SidebarTiming => 380.,
             History | About | Updates | Interrupted | Downloads | Sites | SiteInterval
             | ConfirmSites(_) | SwitchProfile => 346.,
             Sync if self.sidebar.paired => 346.,
