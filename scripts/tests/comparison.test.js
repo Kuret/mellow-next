@@ -47,6 +47,7 @@ function page() {
         return selector.split(",").some((part) => {
           const attr = /^\[([^=\]]+)(?:=([^\]]+))?\]$/.exec(part);
           if (!attr) return part === this.localName;
+          if (attr[1] === "id") return !!this.id;
           return attr[2] == null
             ? this.hasAttribute(attr[1])
             : this.getAttribute(attr[1]) === attr[2];
@@ -81,7 +82,8 @@ function page() {
     documentElement: body,
     scrollingElement: body,
     getElementById: (id) => elements.find((el) => el.id === id),
-    querySelectorAll: () => elements.slice(1),
+    querySelectorAll: (selector) =>
+      elements.slice(1).filter((el) => el.matches(selector)),
     createTreeWalker(scroller) {
       const descendants = elements.filter((el) => {
         for (let at = el.parentElement; at; at = at.parentElement)
