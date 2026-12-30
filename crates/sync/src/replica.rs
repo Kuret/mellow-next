@@ -549,7 +549,23 @@ impl Replica {
         let mut list = self.read_local::<Vec<ClosedTab>>(CLOSED)?;
         ClosedTab::push_selection(model, tabs, &mut list)?;
         let sealed = self.records()?.seal(CLOSED, &list)?;
-        let commands = tabs.iter().map(|&id| (Id::new_v4(), Command::close(id)));
+        let first = Id::new_v4();
+        let count = u32::try_from(tabs.len())?;
+        let commands = tabs.iter().enumerate().map(|(index, &id)| {
+            let op = if index == 0 { first } else { Id::new_v4() };
+            let group = mellow_model::CloseGroup {
+                first,
+                index: index as u32,
+                count,
+            };
+            (
+                op,
+                Command::Close {
+                    id,
+                    group: Some(group),
+                },
+            )
+        });
         self.write_commands(commands, Some((CLOSED, sealed)), Some(tabs))
     }
 
@@ -593,6 +609,7 @@ impl Replica {
                         matches!(command, Command::Close { id, .. } if approved.get(pending.len()) == Some(&id))
                     );
                 } else {
+                    ensure!(!matches!(command, Command::Close { group: Some(_), .. }));
                     ensure!(
                         !(removal && removes),
                         "Review the selected tabs before closing them."

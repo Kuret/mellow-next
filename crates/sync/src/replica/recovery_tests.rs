@@ -541,6 +541,35 @@ fn closing_a_reviewed_set_retains_the_whole_local_undo_or_nothing() {
             .is_empty()
     );
     owner.close_reviewed(targets, |_| Ok(())).unwrap();
+    let pending = owner.pending().unwrap();
+    let batch = &pending[before.len()..];
+    let key = Key::decode(&secret).unwrap();
+    for (index, item) in batch.iter().enumerate() {
+        let cmd = key
+            .open::<Command>(("command", item.header), &item.sealed)
+            .unwrap();
+        assert_eq!(
+            cmd,
+            Command::Close {
+                id: targets[index],
+                group: Some(mellow_model::CloseGroup {
+                    first: batch[0].header.op,
+                    index: index as u32,
+                    count: targets.len() as u32,
+                }),
+            }
+        );
+    }
+    let unreviewed = Command::Close {
+        id: ids[0],
+        group: Some(mellow_model::CloseGroup {
+            first: batch[0].header.op,
+            index: 0,
+            count: 2,
+        }),
+    };
+    assert!(owner.local(unreviewed).is_err());
+    assert_eq!(owner.pending().unwrap(), pending);
     owner.lock();
     owner.unlock(Key::decode(&secret).unwrap()).unwrap();
     assert_eq!(owner.view().unwrap().nodes.len(), 2);
