@@ -99,6 +99,7 @@ class ScreenReader:
         self.GL = GLib
         self.focused = int(Atspi.StateType.FOCUSED)
         self.checked = int(Atspi.StateType.CHECKED)
+        self.selected = int(Atspi.StateType.SELECTED)
         self.roles = Atspi.Role
         flags = (
             Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
@@ -176,6 +177,14 @@ class ScreenReader:
             wait_for(test, seconds=12)
         except TimeoutError as error:
             raise TimeoutError([(n, r.value_nick) for n, r, _ in last][:48]) from error
+
+    def control(self, name, role, state=None):
+        self.wait(
+            lambda nodes: any(
+                n == name and r == role and (state is None or bits & (1 << state))
+                for n, r, bits in nodes
+            )
+        )
 
     def grab_focus(self, name):
         assert self.call(

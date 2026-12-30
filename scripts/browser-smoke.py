@@ -4093,6 +4093,69 @@ def exercise_uploads(root, mixed, *, webkit=False):
         print("After a remote close, a late picker result cannot reach a new tab.")
 
 
+def exercise_sidebar_reader(reader, left, right, base):
+    role = reader.roles
+
+    def button(name):
+        reader.control(name, role.BUTTON, reader.focused)
+
+    def selected(name):
+        reader.control(name, role.PAGE_TAB, reader.selected)
+
+    def tab_menu():
+        checked("wtype", "-M", "shift", "-k", "F10", "-m", "shift")
+        button("Add to Essentials")
+
+    left.focus()
+    key("n", shift=True, value="Coast")
+    reader.control("Switch Space · Coast", role.BUTTON)
+    selected("Coast")
+    key("t", value=base + "/lake")
+    left.title("Lake journal · Mellow Next")
+    selected("Lake journal")
+    key("n", value="Trail folder")
+    reader.control("Trail folder, expanded", role.TREE_ITEM)
+    key("t", value="> folder menu")
+    button("Collapse folder")
+    checked("wtype", "-k", "Return")
+    reader.control("Trail folder, collapsed", role.TREE_ITEM)
+    reader.invoke("Trail folder, collapsed")
+    reader.control("Trail folder, expanded", role.TREE_ITEM)
+
+    key("t")
+    reader.control("Search or enter an address", role.ENTRY, reader.focused)
+    checked("wtype", "-d", "20", "lake", "-s", "100", "-k", "Down")
+    button("Lake journal")
+    checked("wtype", "-k", "Escape")
+    key("comma")
+    button("Appearance")
+    checked("wtype", "-k", "Down")
+    button("Start page artwork")
+    checked("wtype", "-k", "Escape")
+
+    right.focus()
+    key("Page_Down", shift=True)
+    key("1")
+    right.title("Lake journal · Mellow Next")
+    left.focus()
+    tab_menu()
+    checked("wtype", "-k", "End", "-s", "80", "-k", "Up")
+    button("Mute tab")
+
+    # Moving the tab removes the two split commands above Mute. Enter must
+    # still mute the tab, never run Close tab at the old end of the list.
+    right.focus()
+    tab_menu()
+    checked("wtype", "-k", "Return")
+    reader.control("Move back to tabs", role.BUTTON)
+    left.focus()
+    button("Mute tab")
+    checked("wtype", "-k", "Return")
+    selected("Lake journal, muted")
+    left.title("Lake journal · Mellow Next")
+    right.title("Lake journal · Mellow Next")
+
+
 def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
     from reader_test import ScreenReader
 
@@ -4160,6 +4223,8 @@ def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
         if ladybird:
             wait("helper exit", lambda: not renderer_children(clients[0], renderer))
         assert visits == {"/reader": 2 if mixed else 1}, visits
+        if not (webkit or ladybird):
+            exercise_sidebar_reader(reader, left, right, base)
         print("AT-SPI read the page and followed keyboard focus.")
         print("Opening Finder, switching Spaces and locking the Space removed the page from AT-SPI.")
 
