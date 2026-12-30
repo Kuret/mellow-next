@@ -1,7 +1,9 @@
 package app.mellownext.lab
 
+import android.net.Uri
 import app.mellownext.core.*
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
@@ -9,6 +11,21 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+
+internal suspend fun MobileImports.review(source: Uri? = null, open: () -> InputStream?) =
+    reviewStreams(listOfNotNull(source), listOf(open))
+
+internal suspend fun MobileImports.reviewPair(
+    first: Uri? = null,
+    second: Uri? = null,
+    openFirst: () -> InputStream?,
+    openSecond: () -> InputStream?,
+) = reviewStreams(listOfNotNull(first, second), listOf(openFirst, openSecond))
+
+private suspend fun MobileImports.addOpenTabs(
+    openFirst: () -> InputStream?,
+    openSecond: () -> InputStream?,
+) = reviewStreams(emptyList(), listOf(openFirst, openSecond), extend = true)
 
 internal val zenSource =
     """
@@ -280,7 +297,8 @@ class MobileImportsTest {
                 state.imports.confirm(emptySet())
                 state.drain()
 
-                // First file alone now has nothing new (!canImport && sources.isEmpty -> replacing = null)
+                // First file alone now has nothing new (!canImport && sources.isEmpty -> replacing
+                // = null)
                 state.imports.review { zenSource.byteInputStream() }
                 val empty = requireNotNull(state.imports.report)
                 assertFalse(empty.canImport)

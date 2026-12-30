@@ -13,8 +13,7 @@ import java.io.InputStream
 import kotlinx.coroutines.*
 
 internal const val ZEN_MAX_FILES = 2
-internal const val ZEN_TOO_MANY_MESSAGE =
-    "Choose the Zen snapshot alone or with one session file."
+internal const val ZEN_TOO_MANY_MESSAGE = "Choose the Zen snapshot alone or with one session file."
 internal const val ZEN_SINGLE_FILE_MESSAGE = "Choose one session file."
 internal const val ZEN_MISMATCH_MESSAGE =
     "Choose one Zen snapshot and one session file from the same profile."
@@ -83,7 +82,9 @@ internal fun parseZenPick(intent: Intent, maxFiles: Int = ZEN_MAX_FILES): ZenPic
                     )
             listOf(data)
         }
-    validateZenUris(uris, maxFiles)?.let { return ZenPick.Rejected(it) }
+    validateZenUris(uris, maxFiles)?.let {
+        return ZenPick.Rejected(it)
+    }
     return ZenPick.Selected(uris)
 }
 
@@ -167,6 +168,9 @@ internal class MobileImports(
                 report?.protectedNote != null
 
     val canAddOpenTabs
+        get() = documents.size == 1 && mayExtend
+
+    private val mayExtend
         get() =
             state.sheet?.card == Card.ImportZen &&
                 !state.protectedSpace &&
@@ -175,7 +179,6 @@ internal class MobileImports(
                 !selecting &&
                 !adding &&
                 report != null &&
-                documents.size == 1 &&
                 reviewedFiles == 1 &&
                 report?.openTabs == null
 
@@ -197,213 +200,101 @@ internal class MobileImports(
         copy = null
     }
 
-    suspend fun reviewDocument(uri: Uri, resolver: ContentResolver) {
-        reviewDocuments(listOf(uri), resolver)
-    }
-
     suspend fun reviewDocuments(uris: List<Uri>, resolver: ContentResolver) {
         if (state.side.locked || showing) return
-        val problem = validateZenUris(uris)
-        if (problem != null) {
-            state.message = problem
+        validateZenUris(uris)?.let {
+            state.message = it
             return
         }
-        val selected = uris.toList()
-        reviewStreams(selected, selected.map { uri -> { resolver.openInputStream(uri) } })
-    }
-
-    /**
-     * The picker can point to slow storage. Keep the browser event queue running during the read.
-     */
-    suspend fun review(source: Uri? = null, open: () -> InputStream?) {
-        if (state.side.locked || showing) return
-        if (source != null && !validZenUri(source)) {
-            state.message = ZEN_READ_FALLBACK
-            return
-        }
-        reviewStreams(listOfNotNull(source), listOf(open))
-    }
-
-    suspend fun reviewPair(
-        first: Uri? = null,
-        second: Uri? = null,
-        openFirst: () -> InputStream?,
-        openSecond: () -> InputStream?,
-    ) {
-        if (state.side.locked || showing) return
-        val sources =
-            if (first == null && second == null) emptyList()
-            else {
-                val pair = listOfNotNull(first, second)
-                val problem = if (pair.size != 2) ZEN_READ_FALLBACK else validateZenUris(pair)
-                if (problem != null) {
-                    state.message = problem
-                    return
-                }
-                pair
-            }
-        reviewStreams(sources, listOf(openFirst, openSecond))
-    }
-
-    private suspend fun reviewStreams(sources: List<Uri>, opens: List<() -> InputStream?>) {
-        require(opens.size in 1..ZEN_MAX_FILES)
-        if (state.side.locked || showing) return
-        state.dismiss()
-        state.show(Card.ImportZen)
-        val token = ++generation
-        var draft: ZenReport? = null
-        try {
-            withContext(io) {
-                if (token != generation) return@withContext
-                if (opens.size == 1) {
-                    val data = requireNotNull(opens[0]()).use { readZenBytes(it) }
-                    try {
-                        ensureActive()
-                        synchronized(reader) {
-                            if (token == generation) draft = state.core.reviewZen(data)
-                        }
-                    } finally {
-                        data.fill(0)
-                    }
-                } else {
-                    var first: ByteArray? = null
-                    var second: ByteArray? = null
-                    try {
-                        first = requireNotNull(opens[0]()).use { readZenBytes(it) }
-                        ensureActive()
-                        if (token != generation) return@withContext
-                        second = requireNotNull(opens[1]()).use { readZenBytes(it) }
-                        ensureActive()
-                        synchronized(reader) {
-                            if (token == generation) {
-                                draft = state.core.reviewZenPair(first, second, null)
-                            }
-                        }
-                    } finally {
-                        first?.fill(0)
-                        second?.fill(0)
-                    }
-                }
-            }
-            if (token == generation && !state.side.locked) {
-                reviewedFiles = opens.size
-                documents = if (!state.protectedSpace) sources else emptyList()
-                report = draft
-                draft = null
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (token == generation) {
-                state.dismiss()
-                state.message =
-                    (e as? LabException)?.message
-                        ?: if (opens.size == 2) ZEN_PAIR_READ_FALLBACK else ZEN_READ_FALLBACK
-            }
-        } finally {
-            draft?.let { state.core.cancelZen(it.ticket) }
-        }
+        val files = uris.toList()
+        reviewStreams(files, files.map { uri -> { resolver.openInputStream(uri) } })
     }
 
     suspend fun addOpenTabsDocument(uri: Uri, resolver: ContentResolver) {
         if (!canAddOpenTabs) return
-        val first = documents.singleOrNull() ?: return
-        val problem =
-            validateZenUris(listOf(uri), maxFiles = 1)
-                ?: if (uri == first) ZEN_MISMATCH_MESSAGE else null
+        val files = documents + uri
+        val problem = validateZenUris(listOf(uri), maxFiles = 1) ?: validateZenUris(files)
         if (problem != null) {
             state.message = problem
             return
         }
-        addOpenTabsStreams(
-            second = uri,
-            openFirst = { resolver.openInputStream(first) },
-            openSecond = { resolver.openInputStream(uri) },
+        reviewStreams(
+            files,
+            files.map { file -> { resolver.openInputStream(file) } },
+            extend = true,
         )
     }
 
-    suspend fun addOpenTabs(
-        second: Uri? = null,
-        openFirst: () -> InputStream?,
-        openSecond: () -> InputStream?,
+    /** Keep the browser responsive while either document provider is reading. */
+    suspend fun reviewStreams(
+        sources: List<Uri>,
+        open: List<() -> InputStream?>,
+        extend: Boolean = false,
     ) {
-        if (second != null) {
-            if (!canAddOpenTabs) return
-            val first = documents.singleOrNull() ?: return
-            val problem =
-                validateZenUris(listOf(second), maxFiles = 1)
-                    ?: if (second == first) ZEN_MISMATCH_MESSAGE else null
-            if (problem != null) {
-                state.message = problem
-                return
+        require(open.size in 1..ZEN_MAX_FILES && (!extend || open.size == 2))
+        if (state.side.locked) return
+        val previous =
+            if (extend) {
+                if (!mayExtend) return
+                adding = true
+                report
+            } else {
+                if (showing) return
+                state.dismiss()
+                state.show(Card.ImportZen)
+                null
             }
-        }
-        addOpenTabsStreams(second, openFirst, openSecond)
-    }
-
-    private suspend fun addOpenTabsStreams(
-        second: Uri?,
-        openFirst: () -> InputStream?,
-        openSecond: () -> InputStream?,
-    ) {
-        val previous = report ?: return
-        if (
-            state.sheet?.card != Card.ImportZen ||
-                state.protectedSpace ||
-                state.side.locked ||
-                saving ||
-                selecting ||
-                adding ||
-                reviewedFiles != 1 ||
-                previous.openTabs != null
-        )
-            return
-        if (second != null && documents.size != 1) return
-        val token = generation
-        val replacing = previous.ticket.takeIf { previous.canImport || previous.sources.isNotEmpty() }
-        val priorUri = documents.singleOrNull()
-        adding = true
+        val replacing = previous?.takeIf { it.canImport || it.sources.isNotEmpty() }?.ticket
+        val token = ++generation
         var draft: ZenReport? = null
         try {
             withContext(io) {
-                if (token != generation) return@withContext
-                var firstBytes: ByteArray? = null
-                var secondBytes: ByteArray? = null
+                val buffers = mutableListOf<ByteArray>()
                 try {
-                    firstBytes = requireNotNull(openFirst()).use { readZenBytes(it) }
-                    ensureActive()
-                    if (token != generation) return@withContext
-                    secondBytes = requireNotNull(openSecond()).use { readZenBytes(it) }
+                    for (stream in open) {
+                        ensureActive()
+                        if (token != generation) return@withContext
+                        buffers += requireNotNull(stream()).use { readZenBytes(it) }
+                    }
                     ensureActive()
                     synchronized(reader) {
                         if (token == generation) {
-                            draft = state.core.reviewZenPair(firstBytes, secondBytes, replacing)
+                            draft =
+                                if (buffers.size == 1) state.core.reviewZen(buffers.single())
+                                else state.core.reviewZenPair(buffers[0], buffers[1], replacing)
                         }
                     }
                 } finally {
-                    firstBytes?.fill(0)
-                    secondBytes?.fill(0)
+                    buffers.forEach { it.fill(0) }
                 }
             }
             if (token == generation && !state.side.locked && report === previous) {
-                reviewedFiles = ZEN_MAX_FILES
-                documents =
-                    if (!state.protectedSpace && priorUri != null && second != null)
-                        listOf(priorUri, second)
-                    else emptyList()
+                reviewedFiles = open.size
+                documents = if (state.protectedSpace) emptyList() else sources
                 report = draft
                 draft = null
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (e is LabException.Locked || e is LabException.ZenChanged || state.side.locked) {
-                if (token == generation) {
-                    state.dismiss()
-                    if (!state.side.locked) state.message = e.message
-                }
-            } else if (token == generation && !state.side.locked && report === previous) {
-                state.message = (e as? LabException)?.message ?: ZEN_OPEN_TABS_READ_FALLBACK
+            if (token != generation || report !== previous) return
+            // A bad second file leaves the original ticket and all radio choices intact.
+            if (
+                !extend ||
+                    e is LabException.Locked ||
+                    e is LabException.ZenChanged ||
+                    state.side.locked
+            ) {
+                state.dismiss()
+            }
+            if (!state.side.locked) {
+                state.message =
+                    (e as? LabException)?.message
+                        ?: when {
+                            extend -> ZEN_OPEN_TABS_READ_FALLBACK
+                            open.size == 2 -> ZEN_PAIR_READ_FALLBACK
+                            else -> ZEN_READ_FALLBACK
+                        }
             }
         } finally {
             if (token == generation) adding = false

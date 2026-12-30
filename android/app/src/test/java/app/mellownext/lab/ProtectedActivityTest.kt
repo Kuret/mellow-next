@@ -60,7 +60,7 @@ class ProtectedActivityTest {
                 owner.welcome = false
                 val flow = requireNotNull(owner.partitions).root.imports
                 kotlinx.coroutines.runBlocking {
-                    flow.reviewDocument(document, app.contentResolver)
+                    flow.reviewDocuments(listOf(document), app.contentResolver)
                 }
             }
             compose.onNodeWithText("Field itinerary", substring = true).assertDoesNotExist()
@@ -154,9 +154,7 @@ class ProtectedActivityTest {
             compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
             compose.onNodeWithText("Locked Space 1 · Field itinerary").performClick()
             waitFor("Import")
-            compose
-                .onNodeWithText("Session file · 1 new · ", substring = true)
-                .assertIsDisplayed()
+            compose.onNodeWithText("Session file · 1 new · ", substring = true).assertIsDisplayed()
             compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
             assertTrue(root.sidebar().rows.isEmpty())
             compose.onNodeWithText("Import").performClick()
