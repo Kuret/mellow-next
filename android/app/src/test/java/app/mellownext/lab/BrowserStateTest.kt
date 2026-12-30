@@ -508,6 +508,34 @@ class BrowserStateTest {
         assertSame(old, tabs[recovered.single()])
         assertEquals("Inherit", side.item(id)?.tabEngine)
         assertEquals("other.test", side.item(id)?.host)
+        assertEquals("Your edits are in Recovered on this device.", message)
+    }
+
+    @Test
+    fun aPeerEnginePreferenceArrivingWithTheFirstPaintKeepsTheOriginalTab() = runBrowser {
+        val id = openTab("meadow.test")
+        val starting = requireNotNull(current)
+        starting.driver = RecordingDriver()
+        starting.committed(starting.url, true)
+        starting.finished(true)
+        requestEngine(id, "Chromium")
+        drain()
+        val candidate = requireNotNull(replacement)
+        candidate.started()
+        candidate.committed("https://redirect.test/", true)
+        candidate.finished(true)
+        assertTrue(candidate.canReplace)
+
+        // The sidebar hasn't drawn the peer's new preference yet.
+        core.perform(Action.TAB_ENGINE, id, "WebKit")
+        settleSwitch(candidate)
+        drain()
+        assertSame(starting, current)
+        assertFalse(candidate.alive)
+        assertNull(replacement)
+        assertEquals("WebKit", row?.requested)
+        assertEquals("meadow.test", row?.host)
+        assertEquals("This tab changed elsewhere. Choose the engine again.", message)
     }
 
     @Test

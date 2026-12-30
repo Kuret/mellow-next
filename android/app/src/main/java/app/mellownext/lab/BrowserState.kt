@@ -477,6 +477,7 @@ internal class BrowserState(
         if (now == revision) return
         revision = now
         val follow = mutableSetOf<String>()
+        val switching = replacement?.id
         val visible = panes.toSet()
         val neighbor =
             if (visible.size == 2 && fullscreen == null) visible.singleOrNull { it != selected }
@@ -517,7 +518,14 @@ internal class BrowserState(
         if (side.locked) {
             clearPages()
             sitePartition?.close()
+        } else if (switching != null && replacement == null) {
+            switchInterrupted(switching)
         }
+    }
+
+    private fun switchInterrupted(id: String) {
+        if (foreground && selected == id && row != null && message == null)
+            message = "This tab changed elsewhere. Choose the engine again."
     }
 
     private fun preserve(
@@ -791,13 +799,22 @@ internal class BrowserState(
                     entry.navigationId != request.revision ||
                     targetEngine(entry, request.choice, current?.engine) != request.engine ||
                     !foreground
-            )
+            ) {
+                switchInterrupted(request.id)
                 return@queue
+            }
             current?.declinedEngine = null
             if (request.choice != null) {
                 withContext(io) { core.perform(Action.TAB_ENGINE, entry.id, request.choice) }
                 update()
-                if (selected != entry.id || row?.navigationId != entry.navigationId) return@queue
+                if (
+                    selected != entry.id ||
+                        row?.navigationId != entry.navigationId ||
+                        row?.requested?.let { localEngine(it, current?.engine) } != request.engine
+                ) {
+                    switchInterrupted(request.id)
+                    return@queue
+                }
             }
             changeEngine(entry.id, request.destination)
         }
@@ -851,15 +868,16 @@ internal class BrowserState(
             if (replacement !== candidate) return@queue
             val id = candidate.id
             val original = tabs[id]
-            val visit = core.currentVisit(id)
-            if (
-                original == null ||
-                    id != selected ||
-                    visit?.navigationId != candidate.openedRevision ||
-                    row?.requested?.let { localEngine(it, original.engine) } != candidate.engine ||
-                    !foreground
-            ) {
+            // The sidebar might still show the previous engine preference.
+            val requested = core.engineForVisit(id, candidate.openedRevision)
+            if (original == null || id != selected || !foreground) {
                 abortSwitch()
+                return@queue
+            }
+            if (requested == null || localEngine(requested, original.engine) != candidate.engine) {
+                abortSwitch()
+                observe()
+                switchInterrupted(id)
                 return@queue
             }
             if (!candidate.canReplace) {
