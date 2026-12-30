@@ -2,6 +2,7 @@ mod admission;
 mod checkpoint;
 mod delivery;
 mod direct;
+mod frames;
 use direct::Generation;
 #[cfg(feature = "lab")]
 pub use direct::serve_direct_local;
@@ -43,6 +44,7 @@ struct Relay {
     db: Arc<Mutex<Log>>,
     transfers: Arc<tokio::sync::Semaphore>,
     events: broadcast::Sender<Arc<Entry>>,
+    frames: broadcast::Sender<frames::Report>,
     changes: tokio::sync::watch::Sender<mellow_wire::devices::Revision>,
     trace: Option<tokio::sync::mpsc::Sender<CommitTrace>>,
 }
@@ -82,6 +84,7 @@ fn bound_router(
         db: Arc::new(Mutex::new(db)),
         transfers: Arc::new(tokio::sync::Semaphore::new(4)),
         events,
+        frames: broadcast::channel(64).0,
         changes: tokio::sync::watch::channel(Default::default()).0,
         trace,
     })
@@ -197,6 +200,7 @@ async fn catch_up(
     stream: Stream,
     cursor: &mut Seq,
     checkpoint: Option<Seq>,
+    offer_frames: bool,
 ) -> Result<()> {
     let since = *cursor;
     let head = checked(
@@ -228,7 +232,7 @@ async fn catch_up(
             stream,
             head,
             checkpoint,
-            frames: None,
+            frames: offer_frames.then_some(mellow_wire::frames::VERSION),
         },
     )
     .await
@@ -369,7 +373,17 @@ async fn session(
     let mut live = relay.events.subscribe();
     let mut heartbeat = interval(Duration::from_secs(3));
     heartbeat.tick().await;
-    catch_up(relay, ws, device, stream, &mut cursor, cached).await?;
+    let mut frames = None;
+    catch_up(
+        relay,
+        ws,
+        device,
+        stream,
+        &mut cursor,
+        cached,
+        child.is_none(),
+    )
+    .await?;
     let _connected = observer
         .as_ref()
         .filter(|_| child.is_none())
@@ -399,15 +413,27 @@ async fn session(
                     match serde_json::from_str(&body) {
                         Ok(Request::Push(envelope)) => incoming.push(envelope),
                         Ok(Request::Ping) => ping = true,
+                        Ok(Request::Frames(request)) => {
+                            if child.is_none()
+                                && let Some(reply) = frames::receive(&mut frames, &relay.frames, request, stream, device, cursor)
+                            {
+                                send(ws, &Reply::Frames(reply)).await?;
+                            }
+                        }
                         _ => return send(ws, &Reply::Stop(Stop::Invalid)).await,
                     }
                 }
                 if !incoming.is_empty() {
                     let result = append(relay, device, stream, incoming).await?;
                     let receipts = checked(ws, result).await?;
+                    if let Some(check) = &mut frames
+                        && let Some(Reply::Receipt { seq, .. }) = receipts.last()
+                    {
+                        check.committed(*seq);
+                    }
                     delivery::send_ready(ws, receipts).await?;
                 }
-                if ping { catch_up(relay, ws, device, stream, &mut cursor,None).await?; }
+                if ping { catch_up(relay, ws, device, stream, &mut cursor,None,false).await?; }
             }
             event = live.recv() => {
                 let ws = socket.get_mut();
@@ -423,10 +449,18 @@ async fn session(
                     delivery::send_ready(ws, entries.into_iter().map(|e| Reply::Entry((*e).clone()))).await?;
                     cursor = seq;
                 } else {
-                    catch_up(relay, ws, device, stream, &mut cursor,None).await?;
+                    catch_up(relay, ws, device, stream, &mut cursor,None,false).await?;
                 }
             },
-            _ = heartbeat.tick() => catch_up(relay, socket.get_mut(), device, stream, &mut cursor,None).await?,
+            frame = frames::Check::next(&mut frames) => {
+                if let Some(reply) = frame {
+                    send(socket.get_mut(), &Reply::Frames(reply)).await?;
+                }
+            },
+            _ = heartbeat.tick() => {
+                frames::Check::expire(&mut frames, std::time::Instant::now());
+                catch_up(relay, socket.get_mut(), device, stream, &mut cursor,None,false).await?;
+            },
         }
     }
 }
@@ -449,6 +483,7 @@ mod tests {
             db: Arc::new(Mutex::new(db)),
             transfers: Arc::new(tokio::sync::Semaphore::new(4)),
             events,
+            frames: broadcast::channel(64).0,
             changes: tokio::sync::watch::channel(Default::default()).0,
             trace: None,
         };
