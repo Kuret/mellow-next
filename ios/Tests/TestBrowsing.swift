@@ -502,6 +502,7 @@ private final class TestDriver: PageDriver {
   private(set) var showing = false
   private(set) var shown = 0
   private(set) var requests = 0
+  var fullScreen = false
   private(set) var fullScreenExits = 0
   private(set) var destroyed = false
 
@@ -619,6 +620,16 @@ private func exerciseCoveredPanes() async throws {
   await browser.drain()
   let split = [first.id, second.id]
   precondition(browser.panes == split && leftVideo.showing && rightVideo.showing)
+
+  // A site in the other pane cannot start a modal request under the
+  // native player. After it closes the same page can ask again.
+  rightVideo.fullScreen = true
+  precondition(browser.fullScreenPage === right)
+  precondition(!browser.canAsk(left) && !browser.acceptsFile(from: left))
+  precondition(browser.pageLink(from: left, url: "https://lake.test/next") == nil)
+  rightVideo.fullScreen = false
+  precondition(browser.canAsk(left) && browser.acceptsFile(from: left))
+  precondition(browser.pageLink(from: left, url: "https://lake.test/next") != nil)
 
   // A remote rearrangement changes the layout of the same two views.
   let grid = browser.layout!

@@ -52,6 +52,7 @@ protocol PageDriver: AnyObject {
   func stop()
   func find(_ text: String, reverse: Bool)
   func active(_ visible: Bool)
+  var fullScreen: Bool { get }
   func leaveFullScreen()
   func updatePlayback()
   func destroy()
@@ -353,6 +354,14 @@ final class Browsing {
   }
   var docked: Bool { wide && !prefs.compact }
 
+  // A native presentation covers the other pane as well.
+  var fullScreenPage: BrowserPage? {
+    for id in panes {
+      if let page = pages[id], page.driver?.fullScreen == true { return page }
+    }
+    return nil
+  }
+
   func watchSidebar(_ enabled: Bool) {
     guard live else { return }
     session.setSidebarCheck(enabled: enabled)
@@ -592,7 +601,8 @@ final class Browsing {
   }
 
   private func sourceForLink(_ page: BrowserPage) -> Row? {
-    guard live, page === active, !page.closed, page.committed, page.failure == nil, !page.preview,
+    guard live, fullScreenPage == nil, page === active, !page.closed, page.committed,
+      page.failure == nil, !page.preview,
       !page.local, !side.locked, !reveal, preview == nil, sheet == nil, message == nil,
       upload == nil, question == nil, download == nil, capture.prompt == nil,
       access?.isolated == nil,

@@ -19,7 +19,7 @@ struct CapturePage: Equatable {
   let origin: String
 
   @MainActor init?(_ page: BrowserPage, in browser: Browsing) {
-    guard !browser.separate, browser.active === page, page.canReopen,
+    guard !browser.separate, browser.fullScreenPage == nil, browser.active === page, page.canReopen,
       !page.preview, !page.local, !browser.side.locked,
       browser.access?.current === browser, browser.access?.prompt == nil,
       browser.preview == nil, browser.download == nil, browser.upload == nil,

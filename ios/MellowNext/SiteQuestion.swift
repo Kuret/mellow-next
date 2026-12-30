@@ -49,7 +49,8 @@ final class SiteQuestion: Identifiable {
 
 extension Browsing {
   func canAsk(_ page: BrowserPage) -> Bool {
-    active === page && page.committed && page.failure == nil && !page.closed && !page.preview
+    active === page && fullScreenPage == nil && page.committed && page.failure == nil
+      && !page.closed && !page.preview
       && !page.local && !protectedSpace && !side.locked && !reveal && download == nil
       && access?.isolated == nil && access?.child == nil && access?.prompt == nil
       && preview == nil && sheet == nil && message == nil
