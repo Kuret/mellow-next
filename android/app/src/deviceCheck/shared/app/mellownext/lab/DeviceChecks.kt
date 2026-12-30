@@ -2,6 +2,7 @@ package app.mellownext.lab
 
 import android.widget.FrameLayout
 import androidx.compose.runtime.*
+import app.mellownext.core.buildLabel
 import kotlinx.coroutines.*
 
 internal enum class CheckKind(val title: String) {
@@ -205,14 +206,16 @@ internal class DeviceChecks(
 
     fun report(sdk: Int): String {
         check(hasReport)
-        return when (selected) {
-            CheckKind.Local -> local.report(sdk)
-            CheckKind.Forms -> forms.report(sdk)
-            CheckKind.WebView -> webView.report(sdk)
-            CheckKind.Filters -> filters.report(sdk)
-            CheckKind.Restart -> restart.report(sdk)
-            CheckKind.Sites -> sites.report(sdk)
-            CheckKind.Input -> gestures.report(sdk)
-        }
+        val details =
+            when (selected) {
+                CheckKind.Local -> local.report(sdk)
+                CheckKind.Forms -> forms.report(sdk)
+                CheckKind.WebView -> webView.report(sdk)
+                CheckKind.Filters -> filters.report(sdk)
+                CheckKind.Restart -> restart.report(sdk)
+                CheckKind.Sites -> sites.report(sdk)
+                CheckKind.Input -> gestures.report(sdk)
+            }
+        return "$details\n\nBuild ${buildLabel()}"
     }
 }

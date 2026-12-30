@@ -50,6 +50,7 @@ class LocalChecksTest {
         assertEquals(CheckStatus.Passed, checks.local.status)
         val report = checks.report(35)
         assertEquals(1, Regex("Mellow Checks").findAll(report).count())
+        assertTrue(report.endsWith("Build ${app.mellownext.core.buildLabel()}"))
         for (kind in seen) assertTrue(report.contains("${kind.title} · Passed"))
         checks.select(CheckKind.Input)
         checks.gestures.run({ false }) { fail() }
