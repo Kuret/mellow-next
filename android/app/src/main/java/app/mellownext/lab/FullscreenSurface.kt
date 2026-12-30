@@ -37,11 +37,6 @@ internal fun ImmersiveVideo(window: Window) {
 
 @Composable
 internal fun FullscreenSurface(video: Fullscreen, exit: () -> Unit) {
-    var show by remember(video) { mutableStateOf(true) }
-    LaunchedEffect(video) {
-        delay(4000)
-        show = false
-    }
     Box(Modifier.fillMaxSize()) {
         // Gecko resizes the existing surface. WebView supplies a separate
         // native view whose lifetime ends with its CustomViewCallback.
@@ -64,31 +59,41 @@ internal fun FullscreenSurface(video: Fullscreen, exit: () -> Unit) {
                 update = {},
             )
         }
-        if (show) {
-            Row(
-                Modifier.align(Alignment.TopCenter)
-                    .safeDrawingPadding()
-                    .padding(12.dp)
-                    .widthIn(max = 500.dp)
-                    .background(Color(0xff20232b), RoundedCornerShape(14.dp))
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = "Exit full screen",
-                        onClick = exit,
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    video.origin,
-                    Modifier.weight(1f, fill = false),
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        FullscreenHint(video.origin, exit)
+    }
+}
+
+@Composable
+internal fun BoxScope.FullscreenHint(origin: String, exit: () -> Unit) {
+    var show by remember(origin) { mutableStateOf(true) }
+    LaunchedEffect(origin) {
+        delay(4000)
+        show = false
+    }
+    if (show) {
+        Row(
+            Modifier.align(Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(12.dp)
+                .widthIn(max = 500.dp)
+                .background(Color(0xff20232b), RoundedCornerShape(14.dp))
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Exit full screen",
+                    onClick = exit,
                 )
-                Text("Use Back to exit full screen", color = Color.White, fontSize = 13.sp)
-            }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                origin,
+                Modifier.weight(1f, fill = false),
+                color = Color.White,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text("Use Back to exit full screen", color = Color.White, fontSize = 13.sp)
         }
     }
 }
