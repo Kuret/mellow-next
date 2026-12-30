@@ -79,6 +79,94 @@ async fn sealed_checkpoints_republish_after_removal_even_without_a_new_edit() {
         Err(Stop::Access)
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn returning_to_the_app_keeps_an_advancing_checkpoint_download() {
+    use tokio::{
+        io::{AsyncReadExt, copy, copy_bidirectional},
+        net::TcpStream,
+        time::sleep,
+    };
+
+    let (dir, owner) = setup().await;
+    fill(&owner.client).await;
+    let stream = owner.profile.binding.stream;
+    let (_, sealed) = stored(&dir, stream, INTERVAL, Revision::default()).await;
+    assert!(sealed.len() > CHUNK * 2);
+    owner.client.edit(page()).unwrap();
+    until(&owner.client, |s| s.applied == INTERVAL + 1).await;
+
+    let (mut invite, mut next) = owner.invite().await;
+    next.advance().await.unwrap();
+    invite.advance(&owner.profile).await.unwrap();
+    let mut profile = next.finish().unwrap();
+    let relay = profile
+        .endpoint
+        .strip_prefix("ws://")
+        .unwrap()
+        .strip_suffix("/v1/live")
+        .unwrap()
+        .to_owned();
+    let link = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    profile.endpoint = format!("ws://{}/v1/live", link.local_addr().unwrap());
+    let path = dir.path().join(profile.binding.device.to_string());
+    let phone = Client::start_borrowed(&path, &profile, false).unwrap();
+    phone
+        .enable_personal(&profile, Some(next.history().unwrap()))
+        .unwrap();
+    phone.set_online(true);
+
+    // Keep both real endpoints. Allow the live connection to run at full
+    // speed and hold part of the second, short-lived connection in flight.
+    let accept = || async {
+        timeout(Duration::from_secs(5), link.accept())
+            .await
+            .unwrap()
+            .unwrap()
+            .0
+    };
+    let mut live = accept().await;
+    let mut upstream = TcpStream::connect(&relay).await.unwrap();
+    let ordinary = tokio::spawn(async move { copy_bidirectional(&mut live, &mut upstream).await });
+    let (mut sender, mut phone_side) = accept().await.into_split();
+    let (mut relay_side, mut receiver) = TcpStream::connect(&relay).await.unwrap().into_split();
+    let request = tokio::spawn(async move { copy(&mut sender, &mut receiver).await });
+    // The first half-chunk includes the handshake and part of the body.
+    // Wait long enough for the checkpoint offer on the live socket to go
+    // stale, then finish the first chunk. Only it can show fresh progress.
+    for size in [CHUNK / 2, CHUNK] {
+        let bytes = timeout(
+            Duration::from_secs(5),
+            copy(&mut (&mut relay_side).take(size as u64), &mut phone_side),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(bytes, size as u64);
+        sleep(Duration::from_millis(if size == CHUNK { 80 } else { 1150 })).await;
+    }
+    for _ in 0..2 {
+        assert_eq!(phone.snapshot().connection, Connection::Connecting);
+        phone.resume_sync();
+        assert!(
+            timeout(Duration::from_millis(120), link.accept())
+                .await
+                .is_err(),
+            "unexpected redial during the transfer"
+        );
+    }
+    let rest = tokio::spawn(async move { copy(&mut relay_side, &mut phone_side).await });
+    until(&phone, |s| {
+        s.connection == Connection::Connected && s.applied == INTERVAL + 1
+    })
+    .await;
+    assert_eq!(journal(&path), (INTERVAL, 2));
+    assert_eq!(phone.snapshot().model, owner.client.snapshot().model);
+    ordinary.abort();
+    request.abort();
+    rest.abort();
+}
+
 // The device omits the prefix, but always retains the real overlapping
 // entry for rollback detection.
 pub(super) fn journal(path: &std::path::Path) -> (u64, u64) {
