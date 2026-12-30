@@ -38,15 +38,62 @@ struct BindingSmoke {
     print("Swift observed the offline edits, swapped the split and saw the remote close.")
   }
 
+  static func meet(_ event: String) throws {
+    try FileHandle.standardOutput.write(contentsOf: Data((event + "\n").utf8))
+    guard readLine() == "continue" else { throw CocoaError(.fileReadCorruptFile) }
+  }
+
+  static func exerciseUndo(directory: String, profile: String) throws {
+    let peer = try Session.open(directory: directory, profile: profile)
+    func settled(_ step: String, connected: Bool = true, _ match: (Sidebar) -> Bool) -> Sidebar {
+      let deadline = ProcessInfo.processInfo.systemUptime + 20
+      repeat {
+        let side = peer.sidebar()
+        if side.connected == connected && side.pending == 0 && side.conflicts == 0 && match(side) {
+          return side
+        }
+        Thread.sleep(forTimeInterval: 0.01)
+      } while ProcessInfo.processInfo.systemUptime < deadline
+      fatalError("Timed out during the group undo test (\(step)).")
+    }
+
+    let urls = ["pier", "cove", "jetty"].map { "https://ferry.test/\($0)" }
+    func split(_ step: String) -> [Row] {
+      let state = settled(step) { side in
+        side.rows.map(\.url) == urls
+          && peer.layout(tab: side.rows[0].id)?.dividers.first?.firstPercent == 63
+      }
+      let layout = peer.layout(tab: state.rows[0].id)!
+      precondition(layout.dividers.count == 2 && layout.panes.count == 3)
+      return state.rows
+    }
+
+    let original = split("initial split")
+    peer.setOnline(online: false)
+    _ = settled("offline", connected: false) { $0.status == "Offline" }
+    try meet("offline")
+    peer.setOnline(online: true)
+    _ = settled("closed from Kotlin") { $0.rows.isEmpty }
+    precondition(peer.savedTabs(space: "").map(\.url) == urls)
+    let selected = try peer.reopen(space: "")
+    let second = split("reopened in Swift")
+    precondition(second.last?.id == selected.id)
+    precondition(Set(original.map(\.id)).isDisjoint(with: second.map(\.id)))
+    try meet("reopened")
+    let picks = second.reversed().map { TabPick(id: $0.id, positionId: $0.positionId) }
+    let review = try peer.reviewClose(space: "", picks: picks)
+    try peer.closeSelected(review: review)
+    _ = settled("closed from Swift") { $0.rows.isEmpty }
+    try meet("closed")
+    let final = split("reopened in Kotlin")
+    precondition(Set((original + second).map(\.id)).isDisjoint(with: final.map(\.id)))
+  }
+
   // Drive the same visibility gates as the real sidebar. The Kotlin test
   // controls the draw callbacks here. UIKit rendering needs an Apple host.
   @MainActor
   static func exerciseTiming(directory: String, profile: String) throws {
     let peer = try Session.open(directory: directory, profile: profile)
-    func meet(_ event: String) throws {
-      try FileHandle.standardOutput.write(contentsOf: Data((event + "\n").utf8))
-      guard readLine() == "continue" else { throw CocoaError(.fileReadCorruptFile) }
-    }
     func waitFor(_ step: String, _ check: () -> Bool) {
       let deadline = ProcessInfo.processInfo.systemUptime + 15
       repeat {
@@ -91,10 +138,6 @@ struct BindingSmoke {
   @MainActor
   static func exerciseSpaces(directory: String, profile: String, offline: Bool) async throws {
     let owner = try Session.open(directory: directory, profile: profile)
-    func meet(_ event: String) throws {
-      try FileHandle.standardOutput.write(contentsOf: Data((event + "\n").utf8))
-      guard readLine() == "continue" else { throw CocoaError(.fileReadCorruptFile) }
-    }
     func waitFor(_ step: String, _ check: () -> Bool) {
       let deadline = ProcessInfo.processInfo.systemUptime + 20
       repeat {
@@ -332,6 +375,10 @@ struct BindingSmoke {
         return
       }
     #endif
+    if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--undo" {
+      try exerciseUndo(directory: CommandLine.arguments[2], profile: CommandLine.arguments[3])
+      return
+    }
     if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--timing" {
       try exerciseTiming(directory: CommandLine.arguments[2], profile: CommandLine.arguments[3])
       return

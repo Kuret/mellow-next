@@ -3,6 +3,7 @@ package app.mellownext.lab
 import app.mellownext.core.Action
 import app.mellownext.core.Session
 import app.mellownext.core.Sidebar
+import app.mellownext.core.TabPick
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -41,7 +42,7 @@ class SpaceInteropTest {
             if (check()) return
             Thread.sleep(10)
         } while (System.nanoTime() < deadline)
-        error("Timed out during the Space sync test ($step).")
+        error("Timed out during the interop test ($step).")
     }
 
     private fun synced(peer: Session, check: (Sidebar) -> Boolean): Boolean {
@@ -68,8 +69,7 @@ class SpaceInteropTest {
         }
     }
 
-    @Test(timeout = 90000)
-    fun eachVisibleSidebarHasOneVoteInTheTimingCheck() {
+    private fun peers(mode: String): Triple<Session, Session, SwiftPeer> {
         val swift = System.getProperty("mellow.swiftPeer")
         assumeNotNull(swift)
         val profiles = File(folder.root, "profiles")
@@ -89,8 +89,63 @@ class SpaceInteropTest {
         fun client(n: Int) = Session.open(folder.newFolder().path, profile(n)).retain()
         val writer = client(1)
         val viewer = client(2)
-        val apple =
-            SwiftPeer(start(checkNotNull(swift), "--timing", folder.newFolder().path, profile(3)))
+        val apple = SwiftPeer(start(checkNotNull(swift), mode, folder.newFolder().path, profile(3)))
+        return Triple(writer, viewer, apple)
+    }
+
+    @Test(timeout = 90000)
+    fun nestedSplitsReopenOnTheOtherPlatformAfterAGroupClose() {
+        val (writer, viewer, apple) = peers("--undo")
+        val urls = listOf("pier", "cove", "jetty").map { "https://ferry.test/$it" }
+        val ids = urls.map { writer.openUrl("", it).id }
+        writer.splitTabs(ids[0], ids[1], false)
+        writer.splitTabs(ids[0], ids[2], true)
+        val split = checkNotNull(writer.layout(ids[0]))
+        writer.setDivider(split.gridId, split.revision, split.dividers.first().id, 63u, true)
+        fun checkSplit(previous: List<String>): List<String> {
+            waitFor("nested split") {
+                listOf(writer, viewer).all { session ->
+                    synced(session) { view ->
+                        view.rows.map { it.url } == urls &&
+                            view.rows.none { it.id in previous } &&
+                            session
+                                .layout(view.rows[0].id)
+                                ?.dividers
+                                ?.firstOrNull()
+                                ?.firstPercent == 63.toUByte()
+                    }
+                }
+            }
+            val rows = viewer.sidebar().rows
+            assertEquals(rows, writer.sidebar().rows)
+            assertEquals(2, checkNotNull(viewer.layout(rows[0].id)).dividers.size)
+            return rows.map { it.id }
+        }
+        checkSplit(emptyList())
+        apple.expect("offline")
+        val picks = writer.sidebar().rows.reversed().map { TabPick(it.id, it.positionId) }
+        writer.closeSelected(writer.reviewClose("", picks))
+        waitFor("close from Kotlin") {
+            listOf(writer, viewer).all { session -> synced(session) { it.rows.isEmpty() } }
+        }
+        apple.proceed()
+        apple.expect("reopened")
+        val reopened = checkSplit(ids)
+        apple.proceed()
+        apple.expect("closed")
+        waitFor("close from Swift") {
+            listOf(writer, viewer).all { session -> synced(session) { it.rows.isEmpty() } }
+        }
+        viewer.reopen("")
+        val latest = checkSplit(reopened)
+        assertTrue(latest.none { it in ids })
+        apple.proceed()
+        apple.complete()
+    }
+
+    @Test(timeout = 90000)
+    fun eachVisibleSidebarHasOneVoteInTheTimingCheck() {
+        val (writer, viewer, apple) = peers("--timing")
         val id = writer.perform(Action.NEW_FOLDER, "", "Harbour")
         val peers = listOf(writer, viewer)
         for (peer in peers) {
