@@ -1,4 +1,5 @@
 use super::*;
+use anyhow::Context;
 use mellow_host::{ComparisonPort, compare::*};
 use std::collections::VecDeque;
 
@@ -313,6 +314,38 @@ fn comparison_checks_live_toggle_state_before_dispatching_a_press() -> Result<()
                 .iter()
                 .any(|e| { matches!(e, E::Title { title, .. } if title == "Wrong control") })
         );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn comparison_follows_the_visible_row_across_different_list_layouts() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut pair = Pair::new(&format!("{}/compare#berths", site.origin))?;
+    for (leader, expected) in [(0, 16384_u16), (1, 49151)] {
+        pair.change_leader(leader);
+        let [a, b] = pair.scroll(120)?;
+        ensure!(
+            a.abs_diff(b) > 4000,
+            "Unexpected proportional scroll {a} {b}"
+        );
+        pair.title(&format!("Wheel {}", leader + 1))?;
+        for i in [0, 1] {
+            let probe = Probe {
+                id: std::num::NonZeroU32::MAX,
+                purpose: Purpose::AlignY,
+                at: Point::from_ratio(0.5, 0.65).unwrap(),
+                expected: None,
+            };
+            pair.tabs[i].host.web(A::Compare(probe));
+            let hit = pair
+                .wait_reply(i, probe)?
+                .hit()
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            let anchor = hit.target.anchor.context("No visible row")?;
+            ensure!(anchor.item.abs_diff(expected) < 1100, "Pane {i} {anchor:?}");
+        }
     }
     Ok(())
 }

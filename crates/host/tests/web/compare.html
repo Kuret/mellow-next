@@ -58,6 +58,26 @@
         setTimeout(() => list.scrollTop = extent * 0.4, 340);
     }, { passive: false });
   }
+  if (location.hash === "#berths") {
+    const gecko = CSS.supports("-moz-appearance", "none");
+    const list = document.getElementById("list");
+    const items = document.getElementById("items");
+    const lead = document.createElement("div");
+    const row = document.createElement("div");
+    lead.style.height = gecko ? "680px" : "210px";
+    row.style.height = gecko ? "120px" : "80px";
+    row.dataset.testid = "south-pier";
+    row.textContent = "South pier";
+    items.append(lead, row);
+    let wheels = 0;
+    list.onscroll = null;
+    list.addEventListener("wheel", event => {
+      event.preventDefault();
+      list.scrollTop = lead.offsetHeight + row.offsetHeight * (gecko ? 0.75 : 0.25)
+        - list.clientHeight / 2;
+      document.title = "Wheel " + (++wheels);
+    }, { passive: false });
+  }
   if (location.hash === "#states") {
     const gecko = CSS.supports("-moz-appearance", "none");
     const toggle = document.getElementById("other");

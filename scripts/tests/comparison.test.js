@@ -82,6 +82,14 @@ function page() {
     scrollingElement: body,
     getElementById: (id) => elements.find((el) => el.id === id),
     querySelectorAll: () => elements.slice(1),
+    createTreeWalker(scroller) {
+      const descendants = elements.filter((el) => {
+        for (let at = el.parentElement; at; at = at.parentElement)
+          if (at === scroller) return true;
+        return false;
+      });
+      return { nextNode: () => descendants.shift() };
+    },
     elementFromPoint(x, y) {
       return (
         elements.findLast((el) => {
@@ -603,5 +611,93 @@ test("nothing is inserted after a cancelled event or last-moment change", () => 
     assert.ok(p.sample("InsertSample", checked.target).Err);
     assert.equal(fired, 1);
     assert.notEqual(p.field.value, "Café 42");
+  }
+});
+function itinerary(axis, offset, length, start, span) {
+  const view = page();
+  const region = view.make("div", "departures");
+  const row = view.make("li", "item-" + span, 0, {
+    "data-testid": "eastbound-train",
+  });
+  row.parentElement = region;
+  const vertical = axis === "Y";
+  const pos = vertical ? "scrollTop" : "scrollLeft";
+  region.clientHeight = region.clientWidth = 200;
+  region[vertical ? "scrollHeight" : "scrollWidth"] = length + 200;
+  region[pos] = offset;
+  row.getBoundingClientRect = () => ({
+    top: vertical ? 200 + start - region[pos] : 200,
+    left: vertical ? 0 : start - region[pos],
+    height: vertical ? span : 200,
+    width: vertical ? 200 : span,
+  });
+  const align = (expected) => view.sample("Align" + axis, expected).Ok.target;
+  return { ...view, region, row, pos, align };
+}
+
+test("a named row follows the same point in view even with unequal spacing", () => {
+  for (const axis of ["X", "Y"]) {
+    const lead = itinerary(axis, 220, 400, 300, 80);
+    const peer = itinerary(axis, 70, 800, 630, 120);
+    const before = lead.sample("Scroll" + axis).Ok.target;
+    assert.equal(before.anchor, undefined);
+    const target = lead.align();
+    assert.equal(target.anchor.item, 16384);
+    assert.equal(target.anchor.viewport, 32768);
+    assert.doesNotMatch(JSON.stringify(target), /eastbound|item-|train/);
+    peer.align(target);
+    assert.ok(Math.abs(peer.region[peer.pos] - 560) < 0.1);
+    // A second settling pass must not move either region a second time.
+    lead.align(peer.align());
+    assert.ok(Math.abs(lead.region[lead.pos] - 220) < 0.1);
+    assert.equal(peer.doc.body[peer.pos], 0);
+  }
+});
+
+test("a gap at the center can use a row in the upper quarter", () => {
+  const lead = itinerary("Y", 230, 400, 260, 40);
+  const peer = itinerary("Y", 50, 800, 400, 80);
+  const target = lead.align();
+  assert.equal(target.anchor.viewport, 16384);
+  peer.align(target);
+  assert.ok(Math.abs(peer.region.scrollTop - 390) < 0.1);
+});
+
+test("ambiguous, transformed or missing rows use proportional scrolling", () => {
+  const target = itinerary("Y", 220, 400, 300, 80).align();
+  for (const alter of [
+    ({ row }) => delete row.attrs["data-testid"],
+    ({ row }) => (row.localName = "input"),
+    ({ row, make, region }) => {
+      const copy = make("li", "copy", 0, row.attrs);
+      copy.parentElement = region;
+    },
+    ({ doc }) => (doc.createTreeWalker = undefined),
+    ({ doc }) => (doc.defaultView.getComputedStyle = () => ({
+      overflowY: "auto", position: "sticky",
+    })),
+    ({ doc }) => (doc.defaultView.getComputedStyle = () => ({
+      overflowY: "auto", transform: "matrix(1,0,0,2,0,0)",
+    })),
+    ({ make, region }) => {
+      for (let i = 0; i < 1025; i++)
+        make("span", "", 0).parentElement = region;
+    },
+  ]) {
+    const peer = itinerary("Y", 70, 800, 630, 120);
+    alter(peer);
+    peer.align(target);
+    assert.ok(Math.abs(peer.region.scrollTop - 440) < 0.1);
+  }
+});
+
+test("the top and bottom take priority over named rows", () => {
+  for (const end of [0, 400]) {
+    const source = itinerary("Y", end, 400, end + 50, 100);
+    const peer = itinerary("Y", 100, 800, 510, 100);
+    const target = source.align();
+    assert.equal(target.anchor, undefined);
+    peer.align(target);
+    assert.equal(peer.region.scrollTop, end * 2);
   }
 });

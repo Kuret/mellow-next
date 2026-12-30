@@ -383,13 +383,109 @@ function mellowTarget(doc, query, guidePort) {
       element.dispatchEvent(input);
       if (element.value !== example) return fail("Control");
     }
+    // On a settled scroll, keep the same part of a named item in view.
+    // Send only a checksum and two fractions. Never use a peer's name as
+    // a selector, a click target or the identity of the scroll container.
+    function anchorKey(el) {
+      const test = el.getAttribute("data-testid");
+      const name = test || el.id;
+      if (!name || name.length > 128) return null;
+      return fingerprint(JSON.stringify([el.localName, !!test, name]));
+    }
+    function uniqueItem(key) {
+      // Only scan small trees, even if a page has a million descendants.
+      if (typeof doc.createTreeWalker !== "function") return null;
+      const walker = doc.createTreeWalker(element, 1);
+      let result = null;
+      for (let i = 0; i <= 1024; i++) {
+        const el = walker.nextNode();
+        if (!el) return result;
+        const candidate = anchorKey(el);
+        if (candidate && equal(candidate, key)) {
+          if (result) return null;
+          result = el;
+        }
+      }
+      return null;
+    }
+    const start = horizontal ? "left" : "top";
+    const size = horizontal ? "width" : "height";
+    function anchorRect(el) {
+      if (
+        !el ||
+        el === element ||
+        el.closest(blocked + ",form,input,button") ||
+        region(el) !== element
+      )
+        return null;
+      // Only simple flow geometry gives a one-to-one mapping between
+      // scroll pixels and the distance an item moves in the viewport.
+      let depth = 0;
+      let inRegion = true;
+      for (let e = el; e; e = e.parentElement) {
+        if (e === element) inRegion = false;
+        if (++depth > 32 || e.shadowRoot || e.localName.includes("-"))
+          return null;
+        const style = view.getComputedStyle(e);
+        if (
+          /^(fixed|sticky)$/.test(style.position) ||
+          (inRegion && style.position === "absolute") ||
+          style.visibility === "hidden" ||
+          style.opacity === "0" ||
+          (style.transform && style.transform !== "none") ||
+          (style.scale && style.scale !== "none") ||
+          (style.zoom && !["normal", "1"].includes(style.zoom))
+        )
+          return null;
+      }
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect[size] <= box[size] * 1.5
+        ? rect
+        : null;
+    }
+    function visibleItem(line) {
+      const center = box[start] + box[size] * line;
+      const middle = horizontal ? hit(center, y) : hit(x, center);
+      if (middle?.element !== element || !allowed(middle.leaf)) return;
+      let depth = 0;
+      for (let e = middle.leaf; e && e !== element; e = e.parentElement) {
+        if (++depth > 32) return;
+        const key = anchorKey(e);
+        if (!key) continue;
+        const rect = anchorRect(e);
+        if (!rect || center < rect[start] || center >= rect[start] + rect[size])
+          continue;
+        if (uniqueItem(key) !== e) return;
+        return {
+          key,
+          item: fraction((center - rect[start]) / rect[size]),
+          viewport: fraction(line),
+        };
+      }
+    }
+    let anchor;
     let offset = 0;
     if (scrolling) {
       const length = extent(element);
       const pos = horizontal ? "scrollLeft" : "scrollTop";
       if (align && expected) {
         if (!length && expected.offset !== 0) return fail("Layout");
-        const goal = (expected.offset / 32767) * length;
+        let goal = (expected.offset / 32767) * length;
+        if (
+          expected.anchor &&
+          expected.offset &&
+          Math.abs(expected.offset) < 32767
+        ) {
+          const hint = expected.anchor;
+          const rect = anchorRect(uniqueItem(hint.key));
+          if (rect) {
+            const item = rect[start] + (hint.item / 65535) * rect[size];
+            const line = box[start] + (hint.viewport / 65535) * box[size];
+            const sign = Math.sign(expected.offset);
+            const adjusted = sign * (element[pos] + item - line);
+            goal = sign * Math.max(0, Math.min(length, adjusted));
+          }
+        }
         if (Math.abs(element[pos] - goal) > 1) {
           element.scrollTo({
             [horizontal ? "left" : "top"]: goal,
@@ -405,6 +501,8 @@ function mellowTarget(doc, query, guidePort) {
         const actual = element[pos];
         const atEnd = length - Math.abs(actual) <= Math.min(1, length / 100);
         offset = Math.round(32767 * (atEnd ? Math.sign(actual) : actual / length));
+        if (align && !expected && offset && !atEnd)
+          anchor = visibleItem(0.5) || visibleItem(0.25);
       }
     }
     const within = keyboard
@@ -420,7 +518,7 @@ function mellowTarget(doc, query, guidePort) {
     return {
       id,
       result: {
-        Ok: { at: position, target: { page, node, focus, within, offset } },
+        Ok: { at: position, target: { page, node, focus, within, offset, anchor } },
       },
     };
   } catch {
