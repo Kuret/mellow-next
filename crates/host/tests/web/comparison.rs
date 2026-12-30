@@ -3,6 +3,13 @@ use anyhow::Context;
 use mellow_host::{ComparisonPort, compare::*};
 use std::collections::VecDeque;
 
+fn chromium(url: &str) -> Result<Tab> {
+    let host = mellow_host::compare_chromium(url.into(), Size::new(720, 460))?;
+    assert!(!host.can_inspect());
+    assert!(!host.can_request_capture());
+    Ok(Tab { host, seen: vec![] })
+}
+
 // A resize can be coalesced in the pipe. A quick reversal of zoom can
 // likewise leave exactly the previous pixels. Both actions still need
 // a fresh paint before a comparison can target the view again.
@@ -32,7 +39,7 @@ pub(super) fn check_viewport_return(open: impl FnOnce(&str) -> Result<Tab>) -> R
 #[test]
 #[ignore = "Requires the Chromium helper"]
 fn chromium_viewport_return() -> Result<()> {
-    check_viewport_return(Tab::open)
+    check_viewport_return(chromium)
 }
 
 #[test]
@@ -54,16 +61,7 @@ impl Pair {
     }
 
     fn with_samples(url: &str, pixel: usize, colors: [[u8; 4]; 2]) -> Result<Self> {
-        let chromium = mellow_host::compare_chromium(url.into(), Size::new(720, 460))?;
-        assert!(!chromium.can_inspect());
-        assert!(!chromium.can_request_capture());
-        let mut tabs = [
-            Tab {
-                host: chromium,
-                seen: vec![],
-            },
-            Tab::gecko(url)?,
-        ];
+        let mut tabs = [chromium(url)?, Tab::gecko(url)?];
         for (tab, bgra) in tabs.iter_mut().zip(colors) {
             tab.address(url, true)?;
             tab.paint(|f| f.pixels.get(pixel * 4..pixel * 4 + 4) == Some(bgra.as_slice()))?;
