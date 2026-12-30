@@ -155,9 +155,9 @@ extension Browsing {
   /// The first review and its pin choices stay on screen while the second
   /// file is read. A cancelled picker, a wrong file or a failed read leaves
   /// them as they were.
-  func addZenTabs(_ picked: Result<URL, Error>) {
+  func addZenTabs(_ picked: Result<URL, Error>, for ticket: String) {
     guard sheet == .importZen, !side.locked, preview == nil, !protectedSpace, zenAdding == nil,
-      zenFiles.count == 1, case .review(let shown) = transfer
+      zenFiles.count == 1, case .review(let shown) = transfer, shown.ticket == ticket
     else { return }
     guard case .success(let file) = picked, file.isFileURL else {
       zenProblem = "Couldn’t open the selected session file."

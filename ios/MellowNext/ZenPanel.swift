@@ -5,6 +5,7 @@ struct ZenPanel: View {
   @State private var current = Set<String>()
   @State private var deleteCopy = false
   @State private var addTabs = false
+  @State private var pickerTicket: String?
   private var adding: Bool { browser.zenAdding != nil }
 
   @ViewBuilder private func collected(_ millis: UInt64?) -> some View {
@@ -32,7 +33,11 @@ struct ZenPanel: View {
           if adding {
             ProgressView()
           } else {
-            Button("Add open tabs…") { addTabs = true }
+            Button("Add open tabs…") {
+              guard case .review(let shown) = browser.transfer else { return }
+              pickerTicket = shown.ticket
+              addTabs = true
+            }
           }
           if let problem = browser.zenProblem { Text(problem) }
         }
@@ -234,7 +239,9 @@ struct ZenPanel: View {
 
   var body: some View {
     content.fileImporter(isPresented: $addTabs, allowedContentTypes: [.data]) {
-      browser.addZenTabs($0)
+      guard let ticket = pickerTicket else { return }
+      pickerTicket = nil
+      browser.addZenTabs($0, for: ticket)
     }
   }
 }
