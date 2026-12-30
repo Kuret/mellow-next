@@ -325,6 +325,22 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
     def point(pane, x, y):
         move(232 + pane * (w + 6) + x * w, 7 + y * h)
 
+    def marked(pane, x, y):
+        image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+        cx = round(left + scale * (232 + pane * (w + 6) + x * w))
+        cy = round(top + scale * (7 + y * h))
+
+        def orange(dx, dy):
+            return any(
+                matches(
+                    image.getpixel((cx + dx * radius, cy + dy * radius)),
+                    (255, 162, 66),
+                )
+                for radius in range(round(10 * scale), round(16 * scale) + 1)
+            )
+
+        return all(orange(*axis) for axis in ((1, 0), (0, 1), (-1, 0), (0, -1)))
+
     def separate():
         # Font metrics change the height of the warning. Locate the
         # highlighted 34 px "Use separately" row underneath it. Sample
@@ -468,7 +484,10 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             time.sleep(0.15)
             assert not any("wrong" in path for path in visits)
             move(95, wait_for(separate))
+            wait_for(lambda: marked(1, 0.52, 0.9))
+            assert not marked(0, 0.52, 0.9)
             click()
+            wait_for(lambda: not marked(1, 0.52, 0.9))
             point(1, 0.52, 0.9)
             click()
             wait_for(lambda: visits["/observe/1/wrong"] == 1)
