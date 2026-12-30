@@ -232,7 +232,9 @@ private fun ColumnScope.Review(
 ) {
     val p = LocalShades.current
     var which by remember(r.ticket) { mutableIntStateOf(0) }
-    val current = remember(r.ticket) { mutableStateMapOf<String, Boolean>() }
+    var current by remember(r.ticket) { mutableStateOf(emptySet<String>()) }
+    val ordinaryPins =
+        remember(r.ticket) { r.pins.filterNot { it.essential }.map { it.tab }.toSet() }
     Column(
         Modifier.weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
@@ -275,8 +277,7 @@ private fun ColumnScope.Review(
         Spacer(Modifier.height(6.dp))
         r.openTabs?.let { count ->
             val detail =
-                openDate?.let { "Session file · $count new · $it" }
-                    ?: "Session file · $count new"
+                openDate?.let { "Session file · $count new · $it" } ?: "Session file · $count new"
             InfoLine(R.drawable.ic_file_up, detail)
         }
         if (r.existing > 0u)
@@ -308,7 +309,8 @@ private fun ColumnScope.Review(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "Which address should this pin keep?",
+                        if (pin.essential) "Address for this tile"
+                        else "Address for this pin",
                         Modifier.weight(1f),
                         color = p.ink,
                         fontSize = 14.sp,
@@ -329,13 +331,27 @@ private fun ColumnScope.Review(
                     }
                 }
                 Column(Modifier.selectableGroup().padding(bottom = 6.dp)) {
-                    AddressChoice("Pinned", pin.pinnedUrl, current[pin.tab] != true) {
-                        current.remove(pin.tab)
+                    AddressChoice("Pinned", pin.pinnedUrl, pin.tab !in current) {
+                        current -= pin.tab
                     }
-                    AddressChoice("Current", pin.currentUrl, current[pin.tab] == true) {
-                        current[pin.tab] = true
+                    AddressChoice("Current", pin.currentUrl, pin.tab in current) {
+                        current += pin.tab
                     }
                 }
+            }
+        }
+        if (ordinaryPins.size > 1) {
+            val reset = current.containsAll(ordinaryPins)
+            TextButton(
+                enabled = !state.imports.adding,
+                onClick = {
+                    current = if (reset) current - ordinaryPins else current + ordinaryPins
+                },
+            ) {
+                Text(
+                    if (reset) "Restore original addresses for ${ordinaryPins.size} pins"
+                    else "Use current addresses for ${ordinaryPins.size} pins"
+                )
             }
         }
         if (r.canImport) {
@@ -362,7 +378,7 @@ private fun ColumnScope.Review(
         TextButton(onClick = { state.dismiss() }) { Text(if (r.canImport) "Cancel" else "Done") }
         if (r.canImport)
             Button(
-                onClick = { state.imports.confirm(current.keys.toSet()) },
+                onClick = { state.imports.confirm(current) },
                 enabled = !state.imports.adding,
                 shape = RoundedCornerShape(13.dp),
             ) {

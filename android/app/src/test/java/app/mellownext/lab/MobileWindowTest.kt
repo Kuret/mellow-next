@@ -1436,6 +1436,41 @@ class MobileWindowTest {
         }
 
     @Test
+    fun chooseCurrentAddressesForPinsWithoutMovingTheEssential() =
+        window("Dusk") {
+            val snapshot =
+                zenSource.replace(
+                    "\"zenSyncId\":\"a\"",
+                    """
+                    "zenSyncId":"c","zenWorkspace":"trip","pinned":true,
+                    "entries":[{"url":"https://lake.test/article"}],
+                    "_zenPinnedInitialState":{"entry":{"url":"https://lake.test/"}}},
+                    {"zenSyncId":"a","pinned":true,
+                     "_zenPinnedInitialState":{"entry":{"url":"https://ridge.test/home"}}
+                    """
+                        .trimIndent(),
+                )
+            compose.runOnIdle { runBlocking { imports.review { snapshot.byteInputStream() } } }
+            val use = "Use current addresses for 2 pins"
+            compose.onNodeWithText(use).performScrollTo().performClick()
+            compose.onRoot().saveScreen("zen-pins")
+            compose
+                .onNodeWithText("Restore original addresses for 2 pins")
+                .performScrollTo()
+                .performClick()
+            compose.onNodeWithText(use).performScrollTo().performClick()
+            compose.onNodeWithText("Import").performClick()
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertEquals("https://lake.test/", side.essentials.last().url)
+                assertEquals(
+                    listOf("https://lake.test/article", "https://ridge.test/"),
+                    side.rows.map { it.url },
+                )
+            }
+        }
+
+    @Test
     fun twoFileZenReviewShowsOpenTabsCountAndOmitsOnlyPinsHint() =
         window("Dusk") {
             val pinnedOnly =
@@ -1477,9 +1512,7 @@ class MobileWindowTest {
                     )
                 }
             }
-            compose
-                .onNodeWithText("Session file · 0 new · ", substring = true)
-                .assertIsDisplayed()
+            compose.onNodeWithText("Session file · 0 new · ", substring = true).assertIsDisplayed()
             compose.onRoot().saveScreen("zen-pair")
             compose
                 .onNodeWithText("The only new tabs were pinned in Zen.", substring = true)
