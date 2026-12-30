@@ -409,10 +409,14 @@ impl Site {
                         "/long-transfer" => {
                             status.push_str("\r\nContent-Disposition: attachment; filename=\"data.txt\"");
                             write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: 1048576\r\n\r\n")?;
-                            for _ in 0..16 {
+                            // Keep the transfer incomplete until the browser cancels it.
+                            // The test process can be descheduled between progress events.
+                            for _ in 0..8 {
                                 stream.write_all(&[b'x';65536])?;
                                 thread::sleep(Duration::from_millis(70));
                             }
+                            stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+                            let _ = std::io::Read::read(&mut stream, &mut [0]);
                             return Ok(());
                         }
                         "/download" => {mime="application/octet-stream"; b"file".to_vec()}
