@@ -3,6 +3,7 @@ package app.mellownext.lab
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.runtime.*
+import androidx.webkit.WebViewFeature
 import app.mellownext.core.FormStatus
 import app.mellownext.core.Session
 import app.mellownext.core.Visit
@@ -23,7 +24,8 @@ internal data class FormLine(
                 CheckStatus.Idle -> "Ready to submit a test form."
                 CheckStatus.Passed ->
                     "The receipt stayed on this device. The shared tab updated when the next link opened."
-                CheckStatus.Unavailable -> "This WebView can’t keep a separate test profile."
+                CheckStatus.Unavailable ->
+                    "This version of System WebView lacks separate profiles or navigation tracking."
                 CheckStatus.Stopped -> "The check stopped before it finished."
                 CheckStatus.Failed ->
                     when (stage) {
@@ -106,6 +108,11 @@ internal class FormChecks {
         }
     }
 }
+
+internal fun canCheckForms(engine: Engine) =
+    canCheck(engine) &&
+        (engine != Engine.Chromium ||
+            WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER))
 
 internal suspend fun checkFormPrivacy(
     frame: FrameLayout,

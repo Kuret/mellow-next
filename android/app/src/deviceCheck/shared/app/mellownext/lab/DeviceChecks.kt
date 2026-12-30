@@ -141,7 +141,7 @@ internal class DeviceChecks(
         if (running) return
         when (selected) {
             CheckKind.Forms ->
-                forms.run(::canCheck) { engine, next -> checkFormPrivacy(host, engine, next) }
+                forms.run(::canCheckForms) { engine, next -> checkFormPrivacy(host, engine, next) }
             CheckKind.WebView -> webView.start(host)
             CheckKind.Filters -> {
                 val trial = (host.context.applicationContext as LabApplication).filterTrial
