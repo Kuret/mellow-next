@@ -1,5 +1,23 @@
 import Foundation
 
+/// WebKit runs this in Mellow's isolated world. All list data is passed
+/// as CSS through callAsyncJavaScript arguments, never as executable text.
+enum WebCosmetics {
+  static let install = """
+    if (globalThis.__mellowDocument !== expectedDocument || location.origin !== expectedOrigin)
+      return false;
+    let sheet = globalThis.__mellowStyle;
+    if (!sheet) {
+      sheet = new CSSStyleSheet();
+      globalThis.__mellowStyle = sheet;
+    }
+    sheet.replaceSync(css);
+    if (!document.adoptedStyleSheets.includes(sheet))
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return true;
+    """
+}
+
 /// Bind the main frame's request method to its provisional navigation. An
 /// incoming policy decision can precede the previous load's last callback.
 struct WebNavigation {

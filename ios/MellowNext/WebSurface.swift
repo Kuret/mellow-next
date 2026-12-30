@@ -227,6 +227,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   private var titleChanges: NSKeyValueObservation?
   private var documentToken: UUID? { navigation.document }
   private var iconDocument: UUID?
+  private var styled: UUID?
+  private var styling: Task<Void, Never>?
   private var documentCheckPending = false
   private var ready = false
   private var queued: URL?
@@ -238,8 +240,15 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     self.page = page
     let config = WKWebViewConfiguration()
     config.websiteDataStore = browser.websiteData(for: page)
-    if !page.preview {
-      let user = config.userContentController
+    let user = config.userContentController
+    if page.preview {
+      // Keep the isolated world alive for document checks and filtering,
+      // without installing a message handler in a disposable Preview.
+      user.addUserScript(
+        WKUserScript(
+          source: "globalThis.__mellowDocument = null;", injectionTime: .atDocumentStart,
+          forMainFrameOnly: true, in: .defaultClient))
+    } else {
       user.add(EditListener(page), contentWorld: .defaultClient, name: "edited")
       user.addUserScript(
         WKUserScript(
@@ -339,6 +348,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     cancelRequests()
     downloads.cancel()
     first?.cancel()
+    styling?.cancel()
+    styling = nil
     first = nil
     progress = nil
     addressChanges = nil
@@ -402,8 +413,28 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
       }
       guard documentToken == token, page.committed else { return }
       browser?.inPage(page, url: url.url, title: view.title)
+      hideAds(token, address: raw)
       collectIcon(token, page: page, address: raw)
       history()
+    }
+  }
+
+  private func hideAds(_ token: UUID, address: String) {
+    guard styled != token, let origin = siteOrigin(page: address) else { return }
+    styled = token
+    styling?.cancel()
+    styling = Task { @MainActor [weak self] in
+      let style = await Task.detached(priority: .userInitiated) {
+        webkitCosmeticStyle(url: origin)
+      }.value
+      guard !Task.isCancelled, let self, documentToken == token, let style, !style.isEmpty else {
+        return
+      }
+      view.callAsyncJavaScript(
+        WebCosmetics.install,
+        arguments: [
+          "expectedDocument": token.uuidString, "expectedOrigin": origin, "css": style,
+        ], in: nil, in: .defaultClient, completionHandler: nil)
     }
   }
 
@@ -579,6 +610,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation slot: WKNavigation!) {
     navigation.start(slot)
+    styling?.cancel()
+    styled = nil
     capture?.leave()
     cancelRequests()
     page?.dialogsLeft = 3

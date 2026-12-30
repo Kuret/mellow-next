@@ -18,6 +18,10 @@ private final class TestDeviceStorage: DeviceStorage, @unchecked Sendable {
 }
 
 private func exerciseWebKitRules() throws {
+  precondition(webkitCosmeticStyle(url: "file:///test") == nil)
+  let style = webkitCosmeticStyle(url: "http://rules.localhost:9900")!
+  precondition(style.contains(".ad-slot{display:none!important}"))
+  precondition(!webkitCosmeticStyle(url: "http://127.0.0.1:9900")!.contains(".ad-slot{"))
   let key = webkitFilterId()
   precondition(key.hasPrefix("mellow-") && key.utf8.count == 71)
   let rules = webkitRequestRules()!
