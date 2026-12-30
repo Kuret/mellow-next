@@ -251,9 +251,10 @@ impl Page {
             }
             Ok(true) => {
                 if !core
-                    .current_visit(pending.id)
-                    .is_some_and(|v| v.navigation_id == pending.revision)
+                    .engine_for_visit(pending.id, pending.revision)
+                    .is_some_and(|requested| self.engine_for(&requested) == pending.next.engine)
                 {
+                    out.push(Signal::SwitchInterrupted);
                     pending.next.retire(cx);
                     return true;
                 }

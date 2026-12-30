@@ -349,6 +349,11 @@ impl Browser {
     fn tell(&mut self, s: impl Into<String>) {
         self.message = Some((s.into(), Instant::now()));
     }
+    fn switch_interrupted(&mut self, id: &str) {
+        if id == self.active && self.row(id).is_some() && self.message.is_none() {
+            self.tell("This tab changed elsewhere. Choose the engine again.");
+        }
+    }
     fn update_side(&mut self, cx: &mut Cx) {
         self.revision = self.core.revision();
         let page = self
@@ -377,6 +382,10 @@ impl Browser {
         if !self.interrupted.is_empty() {
             self.interrupted = self.core.pending_address_moves();
         }
+        let switching = self
+            .page()
+            .and_then(Page::switching)
+            .map(|_| self.active.clone());
         let mut retire = vec![];
         let mut detach = vec![];
         let mut previous = vec![];
@@ -482,6 +491,11 @@ impl Browser {
                     self.load_pane(id, bounds, true);
                 }
             }
+        }
+        if let Some(id) = switching
+            && self.page().and_then(Page::switching).is_none()
+        {
+            self.switch_interrupted(&id);
         }
         if let Some(Resize::Divider { layout, .. }) = &self.resize
             && self
@@ -742,6 +756,7 @@ impl Browser {
                     self.preserve(&id, *original);
                     self.tell("The original page is in Recovered on this device.");
                 }
+                Signal::SwitchInterrupted => self.switch_interrupted(&id),
                 Signal::SwitchFailed(engine) => self.tell(format!(
                     "Couldn’t open this page in {engine}. The original is still open."
                 )),

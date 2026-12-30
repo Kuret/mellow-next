@@ -184,6 +184,7 @@ pub enum Signal {
     DownloadOffered,
     Saving(Publication),
     DownloadFailed(&'static str),
+    SwitchInterrupted,
     SwitchFailed(&'static str),
     Preserve(Box<Page>),
 }
