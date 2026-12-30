@@ -144,8 +144,8 @@ internal class BrowserState(
     val platformEngine
         get() = if (separate && canUseChromium) Engine.Chromium else Engine.Gecko
 
-    fun localEngine(requested: String) =
-        if (canUseChromium) engineFor(requested, platformEngine) else Engine.Gecko
+    fun localEngine(requested: String, current: Engine? = null) =
+        if (canUseChromium) engineFor(requested, platformEngine, current) else Engine.Gecko
 
     var prefs by mutableStateOf(initial)
         private set
@@ -426,6 +426,11 @@ internal class BrowserState(
         observe()
     }
 
+    fun reloadEngine(entry: Row): Engine {
+        val tab = tabs[entry.id]?.takeIf { it.alive && it.failure == null }
+        return localEngine(entry.requested, tab?.engine)
+    }
+
     private fun update(neighbor: String? = null, following: Boolean = false) {
         val space = side.spaceId
         val page = selected.takeIf { following || current?.recovered == false }
@@ -487,7 +492,11 @@ internal class BrowserState(
         if (hidden && !side.locked) restoreIcons()
         if (!side.locked && (hidden || transfers.pending.isNotEmpty())) transfers.refresh()
         replacement?.let { candidate ->
-            if (candidate.id != selected || row?.requested?.let(::localEngine) != candidate.engine)
+            val current = tabs[candidate.id]?.engine
+            if (
+                candidate.id != selected ||
+                    row?.requested?.let { localEngine(it, current) } != candidate.engine
+            )
                 cancelSwitch()
         }
         if (side.locked) {
@@ -707,7 +716,7 @@ internal class BrowserState(
         tabs[id]?.lastUsed = ++generation
     }
 
-    private fun targetEngine(entry: Row, choice: String?): Engine {
+    private fun targetEngine(entry: Row, choice: String?, current: Engine? = null): Engine {
         val requested =
             when {
                 choice == null -> entry.requested
@@ -716,7 +725,7 @@ internal class BrowserState(
                     side.spaceEngine
                 else -> side.globalEngine
             }
-        return localEngine(requested)
+        return localEngine(requested, current)
     }
 
     fun requestEngine(id: String, choice: String) {
@@ -745,7 +754,8 @@ internal class BrowserState(
     ): Boolean {
         val old = tabs[entry.id] ?: return false
         if (old.recovered || entry.id != selected) return false
-        val engine = targetEngine(entry, choice)
+        val engine =
+            if (choice == null) reloadEngine(entry) else targetEngine(entry, choice, old.engine)
         if (old.engine == engine) return false
         val request = EngineRequest(entry.id, entry.navigationId, engine, choice, destination)
         unobstruct()
@@ -760,10 +770,11 @@ internal class BrowserState(
         queue {
             observe()
             val entry = row ?: return@queue
+            val current = tabs[entry.id]
             if (
                 entry.id != request.id ||
                     entry.navigationId != request.revision ||
-                    targetEngine(entry, request.choice) != request.engine ||
+                    targetEngine(entry, request.choice, current?.engine) != request.engine ||
                     !foreground
             )
                 return@queue
@@ -780,7 +791,7 @@ internal class BrowserState(
         select(id)
         val old = tabs[id] ?: return
         val row = side.item(id) ?: return
-        if (old.engine == localEngine(row.requested)) return
+        if (old.engine == localEngine(row.requested, old.engine)) return
         if (
             destination == null &&
                 (old.failure != null || (old.driver == null && !old.edited && !old.localResult))
@@ -813,7 +824,7 @@ internal class BrowserState(
                 original == null ||
                     id != selected ||
                     visit?.navigationId != candidate.openedRevision ||
-                    row?.requested?.let(::localEngine) != candidate.engine ||
+                    row?.requested?.let { localEngine(it, original.engine) } != candidate.engine ||
                     !foreground
             ) {
                 cancelSwitch()

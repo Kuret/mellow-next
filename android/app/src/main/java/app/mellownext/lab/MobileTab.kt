@@ -18,11 +18,16 @@ internal enum class Engine {
     Chromium,
 }
 
-internal fun engineFor(requested: String, platform: Engine = Engine.Gecko) =
+internal fun engineFor(
+    requested: String,
+    platform: Engine = Engine.Gecko,
+    current: Engine? = null,
+) =
     when (requested) {
         "Chromium" -> Engine.Chromium
         "Gecko" -> Engine.Gecko
-        else -> platform
+        "Inherit" -> platform
+        else -> current ?: platform
     }
 
 /** The UI holds a renderer only for tabs opened by a local gesture. */

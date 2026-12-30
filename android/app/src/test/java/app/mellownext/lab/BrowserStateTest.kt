@@ -1,5 +1,7 @@
 package app.mellownext.lab
 
+import android.content.Context
+import android.view.View
 import app.mellownext.core.*
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -9,6 +11,38 @@ import org.junit.rules.TemporaryFolder
 
 class BrowserStateTest {
     @get:Rule val folder = TemporaryFolder()
+
+    private class RecordingDriver : NativePage {
+        var reloads = 0
+        val loaded = mutableListOf<String>()
+        var closed = false
+
+        override fun attach(context: Context): View = error("unused")
+
+        override fun release(view: View) = Unit
+
+        override fun present(visible: Boolean, focused: Boolean) = Unit
+
+        override fun go(url: String) {
+            loaded += url
+        }
+
+        override fun stop() = Unit
+
+        override fun reload() {
+            reloads++
+        }
+
+        override fun back() = Unit
+
+        override fun forward() = Unit
+
+        override fun find(text: String, backward: Boolean) = Unit
+
+        override fun close() {
+            closed = true
+        }
+    }
 
     private fun runBrowser(test: suspend BrowserState.() -> Unit) {
         Session.open(folder.newFolder().path, null).use { core ->
@@ -896,4 +930,69 @@ class BrowserStateTest {
         select(d)
         assertEquals(listOf(d, e), panes)
     }
+
+    @Test
+    fun liveChromiumTabRetainsItsPageWhenGivenWebKitWhileFreshPagesUsePlatformFallback() =
+        runBrowser {
+            core.perform(Action.GLOBAL_ENGINE, "", "Chromium")
+            observe()
+            val id = openTab("lake.test")
+            val live = requireNotNull(current)
+            val driver = RecordingDriver()
+            live.driver = driver
+            live.committed(live.url, true)
+            live.finished(true)
+            live.userInput()
+            drain()
+            assertEquals(Engine.Chromium, live.engine)
+
+            requestEngine(id, "WebKit")
+            drain()
+            assertNull(sheet)
+            assertNull(replacement)
+            assertSame(live, current)
+            assertTrue(live.alive && live.edited && !live.recovered)
+            assertEquals(Engine.Chromium, live.engine)
+            assertEquals("WebKit", row?.tabEngine)
+            assertEquals("WebKit", row?.requested)
+            assertEquals(Engine.Chromium, reloadEngine(requireNotNull(row)))
+
+            reload()
+            drain()
+            assertNull(replacement)
+            assertSame(live, current)
+            assertEquals(1, driver.reloads)
+
+            open("ridge.test/path", id)
+            drain()
+            assertNull(replacement)
+            assertSame(live, current)
+            assertEquals(listOf("https://ridge.test/path"), driver.loaded)
+
+            // Fresh pages keep existing platform fallback for WebKit.
+            core.perform(Action.GLOBAL_ENGINE, "", "WebKit")
+            observe()
+            openTab("fresh.test")
+            assertEquals(Engine.Gecko, current?.engine)
+            assertEquals("WebKit", row?.requested)
+
+            // Returning a live Chromium tab to Inherit (when Space/Global are Inherit) still
+            // follows the platform default.
+            core.perform(Action.GLOBAL_ENGINE, "", "Inherit")
+            observe()
+            select(id)
+            assertSame(live, current)
+            requestEngine(id, "Inherit")
+            assertEquals(Card.ConfirmEngine, sheet?.card)
+            assertEquals(Engine.Gecko, sheet?.switch?.engine)
+            dismiss()
+
+            // When Chromium cannot be used locally, WebKit falls back to GeckoView.
+            val restricted = BrowserState(core, profiles = false)
+            try {
+                assertEquals(Engine.Gecko, restricted.localEngine("WebKit", Engine.Chromium))
+            } finally {
+                restricted.close()
+            }
+        }
 }

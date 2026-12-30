@@ -1017,7 +1017,7 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet, actions: MobileActi
         }
     if (action == Action.TAB_ENGINE && row != null) {
         val active = state.tabs[sheet.id]?.engine
-        val next = state.localEngine(row.requested)
+        val next = state.reloadEngine(row)
         val engine = active ?: next
         val version = remember(engine) { engine.runtimeVersion() }
         Note(tabEngineStatus(row.requested, next, active, version))
