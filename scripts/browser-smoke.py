@@ -23,6 +23,7 @@ from itertools import pairwise
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from site_tls import checks as tls_checks
 from site_tls import identity
@@ -223,7 +224,7 @@ def movie_site(*, leave_page=None, webkit=False):
     with site() as (media, loads, _):
         with site(leave_page=leave_page, webkit=webkit, player=media) as main:
             yield main
-        assert loads == {"/lookout": 1}, loads
+        assert loads == {"/lookout": 2}, loads
 
 
 @contextmanager
@@ -566,6 +567,7 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
                 "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
                 "/ridge": RIDGE,
                 "/lookout": MOVIE,
+                "/summit": MOVIE,
             }.get(self.path)
             if self.path == "/lookout" and player and visits[self.path]:
                 body = f"""<!doctype html><title>Player</title>
@@ -1670,17 +1672,19 @@ def exercise_fullscreen(left, right, send, base, visits, clients, mixed, webkit)
         send("press")
         send("release")
 
-    def native(expected):
+    def native(expected, *, width=WIDTH):
         def match():
             window = left.get()
-            return bool(window["fullscreen_mode"]) == expected and window["rect"][
-                "width"
-            ] == WIDTH * (2 if expected else 1)
+            return (
+                bool(window["fullscreen_mode"]) == expected
+                and window["rect"]["width"] == (2 * WIDTH if expected else width)
+            )
 
         wait(f"native full screen {expected}", match)
 
-    def verify():
-        left.title("At the cinema · Mellow Next")
+    def verify(*, local_title=True):
+        if local_title:
+            left.title("At the cinema · Mellow Next")
         native(True)
         # One pixel in the old sidebar and one well beyond the old window.
         left.pixel("f01e72", x=75, tolerance=7)
@@ -1771,6 +1775,48 @@ def exercise_fullscreen(left, right, send, base, visits, clients, mixed, webkit)
     right.title(EMPTY)
     assert visits == {"/lookout": 2, "/ridge": 1, "/entry": 1}, visits
     print("An incoming link left full screen. Dismissing Preview restored the split.")
+
+    # Reopen the other client on a second virtual display. Giving it focus
+    # on the first one would let the compositor dismiss full screen for us.
+    close_window(right.pid)
+    assert clients[1].wait(timeout=12) == 0
+    wait("one full-width window", lambda: left.get()["rect"]["width"] == WIDTH * 2)
+    left.focus()
+    tap(390)
+    verify()
+    primary = os.environ.copy()
+    remote = Path(primary["TMPDIR"]) / "r"
+    remote.mkdir(mode=0o700)
+    with headless_display(remote, WIDTH) as start:
+        start("keyboard", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+        other = Window(start("peer-restored", *clients[1].args))
+        other.focus()
+        key("2")
+        other.title("Balcony · Mellow Next")
+        other.pixel("f01e72", x=390, tolerance=7)
+        other.pixel(PLUM, x=795)
+        assert visits == {"/lookout": 3, "/ridge": 2, "/entry": 1}, visits
+        with patch.dict(os.environ, primary, clear=True):
+            # The other client can publish its own title for the same URL.
+            verify(local_title=False)
+        key("l", value=base + "/summit")
+        other.title("Lookout · Mellow Next")
+        with patch.dict(os.environ, primary, clear=True):
+            native(False, width=WIDTH * 2)
+            left.title("Lookout · Mellow Next")
+            left.pixel("12d4e5", x=390, tolerance=7)
+            left.pixel(PLUM, x=WIDTH + 280)
+            assert visits["/summit"] == 2, visits
+            tap(390)
+            verify()
+        key("w")
+    native(False, width=WIDTH * 2)
+    left.title(EMPTY)
+    key("1")
+    left.pixel(PLUM)
+    assert visits == {"/lookout": 3, "/ridge": 2, "/entry": 1, "/summit": 2}, visits
+    print("A remote navigation and close each ended video. The other pane stayed loaded.")
 
 
 def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
