@@ -475,6 +475,19 @@ impl Browser {
                 };
                 let essential = s.essentials.iter().any(|r| &r.id == id);
                 if row.folder {
+                    // The Finder also opens this menu for a folder that a
+                    // collapsed parent hides. Expanding shows it, parents too.
+                    let folded = self.closed.contains(id)
+                        || sidebar::expand_path(&s.rows, id, &mut self.closed.clone());
+                    v.push(Item::new(
+                        if folded { "folder-open" } else { "folder" },
+                        if folded {
+                            "Expand folder"
+                        } else {
+                            "Collapse folder"
+                        },
+                        Op::ToggleFolder(id.clone()),
+                    ));
                     v.push(Item::new(
                         "folder-plus",
                         "New subfolder",

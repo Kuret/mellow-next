@@ -176,9 +176,8 @@ impl TabList {
         }
     }
 
-    fn scroll_if_requested(&mut self, side: &Sidebar) {
-        let Some(id) = self.reveal.take() else { return };
-        let row = self.items.iter().position(|item| match item.kind {
+    fn line_of(&self, side: &Sidebar, id: &str) -> Option<usize> {
+        self.items.iter().position(|item| match item.kind {
             Kind::Tiles(first) => side
                 .essentials
                 .iter()
@@ -186,8 +185,25 @@ impl TabList {
                 .take(self.columns)
                 .any(|tile| tile.id == id),
             _ => item.id == id,
-        });
-        if let Some(index) = row {
+        })
+    }
+
+    /// A point on the row as it was last drawn, for a menu opened from the
+    /// keyboard. None while the row is folded away or scrolled out of view.
+    pub(in crate::browser) fn anchor(&self, side: &Sidebar, id: &str) -> Option<Pos> {
+        let row = self.state.bounds_for_item(self.line_of(side, id)?)?;
+        let view = self.state.viewport_bounds();
+        (row.top() < view.bottom() && row.bottom() > view.top()).then(|| {
+            point(
+                row.left() + px(24.),
+                row.bottom().min(view.bottom()) - px(4.),
+            )
+        })
+    }
+
+    fn scroll_if_requested(&mut self, side: &Sidebar) {
+        let Some(id) = self.reveal.take() else { return };
+        if let Some(index) = self.line_of(side, &id) {
             if self.state.viewport_bounds().size.height <= px(0.) {
                 // Initial restoration has no measured viewport yet.
                 self.state.scroll_to(ListOffset {

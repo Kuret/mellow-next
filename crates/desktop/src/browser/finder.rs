@@ -1,5 +1,33 @@
 use super::*;
 
+/// One command per folder, in sidebar order. The rows hold the whole tree of
+/// the Space on screen, so folders below a collapsed one are included and no
+/// other Space can add a name. Different parents may reuse a folder name: the
+/// note tells those apart, and the action carries the folder's id.
+fn folder_commands(rows: &[Row]) -> Vec<Entry> {
+    let mut parents: Vec<&str> = vec![];
+    rows.iter()
+        .filter(|row| row.folder)
+        .map(|row| {
+            parents.truncate(row.depth as usize);
+            let place = if !parents.is_empty() {
+                format!("In {}", parents.join(" › "))
+            } else if row.recovered {
+                "Recovered".into()
+            } else {
+                String::new()
+            };
+            parents.push(&row.title);
+            Entry::new(
+                "folder",
+                format!("Folder menu · {}", row.title),
+                Op::Menu(Panel::Tab(row.id.clone())),
+            )
+            .note(place)
+        })
+        .collect()
+}
+
 impl Browser {
     pub(super) fn show_editor(&mut self, kind: Sheet, w: &mut Window, cx: &mut Cx) {
         // A native Gecko surface can commit on loss of seat focus before
@@ -78,12 +106,20 @@ impl Browser {
             return self
                 .items(&Panel::App)
                 .into_iter()
-                .chain(self.row(&self.active).map(|row| {
-                    Entry::new(
-                        "arrow-up-right",
-                        "Move to…",
-                        Op::Menu(Panel::Move(row.id.clone())),
-                    )
+                .chain(self.row(&self.active).into_iter().flat_map(|row| {
+                    [
+                        Entry::new(
+                            "arrow-up-right",
+                            "Move to…",
+                            Op::Menu(Panel::Move(row.id.clone())),
+                        ),
+                        Entry::new(
+                            "panels-top-left",
+                            "Tab menu",
+                            Op::Menu(Panel::Tab(row.id.clone())),
+                        )
+                        .hint("Shift F10"),
+                    ]
                 }))
                 .chain(self.items(&Panel::Sync).into_iter().filter(|entry| {
                     matches!(
@@ -123,6 +159,7 @@ impl Browser {
                     )
                     .note("On this device")
                 }))
+                .chain(folder_commands(&self.sidebar.rows))
                 .filter(|e| e.label.to_lowercase().contains(&cmd))
                 .take(80)
                 .collect();
@@ -518,5 +555,53 @@ impl Browser {
             .on_mouse_down(MouseButton::Left, cx.listener(outside))
             .child(panel)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DropTarget, Op, Panel, Session, folder_commands};
+
+    #[test]
+    fn folder_commands_cover_one_space_and_tell_reused_names_apart() {
+        let home = tempfile::tempdir().unwrap();
+        let core = Session::desktop(home.path(), None).unwrap();
+        let space = core.workspace(String::new()).space_id;
+        let folder = |space: &str, parent: &str, name: &str| {
+            core.folder_with_tabs(space.into(), parent.into(), name.into(), vec![])
+                .unwrap()
+        };
+        let work = folder(&space, "", "Work");
+        let docs = folder(&space, &work, "Docs");
+        let nested = folder(&space, &docs, "Docs");
+        let personal = folder(&space, "", "Personal");
+        let other = folder(&space, &personal, "Docs");
+        let page = core
+            .open_url(space.clone(), "https://example.test/".into())
+            .unwrap()
+            .id;
+        core.relocate(page, DropTarget::Inside, nested.clone())
+            .unwrap();
+        let elsewhere = core.create_space("Another".into()).unwrap();
+        folder(&elsewhere, "", "Private");
+
+        let listed: Vec<_> = folder_commands(&core.workspace(space).rows)
+            .into_iter()
+            .map(|entry| {
+                let Op::Menu(Panel::Tab(id)) = entry.op else {
+                    panic!("Not a folder menu");
+                };
+                (entry.label, entry.note, id)
+            })
+            .collect();
+        let expected = [
+            ("Folder menu · Work", "", work),
+            ("Folder menu · Docs", "In Work", docs),
+            ("Folder menu · Docs", "In Work › Docs", nested),
+            ("Folder menu · Personal", "", personal),
+            ("Folder menu · Docs", "In Personal", other),
+        ]
+        .map(|(label, note, id)| (label.to_owned(), note.to_owned(), id));
+        assert_eq!(listed, expected);
     }
 }

@@ -218,6 +218,17 @@ impl Entry {
     }
 }
 
+/// A click flips a folder. Its menu can also reach one that a collapsed
+/// parent hides. That one opens together with its parents and is never
+/// folded out of sight. Returns whether its row has to scroll into view.
+fn toggle_folder(rows: &[Row], id: &str, closed: &mut HashSet<String>) -> bool {
+    let hidden = sidebar::expand_path(rows, id, closed);
+    if !closed.remove(id) && !hidden {
+        closed.insert(id.to_owned());
+    }
+    hidden
+}
+
 impl Browser {
     pub(super) fn has_local_edits(&self) -> bool {
         self.files.pending()
@@ -753,8 +764,8 @@ impl Browser {
             }
             Op::ToggleFolder(id) => {
                 self.tab_list.invalidate();
-                if !self.closed.remove(&id) {
-                    self.closed.insert(id);
+                if toggle_folder(&self.sidebar.rows, &id, &mut self.closed) {
+                    self.tab_list.reveal(&id);
                 }
                 self.check_selection();
             }
@@ -881,5 +892,38 @@ impl Browser {
             Op::Disabled => {}
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashSet, Session, toggle_folder};
+
+    #[test]
+    fn a_hidden_folder_opens_with_its_parents_and_a_visible_one_flips() {
+        let home = tempfile::tempdir().unwrap();
+        let core = Session::desktop(home.path(), None).unwrap();
+        let space = core.workspace(String::new()).space_id;
+        let folder = |parent: &str, name: &str| {
+            core.folder_with_tabs(space.clone(), parent.into(), name.into(), vec![])
+                .unwrap()
+        };
+        let outer = folder("", "A");
+        let inner = folder(&outer, "B");
+        let rows = core.workspace(space.clone()).rows;
+
+        let mut closed = HashSet::new();
+        assert!(!toggle_folder(&rows, &inner, &mut closed));
+        assert_eq!(closed, HashSet::from([inner.clone()]));
+        assert!(!toggle_folder(&rows, &inner, &mut closed));
+        assert!(closed.is_empty());
+
+        closed = HashSet::from([outer.clone(), inner.clone()]);
+        assert!(toggle_folder(&rows, &inner, &mut closed));
+        assert!(closed.is_empty());
+
+        closed = HashSet::from([outer]);
+        assert!(toggle_folder(&rows, &inner, &mut closed));
+        assert!(closed.is_empty());
     }
 }

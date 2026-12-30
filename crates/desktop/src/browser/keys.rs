@@ -44,6 +44,13 @@ fn system_key(k: &Keystroke, windows: bool) -> bool {
     (windows && k.modifiers.platform) || k.modifiers.alt && matches!(k.key.as_str(), "f4" | "space")
 }
 
+// Shift+F10 and the Menu key ask for the menu of the current item, as a
+// right click does with the pointer.
+fn menu_key(k: &Keystroke) -> bool {
+    let m = k.modifiers;
+    !m.control && !m.alt && !m.platform && (k.key == "menu" || k.key == "f10" && m.shift)
+}
+
 // GPUI may fold Shift into a punctuation name. The ASCII value of '%'
 // happens to be VK_LEFT. CEF needs the key position plus the Shift flag.
 fn shifted_digit(key: &str) -> Option<u16> {
@@ -236,6 +243,35 @@ impl Browser {
             (k.unwrap_or(n - 1) + 1) % n
         };
         self.select(rows[i].id.clone(), cx);
+    }
+    /// The keyboard opens the active tab's menu only while that tab and its
+    /// page are what the keys go to. In every other state the key keeps its
+    /// old meaning, which for a page is its own context menu.
+    fn tab_menu_ready(&self) -> bool {
+        self.page_input_allowed()
+            && self.typing.is_none()
+            && self.preview.is_none()
+            && self.linked.is_none()
+            && !self.full
+            && self.resize.is_none()
+            && self.mouse_page.is_none()
+            && self.row(&self.active).is_some()
+            && self.page().is_none_or(|page| {
+                page.panel == BlockerPanel::Closed
+                    && !page.tools_focused()
+                    && page.switching().is_none()
+            })
+    }
+    fn open_tab_menu(&mut self, w: &mut Window, cx: &mut Cx) {
+        let id = self.active.clone();
+        // Without a pointer the menu belongs beside the row it is about.
+        let beside = (self.docked() || self.peek)
+            .then(|| self.tab_list.anchor(&self.sidebar, &id))
+            .flatten();
+        self.tab_context(&id, w, cx);
+        if let (Some((_, at)), Some(beside)) = (&mut self.menu, beside) {
+            *at = beside;
+        }
     }
     pub(super) fn keydown(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Cx) {
         if self.core.is_protected() && !self.core.protected_input() {
@@ -567,6 +603,13 @@ impl Browser {
         if self.menu.is_some() {
             return;
         }
+        if menu_key(k) && self.tab_menu_ready() {
+            if !e.is_held {
+                self.open_tab_menu(w, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         if k.modifiers.alt {
             match keyname {
                 "left" => {
@@ -672,7 +715,27 @@ mod tests {
         }
     }
 
-    use super::{Keystroke, Modifiers, Web, choice_index, key, shortcut, system_key};
+    use super::{Keystroke, Modifiers, Web, choice_index, key, menu_key, shortcut, system_key};
+
+    #[test]
+    fn only_shift_f10_and_the_menu_key_ask_for_the_tab_menu() {
+        let press = |text: &'static str| menu_key(&Keystroke::parse(text).unwrap());
+        assert!(press("shift-f10"));
+        assert!(press("menu"));
+        assert!(press("shift-menu"));
+        for other in [
+            "f10",
+            "ctrl-shift-f10",
+            "alt-shift-f10",
+            "cmd-shift-f10",
+            "ctrl-menu",
+            "alt-menu",
+            "shift-f9",
+            "m",
+        ] {
+            assert!(!press(other), "{other}");
+        }
+    }
 
     #[test]
     fn keyboard_selection_wraps_one_row_at_a_time_and_keeps_finder_text_keys() {
