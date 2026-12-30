@@ -26,6 +26,12 @@ extension LabError {
   }
 }
 
+extension ZenReport {
+  var ordinaryPins: Set<String> {
+    Set(pins.lazy.filter { !$0.essential }.map(\.tab))
+  }
+}
+
 enum ZenTransfer: Sendable {
   case loading(UUID)
   case review(ZenReport)

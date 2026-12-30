@@ -157,8 +157,19 @@ struct ZenPanel: View {
       }
       // With a session file the open tabs were read, so the hint is stale.
       addOpenTabs(hint: report.onlyPins && report.openTabs == nil)
+      let pins = report.ordinaryPins
+      if pins.count > 1 {
+        let reset = pins.isSubset(of: current)
+        Button(
+          reset
+            ? "Restore original addresses for \(pins.count) pins"
+            : "Use current addresses for \(pins.count) pins"
+        ) {
+          if reset { current.subtract(pins) } else { current.formUnion(pins) }
+        }.disabled(adding)
+      }
       ForEach(report.pins, id: \.tab) { pin in
-        Section("Which address should this pin keep?") {
+        Section(pin.essential ? "Address for this tile" : "Address for this pin") {
           addressChoice(pin, latest: false)
           addressChoice(pin, latest: true)
         }

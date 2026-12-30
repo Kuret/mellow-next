@@ -1181,6 +1181,24 @@ private func exerciseZenOpenTabs() async throws {
     return report
   }
 
+  let mixed = elsewhere.appendingPathComponent("mixed.json")
+  try sidebar(
+    """
+    ,{"zenSyncId":"other","zenWorkspace":"s","pinned":true,"entries":[{"url":"https://valley.test/post"}],
+      "_zenPinnedInitialState":{"entry":{"url":"https://valley.test/"}}},
+     {"zenSyncId":"tile","zenEssential":true,"entries":[{"url":"https://harbor.test/post"}],
+      "_zenPinnedInitialState":{"entry":{"url":"https://harbor.test/"}}}
+    """
+  ).write(to: mixed)
+  ordinary.reviewZen([mixed])
+  await ordinary.drain()
+  let report = shown(ordinary)
+  let ids = report.ordinaryPins
+  precondition(ids.count == 2 && report.pins.count == 3)
+  precondition(report.pins.filter { ids.contains($0.tab) }.map(\.currentUrl) == [
+    "https://lake.test/next", "https://valley.test/post",
+  ])
+
   ordinary.reviewZen([side, extra, side])
   guard case .problem = ordinary.transfer else { fatalError("Three files accepted") }
   ordinary.reviewZen([extra])
