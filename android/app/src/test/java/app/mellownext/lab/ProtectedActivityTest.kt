@@ -8,6 +8,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.core.view.WindowCompat
 import app.mellownext.core.Action
+import app.mellownext.core.SpaceKind
 import app.mellownext.core.webAddress
 import org.junit.Assert.*
 import org.junit.Rule
@@ -532,6 +533,104 @@ class ProtectedActivityTest {
             assertFalse(screen.get().access.asking)
         } finally {
             screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h880dp-mdpi")
+    fun foldRecreateAndRelaunchNeverReopenProtectedOrReloadDrafts() {
+        val core = app.profiles.open()
+        val left = core.openUrl("", "https://fold.test/left")
+        val right = core.openUrl("", "https://fold.test/right")
+        core.splitTabs(left.id, right.id, false)
+
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            val activity = screen.get()
+            ready(activity)
+            val owner = activity.owner
+            val window = requireNotNull(owner.partitions)
+            val root = window.root
+            assertTrue(root.wide)
+            val rootDraft = compose.runOnIdle {
+                root.observe()
+                root.select(left.id)
+                requireNotNull(root.current).apply {
+                    started()
+                    committed(left.url, true)
+                    finished(true)
+                    userInput()
+                }
+            }
+            compose.waitUntil(10000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                core.preferences().selectedTab == left.id
+            }
+            assertEquals(listOf(left.id, right.id), root.panes)
+
+            compose.runOnIdle { owner.openIsolated(null, "Field notes") }
+            compose.waitUntil(10000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                !owner.busy && window.current !== root
+            }
+            val isolated = window.current
+            assertTrue(isolated.separate && !isolated.protectedSpace)
+
+            compose.runOnIdle { assertTrue(activity.access.request(null, title = "Private notes")) }
+            submit(phrase)
+            submit(phrase)
+            compose.waitUntil(15000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                window.current.protectedSpace && !activity.access.asking
+            }
+            val secret = window.current
+            val protDraft = compose.runOnIdle {
+                val url = "https://secret.test/draft"
+                val tab = secret.core.openUrl("", url)
+                secret.observe()
+                secret.select(tab.id)
+                requireNotNull(secret.current).apply {
+                    started()
+                    committed(url, true)
+                    finished(true)
+                    userInput()
+                }
+            }
+
+            screen.recreate()
+            ready(screen.get())
+            assertSame(window, screen.get().owner.partitions)
+            assertSame(root, window.current)
+            assertFalse(window.secureWindow())
+            assertFalse(screen.get().access.asking)
+            assertFalse(protDraft.alive)
+            assertEquals(
+                listOf(SpaceKind.ORDINARY, SpaceKind.ISOLATED),
+                window.spaces().map { it.kind },
+            )
+            assertTrue(root.wide)
+            assertEquals(left.id, root.selected)
+            assertEquals(listOf(left.id, right.id), root.panes)
+            assertTrue(rootDraft.alive && rootDraft.edited)
+        } finally {
+            screen.pause().stop().destroy()
+        }
+
+        val again = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            ready(again.get())
+            val reopened = requireNotNull(again.get().owner.partitions)
+            assertSame(reopened.root, reopened.current)
+            assertFalse(reopened.secureWindow())
+            assertEquals(listOf(SpaceKind.ORDINARY), reopened.spaces().map { it.kind })
+            assertTrue(reopened.root.wide)
+            assertEquals(left.id, reopened.root.selected)
+            assertEquals(listOf(left.id, right.id), reopened.root.panes)
+            assertTrue(reopened.root.tabs.isEmpty())
+            assertTrue(reopened.root.recovered.isEmpty())
+            compose.onAllNodesWithText("Open page").assertCountEquals(2)
+        } finally {
+            again.pause().stop().destroy()
         }
     }
 }

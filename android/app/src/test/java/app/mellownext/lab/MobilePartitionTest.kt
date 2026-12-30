@@ -260,4 +260,134 @@ class MobilePartitionTest {
             }
             Unit
         }
+
+    @Test
+    fun coldStartAfterQuittingInIsolatedSpaceNeverReopensProtectedOrReloadsDrafts() = runBlocking {
+        val dir = folder.newFolder()
+        val phrase = "calm water along the northern shore"
+        lateinit var ordinaryFirst: String
+        lateinit var ordinarySecond: String
+        lateinit var officeId: String
+        lateinit var officeTab: String
+        lateinit var protectedId: String
+        lateinit var protectedTab: String
+
+        Session.open(dir.path, null).use { core ->
+            val root = BrowserState(core, profiles = false)
+            root.wide = true
+            val spaces = BrowserPartitions(root)
+            try {
+                ordinaryFirst = core.openUrl("", "https://ordinary.test/one").id
+                ordinarySecond = core.openUrl("", "https://ordinary.test/two").id
+                core.splitTabs(ordinaryFirst, ordinarySecond, false)
+                root.observe()
+                root.select(ordinaryFirst)
+                root.drain()
+                requireNotNull(root.current).userInput()
+                assertEquals(listOf(ordinaryFirst, ordinarySecond), root.panes)
+
+                spaces.open(null, "Office", chromium = false)
+                val office = spaces.current
+                officeId = requireNotNull(office.partition).id
+                office.open("https://office.test/draft")
+                office.drain()
+                officeTab = office.selected
+                requireNotNull(office.current).userInput()
+
+                val secret =
+                    BrowserState(
+                        core.createNamedProtected(core.beginProtected(), "Vault", phrase),
+                        profiles = false,
+                    )
+                assertTrue(spaces.enterProtected(office, secret))
+                protectedId = requireNotNull(secret.sitePartition).id
+                secret.open("https://vault.test/draft")
+                secret.drain()
+                protectedTab = secret.selected
+                requireNotNull(secret.current).userInput()
+            } finally {
+                spaces.close()
+            }
+        }
+
+        Session.open(dir.path, null).use { reopened ->
+            val root = BrowserState(reopened, profiles = false)
+            root.wide = true
+            val spaces = BrowserPartitions(root)
+            try {
+                assertSame(root, spaces.current)
+                assertEquals(listOf(root), spaces.states)
+                assertFalse(spaces.secureWindow())
+                assertEquals(listOf(SpaceKind.ORDINARY), spaces.spaces().map { it.kind })
+                assertEquals(ordinaryFirst, root.selected)
+                assertEquals(listOf(ordinaryFirst, ordinarySecond), root.panes)
+                assertTrue(root.tabs.isEmpty())
+                assertTrue(root.recovered.isEmpty())
+
+                spaces.open(officeId, "", chromium = false)
+                val office = spaces.current
+                assertEquals(officeTab, office.selected)
+                assertTrue(office.tabs.isEmpty())
+                assertTrue(office.recovered.isEmpty())
+
+                assertEquals(protectedId, reopened.protectedSpaces().single().id)
+                reopened.openProtected(reopened.beginProtected(), protectedId, phrase).use { child
+                    ->
+                    val secret = BrowserState(child, profiles = false)
+                    try {
+                        assertEquals(protectedTab, secret.selected)
+                        assertTrue(secret.tabs.isEmpty())
+                        assertTrue(secret.recovered.isEmpty())
+                    } finally {
+                        secret.close()
+                        child.lock()
+                    }
+                }
+            } finally {
+                spaces.close()
+            }
+        }
+        Unit
+    }
+
+    @Test
+    fun coldStartAfterRecoveredDraftAndIsolatedSpaceReturnsToStartPage() = runBlocking {
+        val dir = folder.newFolder()
+        Session.open(dir.path, null).use { core ->
+            val root = BrowserState(core, profiles = false)
+            val spaces = BrowserPartitions(root)
+            try {
+                core.openUrl("", "https://ordinary.test/keep")
+                val draft = core.openUrl("", "https://ordinary.test/draft")
+                root.observe()
+                root.select(draft.id)
+                root.drain()
+                requireNotNull(root.current).userInput()
+                core.closeTab(draft.id)
+                root.observe()
+                assertTrue(root.selected in root.recovered)
+                root.drain()
+
+                spaces.open(null, "Field", chromium = false)
+                val field = spaces.current
+                field.open("https://field.test/notes")
+                field.drain()
+                assertTrue(field.selected.isNotEmpty())
+            } finally {
+                spaces.close()
+            }
+        }
+
+        Session.open(dir.path, null).use { reopened ->
+            val root = BrowserState(reopened, profiles = false)
+            try {
+                assertTrue(root.selected.isEmpty())
+                assertTrue(root.tabs.isEmpty())
+                assertTrue(root.recovered.isEmpty())
+            } finally {
+                root.close()
+            }
+        }
+        Unit
+    }
 }
