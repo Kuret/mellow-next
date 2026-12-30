@@ -20,7 +20,7 @@ private struct TimingCheck: View {
             Text(check.detail)
           }
         } else {
-          Text("Connect to a relay that supports this check.")
+          Text("This check needs a live connection to a relay that supports it.")
         }
       }
     }.navigationTitle("Sidebar timing")

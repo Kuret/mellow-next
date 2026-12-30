@@ -29,7 +29,7 @@ internal fun SidebarTimingMenu(state: BrowserState) {
         }
     val check = current
     if (check == null) {
-        Note("Connect to a relay that supports this check.")
+        Note("This check needs a live connection to a relay that supports it.")
         return
     }
     if (check.result.isNotEmpty()) Note(check.result)

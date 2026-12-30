@@ -1202,7 +1202,7 @@ impl Browser {
                     ),
                     None => (
                         "Sidebar timing".into(),
-                        "Connect to a relay that supports this check.".into(),
+                        "This check needs a live connection to a relay that supports it.".into(),
                     ),
                 };
             }

@@ -50,7 +50,7 @@ impl Session {
             FrameCheck::Off => return Some(SidebarCheck {
                 active: false,
                 action: "Start 2-minute check".into(),
-                detail: "Start on each device. For two minutes, devices in this check tell each other when their open sidebar draws a new revision.".into(),
+                detail: "Start on each device. For two minutes, each device in this check reports when its open sidebar has drawn the new revision.".into(),
                 result: String::new(),
             }),
             FrameCheck::Starting => "Starting…".into(),
@@ -60,7 +60,7 @@ impl Session {
         Some(SidebarCheck {
             active: true,
             action: "Stop check".into(),
-            detail: "Keep the numbered sidebars visible. Rename a tab, then check the result here. Times include the reply trip. Only devices that reply are counted.".into(),
+            detail: "Keep the sync check visible in each sidebar. Rename a tab, then check the result here. Times include the return trip. Only devices that reply are counted.".into(),
             result,
         })
     }
