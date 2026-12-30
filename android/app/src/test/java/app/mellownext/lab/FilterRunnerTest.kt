@@ -23,7 +23,9 @@ class FilterRunnerTest {
         Session.open(folder.newFolder().path, null).use { session ->
             for (step in listOf(FilterStep.First, FilterStep.Private, FilterStep.Control)) {
                 val result =
-                    filterVisit(session, step, records) { tab, id ->
+                    filterVisit(session, Engine.Gecko, step == FilterStep.Private, records) {
+                        tab,
+                        id ->
                         tabs.add(tab)
                         assertTrue(ids.add(id))
                         assertEquals(step == FilterStep.Private, tab.privateContext != null)
@@ -68,5 +70,42 @@ class FilterRunnerTest {
             assertEquals(tabs.first().sites?.key, tabs.last().sites?.key)
             assertEquals(tabs.first().sites?.key, records.pending().single().second.key)
         }
+    }
+
+    @Test
+    fun webViewUsesTwoDistinctNamedStoresAndCleansUpAfterAnInterruptedPage() = runBlocking {
+        val records = StorageRecords(folder.newFolder())
+        val profiles = mutableSetOf<String>()
+        val tabs = mutableListOf<MobileTab>()
+        val erased = mutableSetOf<String>()
+        Session.open(folder.newFolder().path, null).use { session ->
+            val failure = runCatching {
+                records.use({ sites, webView ->
+                    assertTrue(webView)
+                    erased.add(sites.webView)
+                }) {
+                    for (isolated in listOf(false, true)) {
+                        filterVisit(session, Engine.Chromium, isolated, records) { tab, id ->
+                            tabs.add(tab)
+                            assertEquals(Engine.Chromium, tab.engine)
+                            assertNull(tab.privateContext)
+                            assertEquals(isolated, tab.partition != null)
+                            val profile = checkNotNull(tab.sites).webView
+                            if (isolated) assertEquals(profile, tab.partition?.profile)
+                            assertTrue(profiles.add(profile))
+                            assertEquals(FilterOutcome.WAITING, session.filterReport(id)?.scripts)
+                            if (isolated) throw FilterFailure(FilterIssue.Timeout)
+                            checkNotNull(session.filterReport(id))
+                        }
+                    }
+                }
+            }
+                .exceptionOrNull()
+            assertEquals(FilterIssue.Timeout, (failure as? FilterFailure)?.issue)
+        }
+        assertEquals(2, profiles.size)
+        assertTrue(tabs.none { it.alive })
+        assertEquals(profiles, erased)
+        assertTrue(records.pending().isEmpty())
     }
 }

@@ -2,6 +2,7 @@ package app.mellownext.lab
 
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import app.mellownext.core.Action
 import app.mellownext.core.FilterOutcome
 import app.mellownext.core.FilterReport
 import app.mellownext.core.Session
@@ -30,28 +31,36 @@ internal class FilterFailure(val issue: FilterIssue) : IllegalStateException(iss
 // profile to a test engine or load an address supplied by another application.
 internal suspend fun filterVisit(
     session: Session,
-    step: FilterStep,
+    engine: Engine,
+    isolated: Boolean,
     records: StorageRecords,
     sample: suspend (MobileTab, String) -> FilterReport,
 ): FilterReport {
-    val spaces = BrowserPartitions(BrowserState(session, profiles = false))
+    val profiles = engine == Engine.Chromium
+    val spaces = BrowserPartitions(BrowserState(session, profiles = profiles))
     try {
-        val isolated = step == FilterStep.Private
-        if (isolated) spaces.open(null, "Field", false)
+        if (isolated) spaces.open(null, "Field", profiles)
         val state = spaces.current
         check(state.separate == isolated)
         val (probe, visit) =
             withContext(Dispatchers.IO) {
                 val probe = session.filterPage()
-                probe to state.core.openUrl(state.side.spaceId, probe.url)
+                val opened = state.core.openUrl(state.side.spaceId, probe.url)
+                if (profiles) state.core.perform(Action.TAB_ENGINE, opened.id, engine.name)
+                probe to opened
             }
         state.observe()
         state.select(visit.id)
         state.drain()
         val tab = checkNotNull(state.current)
-        check(tab.url == probe.url && tab.engine == Engine.Gecko)
-        check((tab.privateContext != null) == isolated)
-        if (!isolated) records.record(checkNotNull(tab.sites), Engine.Gecko)
+        check(tab.id == visit.id && tab.url == probe.url && tab.engine == engine)
+        check((tab.privateContext != null) == (isolated && !profiles))
+        if (!isolated || profiles) {
+            val sites = checkNotNull(state.sites)
+            if (isolated) check(tab.partition?.profile == sites.webView)
+            else check(tab.sites === sites)
+            records.record(sites, engine)
+        }
         return sample(tab, probe.id)
     } finally {
         spaces.close()
@@ -100,39 +109,47 @@ private class FilterRunner(
 
     override suspend fun visit(step: FilterStep): FilterReport {
         if (step == FilterStep.First && app.geckoStarted) throw FilterFailure(FilterIssue.Warm)
-        return filterVisit(session, step, records) { tab, id ->
-            val driver = GeckoPage(tab, blocker)
-            tab.driver = driver
-            val view = driver.attach(frame.context)
-            try {
-                frame.addView(view)
-                tab.lifecycle(true, true)
-                val report =
-                    withTimeoutOrNull(45_000) {
-                        var found: FilterReport
-                        do {
-                            if (!tab.alive || tab.failure != null)
-                                throw FilterFailure(
-                                    if (step != FilterStep.Control && !installed)
-                                        FilterIssue.Startup
-                                    else FilterIssue.Page
-                                )
-                            found =
-                                session.filterReport(id) ?: throw FilterFailure(FilterIssue.Page)
-                            if (found.scripts != FilterOutcome.WAITING) break
-                            delay(35)
-                        } while (true)
-                        found
-                    } ?: throw FilterFailure(FilterIssue.Timeout)
-                if (step == FilterStep.Control) {
-                    if (blocker.extension != null) throw FilterFailure(FilterIssue.Removal)
-                } else if (!installed) throw FilterFailure(FilterIssue.Startup)
-                report
-            } finally {
-                (view.parent as? ViewGroup)?.removeView(view)
-                driver.release(view)
-            }
+        return filterVisit(session, Engine.Gecko, step == FilterStep.Private, records) { tab, id ->
+            val startupFailed = { step != FilterStep.Control && !installed }
+            val report =
+                renderFilterPage(frame, session, tab, id, GeckoPage(tab, blocker), startupFailed)
+            if (step == FilterStep.Control) {
+                if (blocker.extension != null) throw FilterFailure(FilterIssue.Removal)
+            } else if (!installed) throw FilterFailure(FilterIssue.Startup)
+            report
         }
+    }
+}
+
+internal suspend fun renderFilterPage(
+    frame: FrameLayout,
+    session: Session,
+    tab: MobileTab,
+    id: String,
+    driver: NativePage,
+    startupFailed: () -> Boolean = { false },
+): FilterReport {
+    tab.driver = driver
+    val view = driver.attach(frame.context)
+    try {
+        frame.addView(view)
+        tab.lifecycle(true, true)
+        return withTimeoutOrNull(45_000) {
+            var found: FilterReport
+            do {
+                if (!tab.alive || tab.failure != null)
+                    throw FilterFailure(
+                        if (startupFailed()) FilterIssue.Startup else FilterIssue.Page
+                    )
+                found = session.filterReport(id) ?: throw FilterFailure(FilterIssue.Page)
+                if (found.scripts != FilterOutcome.WAITING) break
+                delay(35)
+            } while (true)
+            found
+        } ?: throw FilterFailure(FilterIssue.Timeout)
+    } finally {
+        (view.parent as? ViewGroup)?.removeView(view)
+        driver.release(view)
     }
 }
 
