@@ -144,7 +144,7 @@ pub(super) fn code(dir: &Path, previous: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn serve(dir: &Path, listen: Option<&str>) -> Result<()> {
+pub(super) async fn serve(dir: &Path, listen: Option<&str>, daily: Option<&Path>) -> Result<()> {
     let address = match listen {
         Some(s) => s
             .parse::<SocketAddr>()
@@ -158,6 +158,7 @@ pub(super) async fn serve(dir: &Path, listen: Option<&str>) -> Result<()> {
     let mut stop = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = TcpListener::bind(address).await?;
+    crate::daily::watch(&relay.log, &dir.join("relay.sqlite"), daily);
     identify(&relay.endpoint);
     println!(
         "Mellow relay listening with mutual TLS on {}",
@@ -230,7 +231,7 @@ mod tests {
         guard.try_lock()?;
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(2),
-            serve(&dir, Some("127.0.0.1:0")),
+            serve(&dir, Some("127.0.0.1:0"), None),
         )
         .await?;
         assert!(result.is_err());

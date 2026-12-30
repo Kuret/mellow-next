@@ -11,9 +11,11 @@ Usage
   mellow-sync init [PORT]         Create a personal relay. The default port is 9445.
   mellow-sync init-direct HOST[:PORT]
                                   Create a direct TLS relay. The default port is 8443.
-  mellow-sync serve               Run the configured relay until you press Ctrl+C.
-  mellow-sync service-unit [IP:PORT]
+  mellow-sync serve [--daily-backups DIRECTORY]
+                                  Run the relay until you press Ctrl+C.
+  mellow-sync service-unit [IP:PORT] [--daily-backups DIRECTORY]
                                   Print a systemd user unit. Include the IP and port for direct TLS.
+  --daily-backups DIRECTORY       Keep seven verified backups. Use a private, absolute path.
   mellow-sync qr                  Show a QR code for the first device in a private terminal.
   mellow-sync reissue             Replace the setup code before the first device joins.
   mellow-sync renew-direct [HOST[:PORT]]
@@ -28,6 +30,14 @@ Usage
   mellow-sync verify BACKUP       Check a standalone backup without opening the live relay.
 END
 }
+
+daily=()
+if [[ ${1:-} == serve || ${1:-} == service-unit ]] && (( $# >= 3 )) &&
+    [[ ${*: -2:1} == --daily-backups ]]; then
+    [[ ${!#} == /* ]] || fail "Use an absolute path for daily backups."
+    daily=(--daily-backups "${!#}")
+    set -- "${@:1:$#-2}"
+fi
 
 case "${1:-}" in
     help|-h|--help) usage; exit 0 ;;
@@ -106,7 +116,7 @@ case $1 in
         # Preserve the installer symlink across upgrades.
         stable=$(dirname -- "$(realpath -ms -- "$0")")/mellow-relay
         if [[ $stable -ef $relay ]]; then relay=$stable; fi
-        exec "$relay" service-unit "$state" "${@:2}"
+        exec "$relay" service-unit "$state" "${@:2}" "${daily[@]}"
         ;;
     renew-direct|server-code|server-qr) exec "$relay" "$1" "$state" "${@:2}" ;;
     qr) exec "$relay" qr "$state" ;;
@@ -125,7 +135,7 @@ if [[ -f $state/relay.key || -L $state/relay.key ]]; then
     if [[ $1 == reissue ]]; then
         exec "$relay" reissue-direct "$state"
     fi
-    exec "$relay" serve-direct "$state" "${MELLOW_LISTEN:-0.0.0.0:8443}"
+    exec "$relay" serve-direct "$state" "${MELLOW_LISTEN:-0.0.0.0:8443}" "${daily[@]}"
 fi
 endpoint=$(<"$location")
 [[ $endpoint =~ ^wss://[A-Za-z0-9.-]+:([0-9]{4,5})/v1/live$ ]] ||
@@ -160,7 +170,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM HUP
-"$relay" serve "$db" "unix:$socket" &
+"$relay" serve "$db" "unix:$socket" "${daily[@]}" &
 backend=$!
 for ((i = 0; i < 100; ++i)); do
     [[ -S $socket ]] && break

@@ -46,7 +46,7 @@ fn quote(path: &Path) -> Result<String> {
         .replace('%', "%%"))
 }
 
-fn render(program: &Path, home: &Path, bind: Option<&str>) -> Result<String> {
+fn render(program: &Path, home: &Path, bind: Option<&str>, daily: Option<&Path>) -> Result<String> {
     directory(home)?;
     private_file(&home.join("relay.sqlite"))?;
     let mut endpoint = String::new();
@@ -99,13 +99,20 @@ ExecStart=:/usr/bin/env "{}" serve --tailscale"#,
             )
         }
     };
+    let backups = match daily {
+        Some(folder) => {
+            directory(folder)?;
+            format!(r#" --daily-backups "{}""#, quote(folder)?)
+        }
+        None => String::new(),
+    };
     Ok(format!(
         "[Unit]
 Description=Mellow Next personal relay
 
 [Service]
 Type=exec
-{start}
+{start}{backups}
 UMask=0077
 NoNewPrivileges=yes
 LimitCORE=0
@@ -119,7 +126,7 @@ WantedBy=default.target"
     ))
 }
 
-pub(super) fn print(home: &Path, listen: Option<&str>) -> Result<()> {
-    println!("{}", render(&launcher()?, home, listen)?);
+pub(super) fn print(home: &Path, listen: Option<&str>, daily: Option<&Path>) -> Result<()> {
+    println!("{}", render(&launcher()?, home, listen, daily)?);
     Ok(())
 }

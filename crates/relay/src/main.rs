@@ -1,4 +1,6 @@
 #[cfg(target_os = "linux")]
+mod daily;
+#[cfg(target_os = "linux")]
 mod service;
 mod setup;
 #[cfg(target_os = "linux")]
@@ -25,10 +27,16 @@ fn proxy_relay(path: &Path) -> Result<Log> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    match args.as_slice() {
+    #[cfg(target_os = "linux")]
+    let (args, daily) = daily::options(&args)?;
+    #[cfg(not(target_os = "linux"))]
+    let args = args.as_slice();
+    #[cfg(all(unix, not(target_os = "linux")))]
+    let daily = None;
+    match args {
         #[cfg(target_os = "linux")]
         [cmd, dir, rest @ ..] if cmd == "service-unit" && rest.len() <= 1 => {
-            service::print(Path::new(dir), rest.first().map(String::as_str))?;
+            service::print(Path::new(dir), rest.first().map(String::as_str), daily)?;
         }
         #[cfg(target_os = "linux")]
         [cmd, dir] if cmd == "finish-direct" => standalone::finish(Path::new(dir))?,
@@ -52,7 +60,7 @@ async fn main() -> Result<()> {
         }
         #[cfg(target_os = "linux")]
         [cmd, dir, rest @ ..] if cmd == "serve-direct" && rest.len() <= 1 => {
-            standalone::serve(Path::new(dir), rest.first().map(String::as_str)).await?;
+            standalone::serve(Path::new(dir), rest.first().map(String::as_str), daily).await?;
         }
         [cmd] if matches!(cmd.as_str(), "help" | "--help" | "-h") => {
             println!(
@@ -60,7 +68,7 @@ async fn main() -> Result<()> {
             );
             #[cfg(target_os = "linux")]
             println!(
-                "mellow-relay init-direct DIRECTORY HOST[:PORT]\nmellow-relay reissue-direct DIRECTORY\nmellow-relay finish-direct DIRECTORY\nmellow-relay renew-direct DIRECTORY [HOST[:PORT]]\nmellow-relay server-qr DIRECTORY [PREVIOUS_SERVER_ID]\nmellow-relay server-code DIRECTORY [PREVIOUS_SERVER_ID]\nmellow-relay serve-direct DIRECTORY [BIND_IP:PORT]\nmellow-relay qr DIRECTORY\nmellow-relay service-unit DIRECTORY [BIND_IP:PORT]"
+                "mellow-relay init-direct DIRECTORY HOST[:PORT]\nmellow-relay reissue-direct DIRECTORY\nmellow-relay finish-direct DIRECTORY\nmellow-relay renew-direct DIRECTORY [HOST[:PORT]]\nmellow-relay server-qr DIRECTORY [PREVIOUS_SERVER_ID]\nmellow-relay server-code DIRECTORY [PREVIOUS_SERVER_ID]\nmellow-relay serve-direct DIRECTORY [BIND_IP:PORT]\nmellow-relay qr DIRECTORY\nmellow-relay service-unit DIRECTORY [BIND_IP:PORT]\nFor serve, serve-direct or service-unit, add --daily-backups DIRECTORY to keep seven verified copies."
             );
             println!(
                 "mellow-relay devices DB\nmellow-relay revoke DB DEVICE\nmellow-relay backup DB DESTINATION\nmellow-relay verify BACKUP"
@@ -78,7 +86,7 @@ async fn main() -> Result<()> {
         }
         #[cfg(unix)]
         [cmd, db, address] if cmd == "serve" && address.starts_with("unix:") => {
-            serve_socket(Path::new(db), Path::new(&address[5..])).await?;
+            serve_socket(Path::new(db), Path::new(&address[5..]), daily).await?;
         }
         [cmd, db, address] if cmd == "serve" => {
             let address: SocketAddr = address.parse()?;
@@ -88,6 +96,8 @@ async fn main() -> Result<()> {
             );
             let log = proxy_relay(Path::new(db))?;
             let listener = TcpListener::bind(address).await?;
+            #[cfg(target_os = "linux")]
+            daily::watch(&log, Path::new(db), daily);
             println!("Mellow relay listening on {}", listener.local_addr()?);
             let listener = listener.tap_io(|tcp| {
                 let _ = tcp.set_nodelay(true);
@@ -128,7 +138,7 @@ async fn main() -> Result<()> {
     Ok(())
 }
 #[cfg(unix)]
-async fn serve_socket(db: &Path, path: &Path) -> Result<()> {
+async fn serve_socket(db: &Path, path: &Path, _daily: Option<&Path>) -> Result<()> {
     use std::{
         fs,
         os::unix::fs::{MetadataExt, PermissionsExt},
@@ -150,6 +160,8 @@ async fn serve_socket(db: &Path, path: &Path) -> Result<()> {
     let socket = UnixListener::bind(path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     let log = proxy_relay(db)?;
+    #[cfg(target_os = "linux")]
+    daily::watch(&log, db, _daily);
     println!("Mellow relay listening on a private socket.");
     axum::serve(socket, router(log)).await?;
     Ok(())

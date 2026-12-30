@@ -164,6 +164,27 @@ class PersonalRelay(unittest.TestCase):
         key.symlink_to(self.root / "old-key")
         self.assertFalse(self.invoke("service-unit", "127.0.0.1:18443", fail=True))
 
+    def test_daily_copy_directory_is_explicit_in_both_kinds_of_unit(self):
+        target = self.root / 'archive %u "$HOME"'
+        target.mkdir(mode=0o700)
+        for direct in [False, True]:
+            with self.subTest(direct=direct):
+                self.env["MELLOW_RELAY_HOME"] = str(self.root / f"home-{direct}")
+                if direct:
+                    self.invoke("init-direct", "sync.example")
+                    command = ["service-unit", "[::1]:18312"]
+                else:
+                    self.invoke("init", "17455")
+                    command = ["service-unit"]
+                self.assertNotIn(b"--daily-backups", self.invoke(*command))
+                self.invoke(*command, "--daily-backups", "relative", fail=True)
+                self.invoke(*command, "--daily-backups", target / "missing", fail=True)
+                unit = self.invoke(*command, "--daily-backups", target)
+                self.check_service(unit)
+                self.assertIn(rb'--daily-backups "', unit)
+                self.assertIn(rb'archive %%u \"$HOME\""', unit)
+        self.assertEqual(list(target.iterdir()), [])
+
     def test_explicit_setup_and_port_checks(self):
         self.invoke("devices", fail=True)
         for port in ["443", "1023", "-22", "65536", "1234/"]:
@@ -205,13 +226,26 @@ class PersonalRelay(unittest.TestCase):
         self.invoke("serve", DNS="different", fail=True)
         self.invoke("serve", STATUS='{"TCP":{"17455":{}}}', fail=True)
         self.assertFalse(self.path.exists())
-        server = sp.Popen([self.program, "serve"], env=self.env, stdout=sp.DEVNULL)
+        daily = self.root / "backup folder"
+        daily.mkdir(mode=0o700)
+        server = sp.Popen(
+            [self.program, "serve", "--daily-backups", daily],
+            env=self.env,
+            stdout=sp.DEVNULL,
+            stderr=sp.DEVNULL,
+        )
         try:
             for _ in range(100):
                 self.assertIsNone(server.poll())
-                if self.path.is_file() and self.path.stat().st_size:
+                if (
+                    self.path.is_file()
+                    and self.path.stat().st_size
+                    and any(daily.glob("*/backups.json"))
+                ):
                     break
                 time.sleep(0.05)
+            self.assertEqual(len(list(daily.glob("*/backups.json"))), 1)
+            self.assertEqual(list(daily.glob("*/*.sqlite")), [])
             path = Path(self.path.read_text())
             self.assertTrue(path.is_socket())
             self.invoke("serve", fail=True)
