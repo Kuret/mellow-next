@@ -29,6 +29,7 @@ from typing_test import CHANGED, PRACTICE
 from wayland_test import (
     BIN,
     ROOT,
+    browser_display,
     checked,
     close_window,
     default_engine,
@@ -2429,6 +2430,108 @@ def exercise_pointer(
             "Dragging into a folder, folding locally and moving above it from the peer kept the draft."
         )
         print("Only selecting the child made a request on the other device.")
+
+
+def exercise_sidebar_timing(root, mixed):
+    with (
+        site() as (base, visits, _),
+        browser_display(root, 2, WIDTH, 760, rtt_ms=40, direct_tls=True) as (start, db, _),
+    ):
+        peers = []
+        for i in (1, 2):
+            process = start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+            wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
+            peers.append(process)
+        left, right = map(Window, peers)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        color = GECKO if mixed else BLUE
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(color)
+        time.sleep(0.5)
+        right.focus()
+        key("1")
+        right.title("Lake journal · Mellow Next")
+        right.pixel(color)
+
+        def check(peer):
+            peer.focus()
+            key("t", value="> check sync timing")
+            time.sleep(0.25)
+
+        def press(name):
+            checked("wtype", "-k", name, "-s", "280")
+
+        def read(peer, name):
+            r = peer.get()["rect"]
+            raw = checked(
+                "grim", "-s", "2", "-g", f"{r['x']},{r['y']} {WIDTH}x760", "-"
+            )
+            if folder := os.getenv("MELLOW_TIMING_SCREENS"):
+                (Path(folder) / f"{name}.png").write_bytes(raw)
+            out = sp.run(
+                ["tesseract", "stdin", "stdout", "--psm", "11"],
+                input=raw,
+                capture_output=True,
+                timeout=6,
+                check=True,
+            )
+            return " ".join(out.stdout.decode().lower().split())
+
+        def expect(peer, name, pattern):
+            def find():
+                words = read(peer, name)
+                return re.search(pattern, words)
+            wait(name, find)
+
+        def rename(peer, title):
+            peer.focus()
+            checked(
+                "wtype", "-s", "150", "-k", "F2", "-s", "170",
+                "-d", "20", title, "-s", "90", "-k", "Return",
+            )
+            for client in (left, right):
+                client.title(title + " · Mellow Next")
+
+        for peer in (left, right):
+            check(peer)
+            expect(peer, "start", r"start 2.minute check")
+            press("Return")
+            expect(peer, "active", r"sync check")
+        for sender, name in [(left, "Sand martin"), (right, "Little tern")]:
+            rename(sender, name)
+            check(sender)
+            expect(sender, "result", r"reply.*slowest [0-9]+ ms")
+            press("Escape")
+        print("Both devices measured a reply after an edit on a direct TLS connection.")
+
+        # The observer's Finder covers the sidebar. The revision is applied
+        # but cannot be reported until the sidebar can draw again.
+        right.focus()
+        key("t")
+        rename(left, "Oystercatcher")
+        check(left)
+        expect(left, "pending", r"no replies yet")
+        right.focus()
+        press("Escape")
+        expect(left, "slow", r"reply.*slowest [0-9]{4,} ms")
+        left.focus()
+        press("Return")
+        rename(right, "Ringed plover")
+        check(right)
+        expect(right, "stopped", r"no replies yet")
+        assert visits == {"/lake": 2}, visits
+        print("A covered sidebar deferred its reply. A stopped check sent none.")
 
 
 def exercise_offline(root, mixed):
@@ -5800,6 +5903,9 @@ if __name__ == "__main__":
         "--organize", action="store_true", help="drag tabs in two live windows"
     )
     mode.add_argument(
+        "--sidebar-timing", action="store_true", help="time replies from visible sidebars"
+    )
+    mode.add_argument(
         "--offline",
         action="store_true",
         help="recover a navigation after an offline conflict",
@@ -5953,6 +6059,8 @@ if __name__ == "__main__":
             or args.linked
             or args.three_engines
             or args.four_engines
+            else exercise_sidebar_timing
+            if args.sidebar_timing
             else exercise_offline
             if args.offline
             else exercise_history
