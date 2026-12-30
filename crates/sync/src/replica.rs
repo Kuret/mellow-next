@@ -1307,6 +1307,57 @@ mod tests {
     }
 
     #[test]
+    fn sqlite_full_preserves_earlier_pending_edit_after_restart() {
+        let binding = Binding {
+            device: Id::new_v4(),
+            stream: Stream {
+                server: Id::new_v4(),
+                scope: Id::new_v4(),
+                epoch: Id::new_v4(),
+            },
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("replica.sqlite");
+        let key = Key::generate().encode();
+        let open = || Replica::open(&path, binding, Key::decode(&key).unwrap()).unwrap();
+        let mut replica = open();
+        let first = replica
+            .local(Command::NewSpace { id: Id::new_v4() })
+            .unwrap();
+        let expected = replica.snapshot().unwrap();
+        let pages: i32 = replica
+            .db
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .unwrap();
+        replica
+            .db
+            .execute_batch(&format!("PRAGMA max_page_count={pages}"))
+            .unwrap();
+        let command = Command::Open {
+            id: Id::new_v4(),
+            at: Placement::end(HOME),
+            title: "Large".into(),
+            url: format!("https://example.test/{}", "a".repeat(7000)),
+        };
+        let err = replica.local(command.clone()).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<rusqlite::Error>()
+                .unwrap()
+                .sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DiskFull)
+        );
+        assert_eq!(replica.pending().unwrap(), vec![first.clone()]);
+        assert_eq!(replica.view(), Some(expected.as_ref()));
+        drop(replica);
+
+        let mut replica = open();
+        assert_eq!(replica.pending().unwrap(), vec![first]);
+        assert_eq!(replica.view(), Some(expected.as_ref()));
+        replica.db.execute_batch("PRAGMA max_page_count=10000").unwrap();
+        assert_eq!(replica.local(command).unwrap().header.counter, 2);
+    }
+
+    #[test]
     fn sqlite_full_leaves_no_visible_or_partial_edit() {
         let binding = Binding {
             device: Id::new_v4(),
