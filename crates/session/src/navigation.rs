@@ -298,7 +298,15 @@ impl Session {
                     prior,
                     url: url.clone(),
                 })
-                .map_err(|_| LabError::Save)?
+                .map_err(|error| {
+                    // A peer may win after the snapshot check, before the writer
+                    // takes the lock. Classify that here, while the reason is known.
+                    if error.is::<mellow_model::Conflict>() {
+                        LabError::Changed
+                    } else {
+                        LabError::Save
+                    }
+                })?
         };
         Ok(Visit {
             id: tab,

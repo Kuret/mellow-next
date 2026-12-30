@@ -4306,6 +4306,7 @@ dependencies = [
  "oo7",
  "png",
  "qrcode",
+ "rusqlite",
  "security-framework",
  "serde",
  "serde_json",

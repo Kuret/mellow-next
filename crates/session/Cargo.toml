@@ -48,3 +48,4 @@ futures-lite = "2"
 [dev-dependencies]
 axum = "0.8"
 mellow-relay.workspace = true
+rusqlite.workspace = true

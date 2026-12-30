@@ -27,6 +27,8 @@ pub struct Document {
     pub title: String,
     pub dirty: bool,
     pub private_result: bool,
+    /// The displayed GET address never reached storage, so no tab has it.
+    unsaved: bool,
     record: bool,
     may_cache_icon: bool,
 }
@@ -44,6 +46,7 @@ impl Document {
             follow_replacement: false,
             following: false,
             private_result: false,
+            unsaved: false,
             record: false,
             may_cache_icon: false,
         }
@@ -62,6 +65,7 @@ impl Document {
             follow_replacement: false,
             following: false,
             private_result: true,
+            unsaved: false,
             record: false,
             may_cache_icon: false,
         }
@@ -212,13 +216,14 @@ impl Document {
                 && self.has_commit
                 && !self.dirty
                 && !self.private_result
+                && !self.unsaved
                 && tab.url.value != self.url
             {
                 self.replaced = Some(visit.id.clone());
             }
         }
         self.detach();
-        if self.dirty || self.private_result {
+        if self.dirty || self.private_result || self.unsaved {
             Change::Preserve
         } else {
             Change::Retire
@@ -229,6 +234,12 @@ impl Document {
         self.record = false;
         self.may_cache_icon = false;
     }
+    /// A shareable address failed to save. Keep its only live copy until
+    /// another commit succeeds or the user explicitly closes the page.
+    pub fn address_unsaved(&self) -> bool {
+        self.unsaved
+    }
+
     /// An attachment before the first document has no previous page to show.
     pub fn has_committed(&self) -> bool {
         self.has_commit
@@ -244,6 +255,9 @@ impl Document {
             // Mobile engines can deliver method proof after the initial address.
             // A second report of that same address must not erase intervening input.
             self.dirty = false;
+        }
+        if self.url != dest.url || self.unsaved {
+            // A retry can report the same title that failed to reach the row.
             self.title = dest.host;
             self.url = dest.url;
         }
@@ -279,14 +293,19 @@ impl Document {
         self.record = false;
         self.may_cache_icon = false;
         if !share || self.following {
+            self.unsaved = false;
             return;
         }
-        if let Some(v) = &self.visit
-            && let Ok(next) = core.navigate(v.id.clone(), v.navigation_id.clone(), self.url.clone())
-        {
-            self.visit = Some(next);
-            self.record = true;
-            self.may_cache_icon = true;
+        let Some(v) = &self.visit else { return };
+        match core.navigate(v.id.clone(), v.navigation_id.clone(), self.url.clone()) {
+            Ok(next) => {
+                self.visit = Some(next);
+                self.unsaved = false;
+                self.record = true;
+                self.may_cache_icon = true;
+            }
+            Err(LabError::Save) => self.unsaved = true,
+            Err(_) => {}
         }
     }
 
@@ -355,6 +374,9 @@ impl LiveDocument {
     }
     pub fn detach(&self) {
         self.0.lock().unwrap().detach();
+    }
+    pub fn address_unsaved(&self) -> bool {
+        self.0.lock().unwrap().address_unsaved()
     }
     pub fn should_follow(&self) -> bool {
         self.0.lock().unwrap().should_follow()
@@ -497,6 +519,127 @@ mod tests {
             "https://mobile.example/next"
         );
         assert_eq!(core.recent().len(), 1);
+    }
+
+    /// SQLite refuses the journal insert, as it does on a full disk.
+    fn failed_save(core: &Session) -> (Document, rusqlite::Connection) {
+        let mut page = tab(core);
+        page.committed(core, page.url.clone(), true);
+        page.title_changed(core, "https://first.example/", "Start".into());
+        assert_eq!(page.reconcile(core), Change::Unchanged);
+        let db = rusqlite::Connection::open(core.files.database()).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON journal
+             BEGIN SELECT RAISE(FAIL,'disk full'); END;",
+        )
+        .unwrap();
+        page.committed(core, "https://second.example/".into(), true);
+        page.title_changed(core, "https://second.example/", "Second".into());
+        page.loaded(core, true);
+        (page, db)
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_old_row_until_the_next_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let (mut page, db) = failed_save(&core);
+        assert!(page.address_unsaved() && !page.dirty && !page.private_result);
+        assert_eq!(page.url, "https://second.example/");
+        let row = &core.sidebar().rows[0];
+        assert_eq!(
+            (row.url.as_str(), row.title.as_str()),
+            ("https://first.example/", "Start")
+        );
+        assert!(core.recent().is_empty());
+        db.execute_batch("DROP TRIGGER full").unwrap();
+        page.committed(&core, page.url.clone(), true);
+        assert_eq!(core.sidebar().rows[0].url, page.url);
+        assert!(!page.address_unsaved());
+        page.title_changed(&core, "https://second.example/", "Second".into());
+        assert_eq!(core.sidebar().rows[0].title, "Second");
+        // Once saved, a clean page follows a peer's close like any other.
+        core.close_tab(page.visit.as_ref().unwrap().id.clone())
+            .unwrap();
+        assert_eq!(page.reconcile(&core), Change::Retire);
+    }
+
+    #[test]
+    fn an_unsaved_address_survives_a_peer_navigation_without_overwriting_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let (mut page, db) = failed_save(&core);
+        let stale_url = page.url.clone();
+        db.execute_batch("DROP TRIGGER full").unwrap();
+        let visit = page.visit.clone().unwrap();
+        core.navigate(
+            visit.id,
+            visit.navigation_id,
+            "https://peer.example/".into(),
+        )
+        .unwrap();
+        page.history_changed(&core, "https://second.example/late".into(), true);
+        assert_eq!(page.reconcile(&core), Change::Preserve);
+        assert!(page.should_follow() && !page.was_replaced());
+        assert_eq!(page.url, "https://second.example/late");
+        assert_eq!(core.sidebar().rows[0].url, "https://peer.example/");
+        assert!(core.recent().is_empty());
+
+        let space = page.recovery_space(&core).unwrap();
+        assert!(matches!(
+            page.reopen_address(&core, space.clone(), stale_url),
+            Err(LabError::Changed)
+        ));
+        db.execute_batch(
+            "CREATE TRIGGER full BEFORE INSERT ON journal
+             BEGIN SELECT RAISE(FAIL,'disk full'); END;",
+        )
+        .unwrap();
+        assert!(matches!(
+            page.reopen_address(&core, space.clone(), page.url.clone()),
+            Err(LabError::Save)
+        ));
+        assert!(page.detached() && page.address_unsaved());
+        assert_eq!(core.sidebar().rows.len(), 1);
+        assert_eq!(core.sidebar().rows[0].url, "https://peer.example/");
+
+        db.execute_batch("DROP TRIGGER full").unwrap();
+        let reopened = page.reopen_address(&core, space, page.url.clone()).unwrap();
+        assert_eq!(reopened.url, "https://second.example/late");
+        assert_eq!(core.sidebar().rows.len(), 2);
+        assert_eq!(core.sidebar().rows[0].url, "https://peer.example/");
+    }
+
+    #[test]
+    fn a_private_result_after_a_failed_save_never_reopens() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let (mut page, db) = failed_save(&core);
+        db.execute_batch("DROP TRIGGER full").unwrap();
+        page.committed(&core, page.url.clone(), false);
+        assert!(!page.address_unsaved() && page.private_result);
+        assert_eq!(core.sidebar().rows[0].url, "https://first.example/");
+        core.close_tab(page.visit.as_ref().unwrap().id.clone())
+            .unwrap();
+        assert_eq!(page.reconcile(&core), Change::Preserve);
+        let space = page.recovery_space(&core).unwrap();
+        assert!(page.reopen_address(&core, space, page.url.clone()).is_err());
+    }
+
+    #[test]
+    fn a_page_with_an_unsaved_address_is_recoverable_after_its_tab_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let (mut page, db) = failed_save(&core);
+        db.execute_batch("DROP TRIGGER full").unwrap();
+        let id = page.visit.as_ref().unwrap().id.clone();
+        core.close_tab(id).unwrap();
+        assert_eq!(page.reconcile(&core), Change::Preserve);
+        let space = page.recovery_space(&core).unwrap();
+        let next = page
+            .reopen_address(&core, space, "https://second.example/".into())
+            .unwrap();
+        assert_eq!(core.current_visit(next.id).unwrap().url, page.url);
     }
 
     #[test]
