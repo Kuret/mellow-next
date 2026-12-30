@@ -38,6 +38,8 @@ pub(super) fn key(
 ) -> Stateful<Div> {
     center()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label)
         .rounded(px(8.))
         .h(px(33.))
         .px(px(15.))
@@ -62,6 +64,34 @@ pub(super) fn key(
             ))
         })
         .on_click(cx.listener(move |this, _, _, cx| this.transfer_key(action, primary, cx)))
+}
+
+fn add_open_tabs(p: Theme, cx: &mut Cx) -> Stateful<Div> {
+    hbox()
+        .id("zen-add-open-tabs")
+        .role(Role::Button)
+        .aria_label("Add open tabs from a Zen session file")
+        .h(px(33.))
+        .flex_none()
+        .rounded(px(8.))
+        .gap(px(7.))
+        .px(px(9.))
+        .cursor_pointer()
+        .hover(|s| s.bg(p.hover))
+        .child(icon("plus", 15.).text_color(p.sub))
+        .child("Add open tabs…")
+        .child(keycap(
+            if cfg!(target_os = "macos") {
+                "⌘ O"
+            } else {
+                "Ctrl O"
+            },
+            p.sub,
+        ))
+        .tooltip(hint(
+            "Choose a copy of sessionstore.jsonlz4 from the same Zen profile.".to_owned(),
+        ))
+        .on_click(cx.listener(|this, _, _, cx| this.add_open_tabs(cx)))
 }
 
 pub(super) fn step(
@@ -103,7 +133,7 @@ pub(super) fn note(p: Theme, glyph: &'static str, label: impl Into<SharedString>
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Choices {
-    Zen,
+    Zen { can_add: bool },
     Protected,
     Local,
 }
@@ -122,7 +152,7 @@ pub(super) fn picker(
     let destinations = choice == Choices::Protected;
     let (symbol, title) = match choice {
         Choices::Protected => ("lock", "Choose a protected Space"),
-        Choices::Zen => ("layers", "Choose what to import"),
+        Choices::Zen { .. } => ("layers", "Choose what to import"),
         Choices::Local => ("hard-drive", "Copy local tabs"),
     };
     let mut list = vbox()
@@ -137,6 +167,8 @@ pub(super) fn picker(
         list = list.child(
             hbox()
                 .id(("zen-source", i))
+                .role(Role::Button)
+                .aria_label(format!("{label} · {sub}"))
                 .w_full()
                 .h(px(53.))
                 .flex_none()
@@ -175,6 +207,9 @@ pub(super) fn picker(
                     }
                 })),
         );
+    }
+    if matches!(choice, Choices::Zen { can_add: true }) {
+        list = list.child(add_open_tabs(p, cx));
     }
     popup_card(p)
         .w(px(512.))
@@ -216,6 +251,7 @@ pub(super) fn picker(
 fn review(
     p: Theme,
     r: &ZenReport,
+    can_add: bool,
     current: &HashSet<String>,
     index: usize,
     max: f32,
@@ -233,7 +269,7 @@ fn review(
                 "Destination · {}",
                 r.destination.as_deref().unwrap_or_default()
             ),
-            Choices::Zen,
+            Choices::Zen { can_add },
             rows,
             index,
             max,
@@ -316,8 +352,8 @@ fn review(
     body = body.child(metrics);
     if let Some(count) = r.open_tabs {
         let detail = match date(r.open_collected_ms) {
-            Some(date) => format!("Open tabs file · {count} new · {date}"),
-            None => format!("Open tabs file · {count} new"),
+            Some(date) => format!("Session file · {count} new · {date}"),
+            None => format!("Session file · {count} new"),
         };
         body = body.child(note(p, "file-up", detail));
     }
@@ -446,6 +482,9 @@ fn review(
             .py(px(15.))
             .gap(px(9.))
             .justify_end()
+            .when(can_add, |bar| {
+                bar.child(add_open_tabs(p, cx)).child(div().flex_1())
+            })
             .child(key(
                 p,
                 "cancel-import",
@@ -640,11 +679,18 @@ impl Transfer {
                 )
             }
             Self::Review {
+                adding: Some(_), ..
+            } => popup_card(p)
+                .px(px(28.))
+                .py(px(17.))
+                .child("Reading open tabs…"),
+            Self::Review {
                 report,
                 current,
                 index,
+                files,
                 ..
-            } => review(p, report, current, *index, max, cx),
+            } => review(p, report, files.len() == 1, current, *index, max, cx),
             Self::Backup {
                 saved,
                 offset,
@@ -653,6 +699,7 @@ impl Transfer {
         };
         center()
             .id("transfer")
+            .role(Role::Dialog)
             .absolute()
             .inset_0()
             .occlude()

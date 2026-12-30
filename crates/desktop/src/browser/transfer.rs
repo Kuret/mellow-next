@@ -16,6 +16,7 @@ pub(super) enum Transfer {
     },
     Review {
         files: Vec<PathBuf>,
+        adding: Option<Arc<()>>,
         report: Box<ZenReport>,
         current: HashSet<String>,
         index: usize,
@@ -42,7 +43,17 @@ impl Browser {
     }
 
     fn accepts_transfer(&self, token: &Weak<()>) -> bool {
-        matches!(&self.transfer, Some(Transfer::Busy(_, current)) if Weak::ptr_eq(&Arc::downgrade(current), token))
+        let current = match &self.transfer {
+            Some(
+                Transfer::Busy(_, current)
+                | Transfer::Review {
+                    adding: Some(current),
+                    ..
+                },
+            ) => current,
+            _ => return false,
+        };
+        Weak::ptr_eq(&Arc::downgrade(current), token)
             && !self.sidebar.locked
             && (!self.core.is_protected() || self.core.protected_active())
     }
@@ -64,12 +75,54 @@ impl Browser {
             return;
         }
         let token = self.start_transfer("Reading Zen snapshot…", cx);
+        self.read_zen(source, token, None, cx);
+    }
+
+    fn add_open_tabs(&mut self, cx: &mut Cx) {
+        let Some(Transfer::Review {
+            files,
+            adding,
+            report,
+            ..
+        }) = &mut self.transfer
+        else {
+            return;
+        };
+        let [first] = files.as_slice() else { return };
+        if adding.is_some() || self.sidebar.locked || self.core.is_protected() {
+            return;
+        }
+        let ticket =
+            (report.can_import || !report.sources.is_empty()).then(|| report.ticket.clone());
+        let prior = (first.clone(), ticket);
+        let token = Arc::downgrade(adding.insert(Arc::new(())));
+        self.message = None;
+        self.read_zen(None, token, Some(prior), cx);
+        cx.notify();
+    }
+
+    fn read_zen(
+        &mut self,
+        source: Option<Vec<PathBuf>>,
+        token: Weak<()>,
+        prior: Option<(PathBuf, Option<String>)>,
+        cx: &mut Cx,
+    ) {
+        // Keep the original review (including its pin choices) until the
+        // new review is ready. A file dialog can be cancelled at any time.
         let selection = source.is_none().then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: true,
                 directories: false,
-                multiple: true,
-                prompt: Some("Review Zen snapshot".into()),
+                multiple: prior.is_none(),
+                prompt: Some(
+                    if prior.is_some() {
+                        "Add open tabs"
+                    } else {
+                        "Review Zen files"
+                    }
+                    .into(),
+                ),
             })
         });
         let session = self.core.clone();
@@ -85,7 +138,7 @@ impl Browser {
                         .map_err(|_| LabError::ZenFormat)?,
                     None => source,
                 };
-                let Some(paths) = files.filter(|files| !files.is_empty()) else {
+                let Some(mut paths) = files.filter(|files| !files.is_empty()) else {
                     return Ok(None);
                 };
                 if pending.upgrade().is_none() {
@@ -93,9 +146,13 @@ impl Browser {
                 }
                 worker
                     .spawn(async move {
+                        let replacing = prior.and_then(|(first, ticket)| {
+                            paths.insert(0, first);
+                            ticket
+                        });
                         let files = paths.iter().map(PathBuf::as_path).collect::<Vec<_>>();
                         session
-                            .review_zen_paths(&files, None)
+                            .review_zen_paths(&files, replacing.as_deref())
                             .map(|report| Some((report, paths)))
                     })
                     .await
@@ -111,7 +168,11 @@ impl Browser {
                     if !this.accepts_transfer(&token) {
                         return false;
                     }
-                    this.transfer = None;
+                    if let Some(Transfer::Review { adding, .. }) = &mut this.transfer {
+                        *adding = None;
+                    } else {
+                        this.transfer = None;
+                    }
                     match result {
                         Ok(Some((report, paths))) => {
                             this.transfer = Some(Transfer::Review {
@@ -120,12 +181,18 @@ impl Browser {
                                 } else {
                                     paths
                                 },
+                                adding: None,
                                 report: Box::new(report),
                                 current: HashSet::new(),
                                 index: 0,
                             })
                         }
-                        Err(e) => this.tell(e.to_string()),
+                        Err(e) => {
+                            if matches!(e, LabError::ZenChanged | LabError::Locked) {
+                                this.dismiss_transfer();
+                            }
+                            this.tell(e.to_string());
+                        }
                         _ => {}
                     }
                     cx.notify();
@@ -178,6 +245,7 @@ impl Browser {
                 {
                     Ok(report) => {
                         self.transfer = Some(Transfer::Review {
+                            adding: None,
                             report: Box::new(report),
                             files: files.clone(),
                             current: HashSet::new(),
@@ -345,6 +413,23 @@ impl Browser {
     }
 
     pub(super) fn transfer_key(&mut self, key: &str, cmd: bool, cx: &mut Cx) {
+        if matches!(
+            &self.transfer,
+            Some(Transfer::Review {
+                adding: Some(_),
+                ..
+            })
+        ) {
+            if key == "escape" {
+                self.dismiss_transfer();
+                cx.notify();
+            }
+            return;
+        }
+        if cmd && key == "o" && matches!(self.transfer, Some(Transfer::Review { .. })) {
+            self.add_open_tabs(cx);
+            return;
+        }
         if self.local_copy_key(key, cmd, cx) || self.zen_picker_key(key, cx) {
             return;
         }
