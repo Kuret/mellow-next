@@ -470,6 +470,8 @@ final class Browsing {
     guard revision != currentRevision else { return }
     currentRevision = revision
     let visible = Set(panes)
+    let neighbor = visible.count == 2 && fullScreenPage == nil
+      ? visible.first(where: { $0 != selected }) : nil
     var follow = Set<String>()
     for (id, page) in pages where !page.local {
       let change = page.document?.change(session: session)
@@ -513,7 +515,7 @@ final class Browsing {
       }
     }
     let locked = side.locked
-    update()
+    update(neighbor: neighbor)
     if side.locked {
       clear()
     } else {
@@ -525,13 +527,23 @@ final class Browsing {
     }
   }
 
-  private func update() {
+  private func update(neighbor: String? = nil) {
     side = session.workspacePatch(space: side.spaceId, cursor: side.cursor).applying(to: side)
     pruneSelection()
-    if side.item(selected) == nil && !recovered.contains(selected) { selected = "" }
-    // A tap in the other pane changes focus within the displayed pair.
-    // Keep that pair on unrelated sidebar updates.
-    let next = session.layout(tab: selected)
+    if side.item(selected) == nil && !recovered.contains(selected) {
+      // Keep the visible page as it is. Calling select would also stage
+      // any previously hidden page in the new pair.
+      if let neighbor, side.item(neighbor)?.folder == false, session.currentVisit(tab: selected) == nil {
+        selected = neighbor
+        counter &+= 1
+        pages[neighbor]?.lastUse = counter
+        persist()
+      } else {
+        selected = ""
+      }
+    }
+    let next = session.visibleLayout(
+      tab: selected, grid: layout?.gridId ?? "", showing: layout?.pair.tabs ?? [])
     if layout?.gridId != next?.gridId || layout?.revision != next?.revision
       || layout?.pair.tabs.contains(selected) != true
     {

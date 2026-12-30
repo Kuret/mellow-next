@@ -432,6 +432,7 @@ func exerciseBrowser() async throws {
   try await exerciseRecoveredFullScreen()
   try await exerciseCoveredPanes()
   try await exerciseRemovingPanes()
+  try await exerciseSplitFocus()
   try await exerciseTabPositions()
   try await exerciseInPageHistory()
   try await exerciseSiteIcons()
@@ -677,6 +678,213 @@ private func exerciseRemovingPanes() async throws {
   await browser.drain()
   precondition(session.layout(tab: a) == nil && session.layout(tab: c) == nil)
   precondition(browser.active === draft && draft.edited && !draft.closed)
+}
+
+// A peer closes, resizes or turns panes while two of them are on screen.
+@MainActor
+private func exerciseSplitFocus() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let home = browser.side.spaceId
+  browser.wide = true
+  func open(_ name: String) throws -> String {
+    try session.openUrl(space: home, url: "https://lake.test/\(name)").id
+  }
+  func load(_ id: String) -> (BrowserPage, TestDriver) {
+    let page = browser.pages[id]!
+    browser.commit(page, url: page.url, share: true)
+    browser.finished(page, title: "Pane", success: true)
+    return (page, mount(page, in: browser))
+  }
+  func resize(_ index: Int, to percent: UInt8, stacked: Bool) throws {
+    let grid = session.layout(tab: browser.selected)!
+    try session.setDivider(
+      grid: grid.gridId, expected: grid.revision, divider: grid.dividers[index].id,
+      percent: percent, stacked: stacked)
+    browser.refresh()
+  }
+
+  // A peer closes the selected pane. Its neighbour keeps its page and draft
+  // and takes the focus without a new request.
+  do {
+    let a = try open("a")
+    let b = try open("b")
+    try session.splitTabs(first: a, second: b, stacked: false)
+    browser.refresh()
+    browser.select(a)
+    let (gone, _) = load(a)
+    let (kept, keptView) = load(b)
+    await browser.drain()
+    kept.input()
+    browser.message = nil
+    precondition(browser.panes == [a, b] && browser.selected == a)
+    try session.closeTab(tab: a)
+    browser.refresh()
+    precondition(browser.selected == b && browser.panes == [b] && browser.layout == nil)
+    precondition(browser.active === kept && kept.edited && !kept.local && !kept.closed)
+    precondition(gone.closed && browser.recovered.isEmpty && browser.message == nil)
+    precondition(browser.canPresent(kept, foreground: true))
+    precondition(keptView.requests == 0 && keptView.showing && !keptView.destroyed)
+    await browser.drain()
+    precondition(browser.pages[b] === kept && session.preferences().selectedTab == b)
+  }
+
+  // A draft in the closed pane stays selected as a Recovered copy.
+  do {
+    let a = try open("c")
+    let b = try open("d")
+    try session.splitTabs(first: a, second: b, stacked: false)
+    browser.refresh()
+    browser.select(a)
+    let (draft, _) = load(a)
+    await browser.drain()
+    draft.input()
+    try session.closeTab(tab: a)
+    browser.refresh()
+    precondition(browser.active === draft && draft.local && draft.edited && !draft.closed)
+    precondition(browser.recovered == [browser.selected] && browser.pages[b] != nil)
+  }
+
+  // In a larger grid the neighbour takes the focus in the grid as it is now.
+  // A pane that comes into view has no page until it is opened.
+  do {
+    let a = try open("e")
+    let b = try open("f")
+    let c = try open("g")
+    try session.splitTabs(first: a, second: b, stacked: false)
+    try session.splitTabs(first: b, second: c, stacked: true)
+    browser.refresh()
+    browser.select(a)
+    let (kept, keptView) = load(b)
+    await browser.drain()
+    precondition(browser.panes == [a, b])
+    try session.closeTab(tab: a)
+    browser.refresh()
+    precondition(browser.selected == b && browser.active === kept && browser.pages[c] == nil)
+    precondition(browser.layout?.revision == session.layout(tab: b)?.revision)
+    precondition(keptView.requests == 0 && !keptView.destroyed)
+    await browser.drain()
+  }
+
+  // Both visible panes close. The hidden third pane is not selected.
+  do {
+    let a = try open("h")
+    let b = try open("i")
+    let c = try open("j")
+    try session.splitTabs(first: a, second: b, stacked: false)
+    try session.splitTabs(first: b, second: c, stacked: true)
+    browser.refresh()
+    browser.select(a)
+    await browser.drain()
+    precondition(browser.panes == [a, b])
+    try session.closeTab(tab: a)
+    try session.closeTab(tab: b)
+    browser.refresh()
+    precondition(browser.selected.isEmpty && browser.side.item(c) != nil)
+    precondition(browser.pages[c] == nil)
+  }
+
+  // A full-screen page covers its neighbour. Closing it shows the start page.
+  do {
+    let a = try open("s")
+    let b = try open("t")
+    try session.splitTabs(first: a, second: b, stacked: false)
+    browser.refresh()
+    browser.select(a)
+    let (_, player) = load(a)
+    await browser.drain()
+    player.fullScreen = true
+    precondition(browser.panes == [a, b] && browser.fullScreenPage === browser.active)
+    try session.closeTab(tab: a)
+    browser.refresh()
+    precondition(browser.selected.isEmpty && browser.pages[b] != nil)
+  }
+
+  // A local close also keeps the neighboring pane and its live page.
+  do {
+    let a = try open("k")
+    let b = try open("l")
+    try session.splitTabs(first: a, second: b, stacked: false)
+    browser.refresh()
+    browser.select(a)
+    await browser.drain()
+    precondition(browser.panes == [a, b])
+    let kept = browser.pages[b]!
+    browser.close(a)
+    await browser.drain()
+    precondition(browser.selected == b && browser.active === kept)
+    precondition(session.preferences().selectedTab == b)
+  }
+
+  // a | (b / c) shows a and b. With the focus on b, a peer resizes and turns
+  // the grid. Both panes stay, at the new revision.
+  do {
+    let a = try open("m")
+    let b = try open("n")
+    let c = try open("o")
+    try session.splitTabs(first: a, second: b, stacked: false)
+    try session.splitTabs(first: b, second: c, stacked: true)
+    browser.refresh()
+    browser.select(a)
+    browser.select(b, keepingPair: true)
+    let (left, leftView) = load(a)
+    let (right, rightView) = load(b)
+    await browser.drain()
+    precondition(browser.panes == [a, b] && browser.selected == b)
+    try resize(0, to: 30, stacked: false)
+    precondition(browser.panes == [a, b] && browser.selected == b)
+    precondition(browser.layout?.revision == session.layout(tab: b)?.revision)
+    precondition(browser.layout?.dividers.first?.firstPercent == 30)
+    try resize(0, to: 30, stacked: true)
+    precondition(browser.panes == [a, b] && browser.layout?.pair.vertical == true)
+    try resize(1, to: 70, stacked: true)
+    precondition(browser.panes == [a, b])
+    precondition(browser.layout?.revision == session.layout(tab: b)?.revision)
+    precondition(browser.pages[a] === left && browser.active === right)
+    precondition(leftView.requests == 0 && rightView.requests == 0)
+
+    // A swap of the two visible panes shows them in their new order.
+    _ = try session.perform(action: .swap, selected: a, value: "")
+    browser.refresh()
+    precondition(browser.panes == [b, a] && browser.selected == b)
+    // A selection in the sidebar asks for that tab's own pair.
+    browser.select(a)
+    precondition(browser.panes == [a, c])
+    browser.select(b)
+    browser.select(a, keepingPair: true)
+    await browser.drain()
+    precondition(browser.panes == [b, a] && browser.selected == a)
+    // A restructure that ends the pair wins over the pair on screen.
+    let grid = browser.layout!
+    try session.detachPane(grid: grid.gridId, expected: grid.revision, tab: b)
+    browser.refresh()
+    precondition(browser.panes == [a, c] && browser.selected == a)
+    precondition(browser.side.item(b) != nil)
+  }
+
+  // (a / b) | c shows a and c. The same holds with the focus on a.
+  do {
+    let a = try open("p")
+    let b = try open("q")
+    let c = try open("r")
+    try session.splitTabs(first: a, second: c, stacked: false)
+    try session.splitTabs(first: a, second: b, stacked: true)
+    browser.refresh()
+    browser.select(c)
+    precondition(browser.panes == [a, c])
+    browser.select(a, keepingPair: true)
+    await browser.drain()
+    try resize(0, to: 40, stacked: false)
+    precondition(browser.panes == [a, c] && browser.selected == a)
+    precondition(browser.layout?.revision == session.layout(tab: a)?.revision)
+    try resize(0, to: 40, stacked: true)
+    precondition(browser.panes == [a, c] && browser.layout?.pair.vertical == true)
+    browser.select(a)
+    precondition(browser.panes == [a, b])
+  }
 }
 
 @MainActor
