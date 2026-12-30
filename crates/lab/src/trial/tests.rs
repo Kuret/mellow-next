@@ -304,6 +304,7 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
                 r#"src="/compare.js""#,
                 r#"href="/compare.css""#,
                 r#"id="trail""#,
+                r#"id="trail-granite-falls""#,
                 r#"id="detour""#,
                 r#"id="viewport""#,
                 r#"type="range""#,

@@ -60,7 +60,8 @@ button:hover, button[aria-pressed=true] { border-color: white; box-shadow: 0 0 0
 .light output { text-align: right; min-width: 4ch }
 ol { height: 176px; margin: 14px 0 0; padding: 0; list-style: decimal-leading-zero inside; overflow-y: auto; border: 1px solid var(--line); border-radius: 11px }
 li { padding: 10px 12px; border-bottom: 1px solid var(--line) }
-.gecko li { padding-block: 14px }
+.gecko li:nth-child(-n + 5) { padding-block: 22px }
+li[aria-current] { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--card)); box-shadow: inset 3px 0 var(--accent) }
 li::marker { color: var(--accent); font-variant-numeric: tabular-nums }
 li:hover { background: var(--paper) }
 #detour { margin: 15px 8px 10px 0 }

@@ -36,6 +36,17 @@ function distance() {
   const total = trail.scrollHeight - trail.clientHeight;
   const percent = total > 0 ? Math.round((trail.scrollTop / total) * 100) : 0;
   byId("distance").textContent = percent + "%";
+  const rect = trail.getBoundingClientRect();
+  const center = rect.top + rect.height / 2;
+  const nearest = Array.from(trail.children).find((stop) => {
+    const row = stop.getBoundingClientRect();
+    return row.top <= center && center < row.bottom;
+  });
+  const previous = trail.querySelector("[aria-current]");
+  if (previous !== nearest) {
+    previous?.removeAttribute("aria-current");
+    nearest?.setAttribute("aria-current", "location");
+  }
 }
 trail.addEventListener("scroll", distance);
 function measure() {
