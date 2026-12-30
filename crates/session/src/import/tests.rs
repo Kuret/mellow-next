@@ -368,3 +368,253 @@ fn offline_import_reaches_only_the_matching_isolated_stream() {
     task.abort();
     drop((x, y, a, b, service));
 }
+
+fn stale(result: Result<String, LabError>) -> bool {
+    matches!(result, Err(LabError::ZenChanged))
+}
+
+#[test]
+fn pages_refreshing_during_a_review_keep_its_consent_and_reach_the_recovery_copy() {
+    let (_dir, s) = setup();
+    let own = s.create_space("Work".into()).unwrap();
+    let clock = s
+        .open_url(own.clone(), "https://clock.test/".into())
+        .unwrap();
+    let tick = |navigation: &str, title: &str| {
+        s.describe(clock.id.clone(), navigation.into(), title.into())
+            .unwrap()
+    };
+    let first = s.review_zen(data()).unwrap();
+    assert!(tick(&clock.navigation_id, "12:00:01"));
+    // A review of the refreshed sidebar plans and counts exactly the same.
+    let mut second = s.review_zen(data()).unwrap();
+    assert!(stale(s.confirm_zen(first.ticket.clone(), vec![])));
+    let ticket = std::mem::replace(&mut second.ticket, first.ticket.clone());
+    assert_eq!(format!("{second:?}"), format!("{first:?}"));
+    let reviewed = s.client.snapshot().model.clone().unwrap();
+
+    let visit = s
+        .navigate(
+            clock.id.clone(),
+            clock.navigation_id.clone(),
+            "https://clock.test/alarm".into(),
+        )
+        .unwrap();
+    assert!(tick(&visit.navigation_id, "12:00:02"));
+    let latest = s.client.snapshot().model.clone().unwrap();
+    assert_ne!(reviewed, latest);
+    let space = s.confirm_zen(ticket, vec![]).unwrap();
+    let imported = s.workspace(space);
+    assert_eq!(imported.space_name, "Travel");
+    assert_eq!(imported.essentials[0].url, "https://lake.test/");
+    assert_eq!(imported.rows[1].url, "https://ridge.test/");
+
+    // Recovery is the sidebar at commit. The reviewed copy is already older.
+    assert_eq!(
+        s.client
+            .read_local::<Option<Model>>(BEFORE_IMPORT)
+            .unwrap()
+            .as_ref(),
+        Some(latest.as_ref())
+    );
+    let previous = s.before_import(own.clone()).unwrap().unwrap();
+    assert_eq!(previous.spaces.len(), 2);
+    assert!(previous.essentials.is_empty());
+    let page = |side: &Sidebar| {
+        assert_eq!(side.rows.len(), 1);
+        (side.rows[0].title.clone(), side.rows[0].url.clone())
+    };
+    let now = ("12:00:02".to_owned(), "https://clock.test/alarm".to_owned());
+    assert_eq!(page(&previous), now);
+    assert_eq!(page(&s.workspace(own)), now);
+}
+
+#[test]
+fn any_other_edit_during_a_review_still_requires_a_new_one() {
+    let (_dir, s) = setup();
+    let own = s.create_space("Work".into()).unwrap();
+    let folder = s
+        .perform(Action::NewFolder, own.clone(), "Drafts".into())
+        .unwrap();
+    let tab = s
+        .open_url(own.clone(), "https://clock.test/".into())
+        .unwrap();
+    let id = || tab.id.clone();
+
+    // A page title is not a way around the lock or the one-time ticket.
+    let locked = s.review_zen(data()).unwrap();
+    assert!(
+        s.describe(id(), tab.navigation_id.clone(), "12:00:01".into())
+            .unwrap()
+    );
+    s.lock().unwrap();
+    s.unlock().unwrap();
+    assert!(stale(s.confirm_zen(locked.ticket, vec![])));
+
+    let edits: [(&str, &dyn Fn()); 8] = [
+        ("name", &|| {
+            s.perform(Action::Rename, id(), "Mine".into()).unwrap();
+        }),
+        ("engine", &|| {
+            s.perform(Action::TabEngine, id(), String::new()).unwrap();
+        }),
+        ("place", &|| {
+            s.relocate(id(), DropTarget::Inside, folder.clone())
+                .unwrap()
+        }),
+        ("new tab", &|| {
+            s.open_url(own.clone(), "https://later.test/".into())
+                .unwrap();
+        }),
+        ("Space engine", &|| {
+            s.perform(Action::SpaceEngine, own.clone(), String::new())
+                .unwrap();
+        }),
+        ("default engine", &|| {
+            s.perform(Action::GlobalEngine, String::new(), String::new())
+                .unwrap();
+        }),
+        ("Space name", &|| {
+            s.rename_space(own.clone(), "Office".into()).unwrap()
+        }),
+        ("closed tab", &|| s.close_tab(id()).unwrap()),
+    ];
+    for (changed, edit) in edits {
+        let review = s.review_zen(data()).unwrap();
+        edit();
+        assert!(stale(s.confirm_zen(review.ticket, vec![])), "{changed}");
+    }
+    let live = s.sidebar();
+    assert_eq!(live.spaces.len(), 2);
+    assert!(live.essentials.is_empty());
+    assert!(s.before_import(String::new()).unwrap().is_none());
+}
+
+#[test]
+fn a_page_the_plan_names_must_be_the_one_reviewed() {
+    let (_dir, s) = setup();
+    let first = s.review_zen(data()).unwrap();
+    let space = s.confirm_zen(first.ticket, vec![]).unwrap();
+    // The new folder is anchored after a tab from the earlier import.
+    let mut snapshot: serde_json::Value = serde_json::from_slice(&data()).unwrap();
+    snapshot["folders"].as_array_mut().unwrap().push(json!({
+        "id":"g","name":"Later","workspaceId":"s","parentId":"f",
+        "prevSiblingInfo":{"type":"tab","id":"a"}
+    }));
+    let anchored = serde_json::to_vec(&snapshot).unwrap();
+    let retitle = |row: &crate::Row, title: &str| {
+        s.describe(row.id.clone(), row.navigation_id.clone(), title.into())
+            .unwrap()
+    };
+    let side = s.workspace(space.clone());
+    let (anchor, tile) = (&side.rows[1], &side.essentials[0]);
+    assert_eq!(anchor.url, "https://ridge.test/");
+
+    let review = s.review_zen(anchored.clone()).unwrap();
+    assert_eq!((review.folders, review.existing), (1, 4));
+    assert!(retitle(anchor, "Ridge · live"));
+    assert!(stale(s.confirm_zen(review.ticket, vec![])));
+    assert_eq!(s.workspace(space.clone()).rows.len(), 2);
+
+    let review = s.review_zen(anchored).unwrap();
+    assert!(retitle(tile, "Lake · 3 new"));
+    s.confirm_zen(review.ticket, vec![]).unwrap();
+    let side = s.workspace(space);
+    assert_eq!(side.essentials[0].title, "Lake · 3 new");
+    assert_eq!(side.rows[1].title, "Ridge · live");
+    assert_eq!(side.rows[2].title, "Later");
+    assert_eq!(side.rows[2].parent_id, side.rows[0].id);
+}
+
+#[test]
+fn a_plan_with_an_unaccounted_command_accepts_only_the_identical_model() {
+    use mellow_model::{Axis, Pane, Placement};
+    let id = Id::new_v4;
+    let at = Placement {
+        after: Some(id()),
+        ..Placement::end(id())
+    };
+    let tree = Pane::Split {
+        divider: id(),
+        axis: Axis::Horizontal,
+        first_percent: 50,
+        first: Box::new(Pane::Tab {
+            pane: id(),
+            tab: id(),
+        }),
+        second: Box::new(Pane::Tab {
+            pane: id(),
+            tab: id(),
+        }),
+    };
+    let grid = |prior, tree| Command::Grid {
+        id: id(),
+        space: at.space,
+        prior,
+        tree,
+    };
+    let folder = Command::Folder {
+        id: id(),
+        title: "Later".into(),
+        at,
+    };
+    let additions = [folder.clone(), grid(None, Some(tree.clone()))];
+    let ids = named(&additions).unwrap();
+    assert_eq!(ids.len(), 6);
+    assert!(ids.contains(&at.after.unwrap()) && ids.contains(&at.space));
+    for other in [
+        Command::close(id()),
+        grid(Some(id()), Some(tree)),
+        grid(None, None),
+        Command::Navigate {
+            id: id(),
+            prior: id(),
+            url: "https://clock.test/".into(),
+        },
+    ] {
+        assert!(named(&[folder.clone(), other]).is_none());
+    }
+}
+
+#[test]
+fn an_isolated_choice_survives_page_refreshes_but_not_a_renamed_destination() {
+    let (_dir, root) = setup();
+    let work = root.create_isolated("Field notes".into()).unwrap();
+    let live = work
+        .open_url(String::new(), "https://existing.test/".into())
+        .unwrap();
+    let choices = work.review_zen(mixed()).unwrap();
+    assert!(
+        work.describe(
+            live.id.clone(),
+            live.navigation_id.clone(),
+            "1 unread".into()
+        )
+        .unwrap()
+    );
+    let review = work.select_zen_source(choices.ticket, 0).unwrap();
+    assert_eq!(review.destination.as_deref(), Some("Field notes"));
+    assert_eq!(review.source.as_deref(), Some("Container 7"));
+    assert_eq!((review.folders, review.tabs, review.pins.len()), (2, 1, 1));
+    work.navigate(
+        live.id.clone(),
+        live.navigation_id,
+        "https://existing.test/inbox".into(),
+    )
+    .unwrap();
+    work.confirm_zen(review.ticket, vec![]).unwrap();
+    assert_eq!(work.sidebar().rows.len(), 4);
+    let backup = work.before_import(String::new()).unwrap().unwrap();
+    assert_eq!(backup.rows.len(), 1);
+    assert_eq!(backup.rows[0].id, live.id);
+    assert_eq!(backup.rows[0].url, "https://existing.test/inbox");
+    assert!(root.before_import(String::new()).unwrap().is_none());
+    assert!(root.sidebar().rows.is_empty() && root.sidebar().essentials.is_empty());
+
+    let choices = work.review_zen(mixed()).unwrap();
+    let review = work.select_zen_source(choices.ticket, 1).unwrap();
+    assert!(review.can_import);
+    work.rename_space(String::new(), "Updated".into()).unwrap();
+    assert!(stale(work.confirm_zen(review.ticket, vec![])));
+    assert_eq!(work.sidebar().rows.len(), 4);
+}
