@@ -808,10 +808,16 @@ fn returning_phone_syncs_open_spaces_before_unlocking_the_protected_space() {
         let isolated = phone_isolated.sidebar();
         ordinary.connected
             && ordinary.pending == 0
-            && ordinary.rows.iter().any(|row| row.url == "https://ordinary.test/return")
+            && ordinary
+                .rows
+                .iter()
+                .any(|row| row.url == "https://ordinary.test/return")
             && isolated.connected
             && isolated.pending == 0
-            && isolated.rows.iter().any(|row| row.url == "https://isolated.test/return")
+            && isolated
+                .rows
+                .iter()
+                .any(|row| row.url == "https://isolated.test/return")
     });
     assert!(phone_protected.sidebar().locked);
     assert!(phone_protected.sidebar().rows.is_empty());
@@ -822,7 +828,10 @@ fn returning_phone_syncs_open_spaces_before_unlocking_the_protected_space() {
         let side = restored.sidebar();
         side.connected
             && side.pending == 0
-            && side.rows.iter().any(|row| row.url == "https://protected.test/return")
+            && side
+                .rows
+                .iter()
+                .any(|row| row.url == "https://protected.test/return")
     });
     task.abort();
 }

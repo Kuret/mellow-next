@@ -257,10 +257,7 @@ mod tests {
         assert_eq!(cycle.highlighted(), Some("ess-mail"));
 
         // Peer closes the highlighted Essential. Index 2 would now be ess-cal.
-        assert!(!cycle.refresh(
-            "row-notes",
-            items(&["ess-cal", "row-notes", "row-docs"]),
-        ));
+        assert!(!cycle.refresh("row-notes", items(&["ess-cal", "row-notes", "row-docs"])));
         assert!(!cycle.includes("ess-mail"));
     }
 

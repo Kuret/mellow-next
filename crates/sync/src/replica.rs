@@ -1353,7 +1353,10 @@ mod tests {
         let mut replica = open();
         assert_eq!(replica.pending().unwrap(), vec![first]);
         assert_eq!(replica.view(), Some(expected.as_ref()));
-        replica.db.execute_batch("PRAGMA max_page_count=10000").unwrap();
+        replica
+            .db
+            .execute_batch("PRAGMA max_page_count=10000")
+            .unwrap();
         assert_eq!(replica.local(command).unwrap().header.counter, 2);
     }
 
