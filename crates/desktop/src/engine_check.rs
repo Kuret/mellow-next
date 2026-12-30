@@ -181,9 +181,10 @@ impl Checks {
         (self.worker.is_none() && !matches!(self.state, State::Idle | State::Cancelled)).then(
             || {
                 let mut report = format!(
-                    "Mellow Next · Engine checks · {} {}\n{}",
+                    "Mellow Next · Engine checks · {} {}\nBuild {}\n{}",
                     std::env::consts::OS,
                     std::env::consts::ARCH,
+                    mellow_session::build_label(),
                     self.summary()
                 );
                 let details: Vec<_> = self.rows.iter().filter_map(Row::renderer_details).collect();
@@ -407,6 +408,7 @@ mod tests {
         assert!(!checks.review_renderers());
         let report = checks.report().unwrap();
         assert!(report.contains("Renderer restrictions"));
+        assert!(report.contains(&mellow_session::build_label()));
         assert!(!report.to_ascii_lowercase().contains("pid"));
         assert!(!report.contains("http"));
         checks.rows.push(make("optional"));
