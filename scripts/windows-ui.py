@@ -433,6 +433,53 @@ def check_window(options, start, env, root):
             and not covered(image)
         )
 
+    if options.tools:
+        with (
+            site(b'<!doctype html><title>Tools lake</title><body style="background:#375b80">') as lake,
+            site(b'<!doctype html><title>Tools ridge</title><body style="background:#3d825c">') as ridge,
+        ):
+            def navigate(combo, url, title, color):
+                checked("xdotool", "key", "--clearmodifiers", combo)
+                checked("xdotool", "type", "--delay", "18", url)
+                checked("xdotool", "key", "--clearmodifiers", "Return")
+                wait_for(
+                    lambda: matches(center(snapshot()), color)
+                    and checked("xdotool", "getwindowname", window).startswith(title),
+                    25,
+                )
+
+            def tools_window():
+                result = sp.run(
+                    ["xdotool", "search", "--onlyvisible", "--name", "^DevTools - "],
+                    capture_output=True, check=False, timeout=3,
+                )
+                return result.stdout.strip() if result.returncode == 0 else None
+
+            navigate("ctrl+t", lake, b"Tools lake", (55, 91, 128))
+            for _ in range(3):
+                key("F12")
+                wait_for(tools_window, 25)
+                # Close it from the browser, as on Linux. Wine can leave the
+                # tools window above the focused browser without giving it keys.
+                checked(
+                    "xdotool", "mousemove", str(left + width - 120), str(top + 120),
+                    "click", "1",
+                )
+                wait_for(
+                    lambda: checked("xdotool", "getwindowfocus", "getwindowname")
+                    .startswith(b"Tools lake")
+                )
+                checked("xdotool", "key", "--clearmodifiers", "ctrl+shift+i")
+                wait_for(lambda: not tools_window())
+
+            # The first shortcut must work immediately after the tools close.
+            navigate("ctrl+l", ridge, b"Tools ridge", (61, 130, 92))
+            navigate("ctrl+l", lake, b"Tools lake", (55, 91, 128))
+            print("Navigated twice after closing Developer Tools three times.")
+        key("alt+F4")
+        wait_closed(12)
+        return
+
     if options.sound:
         sound = runpy.run_path(ROOT / "scripts/audio-window.py")
         sound["wine_sound"](
@@ -780,7 +827,8 @@ if __name__ == "__main__":
     mode.add_argument("--sound", choices=("Chromium", "Gecko"))
     mode.add_argument("--linked", action="store_true")
     mode.add_argument("--wheel", action="store_true")
-    mode.add_argument("--menu", action="store_true", help="Check keyboard tab and folder menus.")
+    mode.add_argument("--tools", action="store_true", help="Navigate after closing Developer Tools.")
+    mode.add_argument("--menu", action="store_true", help="Check tab and folder menus from the keyboard.")
     mode.add_argument("--engine-checks", action="store_true")
     mode.add_argument("--login", action="store_true")
     parser.add_argument(
