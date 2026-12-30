@@ -787,6 +787,36 @@ private func exerciseSplitFocus() async throws {
     precondition(browser.pages[c] == nil)
   }
 
+  // A live Essential moved to a different Space keeps its page and draft.
+  do {
+    let a = try open("map")
+    let elsewhere = try session.createSpace(title: "Field notes")
+    try session.relocate(item: a, placement: .essentials, anchor: "")
+    browser.refresh()
+    browser.choose(elsewhere)
+    browser.select(a)
+    let (page, driver) = load(a)
+    await browser.drain()
+    page.input()
+    precondition(browser.side.spaceId == elsewhere && browser.active === page)
+    try session.relocate(item: a, placement: .space, anchor: home)
+    browser.refresh()
+    precondition(browser.side.spaceId == home && browser.selected == a)
+    precondition(browser.active === page && page.edited && !page.closed && !page.local)
+    precondition(driver.requests == 0 && !driver.destroyed)
+    await browser.drain()
+    precondition(session.preferences().spaceId == home && session.preferences().selectedTab == a)
+
+    let other = try open("itinerary")
+    browser.refresh()
+    browser.select(other)
+    await browser.drain()
+    try session.relocate(item: a, placement: .space, anchor: elsewhere)
+    browser.refresh()
+    precondition(browser.side.spaceId == home && browser.selected == other)
+    precondition(browser.side.item(a) == nil)
+  }
+
   // A full-screen page covers its neighbour. Closing it shows the start page.
   do {
     let a = try open("s")

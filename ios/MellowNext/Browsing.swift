@@ -515,7 +515,7 @@ final class Browsing {
       }
     }
     let locked = side.locked
-    update(neighbor: neighbor)
+    update(neighbor: neighbor, following: follow.contains(selected))
     if side.locked {
       clear()
     } else {
@@ -527,9 +527,16 @@ final class Browsing {
     }
   }
 
-  private func update(neighbor: String? = nil) {
-    side = session.workspacePatch(space: side.spaceId, cursor: side.cursor).applying(to: side)
-    pruneSelection()
+  private func update(neighbor: String? = nil, following: Bool = false) {
+    let space = side.spaceId
+    let page = following || active?.local == false ? selected : nil
+    side = session.pageWorkspacePatch(space: space, cursor: side.cursor, page: page).applying(to: side)
+    if !side.locked && space != side.spaceId {
+      resetSelection()
+      if page != nil && row != nil { persist() }
+    } else {
+      pruneSelection()
+    }
     if side.item(selected) == nil && !recovered.contains(selected) {
       // Keep the visible page as it is. Calling select would also stage
       // any previously hidden page in the new pair.
