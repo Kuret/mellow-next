@@ -1,5 +1,6 @@
 use super::{five, wait_for};
-use crate::{Action, LabError, Session};
+use crate::{Action, DropTarget, LabError, Session};
+use mellow_model::{Adapter, Blocking, Engine, Requirements, resolve};
 use std::{collections::BTreeSet, sync::Arc};
 
 fn titles(session: &Session) -> Vec<(String, String)> {
@@ -532,4 +533,244 @@ fn two_offline_undos_restore_a_closed_split_once_when_linux_returns_first() {
 #[test]
 fn two_offline_undos_restore_a_closed_split_once_when_windows_returns_first() {
     two_offline_undos_of_a_closed_split(false);
+}
+
+/// A stand-in for the engines each device could offer, in fallback order.
+/// Fold and Windows lack WebKit. iOS has nothing else.
+const INSTALLED: [&[Engine]; 5] = [
+    &[Engine::Chromium, Engine::Gecko],
+    &[Engine::Chromium, Engine::Gecko, Engine::WebKit],
+    &[Engine::Chromium, Engine::Gecko, Engine::WebKit],
+    &[Engine::Chromium, Engine::Gecko],
+    &[Engine::WebKit],
+];
+
+/// The engine this device would run for the saved choice on a tab.
+fn runs(peer: &Session, installed: &[Engine], tab: &str) -> Engine {
+    let visit = peer.current_visit(tab.into()).unwrap();
+    let saved = peer
+        .engine_for_visit(visit.id, visit.navigation_id)
+        .unwrap();
+    let requested = match saved.as_str() {
+        "Gecko" => Some(Engine::Gecko),
+        "Chromium" => Some(Engine::Chromium),
+        "WebKit" => Some(Engine::WebKit),
+        "Inherit" => None,
+        other => panic!("unknown engine {other}"),
+    };
+    let available: Vec<_> = installed
+        .iter()
+        .map(|&engine| Adapter {
+            engine,
+            isolated: true,
+            blocker: Blocking::BuiltIn,
+            isolated_extensions: false,
+        })
+        .collect();
+    resolve(requested, &available, Requirements::default())
+        .unwrap()
+        .engine
+}
+
+/// The saved override on a tab, and the engine its device would request.
+fn choice(peer: &Session, space: &str, tab: &str) -> Option<[String; 2]> {
+    peer.workspace(space.into())
+        .rows
+        .into_iter()
+        .find(|row| row.id == tab)
+        .map(|row| [row.tab_engine, row.requested])
+}
+
+fn defaults(peer: &Session) -> (String, Vec<(String, String)>) {
+    let side = peer.sidebar();
+    let spaces = side
+        .spaces
+        .into_iter()
+        .map(|space| (space.id, space.engine))
+        .collect();
+    (side.global_engine, spaces)
+}
+
+/// Linux moves the tab, Fold changes its address, Windows closes it and macOS
+/// reopens it. Calls `step` with the current tab ID after each edit that
+/// leaves the tab open.
+fn pass_around(
+    watchers: &[Arc<Session>],
+    tab: &str,
+    space: &str,
+    url: &str,
+    step: impl Fn(&str),
+) -> String {
+    let [fold, linux, macos, windows, ..] = watchers else {
+        unreachable!()
+    };
+    linux
+        .relocate(tab.into(), DropTarget::Space, space.into())
+        .unwrap();
+    settle(watchers, "the tab in its new Space", || {
+        watchers
+            .iter()
+            .all(|peer| choice(peer, space, tab).is_some())
+    });
+    step(tab);
+    let visit = fold.current_visit(tab.into()).unwrap();
+    fold.navigate(visit.id, visit.navigation_id, url.into())
+        .unwrap();
+    settle(watchers, "the new address", || {
+        watchers.iter().all(|peer| {
+            peer.current_visit(tab.into())
+                .is_some_and(|visit| visit.url == url)
+        })
+    });
+    step(tab);
+    windows.close_tab(tab.into()).unwrap();
+    settle(watchers, "the closed tab", || {
+        watchers
+            .iter()
+            .all(|peer| peer.current_visit(tab.into()).is_none())
+    });
+    let restored = macos.reopen(space.into()).unwrap();
+    assert_ne!(restored.id, tab);
+    assert_eq!(restored.url, url);
+    settle(watchers, "the reopened tab", || {
+        watchers
+            .iter()
+            .all(|peer| choice(peer, space, &restored.id).is_some())
+    });
+    step(&restored.id);
+    restored.id
+}
+
+/// iOS can only run WebKit. The Gecko choice it cannot honor must outlive its
+/// fallback, and so must every choice the other devices make while it is away.
+#[test]
+fn a_local_engine_fallback_never_replaces_the_shared_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_runtime, task, online) = five(dir.path());
+    let [fold, _, macos, _, ios] = &online;
+    let home = fold.sidebar().space_id;
+    let pier = fold.create_space("Pier".into()).unwrap();
+    let edit = |action, target: &str, engine: &str| {
+        fold.perform(action, target.into(), engine.into()).unwrap();
+    };
+    edit(Action::GlobalEngine, "", "Chromium");
+    edit(Action::SpaceEngine, &pier, "WebKit");
+    let open = |url: &str| fold.open_url(String::new(), url.into()).unwrap().id;
+    let trail = open("https://trail.test/start");
+    let map = open("https://map.test/");
+    let plain = open("https://plain.test/");
+    edit(Action::TabEngine, &trail, "Gecko");
+    edit(Action::TabEngine, &map, "WebKit");
+    settle(&online, "the engine choices", || {
+        online.iter().all(|peer| {
+            choice(peer, &home, &trail).is_some_and(|saved| saved[0] == "Gecko")
+                && choice(peer, &home, &map).is_some_and(|saved| saved[0] == "WebKit")
+        })
+    });
+    let saved_defaults = defaults(fold);
+    assert_eq!(saved_defaults.0, "Chromium");
+    assert!(saved_defaults.1.contains(&(pier.clone(), "WebKit".into())));
+
+    let intact = |devices: std::ops::Range<usize>, space: &str, tab: &str, map_engine: Engine| {
+        let map_name = format!("{map_engine:?}");
+        for (peer, installed) in online
+            .iter()
+            .zip(INSTALLED)
+            .take(devices.end)
+            .skip(devices.start)
+        {
+            let or_first = |engine: Engine| {
+                if installed.contains(&engine) {
+                    engine
+                } else {
+                    installed[0]
+                }
+            };
+            assert_eq!(runs(peer, installed, tab), or_first(Engine::Gecko));
+            assert_eq!(runs(peer, installed, &map), or_first(map_engine));
+            assert_eq!(runs(peer, installed, &plain), or_first(Engine::Chromium));
+            assert_eq!(
+                choice(peer, space, tab).unwrap(),
+                ["Gecko", "Gecko"].map(String::from)
+            );
+            assert_eq!(
+                choice(peer, &home, &map).unwrap(),
+                [map_name.clone(), map_name.clone()]
+            );
+            assert_eq!(
+                choice(peer, &home, &plain).unwrap(),
+                ["Inherit", "Chromium"].map(String::from)
+            );
+            assert_eq!(defaults(peer), saved_defaults);
+        }
+    };
+    intact(0..5, &home, &trail, Engine::WebKit);
+
+    // The fallback page on iOS reports a title after every remote edit. That
+    // is the only thing it may write to the shared tab.
+    let moved = pass_around(&online, &trail, &pier, "https://trail.test/lake", |tab| {
+        intact(0..5, &pier, tab, Engine::WebKit);
+        let visit = ios.current_visit(tab.into()).unwrap();
+        let title = format!("WebKit page {}", ios.sidebar().sequence);
+        assert!(
+            ios.describe(visit.id, visit.navigation_id, title.clone())
+                .unwrap()
+        );
+        settle(&online, "the title from iOS", || {
+            online.iter().all(|peer| {
+                peer.workspace(pier.clone())
+                    .rows
+                    .iter()
+                    .any(|row| row.id == tab && row.title == title)
+            })
+        });
+        intact(0..5, &pier, tab, Engine::WebKit);
+    });
+    agree(&online);
+
+    ios.set_online(false);
+    wait_for("iOS to go offline", || !ios.sidebar().connected);
+    intact(0..5, &pier, &moved, Engine::WebKit);
+    assert_eq!(ios.sidebar().pending, 0);
+    let visit = ios.current_visit(map.clone()).unwrap();
+    assert!(
+        ios.describe(visit.id, visit.navigation_id, "Offline map".into())
+            .unwrap()
+    );
+    assert_eq!(ios.sidebar().pending, 1);
+
+    let present = &online[..4];
+    // The queued title comes from a page iOS opened under the old choice.
+    macos
+        .perform(Action::TabEngine, map.clone(), "Gecko".into())
+        .unwrap();
+    settle(present, "the new choice for the map", || {
+        present
+            .iter()
+            .all(|peer| choice(peer, &home, &map).is_some_and(|saved| saved[0] == "Gecko"))
+    });
+    let back = pass_around(present, &moved, &home, "https://trail.test/ridge", |tab| {
+        intact(0..4, &home, tab, Engine::Gecko);
+    });
+    // iOS still works from what it last saw, and has only its title to send.
+    intact(4..5, &pier, &moved, Engine::WebKit);
+    assert!(ios.current_visit(back.clone()).is_none());
+    assert_eq!(ios.sidebar().pending, 1);
+
+    ios.set_online(true);
+    settle(&online, "iOS to catch up", || {
+        online.iter().all(|peer| {
+            peer.current_visit(back.clone()).is_some()
+                && titles(peer).contains(&(map.clone(), "Offline map".into()))
+        })
+    });
+    agree(&online);
+    intact(0..5, &home, &back, Engine::Gecko);
+    for peer in &online {
+        assert!(peer.current_visit(moved.clone()).is_none());
+        for space in [&home, &pier] {
+            assert!(peer.edit_reviews(space.clone()).is_empty());
+        }
+    }
+    task.abort();
 }
