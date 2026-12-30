@@ -111,6 +111,7 @@ internal class ChromiumPage(
     private var committed: String? = null
     private var closed = false
     private var visible = false
+    private val edits = ChromiumEdits(page, live = { !closed && browser === it })
 
     override val canMute: Boolean
         get() = WebViewFeature.isFeatureSupported(WebViewFeature.MUTE_AUDIO)
@@ -150,7 +151,9 @@ internal class ChromiumPage(
         try {
             configureWorkers(attach(view, profile))
             page.comparison?.install(view)
+            edits.install(view)
         } catch (e: Exception) {
+            edits.close()
             view.destroy()
             throw e
         }
@@ -595,6 +598,7 @@ internal class ChromiumPage(
         page.fullscreenEnded(this)
         page.comparison?.close()
         closed = true
+        edits.close()
         page.links.reset()
         page.questions.cancel()
         page.uploads.close()
