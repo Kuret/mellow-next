@@ -68,7 +68,9 @@ impl Base {
     fn apply(&mut self, h: Header, command: Command, me: Id) {
         self.last_edit = Some(h.op);
         let closed = match &command {
-            Command::Close { id, .. } if self.model.tab(*id).is_some() => Some(*id),
+            Command::Close { id, group } if self.model.tab(*id).is_some() => {
+                Some((*id, recovery::Member::from_close(&h, *group)))
+            }
             _ => None,
         };
         let result = Arc::make_mut(&mut self.model).apply(h.op, &command);

@@ -92,6 +92,10 @@ async fn returning_author_keeps_local_edits_undo_and_conflicts_across_two_checkp
     assert!(closed[0].url.ends_with("/phone"));
     assert!(closed[1].url.ends_with("/first"));
     assert!(closed[2].url.ends_with("/second"));
+    assert!(closed[1].group.is_some());
+    assert_eq!(closed[1].group, closed[2].group);
+    assert_eq!(closed[1].original, Some(a));
+    assert_eq!(closed[2].original, Some(b));
 
     offline(me).await;
     peer.edit_batch(|_, add| {

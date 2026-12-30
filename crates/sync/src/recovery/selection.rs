@@ -29,6 +29,18 @@ impl Member {
             })
     }
 
+    pub(crate) fn covered_by(self, counter: impl FnOnce(Id) -> Option<u64>) -> bool {
+        self.start > 0
+            && self.group.count >= 2
+            && self.group.index < self.group.count
+            && !self.group.first.is_nil()
+            && counter(self.author).is_some_and(|last| {
+                self.start
+                    .checked_add(self.group.index.into())
+                    .is_some_and(|end| end <= last)
+            })
+    }
+
     fn matches(self, other: Self) -> bool {
         self.author == other.author
             && self.start == other.start

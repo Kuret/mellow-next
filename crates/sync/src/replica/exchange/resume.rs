@@ -116,7 +116,13 @@ impl Previous {
                     || (new.nodes.contains_key(id)
                         && new.tab(*id).is_some() == old.tab(*id).is_some()))
         );
-        let changes = PeerChanges::between(&self.visible, new, base.trail.closes(), &self.pending)?;
+        let changes = PeerChanges::between(
+            &self.visible,
+            new,
+            base.trail.closes(),
+            base.trail.members(),
+            &self.pending,
+        )?;
         let overlay = (!self.pending.is_empty()).then(|| {
             let mut view = new.as_ref().clone();
             for (op, command) in &self.pending {

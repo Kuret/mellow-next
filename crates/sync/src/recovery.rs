@@ -6,7 +6,7 @@ use crate::records::LocalRecords;
 use anyhow::{Context, Result, ensure};
 use mellow_model::{Command, Engine, Id, Model, Pane, Placement};
 use mellow_wire::Header;
-use selection::Member;
+pub(crate) use selection::Member;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -181,6 +181,7 @@ impl PeerChanges {
         visible: &Model,
         incoming: &Model,
         recent: &VecDeque<Id>,
+        members: &BTreeMap<Id, Member>,
         pending: &VecDeque<(Id, Command)>,
     ) -> Result<Self> {
         let missing: BTreeSet<_> = visible
@@ -207,7 +208,10 @@ impl PeerChanges {
                 _ => None,
             })
             .collect();
-        let closes = closed.into_iter().map(|id| (id, None)).collect();
+        let closes = closed
+            .into_iter()
+            .map(|id| (id, members.get(&id).copied()))
+            .collect();
         Ok(Self { closes, navigated })
     }
 
