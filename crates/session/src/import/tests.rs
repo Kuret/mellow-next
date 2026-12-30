@@ -490,18 +490,47 @@ fn any_other_edit_during_a_review_still_requires_a_new_one() {
     assert!(s.before_import(String::new()).unwrap().is_none());
 }
 
+fn with_anchored_folder(bytes: &[u8]) -> Vec<u8> {
+    // The new folder is anchored after a tab from the earlier import.
+    let mut snapshot: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    snapshot["folders"].as_array_mut().unwrap().push(json!({
+        "id":"g","name":"Later","workspaceId":"s","parentId":"f",
+        "prevSiblingInfo":{"type":"tab","id":"a"}
+    }));
+    serde_json::to_vec(&snapshot).unwrap()
+}
+
+#[test]
+fn an_isolated_source_rechecks_the_reviewed_anchor_before_showing_the_plan() {
+    let (_dir, root) = setup();
+    let work = root.create_isolated("Field notes".into()).unwrap();
+    let choices = work.review_zen(mixed()).unwrap();
+    let review = work.select_zen_source(choices.ticket, 0).unwrap();
+    work.confirm_zen(review.ticket, vec![]).unwrap();
+
+    let choices = work.review_zen(with_anchored_folder(&mixed())).unwrap();
+    let anchor = work
+        .sidebar()
+        .rows
+        .into_iter()
+        .find(|row| row.url == "https://ridge.test/")
+        .unwrap();
+    assert!(
+        work.describe(anchor.id, anchor.navigation_id, "Live".into())
+            .unwrap()
+    );
+    assert!(matches!(
+        work.select_zen_source(choices.ticket, 0),
+        Err(LabError::ZenChanged)
+    ));
+}
+
 #[test]
 fn a_page_the_plan_names_must_be_the_one_reviewed() {
     let (_dir, s) = setup();
     let first = s.review_zen(data()).unwrap();
     let space = s.confirm_zen(first.ticket, vec![]).unwrap();
-    // The new folder is anchored after a tab from the earlier import.
-    let mut snapshot: serde_json::Value = serde_json::from_slice(&data()).unwrap();
-    snapshot["folders"].as_array_mut().unwrap().push(json!({
-        "id":"g","name":"Later","workspaceId":"s","parentId":"f",
-        "prevSiblingInfo":{"type":"tab","id":"a"}
-    }));
-    let anchored = serde_json::to_vec(&snapshot).unwrap();
+    let anchored = with_anchored_folder(&data());
     let retitle = |row: &crate::Row, title: &str| {
         s.describe(row.id.clone(), row.navigation_id.clone(), title.into())
             .unwrap()
@@ -524,56 +553,6 @@ fn a_page_the_plan_names_must_be_the_one_reviewed() {
     assert_eq!(side.rows[1].title, "Ridge · live");
     assert_eq!(side.rows[2].title, "Later");
     assert_eq!(side.rows[2].parent_id, side.rows[0].id);
-}
-
-#[test]
-fn a_plan_with_an_unaccounted_command_accepts_only_the_identical_model() {
-    use mellow_model::{Axis, Pane, Placement};
-    let id = Id::new_v4;
-    let at = Placement {
-        after: Some(id()),
-        ..Placement::end(id())
-    };
-    let tree = Pane::Split {
-        divider: id(),
-        axis: Axis::Horizontal,
-        first_percent: 50,
-        first: Box::new(Pane::Tab {
-            pane: id(),
-            tab: id(),
-        }),
-        second: Box::new(Pane::Tab {
-            pane: id(),
-            tab: id(),
-        }),
-    };
-    let grid = |prior, tree| Command::Grid {
-        id: id(),
-        space: at.space,
-        prior,
-        tree,
-    };
-    let folder = Command::Folder {
-        id: id(),
-        title: "Later".into(),
-        at,
-    };
-    let additions = [folder.clone(), grid(None, Some(tree.clone()))];
-    let ids = named(&additions).unwrap();
-    assert_eq!(ids.len(), 6);
-    assert!(ids.contains(&at.after.unwrap()) && ids.contains(&at.space));
-    for other in [
-        Command::close(id()),
-        grid(Some(id()), Some(tree)),
-        grid(None, None),
-        Command::Navigate {
-            id: id(),
-            prior: id(),
-            url: "https://clock.test/".into(),
-        },
-    ] {
-        assert!(named(&[folder.clone(), other]).is_none());
-    }
 }
 
 #[test]

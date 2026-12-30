@@ -1,7 +1,7 @@
 //! A Zen snapshot is a one-way source of model commands. Keep only the
 //! eligible plans in memory, and bind consent to the exact sidebar reviewed.
 use crate::{LabError, Session, Sidebar, sidebar};
-use mellow_model::{Command, HOME, Id, Item, Model, Node, Parent, Tab};
+use mellow_model::{HOME, Id, Model};
 use mellow_zen::{Error, MAX_FILE_BYTES, Plan, Selection};
 use std::{collections::BTreeSet, fs::File, io::Read, path::Path, sync::Arc};
 use zeroize::Zeroizing;
@@ -202,113 +202,6 @@ impl Draft {
     }
 }
 
-/// Every object a reviewed plan names: what it creates, where it puts it and
-/// the siblings it anchors to. `None` means that the plan holds a command
-/// this review cannot account for, so only an identical model will do.
-fn named(commands: &[Command]) -> Option<BTreeSet<Id>> {
-    let mut ids = BTreeSet::new();
-    for command in commands {
-        let at = match command {
-            Command::CreateSpace { id, .. } => {
-                ids.insert(*id);
-                continue;
-            }
-            Command::Folder { id, at, .. } | Command::Reopen { id, at, .. } => {
-                ids.insert(*id);
-                at
-            }
-            Command::Grid {
-                id,
-                space,
-                prior: None,
-                tree: Some(tree),
-            } => {
-                ids.extend([*id, *space]);
-                tree.visit(&mut |tab| {
-                    ids.insert(tab);
-                });
-                continue;
-            }
-            _ => return None,
-        };
-        ids.insert(at.space);
-        ids.extend(at.before.into_iter().chain(at.after));
-        match at.parent {
-            Parent::Essentials => {}
-            Parent::Root(id) | Parent::Recovered(id) | Parent::Folder(id) => {
-                ids.insert(id);
-            }
-        }
-    }
-    Some(ids)
-}
-
-/// A page keeps loading while its owner reads a review. Its committed
-/// address and document title are content the importer never reads, so they
-/// alone may differ, and only on a tab the plan does not name. The name,
-/// place, engine and every revision that guards them must be the reviewed
-/// ones. Spell out each field: a new one must be classified here first.
-fn refreshed(old: &Node, new: &Node) -> bool {
-    let Node {
-        title,
-        parent,
-        item:
-            Item::Tab(Tab {
-                page_title: _,
-                renamed,
-                url: _,
-                engine,
-            }),
-    } = old
-    else {
-        return false;
-    };
-    matches!(&new.item, Item::Tab(tab) if tab.renamed == *renamed && tab.engine == *engine)
-        && new.title == *title
-        && new.parent == *parent
-}
-
-/// The plan, its counts and its destination depend only on which objects
-/// exist and where they are. Anything else that changed needs a new review.
-fn still_reviewed(base: &Model, now: &Model, named: &BTreeSet<Id>) -> bool {
-    let Model {
-        global,
-        essentials,
-        spaces,
-        space_order,
-        protected,
-        nodes,
-        grids,
-        closed,
-    } = base;
-    (
-        global,
-        essentials,
-        spaces,
-        space_order,
-        protected,
-        grids,
-        closed,
-    ) == (
-        &now.global,
-        &now.essentials,
-        &now.spaces,
-        &now.space_order,
-        &now.protected,
-        &now.grids,
-        &now.closed,
-    ) && nodes.len() == now.nodes.len()
-        && nodes
-            .iter()
-            .zip(&now.nodes)
-            .all(|((id, old), (other, new))| {
-                id == other
-                    && (Arc::ptr_eq(old, new)
-                        || old == new
-                        || !named.contains(id) && refreshed(old, new))
-            })
-}
-
 #[uniffi::export]
 pub fn zen_file_limit() -> u32 {
     MAX_FILE_BYTES as u32
@@ -331,7 +224,7 @@ impl Session {
     // the placeholder sidebar here would invalidate the review as soon as
     // its actual name or the first imported tab arrives. Wait off the UI
     // thread without holding grant or review locks. An unavailable relay
-    // must not prevent a local review. Commit still checks the exact model.
+    // must not prevent a local review. Commit checks the reviewed destination.
     fn catch_up_for_import(&self) {
         use mellow_sync::Connection;
         use std::time::Duration;
@@ -459,17 +352,15 @@ impl Session {
         let Stage::Choose(mut choices) = draft.stage else {
             return Err(LabError::ZenChanged);
         };
-        // The chosen plan stays sealed until commit, which checks the objects
-        // it names against this same reviewed model.
+        let selected = choices.swap_remove(index);
         let current = self.client.snapshot();
         if !current
             .model
             .as_deref()
-            .is_some_and(|now| still_reviewed(&draft.base, now, &BTreeSet::new()))
+            .is_some_and(|now| selected.plan.still_applies(&draft.base, now))
         {
             return Err(LabError::ZenChanged);
         }
-        let selected = choices.swap_remove(index);
         let label = source_label(&selected);
         draft.ticket = Id::new_v4().to_string();
         draft.stage = Stage::Review(selected.plan);
@@ -513,24 +404,16 @@ impl Session {
             return Err(LabError::ZenChanged);
         }
         let space = plan.first_space().unwrap_or(HOME);
-        let commands = plan.into_commands(&requested);
         let mut error = LabError::ZenSave;
         self.client
             .edit_group_with(BEFORE_IMPORT, |model| {
-                // Ordered receipts can replace the optimistic Arc with an
-                // identical committed model. A page that only reloaded or
-                // retitled itself is the same review. Anything else is not.
-                let base = draft.base.as_ref();
-                if !std::ptr::eq(base, model)
-                    && base != model
-                    && !named(&commands).is_some_and(|ids| still_reviewed(base, model, &ids))
-                {
+                if !plan.still_applies(&draft.base, model) {
                     error = LabError::ZenChanged;
                     anyhow::bail!("Stale Zen review.");
                 }
                 // Recovery shows the sidebar as it was at commit, including
                 // those newer pages, never the older reviewed copy.
-                Ok((commands, Some(model.clone())))
+                Ok((plan.into_commands(&requested), Some(model.clone())))
             })
             .map_err(|_| error)?;
         Ok(space.to_string())
