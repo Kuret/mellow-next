@@ -154,7 +154,7 @@ class ChromiumEditsTest {
                 )
 
             for (tab in listOf(isolated, protectedTab, privateTab, comparisonTab)) {
-                assertFalse(ChromiumEdits.eligible(tab))
+                assertFalse(tab.ordinaryWebView)
                 val bridge = FakeBridge()
                 val edits = ChromiumEdits(tab, { true }, bridge)
                 assertFalse(edits.installTarget(Any()))

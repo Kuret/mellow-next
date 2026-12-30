@@ -38,7 +38,8 @@ internal class ChromiumEdits(
     fun install(view: WebView): Boolean = installTarget(view)
 
     internal fun installTarget(target: Any): Boolean {
-        if (closed || registration != null || !eligible(page) || !bridge.supported()) return false
+        if (closed || registration != null || !page.ordinaryWebView || !bridge.supported())
+            return false
         val handle =
             try {
                 bridge.install(target, WORLD, LISTENER, SCRIPT) { source, scheme, payload ->
@@ -62,7 +63,7 @@ internal class ChromiumEdits(
             closed ||
                 source !== attached ||
                 !live(source) ||
-                !eligible(page) ||
+                !page.ordinaryWebView ||
                 scheme !in WEB_SCHEMES ||
                 payload != SIGNAL
         )
@@ -87,15 +88,10 @@ internal class ChromiumEdits(
         private val WEB_SCHEMES = setOf("https", "http")
         private val ORIGINS = setOf("*")
 
-        fun eligible(page: MobileTab): Boolean =
-            page.privateContext == null &&
-                page.partition == null &&
-                page.comparison == null &&
-                page.sites?.testing == false
-
         // Runs in a per-WebView isolated execution world. Emits only a constant signal on trusted
         // input/change events and keeps listening across BFCache restores without reconfiguration.
-        const val SCRIPT = """(() => {
+        const val SCRIPT =
+            """(() => {
   "use strict";
   let edited = false;
   let reported = false;

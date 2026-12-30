@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
@@ -13,6 +14,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.webkit.*
 import androidx.webkit.NavigationListener
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.mellownext.core.blockedResource
@@ -82,6 +84,44 @@ private fun attachProfile(view: WebView, name: String): ServiceWorkerController 
         return profile.serviceWorkerController
     }
     throw UnsupportedOperationException()
+}
+
+internal val MobileTab.ordinaryWebView: Boolean
+    get() =
+        privateContext == null && partition == null && comparison == null && sites?.testing == false
+
+// A cached document can only keep its own sharing and edit decisions when the
+// native navigation listener identifies it. Call after registering that listener.
+@androidx.annotation.OptIn(WebSettingsCompat.ExperimentalBackForwardCacheSettings::class)
+private fun enableHistoryCache(view: WebView) {
+    if (
+        !WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE) ||
+            !WebViewFeature.isFeatureSupported(
+                WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V3
+            ) ||
+            !WebViewFeature.isFeatureSupported(
+                WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V4
+            )
+    )
+        return
+    val manager = view.context.getSystemService(ActivityManager::class.java) ?: return
+    if (
+        manager.isLowRamDevice ||
+            ActivityManager.MemoryInfo().also(manager::getMemoryInfo).lowMemory
+    )
+        return
+    val settings = view.settings
+    try {
+        WebSettingsCompat.getBackForwardCacheSettings(settings).apply {
+            maxPagesInCache = 2
+            timeoutSeconds = 60L
+            isKeepForwardEntriesEnabled = true
+        }
+        WebSettingsCompat.setBackForwardCacheEnabled(settings, true)
+    } catch (_: UnsupportedOperationException) {
+        // A provider can reject an experimental setting even after advertising it.
+        runCatching { WebSettingsCompat.setBackForwardCacheEnabled(settings, false) }
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -226,6 +266,7 @@ internal class ChromiumPage(
                     }
                 },
             )
+            if (page.ordinaryWebView) enableHistoryCache(view)
         } else {
             locations = ChromiumLocation(requests, nativeEvents = false)
         }

@@ -1,15 +1,19 @@
 package app.mellownext.lab
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
 import android.webkit.*
 import androidx.activity.ComponentActivity
+import androidx.webkit.BackForwardCacheSettings
 import androidx.webkit.Navigation
 import androidx.webkit.NavigationListener
 import androidx.webkit.Page
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.internal.WebSettingsAdapter
 import app.mellownext.core.*
 import java.lang.reflect.InvocationHandler
 import java.util.concurrent.Callable
@@ -24,11 +28,20 @@ import org.robolectric.Robolectric
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
 
 @RunWith(BrowserTestRunner::class)
 @Config(
     sdk = [35],
-    shadows = [ShadowWorkers::class, ShadowWebViewFeature::class, ShadowWebViewCompat::class],
+    shadows =
+        [
+            ShadowWorkers::class,
+            ShadowWebViewFeature::class,
+            ShadowWebViewCompat::class,
+            ShadowWebSettingsCompat::class,
+            ShadowBackForwardCacheSettings::class,
+            ShadowComparisonChannel::class,
+        ],
 )
 class ChromiumPageTest {
     @get:Rule val folder = TemporaryFolder()
@@ -501,15 +514,115 @@ class ChromiumPageTest {
         screen.pause().stop().destroy()
     }
 
-    private fun withNavigationListener(block: () -> Unit) {
-        ShadowWebViewFeature.navigationListener = true
+    private fun withNavigationListener(block: () -> Unit) =
+        withFeatures(setOf(WebViewFeature.NAVIGATION_LISTENER), block)
+
+    private fun withFeatures(features: Set<String>, block: () -> Unit) {
+        ShadowWebViewFeature.supported = features
         ShadowWebViewCompat.listeners.clear()
+        ShadowWebSettingsCompat.caches.clear()
         try {
             block()
         } finally {
-            ShadowWebViewFeature.navigationListener = false
+            ShadowWebViewFeature.supported = emptySet()
             ShadowWebViewCompat.listeners.clear()
+            ShadowWebSettingsCompat.caches.clear()
         }
+    }
+
+    /** The history cache settings that a newly created view received, if any. */
+    private fun historyCache(
+        features: Set<String> = historyFeatures,
+        lowRam: Boolean = false,
+        lowMemory: Boolean = false,
+        open: (Row, MobileSites) -> MobileTab = { row, sites -> cacheTab(row, sites) },
+    ): HistoryCache? {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        var result: HistoryCache? = null
+        try {
+            val manager = screen.get().getSystemService(ActivityManager::class.java)
+            org.robolectric.Shadows.shadowOf(manager).apply {
+                setIsLowRamDevice(lowRam)
+                setMemoryInfo(ActivityManager.MemoryInfo().also { it.lowMemory = lowMemory })
+            }
+            withFeatures(features) {
+                Session.open(folder.newFolder().path, null).use { core ->
+                    core.openUrl("", "https://lake.test/")
+                    val tab = open(core.sidebar().rows.single(), MobileSites(core.mobileSiteId()))
+                    val adapter =
+                        ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                    tab.driver = adapter
+                    val view = adapter.attach(screen.get()) as WebView
+                    assertEquals(
+                        WebViewFeature.NAVIGATION_LISTENER in features,
+                        view in ShadowWebViewCompat.listeners,
+                    )
+                    result = ShadowWebSettingsCompat.caches[view.settings]
+                    tab.destroy()
+                }
+            }
+        } finally {
+            screen.pause().stop().destroy()
+        }
+        return result
+    }
+
+    private fun cacheTab(
+        row: Row,
+        sites: MobileSites?,
+        partition: MobilePartition? = null,
+        comparison: ComparisonChannel? = null,
+    ) =
+        MobileTab(
+            row,
+            Engine.Chromium,
+            { _, _ -> },
+            { _, _ -> },
+            sites = sites,
+            partition = partition,
+            comparison = comparison,
+        )
+
+    @Test
+    fun ordinaryTabKeepsTwoPagesForAMinuteIncludingForwardEntries() {
+        assertEquals(
+            HistoryCache(enabled = true, pages = 2, seconds = 60, forward = true),
+            historyCache(),
+        )
+    }
+
+    @Test
+    fun historyCacheStaysOffUnlessTheProviderSupportsEveryPart() {
+        for (missing in historyFeatures) {
+            assertNotEquals(missing, true, historyCache(historyFeatures - missing)?.enabled)
+        }
+        assertNotEquals(true, historyCache(emptySet())?.enabled)
+    }
+
+    @Test
+    fun historyCacheStaysOffWhenMemoryIsScarce() {
+        assertNotEquals("low RAM device", true, historyCache(lowRam = true)?.enabled)
+        assertNotEquals("low memory", true, historyCache(lowMemory = true)?.enabled)
+    }
+
+    @Test
+    fun historyCacheStaysOffForIsolatedProtectedAndComparisonTabs() {
+        val isolated = historyCache { row, sites ->
+            cacheTab(row, sites, MobilePartition("office", sites.webView))
+        }
+        assertNotEquals("isolated", true, isolated?.enabled)
+        val vault = historyCache { row, sites ->
+            cacheTab(row, null, MobilePartition("vault", sites.webView, protectedSpace = true))
+        }
+        assertNotEquals("protected", true, vault?.enabled)
+        val comparison = historyCache { row, sites ->
+            cacheTab(
+                row,
+                MobileSites(sites.key, testing = true),
+                comparison = ComparisonChannel({}, {}),
+            )
+        }
+        assertNotEquals("comparison", true, comparison?.enabled)
     }
 
     private fun loadPage(
@@ -721,6 +834,14 @@ class ChromiumPageTest {
         }
 }
 
+private val historyFeatures =
+    setOf(
+        WebViewFeature.NAVIGATION_LISTENER,
+        WebViewFeature.BACK_FORWARD_CACHE,
+        WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V3,
+        WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V4,
+    )
+
 private class Resource(
     url: String,
     val main: Boolean = false,
@@ -793,13 +914,85 @@ class ShadowWorkers {
 @Implements(WebViewFeature::class)
 class ShadowWebViewFeature {
     companion object {
-        var navigationListener = false
+        var supported = emptySet<String>()
 
         @JvmStatic
         @Implementation
-        fun isFeatureSupported(feature: String): Boolean =
-            navigationListener && feature == WebViewFeature.NAVIGATION_LISTENER
+        fun isFeatureSupported(feature: String): Boolean = feature in supported
+
+        // The real setters throw this too when the provider lacks the feature.
+        fun require(feature: String) {
+            if (feature !in supported) throw UnsupportedOperationException(feature)
+        }
     }
+}
+
+data class HistoryCache(
+    var enabled: Boolean = false,
+    var pages: Int? = null,
+    var seconds: Long? = null,
+    var forward: Boolean? = null,
+)
+
+@SuppressLint("RestrictedApi")
+@Implements(WebSettingsCompat::class)
+class ShadowWebSettingsCompat {
+    companion object {
+        val caches = linkedMapOf<WebSettings, HistoryCache>()
+
+        @JvmStatic
+        @Implementation
+        fun setBackForwardCacheEnabled(settings: WebSettings, enabled: Boolean) {
+            ShadowWebViewFeature.require(WebViewFeature.BACK_FORWARD_CACHE)
+            caches.getOrPut(settings) { HistoryCache() }.enabled = enabled
+        }
+
+        @JvmStatic
+        @Implementation
+        fun getBackForwardCacheSettings(settings: WebSettings): BackForwardCacheSettings {
+            ShadowWebViewFeature.require(WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V3)
+            // Robolectric has no provider adapter. The shadow handles each setter instead.
+            val result =
+                Shadow.newInstance(
+                    BackForwardCacheSettings::class.java,
+                    arrayOf<Class<*>>(WebSettingsAdapter::class.java),
+                    arrayOf<Any?>(null),
+                )
+            Shadow.extract<ShadowBackForwardCacheSettings>(result).cache =
+                caches.getOrPut(settings) { HistoryCache() }
+            return result
+        }
+    }
+}
+
+@Implements(BackForwardCacheSettings::class)
+class ShadowBackForwardCacheSettings {
+    lateinit var cache: HistoryCache
+
+    @Implementation
+    fun setMaxPagesInCache(value: Int) {
+        ShadowWebViewFeature.require(WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V3)
+        cache.pages = value
+    }
+
+    @Implementation
+    fun setTimeoutSeconds(value: Long) {
+        ShadowWebViewFeature.require(WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V3)
+        cache.seconds = value
+    }
+
+    @Implementation
+    fun setKeepForwardEntriesEnabled(value: Boolean) {
+        ShadowWebViewFeature.require(WebViewFeature.BACK_FORWARD_CACHE_SETTINGS_EXPERIMENTAL_V4)
+        cache.forward = value
+    }
+}
+
+// The real channel needs an isolated JavaScript world, which Robolectric lacks. Without this,
+// creating a comparison view would fail before it reached the history cache settings.
+@Implements(ComparisonChannel::class)
+internal class ShadowComparisonChannel {
+    @Implementation fun install(view: WebView) {}
 }
 
 @Implements(WebViewCompat::class)
