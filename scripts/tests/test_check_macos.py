@@ -229,7 +229,8 @@ class CheckMac(unittest.TestCase):
             self.assertIn("isn’t a Mellow Next.app.", output)
         self.build("Chromium")
         (self.bin / "mellow-desktop").chmod(0o755)
-        self.assertEqual(self.run_checks("--timeout", "0")[0], 2)
+        for value in ("0", "-1", "inf", "nan"):
+            self.assertEqual(self.run_checks("--timeout", value)[0], 2)
         with patch.object(platform, "system", return_value="Linux"):
             status, output = self.run_checks()
         self.assertEqual(status, 2)

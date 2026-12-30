@@ -8,6 +8,7 @@ only the flags that the bundle shows to be compiled in.
 """
 
 import argparse
+import math
 import os
 import platform
 import plistlib
@@ -179,7 +180,7 @@ def main(argv=None):
     options = parser.parse_args(argv)
     if platform.system() != "Darwin":
         parser.error("Run this command on the Mac that built the app.")
-    if options.timeout is not None and options.timeout <= 0:
+    if options.timeout is not None and (not math.isfinite(options.timeout) or options.timeout <= 0):
         parser.error("Choose a timeout above zero.")
     app = options.app.resolve()
     try:
