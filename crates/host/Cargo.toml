@@ -33,6 +33,9 @@ rand.workspace = true
 sha2 = "0.10"
 subtle = "2.6"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 mellow-wayland = {path="../wayland"}
 
