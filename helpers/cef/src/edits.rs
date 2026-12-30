@@ -172,7 +172,7 @@ wrap_render_process_handler! {
             let (Some(frame), Some(ctx)) = (frame, context) else {return};
             let url = CefString::from(&frame.url()).to_string();
             if !matches!(url.split(':').next(), Some("http" | "https" | "about")) {
-                #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+                #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
                 super::ubo::links::listen(&url,frame,ctx);
                 return;
             }
@@ -190,7 +190,7 @@ wrap_render_process_handler! {
 wrap_app! {
     pub struct Observer;
     impl App {
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         fn on_before_command_line_processing(
             &self,
             kind: Option<&CefString>,

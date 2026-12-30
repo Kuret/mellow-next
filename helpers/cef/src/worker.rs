@@ -56,7 +56,7 @@ mod popup;
 mod profile;
 #[path = "sign_in.rs"]
 mod sign_in;
-#[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+#[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
 #[path = "ubo/mod.rs"]
 mod ubo;
 #[path = "view.rs"]
@@ -74,7 +74,7 @@ struct State {
     failed: AtomicBool,
     origin: url::Origin,
     filtering: AtomicBool,
-    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
     layer: ubo::Layer,
     web: bool,
     ime: Mutex<composition::Ime>,
@@ -114,7 +114,7 @@ impl State {
             failed: AtomicBool::new(false),
             origin,
             filtering: AtomicBool::new(filtering),
-            #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+            #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
             layer: ubo::Layer::default(),
         }
     }
@@ -129,8 +129,10 @@ impl State {
     }
 
     fn filtering(&self) -> bool {
-        !cfg!(all(target_os = "linux", feature = "experimental-ubo"))
-            && self.filtering.load(Ordering::Acquire)
+        !cfg!(all(
+            any(target_os = "linux", windows),
+            feature = "experimental-ubo"
+        )) && self.filtering.load(Ordering::Acquire)
     }
     fn emit(&self, event: WebEvent) {
         if self.tools.is_none() && self.web && !self.output.event(event) {
@@ -156,7 +158,7 @@ impl State {
         // A web-accessible extension frame may fetch the pinned extension's
         // own bundled scripts and styles. Direct page requests still go
         // through the normal resource gate.
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         if self.tools.is_none()
             && !main
             && kind != ResourceType::SUB_FRAME
@@ -164,7 +166,7 @@ impl State {
         {
             return true;
         }
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         if _unattached
             && self.tools.is_none()
             && kind == ResourceType::XHR
@@ -210,14 +212,14 @@ impl State {
         true
     }
     fn allowed(&self, raw: &str, main: bool) -> bool {
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         if !ubo::live() {
             return false;
         }
         if self.tools.is_some() {
             return inspector::allowed(raw, main);
         }
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         if let Some(allow) = self.layer.allows(raw, main) {
             return allow;
         }
@@ -236,9 +238,9 @@ impl State {
 
 impl State {
     fn covered(&self) -> bool {
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         return self.layer.hidden.load(Ordering::Acquire);
-        #[cfg(not(all(target_os = "linux", feature = "experimental-ubo")))]
+        #[cfg(not(all(any(target_os = "linux", windows), feature = "experimental-ubo")))]
         false
     }
 
@@ -699,7 +701,7 @@ wrap_client! {
             source: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
-            #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+            #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
             if source == ProcessId::RENDERER &&
                 ubo::links::receive(&self.state, _frame.as_deref(), message.as_deref()) {
                 return 1;
@@ -833,9 +835,9 @@ fn run(probe: Option<String>) -> Result<()> {
     let filtering = env::var("MELLOW_FILTER").as_deref() == Ok("1");
     // The dedicated uBO process has a fresh root in its temporary home.
     // Finish the same first-load checks as the pooled path before opening it.
-    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
     let mut profile = Some(profile::context(true)?);
-    #[cfg(not(all(target_os = "linux", feature = "experimental-ubo")))]
+    #[cfg(not(all(any(target_os = "linux", windows), feature = "experimental-ubo")))]
     let mut profile: Option<RequestContext> = None;
     let mut view = view::View::new(size, page, output, web, filtering, profile.as_mut())?;
     while !view.closed() {
@@ -863,12 +865,12 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     if code >= 0 {
         return Ok(code);
     }
-    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
     let probe = {
         ubo::activate()?;
         None
     };
-    #[cfg(not(all(target_os = "linux", feature = "experimental-ubo")))]
+    #[cfg(not(all(any(target_os = "linux", windows), feature = "experimental-ubo")))]
     let probe = if env::var("MELLOW_MODE").as_deref() == Ok(mellow_surface::WEB_PROTOCOL) {
         None
     } else {
@@ -895,7 +897,7 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         None
     };
     let transient = store.is_none();
-    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
     let store = Some(ubo::profile(&dir, store)?);
     let root = store.as_deref().unwrap_or(&dir);
     profile::check_path(root)?;

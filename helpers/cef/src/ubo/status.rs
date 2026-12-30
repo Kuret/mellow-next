@@ -26,7 +26,12 @@ pub(super) struct Api {
 
 impl Api {
     pub fn load() -> Result<Self> {
+        #[cfg(target_os = "linux")]
         let process = libloading::os::unix::Library::this();
+        // Only query CEF's already loaded module. Never resolve a DLL from
+        // the application working directory or the system search path.
+        #[cfg(windows)]
+        let process = libloading::os::windows::Library::open_already_loaded("libcef.dll")?;
         // SAFETY: libcef is already linked for the lifetime of the process.
         // Our pinned build exports this symbol with the signature above.
         let read = unsafe { *process.get::<ReadStatus>(b"cef_mellow_blocker_status_v2\0")? };
@@ -126,6 +131,15 @@ mod tests {
 
     unsafe extern "C" fn unloaded() -> i32 {
         0
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Requires the stock Windows CEF runtime"]
+    fn refuse_stock_cef_before_starting_a_page() {
+        let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
+        let _runtime = libloading::os::windows::Library::open_already_loaded("libcef.dll").unwrap();
+        assert!(Api::load().is_err());
     }
 
     #[test]

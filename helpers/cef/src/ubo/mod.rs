@@ -95,7 +95,8 @@ pub(super) fn activate() -> Result<()> {
         "The extension path can’t contain a comma."
     );
     package::check(&root)?;
-    API.set(status::Api::load()?)
+    let api = status::Api::load().context("Use the CEF build with uBlock Origin support.")?;
+    API.set(api)
         .map_err(|_| anyhow::anyhow!("The Chromium tab API is already loaded."))?;
     PATH.set(path.to_owned())
         .map_err(|_| anyhow::anyhow!("The extension is already loaded."))

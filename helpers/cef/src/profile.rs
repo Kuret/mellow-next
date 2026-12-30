@@ -125,7 +125,7 @@ pub(super) fn context(saved: bool) -> Result<RequestContext> {
     if saved {
         restrict(&profile)?;
     }
-    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
     let profile = {
         let mut profile = profile;
         ubo::check_ready(&mut profile)?;
@@ -163,7 +163,7 @@ pub(super) fn run(saved: bool) -> Result<()> {
         do_message_loop_work();
         // End the entire process before the host accepts a retry. A live
         // pool with no working extension cannot serve any new view.
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         if !ubo::live() {
             break;
         }

@@ -7,7 +7,7 @@ pub(super) struct View {
     browser: Browser,
     host: BrowserHost,
     seat: input::Seat,
-    #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+    #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
     blocker: ubo::Guard,
     tools: inspector::Dock,
     inspectable: bool,
@@ -90,10 +90,10 @@ impl View {
         host.set_focus(1);
 
         let inspectable = web && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         let blocker = ubo::Guard::new(&browser, &state).inspect_err(|_| host.close_browser(1))?;
         Ok(Self {
-            #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+            #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
             blocker,
             state,
             browser,
@@ -119,12 +119,12 @@ impl View {
             self.close();
             return;
         }
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         if !self.blocker.check(&self.browser, &self.state) {
             self.close();
             return;
         }
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         self.blocker.poll(&self.host, &self.state, self.hidden);
         self.flush_ime();
         self.state.expire_dialog();
@@ -140,7 +140,7 @@ impl View {
             return;
         }
         self.closing = true;
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         self.blocker.close();
         self.state.hide_dialogs(true);
         self.state.hide_files(true);
@@ -248,7 +248,7 @@ impl View {
         if state.web && state.composition(host, &command, self.hidden) {
             return;
         }
-        #[cfg(all(target_os = "linux", feature = "experimental-ubo"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         if self.blocker.route(&command, host, state, self.hidden) {
             return;
         }

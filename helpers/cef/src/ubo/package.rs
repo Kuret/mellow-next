@@ -7,8 +7,19 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+#[cfg(windows)]
+use std::os::windows::{
+    fs::{MetadataExt, OpenOptionsExt},
+    io::AsRawHandle,
+};
 use std::path::Path;
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_SHARE_READ, GetFileInformationByHandle,
+};
 
 const FINGERPRINT: [u8; 32] = [
     0x62, 0x5d, 0xe6, 0xcc, 0xf8, 0x4b, 0xbc, 0x8b, 0x67, 0x55, 0xaf, 0xe0, 0x8c, 0xdc, 0xc4, 0xa4,
@@ -25,14 +36,54 @@ struct Package {
     bytes: u64,
 }
 
+fn open_file(path: &Path) -> Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    options
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .share_mode(FILE_SHARE_READ);
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    ensure!(
+        file.metadata()?.nlink() == 1,
+        "Unexpected uBlock Origin file."
+    );
+    #[cfg(windows)]
+    {
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: query this open file's attributes and link count before
+        // hashing the same handle. The structure is writable for the call.
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        ensure!(
+            ok != 0
+                && info.nNumberOfLinks == 1
+                && info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "Unexpected uBlock Origin file."
+        );
+    }
+    Ok(file)
+}
+
 impl Package {
     fn visit(&mut self, root: &Path, path: &Path) -> Result<()> {
         let metadata = path.symlink_metadata()?;
+        #[cfg(windows)]
+        ensure!(
+            metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "Unexpected uBlock Origin file."
+        );
+        #[cfg(unix)]
         ensure!(
             metadata.mode() & 0o022 == 0,
             "Other users can modify the uBlock Origin files."
         );
         let name = path.strip_prefix(root)?.as_os_str().as_encoded_bytes();
+        #[cfg(windows)]
+        let name = name
+            .iter()
+            .map(|&c| if c == b'\\' { b'/' } else { c })
+            .collect::<Vec<_>>();
         ensure!(
             name.len() <= 80 && name.is_ascii() && !name.contains(&b'\\'),
             "Unexpected uBlock Origin file name."
@@ -49,14 +100,11 @@ impl Package {
             return Ok(());
         }
         ensure!(
-            metadata.is_file()
-                && metadata.nlink() == 1
-                && metadata.len() <= 2_500_000
-                && self.files.len() < FILES,
+            metadata.is_file() && metadata.len() <= 2_500_000 && self.files.len() < FILES,
             "Unexpected uBlock Origin file."
         );
         let mut bytes = Vec::new();
-        fs::File::open(path)?
+        open_file(path)?
             .take(metadata.len() + 1)
             .read_to_end(&mut bytes)?;
         self.bytes += metadata.len();
@@ -65,7 +113,7 @@ impl Package {
             "Unexpected uBlock Origin file size."
         );
         self.files.insert(
-            std::str::from_utf8(name)?.to_owned(),
+            String::from_utf8(name.to_vec())?,
             Sha256::digest(bytes).into(),
         );
         Ok(())
@@ -98,15 +146,26 @@ pub(super) fn check(root: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    #[ignore = "Requires the unpacked Chromium release of uBlock Origin"]
+    fn check_packaged_extension() -> Result<()> {
+        check(Path::new(
+            &std::env::var_os("MELLOW_TEST_UBO_ROOT").unwrap(),
+        ))
+    }
 
     #[test]
     fn only_regular_private_files_enter_the_inventory() -> Result<()> {
         let path = std::env::temp_dir().join(format!("mellow-ubo-{}", std::process::id()));
         fs::create_dir(&path)?;
+        #[cfg(unix)]
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
         let file = path.join("manifest.json");
         fs::write(&file, "{}")?;
+        #[cfg(unix)]
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
         let mut tree = Package::default();
         tree.visit(&path, &path)?;
@@ -118,14 +177,20 @@ mod tests {
         tree.visit(&path, &path)?;
         assert_ne!(hash, tree.digest());
         let link = path.join("another");
-        symlink(&file, &link)?;
-        assert!(Package::default().visit(&path, &path).is_err());
-        fs::remove_file(&link)?;
+        #[cfg(unix)]
+        {
+            symlink(&file, &link)?;
+            assert!(Package::default().visit(&path, &path).is_err());
+            fs::remove_file(&link)?;
+        }
         fs::hard_link(&file, &link)?;
         assert!(Package::default().visit(&path, &path).is_err());
         fs::remove_file(&link)?;
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o620))?;
-        assert!(Package::default().visit(&path, &path).is_err());
+        #[cfg(unix)]
+        {
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o620))?;
+            assert!(Package::default().visit(&path, &path).is_err());
+        }
         fs::remove_dir_all(path)?;
         Ok(())
     }

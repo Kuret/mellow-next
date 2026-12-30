@@ -1,15 +1,27 @@
 //! Check both the native document observer and the exact process it reported.
 //! The observer catches a same-process reload, while the process handle catches
 //! a crash even before the UI thread has handled the termination event.
+#[cfg(target_os = "linux")]
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fd::OwnedFd,
     process::{Pid, PidfdFlags, pidfd_open},
 };
 
+#[cfg(windows)]
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+#[cfg(windows)]
+use windows_sys::Win32::{
+    Foundation::WAIT_TIMEOUT,
+    System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+};
+
 pub(super) struct Renderer {
     id: i32,
+    #[cfg(target_os = "linux")]
     process: OwnedFd,
+    #[cfg(windows)]
+    process: OwnedHandle,
 }
 
 impl Renderer {
@@ -17,7 +29,19 @@ impl Renderer {
         if id <= 0 {
             return None;
         }
+        #[cfg(target_os = "linux")]
         let process = pidfd_open(Pid::from_raw(id)?, PidfdFlags::empty()).ok()?;
+        #[cfg(windows)]
+        let process = {
+            // SAFETY: a positive id comes from the CEF observer. Only wait
+            // access is requested. The handle is private to this process.
+            let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, id as u32) };
+            if handle.is_null() {
+                return None;
+            }
+            // SAFETY: OpenProcess returned a new, non-null, owned handle.
+            unsafe { OwnedHandle::from_raw_handle(handle) }
+        };
         Some(Self { id, process })
     }
 
@@ -25,6 +49,18 @@ impl Renderer {
         if self.id != reported {
             return false;
         }
+        self.running()
+    }
+
+    #[cfg(windows)]
+    fn running(&self) -> bool {
+        // SAFETY: the handle is live for this call. Zero never blocks.
+        // Signalled (exited) or a failed wait both suspend requests.
+        unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_TIMEOUT }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn running(&self) -> bool {
         let mut fds = [PollFd::new(&self.process, PollFlags::IN)];
         loop {
             match poll(&mut fds, Some(&Timespec::default())) {
