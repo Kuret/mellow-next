@@ -757,3 +757,72 @@ fn pending_local_edits_show_syncing_until_relay_confirms_across_space_kinds() {
     drop((protected, isolated, root));
     server.abort();
 }
+
+#[test]
+fn returning_phone_syncs_open_spaces_before_unlocking_the_protected_space() {
+    let dir = tempdir().unwrap();
+    let (_service, task, laptop, phone) = paired(dir.path());
+    let laptop_isolated = laptop.create_isolated("Work".into()).unwrap();
+    let isolated_id = laptop_isolated.isolated_id().unwrap();
+    let laptop_protected = new_space(&laptop);
+    wait_for("both Space entries on the phone", || {
+        phone.isolated_spaces().len() == 1 && phone.protected_spaces().len() == 1
+    });
+    let protected_id = phone.protected_spaces()[0].id.clone();
+    let phone_isolated = phone.open_isolated(isolated_id).unwrap();
+    let phone_protected = unlock(&phone, &protected_id).unwrap();
+    wait_for("all phone streams to be live", || {
+        [&phone, &phone_isolated, &phone_protected]
+            .iter()
+            .all(|space| space.sidebar().connected && space.sidebar().pending == 0)
+    });
+
+    phone.set_online(false);
+    wait_for("all phone streams to disconnect", || {
+        [&phone, &phone_isolated, &phone_protected]
+            .iter()
+            .all(|space| !space.sidebar().connected)
+    });
+    phone.lock_protected_spaces().unwrap();
+    assert!(phone_protected.sidebar().locked);
+    assert!(!phone.sidebar().locked && !phone_isolated.sidebar().locked);
+
+    for (space, url) in [
+        (&laptop, "https://ordinary.test/return"),
+        (&laptop_isolated, "https://isolated.test/return"),
+        (&laptop_protected, "https://protected.test/return"),
+    ] {
+        space.open_url(String::new(), url.into()).unwrap();
+    }
+    wait_for("the laptop edits to reach the relay", || {
+        [&laptop, &laptop_isolated, &laptop_protected]
+            .iter()
+            .all(|space| space.sidebar().connected && space.sidebar().pending == 0)
+    });
+
+    phone.set_online(true);
+    phone.network_changed();
+    phone.resume_sync();
+    wait_for("both open phone streams to settle", || {
+        let ordinary = phone.sidebar();
+        let isolated = phone_isolated.sidebar();
+        ordinary.connected
+            && ordinary.pending == 0
+            && ordinary.rows.iter().any(|row| row.url == "https://ordinary.test/return")
+            && isolated.connected
+            && isolated.pending == 0
+            && isolated.rows.iter().any(|row| row.url == "https://isolated.test/return")
+    });
+    assert!(phone_protected.sidebar().locked);
+    assert!(phone_protected.sidebar().rows.is_empty());
+    assert!(!phone_protected.protected_active());
+    drop(phone_protected);
+    let restored = unlock(&phone, &protected_id).unwrap();
+    wait_for("the protected phone stream to settle after unlock", || {
+        let side = restored.sidebar();
+        side.connected
+            && side.pending == 0
+            && side.rows.iter().any(|row| row.url == "https://protected.test/return")
+    });
+    task.abort();
+}
