@@ -158,6 +158,69 @@ impl Host for Port {
     }
 }
 
+/// Observe document replacement at the delegate callback, then accept
+/// history changes only while the same committed document is current.
+/// A provisional URL must never reach sync, the title or the history log.
+#[derive(Default)]
+pub(super) struct Changes {
+    address: Option<String>,
+    title: Option<String>,
+    loading: Option<(bool, bool, bool)>,
+}
+
+impl Changes {
+    pub(super) fn committed(&mut self, port: &Endpoint, url: String) {
+        self.address = Some(url.clone());
+        self.title = None;
+        port.event(WebEvent::Address {
+            url,
+            share: true,
+            same_document: false,
+        });
+    }
+
+    pub(super) fn has_document(&self) -> bool {
+        self.address.is_some()
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        port: &Endpoint,
+        stable: Option<(String, Option<String>)>,
+        progress: (bool, bool, bool),
+    ) {
+        let (running, back, forward) = progress;
+        if !running
+            && let Some((url, title)) = stable
+            && self.has_document()
+        {
+            if self.address.as_ref() != Some(&url) {
+                self.address = Some(url.clone());
+                self.title = None;
+                port.event(WebEvent::Address {
+                    url: url.clone(),
+                    share: true,
+                    same_document: true,
+                });
+            }
+            if self.title != title
+                && let Some(title) = title
+            {
+                self.title = Some(title.clone());
+                port.event(WebEvent::Title { url, title });
+            }
+        }
+        if self.loading != Some(progress) {
+            self.loading = Some(progress);
+            port.event(WebEvent::Loading {
+                running,
+                back,
+                forward,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +269,45 @@ mod tests {
         assert!(host.events().is_empty() && ui.drain().is_empty());
         assert!(host.error().is_none());
     }
+    #[test]
+    fn only_a_commit_can_begin_a_document_and_only_a_stable_view_can_rewrite_its_url() {
+        let mut state = Changes::default();
+        let ui = Endpoint::default();
+        let host = ui.host(true);
+        let a = "https://docs.example/main".to_owned();
+        let b = "https://docs.example/edited".to_owned();
+        let sample = || Some((b.clone(), Some("Manual".to_owned())));
+        state.observe(&ui, sample(), (false, false, false));
+        assert!(matches!(
+            host.events().as_slice(),
+            [WebEvent::Loading { .. }]
+        ));
+        state.committed(&ui, a.clone());
+        ui.event(WebEvent::Edited);
+        state.observe(&ui, sample(), (true, false, false));
+        assert!(matches!(host.events().as_slice(), [
+            WebEvent::Address{url,same_document:false,share:true}, WebEvent::Edited, WebEvent::Loading{running:true,..}
+        ] if url == &a));
+        state.observe(&ui, sample(), (false, true, false));
+        state.observe(&ui, sample(), (false, true, false));
+        assert!(matches!(host.events().as_slice(), [
+            WebEvent::Address{url,same_document:true,share:true},
+            WebEvent::Title{url:title_url,..}, WebEvent::Loading{running:false,back:true,..}
+        ] if url == &b && title_url == &b));
+        state.committed(&ui, b.clone());
+        state.observe(&ui, sample(), (false, true, false));
+        assert!(matches!(
+            host.events().as_slice(),
+            [
+                WebEvent::Address {
+                    same_document: false,
+                    ..
+                },
+                WebEvent::Title { .. }
+            ]
+        ));
+    }
+
     #[test]
     fn an_overflow_is_terminal_and_cancels_pending_navigation() {
         for requests in [true, false] {
