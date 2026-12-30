@@ -193,11 +193,14 @@ private struct IncomingPreview: View {
   let browser: Browsing
   let page: BrowserPage
   @Environment(\.look) private var look
+  @Environment(\.scenePhase) private var phase
 
   var body: some View {
     VStack(spacing: 0) {
       HStack {
-        SymbolButton("Dismiss Preview", "xmark") { browser.dismissPreview() }
+        SymbolButton("Dismiss Preview", "xmark") {
+          browser.dismissPreview(foreground: phase == .active)
+        }
         if page.back { SymbolButton("Back", "chevron.left") { page.driver?.back() } }
         VStack(alignment: .leading, spacing: 3) {
           Text(page.url.hasPrefix("http://") ? "Preview · HTTP" : "Preview").font(.caption)
@@ -205,7 +208,7 @@ private struct IncomingPreview: View {
           Text(webAddress(url: page.url)?.host ?? "").font(.body).lineLimit(1).truncationMode(.head)
         }
         Spacer()
-        Button("Keep") { browser.dismissPreview(keep: true) }
+        Button("Keep") { browser.dismissPreview(keep: true, foreground: phase == .active) }
           .disabled(!page.canReopen).padding(.trailing, 14)
       }.frame(minHeight: 56)
       if let failure = page.failure {

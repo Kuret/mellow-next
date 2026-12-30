@@ -333,20 +333,20 @@ func exerciseBrowser() async throws {
   let preview = browser.preview!
   browser.commit(preview, url: "https://private.example/a", share: true)
   browser.finished(preview, title: "Private", success: true)
-  browser.dismissPreview()
+  browser.dismissPreview(foreground: true)
   precondition(preview.closed && browser.offered == nil)
   precondition(session.findTabs(space: reading, query: "private", limit: 5).isEmpty)
   precondition(!session.recent().contains { $0.host == "private.example" })
   browser.incoming("https://private.example")
   browser.commit(browser.preview!, url: "https://private.example/form", share: false)
   browser.finished(browser.preview!, title: "Posted", success: true)
-  browser.dismissPreview(keep: true)
+  browser.dismissPreview(keep: true, foreground: true)
   precondition(browser.offered == nil && browser.sheet == nil)
   browser.incoming("https://kept.example")
   browser.commit(browser.preview!, url: "https://kept.example/redirect", share: true)
   precondition(!browser.preview!.canReopen)
   browser.finished(browser.preview!, title: "Keep", success: true)
-  browser.dismissPreview(keep: true)
+  browser.dismissPreview(keep: true, foreground: true)
   precondition(browser.sheet == .keep)
   let offer = browser.offered!
   offer.ordinary(reading)
@@ -431,6 +431,7 @@ func exerciseBrowser() async throws {
   try await exerciseFollowPeer()
   try await exerciseRecoveredFullScreen()
   try await exerciseCoveredPanes()
+  try await exerciseInactivePanes()
   try await exerciseRemovingPanes()
   try await exerciseSplitFocus()
   try await exerciseTabPositions()
@@ -1025,7 +1026,7 @@ private func exerciseCoveredPanes() async throws {
   let replaced = link
   link = receive("https://incoming.test/next")
   precondition(replaced.destroyed && link.showing && !leftVideo.showing && !rightVideo.showing)
-  browser.dismissPreview()
+  browser.dismissPreview(foreground: true)
   precondition(browser.preview == nil && link.destroyed && browser.panes == split)
   precondition(leftVideo.showing && rightVideo.showing)
   precondition(browser.pages[first.id] === left && browser.pages[second.id] === right)
@@ -1053,7 +1054,7 @@ private func exerciseCoveredPanes() async throws {
   precondition(next !== left && next.url == "https://lake.test/next")
   let nextVideo = mount(next, in: browser)
   precondition(link.showing && !nextVideo.showing && !leftVideo.showing)
-  browser.dismissPreview()
+  browser.dismissPreview(foreground: true)
   precondition(nextVideo.showing && !leftVideo.showing && !leftVideo.destroyed)
   precondition(browser.recovered.count == 1 && browser.pages[browser.recovered[0]] === left)
   precondition(leftVideo.requests == 0 && nextVideo.requests == 0)
@@ -1066,10 +1067,95 @@ private func exerciseCoveredPanes() async throws {
   await browser.drain()
   precondition(browser.side.locked && browser.preview == nil && browser.pages.isEmpty)
   precondition(link.destroyed && nextVideo.destroyed && leftVideo.destroyed)
-  browser.dismissPreview()
+  browser.dismissPreview(foreground: true)
   browser.resume()
   await browser.drain()
   precondition(!browser.side.locked && shown == (nextVideo.shown, leftVideo.shown))
+}
+
+@MainActor
+private func exerciseInactivePanes() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let home = browser.side.spaceId
+  browser.wide = true
+
+  func split(_ name: String) async throws -> [(page: BrowserPage, view: TestDriver)] {
+    let first = try session.openUrl(space: home, url: "https://lake.test/\(name)/first").id
+    let second = try session.openUrl(space: home, url: "https://lake.test/\(name)/second").id
+    try session.splitTabs(first: first, second: second, stacked: false)
+    browser.refresh()
+    browser.select(first)
+    let panes = [first, second].map { id -> (page: BrowserPage, view: TestDriver) in
+      let page = browser.pages[id]!
+      browser.commit(page, url: page.url, share: true)
+      browser.finished(page, title: "Video", success: true)
+      return (page: page, view: mount(page, in: browser))
+    }
+    await browser.drain()
+    precondition(browser.panes == [first, second] && panes.allSatisfy { $0.view.showing })
+    return panes
+  }
+  // Open Preview over the split, then let the scene resign active.
+  func cover() -> (page: BrowserPage, view: TestDriver) {
+    browser.incoming("https://incoming.test/")
+    let page = browser.preview!
+    let view = mount(page, in: browser)
+    browser.commit(page, url: page.url, share: true)
+    browser.finished(page, title: "Preview", success: true)
+    precondition(view.showing)
+    browser.present(false)
+    precondition(!view.showing)
+    return (page, view)
+  }
+
+  // Dismiss and Keep both leave the split asleep, also after a rotation.
+  let pair = try await split("dismiss")
+  let shown = pair.map { $0.view.shown }
+  for (round, keep) in [false, true].enumerated() {
+    let link = cover()
+    browser.dismissPreview(keep: keep, foreground: false)
+    precondition(browser.preview == nil && link.view.destroyed)
+    precondition((browser.sheet == .keep) == keep && (browser.offered != nil) == keep)
+    browser.wide = false
+    precondition(!mount(pair[0].page, in: browser, foreground: false).showing)
+    browser.wide = true
+    for pane in pair {
+      precondition(!mount(pane.page, in: browser, foreground: false).showing)
+    }
+    precondition(pair.map { $0.view.shown } == shown.map { $0 + round })
+    browser.sheet = nil
+    // The same views wake once when the scene is active again.
+    browser.present(true)
+    precondition(pair.allSatisfy { $0.view.showing && $0.view.requests == 0 })
+    precondition(pair.map { $0.view.shown } == shown.map { $0 + round + 1 })
+  }
+
+  // A peer closes the selected pane under an inactive Preview. The pane that
+  // takes the focus, or the recovered draft, waits for the scene as well.
+  for draft in [false, true] {
+    let panes = try await split(draft ? "draft" : "neighbor")
+    let (first, second) = (panes[0], panes[1])
+    if draft { first.page.input() }
+    _ = cover()
+    let before = panes.map { $0.view.shown }
+    try session.closeTab(tab: first.page.tab)
+    browser.refresh()
+    let current = draft ? first : second
+    precondition(browser.active === current.page && browser.panes == [browser.selected])
+    precondition(first.page.local == draft && first.page.closed == !draft)
+    precondition(!mount(current.page, in: browser, foreground: false).showing)
+    browser.dismissPreview(foreground: false)
+    precondition(!mount(current.page, in: browser, foreground: false).showing)
+    precondition(panes.map { $0.view.shown } == before)
+    browser.present(true)
+    precondition(current.view.showing && current.view.requests == 0)
+    precondition(!(draft ? second : first).view.showing)
+    await browser.drain()
+  }
 }
 
 @MainActor
@@ -1174,7 +1260,7 @@ private func exerciseSiteIcons() async throws {
   browser.commit(link, url: link.url, share: true)
   browser.finished(link, title: "Preview", success: true)
   precondition(icons.request(for: link, in: browser) == nil)
-  browser.dismissPreview()
+  browser.dismissPreview(foreground: true)
   browser.dispose()
   precondition(icons.lookup(row) == nil)
   let restored = Browsing(session: session)
@@ -1312,7 +1398,7 @@ private func exerciseProtectedWindow() async throws {
   precondition(access.child?.active == nil)
   ordinary.incoming("https://ordinary.test/")
   precondition(access.child == nil && ordinary.preview != nil)
-  ordinary.dismissPreview()
+  ordinary.dismissPreview(foreground: true)
 
   access.start(entry)
   guard let cancelled = access.prompt else { fatalError("Missing final prompt") }
@@ -1669,7 +1755,7 @@ private func exerciseKeptLinks() async throws {
     let preview = caller.preview!
     caller.commit(preview, url: address, share: true)
     caller.finished(preview, title: "Preview", success: true)
-    caller.dismissPreview(keep: true)
+    caller.dismissPreview(keep: true, foreground: true)
     precondition(preview.closed && caller.sheet == .keep)
     return caller.offered!
   }
@@ -1813,7 +1899,7 @@ private func exerciseIsolatedWindow() async throws {
     precondition(work.active === page && page.local && work.side.rows.isEmpty)
     work.incoming("https://arrival.test")
     precondition(work.preview != nil && ordinary.preview == nil)
-    work.dismissPreview()
+    work.dismissPreview(foreground: true)
     work.hide()
     precondition(!page.closed && access.isolated == nil)
     ordinary.hide()
@@ -2201,7 +2287,7 @@ private func exerciseFileDownloads() async throws {
     browser.download == nil && stops == 1 && !FileManager.default.fileExists(atPath: staged.path))
   precondition(!browser.acceptsFile(from: browser.preview!))
   precondition(!browser.acceptsFile(from: page))
-  browser.dismissPreview()
+  browser.dismissPreview(foreground: true)
   browser.refresh()
   precondition(browser.side.sequence == received)
   browser.dispose()
@@ -2272,7 +2358,7 @@ private func exerciseSiteQuestions() async throws {
   prompt(site)
   browser.incoming("https://ridge.test/")
   precondition(browser.question == nil && replies.count == 6)
-  browser.dismissPreview()
+  browser.dismissPreview(foreground: true)
   page.dialogsLeft = 3
   prompt(site)
   let last = browser.question!

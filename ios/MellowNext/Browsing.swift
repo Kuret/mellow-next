@@ -919,11 +919,13 @@ final class Browsing {
     preview = nil
   }
 
-  func dismissPreview(keep: Bool = false) {
+  /// A Preview can end while the scene is inactive. Its panes then wait for
+  /// the scene to become active, like any other mount.
+  func dismissPreview(keep: Bool = false, foreground: Bool) {
     guard let page = preview else { return }
     let canKeep = page.canReopen
     closePreview()
-    present(true)
+    present(foreground)
     if keep && canKeep, let link = webAddress(url: page.url) {
       offered = IncomingLink(link, in: self)
       sheet = .keep
