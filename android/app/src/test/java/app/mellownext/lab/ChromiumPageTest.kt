@@ -4,6 +4,7 @@ import android.view.inputmethod.BaseInputConnection
 import android.webkit.*
 import androidx.activity.ComponentActivity
 import app.mellownext.core.*
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -174,7 +175,7 @@ class ChromiumPageTest {
             assertTrue(reviewed.multiple)
             assertTrue(tab.uploads.choose(reviewed))
             assertTrue(
-                kotlinx.coroutines.runBlocking {
+                runBlocking {
                     tab.uploads.read(reviewed, 2, { folder.newFolder() }) { i ->
                         OpenedFile("Morning $i.txt", 5, "proof".byteInputStream())
                     }
@@ -270,6 +271,61 @@ class ChromiumPageTest {
             assertEquals(listOf("Ridge"), answers)
         }
         screen.pause().stop().destroy()
+    }
+
+    // Exercise the real WebViewClient and ServiceWorkerClient against the
+    // precise URLs in Mellow Checks. Android controls whether a redirected
+    // request ever reaches either callback. Only a device run measures that.
+    @Test
+    fun pageAndWorkerRecognizeTheFilterTrialPathsWithOrWithoutFetchHeaders() = runBlocking {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val records = StorageRecords(folder.newFolder())
+            Session.open(folder.newFolder().path, null).use { session ->
+                for (isolated in listOf(false, true)) {
+                    filterVisit(session, Engine.Chromium, isolated, records) { tab, id ->
+                        val adapter =
+                            ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                        tab.driver = adapter
+                        val view = adapter.attach(screen.get()) as WebView
+                        try {
+                            val worker = checkNotNull(ShadowWorkers.client)
+                            val origin = tab.url.substringBefore("/case/")
+                            for (sendHeaders in listOf(true, false)) {
+                                fun request(path: String, dest: String): Resource {
+                                    val headers =
+                                        if (sendHeaders)
+                                            mapOf("sec-fetch-dest" to dest, "Referer" to tab.url)
+                                        else emptyMap()
+                                    return Resource(origin + path, headers = headers)
+                                }
+                                fun script(path: String) =
+                                    view.webViewClient
+                                        .shouldInterceptRequest(view, request(path, "script"))
+                                        ?.statusCode
+                                fun fetch(path: String) =
+                                    worker
+                                        .shouldInterceptRequest(request(path, "empty"))
+                                        ?.statusCode
+                                assertNull(script("/assets/$id/control.js"))
+                                assertNull(script("/via/$id"))
+                                assertEquals(403, script("/assets/$id/ads/cbr.js"))
+                                assertEquals(403, script("/assets/$id/via/ads/cbr.js"))
+                                assertNull(fetch("/worker-control/$id"))
+                                assertNull(fetch("/worker-via/$id"))
+                                assertEquals(403, fetch("/ads/!rotator/$id/direct"))
+                                assertEquals(403, fetch("/ads/!rotator/$id/via"))
+                            }
+                            checkNotNull(session.filterReport(id))
+                        } finally {
+                            adapter.release(view)
+                        }
+                    }
+                }
+            }
+        } finally {
+            screen.pause().stop().destroy()
+        }
     }
 
     @Test
@@ -433,7 +489,11 @@ class ChromiumPageTest {
     }
 }
 
-private class Resource(url: String, val main: Boolean = false) : WebResourceRequest {
+private class Resource(
+    url: String,
+    val main: Boolean = false,
+    private val headers: Map<String, String> = emptyMap(),
+) : WebResourceRequest {
     private val address = android.net.Uri.parse(url)
 
     override fun getUrl() = address
@@ -446,7 +506,7 @@ private class Resource(url: String, val main: Boolean = false) : WebResourceRequ
 
     override fun isForMainFrame() = main
 
-    override fun getRequestHeaders(): Map<String, String> = emptyMap()
+    override fun getRequestHeaders(): Map<String, String> = headers
 }
 
 // Robolectric doesn't provide a WebView service worker controller.
