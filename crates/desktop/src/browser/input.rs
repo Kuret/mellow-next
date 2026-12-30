@@ -4,6 +4,8 @@ use std::ops::Range;
 pub(super) struct Field {
     pub session: Arc<()>,
     pub line: Line,
+    /// The tab selected when this editor opened.
+    pub tab: String,
     pub dragging: bool,
     image: Option<(Rect, ShapedLine)>,
     scroll: Pixels,
@@ -15,6 +17,7 @@ impl Default for Field {
         Self {
             session: Arc::new(()),
             line: Line::default(),
+            tab: String::new(),
             dragging: false,
             image: None,
             scroll: px(0.),
@@ -31,6 +34,12 @@ impl Field {
         self.blink = Instant::now();
         self.lit = !self.lit;
         self.line.selected().is_empty()
+    }
+    /// A peer can close the tab under an open editor, which moves the
+    /// selection to a neighbour. An address typed over one tab never
+    /// replaces another.
+    pub fn over(&self, active: &str) -> bool {
+        self.tab == active
     }
     fn hit(&self, p: Pos) -> usize {
         self.image.as_ref().map_or(0, |(b, line)| {
@@ -450,5 +459,26 @@ impl EntityInputHandler for Browser {
                 .encode_utf16()
                 .count(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Field;
+
+    #[test]
+    fn an_address_replaces_only_the_tab_its_editor_opened_over() {
+        let mut field = Field::default();
+        // Without a tab the address already opens a new one.
+        assert!(field.over(""));
+        field.tab = "a".into();
+        assert!(field.over("a"));
+        // A peer closed it. The selection moved to the other pane, to a
+        // recovered copy or nowhere.
+        assert!(!field.over("b"));
+        assert!(!field.over("local-1"));
+        assert!(!field.over(""));
+        // A cleared editor never claims the tab on screen.
+        assert!(!Field::default().over("a"));
     }
 }

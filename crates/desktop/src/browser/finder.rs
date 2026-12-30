@@ -24,6 +24,7 @@ impl Browser {
         self.dismiss();
         self.editing = Some(kind);
         self.field.line = Line::new(&initial);
+        self.field.tab = self.active.clone();
         self.peek = false;
         self.focus.focus(w, cx);
         self.changed(w, cx);
@@ -199,6 +200,7 @@ impl Browser {
                     cx.notify();
                     return;
                 };
+                let replace = matches!(kind, Sheet::Go) && self.field.over(&self.active);
                 self.dismiss();
                 if self.preview.is_some() {
                     if self.page().is_some_and(|p| p.stalled().is_some()) {
@@ -208,7 +210,7 @@ impl Browser {
                     } else {
                         self.web(Web::Load(dest.url));
                     }
-                } else if matches!(kind, Sheet::Go)
+                } else if replace
                     && self
                         .page()
                         .is_some_and(|p| !p.crashed() && !p.document.detached())
@@ -219,9 +221,7 @@ impl Browser {
                         w.mouse_position(),
                         cx,
                     );
-                } else if matches!(kind, Sheet::Go)
-                    && let Some(row) = self.row(&self.active)
-                {
+                } else if replace && let Some(row) = self.row(&self.active) {
                     match self
                         .core
                         .navigate(row.id.clone(), row.navigation_id.clone(), dest.url)

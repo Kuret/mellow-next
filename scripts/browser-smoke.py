@@ -4454,6 +4454,84 @@ def exercise_dialogs(root, mixed):
         print("The peer closed the tab during a prompt. Fresh navigation still works.")
 
 
+def exercise_address_close(root, mixed):
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        first = launch(1)
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("peer", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        color = GECKO if mixed else BLUE
+
+        # Tab B keeps a visible local draft; Tab A is split beside it.
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(color)
+        checked("wtype", "-s", "180", "-d", "20", DRAFT)
+        left.pixel(GREEN)
+        key("t", value=base + "/ridge")
+        left.title("Marble Ridge · Mellow Next")
+        left.pixel(PLUM)
+        key("s", shift=True, value="lake")
+        left.title("Marble Ridge · Mellow Next")
+        left.pixel(PLUM, x=375)
+        left.pixel(GREEN, x=775)
+
+        right.focus()
+        key("2")
+        right.title("Marble Ridge · Mellow Next")
+        right.pixel(PLUM, x=375)
+        right.pixel(color, x=775)
+
+        # Leave Ctrl+L open on A with a new address, then close A from the peer.
+        left.focus()
+        key("l")
+        checked("wtype", "-s", "90", "-d", "6", base + "/finished", "-s", "80")
+        assert visits["/finished"] == 0, visits
+
+        right.focus()
+        key("w")
+        right.title("Lake journal · Mellow Next")
+        right.pixel(color)
+        left.title("Lake journal · Mellow Next")
+
+        # Submitting the stale address must open a fresh tab and leave B intact.
+        left.focus()
+        checked("wtype", "-s", "80", "-k", "Return")
+        left.title("Trail guide · Mellow Next")
+        left.pixel("da884a")
+        key("1")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(GREEN)
+        key("2")
+        left.title("Trail guide · Mellow Next")
+        left.pixel("da884a")
+        right.title("Lake journal · Mellow Next")
+        right.pixel(color)
+        assert visits == {"/lake": 2, "/ridge": 2, "/finished": 1}, visits
+        print(
+            "After a peer closed one pane, the address opened in a new tab and the other pane kept its draft."
+        )
+
+
 def exercise_downloads(root, mixed, *, webkit=False):
     finish = Event()
     with (
@@ -6943,6 +7021,11 @@ if __name__ == "__main__":
         "--switcher", action="store_true", help="exercise keyboard tab switching"
     )
     mode.add_argument("--dialogs", action="store_true", help="exercise website prompts")
+    mode.add_argument(
+        "--address-close",
+        action="store_true",
+        help="check the address field after a peer closes its split pane",
+    )
     mode.add_argument("--downloads", action="store_true", help="confirm file downloads")
     mode.add_argument("--tools", action="store_true", help="exercise developer tools")
     mode.add_argument(
@@ -7091,6 +7174,8 @@ if __name__ == "__main__":
             if args.capture
             else exercise_dialogs
             if args.dialogs
+            else exercise_address_close
+            if args.address_close
             else partial(exercise_downloads, webkit=args.webkit)
             if args.downloads
             else exercise_profile_rollback
