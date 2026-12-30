@@ -31,6 +31,14 @@ The test uses temporary browser data and no relay. Wait for the result on screen
 2. Run `scripts/desktop-lab.sh scripts/macos-app.sh` for Chromium. To include Gecko and uBlock Origin, first install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11 or newer, Node.js, rsync and 7-Zip, then run `MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh`. The first build downloads the engine components and can use several gigabytes of disk space.
 3. Open **Mellow Next.app** in the directory printed by the builder. The app uses a local ad hoc signature. Use **⌘E** to select an engine in a two-engine build.
 
+In a build with both Chromium and Gecko, run the [renderer check](BUILD.md#check-renderer-restrictions) in Terminal. Replace the path with the one the builder printed.
+
+```sh
+"/path/to/Mellow Next.app/Contents/MacOS/mellow-desktop" --check-renderers
+```
+
+Look for each engine’s page and site data results and the two sandbox flags. The check expects a sandbox on the renderer and none on the engine helper. If the command fails, keep the report and use only disposable test data.
+
 With Xcode 26 or newer, the source archive also lets you try the [Ladybird native check](LADYBIRD.md#native-check) and [compare the built-in trail guide](LADYBIRD.md#compare-the-built-in-trail-guide) with Chromium. For a comparison with the system WebKit, run `python3 scripts/ladybird-local.py --guide --engines Ladybird WebKit`. The Chromium and WebKit comparisons use a separate build and temporary profiles. The native check and both comparisons still need a native Mac run.
 
 ### Compare WebKit with Chromium or Gecko

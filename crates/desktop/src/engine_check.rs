@@ -73,9 +73,7 @@ impl Row {
             RendererStatus::Mac {
                 page_sandboxed,
                 helper_sandboxed,
-            } => format!(
-                "macOS sandbox active in renderer={page_sandboxed}, active in helper={helper_sandboxed}"
-            ),
+            } => format!("macOS sandbox renderer={page_sandboxed}, helper={helper_sandboxed}"),
             #[cfg(windows)]
             RendererStatus::Windows {
                 integrity,

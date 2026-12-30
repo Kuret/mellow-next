@@ -21,7 +21,9 @@ The [Ladybird experiment](LADYBIRD.md) ran on Linux with three pinned revisions 
 
 On Linux, the browser process and its separate renderer passed Rust type checks for Intel and Apple Silicon. The [packaging check](../scripts/tests/test_macos_cef.py) exercises the five helper roles and the signing order. A separate run used both CEF 158.0.7 Mac frameworks with small Mach-O test programs. The framework and sandbox paths still resolved after copying the apps to a new location. Mixing an Intel helper with an ARM64 framework or the reverse stopped the build.
 
-That run recorded the signing commands. A Mac still needs to [build and sign the app](APPLE.md#mac), launch a sandboxed renderer and check keyboard input, sign-in focus and linked input.
+Rust tests on Linux rejected a renderer with the wrong parent, an executable in another bundle, a replacement process with a reused process ID and missing sandbox results. Both Mac targets passed type checks. The sandbox query still needs a run on macOS.
+
+The packaging run recorded the signing commands. A Mac still needs to [build and sign the app](APPLE.md#mac), launch a sandboxed renderer and check keyboard input, sign-in focus and linked input.
 
 ## Mac WebKit comparison
 
