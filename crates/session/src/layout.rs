@@ -124,21 +124,45 @@ fn leaf(tab: Id) -> Pane {
 #[uniffi::export]
 impl Session {
     pub fn layout(&self, tab: String) -> Option<Layout> {
-        let tab = tab.parse().ok()?;
+        self.visible_layout(tab, String::new(), vec![])
+    }
+
+    /// The two-pane view may have been projected from either visible tab.
+    /// Focusing its neighbor should not change that projection on a resize.
+    /// Use the same snapshot for the new geometry and both candidate pairs.
+    pub fn visible_layout(
+        &self,
+        tab: String,
+        grid: String,
+        showing: Vec<String>,
+    ) -> Option<Layout> {
+        let focused = tab.parse().ok()?;
         let snap = self.visible_snapshot();
         let model = snap.model.as_ref()?;
-        let (id, grid, pair) = model
+        let (id, current, mut pair) = model
             .grids
             .iter()
-            .find_map(|(id, grid)| pane_pair(&grid.tree, tab).map(|pair| (id, grid, pair)))?;
+            .find_map(|(id, grid)| pane_pair(&grid.tree, focused).map(|pair| (id, grid, pair)))?;
+        let grid_id = id.to_string();
+        if grid_id == grid
+            && showing.len() == 2
+            && showing.contains(&tab)
+            && let Some(other) = showing.iter().find(|other| **other != tab)
+            && !pair.tabs.contains(other)
+            && let Ok(neighbor) = other.parse()
+            && let Some(kept) = pane_pair(&current.tree, neighbor)
+            && kept.tabs.contains(&tab)
+        {
+            pair = kept;
+        }
         let mut layout = Layout {
-            grid_id: id.to_string(),
-            revision: grid.revision.to_string(),
+            grid_id,
+            revision: current.revision.to_string(),
             panes: vec![],
             dividers: vec![],
             pair,
         };
-        region(&grid.tree, &mut layout, 0., 0., 1., 1.);
+        region(&current.tree, &mut layout, 0., 0., 1., 1.);
         Some(layout)
     }
 
@@ -429,6 +453,38 @@ mod tests {
         s.relocate(a, DropTarget::Essentials, String::new())
             .unwrap();
         assert!(s.layout(b).is_none());
+    }
+
+    #[test]
+    fn a_two_pane_view_keeps_its_neighbor_while_they_still_share_an_edge() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Session::desktop(d.path(), None).unwrap();
+        let [a, b, c] = tabs(&s);
+        s.split_tabs(a.clone(), b.clone(), false).unwrap();
+        s.split_tabs(b.clone(), c.clone(), true).unwrap();
+        let shown = s.layout(a.clone()).unwrap();
+        let view = |grid| {
+            s.visible_layout(b.clone(), grid, shown.pair.tabs.clone())
+                .unwrap()
+        };
+        s.set_divider(
+            shown.grid_id.clone(),
+            shown.revision.clone(),
+            shown.dividers[0].id.clone(),
+            60,
+            true,
+        )
+        .unwrap();
+        let resized = view(shown.grid_id.clone());
+        assert_ne!(resized.revision, shown.revision);
+        assert!(resized.pair.vertical);
+        assert_eq!(resized.pair.tabs, [a, b.clone()]);
+        assert_eq!(resized.dividers[0].first_percent, 60);
+        let fresh = s.layout(b.clone()).unwrap();
+        assert_eq!(fresh.pair.tabs, [b.clone(), c.clone()]);
+        assert_eq!(view(Id::new_v4().to_string()).pair, fresh.pair);
+        s.perform(Action::Swap, b.clone(), String::new()).unwrap();
+        assert_eq!(view(shown.grid_id).pair.tabs, [c, b]);
     }
 
     fn tabs<const N: usize>(s: &Session) -> [String; N] {
