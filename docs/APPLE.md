@@ -15,7 +15,9 @@ The Xcode kit includes the Swift bindings and compiled Rust libraries for ARM64 
 
 Choose the **MellowSiteChecks** scheme and press **⌘R**. Xcode installs **Mellow Checks** separately. If a physical device needs a unique bundle identifier, change only the **SiteCheck** configuration in the target’s build settings. Choose a new identifier ending in `.checks`.
 
-Keep the app in the foreground. It opens a local page in 16 new tabs, one at a time, and reloads each tab. Ordinary Spaces should share site data in the same [named WebKit store](https://webkit.org/blog/14423/building-profiles-with-new-webkit-api/). Each isolated Space should keep its own site data. The test also checks a protected Space with saved site data turned on, then clears one store at a time.
+Keep the app in the foreground. First, it checks blocking in a new tab. Look for **Blocked** next to both **Page requests** and **Service worker requests**. Each check needs a working control request. It tests a direct request and a redirect to the same ad script. **Unavailable** means the worker check couldn’t run.
+
+The app then opens a local page in 16 new tabs, one at a time, and reloads each tab. Ordinary Spaces should share site data in the same [named WebKit store](https://webkit.org/blog/14423/building-profiles-with-new-webkit-api/). Each isolated Space should keep its own site data. The test also checks a protected Space with saved site data turned on, then clears one store at a time.
 
 Look for the check result and the icon count. All 16 tabs should load the test icon. A missing icon won’t interrupt the storage checks.
 
