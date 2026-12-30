@@ -54,6 +54,8 @@ mod output;
 mod popup;
 #[path = "profile.rs"]
 mod profile;
+#[path = "saved.rs"]
+mod saved;
 #[path = "sign_in.rs"]
 mod sign_in;
 #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
@@ -790,8 +792,9 @@ fn chromium_version() -> String {
         unsafe extern "C" {
             fn cef_version_info(entry: std::ffi::c_int) -> std::ffi::c_int;
         }
-        // SAFETY: CEF is initialized. Its cef_version_info.h defines
-        // indices 4 through 7 for the runtime Chromium version.
+        // SAFETY: libcef is loaded and execute_process has returned. This
+        // exported version query needs no browser context. Indices 4 to 7
+        // are the runtime Chromium version in cef_version_info.h.
         [4, 5, 6, 7].map(|index| unsafe { cef_version_info(index) })
     };
     // The macOS library loader binds the API table dynamically. Its bundle
@@ -901,6 +904,13 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     let store = Some(ubo::profile(&dir, store)?);
     let root = store.as_deref().unwrap_or(&dir);
     profile::check_path(root)?;
+    if !transient {
+        match saved::admit(std::path::Path::new(root), &chromium_version()) {
+            Ok(true) => {}
+            Ok(false) => return Ok(mellow_surface::CHROMIUM_PROFILE_NEWER),
+            Err(_) => return Ok(mellow_surface::CHROMIUM_PROFILE_UNVERIFIED),
+        }
+    }
     // Never leave a debug log next to the executable. Chromium's fatal
     // diagnostics and any probe messages belong to this temporary profile.
     let log_file = std::path::Path::new(&dir).join("chromium.log");

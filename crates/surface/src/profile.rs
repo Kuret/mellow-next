@@ -8,6 +8,11 @@ use std::num::NonZeroU32;
 
 pub type ViewId = NonZeroU32;
 
+// Exits before Chromium initialization. No page, message pipe or profile
+// database needs to be opened to signal a failed compatibility check.
+pub const CHROMIUM_PROFILE_NEWER: i32 = 224;
+pub const CHROMIUM_PROFILE_UNVERIFIED: i32 = 225;
+
 /// Compare the published numeric components. A shorter release, e.g.
 /// Firefox 162.0, has implicit trailing zeros. Reject development suffixes
 /// instead of guessing at their place in the stable release order.
