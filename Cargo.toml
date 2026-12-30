@@ -9,6 +9,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+mellow-version = { path = "crates/version" }
 mellow-address = { path = "crates/address" }
 mellow-blocking = { path = "crates/blocking" }
 mellow-compare = { path = "crates/compare" }

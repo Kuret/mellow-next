@@ -17,6 +17,7 @@ mellow-model.workspace = true
 mellow-probe.workspace = true
 mellow-sites.workspace = true
 mellow-sync.workspace = true
+mellow-version.workspace = true
 mellow-wire.workspace = true
 mellow-zen.workspace = true
 png = "0.18"
