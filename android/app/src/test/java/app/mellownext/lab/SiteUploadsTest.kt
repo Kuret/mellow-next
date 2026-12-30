@@ -103,6 +103,23 @@ class SiteUploadsTest {
     }
 
     @Test
+    fun latePickerFilesAfterTheTabClosesNeverReachThePage() = runPage { page ->
+        val files = page.uploads
+        val sent = mutableListOf<List<File>?>()
+        val request = files.ask { sent += it }
+        assertTrue(files.choose(request))
+        assertEquals(UploadStage.Picking, request.stage)
+        page.destroy()
+        assertEquals(listOf(null), sent)
+        assertNull(files.current)
+        assertFalse(files.readSample(request))
+        assertFalse(files.share(request))
+        files.cancel(request)
+        assertEquals(1, sent.size)
+        assertFalse(page.edited)
+    }
+
+    @Test
     fun protectedPagesNeverReceiveAnUploadDialog() =
         runPage(true) { page ->
             page.uploads.userGesture()
