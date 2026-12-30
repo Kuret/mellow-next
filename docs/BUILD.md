@@ -433,7 +433,7 @@ for zoom in 100 125 200; do
 done
 ```
 
-If the build includes Gecko, repeat with `WebKit,Gecko` and `WebKit,Chromium,Gecko`. The first engine listed starts the test. Before any engine takes input, the app checks that each captured frame has the expected size and shows a blue marker in the top-left corner and an orange marker in the bottom-left corner. Each pane must record exactly one click per round and agree on the list’s scroll position. The test stops on a mismatch. Use a display wide enough to see the guide in each pane. This command accepts only the built-in page.
+If the build includes Gecko, repeat with `WebKit,Gecko` and `WebKit,Chromium,Gecko`. The first engine listed starts the test. Before any engine takes input, the app checks that each captured frame has the expected size and shows a blue marker in the top-left corner and an orange marker in the bottom-left corner. Each pane must record exactly one click per round and exactly one trusted wheel event for each scroll step. The lists must also agree on the scroll position. The test stops on a mismatch. Use a display wide enough to see the guide in each pane. This command accepts only the built-in page.
 
 On a Mac, also check the pointer and trackpad by hand. Verify that one click on each control counts once, the sidebar can cover the page and a second comparison starts with no cookies from the first. Check that the page stays blank until WebKit installs the content rules. Test both a fresh build and a second launch with cached content rules.
 

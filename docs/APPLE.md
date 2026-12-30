@@ -50,7 +50,7 @@ app="/path/to/Mellow Next.app"
 "$app/Contents/MacOS/mellow-desktop" --check-webkit-comparison Chromium,WebKit 100
 ```
 
-The app checks both corner colors and the size of every captured frame before the first hover. A successful run then prints one line per engine after it leads a hover, a click and scrolling in both directions. The window closes automatically. The check uses a local page, a temporary profile and no relay.
+The app checks both corner colors and the size of every captured frame before the first hover. Each list must receive one trusted wheel event for each scroll step, even if Mellow later adjusts the scroll position. A successful run then prints one line per engine after it leads a hover, a click and scrolling in both directions. The window closes automatically. The check uses a local page, a temporary profile and no relay.
 
 To test your own page, open it in an ordinary Space. Press **⌘E** and choose **Compare with linked input…**. [Check the limits](BROWSER.md#compare-with-linked-input) first. Use a test site you control. Press **⌘D** to [**Compare pixels**](BROWSER.md#compare-pixels). Try a Retina display and a 1× display. Move the window while WebKit is capturing a frame. Check that a late snapshot does not replace a newer frame. Native Mac testing is still pending.
 
