@@ -80,8 +80,10 @@ async fn sealed_checkpoints_republish_after_removal_even_without_a_new_edit() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn returning_to_the_app_keeps_an_advancing_checkpoint_download() {
+// The phone joins through a loopback link that holds back part of the
+// checkpoint body. After `seen` edits it is a returning device, and it
+// also brings back an edit that it made while offline.
+async fn held_download(seen: u64, stall: bool) {
     use tokio::{
         io::{AsyncReadExt, copy, copy_bidirectional},
         net::TcpStream,
@@ -89,13 +91,7 @@ async fn returning_to_the_app_keeps_an_advancing_checkpoint_download() {
     };
 
     let (dir, owner) = setup().await;
-    fill(&owner.client).await;
     let stream = owner.profile.binding.stream;
-    let (_, sealed) = stored(&dir, stream, INTERVAL, Revision::default()).await;
-    assert!(sealed.len() > CHUNK * 2);
-    owner.client.edit(page()).unwrap();
-    until(&owner.client, |s| s.applied == INTERVAL + 1).await;
-
     let (mut invite, mut next) = owner.invite().await;
     next.advance().await.unwrap();
     invite.advance(&owner.profile).await.unwrap();
@@ -114,10 +110,6 @@ async fn returning_to_the_app_keeps_an_advancing_checkpoint_download() {
     phone
         .enable_personal(&profile, Some(next.history().unwrap()))
         .unwrap();
-    phone.set_online(true);
-
-    // Keep both real endpoints. Allow the live connection to run at full
-    // speed and hold part of the second, short-lived connection in flight.
     let accept = || async {
         timeout(Duration::from_secs(5), link.accept())
             .await
@@ -125,12 +117,67 @@ async fn returning_to_the_app_keeps_an_advancing_checkpoint_download() {
             .unwrap()
             .0
     };
-    let mut live = accept().await;
-    let mut upstream = TcpStream::connect(&relay).await.unwrap();
-    let ordinary = tokio::spawn(async move { copy_bidirectional(&mut live, &mut upstream).await });
+    // Keep both real endpoints. A piped connection runs at full speed.
+    let pipe = |mut near: TcpStream| {
+        let relay = relay.clone();
+        tokio::spawn(async move {
+            let mut far = TcpStream::connect(&relay).await.unwrap();
+            copy_bidirectional(&mut near, &mut far).await
+        })
+    };
+
+    let local = u64::from(seen > 0);
+    if seen > 0 {
+        for _ in 0..seen {
+            owner.client.edit(page()).unwrap();
+        }
+        phone.set_online(true);
+        pipe(accept().await);
+        until(&phone, |s| {
+            s.connection == Connection::Connected && s.applied == seen
+        })
+        .await;
+        phone.set_online(false);
+        until(&phone, |s| s.connection == Connection::Offline).await;
+        phone.edit(page()).unwrap();
+    }
+    // Every tab is visited once. The relay offers a returning device a
+    // checkpoint only if it is smaller than the edits it replaces, and a
+    // visit adds an edit to the log without adding a row to the snapshot.
+    owner
+        .client
+        .edit_batch(|_, add| {
+            for _ in 0..INTERVAL / 2 {
+                let id = Id::new_v4();
+                let prior = add(Command::Open {
+                    id,
+                    at: Placement::end(HOME),
+                    title: "Control".into(),
+                    url: "https://control.test/".into(),
+                });
+                add(Command::Navigate {
+                    id,
+                    prior,
+                    url: "https://control.test/visited".into(),
+                });
+            }
+            Ok(())
+        })
+        .unwrap();
+    let cut = seen + INTERVAL;
+    until(&owner.client, |s| s.applied == cut && s.pending == 0).await;
+    let (_, sealed) = stored(&dir, stream, cut, Revision::default()).await;
+    assert!(sealed.len() > CHUNK * 2);
+    owner.client.edit(page()).unwrap();
+    until(&owner.client, |s| s.applied == cut + 1).await;
+
+    // The live connection comes first. Hold part of the second,
+    // short-lived connection in flight.
+    phone.set_online(true);
+    pipe(accept().await);
     let (mut sender, mut phone_side) = accept().await.into_split();
     let (mut relay_side, mut receiver) = TcpStream::connect(&relay).await.unwrap().into_split();
-    let request = tokio::spawn(async move { copy(&mut sender, &mut receiver).await });
+    tokio::spawn(async move { copy(&mut sender, &mut receiver).await });
     // The first half-chunk includes the handshake and part of the body.
     // Wait long enough for the checkpoint offer on the live socket to go
     // stale, then finish the first chunk. Only it can show fresh progress.
@@ -143,7 +190,8 @@ async fn returning_to_the_app_keeps_an_advancing_checkpoint_download() {
         .unwrap()
         .unwrap();
         assert_eq!(bytes, size as u64);
-        sleep(Duration::from_millis(if size == CHUNK { 80 } else { 1150 })).await;
+        let pause = if size == CHUNK { 200 } else { 1150 };
+        sleep(Duration::from_millis(pause)).await;
     }
     for _ in 0..2 {
         assert_eq!(phone.snapshot().connection, Connection::Connecting);
@@ -155,16 +203,53 @@ async fn returning_to_the_app_keeps_an_advancing_checkpoint_download() {
             "unexpected redial during the transfer"
         );
     }
-    let rest = tokio::spawn(async move { copy(&mut relay_side, &mut phone_side).await });
+    // A peer keeps editing while the rest of the body is in flight.
+    owner.client.edit(page()).unwrap();
+    if stall {
+        // Nothing more arrives on the held socket, as on a dead route.
+        // Silence alone starts no redial. Once the last chunk is older
+        // than the catch-up window, returning to the app does. The new
+        // live and checkpoint connections then run at full speed.
+        assert!(
+            timeout(Duration::from_millis(1100), link.accept())
+                .await
+                .is_err(),
+            "redial before returning to the app"
+        );
+        phone.resume_sync();
+        for _ in 0..2 {
+            pipe(accept().await);
+        }
+    } else {
+        tokio::spawn(async move { copy(&mut relay_side, &mut phone_side).await });
+    }
+    let end = cut + 2 + local;
     until(&phone, |s| {
-        s.connection == Connection::Connected && s.applied == INTERVAL + 1
+        s.connection == Connection::Connected && s.applied == end && s.pending == 0
     })
     .await;
-    assert_eq!(journal(&path), (INTERVAL, 2));
+    until(&owner.client, |s| s.applied == end).await;
+    // A replay would have stored the whole gap. The journal has only what
+    // the phone had before, the checkpoint's last edit and the later ones.
+    let first = if seen == 0 { cut } else { 1 };
+    assert_eq!(journal(&path), (first, seen + 3 + local));
+    assert_eq!(phone.snapshot().conflicts, 0);
     assert_eq!(phone.snapshot().model, owner.client.snapshot().model);
-    ordinary.abort();
-    request.abort();
-    rest.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn returning_to_the_app_keeps_an_advancing_checkpoint_download() {
+    held_download(0, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn returning_to_the_app_keeps_an_advancing_resume_with_an_offline_edit() {
+    held_download(1, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn returning_to_the_app_redials_a_stalled_checkpoint_resume() {
+    held_download(1, true).await;
 }
 
 // The device omits the prefix, but always retains the real overlapping
