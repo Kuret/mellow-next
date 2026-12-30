@@ -1,15 +1,51 @@
-"""Check the optional Linux Gecko audio build before signing an archive."""
+"""Check the Gecko extension and optional Linux audio build before signing."""
 
 import hashlib
+import runpy
+import stat
 from pathlib import Path
 
 LIBRARY = "gecko/libxul.so"
 STAMP = "gecko/mellow-audio.sha256"
 PATCH = "credits/gecko/compositor/audio.patch"
 LICENSE = "credits/gecko/cubeb-license.txt"
-INPUTS = {LIBRARY, STAMP, PATCH, LICENSE}
+BLOCKER = "gecko/mellow-ubo.xpi"
+INPUTS = {LIBRARY, STAMP, PATCH, LICENSE, BLOCKER}
 EMPTY = hashlib.sha256().hexdigest()
-SOURCE = Path(__file__).resolve().parents[1] / "helpers/gecko/compositor/audio.patch"
+HELPER = Path(__file__).resolve().parents[1] / "helpers/gecko"
+SOURCE = HELPER / "compositor/audio.patch"
+BUILDER = runpy.run_path(str(HELPER / "build.py"))
+BLOCKER_SHA256 = BUILDER["FILES"]["ublock.xpi"][1]
+
+
+def check_blocker(digest):
+    if digest != BLOCKER_SHA256:
+        raise ValueError("The Gecko helper needs the pinned, signed copy of uBlock Origin. Rebuild the helper.")
+
+
+def check_zip(archive, product):
+    path = BLOCKER
+    if product.startswith("macos-"):
+        # A Mac build can omit the whole optional Gecko helper.
+        root = "Mellow Next.app/Contents/" + BUILDER["MAC_RUNTIME"] + "/"
+        names = archive.namelist()
+        if not any(Path(name).as_posix().casefold().startswith(root.casefold()) for name in names):
+            return
+        if root + "MacOS/firefox" not in names:
+            raise ValueError("The Mac archive is missing the Gecko executable.")
+        path = root + "Resources/mellow-ubo.xpi"
+    copies = [
+        item for item in archive.infolist()
+        if Path(item.filename).as_posix().casefold() == path.casefold()
+    ]
+    if (
+        len(copies) != 1
+        or copies[0].filename != path
+        or stat.S_IFMT(copies[0].external_attr >> 16) not in (0, stat.S_IFREG)
+    ):
+        raise ValueError("Expected one uBlock Origin package in the Gecko helper.")
+    with archive.open(copies[0]) as source:
+        check_blocker(hashlib.file_digest(source, "sha256").hexdigest())
 
 
 def check_audio(hashes, runtime=""):

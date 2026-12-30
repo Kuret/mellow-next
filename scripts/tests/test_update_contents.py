@@ -5,7 +5,9 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
@@ -49,7 +51,17 @@ class RelayArchive(unittest.TestCase):
 
 
 class BrowserArchive(unittest.TestCase):
-    def examine(self, additional=(), content=None):
+    blocker = b"example extension"
+
+    def setUp(self):
+        self.enterContext(
+            patch.object(
+                signing["release_gecko"], "BLOCKER_SHA256",
+                hashlib.sha256(self.blocker).hexdigest(),
+            )
+        )
+
+    def examine(self, additional=(), content=None, *, include_blocker=True):
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp) / "Mellow-Next-Linux-x64.tar.gz"
             with tarfile.open(package, "w:gz") as archive:
@@ -58,16 +70,67 @@ class BrowserArchive(unittest.TestCase):
                     "mellow-desktop",
                     "cef/mellowcef",
                     "gecko/firefox",
+                    *(["gecko/mellow-ubo.xpi"] if include_blocker else []),
                     *additional,
                 ):
                     item = tarfile.TarInfo(f"Mellow-Next/{name}")
-                    data = (content or {}).get(name, b"x")
+                    default = self.blocker if name == "gecko/mellow-ubo.xpi" else b"x"
+                    data = (content or {}).get(name, default)
                     item.size = len(data)
                     archive.addfile(item, io.BytesIO(data))
             check(package, "linux-x64", 1)
 
     def test_plain_package(self):
         self.examine()
+
+    def test_linux_requires_the_signed_gecko_extension_before_signing(self):
+        with self.assertRaisesRegex(ValueError, "uBlock Origin"):
+            self.examine(include_blocker=False)
+        with self.assertRaisesRegex(ValueError, "uBlock Origin"):
+            self.examine(content={"gecko/mellow-ubo.xpi": b"older release"})
+
+    def test_zip_checks_the_signed_gecko_extension_when_gecko_ships(self):
+        mac = "Mellow Next.app/Contents/"
+        helper = mac + "Helpers/Mellow Gecko.app/Contents/"
+
+        def examine(product, files):
+            with tempfile.TemporaryDirectory() as tmp:
+                package = Path(tmp) / signing["NAMES"][product]
+                with zipfile.ZipFile(package, "w") as archive:
+                    for name, data in files.items():
+                        archive.writestr(name, data)
+                check(package, product, 1)
+
+        base = {mac + "MacOS/mellow-desktop": b"app"}
+        examine("macos-arm64", base)
+        with self.assertRaisesRegex(ValueError, "Gecko executable"):
+            examine(
+                "macos-arm64",
+                base | {helper + "Resources/mellow-ubo.xpi": self.blocker},
+            )
+        for product, browser, path in (
+            (
+                "windows-x64",
+                {"mellow-desktop.exe": b"app", "cef/mellowcef.dll": b"cef",
+                 "gecko/firefox.exe": b"gecko"},
+                "gecko/mellow-ubo.xpi",
+            ),
+            (
+                "macos-x64",
+                base | {helper + "MacOS/firefox": b"gecko"},
+                helper + "Resources/mellow-ubo.xpi",
+            ),
+        ):
+            with self.subTest(product=product):
+                valid = browser | {path: self.blocker}
+                examine(product, valid)
+                for variant in (
+                    browser,
+                    browser | {path: b"old"},
+                    valid | {path.upper(): b"second copy"},
+                ):
+                    with self.assertRaisesRegex(ValueError, "uBlock Origin"):
+                        examine(product, variant)
 
     def test_gecko_audio_requires_matching_credits_and_binary(self):
         gecko = signing["release_gecko"]

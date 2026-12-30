@@ -64,7 +64,7 @@ python3 -B scripts/test-browser-update.py \
   --screenshots "$PWD/target/update-checks"
 ```
 
-Without `--package` it uses a small fixture. The test confirms that opening the menu sends no request and that each action needs approval. It pauses a transfer, cancels it, starts again and compares the saved file with the original. It then asks the desktop to recheck the same build.
+Without `--package`, the test builds a small archive that includes the signed copy of uBlock Origin shipped with the desktop browser. It downloads the [pinned extension](../helpers/gecko/build.py) if the build cache is empty. The test confirms that opening the menu sends no request and that each action needs approval. It pauses a transfer, cancels it, starts again and compares the saved file with the original. It then asks the desktop to recheck the same build.
 
 ### Check the Android menu
 
@@ -125,6 +125,8 @@ The previous engine and uBlock Origin 1.78.0 write sample site data and filter r
 On x86-64 Linux, the upgrade from [28 December](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55) to [29 December](https://github.com/LadybirdBrowser/ladybird/tree/ebac2eb1103983c7835847bcf6be3c62067b50bb) kept the cookie, local storage, IndexedDB, Cache Storage, service worker registration and filter rules. The separate profile had none of them. These were two source snapshots. Repeat this check when upstream publishes a security release.
 
 ## Prepare a channel
+
+Before signing a Linux or Windows browser archive, the [release tool](../scripts/release_gecko.py) checks that the Gecko helper includes the signed copy of uBlock Origin pinned for this Gecko build. It also checks Mac packages that include Gecko. If the file is missing or different, rebuild the helper and package the browser again.
 
 Use a separate release directory for each channel. Configure desktop and direct Android distributions **at build time** with all four variables below. Leave them all unset for ordinary local builds. Trial builds reject a release configuration.
 

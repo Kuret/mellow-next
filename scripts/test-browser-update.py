@@ -12,6 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import release_gecko
 from wayland_test import checked, headless_display, wait_for, windows
 
 sys.path.insert(0, str(Path(__file__).parent / "tests"))
@@ -21,7 +22,11 @@ from release_patch import compare
 
 def demo(directory):
     package = directory / "Mellow-Next-Linux-x64.tar.gz"
+    builder = release_gecko.BUILDER
+    builder["CACHE"].mkdir(exist_ok=True, parents=True)
+    extension = builder["fetch"]("ublock.xpi")
     with tarfile.open(package, "w:gz") as archive:
+        archive.add(extension, f"Mellow-Next/{release_gecko.BLOCKER}")
         for path in ("mellow-desktop", "Mellow-Next", "cef/mellowcef", "gecko/firefox"):
             data = os.urandom(96 * 1024)
             member = tarfile.TarInfo(f"Mellow-Next/{path}")

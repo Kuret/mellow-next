@@ -125,6 +125,7 @@ def check_contents(path, product, build):
                     ).digest()
                 files.add(item.name)
         if product == "linux-x64":
+            release_gecko.check_blocker(gecko.get(release_gecko.BLOCKER))
             release_gecko.check_audio(gecko)
             check_optional_chromium(files, contents)
         if product.startswith("relay-docker-"):
@@ -144,6 +145,8 @@ def check_contents(path, product, build):
             files = set(archive.namelist())
             if len(files) != len(archive.infolist()) or archive.testzip():
                 raise ValueError(f"Damaged ZIP or duplicate names at {path}.")
+            if product.startswith(("macos-", "windows-")):
+                release_gecko.check_zip(archive, product)
         if product == "android":
             subprocess.run(["apksigner", "verify", path], check=True)
             if version_code(path) != build:
