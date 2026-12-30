@@ -20,7 +20,7 @@ enum Stage {
     Review(Plan),
 }
 
-#[derive(Clone, Debug, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, uniffi::Record)]
 pub struct ZenPin {
     pub tab: String,
     pub essential: bool,

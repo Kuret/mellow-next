@@ -37,6 +37,27 @@ fn ordinary_pin_action(report: &ZenReport, current: &HashSet<String>) -> Option<
     (count > 1).then(|| (count, !pins.all(|pin| current.contains(&pin.tab))))
 }
 
+// Adding a file reads the first file again. Carry only the exact address
+// pairs the user chose, even if a changed snapshot reuses the same tab ID.
+fn retained_pins(previous: &Option<Transfer>, next: &ZenReport) -> HashSet<String> {
+    let Some(Transfer::Review {
+        current, report, ..
+    }) = previous
+    else {
+        return HashSet::new();
+    };
+    let chosen: HashSet<_> = report
+        .pins
+        .iter()
+        .filter(|pin| current.contains(&pin.tab))
+        .collect();
+    next.pins
+        .iter()
+        .filter(|pin| chosen.contains(*pin))
+        .map(|pin| pin.tab.clone())
+        .collect()
+}
+
 impl Browser {
     fn start_transfer(&mut self, message: &'static str, cx: &mut Cx) -> Weak<()> {
         self.dismiss();
@@ -189,8 +210,8 @@ impl Browser {
                                     paths
                                 },
                                 adding: None,
+                                current: retained_pins(&this.transfer, &report),
                                 report: Box::new(report),
-                                current: HashSet::new(),
                                 index: 0,
                             })
                         }
@@ -511,5 +532,51 @@ impl Browser {
             _ => {}
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashSet, Transfer, ZenReport, retained_pins};
+    use mellow_session::ZenPin;
+
+    #[test]
+    fn adding_a_session_file_only_keeps_unchanged_address_choices() {
+        let pin = |name: &str| ZenPin {
+            tab: name.to_string(),
+            pinned_url: "https://lake.test/".to_string(),
+            current_url: "https://lake.test/news".to_string(),
+            essential: false,
+        };
+        let report = ZenReport {
+            pins: [
+                "same",
+                "rewritten",
+                "new-home",
+                "kind",
+                "removed",
+                "unchecked",
+            ]
+            .map(pin)
+            .into(),
+            ..Default::default()
+        };
+        let mut next = report.clone();
+        next.pins[1].current_url.push_str("/more");
+        next.pins[2].pinned_url.push_str("shop");
+        next.pins[3].essential = true;
+        next.pins.remove(4);
+        next.pins.reverse();
+        let previous = Transfer::Review {
+            current: report.pins.iter().take(5).map(|p| p.tab.clone()).collect(),
+            files: vec![],
+            adding: None,
+            report: Box::new(report),
+            index: 0,
+        };
+        assert_eq!(
+            retained_pins(&Some(previous), &next),
+            HashSet::from(["same".into()])
+        );
     }
 }

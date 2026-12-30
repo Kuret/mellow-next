@@ -5526,6 +5526,8 @@ def exercise_zen(root, mixed, separate=False):
         time.sleep(0.45)
         left.focus()
         if separate:
+            # Keep this manual tile choice if the pair still offers both URLs.
+            checked("wtype", "-s", "80", "-k", "space", "-s", "120")
             chosen = chooser / "Samples" / "Open tabs.json"
             # Cancellation, unreadable content, then a valid second file.
             # Each retry has to find the original review still open.
@@ -5553,7 +5555,8 @@ def exercise_zen(root, mixed, separate=False):
         time.sleep(0.25)
         assert not requests, requests
         left.focus()
-        checked("wtype", "-s", "80", "-k", "space", "-s", "120")
+        if not separate:
+            checked("wtype", "-s", "80", "-k", "space", "-s", "120")
         key("Return")
         time.sleep(0.6)
         assert not requests, requests
@@ -6096,7 +6099,7 @@ def exercise_zen_pins(root):
         assert visits == {"/ridge": 1, "/lake": 1, "/lake?west": 1}, visits
         key("q")
         assert client.wait(timeout=12) == 0
-        print("Current addresses for both pins left the Essential at its original address.")
+        print("Both pins used their current addresses. The Essential kept its original address.")
 
 
 def exercise_zen_pair(root, mixed):
