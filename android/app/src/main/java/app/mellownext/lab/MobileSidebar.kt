@@ -12,6 +12,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -351,8 +352,23 @@ private fun Address(state: BrowserState) {
 }
 
 @Composable
-private fun Tools(state: BrowserState) {
+private fun EngineBadge(engine: Engine, highlighted: Boolean) {
     val p = LocalShades.current
+    Text(
+        if (engine == Engine.Gecko) "Ge" else "Cr",
+        Modifier.clearAndSetSemantics {}
+            .background(p.line, RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        color = if (highlighted) p.accent else p.sub,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        maxLines = 1,
+    )
+}
+
+@Composable
+private fun Tools(state: BrowserState) {
     val tab = state.current
     Row(
         Modifier.fillMaxWidth().height(48.dp),
@@ -366,14 +382,22 @@ private fun Tools(state: BrowserState) {
             Tool(R.drawable.ic_rotate_cw, "Reload", state.row != null || tab != null) {
                 state.reload()
             }
-        Tool(
-            if (state.protectedSpace) R.drawable.ic_lock else R.drawable.ic_code_xml,
-            if (state.protectedSpace) "Lock Space" else "Rendering engine",
-            state.protectedSpace || state.row != null,
-            color = if (state.row?.tabEngine?.let { it != "Inherit" } == true) p.accent else p.sub,
-        ) {
-            state.show(if (state.protectedSpace) Card.Hide else Card.TabEngine)
-        }
+        if (state.protectedSpace) {
+            Tool(R.drawable.ic_lock, "Lock Space") { state.show(Card.Hide) }
+        } else
+            state.row?.let { row ->
+                val engine = tab?.engine ?: state.localEngine(row.requested)
+                IconButton(
+                    onClick = { state.show(Card.TabEngine) },
+                    modifier =
+                        Modifier.semantics {
+                            contentDescription = "Rendering engine"
+                            stateDescription = engine.name
+                        },
+                ) {
+                    EngineBadge(engine, row.tabEngine != "Inherit")
+                }
+            }
         Tool(R.drawable.ic_ellipsis, "Mellow Next menu") { state.show(Card.App) }
     }
 }

@@ -1236,6 +1236,7 @@ class MobileWindowTest {
         compose
             .onNodeWithContentDescription("Customize", useUnmergedTree = true)
             .assertDoesNotExist()
+        compose.onNodeWithContentDescription("Rendering engine").assertDoesNotExist()
         compose.onRoot().saveScreen("sheet")
         compose.onNodeWithText("New tab").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("rust")

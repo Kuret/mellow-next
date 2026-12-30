@@ -5,6 +5,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.text.TextLayoutResult
@@ -89,6 +90,17 @@ class MobileSidebarTest {
                 assertEquals(1, line.lineCount)
                 assertEquals(TextOverflow.StartEllipsis, line.layoutInput.overflow)
                 assertTrue(line.isLineEllipsized(0))
+                compose.onNodeWithContentDescription("Copy address").assertIsDisplayed()
+                val engine = checkNotNull(state.current).engine
+                compose
+                    .onNodeWithContentDescription("Rendering engine")
+                    .assert(
+                        SemanticsMatcher.expectValue(
+                            SemanticsProperties.StateDescription,
+                            engine.name,
+                        )
+                    )
+                    .assertHasClickAction()
                 compose.onRoot().saveScreen("narrow-address")
             } finally {
                 activity.pause().stop().destroy()
