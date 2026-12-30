@@ -1542,8 +1542,21 @@ def exercise_link(root, mixed, change_server=False):
         # restart and another round trip through the linked profile.
         selection = root / "db-2" / "active-profile"
 
-        def switch(target):
+        def switch(target, link=None):
             key("l", value=f">switch to {target} tabs")
+            if link:
+                # The open confirmation keeps the window from reading the
+                # link. The launcher still hears that it arrived.
+                time.sleep(0.2)
+                checked(
+                    BIN / "mellow-desktop",
+                    "--data",
+                    root / "db-2",
+                    "--preview",
+                    base + link,
+                )
+                time.sleep(0.3)
+                assert not visits[link] and right.get()["name"] != preview_title
             checked("wtype", "-s", "180", "-k", "Down", "-s", "120", "-k", "Return")
             marker = "local" if target == "local" else "linked"
             wait(
@@ -1553,7 +1566,29 @@ def exercise_link(root, mixed, change_server=False):
             time.sleep(0.35)
 
         right.focus()
-        switch("local")
+        # The old profile ends with the link still unread. Only the launcher
+        # knew about it, so the new profile has to open it.
+        queued = "/lake?west"
+        preview_title = "Preview · Mellow Next"
+        switch("local", queued)
+        right.title(preview_title)
+        wait("the queued link", lambda: visits[queued] == 1)
+        time.sleep(0.35)
+        checked("wtype", "-s", "100", "-k", "Escape")
+        right.title(EMPTY)
+        key("t", shift=True)
+        key("1")
+        time.sleep(0.3)
+        right.title(EMPTY)
+        left.focus()
+        key("1")
+        time.sleep(0.3)
+        left.title(EMPTY)
+        assert visits.pop(queued) == 1 and visits == {"/lake": 2}, visits
+        print(
+            "A link that arrived before a profile switch opened once in Preview. Neither profile gained a tab."
+        )
+        right.focus()
         key("n", value="Trails")
         key("t", value=base + "/ridge")
         right.title("Marble Ridge · Mellow Next")
