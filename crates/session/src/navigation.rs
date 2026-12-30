@@ -370,6 +370,35 @@ mod tests {
     }
 
     #[test]
+    fn saved_engine_override_survives_restart_and_a_move_to_another_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let home = s.sidebar().space_id;
+        let other = s.create_space("Other".into()).unwrap();
+        s.perform(Action::GlobalEngine, "".into(), "Gecko".into())
+            .unwrap();
+        s.perform(Action::SpaceEngine, home.clone(), "Chromium".into())
+            .unwrap();
+        s.perform(Action::SpaceEngine, other.clone(), "Gecko".into())
+            .unwrap();
+        let visit = s.open_url(home, "https://example.test/".into()).unwrap();
+        s.perform(Action::TabEngine, visit.id.clone(), "WebKit".into())
+            .unwrap();
+        s.checkpoint().unwrap();
+        drop(s);
+
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let requested = || s.engine_for_visit(visit.id.clone(), visit.navigation_id.clone());
+        assert_eq!(requested().as_deref(), Some("WebKit"));
+        s.relocate(visit.id.clone(), crate::DropTarget::Space, other)
+            .unwrap();
+        assert_eq!(requested().as_deref(), Some("WebKit"));
+        s.perform(Action::TabEngine, visit.id.clone(), "Inherit".into())
+            .unwrap();
+        assert_eq!(requested().as_deref(), Some("Gecko"));
+    }
+
+    #[test]
     fn page_links_are_new_neighbours_with_one_explicit_engine_choice() {
         let dir = tempfile::tempdir().unwrap();
         let s = Session::desktop(dir.path(), None).unwrap();
