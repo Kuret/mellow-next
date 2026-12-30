@@ -178,7 +178,7 @@ pub(super) fn routes() -> Router<Visits> {
         .route("/forms/{id}/review", get(review))
         .layer(axum::middleware::map_response(|mut response: axum::response::Response| async move {
             let headers = response.headers_mut();
-            headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+            headers.entry(header::CACHE_CONTROL).or_insert(header::HeaderValue::from_static("no-store"));
             headers.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(
                 "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
             ));
@@ -281,14 +281,23 @@ async fn done(
 async fn review(
     State(visits): State<Visits>,
     Path(id): Path<Uuid>,
-) -> Result<Html<&'static str>, StatusCode> {
+) -> Result<axum::response::Response, StatusCode> {
     visits.with_form(id, |phase| {
+        let mut response = Html(include_str!("forms.html")).into_response();
         match *phase {
-            Phase::History(Travel::VisitAgain) => *phase = Phase::History(Travel::Visiting),
+            Phase::History(Travel::VisitAgain) => {
+                // Only this independent link visit can use ordinary page caching.
+                // Keep the receipt and every fresh history response non-storable.
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    header::HeaderValue::from_static("private, no-cache"),
+                );
+                *phase = Phase::History(Travel::Visiting);
+            }
             Phase::History(Travel::BackToReceipt(_) | Travel::ForwardToVisit) => {}
             _ => return bad_visit(phase),
         }
-        Ok(Html(include_str!("forms.html")))
+        Ok(response)
     })
 }
 
@@ -323,6 +332,15 @@ mod tests {
         }
 
         async fn visit(&self, step: &str, expected: StatusCode) -> String {
+            self.request(step, expected, "no-store").await
+        }
+
+        async fn separate_visit(&self) {
+            self.request("review", StatusCode::OK, "private, no-cache")
+                .await;
+        }
+
+        async fn request(&self, step: &str, expected: StatusCode, cache: &str) -> String {
             let request = Request::builder()
                 .uri(format!("/forms/{}/{step}", self.id))
                 .method(if step == "send" {
@@ -337,7 +355,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(result.status(), expected);
-            assert_eq!(result.headers()[header::CACHE_CONTROL], "no-store");
+            assert_eq!(result.headers()[header::CACHE_CONTROL], cache, "{step}");
             if expected.is_redirection() {
                 return result.headers()[header::LOCATION]
                     .to_str()
@@ -403,7 +421,7 @@ mod tests {
         assert_eq!(t.sample("done", false, "done", false), Following);
         assert_eq!(t.sample("done", true, "done", false), History);
         assert_eq!(t.visit("gate", StatusCode::OK).await, "visit");
-        t.visit("review", StatusCode::OK).await;
+        t.separate_visit().await;
         assert_eq!(t.sample("review", true, "review", false), History);
         assert_eq!(t.visit("gate", StatusCode::OK).await, "back-from-visit");
         t.visit("done", StatusCode::OK).await;
@@ -419,6 +437,7 @@ mod tests {
         );
         assert_eq!(t.sample("done", true, "done", false), History);
         assert_eq!(t.visit("gate", StatusCode::OK).await, "forward-from-link");
+        t.visit("review", StatusCode::OK).await;
         assert_eq!(t.sample("review", true, "review", false), Passed);
         assert_eq!(t.visit("gate", StatusCode::OK).await, "stop");
         t.server.clear();
@@ -445,7 +464,7 @@ mod tests {
             t.visit("link", StatusCode::FOUND).await;
             t.visit("done", StatusCode::OK).await;
             assert_eq!(t.sample("done", true, "done", false), History);
-            t.visit("review", StatusCode::OK).await;
+            t.separate_visit().await;
             assert_eq!(t.sample("review", true, "review", false), History);
             // Restore both from cache, without a new network request.
             assert_eq!(t.sample("done", true, "done", false), History);
@@ -485,7 +504,7 @@ mod tests {
             t.visit("link", StatusCode::FOUND).await;
             t.visit("done", StatusCode::OK).await;
             assert_eq!(t.sample("done", true, "done", false), History);
-            t.visit("review", StatusCode::OK).await;
+            t.separate_visit().await;
             // The same observation means nothing before Forward is released.
             assert_eq!(t.sample("review", false, "done", false), History);
             assert_eq!(t.sample("review", true, "review", false), History);
