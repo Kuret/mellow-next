@@ -4,6 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD/target/cef"
 system=$(uname -s)
+if [[ $system == Darwin ]]; then
+    mkdir -p "$root"
+    bundle=$(mktemp -d "$root/mac.XXXXXXXX")
+    trap 'rm -rf "$bundle"' EXIT
+    export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
+fi
 (
     export CARGO_TARGET_DIR="$root" CEF_PATH="${CEF_PATH:-$root/sdk}"
     cd helpers/cef
@@ -12,10 +18,8 @@ system=$(uname -s)
             cargo build --locked --bin mellowcef
             ;;
         Darwin)
-            mkdir -p "$root/bundle"
-            cargo install --locked --root "$root/tools" --debug --version '=158.1.1' cef --bin bundle-cef-app
-            cargo build --locked --bins
-            "$root/tools/bin/bundle-cef-app" mellowcef -o "$root/bundle" -i app.mellownext.lab.cef
+            cargo build --locked --release --bins --message-format=json-render-diagnostics |
+                python3 ../../scripts/macos-cef.py "$bundle"
             ;;
         *) echo "Use desktop-lab.ps1 on Windows." >&2; exit 1 ;;
     esac
@@ -31,6 +35,6 @@ if [[ $system == Linux ]]; then
     fi
     exec scripts/linux-engines.sh "$@"
 fi
-export MELLOW_CEF_OSR="$root/bundle/mellowcef.app/Contents/MacOS/mellowcef"
+export MELLOW_CEF_OSR="$bundle/mellowcef.app/Contents/MacOS/mellowcef"
 test -x "$MELLOW_CEF_OSR"
-exec "$@"
+"$@"

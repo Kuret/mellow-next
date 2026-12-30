@@ -48,10 +48,9 @@ if [[ -n ${MELLOW_CEF_OSR:-} ]]; then
     ditto "$bundle" "$contents/Helpers/mellowcef.app"
     nested="$contents/Helpers/mellowcef.app"
     [[ -x "$nested/Contents/MacOS/mellowcef" ]]
-    for child in "$nested"/Contents/Frameworks/*.app; do
-        codesign --force --sign - "$child"
-    done
-    codesign --force --sign - "$nested"
+    # The launcher signs Chromium before packaging. Recheck the copied
+    # bundle and its nested code before sealing the enclosing app.
+    codesign --verify --deep --strict "$nested"
 fi
 if [[ ${MELLOW_WITH_GECKO:-0} == 1 ]]; then
     python3 helpers/gecko/build.py macos
