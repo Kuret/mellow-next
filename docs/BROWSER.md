@@ -79,7 +79,7 @@ A new tab from another device appears in the sidebar. Select it to load the page
 
 On Android, Chromium shares a redirected address only when System WebView can confirm the original request was a GET. If it can’t confirm the method, the page still opens. The address stays local until you follow an ordinary link.
 
-Earlier previews with Gecko or WebKitGTK could sync the form result address. In the tests, the form data stayed local. Updating won’t remove addresses that other devices already received. Keep using test data.
+**Earlier previews** · Gecko and WebKitGTK could sync the form result address. In desktop Chromium, if you opened the same address separately and then went Back to the original form result, later address changes could sync. In the tests, the form data stayed local. Updating won’t remove addresses that other devices already received. Keep using test data.
 
 - **A tab closed elsewhere** · Press **Ctrl+Shift+T** on either device to reopen the last address that device had for the tab. To pick an older address, open **History → Recently closed** or **History → Closed** on Android. A close wins over a move or rename. Reopening creates a new tab.
 - **Sync found two different addresses** · Choose **Open page** to load the shared address or **Return to previous page** to keep reading your local copy. The previous page can keep its scroll position and Back history while it stays in memory. Desktop Finder also accepts `> previous page`.
