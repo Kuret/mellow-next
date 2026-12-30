@@ -3,9 +3,12 @@ package app.mellownext.lab
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.text.TextLayoutResult
@@ -152,6 +155,189 @@ class MobileSidebarTest {
             } finally {
                 activity.pause().stop().destroy()
                 state.close()
+            }
+        }
+    }
+
+    @Test
+    fun selectionMultiSelectAndFolderSemanticsAreExposed() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val state = core.collection()
+            try {
+                val homeName = state.side.spaceName
+                val parisId = state.side.rows.first { it.title == "The Paris Review" }.id
+                activity.get().setContent {
+                    MellowTheme(state.prefs.appearance) {
+                        MobileSidebar(state, Modifier.width(348.dp).fillMaxHeight())
+                    }
+                }
+                fun hasClickLabel(label: String) =
+                    SemanticsMatcher("onClickLabel == $label") {
+                        it.config.getOrNull(SemanticsActions.OnClick)?.label == label
+                    }
+
+                compose
+                    .onNodeWithText("MDN Web Docs")
+                    .assertIsSelected()
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                    .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+                compose
+                    .onNodeWithText("The Paris Review")
+                    .assertIsNotSelected()
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                compose
+                    .onNodeWithContentDescription("Ardia")
+                    .assertIsNotSelected()
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+
+                compose
+                    .onNodeWithContentDescription(homeName)
+                    .assertIsSelected()
+                    .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+                compose.onNodeWithContentDescription("Travel").assertIsNotSelected()
+
+                compose
+                    .onNodeWithText("Reading list")
+                    .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Collapse))
+                    .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.Expand))
+                    .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+                    .assert(hasClickLabel("Collapse"))
+                    .performSemanticsAction(SemanticsActions.Collapse)
+                compose.onNodeWithText("MDN Web Docs").assertDoesNotExist()
+                compose
+                    .onNodeWithText("Reading list")
+                    .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.Expand))
+                    .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.Collapse))
+                    .assert(hasClickLabel("Expand"))
+                    .performSemanticsAction(SemanticsActions.Expand)
+                compose.onNodeWithText("MDN Web Docs").assertIsDisplayed()
+
+                compose.runOnIdle { state.toggleMark(parisId) }
+                compose
+                    .onNodeWithText("The Paris Review")
+                    .assertIsOn()
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+                    .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+                compose
+                    .onNodeWithText("Firefox Source Docs")
+                    .assertIsOff()
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+                    .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+                compose
+                    .onNodeWithContentDescription("Ardia")
+                    .assertIsOff()
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+                    .performClick()
+                compose.onNodeWithContentDescription("Ardia").assertIsOn()
+                compose
+                    .onNodeWithText("Reading list")
+                    .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+                    .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+
+                compose.onNodeWithContentDescription("Clear selection").performClick()
+                compose
+                    .onNodeWithText("MDN Web Docs")
+                    .assertIsSelected()
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            } finally {
+                activity.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
+
+    @Test
+    fun spaceKindAndProtectedAffordancesExposeSemantics() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val root = BrowserState(core, profiles = false)
+            val partitions = BrowserPartitions(root)
+            try {
+                val homeName = root.side.spaceName
+                runBlocking {
+                    partitions.open(null, "Field", chromium = false)
+                    val field = partitions.current
+                    val tab = field.core.openUrl("", "https://field.test/")
+                    field.core.describe(tab.id, tab.navigationId, "Field tab")
+                    field.observe()
+                    field.select(tab.id)
+                    field.drain()
+                    partitions.main()
+                    val guarded =
+                        BrowserState(
+                            core.createNamedProtected(
+                                core.beginProtected(),
+                                "Secret",
+                                "Long and unique test phrase",
+                            ),
+                            profiles = false,
+                        )
+                    assertTrue(partitions.enterProtected(root, guarded))
+                }
+                activity.get().setContent {
+                    val state = partitions.current
+                    MellowTheme(state.prefs.appearance) {
+                        key(state) {
+                            MobileSidebar(state, Modifier.width(348.dp).fillMaxHeight())
+                        }
+                    }
+                }
+
+                compose
+                    .onNode(hasText("Secret") and hasClickAction())
+                    .assert(
+                        SemanticsMatcher.expectValue(
+                            SemanticsProperties.StateDescription,
+                            "Protected",
+                        )
+                    )
+                compose
+                    .onNodeWithContentDescription("Lock Space")
+                    .assertIsDisplayed()
+                    .assertHasClickAction()
+                compose.onNodeWithContentDescription("Rendering engine").assertDoesNotExist()
+                compose
+                    .onNodeWithContentDescription("Protected Space 1")
+                    .assertIsSelected()
+                    .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+                compose
+                    .onNodeWithContentDescription("Field")
+                    .assertIsNotSelected()
+                    .assert(
+                        SemanticsMatcher.expectValue(
+                            SemanticsProperties.StateDescription,
+                            "Isolated",
+                        )
+                    )
+                compose
+                    .onNodeWithContentDescription(homeName)
+                    .assertIsNotSelected()
+                    .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+
+                compose.onNodeWithContentDescription("Field").performClick()
+                compose
+                    .onNode(hasText("Field") and hasClickAction())
+                    .assert(
+                        SemanticsMatcher.expectValue(
+                            SemanticsProperties.StateDescription,
+                            "Isolated",
+                        )
+                    )
+                compose
+                    .onNodeWithContentDescription("Field")
+                    .assertIsSelected()
+                    .assert(
+                        SemanticsMatcher.expectValue(
+                            SemanticsProperties.StateDescription,
+                            "Isolated",
+                        )
+                    )
+                compose.onNodeWithContentDescription("Rendering engine").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Lock Space").assertDoesNotExist()
+            } finally {
+                activity.pause().stop().destroy()
+                partitions.close()
             }
         }
     }

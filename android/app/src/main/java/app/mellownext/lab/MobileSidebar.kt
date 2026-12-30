@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -124,8 +125,9 @@ internal fun SiteSymbol(
 @Composable
 private fun Tile(state: BrowserState, item: Item, modifier: Modifier, drag: TabDrag) {
     val p = LocalShades.current
+    val multi = state.selection.enabled
     val marked = item.id in state.selection.ids
-    val active = marked || (!state.selection.enabled && item.id == state.selected)
+    val active = marked || (!multi && item.id == state.selected)
     val shape = RoundedCornerShape(13.dp)
     Box(
         modifier
@@ -135,10 +137,13 @@ private fun Tile(state: BrowserState, item: Item, modifier: Modifier, drag: TabD
             .border(1.dp, if (active) p.accent.copy(alpha = .6f) else p.edge, shape)
             .semantics {
                 contentDescription = item.title
-                selected = active
+                if (multi) toggleableState = if (marked) ToggleableState.On else ToggleableState.Off
+                else selected = active
             }
             .dragSlot(drag, state, item, true)
-            .clickable(role = Role.Button) { state.onSidebarRow(drag.space) { tapTab(item.id) } },
+            .clickable(role = if (multi) Role.Checkbox else Role.Button) {
+                state.onSidebarRow(drag.space) { tapTab(item.id) }
+            },
         contentAlignment = Alignment.Center,
     ) {
         if (marked) Glyph(R.drawable.ic_check, size = 20.dp, color = p.accent)
@@ -155,6 +160,7 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
     val title = row?.title ?: page?.title ?: return
     val folder = row?.folder == true
     val folded = id in state.folded
+    val multi = state.selection.enabled && row != null && !folder
     val depth = row?.depth?.toInt()?.coerceAtMost(5) ?: 0
     val shape = RoundedCornerShape(12.dp)
     Row(
@@ -163,14 +169,36 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
             .clip(shape)
             .background(if (active) p.active else Color.Transparent)
             .then(if (marked) Modifier.border(1.dp, p.accent, shape) else Modifier)
-            .semantics { selected = active }
+            .semantics {
+                when {
+                    folder ->
+                        if (folded)
+                            expand {
+                                state.onSidebarRow(drag.space) { this.collapse(id) }
+                                true
+                            }
+                        else
+                            collapse {
+                                state.onSidebarRow(drag.space) { this.collapse(id) }
+                                true
+                            }
+                    multi ->
+                        toggleableState = if (marked) ToggleableState.On else ToggleableState.Off
+                    else -> selected = active
+                }
+            }
             .then(
                 if (row != null)
-                    Modifier.dragSlot(drag, state, row).clickable(role = Role.Button) {
-                        state.onSidebarRow(drag.space) {
-                            if (folder) collapse(id) else tapTab(id)
+                    Modifier.dragSlot(drag, state, row)
+                        .clickable(
+                            role = if (multi) Role.Checkbox else Role.Button,
+                            onClickLabel =
+                                if (folder) (if (folded) "Expand" else "Collapse") else null,
+                        ) {
+                            state.onSidebarRow(drag.space) {
+                                if (folder) collapse(id) else tapTab(id)
+                            }
                         }
-                    }
                 else
                     Modifier.combinedClickable(
                         role = Role.Button,
@@ -236,8 +264,7 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
             Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 Glyph(
                     if (folded) R.drawable.ic_chevron_right else R.drawable.ic_chevron_down,
-                    if (folded) "Expand" else "Collapse",
-                    17.dp,
+                    size = 17.dp,
                 )
             }
         } else if (state.selection.enabled) {
@@ -454,7 +481,16 @@ private fun Footer(state: BrowserState, spaces: List<SpaceChoice>, index: Int) {
                 Box(
                     Modifier.size(48.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .semantics { selected = active }
+                        .semantics {
+                            selected = active
+                            when (space.kind) {
+                                SpaceKind.ISOLATED -> stateDescription = "Isolated"
+                                SpaceKind.PROTECTED ->
+                                    if (!space.label.contains("Protected", ignoreCase = true))
+                                        stateDescription = "Protected"
+                                SpaceKind.ORDINARY -> Unit
+                            }
+                        }
                         .clickable(role = Role.Button) { state.chooseVisible(space) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -548,6 +584,12 @@ private fun SpacePager(
                         Modifier.weight(1f)
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
+                            .semantics {
+                                when {
+                                    state.protectedSpace -> stateDescription = "Protected"
+                                    state.partition != null -> stateDescription = "Isolated"
+                                }
+                            }
                             .clickable(role = Role.Button) { state.show(Card.Space, side.spaceId) }
                             .padding(start = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(9.dp),
