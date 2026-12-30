@@ -33,8 +33,8 @@ enum ZenTransfer: Sendable {
   case problem(String)
 
   private static func bounded(_ selected: URL, limit: Int) throws -> Data {
-    // The same reference is read again in a protected Space. Its size must
-    // not come from the earlier read.
+    // The same reference is read again for a second file or a protected
+    // Space. Its size must not come from the earlier read.
     var url = selected
     url.removeAllCachedResourceValues()
     let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
@@ -56,7 +56,8 @@ enum ZenTransfer: Sendable {
   }
 
   // Files can return a document that another app or a file provider still
-  // owns. Read it under its own scope and a coordinated claim.
+  // owns. Read each one under its own scope and a coordinated claim, and
+  // release both before the next file.
   private static func source(_ url: URL, limit: Int) throws -> Data {
     guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
     #if canImport(Darwin)
@@ -77,35 +78,57 @@ enum ZenTransfer: Sendable {
     #endif
   }
 
-  static func read(_ url: URL, session: Session) -> ZenTransfer {
+  /// One sidebar snapshot, or that snapshot and a session file in either
+  /// order. Every call reads the files again. Only the URLs outlive it.
+  static func read(_ files: [URL], replacing: String? = nil, session: Session) -> ZenTransfer {
+    let pair = files.count == 2
     do {
-      var data = try source(url, limit: Int(zenFileLimit()))
+      guard let first = files.first, files.count <= 2 else { return .problem(tooMany) }
+      let limit = Int(zenFileLimit())
+      var data = try source(first, limit: limit)
       defer { data.resetBytes(in: data.startIndex..<data.endIndex) }
-      return .review(try session.reviewZen(bytes: data))
+      guard pair else { return .review(try session.reviewZen(bytes: data)) }
+      var extra = try source(files[1], limit: limit)
+      defer { extra.resetBytes(in: extra.startIndex..<extra.endIndex) }
+      return .review(try session.reviewZenPair(first: data, second: extra, replacing: replacing))
     } catch let error as LabError { return .problem(error.userMessage) } catch CocoaError
       .fileReadTooLarge
-    { return .problem("Choose a Zen snapshot up to 32 MB.") } catch {
-      return .problem("Couldn’t read this file. Choose a Zen session snapshot.")
+    {
+      return .problem(
+        pair ? "Choose files up to 32 MB each." : "Choose a Zen snapshot up to 32 MB.")
+    } catch {
+      return .problem(
+        pair
+          ? "Couldn’t read one of these files. Try again."
+          : "Couldn’t read this file. Choose a Zen session snapshot.")
     }
   }
+
+  static let tooMany = "Choose the Zen snapshot alone or with one session file."
 }
 
 extension Browsing {
   func cancelTransfer() {
-    zenSource = nil
+    zenFiles = []
     if case .review(let report) = transfer { session.cancelZen(ticket: report.ticket) }
     transfer = nil
   }
 
-  func reviewZen(_ file: URL) {
-    guard !side.locked, preview == nil, file.isFileURL else { return }
+  func reviewZen(_ files: [URL]) {
+    guard !side.locked, preview == nil, !files.isEmpty, files.allSatisfy(\.isFileURL) else {
+      return
+    }
     cancelTransfer()
     sheet = .importZen
-    loadZen(file) { ZenTransfer.read(file, session: $0) }
+    guard files.count <= 2 else {
+      transfer = .problem(ZenTransfer.tooMany)
+      return
+    }
+    loadZen(files) { ZenTransfer.read(files, session: $0) }
   }
 
   private func loadZen(
-    _ source: URL?, work: @escaping @Sendable (Session) -> ZenTransfer
+    _ files: [URL]?, work: @escaping @Sendable (Session) -> ZenTransfer
   ) {
     let id = UUID()
     transfer = .loading(id)
@@ -115,8 +138,12 @@ extension Browsing {
         if case .review(let report) = result { session.cancelZen(ticket: report.ticket) }
         return
       }
-      if !separate, case .review(let report) = result, report.protectedNote != nil {
-        zenSource = source
+      // A protected Space receives its files from the ordinary review and
+      // keeps no reference to them.
+      if case .review = result {
+        if let files, !protectedSpace { zenFiles = files }
+      } else {
+        zenFiles = []
       }
       transfer = result
     }
@@ -138,12 +165,13 @@ extension Browsing {
   }
 
   func protectZen(_ entry: ProtectedEntry? = nil) {
-    guard sheet == .importZen, !side.locked, let access, let file = zenSource,
+    guard sheet == .importZen, !side.locked, let access, !zenFiles.isEmpty,
       case .review(let report) = transfer, report.protectedNote != nil
     else { return }
+    let files = zenFiles
     sheet = nil
     reveal = false
-    access.start(entry, snapshot: file)
+    access.start(entry, snapshots: files)
   }
 
   func importZen(_ current: Set<String>) {

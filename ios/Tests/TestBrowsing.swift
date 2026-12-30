@@ -338,11 +338,11 @@ func exerciseBrowser() async throws {
     """.utf8)
   try bytes.write(to: source)
   let count = browser.side.spaces.count
-  browser.reviewZen(source)
+  browser.reviewZen([source])
   browser.sheet = nil
   await browser.drain()
   precondition(browser.transfer == nil && browser.side.spaces.count == count)
-  browser.reviewZen(source)
+  browser.reviewZen([source])
   await browser.drain()
   guard case .review(let report) = browser.transfer else { fatalError("Missing import review") }
   precondition(report.pins.count == 1 && report.tabs == 1 && report.essentials == 1)
@@ -352,7 +352,7 @@ func exerciseBrowser() async throws {
     fatalError("A cancelled review was accepted.")
   } catch let error as LabError { precondition(error.userMessage.contains("Review")) }
   let pages = browser.pages.count
-  browser.reviewZen(source)
+  browser.reviewZen([source])
   await browser.drain()
   browser.importZen([report.pins.first!.tab])
   await browser.drain()
@@ -369,7 +369,7 @@ func exerciseBrowser() async throws {
   let backup = try session.beforeImport(space: reading)
   let final = try Data(contentsOf: source)
   precondition(backup == nil && final == bytes && browser.side.spaces.count == count + 1)
-  browser.reviewZen(source)
+  browser.reviewZen([source])
   await browser.drain()
   guard case .review(let same) = browser.transfer else { fatalError("Missing repeated review") }
   precondition(!same.canImport && same.existing == 3)
@@ -379,7 +379,7 @@ func exerciseBrowser() async throws {
   let file = try FileHandle(forWritingTo: large)
   try file.truncate(atOffset: UInt64(zenFileLimit()) + 1)
   try file.close()
-  browser.reviewZen(large)
+  browser.reviewZen([large])
   await browser.drain()
   guard case .problem(let message) = browser.transfer else { fatalError("Oversized file accepted") }
   precondition(message.contains("32 MB"))
@@ -1076,17 +1076,17 @@ private func exerciseZenPartitions() async throws {
   try bytes.write(to: source)
   guard let access = ordinary.access else { fatalError("Missing Space access") }
   defer { ordinary.dispose() }
-  ordinary.reviewZen(source)
+  ordinary.reviewZen([source])
   await ordinary.drain()
   guard case .review(let report) = ordinary.transfer else { fatalError("Missing review") }
   precondition(report.sources.isEmpty && report.pins.isEmpty && report.tabs == 0)
-  precondition(ordinary.zenSource == source)
+  precondition(ordinary.zenFiles == [source])
   ordinary.protectZen()
   guard let canceled = access.prompt else { fatalError("Missing prompt") }
-  precondition(canceled.snapshot == source && ordinary.zenSource == nil && ordinary.sheet == nil)
+  precondition(canceled.snapshots == [source] && ordinary.zenFiles.isEmpty && ordinary.sheet == nil)
   access.close()
-  precondition(canceled.snapshot == nil)
-  ordinary.reviewZen(source)
+  precondition(canceled.snapshots.isEmpty)
+  ordinary.reviewZen([source])
   await ordinary.drain()
   ordinary.protectZen()
   guard let request = access.prompt else { fatalError("Missing prompt") }
@@ -1098,7 +1098,7 @@ private func exerciseZenPartitions() async throws {
   guard let child = access.child else { fatalError("Missing protected review") }
   await child.drain()
   guard case .review(let locked) = child.transfer else { fatalError("Missing source list") }
-  precondition(request.snapshot == nil && child.zenSource == nil)
+  precondition(request.snapshots.isEmpty && child.zenFiles.isEmpty)
   precondition(!locked.canImport && locked.sources.count == 2)
   precondition(locked.sources[1].label == "Locked Space 1 · Itinerary")
   child.selectZenSource(1)
@@ -1120,7 +1120,7 @@ private func exerciseZenPartitions() async throws {
   access.open(nil, title: "Work", from: ordinary)
   await ordinary.drain()
   guard let work = access.isolated else { fatalError("Missing isolated window") }
-  work.reviewZen(source)
+  work.reviewZen([source])
   await work.drain()
   guard case .review(let choices) = work.transfer else { fatalError("Missing containers") }
   precondition(choices.sources.count == 1 && choices.sources[0].label == "Container 4")
@@ -1128,7 +1128,7 @@ private func exerciseZenPartitions() async throws {
   work.sheet = nil
   await work.drain()
   precondition(work.transfer == nil && work.side.rows.isEmpty)
-  work.reviewZen(source)
+  work.reviewZen([source])
   await work.drain()
   work.selectZenSource(0)
   await work.drain()

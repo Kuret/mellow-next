@@ -283,7 +283,7 @@ final class Browsing {
   var localCopy: LocalTabCopy?
   var localRequest: UUID?
   var transfer: ZenTransfer?
-  var zenSource: URL?
+  var zenFiles: [URL] = []
   @ObservationIgnored weak var offeredLink: PageLink?
   let capture = SiteCapture()
   let icons = SiteIcons()

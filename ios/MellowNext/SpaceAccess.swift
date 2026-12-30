@@ -11,19 +11,21 @@ final class PasswordRequest {
   var ticket: String?
 
   private(set) var title: String
-  private(set) var snapshot: URL?
+  private(set) var snapshots: [URL]
   private(set) var link: Address?
 
-  init(entry: ProtectedEntry?, title: String = "", snapshot: URL? = nil, link: Address? = nil) {
+  init(
+    entry: ProtectedEntry?, title: String = "", snapshots: [URL] = [], link: Address? = nil
+  ) {
     self.entry = entry
     self.title = title
-    self.snapshot = snapshot
+    self.snapshots = snapshots
     self.link = link
   }
 
   func clear() {
     title = ""
-    snapshot = nil
+    snapshots = []
     link = nil
     password = ""
     first = nil
@@ -138,7 +140,7 @@ final class SpaceAccess {
     self.root = root
   }
 
-  func start(_ entry: ProtectedEntry? = nil, title: String = "", snapshot: URL? = nil) {
+  func start(_ entry: ProtectedEntry? = nil, title: String = "", snapshots: [URL] = []) {
     guard prompt == nil, child == nil, isolated == nil, !root.sidebar().locked else { return }
     request = nil
     if let entry, let known = parked[entry.id], known.protectedSpace,
@@ -146,10 +148,10 @@ final class SpaceAccess {
     {
       known.refresh()
       child = enteredSpace(known)
-      if let snapshot { known.reviewZen(snapshot) }
+      if !snapshots.isEmpty { known.reviewZen(snapshots) }
       return
     }
-    prompt = PasswordRequest(entry: entry, title: title, snapshot: snapshot)
+    prompt = PasswordRequest(entry: entry, title: title, snapshots: snapshots)
   }
 
   func open(_ id: String?, title: String, from parent: Browsing) {
@@ -301,7 +303,7 @@ final class SpaceAccess {
         try? session.lock()
         return
       }
-      let snapshot = request.snapshot
+      let snapshots = request.snapshots
       let link = request.link
       request.clear()
       prompt = nil
@@ -314,7 +316,7 @@ final class SpaceAccess {
       if remember && window.dataStore == nil {
         window.message = "Space created. Couldn’t save site data. Check Settings."
       }
-      if let snapshot { window.reviewZen(snapshot) }
+      if !snapshots.isEmpty { window.reviewZen(snapshots) }
       if let link, let entry = request.entry {
         window.offered = IncomingLink(link, in: window, protectedLabel: entry.label)
         window.sheet = .keep

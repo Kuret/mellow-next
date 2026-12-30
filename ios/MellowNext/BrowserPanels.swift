@@ -444,9 +444,11 @@ private struct PreferencesView: View {
         }
       }
     }
-    .fileImporter(isPresented: $chooseZen, allowedContentTypes: [.data]) { result in
+    .fileImporter(
+      isPresented: $chooseZen, allowedContentTypes: [.data], allowsMultipleSelection: true
+    ) { result in
       switch result {
-      case .success(let file): browser.reviewZen(file)
+      case .success(let files): browser.reviewZen(files)
       case .failure:
         browser.sheet = nil
         browser.message = "Couldn’t open the selected snapshot."

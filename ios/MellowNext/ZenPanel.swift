@@ -5,6 +5,16 @@ struct ZenPanel: View {
   @State private var current = Set<String>()
   @State private var deleteCopy = false
 
+  @ViewBuilder private func collected(_ millis: UInt64?) -> some View {
+    if let millis, millis < 253_402_300_800_000 {
+      Text(
+        Date(timeIntervalSince1970: Double(millis) / 1000).formatted(
+          date: .long, time: .shortened)
+      )
+      .foregroundStyle(.secondary)
+    }
+  }
+
   private func addressChoice(_ pin: ZenPin, latest: Bool) -> some View {
     let checked = current.contains(pin.tab) == latest
     return Button {
@@ -64,13 +74,7 @@ struct ZenPanel: View {
   private func review(_ report: ZenReport) -> some View {
     List {
       Section {
-        if let millis = report.collectedMs, millis < 253_402_300_800_000 {
-          Text(
-            Date(timeIntervalSince1970: Double(millis) / 1000).formatted(
-              date: .long, time: .shortened)
-          )
-          .foregroundStyle(.secondary)
-        }
+        collected(report.collectedMs)
         if let target = report.destination {
           if let source = report.source {
             LabeledContent("Source", value: source)
@@ -88,6 +92,12 @@ struct ZenPanel: View {
       } header: {
         Text(report.canImport ? "New items" : "Nothing new to import")
       }
+      if let added = report.openTabs {
+        Section("Session file") {
+          collected(report.openCollectedMs)
+          LabeledContent("New tabs", value: String(added))
+        }
+      }
       if report.existing > 0 || report.protectedNote != nil || report.skippedNote != nil {
         Section("Skipped") {
           if report.existing > 0 {
@@ -97,14 +107,15 @@ struct ZenPanel: View {
           if let note = report.skippedNote { Text(note) }
         }
       }
-      if browser.zenSource != nil {
+      if !browser.separate && report.protectedNote != nil && !browser.zenFiles.isEmpty {
         Section {
           NavigationLink("Review in a protected Space") { destinations }
         } footer: {
           Text("For containers, open an isolated Space and choose Import from Zen there.")
         }
       }
-      if report.onlyPins {
+      // With a session file the open tabs were read, so the hint is stale.
+      if report.onlyPins && report.openTabs == nil {
         Text(
           "The only new tabs were pinned in Zen. Zen may have saved ordinary tabs in a separate session file."
         )
