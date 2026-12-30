@@ -307,6 +307,7 @@ function startView({ extension, action }, owners) {
       if (muted || hidden) applySound();
     }
     emit({ Address: { url, share, same_document: sameDocument } });
+    if (!sameDocument) input.committed(committedWindowId);
     view.wake();
     loadStatus();
   }

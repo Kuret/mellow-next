@@ -159,6 +159,7 @@ impl Site {
                         "/read-controls" => include_bytes!("web/read-controls.html").to_vec(),
                         "/sign-in" => sign_in::form(&remote).into_bytes(),
                         "/sign-in-frame" => sign_in::FRAME.as_bytes().to_vec(),
+                        "/sign-in-autofocus" => sign_in::AUTOFOCUS.as_bytes().to_vec(),
                         "/fields-frame" => b"<!doctype html><style>body{margin:0}</style><iframe src=/lagged-fields width=720 height=460 style=border:none></iframe>".to_vec(),
                         "/lagged-fields" | "/busy-fields" | "/key-fields" | "/slow-keys" | "/file-fields" => input_order::LAGGED_FIELDS.as_bytes().to_vec(),
                         "/fields" => br#"<!doctype html><meta charset=utf-8><title>Fields</title>

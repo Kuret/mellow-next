@@ -12,8 +12,25 @@ function makeInput(view, protection, tools, beforeDispatch) {
   let delivery = null;
   let field = null;
   let nextField = 0;
+  let committedDocument = null;
+
+  // Autofocus can precede the reply to the parent’s IsGet query. Retain
+  // that focus, but never offer its handle to the previous address.
+  function publishField() {
+    if (
+      !field ||
+      field.id ||
+      committedDocument == null ||
+      field.owner !== browser.browsingContext.currentWindowGlobal ||
+      field.owner.innerWindowId !== committedDocument ||
+      nextField >= 0xffffffff
+    )
+      return;
+    field.id = ++nextField;
+    emit({ SignInField: field.id });
+  }
   function clearField() {
-    if (field) emit({ SignInField: null });
+    if (field?.id) emit({ SignInField: null });
     field = null;
   }
   async function deliver(
@@ -80,8 +97,9 @@ function makeInput(view, protection, tools, beforeDispatch) {
         data > 0 &&
         nextField < 0xffffffff
       ) {
-        field = { owner: source, local: data, id: ++nextField };
-        emit({ SignInField: field.id });
+        if (field?.owner !== source) clearField();
+        field = { owner: source, local: data, id: 0 };
+        publishField();
       } else clearField();
     } else if (name === "Paint") {
       view.invalidate();
@@ -194,7 +212,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
         const root = browser.browsingContext;
         const focused = Services.focus.focusedContentBrowsingContext;
         if (
-          !field ||
+          !field?.id ||
           field.id !== request.field ||
           field.owner !== root.currentWindowGlobal ||
           (focused?.top === root && focused !== root) ||
@@ -352,9 +370,18 @@ function makeInput(view, protection, tools, beforeDispatch) {
       // the document, and a real navigation cancels it at location change.
       permittedUntil = contextUntil = 0;
     },
+    committed(windowId) {
+      committedDocument = windowId;
+      publishField();
+    },
     reset() {
       cancel();
-      clearField();
+      committedDocument = null;
+      if (
+        field?.id ||
+        field?.owner !== browser.browsingContext.currentWindowGlobal
+      )
+        clearField();
       view.menu.hide();
       selection = hover = "";
       cursor = "Default";

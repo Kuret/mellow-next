@@ -168,3 +168,39 @@ fn browser_queued_sign_in_waits_for_focus() -> Result<()> {
 fn gecko_queued_sign_in_waits_for_focus() -> Result<()> {
     immediate(Tab::gecko)
 }
+pub(super) const AUTOFOCUS: &str = r#"<!doctype html><title>Login</title>
+<input autofocus autocomplete=off onfocus="document.title='Focused'"
+oninput="document.title='Typed '+this.value">"#;
+
+#[test]
+#[ignore = "requires Gecko"]
+fn gecko_sign_in_can_use_autofocus_after_reload() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/sign-in-autofocus", site.origin);
+    let mut tab = Tab::gecko(&url)?;
+    tab.host.web(A::Focus(true));
+    let mut last = None;
+    for run in 0..20 {
+        if run > 0 {
+            tab.seen.clear();
+            tab.host.web(A::Reload { fresh: false });
+        }
+        tab.address(&url, true)?;
+        tab.title("Focused")?;
+        tab.wait(|e| matches!(e, E::Loading { running: false, .. }))?;
+        thread::sleep(Duration::from_millis(100));
+        tab.seen.extend(tab.host.events());
+        let signal = tab.seen.iter().rev().find_map(|e| match e {
+            E::SignInField(field) => Some(*field),
+            _ => None,
+        });
+        let Some(Some(id)) = signal else {
+            bail!("Autofocus was lost on load {run}: {:?}", tab.seen)
+        };
+        ensure!(Some(id) != last);
+        ensure!(tab.host.sign_in(id, A::Text("x".into())));
+        tab.title("Typed x")?;
+        last = Some(id);
+    }
+    Ok(())
+}

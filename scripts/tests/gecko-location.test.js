@@ -19,25 +19,53 @@ function fixture() {
   const events = [];
   const browser = { browsingContext: {} };
   const flags = { LOCATION_CHANGE_SAME_DOCUMENT: 1 };
-  const progress = vm.runInNewContext(section + "\nprogress", {
-    browser,
-    Ci: { nsIWebProgressListener: flags },
-    web: () => true,
-    navigation: 0,
-    previousTitle: "",
-    closed: false,
-    muted: false,
-    hidden: false,
-    input: { cancel() {}, reset() {} },
-    media: null,
-    icon() {},
-    reader: { changed() {} },
-    find: { reset() {} },
-    view: { wake() {} },
-    emit({ Address }) {
-      if (Address) events.push(structuredClone(Address));
+  let report;
+  const order = fs.readFileSync(
+    path.resolve(__dirname, "../../helpers/gecko/order.js"),
+    "utf8",
+  );
+  const input = fs.readFileSync(
+    path.resolve(__dirname, "../../helpers/gecko/input.js"),
+    "utf8",
+  );
+  const progress = vm.runInNewContext(
+    [
+      order,
+      input,
+      "const input = makeInput(view, {}, {}, () => {});",
+      section,
+      "progress",
+    ].join("\n"),
+    {
+      browser,
+      Ci: { nsIWebProgressListener: flags },
+      web: () => true,
+      navigation: 0,
+      previousTitle: "",
+      closed: false,
+      muted: false,
+      hidden: false,
+      gBrowser: { selectedBrowser: browser },
+      ChromeUtils: {
+        importESModule: () => ({
+          listenToPage(_, listener) {
+            report = listener;
+          },
+        }),
+      },
+      window: { setTimeout, clearTimeout },
+      performance,
+      media: null,
+      icon() {},
+      reader: { changed() {} },
+      find: { reset() {} },
+      view: { active: browser, wake() {}, menu: { hide() {} } },
+      emit({ Address, SignInField }) {
+        if (Address) events.push(structuredClone(Address));
+        if (SignInField !== undefined) events.push(SignInField);
+      },
     },
-  });
+  );
   async function visit(innerWindowId, path, sendQuery, same = false) {
     // Use a new JS wrapper even when the underlying document is unchanged.
     browser.browsingContext.currentWindowGlobal = {
@@ -53,7 +81,14 @@ function fixture() {
       same ? flags.LOCATION_CHANGE_SAME_DOCUMENT : 0,
     );
   }
-  return { visit, events };
+  const focus = (serial) =>
+    report(
+      browser,
+      "SignInField",
+      serial,
+      browser.browsingContext.currentWindowGlobal,
+    );
+  return { visit, events, focus };
 }
 
 test("a same-document navigation reuses only its own method decision", async () => {
@@ -92,4 +127,44 @@ test("a late method reply cannot change the new document at the same URL", async
   assert.equal(events.length, 1);
   assert.equal(events[0].share, false);
   assert.equal(events[0].same_document, false);
+});
+test("autofocus is available only after its own address commits", async () => {
+  const { visit, events, focus } = fixture();
+  await visit(11, "home", () => true);
+  focus(1);
+  assert.equal(events.at(-1), 1);
+  events.length = 0;
+  let finish;
+  const reload = visit(
+    12,
+    "home",
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  focus(1);
+  assert.deepEqual(events, [null]);
+  finish(true);
+  await reload;
+  assert.equal(events[1].url, "https://example.test/home");
+  assert.equal(events[2], 2);
+  assert.equal(events.length, 3);
+});
+
+test("a blurred or superseded document cannot publish pending autofocus", async () => {
+  const { visit, events, focus } = fixture();
+  const first = visit(11, "home", () => true);
+  focus(1);
+  focus(null);
+  await first;
+  assert.equal(events.length, 1);
+  const old = visit(12, "other", () => true);
+  focus(2);
+  await visit(13, "other", () => true);
+  await old;
+  assert.equal(events.length, 2);
+  assert.equal(events[1].url, "https://example.test/other");
+  focus(3);
+  assert.equal(events[2], 1);
 });
