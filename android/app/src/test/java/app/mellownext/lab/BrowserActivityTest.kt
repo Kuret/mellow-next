@@ -1222,6 +1222,7 @@ class BrowserActivityTest {
             }
             val nextTicket = requireNotNull(activity.owner.partitions?.root?.imports?.report).ticket
             assertNotEquals(originalTicket, nextTicket)
+            compose.onNode(hasText("Current") and isSelected()).assertExists()
             compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
             compose.onNodeWithText("Import").performClick()
             waitForCore {

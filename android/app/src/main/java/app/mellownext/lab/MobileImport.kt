@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mellownext.core.Sidebar
+import app.mellownext.core.ZenPin
 import app.mellownext.core.ZenReport
 import java.time.Instant
 import java.time.ZoneId
@@ -232,9 +233,10 @@ private fun ColumnScope.Review(
 ) {
     val p = LocalShades.current
     var which by remember(r.ticket) { mutableIntStateOf(0) }
-    var current by remember(r.ticket) { mutableStateOf(emptySet<String>()) }
-    val ordinaryPins =
-        remember(r.ticket) { r.pins.filterNot { it.essential }.map { it.tab }.toSet() }
+    // The session picker rereads the snapshot. Match the complete pair of
+    // addresses, since a tab can have navigated under the same ID.
+    var current by remember { mutableStateOf(emptySet<ZenPin>()) }
+    val ordinaryPins = remember(r.ticket) { r.pins.filterNot { it.essential }.toSet() }
     Column(
         Modifier.weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
@@ -309,8 +311,7 @@ private fun ColumnScope.Review(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (pin.essential) "Address for this Essential"
-                        else "Address for this pin",
+                        if (pin.essential) "Address for this Essential" else "Address for this pin",
                         Modifier.weight(1f),
                         color = p.ink,
                         fontSize = 14.sp,
@@ -331,11 +332,11 @@ private fun ColumnScope.Review(
                     }
                 }
                 Column(Modifier.selectableGroup().padding(bottom = 6.dp)) {
-                    AddressChoice("Pinned", pin.pinnedUrl, pin.tab !in current) {
-                        current -= pin.tab
+                    AddressChoice("Pinned", pin.pinnedUrl, pin !in current) {
+                        current -= pin
                     }
-                    AddressChoice("Current", pin.currentUrl, pin.tab in current) {
-                        current += pin.tab
+                    AddressChoice("Current", pin.currentUrl, pin in current) {
+                        current += pin
                     }
                 }
             }
@@ -378,7 +379,9 @@ private fun ColumnScope.Review(
         TextButton(onClick = { state.dismiss() }) { Text(if (r.canImport) "Cancel" else "Done") }
         if (r.canImport)
             Button(
-                onClick = { state.imports.confirm(current) },
+                onClick = {
+                    state.imports.confirm(r.pins.filter { it in current }.map { it.tab }.toSet())
+                },
                 enabled = !state.imports.adding,
                 shape = RoundedCornerShape(13.dp),
             ) {
