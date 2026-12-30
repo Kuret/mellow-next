@@ -69,6 +69,7 @@ extension Panel {
     case .split: "Split with"
     case .close: "Unsaved changes"
     case .confirmClose(let request): request.title
+    case .confirmLock: "Lock this Space?"
     }
   }
 }
@@ -889,6 +890,15 @@ struct BrowserPanels: View {
           browser.close(id, confirmed: true)
         }
       }
+    case .confirmLock:
+      Form {
+        Text(
+          browser.protectedSpace
+            ? "Locking closes all pages in this Space and discards unsaved edits. You’ll need the password to unlock it."
+            : "Locking closes all pages in this Space and discards unsaved edits. You can reopen it without a password."
+        )
+        Button("Lock Space", role: .destructive) { browser.confirmLock() }
+      }
     case .history:
       let visits = browser.session.recent()
       let saved = browser.session.savedTabs(space: browser.side.spaceId)
@@ -932,7 +942,9 @@ struct BrowserPanels: View {
       bodyPanel.navigationTitle(panel.name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            Button(panel == .keep || panel == .copyLocal ? "Cancel" : "Done") {
+            Button(
+              panel == .keep || panel == .copyLocal || panel == .confirmLock ? "Cancel" : "Done"
+            ) {
               browser.sheet = nil
             }
           }

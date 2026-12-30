@@ -20,6 +20,7 @@ enum Panel: Hashable, Identifiable {
   case confirmMove(AddressMove)
   case close(String)
   case confirmClose(CloseReview)
+  case confirmLock
   var id: Panel { self }
 }
 
@@ -1113,6 +1114,23 @@ final class Browsing {
 
   func input() {
     if live && protectedSpace && !session.protectedInput() { lockWindow?() }
+  }
+
+  /// For the Lock Space buttons and shortcut. Automatic locks call
+  /// SpaceAccess directly and also end this confirmation.
+  func requestLock() {
+    guard live, separate, let access = linkAccess, access.current === self else { return }
+    if hasLocalEdits {
+      sheet = .confirmLock
+    } else {
+      access.lock(self)
+    }
+  }
+
+  func confirmLock() {
+    guard live, sheet == .confirmLock else { return }
+    sheet = nil
+    linkAccess?.lock(self)
   }
 
   func hide(confirmed: Bool = false) {

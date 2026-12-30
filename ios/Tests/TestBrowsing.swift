@@ -454,6 +454,7 @@ func exerciseBrowser() async throws {
   try await exerciseSpaceRow()
   try await exerciseLongSpaceRow()
   try await exerciseSpaceKeys()
+  try await exerciseLockRequest()
   try await exerciseSiteReset()
   try await exerciseProtectedSiteStorage()
   try await exerciseRestoredDrafts()
@@ -3003,6 +3004,107 @@ private func exerciseSpaceKeys() async throws {
   precondition(ordinary.activeSpace == trail)
   ordinary.stepSpace()
   precondition(ordinary.activeSpace == home && access.child == nil && access.prompt == nil)
+}
+
+@MainActor
+private func exerciseLockRequest() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let ordinary = Browsing(session: root)
+  defer { ordinary.dispose() }
+  guard let access = ordinary.access else { fatalError("Missing Space access") }
+
+  func load(_ url: String, in window: Browsing) async -> BrowserPage {
+    window.submit(url)
+    await window.drain()
+    guard let page = window.active else { fatalError("Missing page") }
+    window.commit(page, url: page.url, share: true)
+    window.finished(page, title: "Notes", success: true)
+    await window.drain()
+    return page
+  }
+
+  let draft = await load("https://lake.test", in: ordinary)
+  draft.input()
+  ordinary.requestLock()
+  precondition(ordinary.sheet == nil && !draft.closed && !ordinary.side.locked)
+
+  // Without local edits, Lock Space takes effect at once. An edit in
+  // another Space does not count.
+  let id: String
+  do {
+    access.open(nil, title: "Journal", from: ordinary)
+    await ordinary.drain()
+    guard let first = access.isolated else { fatalError("Missing isolated window") }
+    id = first.activeSpace
+    let saved = await load("https://journal.test", in: first)
+    precondition(!first.hasLocalEdits && ordinary.hasLocalEdits)
+    first.requestLock()
+    precondition(first.sheet == nil && saved.closed && access.current === ordinary)
+  }
+
+  access.open(id, title: "", from: ordinary)
+  await ordinary.drain()
+  guard let journal = access.isolated else { fatalError("Missing reopened window") }
+  let note = await load("https://journal.test/draft", in: journal)
+  note.input()
+  journal.requestLock()
+  precondition(journal.sheet == .confirmLock && access.current === journal && !note.closed)
+  journal.sheet = nil
+  journal.confirmLock()
+  precondition(access.current === journal && journal.active === note && note.edited)
+
+  // A peer closes the tab. Its draft still needs a confirmation while
+  // another tab is selected.
+  try journal.session.closeTab(tab: note.tab)
+  journal.refresh()
+  precondition(journal.recovered.count == 1 && note.local && !note.closed)
+  journal.message = nil
+  let other = await load("https://journal.test/other", in: journal)
+  precondition(!other.edited && journal.active === other)
+  journal.requestLock()
+  precondition(journal.sheet == .confirmLock && !note.closed && !other.closed)
+  journal.confirmLock()
+  precondition(journal.sheet == nil && note.closed && other.closed)
+  precondition(access.current === ordinary && !draft.closed && draft.edited)
+  precondition(!ordinary.visibleSpaces.contains { $0.id == id })
+
+  // An open confirmation never holds up an automatic lock.
+  let phrase = "cedar trees under the snow"
+  do {
+    access.start(title: "Diary")
+    guard let setup = access.prompt else { fatalError("Missing password prompt") }
+    for _ in 1...2 {
+      setup.password = phrase
+      await access.submit(setup)
+    }
+    guard let diary = access.child else { fatalError("Missing protected window") }
+    let entry = await load("https://diary.test", in: diary)
+    entry.input()
+    diary.requestLock()
+    access.poll()
+    precondition(diary.sheet == .confirmLock && access.child === diary && !entry.closed)
+    access.close()
+    precondition(diary.sheet == nil && diary.side.locked && entry.closed && access.child == nil)
+    diary.confirmLock()
+    diary.requestLock()
+    precondition(diary.sheet == nil && access.current === ordinary)
+  }
+
+  access.start(root.protectedSpaces().first!)
+  guard let unlock = access.prompt else { fatalError("Missing unlock prompt") }
+  unlock.password = phrase
+  await access.submit(unlock)
+  guard let again = access.child else { fatalError(unlock.error ?? "Missing unlocked window") }
+  let last = await load("https://diary.test/later", in: again)
+  last.input()
+  again.requestLock()
+  precondition(again.sheet == .confirmLock)
+  try again.session.lock()
+  access.poll()
+  precondition(again.sheet == nil && last.closed && access.child == nil)
+  precondition(access.current === ordinary && !draft.closed && draft.edited)
 }
 
 @MainActor

@@ -107,8 +107,7 @@ struct AccessControls: View {
       Button("New isolated Space", systemImage: "cube") { browser.sheet = .createIsolated }
     } else if let window = browser.linkAccess {
       Button("Back to Spaces", systemImage: "square.stack.3d.up") { window.main(from: browser) }
-      Button("Lock Space", systemImage: "lock") { window.lock(browser) }
-        .keyboardShortcut("l", modifiers: [.command, .shift])
+      Button("Lock Space", systemImage: "lock") { browser.requestLock() }
     }
   }
 }

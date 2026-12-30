@@ -73,6 +73,11 @@ struct AppleBrowser: View {
 
   private func keyboard(_ browser: Browsing) -> some View {
     Group {
+      Button("New tab") { browser.shortcut { $0.sheet = $0.newTabPanel } }.keyboardShortcut("t")
+      if browser.separate {
+        Button("Lock Space") { browser.shortcut { $0.requestLock() } }
+          .keyboardShortcut("l", modifiers: [.command, .shift])
+      }
       Button("Address") {
         browser.shortcut { $0.sheet = $0.addressPanel }
       }.keyboardShortcut("l")
