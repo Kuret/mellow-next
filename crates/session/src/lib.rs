@@ -259,6 +259,15 @@ impl Files {
 }
 
 impl Session {
+    /// Subscribe before inspecting the sidebar. A change between the read and
+    /// the first poll of the returned future must still wake the window.
+    pub fn sidebar_changed(&self) -> impl std::future::Future<Output = ()> + Send + use<> {
+        let mut updates = self.client.subscribe();
+        async move {
+            let _ = updates.changed().await;
+        }
+    }
+
     // Check access before taking a review or storage lock. Expiry itself
     // clears open reviews and locks the local store.
     fn visible_snapshot(&self) -> Arc<mellow_sync::Snapshot> {
@@ -541,6 +550,23 @@ mod tests {
         assert_eq!(local.sidebar().rows.len(), 1);
         assert!(Session::import_profile(home, sample.clone()).is_err());
         assert_eq!(fs::read(destination).unwrap(), sample);
+    }
+
+    #[test]
+    fn sidebar_wakes_for_an_edit_before_the_window_starts_waiting() {
+        let home = tempfile::tempdir().unwrap();
+        let session = Session::from_path(home.path(), None).unwrap();
+        let change = session.sidebar_changed();
+        assert!(session.sidebar().rows.is_empty());
+        session
+            .perform(Action::NewTab, String::new(), "Work".into())
+            .unwrap();
+        session._runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(1), change)
+                .await
+                .unwrap();
+        });
+        assert_eq!(session.sidebar().rows.len(), 1);
     }
 
     #[test]
