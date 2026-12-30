@@ -69,7 +69,15 @@ class AppleKit(unittest.TestCase):
             entry = root / "test.sh"
             entry.write_text("committed")
             entry.chmod(0o755)
-            git("add", "test.sh")
+            for relative in (".gitattributes", "crates/version/revision"):
+                target = root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                # The test can also run inside an already expanded source kit.
+                target.write_bytes(
+                    b"$Format:%H$\n" if relative.endswith("revision")
+                    else (kit["ROOT"] / relative).read_bytes()
+                )
+            git("add", "test.sh", ".gitattributes", "crates/version/revision")
             git("commit", "-m", "Sample")
             entry.write_text("local")
             (root / ".lab").mkdir()
@@ -78,6 +86,7 @@ class AppleKit(unittest.TestCase):
             revision, snapshot = kit["snapshot"](root, archive)
             self.assertEqual(revision, git("rev-parse", "HEAD"))
             self.assertEqual((snapshot / "test.sh").read_text(), "committed")
+            self.assertEqual((snapshot / "crates/version/revision").read_text().strip(), revision)
             self.assertFalse((snapshot / ".lab").exists())
             with ZipFile(archive) as source:
                 self.assertEqual(source.comment.decode(), revision)
