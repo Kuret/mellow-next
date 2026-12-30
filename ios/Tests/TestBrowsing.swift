@@ -452,6 +452,7 @@ func exerciseBrowser() async throws {
   try await exerciseLongSpaceRow()
   try await exerciseSiteReset()
   try await exerciseProtectedSiteStorage()
+  try await exerciseRestoredDrafts()
   try await exerciseProtectedWindow()
   print("Swift browser state checks passed")
 }
@@ -1334,6 +1335,78 @@ private func exerciseInPageHistory() async throws {
   precondition(post.edited && !post.canReopen && post.url == next)
   precondition(browser.row?.url == root && browser.row?.title != "Private")
   precondition(session.recent().first?.title == "Notes")
+}
+
+@MainActor
+private func exerciseRestoredDrafts() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let notice = "Your edits are in Recovered on this device."
+  let form = "https://lake.test/form"
+  let elsewhere = "https://lake.test/elsewhere"
+
+  func open() async -> BrowserPage {
+    browser.message = nil
+    browser.submit(form)
+    await browser.drain()
+    return browser.active!
+  }
+  func commit(_ page: BrowserPage, _ address: String) {
+    browser.commit(page, url: address, share: true)
+    browser.finished(page, title: "Page", success: true)
+  }
+  // Type into the form, load another page, then go Back.
+  func back(restored: Bool) async -> BrowserPage {
+    let page = await open()
+    commit(page, form)
+    page.input()
+    commit(page, elsewhere)
+    await browser.drain()
+    precondition(!page.edited)
+    browser.commit(page, url: form, share: true)
+    precondition(!page.edited)
+    if restored { page.input() }
+    browser.finished(page, title: "Form", success: true)
+    await browser.drain()
+    precondition(page.edited == restored && !page.local)
+    return page
+  }
+
+  // A peer closes the tab.
+  let closed = await back(restored: true)
+  try session.closeTab(tab: closed.tab)
+  browser.refresh()
+  precondition(browser.active === closed && browser.message == notice)
+  precondition(closed.local && closed.edited && !closed.closed)
+
+  // A peer sends the tab to another address.
+  let moved = await back(restored: true)
+  let visit = session.currentVisit(tab: moved.tab)!
+  _ = try session.navigate(
+    tab: visit.id, expected: visit.navigationId, url: "https://lake.test/peer")
+  browser.refresh()
+  precondition(browser.active !== moved && browser.active?.url == "https://lake.test/peer")
+  precondition(moved.local && moved.edited && !moved.closed && browser.message == notice)
+
+  // A fresh load of the same address reports no draft, so none is kept.
+  let fresh = await back(restored: false)
+  try session.closeTab(tab: fresh.tab)
+  browser.refresh()
+  precondition(fresh.closed && browser.message == nil)
+
+  // Input for a document that a queued commit has replaced stays behind.
+  let replaced = await open()
+  browser.commit(replaced, url: form, share: true)
+  replaced.input()
+  commit(replaced, elsewhere)
+  await browser.drain()
+  precondition(!replaced.edited)
+  try session.closeTab(tab: replaced.tab)
+  browser.refresh()
+  precondition(replaced.closed && browser.message == nil)
 }
 
 @MainActor

@@ -771,7 +771,15 @@ final class Browsing {
       document.recoveredCommit(url: dest.url, share: share)
       return
     }
-    write { document.commit(session: $0, url: dest.url, share: share) }
+    // An input message can arrive while this commit is queued. The commit
+    // clears the previous document's dirty bit. Reapply the current one's
+    // before refresh can act on a peer's close or navigation.
+    let token = page.captureDocument
+    write({ document.commit(session: $0, url: dest.url, share: share) }) { [weak page] in
+      if let page, !page.closed, page.captureDocument == token, page.edited {
+        document.userInput()
+      }
+    }
   }
 
   /// Only the driver that verified the current top-level document may call this.

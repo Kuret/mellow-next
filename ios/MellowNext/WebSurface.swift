@@ -64,6 +64,10 @@ private final class EditListener: NSObject, WKScriptMessageHandler {
       };
       document.addEventListener("input", mark, true);
       document.addEventListener("change", mark, true);
+      window.addEventListener("pageshow", event => {
+        if (event.isTrusted && event.persisted && signalled)
+          window.webkit.messageHandlers.edited.postMessage(true);
+      }, true);
     })();
     """
 
