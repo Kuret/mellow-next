@@ -283,6 +283,14 @@ impl Browser {
         };
         if matches!(kind, Sheet::Find) {
             let (index, total) = self.page().map(|p| p.matches).unwrap_or_default();
+            let matches = if cfg!(all(target_os = "macos", feature = "mac-webkit-tabs"))
+                && self.page().is_some_and(|p| p.engine == "WebKit")
+            {
+                // WKFindResult reports success, never the number of matches.
+                if total == 0 { "–" } else { "Found" }.to_owned()
+            } else {
+                format!("{index} / {total}")
+            };
             return popup_card(p)
                 .id("find-panel")
                 .occlude()
@@ -301,7 +309,7 @@ impl Browser {
                 .pl(px(12.))
                 .gap(px(5.))
                 .child(self.text_field("Find in page", 14., cx))
-                .child(caption(format!("{index} / {total}"), p.quiet))
+                .child(caption(matches, p.quiet))
                 .child(self.tool(
                     "find-back",
                     "chevron-up",

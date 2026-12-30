@@ -1454,6 +1454,8 @@ impl Browser {
             }
             Protection => {
                 let info = match self.page() {
+                    Some(p) if p.engine == "WebKit" && cfg!(all(target_os = "macos", feature = "mac-webkit-tabs")) =>
+                        "WebKit filters ads and trackers. Reload the tab to apply changes.".into(),
                     Some(p) if p.engine == "WebKit" =>
                         "WebKit filters ad and tracker requests. If this page has unsaved changes, reload it when you’re ready to apply the new setting.".into(),
                     Some(p) => format!("{} requests blocked on this page. Changing protection reloads the tab.", p.blocked),

@@ -36,6 +36,7 @@ pub(in crate::page) struct Tab {
     port: Endpoint,
     _partition: Rc<Partition>,
     proof: Option<(u64, Arc<AtomicU8>)>,
+    find_request: Option<Rc<()>>,
     blocked: bool,
     muted: bool,
     hidden: bool,
@@ -88,6 +89,7 @@ impl Tab {
                 port,
                 _partition: partition,
                 proof: None,
+                find_request: None,
                 blocked: true,
                 muted: false,
                 hidden: false,
@@ -236,8 +238,8 @@ impl Tab {
                 }
                 WebAction::Shield(enable) => {
                     if self.blocked != enable && self.network.shield(enable).is_some() {
+                        // Never discard an edit because the user toggled filtering.
                         self.blocked = enable;
-                        self.view.reload();
                     }
                     self.protection();
                 }
@@ -247,9 +249,15 @@ impl Tab {
         }
     }
 
-    fn find(&self, text: &str, forward: bool) {
+    fn find(&mut self, text: &str, forward: bool) {
         let port = self.port.clone();
+        let request = Rc::new(());
+        let current = Rc::downgrade(&request);
+        self.find_request = Some(request);
         let reply = RcBlock::new(move |found: NonNull<WKFindResult>| {
+            if current.upgrade().is_none() {
+                return;
+            }
             // SAFETY: Only read this non-null result inside the callback.
             let yes = u32::from(unsafe { found.as_ref().matchFound() });
             port.event(WebEvent::Matches {
