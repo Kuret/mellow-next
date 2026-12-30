@@ -455,6 +455,7 @@ func exerciseBrowser() async throws {
   try await exerciseLongSpaceRow()
   try await exerciseSpaceKeys()
   try await exerciseLockRequest()
+  try await exerciseLateWrites()
   try await exerciseSiteReset()
   try await exerciseProtectedSiteStorage()
   try await exerciseRestoredDrafts()
@@ -3105,6 +3106,186 @@ private func exerciseLockRequest() async throws {
   access.poll()
   precondition(again.sheet == nil && last.closed && access.child == nil)
   precondition(access.current === ordinary && !draft.closed && draft.edited)
+}
+
+/// Saves a command for real, then holds its result until the test lets go.
+private final class HeldSession: Session, @unchecked Sendable {
+  private let state = NSLock()
+  private let gate = DispatchSemaphore(value: 0)
+  private var armed = false
+  private var held = false
+  private var count = 0
+
+  var saved: Bool { state.withLock { held } }
+  var calls: Int { state.withLock { count } }
+
+  func arm() {
+    state.withLock {
+      armed = true
+      count = 0
+    }
+  }
+
+  func release() { gate.signal() }
+
+  private func hold<T>(_ value: T) -> T {
+    let wait = state.withLock {
+      if armed { held = true }
+      return armed
+    }
+    if wait { gate.wait() }
+    return value
+  }
+
+  private func begin() { state.withLock { count += 1 } }
+
+  override func perform(action: Action, selected: String, value: String) throws -> String {
+    begin()
+    return hold(try super.perform(action: action, selected: selected, value: value))
+  }
+
+  override func openUrl(space: String, url: String) throws -> Visit {
+    begin()
+    return hold(try super.openUrl(space: space, url: url))
+  }
+
+  override func confirmAddressMove(request: AddressMove) throws -> Visit {
+    begin()
+    return hold(try super.confirmAddressMove(request: request))
+  }
+}
+
+private final class HeldRoot: Session, @unchecked Sendable {
+  override func createNamedProtected(ticket: String, title: String, password: String) throws
+    -> Session
+  {
+    let child = try super.createNamedProtected(ticket: ticket, title: title, password: password)
+    return HeldSession(unsafeFromHandle: child.uniffiCloneHandle())
+  }
+
+  override func openProtected(ticket: String, space: String, password: String) throws -> Session {
+    let child = try super.openProtected(ticket: ticket, space: space, password: password)
+    return HeldSession(unsafeFromHandle: child.uniffiCloneHandle())
+  }
+}
+
+/// A protected Space locks after a command is saved but before its result
+/// reaches the window. The result and any queued command must go nowhere.
+@MainActor
+private func exerciseLateWrites() async throws {
+  enum Route: CaseIterable { case rename, open, move }
+
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = HeldRoot(
+    unsafeFromHandle: try Session.open(directory: directory.path, profile: nil).uniffiCloneHandle())
+  let ordinary = Browsing(session: root)
+  defer { ordinary.dispose() }
+  guard let access = ordinary.access else { fatalError("Missing Space access") }
+  ordinary.submit("https://lake.test/draft")
+  await ordinary.drain()
+  guard let draft = ordinary.active else { fatalError("Missing ordinary page") }
+  draft.input()
+  let home = ordinary.side.spaceId
+  let selected = ordinary.selected
+  let phrase = "cedar trees under the snow"
+  let moved = "https://ridge.test/route"
+
+  // The core refuses a new unlock while an old command still holds the Space.
+  func unlock() async throws -> Browsing {
+    access.start(root.protectedSpaces().first!)
+    guard let request = access.prompt else { fatalError("Missing unlock prompt") }
+    for _ in 0..<20 {
+      request.password = phrase
+      await access.submit(request)
+      if let child = access.child { return child }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    fatalError(request.error ?? "Missing unlocked window")
+  }
+
+  func checkOrdinary() {
+    precondition(access.current === ordinary && access.child == nil && access.prompt == nil)
+    precondition(ordinary.selected == selected && ordinary.active === draft)
+    precondition(!draft.closed && draft.edited && ordinary.pages.count == 1)
+    precondition(ordinary.side.spaceId == home && !ordinary.side.locked)
+    precondition(ordinary.sheet == nil && ordinary.message == nil)
+  }
+
+  func checkLocked(_ window: Browsing) {
+    precondition(window.side.locked && window.side.rows.isEmpty && window.pages.isEmpty)
+    precondition(window.selected.isEmpty && window.layout == nil && window.pendingMoves.isEmpty)
+    precondition(window.sheet == nil && window.message == nil)
+  }
+
+  // Returning releases the old window, so the next unlock can succeed.
+  func interrupt(_ route: Route) async throws {
+    let window = try await unlock()
+    guard let held = window.session as? HeldSession else { fatalError("Missing held session") }
+    let tab = window.side.rows.first { !$0.folder && $0.url != moved }!
+    var review: AddressMove?
+    if route == .move {
+      let source = window.side.rows.first { $0.url == moved }!
+      window.sheet = .move(source.id)
+      window.reviewAddress(source.id, to: home)
+      await window.drain()
+      guard case .confirmMove(let request) = window.sheet else { fatalError("Missing review") }
+      review = request
+    } else {
+      window.select(tab.id)
+      await window.drain()
+    }
+
+    held.arm()
+    switch route {
+    case .rename: window.edit(.rename, tab.id, "Private ridge")
+    case .open: window.submit(moved)
+    case .move: window.confirmAddress(review!)
+    }
+    window.edit(.newFolder, window.side.spaceId, "Queued")
+    for _ in 0..<2000 where !held.saved { try await Task.sleep(for: .milliseconds(5)) }
+    precondition(held.saved)
+
+    if route == .open {
+      // The idle timer closes the session before the next poll sees it.
+      try window.session.lock()
+      access.poll()
+    } else {
+      access.close()
+    }
+    checkLocked(window)
+    checkOrdinary()
+
+    held.release()
+    try await Task.sleep(for: .milliseconds(100))
+    precondition(held.calls == 1)
+    checkLocked(window)
+    ordinary.refresh()
+    checkOrdinary()
+  }
+
+  func create() async {
+    access.start(title: "Diary")
+    guard let setup = access.prompt else { fatalError("Missing password prompt") }
+    for _ in 1...2 {
+      setup.password = phrase
+      await access.submit(setup)
+    }
+    guard let window = access.child else { fatalError("Missing protected window") }
+    window.submit("https://diary.test/")
+    await window.drain()
+    access.close()
+  }
+  await create()
+
+  for route in Route.allCases { try await interrupt(route) }
+  checkOrdinary()
+  precondition(ordinary.side.rows.map(\.url).sorted() == ["https://lake.test/draft", moved])
+
+  // Each saved command survives once. Work still queued at the lock does not run.
+  let window = try await unlock()
+  precondition(window.side.rows.map(\.url) == ["https://diary.test/"])
+  precondition(window.side.rows[0].title == "Private ridge" && window.pendingMoves.isEmpty)
 }
 
 @MainActor
