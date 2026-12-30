@@ -13,6 +13,8 @@ use std::{
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(test, target_os = "macos"))]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
@@ -29,6 +31,11 @@ pub enum RendererStatus {
         empty_caps: bool,
         seccomp: bool,
         added_filter: Option<bool>,
+    },
+    #[cfg(target_os = "macos")]
+    Mac {
+        page_sandboxed: bool,
+        helper_sandboxed: bool,
     },
     #[cfg(windows)]
     Windows {
@@ -50,6 +57,11 @@ impl RendererStatus {
                 seccomp,
                 added_filter,
             } => count > 0 && no_new_privs && empty_caps && seccomp && added_filter == Some(true),
+            #[cfg(target_os = "macos")]
+            Self::Mac {
+                page_sandboxed,
+                helper_sandboxed,
+            } => page_sandboxed && !helper_sandboxed,
             #[cfg(windows)]
             Self::Windows {
                 integrity,
@@ -74,7 +86,8 @@ pub(super) struct Check {
 impl Check {
     pub(super) fn for_page(engine: Engine, id: ViewId, url: &str) -> Option<Self> {
         if id != ViewId::MIN
-            || !cfg!(any(windows, target_os = "linux"))
+            || !cfg!(any(windows, target_os = "linux", target_os = "macos"))
+            || cfg!(target_os = "macos") && !matches!(engine, Engine::Chromium | Engine::Gecko)
             || !matches!(
                 engine,
                 Engine::Chromium | Engine::ChromiumUblock | Engine::Gecko | Engine::WebKit
@@ -140,19 +153,23 @@ fn observe(child: &Process, engine: Engine, target: Option<NonZeroU32>) -> Optio
     {
         linux::observe(child.child.id(), engine, target.map(NonZeroU32::get))
     }
+    #[cfg(target_os = "macos")]
+    {
+        macos::observe(child.child.id(), engine, target?.get())
+    }
     #[cfg(windows)]
     {
         let _ = engine;
         windows::observe(child, target?.get())
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (child, engine, target);
         None
     }
 }
 
-#[cfg(all(test, any(windows, target_os = "linux")))]
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
     const WHEEL: &str = "http://127.0.0.1:32112/case/c9f9705c-3846-4421-afc9-ec33c1db7fc9/wheel";
@@ -161,6 +178,22 @@ mod tests {
     fn absence_of_evidence_is_never_a_pass() {
         assert!(!RendererStatus::Unsupported.has_baseline_restrictions());
         assert!(!RendererStatus::Unavailable.has_baseline_restrictions());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_sandbox_inherited_from_the_helper_is_inconclusive() {
+        let checked = |page_sandboxed, helper_sandboxed| {
+            RendererStatus::Mac {
+                page_sandboxed,
+                helper_sandboxed,
+            }
+            .has_baseline_restrictions()
+        };
+        assert!(checked(true, false));
+        assert!(!checked(true, true));
+        assert!(!checked(false, true));
+        assert!(!checked(false, false));
     }
 
     #[cfg(windows)]

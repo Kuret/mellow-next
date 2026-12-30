@@ -69,6 +69,13 @@ impl Row {
                     "processes={count}, NoNewPrivs={no_new_privs}, no effective capabilities={empty_caps}, seccomp filter={seccomp}, extra filter={extra}"
                 )
             }
+            #[cfg(target_os = "macos")]
+            RendererStatus::Mac {
+                page_sandboxed,
+                helper_sandboxed,
+            } => format!(
+                "macOS sandbox active in renderer={page_sandboxed}, active in helper={helper_sandboxed}"
+            ),
             #[cfg(windows)]
             RendererStatus::Windows {
                 integrity,
@@ -360,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     fn renderer_release_check_requires_both_engines_and_every_enabled_profile() {
         #[cfg(target_os = "linux")]
         let baseline = RendererStatus::Linux {
@@ -369,6 +376,11 @@ mod tests {
             empty_caps: true,
             seccomp: true,
             added_filter: Some(true),
+        };
+        #[cfg(target_os = "macos")]
+        let baseline = RendererStatus::Mac {
+            page_sandboxed: true,
+            helper_sandboxed: false,
         };
         #[cfg(windows)]
         let baseline = RendererStatus::Windows {
