@@ -71,10 +71,11 @@ ErrorOr<int> ladybird_main(Main::Arguments supplied)
     page->set_page_mute_state(Web::HTML::MuteState::Muted);
     page->on_new_web_view = nullptr;
     page->on_web_content_crashed = [&](auto) { loop.quit(3); };
-    page->on_ready_to_paint = [&] {
+    Controls controls { *page };
+    controls.on_paint([&] {
         if (!paint(*page, stream))
             loop.quit(4);
-    };
+    });
     bool loaded = false;
     page->on_load_finish = [&](auto const& url) {
         if (url == URL::about_blank() && !loaded)
@@ -91,7 +92,6 @@ ErrorOr<int> ladybird_main(Main::Arguments supplied)
         if (url != URL::about_srcdoc() && (loaded || url != URL::about_blank()))
             loop.quit(8);
     };
-    Controls controls { *page };
     controls.linked_output = stream;
     bool verify = Core::Environment::get("MELLOW_GUIDE_VERIFY"sv) == "1"sv;
     if (verify) {

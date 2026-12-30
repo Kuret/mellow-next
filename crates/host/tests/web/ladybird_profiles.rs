@@ -374,6 +374,13 @@ fn history_page(profile: &mut SiteData, url: &str) -> Result<Tab> {
 
 #[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
+fn ladybird_viewport_return() -> Result<()> {
+    let mut profile = SiteData::default();
+    comparison::check_viewport_return(|url| history_page(&mut profile, url))
+}
+
+#[test]
+#[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_history_document() -> Result<()> {
     let mut profile = SiteData::default();
     history::check(|url| history_page(&mut profile, url))

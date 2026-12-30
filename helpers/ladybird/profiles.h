@@ -218,10 +218,6 @@ struct ProfileTest {
         };
         page.on_close = [close_later] { close_later(); };
         page.on_web_content_crashed = [close_later](auto) { close_later(); };
-        page.on_ready_to_paint = [this, &page, id] {
-            if (!frames.present(page, stream, id))
-                loop.quit(4);
-        };
         page.on_load_finish = [this, id, &page, expected = *url, observed = false](auto const& loaded) mutable {
             if (loaded != expected)
                 return;
@@ -281,10 +277,15 @@ struct ProfileTest {
             pane->history.emplace(page, loop, stream, id, *url);
         if (Core::Environment::get("MELLOW_FILTER"sv).has_value()) {
             pane->toolbar.emplace(page, loop, stream, id);
-            page.on_ready_to_paint = [this, &toolbar = *pane->toolbar] {
+            pane->controls.on_paint([this, &toolbar = *pane->toolbar] {
                 if (!toolbar.present())
                     loop.quit(4);
-            };
+            });
+        } else {
+            pane->controls.on_paint([this, &page, id] {
+                if (!frames.present(page, stream, id))
+                    loop.quit(4);
+            });
         }
         panes.set(id, move(pane));
         last_id = id;
@@ -407,7 +408,7 @@ struct ProfileTest {
                     || Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
             }
             if (auto zoom = event->get_u32("Zoom"sv); zoom.has_value() && *zoom >= 50 && *zoom <= 200) {
-                page.set_zoom(*zoom / 100.);
+                pane.controls.set_zoom(*zoom);
                 return true;
             }
             if (auto muted = event->get_bool("Mute"sv); muted.has_value()) {

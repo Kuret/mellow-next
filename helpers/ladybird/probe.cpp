@@ -206,11 +206,11 @@ ErrorOr<int> ladybird_main(Main::Arguments)
     page->set_presents_from_cpu_memory(true);
     page->on_new_web_view = nullptr;
     page->on_web_content_crashed = [&](auto) { loop.quit(3); };
-    page->on_ready_to_paint = [&] {
+    Controls controls { *page };
+    controls.on_paint([&] {
         if (!paint(*page, stream))
             loop.quit(4);
-    };
-    Controls controls { *page };
+    });
 #ifdef MELLOW_LADYBIRD_LINKED
     if (linked) {
         controls.linked_output = stream;

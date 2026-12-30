@@ -218,6 +218,35 @@ struct Pointer {
 struct Controls {
     WebView::HeadlessWebView& view;
     Pointer pointer {};
+    Optional<double> painted_zoom {};
+
+    void on_paint(Function<void()> paint)
+    {
+        view.on_load_start = [this] { painted_zoom.clear(); };
+        view.on_ready_to_paint = [this, paint = move(paint)] {
+            painted_zoom = view.zoom_level();
+            paint();
+        };
+    }
+
+    // Ladybird can skip a paint when two quick changes cancel each
+    // other. Only repeat a frame that matches the final viewport.
+    void repeat_if_current()
+    {
+        if (painted_zoom != view.zoom_level())
+            return;
+        WebView::ViewImplementation& current = view;
+        auto frame = view.backing_stores().displayed_frame();
+        if (frame.has_value() && frame->size == current.viewport_size().to_type<int>()
+            && frame->device_pixel_ratio == view.device_pixel_ratio() && view.on_ready_to_paint)
+            view.on_ready_to_paint();
+    }
+
+    void set_zoom(u32 percent)
+    {
+        view.set_zoom(percent / 100.);
+        repeat_if_current();
+    }
 
     bool press(bool down) { return pointer.press(view, down); }
 #ifdef MELLOW_LADYBIRD_LINKED
@@ -244,7 +273,7 @@ struct Controls {
             return true;
         }
         if (auto zoom = command.get_u32("Zoom"sv); zoom.has_value() && *zoom >= 50 && *zoom <= 200) {
-            view.set_zoom(*zoom / 100.);
+            set_zoom(*zoom);
             return true;
         }
         // Keep the experiment muted. No clipboard, page chooser or
@@ -295,6 +324,7 @@ struct Controls {
             if (!viewport.has_value())
                 return false;
             viewport->apply(view);
+            repeat_if_current();
             return true;
         }
         if (auto key = event->get_array("Key"sv); key.has_value()) {
