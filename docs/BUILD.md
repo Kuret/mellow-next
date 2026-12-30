@@ -482,7 +482,7 @@ The script packages the current commit. It compiles each static library from tha
 
 ### Check both bindings on one host
 
-With Swift, JDK 21 and the Android prerequisites available, run `scripts/test-interop.sh`. It compiles and runs the Swift smoke test, then uses Kotlin and Swift clients to check pairing, offline edits and split changes. A [five-client test](../android/app/src/test/java/app/mellownext/lab/SpaceInteropTest.kt) starts a separate relay over direct TLS and simulates a 100–150 ms round trip for each client. It checks that edits still arrive while a protected Space is locked and after it is unlocked. It also checks both choices for conflicting tab names. The Kotlin client keeps the current name in an ordinary Space. The Swift client reapplies its own name in an isolated Space. These tests exercise the language bindings separately from the native views.
+With Swift, JDK 21 and the Android prerequisites available, run `scripts/test-interop.sh`. It compiles and runs the Swift smoke test, then uses Kotlin and Swift clients to check pairing, offline edits and split changes. A [five-client test](../android/app/src/test/java/app/mellownext/lab/SpaceInteropTest.kt) starts a separate relay over direct TLS and simulates a 100–150 ms round trip for each client. It checks that edits still arrive while a protected Space is locked and after it is unlocked. It also checks both choices for conflicting tab names. The Kotlin client keeps the current name in an ordinary Space. The Swift client reapplies its own name in an isolated Space. A separate group undo test takes a Swift client offline before a Kotlin client closes a three-pane split. Swift reopens the group after reconnecting, then closes it again. The second Kotlin client reopens it. These tests exercise the language bindings separately from the native views.
 
 ## Signed releases
 
@@ -515,6 +515,7 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --reader
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --reader
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --organize
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups --mixed --undo-on-peer
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --linked
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --linked
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --fullscreen
@@ -537,7 +538,7 @@ done
 
 The `--linked` runs open a disposable Chromium and Gecko pair. They check a hover, a click, a route change, a drag, a nested scroll, a change of leading engine and a deliberate mismatch. They also load the [Lake trail](TWO-DEVICE.md#try-linked-input) assets in both engines and check that each records exactly one click. The test injects local counters into its own loopback copy. The page on the download server has no reporting code.
 
-The `--groups` runs select nonadjacent tabs and move them into a nested folder. They also check the order of the tabs and the shape of the split on the other device. The `--fullscreen` runs play a muted video from a local canvas in a split. They check the compositor’s full-screen flag and the pixels at the edges of the screen, then leave full screen and check that both panes return.
+The `--groups` runs select nonadjacent tabs and move them into a nested folder. They also check the order of the tabs and the shape of the split on the other device. Add `--undo-on-peer` to reopen the group from the second window. The first window should keep the draft from the original split. The `--fullscreen` runs play a muted video from a local canvas in a split. They check the compositor’s full-screen flag and the pixels at the edges of the screen, then leave full screen and check that both panes return.
 
 The `--fullscreen` runs play a muted local video in a split, first on its own page and then in a frame from another origin. They check the compositor’s full-screen flag and the pixels at the screen edges during playback, then check that Escape or the player’s controls restore both panes.
 
