@@ -82,6 +82,8 @@ class CheckMac(unittest.TestCase):
                 (self.app / path).parent.mkdir(parents=True, exist_ok=True)
                 (self.app / path).touch()
         manifest = {"CFBundleExecutable": "mellow-desktop"}
+        if "WebKit tabs" in included:
+            manifest["MellowWebKitTabs"] = True
         if "WebKit" in included:
             manifest["NSAppTransportSecurity"] = {}
         (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps(manifest))
@@ -103,11 +105,11 @@ class CheckMac(unittest.TestCase):
         return log.read_text().splitlines()[1:] if log.exists() else None
 
     def test_full_build_runs_every_check_with_private_folders(self):
-        self.build("Chromium", "Gecko", "WebKit")
+        self.build("Chromium", "Gecko", "WebKit", "WebKit tabs")
         os.chdir(self.app.parent)
         self.addCleanup(os.chdir, ROOT)
         self.app = Path("Mellow Next.app")
-        status, output = self.run_checks("--webkit-tabs")
+        status, output = self.run_checks()
         self.assertEqual(status, 0, output)
         self.assertEqual(self.calls(), [RENDERERS, TABS, SITES, CHROMIUM, GECKO])
         self.assertIn("Mellow Next 1.2.3 · 0123456789ab", output)
@@ -138,13 +140,18 @@ class CheckMac(unittest.TestCase):
             self.assertIn(f"SKIP  {skipped}\n", output)
         self.assertIn("1 passed, 0 failed, 5 skipped", output)
 
-    def test_webkit_tabs_stay_off_until_the_owner_confirms_them(self):
+    def test_webkit_without_tabs_skips_the_tab_check_by_default(self):
         self.build("Gecko", "WebKit")
         status, output = self.run_checks()
         self.assertEqual(status, 0, output)
         self.assertEqual(self.calls(), [ENGINES, SITES, GECKO])
-        self.assertIn("SKIP  WebKit tabs: add --webkit-tabs only if you built", output)
+        self.assertIn("SKIP  WebKit tabs: WebKit tabs aren’t enabled", output)
         self.assertIn("3 passed, 0 failed, 3 skipped", output)
+
+        (self.bin / "calls").unlink()
+        status, output = self.run_checks("--webkit-tabs")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.calls(), [ENGINES, TABS, SITES, GECKO])
 
         (self.bin / "calls").unlink()
         self.build()
@@ -251,6 +258,13 @@ class CheckMac(unittest.TestCase):
             "if [[ ${MELLOW_WITH_WEBKIT:-0} != 1 && "
             "${MELLOW_WITH_WEBKIT_TABS:-0} != 1 ]]; then\n"
             '    plutil -remove NSAppTransportSecurity "$contents/Info.plist"\n',
+            builder,
+        )
+        manifest = plistlib.loads((ROOT / "artwork/Info.plist").read_bytes())
+        self.assertIs(manifest["MellowWebKitTabs"], True)
+        self.assertIn(
+            "if [[ ${MELLOW_WITH_WEBKIT_TABS:-0} != 1 ]]; then\n"
+            '    plutil -remove MellowWebKitTabs "$contents/Info.plist"\n',
             builder,
         )
         # The source kit is a Git archive, which keeps this mode.

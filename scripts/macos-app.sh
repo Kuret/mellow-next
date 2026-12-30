@@ -28,6 +28,9 @@ cp artwork/Info.plist "$contents/Info.plist"
 if [[ ${MELLOW_WITH_WEBKIT:-0} != 1 && ${MELLOW_WITH_WEBKIT_TABS:-0} != 1 ]]; then
     plutil -remove NSAppTransportSecurity "$contents/Info.plist"
 fi
+if [[ ${MELLOW_WITH_WEBKIT_TABS:-0} != 1 ]]; then
+    plutil -remove MellowWebKitTabs "$contents/Info.plist"
+fi
 plutil -lint "$contents/Info.plist"
 
 icon=ios/MellowNext/Assets.xcassets/AppIcon.appiconset/Mellow.png

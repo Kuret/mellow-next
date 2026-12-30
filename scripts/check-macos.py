@@ -25,17 +25,19 @@ HELPERS = {
     "Chromium": "Contents/Helpers/mellowcef.app/Contents/MacOS/mellowcef",
     "Gecko": "Contents/Helpers/Mellow Gecko.app/Contents/MacOS/firefox",
 }
-TABS = "add --webkit-tabs only if you built with MELLOW_WITH_WEBKIT_TABS=1"
+TABS = "WebKit tabs aren’t enabled in this build"
 
 
 def parts(app):
     """Read the variant from the bundle. The binary has no way to report it."""
     with open(app / "Contents/Info.plist", "rb") as source:
         manifest = plistlib.load(source)
+    if not isinstance(manifest, dict) or manifest.get("CFBundleExecutable") != Path(BINARY).name:
+        return None
     found = {name: (app / path).is_file() for name, path in HELPERS.items()}
     # macos-app.sh keeps the loopback exceptions only in a WebKit build.
     found["WebKit"] = "NSAppTransportSecurity" in manifest
-    return found
+    return found, manifest.get("MellowWebKitTabs") is True
 
 
 def plan(found, tabs):
@@ -54,7 +56,6 @@ def plan(found, tabs):
         add("Engine checks", ["--check-engines"], 600)
         # The stricter check fails by design unless both engines report.
         add("Renderer restrictions", ["--check-renderers"], 900, "Chromium", "Gecko")
-    # The bundle doesn't record this option. Only the owner knows.
     skip = "" if tabs else TABS
     add("WebKit tabs", ["--check-webkit-tabs"], 300, "WebKit", skip=skip)
     add("WebKit site data", ["--check-webkit-sites"], 600, "WebKit")
@@ -167,8 +168,7 @@ def main(argv=None):
     parser.add_argument(
         "--webkit-tabs",
         action="store_true",
-        help="also check WebKit tabs. Use this only if you built with "
-        "MELLOW_WITH_WEBKIT_TABS=1, because the app doesn’t record that build option",
+        help="check WebKit tabs in older builds made with MELLOW_WITH_WEBKIT_TABS=1",
     )
     parser.add_argument(
         "--timeout",
@@ -183,15 +183,16 @@ def main(argv=None):
         parser.error("Choose a timeout above zero.")
     app = options.app.resolve()
     try:
-        found = parts(app)
+        variant = parts(app)
     except Exception:  # A missing, unreadable or damaged manifest.
-        found = None
-    if found is None or not os.access(app / BINARY, os.X_OK):
+        variant = None
+    if variant is None or not (app / BINARY).is_file() or not os.access(app / BINARY, os.X_OK):
         parser.error(f"{options.app} isn’t a Mellow Next.app.")
+    found, tabs = variant
     if options.webkit_tabs and not found["WebKit"]:
         parser.error("--webkit-tabs needs WebKit. This build doesn’t include WebKit.")
     try:
-        return check(app, found, options.webkit_tabs, options.timeout)
+        return check(app, found, tabs or options.webkit_tabs, options.timeout)
     except KeyboardInterrupt:
         print("\nStopped before the checks finished.")
         return 130
