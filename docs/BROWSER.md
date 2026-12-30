@@ -370,7 +370,7 @@ Only the address transfers, including any query or fragment. Preview sign-ins, b
 
 1. For a test with no personal data, download the **sample snapshot** from the private two-device page. The importer accepts a copy of `zen-sessions.jsonlz4` or its JSON equivalent. Put any real profile files aside for this preview.
 2. Choose **Settings → Import from Zen**. The desktop flag `--import-zen FILE` also opens the review. Check the date, counts, skipped items and any pins whose current address differs from their original one. Select the address you want for each pin.
-3. Confirm to add the new Spaces and tabs. This writes the import in one local transaction. Remote sidebars can fill in gradually. Selecting a tab loads it. If the sidebar changed during review, start a fresh review.
+3. Confirm to add the new Spaces and tabs. This writes the import in one local transaction. Remote sidebars can fill in gradually. Selecting a tab loads it. Tabs already in the sidebar can keep loading while you review. If you rearrange the sidebar or change a tab used to place an imported item, review the snapshot again.
 4. **Settings → Sidebar before import** shows a read-only local copy from the last successful import. Reopen an address or delete the copy there. It never rolls other devices back.
 
 An import into an ordinary Space skips containers and locked Zen Spaces. The sample includes **Container 4** and a locked **Field itinerary** Space. You can try both without a Zen profile.
