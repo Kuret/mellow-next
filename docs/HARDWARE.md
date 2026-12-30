@@ -59,7 +59,7 @@ Each engine makes 16 visits and reloads every page. The checks cover two ordinar
 
 - Ordinary Spaces should share site data in the same engine. Clearing one isolated Space should leave the other Spaces unchanged.
 - Isolated GeckoView tabs should share site data until you lock their Space. Chromium should keep that site data after unlocking when the Space keeps site data. **Unavailable** means this System WebView cannot keep separate profiles.
-- **Copy results** copies the Android API level, engine names, reported major versions and outcomes. If a check fails, the report includes the last visit and the reason. Keep the report with the device and build details. Uninstall Mellow Checks after testing to remove its local data.
+- **Copy results** copies the Mellow build, Android API level, engine names, reported major versions and outcomes. If a check fails, the report includes the last visit and the reason. Keep the report with the device details. Uninstall Mellow Checks after testing to remove its local data.
 
 ## Check Android site data after a restart
 
@@ -76,7 +76,7 @@ Both buttons keep the same label. Only the GeckoView button has `aria-pressed="t
 
 Finally, the app chooses **Insert “Café 42”**. Both pages must receive one `beforeinput` event and one `input` event, in that order. Each field should contain the sample. Neither page should receive a tap, and neither field should take focus.
 
-The pages and profiles belong to the checks app. **Unavailable** means this version of System WebView lacks separate profiles or isolated scripts. **Copy results** copies the Android API level, the two engine names and the outcome. A failure includes the step and the reason. The report excludes page titles and addresses. Switching back to **Site data** shows its own result.
+The pages and profiles belong to the checks app. **Unavailable** means this version of System WebView lacks separate profiles or isolated scripts. **Copy results** copies the Mellow build, Android API level, the two engine names and the outcome. A failure includes the step and the reason. The report excludes page titles and addresses. Switching back to **Site data** shows its own result.
 
 ## Check Android form privacy
 

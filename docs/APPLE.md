@@ -27,7 +27,7 @@ The next tab checks form privacy. It submits an empty form, follows a redirect t
 
 The app then opens a local page in 16 new tabs, one at a time, and reloads each tab. Ordinary Spaces should share site data in the same [named WebKit store](https://webkit.org/blog/14423/building-profiles-with-new-webkit-api/). Each isolated Space should keep its own site data. The test also checks a protected Space with saved site data turned on, then clears one store at a time.
 
-Look for the check result and the icon count. All 16 tabs should load the test icon. A missing icon won’t interrupt the storage checks.
+Look for the check result and the icon count. All 16 tabs should load the test icon. A missing icon won’t interrupt the site data checks. Choose **Copy results** to copy the Mellow build, system version, WebKit build when available, visit and icon counts, and each outcome. Copy the first report before starting the restart check. Paste it on the same device within two minutes.
 
 To check what survives a restart, tap **Save test data**. Wait until Mellow Checks reports that it saved data in five Spaces. Close Mellow Checks in the app switcher on your [iPhone](https://support.apple.com/en-us/109359) or [iPad](https://support.apple.com/guide/ipad/quit-and-reopen-an-app-ipad79518d15/ipados). Reopen it from the Home Screen within 30 minutes and tap **Check saved data**. Returning to the same running app doesn’t count as a restart.
 
