@@ -10,15 +10,21 @@ class ChromiumLocationTest {
     private val requests = NavigationPolicy()
     private val locations = ChromiumLocation(requests, nativeEvents = true)
 
+    private fun load(address: String, get: Boolean, error: Boolean = false) {
+        val id = Any()
+        requests.start(id, address, true)
+        requests.request(address, get)
+        locations.completed(address, false, requests.finish(id, address), error)
+    }
+
     @Test
     fun aSameDocumentCommitUsesTheOriginalGetEvenWhileAnotherRequestIsPending() {
-        requests.request(url, true)
-        locations.completed(url, false)
+        load(url, true)
         locations.started()
         assertEquals(ChromiumLocation.Commit(true, false), locations.visible(url))
         requests.request("https://two.test/payment", false)
         for (next in listOf(step, review, url)) {
-            locations.completed(next, true)
+            locations.completed(next, true, provenGet = false)
             assertEquals(ChromiumLocation.Commit(true, true), locations.visible(next))
             assertTrue(locations.belongs(url, next))
             assertNull(locations.visible(next))
@@ -27,15 +33,14 @@ class ChromiumLocationTest {
 
     @Test
     fun theVisibleUrlCanLeadThePostedViewCallbacks() {
-        requests.request(url, true)
-        locations.completed(url, false)
-        locations.completed(step, true)
+        load(url, true)
+        locations.completed(step, true, provenGet = false)
         locations.started()
         assertNull(locations.visible(url))
         assertEquals(ChromiumLocation.Commit(true, false), locations.visible(step))
         assertTrue(locations.belongs(url, step))
         assertFalse(locations.belongs("https://old.test", step))
-        locations.completed(review, true)
+        locations.completed(review, true, provenGet = false)
         assertEquals(ChromiumLocation.Commit(true, true), locations.visible(review))
         assertFalse(locations.belongs(step, review))
         assertFalse(locations.belongs(url, step))
@@ -43,17 +48,20 @@ class ChromiumLocationTest {
 
     @Test
     fun onlyASeparateGetCanLeaveAPost() {
-        requests.request(url, false)
-        locations.completed(url, false)
+        load(url, false)
         locations.started()
         assertEquals(ChromiumLocation.Commit(false, false), locations.visible(url))
         requests.request(step, true)
-        locations.completed(step, true)
+        locations.completed(step, true, provenGet = false)
         assertEquals(ChromiumLocation.Commit(false, true), locations.visible(step))
-        locations.completed(step, false)
+        load(step, true)
         locations.started()
         assertEquals(ChromiumLocation.Commit(true, false), locations.visible(step))
-        locations.completed("https://one.test:444/rewrite", true)
+        locations.completed(
+            "https://one.test:444/rewrite",
+            true,
+            provenGet = false,
+        )
         assertEquals(
             ChromiumLocation.Commit(false, false),
             locations.visible("https://one.test:444/rewrite"),
@@ -62,12 +70,11 @@ class ChromiumLocationTest {
 
     @Test
     fun failureOrUnobservedDocumentCannotPublishAnAddress() {
-        requests.request(url, true)
-        locations.completed(url, false, error = true)
+        load(url, true, error = true)
         assertNull(locations.visible(url))
-        locations.completed(url, true)
+        locations.completed(url, true, provenGet = false)
         assertEquals(ChromiumLocation.Commit(false, false), locations.visible(url))
-        locations.completed("file:///private", false)
+        load("file:///private", true)
         assertNull(locations.visible("file:///private"))
     }
 

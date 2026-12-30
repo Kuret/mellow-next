@@ -106,7 +106,7 @@ internal class ChromiumPage(
     @Volatile private var document = page.url
     private var browser: WebView? = null
     private var window: MutableContextWrapper? = null
-    private val navigation = NavigationPolicy()
+    private val requests = NavigationPolicy()
     private lateinit var locations: ChromiumLocation
     private var committed: String? = null
     private var closed = false
@@ -182,15 +182,32 @@ internal class ChromiumPage(
             }
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)) {
-            locations = ChromiumLocation(navigation, nativeEvents = true)
+            locations = ChromiumLocation(requests, nativeEvents = true)
             WebViewCompat.addNavigationListener(
                 view,
                 object : NavigationListener {
+                    override fun onNavigationStarted(navigation: androidx.webkit.Navigation) {
+                        if (!closed && !navigation.isSameDocument) {
+                            requests.start(
+                                navigation,
+                                navigation.url,
+                                navigation.wasInitiatedByPage(),
+                            )
+                        }
+                    }
+
+                    override fun onNavigationRedirected(navigation: androidx.webkit.Navigation) {
+                        if (!closed) requests.redirect(navigation, navigation.url)
+                    }
+
                     override fun onNavigationCompleted(navigation: androidx.webkit.Navigation) {
-                        if (!closed && navigation.didCommit()) {
+                        if (closed) return
+                        val get = requests.finish(navigation, navigation.url)
+                        if (navigation.didCommit()) {
                             locations.completed(
                                 navigation.url,
                                 navigation.isSameDocument,
+                                get,
                                 navigation.didCommitErrorPage(),
                             )
                         }
@@ -198,7 +215,7 @@ internal class ChromiumPage(
                 },
             )
         } else {
-            locations = ChromiumLocation(navigation, nativeEvents = false)
+            locations = ChromiumLocation(requests, nativeEvents = false)
         }
         view.webViewClient = Navigation()
         view.webChromeClient = Chrome()
@@ -233,7 +250,7 @@ internal class ChromiumPage(
                 return request.url.scheme !in listOf("https", "http", "about", "data", "blob")
             if (webAddress(url) == null) return true
             page.access.invalidate()
-            navigation.request(url, request.method == "GET", request.isRedirect)
+            requests.request(url, request.method == "GET", request.isRedirect)
             return false
         }
 
@@ -242,7 +259,7 @@ internal class ChromiumPage(
             request: WebResourceRequest,
         ): WebResourceResponse? {
             if (request.isForMainFrame) {
-                navigation.request(
+                requests.request(
                     request.url.toString(),
                     request.method == "GET",
                     request.isRedirect,
@@ -532,7 +549,7 @@ internal class ChromiumPage(
     override fun go(url: String) {
         val dest = webAddress(url) ?: return
         page.started()
-        navigation.request(dest.url, true)
+        requests.open(dest.url)
         browser?.loadUrl(dest.url)
     }
 

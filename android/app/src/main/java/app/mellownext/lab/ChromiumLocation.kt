@@ -21,7 +21,7 @@ internal class ChromiumLocation(
     private var latest: Entry? = null
     private var displayed: Entry? = null
 
-    fun completed(url: String, sameDocument: Boolean, error: Boolean = false) {
+    fun completed(url: String, sameDocument: Boolean, provenGet: Boolean, error: Boolean = false) {
         if (error || webAddress(url) == null) {
             latest = null
             return
@@ -29,7 +29,7 @@ internal class ChromiumLocation(
         val parent = latest?.document
         val document =
             when {
-                !sameDocument -> Document(url, requests.canShare(url))
+                !sameDocument -> Document(url, provenGet)
                 parent != null && sameWebOrigin(parent.root, url) -> parent
                 else -> Document(url, false)
             }

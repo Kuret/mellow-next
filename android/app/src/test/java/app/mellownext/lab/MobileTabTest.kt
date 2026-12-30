@@ -10,6 +10,24 @@ class MobileTabTest {
     @get:Rule val folder = TemporaryFolder()
 
     @Test
+    fun aRedirectAloneCannotProveTheInitialMethod() {
+        val nav = NavigationPolicy()
+        val receipt = "https://one.test/receipt"
+        nav.request(receipt, true, redirect = true)
+        assertFalse(nav.canShare(receipt))
+    }
+
+    @Test
+    fun anUnrelatedGetCannotAuthorizeARedirectedForm() {
+        val nav = NavigationPolicy()
+        nav.request("https://one.test/submit", false)
+        nav.request("https://two.test/other", true)
+        val receipt = "https://one.test/receipt"
+        nav.request(receipt, true, redirect = true)
+        assertFalse(nav.canShare(receipt))
+    }
+
+    @Test
     fun siteOriginOnlyAppearsAfterARealPageCommit() {
         Session.open(folder.newFolder().path, null).use { core ->
             core.openUrl("", "https://before.test/")
