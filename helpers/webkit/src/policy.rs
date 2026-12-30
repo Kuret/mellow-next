@@ -18,6 +18,7 @@ use webkit6::{
 pub struct Navigation {
     bridge: Bridge,
     pending: bool,
+    initial_get: Option<bool>,
     response: Option<(String, bool)>,
     traversal: Option<String>,
     known: std::collections::VecDeque<(BackForwardListItem, String)>,
@@ -54,9 +55,18 @@ impl Navigation {
     }
 
     fn start(&mut self) {
+        self.initial_get = None;
         self.response = None;
         self.pending = true;
         self.can_refresh = false;
+    }
+
+    // The final response can describe a GET even when the main request
+    // submitted a form. No subresource may confer a GET on this navigation.
+    fn requested(&mut self, method: Option<&str>) {
+        if self.pending {
+            self.initial_get = Some(self.initial_get != Some(false) && method == Some("GET"));
+        }
     }
 
     fn responded(&mut self, uri: &str, method: Option<&str>) {
@@ -85,7 +95,11 @@ impl Navigation {
         // Only a fresh GET may be reloaded after a change in protection.
         self.can_refresh = self.response.is_some() && traversal.is_none();
         self.share = match self.response.take() {
-            Some((expected, get)) => get && expected.split('#').next() == uri.split('#').next(),
+            Some((expected, get)) => {
+                self.initial_get == Some(true)
+                    && get
+                    && expected.split('#').next() == uri.split('#').next()
+            }
             None => {
                 traversal.as_deref() == Some(uri)
                     && self
@@ -301,6 +315,12 @@ pub fn install(
     bridge::install(web, manager, state.clone(), shield, out)?;
     let nav = state.clone();
     web.connect_decide_policy(move |_, d, k| decide(out, d, k, &nav, downloads));
+    let nav = state.clone();
+    web.connect_resource_load_started(move |web, resource, request| {
+        if web.main_resource().as_ref() == Some(resource) {
+            nav.borrow_mut().requested(request.http_method().as_deref());
+        }
+    });
     web.connect_create(move |_, action| {
         popup(action, out);
         None
@@ -391,6 +411,7 @@ mod tests {
         ] {
             let mut n = Navigation::default();
             n.start();
+            n.requested(Some("GET"));
             n.responded(request, method);
             assert!(
                 matches!(n.commit(&format!("{A}#here"),None),Some(Event::Address{share,same_document:false,..}) if share==result)
@@ -402,10 +423,37 @@ mod tests {
     }
 
     #[test]
+    fn redirects_cannot_turn_post_or_missing_requests_into_shared_addresses() {
+        for methods in [
+            vec![],
+            vec![None],
+            vec![Some("POST")],
+            vec![Some("POST"), Some("GET")],
+        ] {
+            let mut n = Navigation::default();
+            n.start();
+            for method in methods {
+                n.requested(method);
+            }
+            n.responded(A, Some("GET"));
+            assert!(matches!(
+                n.commit(A, None),
+                Some(Event::Address { share: false, .. })
+            ));
+            assert!(!n.can_reload(A));
+            assert!(matches!(
+                n.same(n.generation, B),
+                Some(Event::Address { share: false, .. })
+            ));
+        }
+    }
+
+    #[test]
     fn shield_refresh_requires_an_unedited_fresh_get() {
         let mut n = Navigation::default();
         for method in [Some("POST"), None, Some("GET")] {
             n.start();
+            n.requested(Some("GET"));
             n.responded(A, method);
             assert!(!n.can_reload(A));
             n.commit(A, None);
@@ -417,6 +465,7 @@ mod tests {
             assert!(!n.can_reload(B));
         }
         n.start();
+        n.requested(Some("GET"));
         n.responded(B, Some("GET"));
         n.commit(B, None);
         assert!(n.can_reload(B));
@@ -424,6 +473,7 @@ mod tests {
         assert!(!n.can_reload(A));
         n.start();
         n.traversal = Some(B.into());
+        n.requested(Some("GET"));
         n.responded(B, Some("GET"));
         n.commit(B, None);
         assert!(!n.can_reload(B));
@@ -433,6 +483,7 @@ mod tests {
     fn a_late_history_callback_cannot_rename_a_new_document() {
         let mut n = Navigation::default();
         n.start();
+        n.requested(Some("GET"));
         n.responded(A, Some("GET"));
         n.commit(A, None);
         let old = n.generation;

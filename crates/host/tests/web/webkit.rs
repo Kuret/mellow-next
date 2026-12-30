@@ -303,6 +303,12 @@ fn webkit_history() -> Result<()> {
 
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
+fn webkit_post_redirect() -> Result<()> {
+    history::post_redirect(private)
+}
+
+#[test]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_address_bar_history() -> Result<()> {
     history::address_bar_history(private)
 }
