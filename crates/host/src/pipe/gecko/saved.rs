@@ -5,7 +5,9 @@ use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+mod compatibility;
 
 const ADDON: &str = "uBlock0@raymondhill.net.xpi";
 const PIN: &str = "8e2ab7a53250b3543318fe5bf98c5017333296b5d24d6070add67142818d10fe";
@@ -43,17 +45,21 @@ fn digest(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-// Firefox starts installed extensions before the chrome module runs. Even
-// a signed older copy must never run with the new engine. Replace the XPI
-// itself under the profile lease, preserving the extension's UUID and data.
-fn update(profile: &Path, binary: &Path) -> Result<()> {
+fn resources(binary: &Path) -> Result<PathBuf> {
     let dir = binary.parent().context("Missing Gecko runtime directory")?;
     #[cfg(target_os = "macos")]
     let dir = dir
         .parent()
         .context("Missing Gecko bundle")?
         .join("Resources");
-    let source = dir.join("mellow-ubo.xpi");
+    Ok(dir.to_path_buf())
+}
+
+// Firefox starts installed extensions before the chrome module runs. Even
+// a signed older copy must never run with the new engine. Replace the XPI
+// itself under the profile lease, preserving the extension's UUID and data.
+fn update(profile: &Path, binary: &Path) -> Result<()> {
+    let source = resources(binary)?.join("mellow-ubo.xpi");
     let meta = fs::symlink_metadata(&source)?;
     ensure!(meta.is_file() && plain(&meta) && meta.len() <= LIMIT);
     // Keep an interrupted copy outside extensions/. On a retry either the
@@ -92,6 +98,7 @@ fn verify(profile: &Path, binary: &Path) -> Result<()> {
 pub(in crate::pipe) struct Saved<'a>(&'a Path);
 impl<'a> Saved<'a> {
     pub(in crate::pipe) fn prepare(path: &'a Path, binary: &Path) -> Result<Self> {
+        compatibility::check(path, binary)?;
         verify(path, binary).context("Could not verify the saved Gecko extensions.")?;
         remove_session(path).context("Gecko could not clear its previous session.")?;
         Ok(Self(path))
