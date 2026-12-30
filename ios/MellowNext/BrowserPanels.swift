@@ -418,6 +418,14 @@ private struct PreferencesView: View {
         Button("Sidebar before import") { browser.showBeforeImport() }
       }
       Section("Experimental build") {
+        let version = buildLabel()
+        Button {
+          UIPasteboard.general.setItems(
+            [[UTType.plainText.identifier: "Mellow Next \(version)"]], options: [.localOnly: true])
+          browser.sheet = nil
+        } label: {
+          LabeledContent("Version \(version)", value: "Copy")
+        }
         Text("Use test pages and synthetic data. Avoid personal accounts.")
         if !browser.separate {
           Button("Open engine tests") {

@@ -386,6 +386,8 @@ struct BindingSmoke {
   #endif
 
   static func main() async throws {
+    let label = buildLabel()
+    precondition(label.contains(" · ") && label.utf8.count < 64)
     #if MELLOW_SITE_CHECK
       if CommandLine.arguments.count == 3
         && ["--save-sites", "--reopen-sites"].contains(CommandLine.arguments[1])
