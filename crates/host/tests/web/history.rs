@@ -72,7 +72,13 @@ pub const REDIRECT_RECEIPT: &[u8] = br#"<!doctype html><title>Receipt</title>
 <button onclick="if(location.pathname=='/private-review'){history.replaceState(null,'','/private-step')}
 else{history.pushState(null,'','/private-review');document.title='Review'}">Review</button>
 <a href="/follow">Next</a>
-<button onclick="location.reload()">Reload</button>"#;
+<button onclick="window.name='refreshing';location.reload()">Reload</button>
+<script>
+  if (window.name === 'refreshing') {
+    window.name = '';
+    addEventListener('pageshow', () => document.body.style.background = 'rgb(216, 163, 97)');
+  }
+</script>"#;
 
 #[test]
 #[ignore = "Requires the CEF helper"]
@@ -118,7 +124,9 @@ fn check_refresh(mut tab: Tab, target: &Site) -> Result<()> {
         |e| matches!(e,E::Address {url, share:false, same_document:false} if url == &at("/private-receipt")),
     )?;
     tab.title("Receipt")?;
-    tab.painted([129, 202, 179, 255])?;
+    // The title and URL repeat. Don't click Review on a queued frame
+    // left over from before Reload, when the old page is no longer live.
+    tab.painted([97, 163, 216, 255])?;
     tab.click(25.);
     tab.wait(|e| matches!(e,E::Address {url, share:false, same_document:true} if url == &at("/private-review")))?;
     tab.click(75.);
