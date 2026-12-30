@@ -378,6 +378,8 @@ With 50–75 ms of added delay each way and no rate limit, the main saving was b
 
 **Packet loss over 10,000 edits** · We [repeated the five-window test](#mixed-edits-with-packet-loss) with compact messages. Each window sent 2,000 edits. The slowest visible sidebar took 151 ms at the median, 181 ms at p95 and 433 ms at p99. All 10,000 edits appeared on all five sidebars within 790.42 ms. The network simulator dropped 1,039 packets. The relay saw no reconnects and counted 2.90 kB per edit. The run took 4,703 seconds and its child processes used 1,853 seconds of CPU time.
 
+**Repeat after the [idle window changes](#idle-desktop-windows)** · All 10,000 mixed edits appeared on all five sidebars within 722.99 ms. The slowest visible sidebar took 123 ms at the median, 152 ms at p95 and 415 ms at p99. The simulator dropped 1,034 packets. The relay counted 2.90 kB per edit and saw no reconnects. The run took 4,443 seconds and its child processes used 1,599 seconds of CPU time. This run and the previous packet-loss run used one Linux host. The timing includes screen capture. Packet drops differed between the two runs.
+
 #### Simulated network delay
 
 The [simulator](../crates/lab/src/network.rs) added 50–75 ms in each direction between each window and the relay. The maximum added round trip was 150 ms. We repeated the mixed workload with 10,000 edits per run. Both runs used Chromium on the same host. Moving a tab into a subfolder took the longest in both runs. Every edit appeared on all other sidebars within 356 ms. Neither run needed a reconnect.
