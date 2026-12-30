@@ -24,6 +24,7 @@ function background() {
   const browser = {
     runtime: { id: "local", onMessage: register("ask") },
     tabs: { onRemoved: register("close") },
+    webNavigation: { onCommitted: register("commit") },
     webRequest: {
       onBeforeRequest: register("start"),
       onResponseStarted: register("response"),
@@ -31,9 +32,10 @@ function background() {
       onErrorOccurred: register("error"),
     },
   };
-  const window = { browser };
+  const window = { browser, setTimeout: setImmediate };
   Object.defineProperty(window, "top", { value: window, configurable: false });
   vm.runInNewContext(source("requests.js"), window);
+  events.commit({ ...nav, documentId: sender.documentId });
   return events;
 }
 const nav = {
@@ -43,7 +45,13 @@ const nav = {
   requestId: "first",
   method: "GET",
 };
-const sender = { id: "local", tab: { id: 7 }, url: nav.url, frameId: 0 };
+const sender = {
+  id: "local",
+  documentId: "first-document",
+  tab: { id: 7 },
+  url: nav.url,
+  frameId: 0,
+};
 
 test("a top-level GET only authorizes its own active tab", async () => {
   const { start, response, ask, error, close } = background();
@@ -60,6 +68,8 @@ test("a top-level GET only authorizes its own active tab", async () => {
     { tab: { id: 7, incognito: true } },
     { frameId: 2 },
     { id: "other" },
+    { documentId: undefined },
+    { documentId: "other-document" },
     { url: nav.url + "?new" },
   ]) {
     assert.ok(!(await ask("method", { ...sender, ...other })));
@@ -107,7 +117,7 @@ test("a second request cannot turn an overlapping POST into a shareable GET", as
 });
 
 test("only a matching response proves a top-level GET", async () => {
-  const { start, response, ask, close } = background();
+  const { start, response, ask, close, commit } = background();
   for (const other of [
     { method: "POST" },
     { url: "https://two.test/elsewhere" },
@@ -119,13 +129,73 @@ test("only a matching response proves a top-level GET", async () => {
     response({ ...nav, ...other });
     assert.equal(await ask("method", sender), false);
     close(nav.tabId);
+    commit({ ...nav, documentId: sender.documentId });
   }
   response(nav);
   assert.equal(await ask("method", sender), false);
 });
 
+test("a document can ask before its final redirect reaches the extension", async () => {
+  const { start, response, ask } = background();
+  start({ ...nav, url: "https://two.test/redirect" });
+  const result = ask("method", sender);
+  start(nav);
+  response(nav);
+  assert.equal(await result, true);
+  assert.equal(
+    await ask("method", { ...sender, documentId: "next-document" }),
+    false,
+  );
+});
+
+test("a committed document can arrive before any network callbacks", async () => {
+  const { start, response, ask } = background();
+  const result = ask("method", sender);
+  start(nav);
+  response(nav);
+  assert.equal(await result, true);
+});
+
+test("a redirected form cannot reuse a GET for its receipt", async () => {
+  const { start, response, ask, commit } = background();
+  start(nav);
+  response(nav);
+  commit({
+    ...nav,
+    documentId: sender.documentId,
+    transitionType: "form_submit",
+    transitionQualifiers: ["server_redirect"],
+  });
+  assert.equal(await ask("method", sender), false);
+});
+
+test("a stale document cannot claim a later GET once another page commits", async () => {
+  const { start, response, ask, commit } = background();
+  const result = ask("method", sender);
+  commit({ ...nav, documentId: "second" });
+  start(nav);
+  response(nav);
+  assert.equal(await result, false);
+  assert.equal(await ask("method", { ...sender, documentId: "second" }), true);
+});
+
+test("a late method reply cannot borrow a later GET to the same URL", async () => {
+  const { start, response, commit, ask } = background();
+  start(nav);
+  const result = ask("method", sender);
+  const next = { ...nav, requestId: "next" };
+  start(next);
+  response(next);
+  assert.equal(await result, false);
+  commit({ ...next, documentId: "next-document" });
+  assert.equal(
+    await ask("method", { ...sender, documentId: "next-document" }),
+    true,
+  );
+});
+
 test("bounded non-GET evidence fails closed only in the affected tab", async () => {
-  const { start, response, complete, ask, close } = background();
+  const { start, response, complete, ask, close, commit } = background();
   for (let n = 0; n < 100; ++n) {
     const post = { ...nav, requestId: String(n), method: "POST" };
     start(post);
@@ -143,8 +213,10 @@ test("bounded non-GET evidence fails closed only in the affected tab", async () 
   const other = { ...nav, tabId: 8 };
   start(other);
   response(other);
+  commit({ ...other, documentId: sender.documentId });
   assert.equal(await ask("method", { ...sender, tab: { id: 8 } }), true);
   close(nav.tabId);
+  commit({ ...nav, documentId: sender.documentId });
   start(nav);
   response(nav);
   assert.equal(await ask("method", sender), true);

@@ -8,6 +8,16 @@ const base = url => url.split("#", 1)[0];
 // Request IDs survive redirects. Keep non-GET evidence even if a different
 // navigation starts (or fails) before the redirected GET reaches this tab.
 const local = new Map();
+const committed = new Map();
+browser.webNavigation.onCommitted.addListener(details => {
+  const {tabId, frameId, documentId, url, transitionType, transitionQualifiers} = details;
+  if (frameId !== 0 || tabId < 0) return;
+  committed.delete(tabId);
+  if (!documentId || !/^https?:/.test(url)) return;
+  const redirectedForm = transitionType === "form_submit" &&
+    transitionQualifiers?.includes("server_redirect");
+  committed.set(tabId, {documentId, target: base(url), redirectedForm});
+});
 const isTopRequest = request => request.tabId >= 0 && request.frameId === 0 &&
   !request.incognito && typeof request.requestId === "string";
 
@@ -45,12 +55,37 @@ browser.webRequest.onErrorOccurred.addListener(request => {
 }, filter);
 browser.tabs.onRemoved.addListener(id => {
   current.delete(id);
+  committed.delete(id);
   local.delete(id);
 });
+// document_start can run before the last redirect and response callbacks.
+// Wait only for this request, and let just one document claim its result.
+async function verified(tab, documentId, url) {
+  let id;
+  let observed = false;
+  for (const delay of [0, 20, 80, 200]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    const doc = committed.get(tab);
+    if (doc?.documentId !== documentId) {
+      if (observed) return false;
+      continue;
+    }
+    observed = true;
+    if (doc.target !== base(url) || doc.redirectedForm) return false;
+    const entry = current.get(tab);
+    if (id && entry?.id !== id) return false;
+    if (!entry || (entry.documentId && entry.documentId !== documentId)) continue;
+    id = entry.id;
+    if (!entry.safe) continue;
+    if (entry.target !== doc.target) return false;
+    entry.documentId ??= documentId;
+    return entry.documentId === documentId;
+  }
+  return false;
+}
 browser.runtime.onMessage.addListener((message, sender) => {
   if (message !== "method" || sender.id !== browser.runtime.id ||
       !sender.tab || sender.tab.incognito || sender.frameId !== 0 ||
-      typeof sender.url !== "string") return;
-  const entry = current.get(sender.tab.id);
-  return Promise.resolve(entry?.safe === true && entry.target === base(sender.url));
+      typeof sender.url !== "string" || !sender.documentId) return;
+  return verified(sender.tab.id, sender.documentId, sender.url);
 });

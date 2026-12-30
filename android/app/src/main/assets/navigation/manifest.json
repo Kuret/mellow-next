@@ -9,6 +9,7 @@
     "nativeMessaging",
     "nativeMessagingFromContent",
     "webRequest",
+    "webNavigation",
     "https://*/*",
     "http://*/*"
   ],
