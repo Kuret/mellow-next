@@ -1,7 +1,7 @@
 use super::State;
 use cef::*;
 use mellow_surface::{Pointer, WebEvent, unsafe_text, web_url};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[cfg(target_os = "linux")]
 type CursorHandle = std::os::raw::c_ulong;
@@ -66,41 +66,52 @@ wrap_download_image_callback! {
     }
 }
 
-// CanGoBack() follows loading-state notifications. A committed page
-// (including a streamed response) can be usable long before the next
-// notification. Ask only for the current entry and its position.
+// GetNavigationEntries visits the list synchronously on the CEF UI thread.
+// Read only the timestamps of other entries. The user can visit a public URL
+// and a redirected POST result with the same address in the same tab.
+#[derive(Default)]
+struct Snapshot {
+    list: super::navigation::History,
+    title: String,
+}
+
 wrap_navigation_entry_visitor! {
     struct History {
-        state: Arc<State>,
         url: String,
-        running: bool,
-        cached_title: bool,
+        snapshot: Arc<Mutex<Snapshot>>,
     }
     impl NavigationEntryVisitor {
         fn visit(&self, entry: Option<&mut NavigationEntry>, current: i32, index: i32, total: i32) -> i32 {
-            if current != 0 && (0..total).contains(&index)
-                && let Some(entry) = entry
-                && entry.is_valid() != 0
-                && CefString::from(&entry.url()).to_string() == self.url
-            {
-                self.state.emit(WebEvent::Loading {
-                    running: self.running,
-                    back: index > 0,
-                    forward: index < total - 1,
-                });
-                // A history traversal can restore the same title without
-                // firing TitleWasSet until the response finishes loading.
-                if self.cached_title && entry.has_post_data() == 0 {
-                    report_title(&self.state, self.url.clone(), &CefString::from(&entry.title()));
+            if !(0..total).contains(&index) || total > 128 {
+                return 0;
+            }
+            let mut snapshot = self.snapshot.lock().unwrap();
+            snapshot.list.stamps.resize(total as usize, 0);
+            if let Some(entry) = entry.filter(|e| e.is_valid() != 0) {
+                snapshot.list.stamps[index as usize] = entry.completion_time().val;
+                if current != 0 && CefString::from(&entry.url()).to_string() == self.url {
+                    snapshot.list.current = Some(index as usize);
+                    snapshot.list.has_post = entry.has_post_data() != 0;
+                    snapshot.title = CefString::from(&entry.title()).to_string();
                 }
             }
-            0
+            1
         }
     }
 }
 
-fn report_title(state: &State, url: String, raw: &CefString) {
-    let title = short(&raw.to_string());
+fn snapshot(browser: Option<&Browser>, url: &str) -> Snapshot {
+    let Some(host) = browser.and_then(|b| b.host()) else {
+        return Snapshot::default();
+    };
+    let data = Arc::new(Mutex::new(Snapshot::default()));
+    let mut history = History::new(url.into(), data.clone());
+    host.navigation_entries(Some(&mut history), 0);
+    std::mem::take(&mut *data.lock().unwrap())
+}
+
+fn report_title(state: &State, url: String, raw: &str) {
+    let title = short(raw);
     if !title.is_empty() && title != url {
         state.emit(WebEvent::Title { url, title });
     }
@@ -131,16 +142,20 @@ wrap_display_handler! {
             {
                 let url = url.to_string();
                 self.state.cancel_capture();
-                let host = browser.as_deref().and_then(|b| b.host());
-                let no_post = host.as_ref()
-                    .and_then(|host| host.visible_navigation_entry())
-                    .filter(|entry| entry.is_valid() != 0 && CefString::from(&entry.url()).to_string() == url)
-                    .map(|entry| entry.has_post_data() == 0);
-                let (share, same_document) = self.state.navigation.lock().unwrap().address(&url, no_post);
+                let entry = snapshot(browser.as_deref(), &url);
+                let (share, same_document) = self.state.navigation.lock().unwrap().address(&url, &entry.list);
                 self.state.emit(WebEvent::Address { url: url.clone(), share, same_document });
-                if let (Some(browser), Some(host)) = (browser, host) {
-                    let mut history = History::new(self.state.clone(), url, browser.is_loading() != 0, share && !same_document);
-                    host.navigation_entries(Some(&mut history), 1);
+                if let (Some(browser), Some(index)) = (browser, entry.list.current) {
+                    // CanGoBack() itself can lag until a streamed reply finishes.
+                    self.state.emit(WebEvent::Loading {
+                        running: browser.is_loading() != 0,
+                        back: index > 0,
+                        forward: index + 1 < entry.list.stamps.len(),
+                    });
+                    // A traversal may restore a title without firing TitleWasSet.
+                    if share && !same_document && !entry.list.has_post {
+                        report_title(&self.state, url, &entry.title);
+                    }
                 }
             }
         }
@@ -148,7 +163,7 @@ wrap_display_handler! {
             if let Some(url) = browser.as_deref().and_then(document)
                 && let Some(title) = title
             {
-                report_title(&self.state, url, title);
+                report_title(&self.state, url, &title.to_string());
             }
         }
         fn on_status_message(&self, _browser: Option<&mut Browser>, value: Option<&CefString>) {

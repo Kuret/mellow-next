@@ -518,7 +518,7 @@ wrap_request_handler! {
                 self.state.cancel_capture();
                 let get = CefString::from(&request.method()).to_string() == "GET"
                     && request.post_data().is_none();
-                self.state.navigation.lock().unwrap().request(get, redirect != 0);
+                self.state.navigation.lock().unwrap().request(url, get, redirect != 0, request.transition_type());
             }
             0
         }
@@ -578,7 +578,7 @@ wrap_load_handler! {
             &self,
             _browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
-            _transition_type: TransitionType,
+            transition_type: TransitionType,
         ) {
             // CEF calls this immediately before OnAddressChange only when a
             // different document commits. A cancelled request cannot change
@@ -587,7 +587,7 @@ wrap_load_handler! {
                 self.state.cancel_capture();
                 self.state.ime.lock().unwrap().abandon();
                 self.state.focus_field(false);
-                self.state.navigation.lock().unwrap().load_start();
+                self.state.navigation.lock().unwrap().load_start(transition_type);
             }
         }
         fn on_loading_state_change(

@@ -249,6 +249,7 @@ impl Site {
                             Vec::new()
                         }
                         "/public-landing" => b"<title>Public landing</title>".to_vec(),
+                        "/private-review" => b"<title>Separate visit</title>".to_vec(),
                         "/private-form" if request.starts_with("POST ") => history::RECEIPT.to_vec(),
                         "/edit" => br#"<!doctype html>
                           <title>Unchanged</title><style>body{margin:0;background:#1470d0}

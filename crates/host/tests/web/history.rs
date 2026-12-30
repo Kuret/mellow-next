@@ -69,7 +69,8 @@ pub const REDIRECT_FORM: &[u8] = br#"<!doctype html><title>Submit test</title>
 <form method=post action="/accept"><button>Submit</button></form>"#;
 pub const REDIRECT_RECEIPT: &[u8] = br#"<!doctype html><title>Receipt</title>
 <style>body{margin:0;background:#b3ca81}button,a{display:block;width:200px;height:50px}</style>
-<button onclick="history.pushState(null,'','/private-review');document.title='Review'">Review</button>
+<button onclick="if(location.pathname=='/private-review'){history.replaceState(null,'','/private-step')}
+else{history.pushState(null,'','/private-review');document.title='Review'}">Review</button>
 <a href="/follow">Next</a>"#;
 
 #[test]
@@ -126,6 +127,34 @@ fn check_redirect(mut tab: Tab, entry: &Site, target: &Site) -> Result<()> {
             .iter()
             .any(|e| matches!(e, E::Address {url, share:true, ..} if url.contains("/private-")))
     );
+    // An intentional GET to the receipt address must not make the older
+    // history entry with that URL public. Restore both entries in turn.
+    tab.seen.clear();
+    let duplicate = at("/private-review");
+    let landing = at("/public-landing");
+    tab.host.web(A::Load(duplicate.clone()));
+    tab.address(&duplicate, true)?;
+    tab.title("Separate visit")?;
+    for (action, expected, share) in [
+        (A::Back, &landing, true),
+        (A::Back, &duplicate, false),
+        (A::Forward, &landing, true),
+        (A::Forward, &duplicate, true),
+    ] {
+        tab.seen.clear();
+        tab.host.web(action);
+        tab.wait(
+            |e| matches!(e, E::Address {url, share: ok, same_document:false} if url == expected && share == *ok),
+        )?;
+        if !share {
+            tab.painted([129, 202, 179, 255])?;
+            tab.click(25.);
+            tab.wait(|e| matches!(e, E::Address {url, share:false, same_document:true} if url == &at("/private-step")))?;
+        }
+        ensure!(!tab.seen.iter().any(
+            |e| matches!(e, E::Address {url, share: ok, ..} if url == expected && share != *ok)
+        ));
+    }
     Ok(())
 }
 
