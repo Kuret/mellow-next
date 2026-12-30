@@ -12,7 +12,7 @@ const editsSource = fs.readFileSync(
   ),
   "utf8",
 );
-const match = editsSource.match(/const val SCRIPT = """([\s\S]*?)"""/);
+const match = editsSource.match(/const val SCRIPT\s*=\s*"""([\s\S]*?)"""/);
 assert.ok(match, "failed to extract SCRIPT from ChromiumEdits.kt");
 const scriptSource = match[1];
 
