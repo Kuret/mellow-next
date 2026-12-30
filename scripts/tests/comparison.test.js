@@ -819,3 +819,67 @@ test("a moved paragraph must still be the same, close, visible and uncovered", (
   assert.equal(far.hover(eleventh, 0.61).Err, "Control");
   assert.ok(flow([200, ...Array(11).fill(40)]).hover(eleventh, 0.61).Ok);
 });
+
+test("a hover reaches a link that wraps onto a second line", () => {
+  function link(fragments) {
+    const app = flow([40]);
+    const edges = (side, size, pick) =>
+      pick(...fragments.map((r) => r[side] + (size ? r[size] : 0)));
+    const left = edges("left", null, Math.min);
+    const top = edges("top", null, Math.min);
+    const a = app.add(app.rows[0], "a", {
+      left,
+      top,
+      width: edges("left", "width", Math.max) - left,
+      height: edges("top", "height", Math.max) - top,
+    });
+    a.getClientRects = () => fragments;
+    const hit = app.doc.elementFromPoint;
+    app.doc.elementFromPoint = (x, y) => {
+      const result = hit(x, y);
+      const inside = fragments.some(
+        (r) =>
+          x >= r.left && x < r.left + r.width && y >= r.top && y < r.top + r.height,
+      );
+      return result === a && !inside ? app.rows[0] : result;
+    };
+    return app;
+  }
+  const one = [{ left: 0, top: 200, width: 100, height: 20 }];
+  const two = [
+    { left: 140, top: 200, width: 60, height: 20 },
+    { left: 0, top: 220, width: 40, height: 20 },
+  ];
+  const lead = link(one);
+  const peer = link(two);
+  for (const [x, at] of [
+    [0.05, 0.19],
+    [0.065, 0.005],
+  ]) {
+    const source = lead.sample("Hover", null, x, 0.21).Ok;
+    const mapped = peer.sample("Hover", source.target, x, 0.21).Ok;
+    assert.deepEqual(mapped.target.node, source.target.node);
+    assert.ok(Math.abs(mapped.at.x / 65535 - at) < 0.001);
+    assert.ok(Math.abs(mapped.at.y / 65535 - (at > 0.1 ? 0.21 : 0.23)) < 0.001);
+    // The other direction never needed the line boxes.
+    assert.ok(lead.sample("Hover", mapped.target, x, 0.21).Ok);
+  }
+  // Only a hover moves along the link. A press keeps its bounding box.
+  for (const purpose of ["Press", "Drag", "Release"]) {
+    const expected = lead.sample(purpose, null, 0.05, 0.21).Ok.target;
+    assert.equal(peer.sample(purpose, expected, 0.05, 0.21).Err, "Layout");
+  }
+  const expected = lead.sample("Hover", null, 0.05, 0.21).Ok.target;
+  const cover = (app) =>
+    (app.make("div", "banner").getBoundingClientRect = () => ({
+      left: 140, top: 200, width: 60, height: 20,
+    }));
+  cover(peer);
+  assert.equal(peer.sample("Hover", expected, 0.05, 0.21).Err, "Layout");
+  // A covered first line never moves the pointer to the visible second one.
+  const same = link(two);
+  const upper = same.sample("Hover", null, 0.17, 0.21).Ok.target;
+  assert.ok(link(two).sample("Hover", upper, 0.17, 0.21).Ok);
+  cover(same);
+  assert.equal(same.sample("Hover", upper, 0.17, 0.21).Err, "Layout");
+});

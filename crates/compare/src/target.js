@@ -356,6 +356,42 @@ function mellowTarget(doc, query, guidePort) {
       }
       return found;
     }
+    // The bounding box of a link that wraps onto a second line mostly
+    // covers other text. From a point in that empty part, walk the same
+    // fraction along its line boxes. A point on a line box that hit
+    // something else is covered and stays that way.
+    function along(el, within, px, py) {
+      if (typeof el.getClientRects !== "function") return null;
+      const all = el.getClientRects();
+      if (!(all.length > 1 && all.length <= 16)) return null;
+      const lines = [];
+      let total = 0;
+      for (let i = 0; i < all.length; i++) {
+        const line = all[i];
+        if (!(line.width > 0 && line.height > 0)) continue;
+        if (
+          px >= line.left &&
+          px < line.left + line.width &&
+          py >= line.top &&
+          py < line.top + line.height
+        )
+          return null;
+        lines.push(line);
+        total += line.width;
+      }
+      const inset = (v, size) => Math.max(0, Math.min(v, size - 0.5));
+      let rest = (within.x / 65535) * total;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (rest < line.width || i === lines.length - 1)
+          return {
+            x: line.left + inset(rest, line.width),
+            y: line.top + inset((within.y / 65535) * line.height, line.height),
+          };
+        rest -= line.width;
+      }
+      return null;
+    }
     let x = xs(at.x),
       y = ys(at.y);
     let sample = keyboard ? { leaf: active, element: active } : hit(x, y);
@@ -394,7 +430,15 @@ function mellowTarget(doc, query, guidePort) {
       }
       x = box.left + box.width * (expected.within.x / 65535);
       y = box.top + box.height * (expected.within.y / 65535);
-      const mapped = hit(x, y);
+      let mapped = hit(x, y);
+      if (purpose === "Hover" && mapped && mapped.element !== element) {
+        const part = along(element, expected.within, x, y);
+        if (part) {
+          x = part.x;
+          y = part.y;
+          mapped = hit(x, y);
+        }
+      }
       if (!mapped || mapped.element !== element) return fail("Layout");
       if (!allowed(mapped.leaf)) return fail("Sensitive");
     }
