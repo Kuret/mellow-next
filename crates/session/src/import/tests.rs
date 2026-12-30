@@ -597,3 +597,31 @@ fn an_isolated_choice_survives_page_refreshes_but_not_a_renamed_destination() {
     assert!(stale(work.confirm_zen(review.ticket, vec![])));
     assert_eq!(work.sidebar().rows.len(), 4);
 }
+
+#[test]
+fn no_container_is_a_source_choice_only_in_an_open_isolated_space() {
+    let (_dir, root) = setup();
+    let work = root.create_isolated("Field notes".into()).unwrap();
+    let mut snapshot: serde_json::Value = serde_json::from_slice(&mixed()).unwrap();
+    snapshot["tabs"][1]["userContextId"] = json!(0);
+    let bytes = serde_json::to_vec(&snapshot).unwrap();
+    let plain = root.review_zen(bytes.clone()).unwrap();
+    assert!(!plain.can_import && plain.sources.is_empty());
+    assert_eq!(plain.protected_tabs, 5);
+    let choices = work.review_zen(bytes).unwrap();
+    let label = "No container · Space 1 · Travel";
+    let index = choices
+        .sources
+        .iter()
+        .position(|choice| choice.label == label)
+        .unwrap();
+    let review = work
+        .select_zen_source(choices.ticket, index as u32)
+        .unwrap();
+    assert_eq!(review.source.as_deref(), Some(label));
+    assert_eq!((review.folders, review.tabs, review.essentials), (2, 1, 0));
+    work.confirm_zen(review.ticket, vec![]).unwrap();
+    let shown = work.sidebar();
+    assert_eq!(shown.rows[2].url, "https://ridge.test/");
+    assert!(shown.essentials.is_empty() && root.sidebar().rows.is_empty());
+}

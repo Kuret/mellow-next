@@ -8,23 +8,34 @@ pub struct Selection {
     // Position among locked Spaces and a bounded display label. No source
     // UUID, site addresses or credentials are needed in the chooser.
     pub locked_space: Option<(u32, String)>,
+    // A real tab set to "No Container" inside a container-default Space
+    // stays separate from both ordinary tabs and that default container.
+    pub uncontained_space: Option<(u32, String)>,
     pub plan: Plan,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Scope {
+    #[default]
+    Container,
+    NoContainer(usize),
+    Locked(usize),
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Source {
-    locked: Option<usize>,
+    scope: Scope,
     container: u32,
 }
 
 impl Source {
     fn separate(self) -> bool {
-        self.container != 0 || self.locked.is_some()
+        self.container != 0 || self.scope != Scope::Container
     }
 }
 
 struct Catalog {
-    spaces: BTreeMap<String, Source>,
+    spaces: BTreeMap<String, (usize, Source)>,
     locked: Vec<String>,
     boards: BTreeMap<Source, Board>,
     collected: Option<u64>,
@@ -36,7 +47,7 @@ impl Catalog {
         let mut spaces = BTreeMap::new();
         let mut locked = vec![];
         let ambiguous = duplicates(rows.spaces.iter().map(|s| s.uuid.as_str()));
-        for space in &rows.spaces {
+        for (index, space) in rows.spaces.iter().enumerate() {
             if set(&space.is_private)
                 || ambiguous.contains(&space.uuid)
                 || (set(&space.locked) && !protected)
@@ -46,12 +57,14 @@ impl Catalog {
             let title = label(space.name.as_deref(), "Imported Space", 128);
             let source = Source {
                 container: context(space.container_tab_id),
-                locked: set(&space.locked).then(|| {
+                scope: if set(&space.locked) {
                     locked.push(title.clone());
-                    locked.len() - 1
-                }),
+                    Scope::Locked(locked.len() - 1)
+                } else {
+                    Scope::Container
+                },
             };
-            spaces.insert(space.uuid.clone(), source);
+            spaces.insert(space.uuid.clone(), (index, source));
             dir.spaces.insert(space.uuid.clone(), HOME);
             dir.headings.insert(
                 space.uuid.clone(),
@@ -79,8 +92,8 @@ impl Catalog {
                 .workspace_id
                 .as_deref()?;
         }
-        let mut source = if key.is_empty() && set(&tab.zen_essential) {
-            Source::default()
+        let (index, mut source) = if key.is_empty() && set(&tab.zen_essential) {
+            (0, Source::default())
         } else {
             *self.spaces.get(key)?
         };
@@ -97,8 +110,8 @@ impl Catalog {
             return None;
         }
         if let Some(value) = tab.user_context_id.or(pin) {
-            if value.0 == 0 && source.container != 0 {
-                return None;
+            if value.0 == 0 && source.container != 0 && source.scope == Scope::Container {
+                source.scope = Scope::NoContainer(index);
             }
             source.container = value.0;
         }
@@ -142,7 +155,17 @@ pub fn isolated(
     let mut dir = Directory::new(namespace, model);
     let rows = index(&buffer, &mut dir)?;
     let mut catalog = Catalog::new(&rows, &mut dir, protected);
-    for tab in rows.tabs {
+    for mut tab in rows.tabs {
+        // Zen's empty-folder placeholders have context zero even when the
+        // folder belongs to a container. They carry no page of their own.
+        if set(&tab.zen_is_empty) && context(tab.user_context_id) == 0 {
+            tab.user_context_id = tab
+                .group_id
+                .as_ref()
+                .and_then(|key| dir.folders.get(key))
+                .and_then(|folder| folder.user_context_id)
+                .filter(|context| context.0 != 0);
+        }
         if let Some(source) = catalog.source(&tab, &dir) {
             catalog.add(source, |board| board.tab(tab, &rows.ambiguous, &dir))?;
         }
@@ -152,7 +175,7 @@ pub fn isolated(
     for fid in &dir.folder_order {
         let folder = &dir.folders[fid];
         let key = folder.workspace_id.as_deref().unwrap_or_default();
-        let Some(mut source) = catalog.spaces.get(key).copied() else {
+        let Some((_, mut source)) = catalog.spaces.get(key).copied() else {
             continue;
         };
         if context(folder.user_context_id) != 0 {
@@ -196,9 +219,16 @@ pub fn isolated(
         }
         result.push(Selection {
             container: (source.container != 0).then_some(source.container),
-            locked_space: source
-                .locked
-                .map(|n| (n as u32 + 1, catalog.locked[n].clone())),
+            locked_space: match source.scope {
+                Scope::Locked(n) => Some((n as u32 + 1, catalog.locked[n].clone())),
+                _ => None,
+            },
+            uncontained_space: match source.scope {
+                Scope::NoContainer(n) => {
+                    Some((n as u32 + 1, dir.headings[&rows.spaces[n].uuid].1.clone()))
+                }
+                _ => None,
+            },
             plan,
         });
     }

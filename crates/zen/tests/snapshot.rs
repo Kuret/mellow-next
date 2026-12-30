@@ -408,6 +408,77 @@ fn containers_keep_their_own_tree_essentials_and_split_layout_in_home() {
 }
 
 #[test]
+fn no_container_tabs_have_their_own_review_in_a_workspace_with_a_default() {
+    let mut snapshot = json!({
+        "spaces":[{"uuid":"w","name":"Travel","containerTabId":7},
+            {"uuid":"d","name":"Design","containerTabId":7}],
+        "folders":[{"id":"empty","name":"Empty","workspaceId":"w"},
+            {"id":"nested","name":"Research","workspaceId":"w"}],
+        "tabs":[ordinary("first",""),{"zenIsEmpty":true,"groupId":"empty","userContextId":0},
+            ordinary("last",""),ordinary("own","nested"),ordinary("other",""),ordinary("private","")]
+    });
+    let tabs = &mut snapshot["tabs"];
+    tabs[0]["userContextId"] = json!(7);
+    tabs[3]["userContextId"] = json!(0);
+    tabs[4]["userContextId"] = json!("0");
+    tabs[4]["zenWorkspace"] = json!("d");
+    tabs[5]["userContextId"] = json!(0);
+    tabs[5]["isPrivate"] = json!(true);
+    assert!(plan(&snapshot).is_empty());
+    let bytes = serde_json::to_vec(&snapshot).unwrap();
+    let choices = mellow_zen::isolated(bytes.clone(), SCOPE, &Model::default(), false).unwrap();
+    assert_eq!(choices.len(), 3);
+    for choice in choices {
+        let in_container = choice.container == Some(7);
+        let m = apply(choice.plan.into_commands(&BTreeSet::new()));
+        let root = Parent::Root(mellow_model::HOME);
+        let heading = m.children(root)[0];
+        let folder = Parent::Folder(heading);
+        if in_container {
+            assert_eq!(labels(&m, root), ["Travel"]);
+            assert_eq!(labels(&m, folder), ["first", "Empty", "last", "Research"]);
+        } else if labels(&m, root) == ["Travel"] {
+            assert_eq!(labels(&m, folder), ["Research"]);
+            assert_eq!(labels(&m, Parent::Folder(m.children(folder)[0])), ["own"]);
+        } else {
+            assert_eq!(labels(&m, root), ["Design"]);
+            assert_eq!(labels(&m, folder), ["other"]);
+        }
+        let repeated = mellow_zen::isolated(bytes.clone(), SCOPE, &m, false).unwrap();
+        assert_eq!(repeated.iter().filter(|c| c.plan.is_empty()).count(), 1);
+    }
+}
+
+#[test]
+fn a_locked_workspace_keeps_uncontained_tabs_behind_the_same_lock() {
+    let mut snapshot = json!({
+        "spaces":[{"uuid":"w","name":"Travel","containerTabId":7,"locked":true}],
+        "tabs":[ordinary("personal",""),ordinary("assigned","")]
+    });
+    snapshot["tabs"][0]["userContextId"] = json!(0);
+    let bytes = serde_json::to_vec(&snapshot).unwrap();
+    assert!(plan(&snapshot).is_empty());
+    assert!(
+        mellow_zen::isolated(bytes.clone(), SCOPE, &Model::default(), false)
+            .unwrap()
+            .is_empty()
+    );
+    let choices = mellow_zen::isolated(bytes, SCOPE, &Model::default(), true).unwrap();
+    assert_eq!(choices.len(), 2);
+    for choice in choices {
+        assert_eq!(choice.locked_space, Some((1, "Travel".to_string())));
+        let m = apply(choice.plan.into_commands(&BTreeSet::new()));
+        let root = m.children(Parent::Root(mellow_model::HOME))[0];
+        let expected = if choice.container.is_some() {
+            "assigned"
+        } else {
+            "personal"
+        };
+        assert_eq!(labels(&m, Parent::Folder(root)), [expected]);
+    }
+}
+
+#[test]
 fn locked_sources_need_a_protected_destination_even_for_a_known_container() {
     let mut data = source();
     data["spaces"][0]["isLocked"] = json!(true);

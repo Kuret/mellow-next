@@ -34,6 +34,9 @@ pub struct ZenSource {
 }
 
 fn source_label(choice: &Selection) -> String {
+    if let Some((index, name)) = &choice.uncontained_space {
+        return format!("No container · Space {index} · {name}");
+    }
     let container = choice.container.map(|c| format!("Container {c}"));
     let locked = choice
         .locked_space
