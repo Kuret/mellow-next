@@ -23,7 +23,7 @@ Choose the **MellowSiteChecks** scheme and press **⌘R**. Xcode installs **Mell
 
 Keep the app in the foreground. First, it checks blocking in a new tab. Look for **Blocked** next to both **Page requests** and **Service worker requests**. Each check needs a working control request. It tests a direct request and a redirect to the same ad script. **Unavailable** means the worker check couldn’t run.
 
-The next tab checks form privacy. It submits an empty form and follows a redirect to a receipt. The page reloads, then changes its address without leaving the page. Both receipt addresses should stay local. The next ordinary link should update the shared tab. Look for the form privacy result.
+The next tab checks form privacy. It submits an empty form and follows a redirect to a receipt. The page reloads, then changes its address without leaving the page. Both receipt addresses should stay local. The next ordinary link should update the shared tab. The check then opens the same receipt address with an ordinary link. **Back** should keep the original receipt on this device, including a later address change on that page. **Forward** should share the separate visit to the same address. Look for the form privacy result.
 
 The app then opens a local page in 16 new tabs, one at a time, and reloads each tab. Ordinary Spaces should share site data in the same [named WebKit store](https://webkit.org/blog/14423/building-profiles-with-new-webkit-api/). Each isolated Space should keep its own site data. The test also checks a protected Space with saved site data turned on, then clears one store at a time.
 

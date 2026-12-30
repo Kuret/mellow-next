@@ -160,7 +160,7 @@ In an ordinary Space, open **Settings → About Mellow Next → Check engines** 
 
 Mellow creates three temporary profiles on disk for each engine. It opens only local pages in them. Each available engine must draw a frame at 150% scale, scroll the page and a nested list in both directions, scroll sideways, click a field and type `Café`. Mellow sends these events directly to the page host. The local test page saves different data in each profile.
 
-Each engine also submits an empty form on this device. A redirect opens a receipt. The page reloads, then changes its address. Both receipt addresses must stay local. The next ordinary link must update the shared address. The check uses a temporary tab and no relay.
+Each engine also submits an empty form on this device. A redirect opens a receipt. The page reloads, then changes its address. Both receipt addresses must stay local. The next ordinary link must update the shared address. The check then opens the same receipt address with an ordinary link. **Back** must keep the original receipt on this device, including a later address change on that page. **Forward** must share the separate visit to the same address. The check uses a temporary tab and no relay.
 
 Mellow checks that tabs in the same profile share cookies, local storage and IndexedDB. Session storage must survive a reload and stay in the original tab. Mellow then restarts the engine. Persistent cookies, local storage and IndexedDB must still be there, and session cookies must be gone. Clearing one isolated Space must leave the other two profiles intact. Mellow removes the test profiles when the checks finish or you cancel.
 
