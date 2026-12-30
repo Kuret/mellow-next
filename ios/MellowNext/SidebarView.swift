@@ -186,6 +186,13 @@ private struct SpaceList: View {
     }
   }
 
+  // While tabs are marked, the selected trait follows the marks.
+  // The value still identifies the tab whose page is open.
+  private func state(_ item: Row) -> String {
+    if item.folder { return browser.folded.contains(item.id) ? "Collapsed" : "Expanded" }
+    return !browser.marked.isEmpty && browser.selected == item.id ? "Current tab" : ""
+  }
+
   @ViewBuilder
   private func tab(_ item: Row) -> some View {
     let marked = browser.marked.contains(item.id)
@@ -198,6 +205,7 @@ private struct SpaceList: View {
         if item.folder {
           Image(systemName: folded ? "folder" : "folder.fill")
             .font(.system(size: 16, weight: .medium)).foregroundStyle(look.sub).frame(width: 20)
+            .accessibilityLabel("Folder")
         } else if browser.mediaSuspended(in: item.id) {
           Image(systemName: "pause.circle").foregroundStyle(look.accent).frame(width: 20)
             .accessibilityLabel("Media suspended")
@@ -211,9 +219,11 @@ private struct SpaceList: View {
         Spacer(minLength: 2)
         if item.folder {
           Image(systemName: folded ? "chevron.right" : "chevron.down").font(
-            .caption2.weight(.semibold))
+            .caption2.weight(.semibold)
+          ).accessibilityHidden(true)
         } else if marked {
           Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accent)
+            .accessibilityHidden(true)
         } else if item.split {
           Image(systemName: "rectangle.split.2x1").font(.subheadline)
         }
@@ -227,6 +237,7 @@ private struct SpaceList: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .accessibilityValue(state(item))
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu { TabCommands(browser: browser, item: item, essential: false) }
     .modifier(TabDrag(browser: browser, item: item, space: side.spaceId, tile: false))
@@ -240,15 +251,16 @@ private struct SpaceList: View {
             columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6
           ) {
             ForEach(side.essentials, id: \.id) { item in
+              let selected =
+                browser.marked.isEmpty
+                ? browser.selected == item.id : browser.marked.contains(item.id)
               Button {
                 activate(item)
               } label: {
                 SiteBadge(host: item.host, size: 24, icon: browser.icons.lookup(item))
                   .frame(maxWidth: .infinity, minHeight: 52)
                   .background(
-                    (browser.marked.isEmpty
-                      ? browser.selected == item.id : browser.marked.contains(item.id))
-                      ? look.selected : look.field,
+                    selected ? look.selected : look.field,
                     in: RoundedRectangle(cornerRadius: 13, style: .continuous)
                   )
                   .overlay(
@@ -256,6 +268,8 @@ private struct SpaceList: View {
                       browser.marked.contains(item.id) ? look.accent : look.edge,
                       lineWidth: browser.marked.contains(item.id) ? 2 : 0.6))
               }.buttonStyle(.plain).accessibilityLabel(item.title)
+                .accessibilityValue(state(item))
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 .contextMenu { TabCommands(browser: browser, item: item, essential: true) }
                 .modifier(
                   TabDrag(
@@ -453,6 +467,7 @@ struct SidebarView: View {
             look.accent)
           Text(browser.side.spaceName).font(.headline.weight(.semibold)).lineLimit(1)
           Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(look.sub)
+            .accessibilityHidden(true)
         }.padding(.leading, 9).frame(minHeight: 44)
       }.foregroundStyle(look.ink)
       Spacer(minLength: 4)
