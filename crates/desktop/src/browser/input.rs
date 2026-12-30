@@ -6,6 +6,8 @@ pub(super) struct Field {
     pub line: Line,
     /// The tab selected when this editor opened.
     pub tab: String,
+    /// A peer can move the selected page to another Space while New tab is open.
+    pub new_tab_space: Option<String>,
     pub dragging: bool,
     image: Option<(Rect, ShapedLine)>,
     scroll: Pixels,
@@ -18,6 +20,7 @@ impl Default for Field {
             session: Arc::new(()),
             line: Line::default(),
             tab: String::new(),
+            new_tab_space: None,
             dragging: false,
             image: None,
             scroll: px(0.),

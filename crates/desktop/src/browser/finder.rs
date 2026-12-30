@@ -22,6 +22,9 @@ impl Browser {
             _ => String::new(),
         };
         self.dismiss();
+        if matches!(kind, Sheet::New) && self.preview.is_none() {
+            self.field.new_tab_space = Some(self.sidebar.space_id.clone());
+        }
         self.editing = Some(kind);
         self.field.line = Line::new(&initial);
         self.field.tab = self.active.clone();
@@ -136,10 +139,15 @@ impl Browser {
             out.push(action);
         }
         let mut seen = HashSet::new();
-        for m in self
-            .core
-            .find_tabs(self.sidebar.space_id.clone(), query.into(), 6)
-        {
+        for m in self.core.find_tabs(
+            self.field
+                .new_tab_space
+                .as_ref()
+                .unwrap_or(&self.sidebar.space_id)
+                .clone(),
+            query.into(),
+            6,
+        ) {
             if m.id == self.active {
                 continue;
             }
@@ -177,6 +185,24 @@ impl Browser {
         out
     }
 
+    // Both a typed address and a recent visit can create a tab from this editor.
+    // Keep the text available on failure, including when a peer removed the Space.
+    pub(super) fn submit_new_tab(&mut self, space: String, url: String, cx: &mut Cx) {
+        match self.core.open_url(space.clone(), url) {
+            Ok(visit) => {
+                self.dismiss();
+                if space != self.sidebar.space_id {
+                    self.switch_space(space, cx);
+                } else {
+                    self.update_side(cx);
+                }
+                self.select(visit.id, cx);
+            }
+            Err(error) => self.tell(error.to_string()),
+        }
+        cx.notify();
+    }
+
     pub(super) fn submit(&mut self, w: &mut Window, cx: &mut Cx) {
         let Some(kind) = self.editing.clone() else {
             return;
@@ -200,6 +226,11 @@ impl Browser {
                     cx.notify();
                     return;
                 };
+                if let Some(space) = self.field.new_tab_space.clone() {
+                    self.submit_new_tab(space, dest.url, cx);
+                    w.notify_text_input_changed(&self.focus);
+                    return;
+                }
                 let replace = matches!(kind, Sheet::Go) && self.field.over(&self.active);
                 self.dismiss();
                 if self.preview.is_some() {

@@ -6957,6 +6957,132 @@ def exercise_protected(root, mixed):
         )
 
 
+def exercise_new_tab_space(root, mixed):
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        first = launch(1)
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("peer", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        color = GECKO if mixed else BLUE
+
+        # Create ordinary Space Work with Lake journal (and a live local draft),
+        # and place Marble Ridge in Home so each Space has distinct contents.
+        key("n", shift=True, value="Work")
+        left.title(EMPTY)
+        key("t", value=base + "/lake")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(color)
+        wait("journal in Work row 1", lambda: left.has_site_icon(126, 26))
+        checked("wtype", "-s", "180", "-d", "20", DRAFT)
+        left.pixel(GREEN)
+
+        key("Page_Up", shift=True)
+        left.title(EMPTY)
+        key("t", value=base + "/ridge")
+        left.title("Marble Ridge · Mellow Next")
+        left.pixel(PLUM)
+
+        key("Page_Down", shift=True)
+        left.title("Lake journal · Mellow Next")
+        left.pixel(GREEN)
+
+        # Confirm peer sees Ridge in Home and Lake journal in Work.
+        right.focus()
+        key("1")
+        right.title("Marble Ridge · Mellow Next")
+        right.pixel(PLUM)
+        key("Page_Down", shift=True)
+        right.title(EMPTY)
+        key("1")
+        right.title("Lake journal · Mellow Next")
+        right.pixel(color)
+        wait("journal in Work on peer", lambda: right.has_site_icon(126, 26))
+
+        # Open New Tab in Work on left and type a URL without submitting.
+        left.focus()
+        key("t")
+        checked("wtype", "-s", "90", "-d", "6", base + "/finished", "-s", "80")
+        assert visits["/finished"] == 0, visits
+
+        # Peer moves the underlying active tab (Lake journal) from Work to Home.
+        right.focus()
+        left_x = left.get()["rect"]["x"]
+
+        def left_sidebar_icons():
+            return checked(
+                "grim", "-g", f"{left_x + 8},126 44x62", "-t", "ppm", "-"
+            )
+
+        before = left_sidebar_icons()
+        key("t", value="> move to")
+        checked("wtype", "-s", "100", "-k", "Return", "-s", "120")
+        wait("journal moved to Home on peer", lambda: right.has_site_icon(162, 26))
+        right.title("Lake journal · Mellow Next")
+        right.pixel(color)
+        wait("remote move reached left", lambda: left_sidebar_icons() != before)
+        assert visits["/finished"] == 0, visits
+
+        # Submitting Enter must create /finished in original Space Work and show it.
+        left.focus()
+        checked("wtype", "-s", "80", "-k", "Return")
+        left.title("Trail guide · Mellow Next")
+        left.pixel("da884a")
+        wait("Work has no journal icon", lambda: not left.has_site_icon())
+        assert visits == {"/lake": 2, "/ridge": 2, "/finished": 1}, visits
+
+        # Prove Home still holds Ridge (1) and the intact Lake journal draft (2),
+        # while Work holds Trail guide (1).
+        key("Page_Up", shift=True)
+        key("1")
+        left.title("Marble Ridge · Mellow Next")
+        left.pixel(PLUM)
+        key("2")
+        left.title("Lake journal · Mellow Next")
+        left.pixel(GREEN)
+        wait("journal in Home row 2", lambda: left.has_site_icon(162, 26))
+        key("Page_Down", shift=True)
+        left.title("Trail guide · Mellow Next")
+        left.pixel("da884a")
+        wait("Work still has no journal icon", lambda: not left.has_site_icon())
+
+        # Peer also confirms Home has Ridge + Lake journal and Work has Trail guide.
+        right.focus()
+        right.title("Lake journal · Mellow Next")
+        right.pixel(color)
+        wait("peer journal still in Home", lambda: right.has_site_icon(162, 26))
+        key("1")
+        right.title("Marble Ridge · Mellow Next")
+        right.pixel(PLUM)
+        key("Page_Down", shift=True)
+        right.title(EMPTY)
+        key("1")
+        right.title("Trail guide · Mellow Next")
+        right.pixel("da884a")
+        assert visits == {"/lake": 2, "/ridge": 2, "/finished": 2}, visits
+        print(
+            "The new tab opened in the original Space. The tab that moved kept its draft in Personal."
+        )
+
+
 def interrupt(signum, _frame):
     raise SystemExit(128 + signum)
 
@@ -7120,6 +7246,11 @@ if __name__ == "__main__":
     mode.add_argument(
         "--incoming", action="store_true", help="exercise disposable incoming links"
     )
+    mode.add_argument(
+        "--new-tab-space",
+        action="store_true",
+        help="check that a new tab stays in its original Space after a peer moves the tab you were viewing",
+    )
     cli.add_argument(
         "--undo-on-peer",
         action="store_true",
@@ -7240,6 +7371,8 @@ if __name__ == "__main__":
             if args.zen
             else exercise_incoming
             if args.incoming
+            else exercise_new_tab_space
+            if args.new_tab_space
             else exercise
         )
         run(Path(tmp), args.mixed)

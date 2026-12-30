@@ -467,6 +467,12 @@ impl Browser {
             cx.notify();
             return;
         }
+        if let Op::Visit(url, false) = &op
+            && let Some(space) = self.field.new_tab_space.clone()
+        {
+            self.submit_new_tab(space, url.clone(), cx);
+            return;
+        }
         // A chosen result has already captured its arguments. Clear the
         // overlay for clicks and keyboard submissions, including actions
         // which stay on this tab (copying, toggling a setting or uBO).
