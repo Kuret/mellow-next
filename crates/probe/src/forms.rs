@@ -186,7 +186,7 @@ async fn submit(
     Path(id): Path<Uuid>,
 ) -> Result<Redirect, StatusCode> {
     visits.advance(id, Phase::Submit, Phase::Posted)?;
-    Ok(Redirect::to("hop"))
+    Ok(Redirect::to(&format!("/forms/{id}/hop")))
 }
 
 async fn hop(
@@ -194,7 +194,10 @@ async fn hop(
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, StatusCode> {
     visits.advance(id, Phase::Posted, Phase::Redirected)?;
-    Ok((StatusCode::FOUND, [(header::LOCATION, "receipt")]))
+    Ok((
+        StatusCode::FOUND,
+        [(header::LOCATION, format!("/forms/{id}/receipt"))],
+    ))
 }
 
 async fn receipt(
@@ -210,7 +213,10 @@ async fn link(
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, StatusCode> {
     visits.advance(id, Phase::Link, Phase::Followed)?;
-    Ok((StatusCode::FOUND, [(header::LOCATION, "done")]))
+    Ok((
+        StatusCode::FOUND,
+        [(header::LOCATION, format!("/forms/{id}/done"))],
+    ))
 }
 
 async fn done(
@@ -289,8 +295,14 @@ mod tests {
             assert_eq!(self.visit("gate", StatusCode::OK).await, "wait");
             assert_eq!(self.sample("entry", true, "entry", true), Submitting);
             assert_eq!(self.visit("gate", StatusCode::OK).await, "send");
-            assert_eq!(self.visit("send", StatusCode::SEE_OTHER).await, "hop");
-            assert_eq!(self.visit("hop", StatusCode::FOUND).await, "receipt");
+            assert_eq!(
+                self.visit("send", StatusCode::SEE_OTHER).await,
+                format!("/forms/{}/hop", self.id)
+            );
+            assert_eq!(
+                self.visit("hop", StatusCode::FOUND).await,
+                format!("/forms/{}/receipt", self.id)
+            );
             self.visit("receipt", StatusCode::OK).await;
         }
     }
@@ -304,7 +316,10 @@ mod tests {
         assert_eq!(t.visit("gate", StatusCode::OK).await, "review");
         assert_eq!(t.sample("review", false, "entry", true), Following);
         assert_eq!(t.visit("gate", StatusCode::OK).await, "link");
-        assert_eq!(t.visit("link", StatusCode::FOUND).await, "done");
+        assert_eq!(
+            t.visit("link", StatusCode::FOUND).await,
+            format!("/forms/{}/done", t.id)
+        );
         t.visit("done", StatusCode::OK).await;
         assert_eq!(t.sample("done", true, "entry", true), Following);
         assert_eq!(t.sample("done", false, "done", false), Following);
