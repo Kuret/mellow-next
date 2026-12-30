@@ -32,7 +32,7 @@ function background() {
       onErrorOccurred: register("error"),
     },
   };
-  const window = { browser, setTimeout: setImmediate };
+  const window = { browser, setTimeout: setImmediate, URL };
   Object.defineProperty(window, "top", { value: window, configurable: false });
   vm.runInNewContext(source("requests.js"), window);
   events.commit({ ...nav, documentId: sender.documentId });
@@ -95,6 +95,54 @@ test("a redirected POST stays local until a separate GET", async () => {
   start({ ...nav, requestId: "next" });
   response({ ...nav, requestId: "next" });
   assert.equal(await ask("method", sender), true);
+});
+
+test("a reload needs proof for the original visit as well as a fresh GET", async () => {
+  const { start, response, commit, ask } = background();
+  async function visit(requestId, transitionType, entry, method = "GET") {
+    const event = { ...nav, requestId, method };
+    const documentId = "doc-" + requestId;
+    start(event);
+    response(event);
+    commit({ ...event, documentId, transitionType });
+    return ask({ type: "method", entry }, { ...sender, documentId });
+  }
+  assert.equal(await visit("post", "form_submit", "entry-form", "POST"), false);
+  assert.equal(await visit("private", "reload", "entry-form"), false);
+  assert.equal(await visit("again", "reload", "entry-form"), false);
+  assert.equal(await visit("fresh", "link", "entry-link"), true);
+  assert.equal(await visit("refresh", "reload", "entry-link"), true);
+  assert.equal(await visit("refresh-again", "reload", "entry-link"), true);
+});
+
+test("a local refresh can arrive before its GET without blocking the next link", async () => {
+  const { start, response, commit, ask } = background();
+  commit({ ...nav, documentId: "local", transitionType: "reload" });
+  const result = ask("method", { ...sender, documentId: "local" });
+  start(nav);
+  response(nav);
+  assert.equal(await result, false);
+  const resend = { ...sender, documentId: "other-visit" };
+  commit({ ...nav, documentId: resend.documentId, transitionType: "link" });
+  assert.equal(await ask("method", resend), false);
+  const next = { ...nav, url: "https://two.test/other", requestId: "other" };
+  commit({ ...next, documentId: "other", transitionType: "link" });
+  const proof = ask("method", { ...sender, documentId: "other", url: next.url });
+  start(next);
+  response(next);
+  assert.equal(await proof, true);
+});
+
+test("an earlier unrelated response can arrive before the next link's request", async () => {
+  const { start, response, commit, ask } = background();
+  start(nav);
+  response(nav);
+  const next = { ...nav, url: "https://one.test/b", requestId: "other" };
+  commit({ ...next, documentId: "other", transitionType: "link" });
+  const proof = ask("method", { ...sender, documentId: "other", url: next.url });
+  start(next);
+  response(next);
+  assert.equal(await proof, true);
 });
 
 test("a second request cannot turn an overlapping POST into a shareable GET", async () => {
