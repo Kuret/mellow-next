@@ -953,6 +953,9 @@ internal class BrowserState(
         selected =
             choices[side.spaceId]?.takeIf { side.item(it) != null || it in recovered }.orEmpty()
         layout = core.layout(selected)
+        // The restored page is on screen without going through select(). An
+        // Essential must now recover here. A page that is not loaded stays so.
+        current?.document?.viewedIn(core, side.spaceId)
         save()
     }
 

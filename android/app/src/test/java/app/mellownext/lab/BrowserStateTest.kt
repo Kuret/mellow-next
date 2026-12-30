@@ -879,6 +879,49 @@ class BrowserStateTest {
     }
 
     @Test
+    fun anEssentialRestoredByASpaceChangeRecoversWhereItWasLastVisible() = runBrowser {
+        val first = side.spaceId
+        val second = core.createSpace("Reading")
+        val tab = openTab("map.test")
+        core.relocate(tab, DropTarget.ESSENTIALS, "")
+        observe()
+        select(tab)
+        val page = requireNotNull(current)
+        val driver = RecordingDriver()
+        page.driver = driver
+        page.committed(page.url, true)
+        page.finished(true)
+        drain()
+        changeSpace(second)
+        select(tab)
+        assertSame(page, current)
+
+        // The first Space shows its remembered selection without a new select().
+        changeSpace(first)
+        assertEquals(tab, selected)
+        assertSame(page, current)
+        page.userInput()
+        drain()
+        core.closeTab(tab)
+        observe()
+        val copy = recoveredIn(first).single()
+        assertTrue(recoveredIn(second).isEmpty())
+        assertEquals(copy, selected)
+        assertSame(page, current)
+        assertTrue(page.alive && page.edited && page.recovered)
+        assertFalse(driver.closed)
+        assertEquals(0, driver.reloads)
+        assertTrue(driver.loaded.isEmpty())
+
+        // The other Space forgets the closed tab. The draft waits in the first.
+        changeSpace(second)
+        assertNull(current)
+        changeSpace(first)
+        assertEquals(copy, selected)
+        assertSame(page, current)
+    }
+
+    @Test
     fun aPeerResizeKeepsTheFocusedPairOfANestedSplit() = runBrowser {
         fun resize(tab: String, index: Int, percent: Int, stacked: Boolean) {
             val grid = requireNotNull(core.layout(tab))
