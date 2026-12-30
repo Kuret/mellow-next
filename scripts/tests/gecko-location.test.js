@@ -66,7 +66,12 @@ function fixture() {
       },
     },
   );
-  async function visit(innerWindowId, path, sendQuery, same = false, reload = false) {
+  async function visit(
+    innerWindowId, path, sendQuery, same = false, reload = false, entry = innerWindowId,
+  ) {
+    browser.browsingContext.activeSessionHistoryEntry = {
+      navigationId: entry == null ? null : "visit-" + entry,
+    };
     // Use a new JS wrapper even when the underlying document is unchanged.
     browser.browsingContext.currentWindowGlobal = {
       innerWindowId,
@@ -89,7 +94,7 @@ function fixture() {
       serial,
       browser.browsingContext.currentWindowGlobal,
     );
-  return { visit, events, focus };
+  return { visit, events, focus, context: browser.browsingContext };
 }
 
 test("a reload preserves a local receipt until a separate navigation", async () => {
@@ -187,4 +192,79 @@ test("a blurred or superseded document cannot publish pending autofocus", async 
   assert.equal(events[1].url, "https://example.test/other");
   focus(3);
   assert.equal(events[2], 1);
+});
+
+test("Back knows a local visit even when its document was reloaded and replaced", async () => {
+  const { visit, events } = fixture();
+  const get = () => true;
+  await visit(11, "receipt", () => false);
+  await visit(12, "receipt", get, false, true);
+  await visit(12, "review", get, true, false, 13);
+  await visit(14, "next", get);
+  await visit(15, "review", get);
+  await visit(16, "next", get, false, false, 14);
+  await visit(17, "review", get, false, false, 13);
+  await visit(17, "correction", get, true, false, 18);
+  await visit(19, "next", get, false, false, 14);
+  await visit(20, "review", get, false, false, 15);
+  assert.deepEqual(events.map((e) => e.share),
+    [false, false, false, true, true, true, false, false, true, true]);
+});
+
+test("retiring old visits keeps every local ID still in history", async () => {
+  const { visit, events, context } = fixture();
+  for (let id = 1; id <= 128; id++) await visit(id, "review", () => false);
+  context.sessionHistory = {
+    count: 2,
+    getEntryAtIndex: (i) => ({ navigationId: ["visit-42", "visit-129"][i] }),
+  };
+  await visit(129, "review", () => false);
+  await visit(130, "review", () => true);
+  await visit(131, "review", () => true, false, false, 42);
+  await visit(132, "review", () => true, false, false, 129);
+  assert.deepEqual(events.slice(-3).map((e) => e.share), [true, false, false]);
+});
+
+test("missing history identities cannot promote an untracked receipt", async () => {
+  const { visit, events } = fixture();
+  await visit(1, "review", () => false, false, false, null);
+  await visit(2, "review", () => true);
+  assert.deepEqual(events.map((e) => e.share), [false, false]);
+});
+
+test("uncertain history trimming keeps the tab local", async () => {
+  for (const history of [
+    null,
+    { count: 130 },
+    { count: 1, getEntryAtIndex: () => { throw Error("not available"); } },
+    { count: 1, getEntryAtIndex: () => ({ navigationId: "visit-22" }) },
+  ]) {
+    const { visit, events, context } = fixture();
+    context.sessionHistory = history;
+    for (let i = 1; i <= 129; i++) await visit(i, "review", () => false);
+    await visit(130, "review", () => true);
+    assert.equal(events.at(-1).share, false);
+  }
+});
+
+test("Back cannot borrow a later GET when the original document left before verification", async () => {
+  const { visit, events } = fixture();
+  let resolve;
+  const first = visit(11, "review", () => new Promise((reply) => { resolve = reply; }));
+  await visit(12, "link", () => true);
+  await visit(13, "review", () => true, false, false, 11);
+  resolve(false);
+  await first;
+  await visit(14, "review", () => true);
+  assert.deepEqual(events.map((e) => e.share), [true, false, true]);
+});
+
+test("repeated observations of one pending document can still confirm a GET", async () => {
+  const { visit, events } = fixture();
+  let resolve;
+  const first = visit(11, "link", () => new Promise((reply) => { resolve = reply; }));
+  await visit(11, "link", () => true);
+  resolve(true);
+  await first;
+  assert.deepEqual(events.map((e) => e.share), [true]);
 });

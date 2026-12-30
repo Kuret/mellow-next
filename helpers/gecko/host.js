@@ -268,6 +268,52 @@ function startView({ extension, action }, owners) {
   // without retaining the parent or depending on JS wrapper identity.
   let committedWindowId = null;
   let share = false;
+  // A page missing from the back/forward cache gets a new document and a
+  // new channel. Its history entry still names the original visit. Store
+  // only those opaque IDs, never addresses or session history objects.
+  const localVisits = new Set();
+  const maxLocal = 128;
+  let unknownLocal = false;
+  let checking = null;
+  function activeVisit() {
+    try {
+      return browser.browsingContext.activeSessionHistoryEntry?.navigationId?.toString();
+    } catch {
+      return null;
+    }
+  }
+  function keepLocal(visit) {
+    if (unknownLocal) return;
+    if (!visit) {
+      unknownLocal = true;
+      return;
+    }
+    if (localVisits.has(visit)) return;
+    if (localVisits.size >= maxLocal) {
+      // Drop only visits Gecko itself has discarded. If the history
+      // cannot be checked, keep this page local for its remaining life.
+      try {
+        const history = browser.browsingContext.sessionHistory;
+        if (!history || history.count > maxLocal) {
+          unknownLocal = true;
+          return;
+        }
+        const retained = new Set();
+        for (let i = 0; i < history.count; ++i) {
+          retained.add(history.getEntryAtIndex(i).navigationId.toString());
+        }
+        if (!retained.has(visit)) {
+          unknownLocal = true;
+          return;
+        }
+        for (const id of localVisits) if (!retained.has(id)) localVisits.delete(id);
+      } catch {
+        unknownLocal = true;
+        return;
+      }
+    }
+    localVisits.add(visit);
+  }
   let loading = false;
   function loadStatus() {
     emit({
@@ -337,12 +383,21 @@ function startView({ extension, action }, owners) {
         emit({ Failure: { url: uri.spec, code: -2 } });
         return;
       }
+      const visit = activeVisit();
+      // A history restore can beat the original document's method reply.
+      // Keep that unfinished visit local. Another notification for the
+      // very same document may still finish its own check.
+      if (
+        checking &&
+        (visit !== checking.visit || checking.windowId !== source?.innerWindowId)
+      ) keepLocal(checking.visit);
       let method;
       if (sameDocument) {
         if (share) method = "GET";
       } else {
         // A refresh of a redirected form is a bodyless GET. It still
         // belongs to the local result, including after a cache restore.
+        checking = { visit, windowId: source?.innerWindowId };
         const localReload = !!(flags & wp.LOCATION_CHANGE_RELOAD) && !share;
         committedWindowId = null;
         current = "";
@@ -363,6 +418,9 @@ function startView({ extension, action }, owners) {
         )
           return;
       }
+      checking = null;
+      if (unknownLocal || !visit || localVisits.has(visit)) method = undefined;
+      if (method !== "GET") keepLocal(visit);
       committedWindowId = source?.innerWindowId ?? null;
       location(uri.spec, method, sameDocument);
       reportTitle();
