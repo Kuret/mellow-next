@@ -20,6 +20,7 @@ from webgl_test import PAGE, matches, site
 from x11_test import (
     check_fullscreen,
     check_linked,
+    check_menu,
     check_site_data,
     check_wheel,
     locate,
@@ -583,6 +584,19 @@ def check_window(options, start, env, root):
         key("alt+F4")
         wait_closed(12)
         return
+
+    if options.menu:
+        check_menu(key, window, width, height, snapshot, pixel)
+        key("alt+F4")
+        wait_for(
+            lambda: checked("xdotool", "getwindowname", window).startswith(
+                b"Close this window?"
+            )
+        )
+        key("Right")
+        key("Return")
+        wait_closed(12)
+        return
     if options.registration:
         check_registration(root, env, key)
     with site(PAGE if gpu else SOFTWARE) as url:
@@ -766,6 +780,7 @@ if __name__ == "__main__":
     mode.add_argument("--sound", choices=("Chromium", "Gecko"))
     mode.add_argument("--linked", action="store_true")
     mode.add_argument("--wheel", action="store_true")
+    mode.add_argument("--menu", action="store_true", help="Check keyboard tab and folder menus.")
     mode.add_argument("--engine-checks", action="store_true")
     mode.add_argument("--login", action="store_true")
     parser.add_argument(
@@ -794,10 +809,17 @@ if __name__ == "__main__":
     ):
         parser.error("Run the sound test through scripts/test-audio.sh.")
     if args.system_wine and not (
-        args.proton and (args.wheel or args.login or args.linked or args.device_sites)
+        args.proton
+        and (
+            args.wheel
+            or args.menu
+            or args.login
+            or args.linked
+            or args.device_sites
+        )
     ):
         parser.error(
-            "Use --system-wine with --proton and --wheel, --linked, --login or --device-sites."
+            "Use --system-wine with --proton and --wheel, --menu, --linked, --login or --device-sites."
         )
     if args.gecko_textures and not (
         args.gecko_compositor

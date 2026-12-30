@@ -660,3 +660,85 @@ def check_site_data(engine, key, title, pixel, restart, home):
         except Exception:
             print("Site data check failed", visits, requests, owners())
             raise
+
+
+def check_menu(key, window, width, height, snapshot, pixel):
+    checks = runpy.run_path(ROOT / "scripts/browser-smoke.py")
+    blue, gecko, green, plum = (
+        tuple(bytes.fromhex(checks[color])) for color in ("BLUE", "GECKO", "GREEN", "PLUM")
+    )
+
+    def title():
+        return checked("xdotool", "getwindowname", window).decode().strip()
+
+    def center():
+        return pixel(snapshot(), width * 0.6, height * 0.5)
+
+    def overlay():
+        return pixel(snapshot(), width * 0.5, height * 0.23)
+
+    def enter(shortcut, value):
+        key(shortcut)
+        checked("xdotool", "type", "--delay", "19", value)
+        key("Return")
+
+    def shown(name, expected, seconds=10):
+        wait_for(lambda: title() == name and matches(center(), expected), seconds)
+
+    with checks["site"]() as (base, visits, _):
+        for index, engine in enumerate(("Chromium", "Gecko"), start=1):
+            if engine == "Gecko":
+                enter("ctrl+shift+n", "Gecko")
+                wait_for(lambda: title() == checks["EMPTY"])
+                enter("ctrl+t", "> default engine")
+                key("Down")
+                key("Down")
+                key("Return")
+            enter("ctrl+t", base + "/lake")
+            shown("Lake journal · Mellow Next", gecko if engine == "Gecko" else blue, seconds=25)
+            time.sleep(0.25)
+            checked("xdotool", "type", "--delay", "24", checks["DRAFT"])
+            shown("Lake journal · Mellow Next", green)
+            enter("ctrl+t", base + "/ridge")
+            shown("Marble Ridge · Mellow Next", plum, seconds=25)
+            # While editing a sheet, Shift+F10 must not open the tab menu and
+            # Escape must cancel the edit without touching the tab.
+            key("F2")
+            wait_for(lambda: not matches(overlay(), plum))
+            key("shift+F10")
+            assert not matches(overlay(), plum), f"{engine} dismissed Rename on Shift+F10"
+            checked("xdotool", "type", "--delay", "24", "Temp")
+            key("Escape")
+            wait_for(lambda: matches(overlay(), plum))
+            shown("Marble Ridge · Mellow Next", plum)
+            # Shift+F10 opens the active tab's menu; Return chooses Add to
+            # Essentials, moving it ahead of Lake journal without disturbing
+            # Lake journal's draft.
+            key("shift+F10")
+            key("Return")
+            key("ctrl+2")
+            shown("Lake journal · Mellow Next", green)
+            key("ctrl+1")
+            shown("Marble Ridge · Mellow Next", plum)
+            # On an Essential tab, Return chooses Move back to tabs, restoring
+            # the original order and leaving Essentials empty for the next pass.
+            key("shift+F10")
+            key("Return")
+            key("ctrl+1")
+            shown("Lake journal · Mellow Next", green)
+            key("ctrl+2")
+            shown("Marble Ridge · Mellow Next", plum)
+            # Open a folder's menu from Finder and cancel its Rename sheet.
+            enter("ctrl+n", "Trips")
+            enter("ctrl+t", "> folder menu")
+            key("Down")
+            key("Down")
+            key("Return")
+            wait_for(lambda: not matches(overlay(), plum))
+            key("Escape")
+            wait_for(lambda: matches(overlay(), plum))
+            shown("Marble Ridge · Mellow Next", plum)
+            assert visits == {"/lake": index, "/ridge": index}, visits
+            print(
+                f"{engine} opened tab and folder menus by keyboard, moved a tab to Essentials and back, and kept the other tab's draft."
+            )
