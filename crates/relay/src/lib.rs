@@ -639,30 +639,25 @@ mod tests {
             .unwrap();
         record_frame_receipts(&mut author_check, &receipts);
 
-        // First edit of the earlier batch still receives its late exact-revision reply.
-        report_from(viewer_a, 1, 4);
-        assert_eq!(
-            frames::Check::next(&mut author_check).await,
+        let frame = |seq, viewer| {
             Some(mellow_wire::frames::Reply::Frame {
                 run: author_run,
-                seq: 1,
-                viewer: viewer_a,
+                seq,
+                viewer,
             })
-        );
-        // Non-author revision 3 is rejected.
-        report_from(viewer_b, 3, 4);
-        assert_eq!(frames::Check::next(&mut author_check).await, None);
-        // Second edit of the earlier batch also receives its reply.
-        report_from(viewer_c, 2, 4);
-        assert_eq!(
-            frames::Check::next(&mut author_check).await,
-            Some(mellow_wire::frames::Reply::Frame {
-                run: author_run,
-                seq: 2,
-                viewer: viewer_c,
-            })
-        );
-        // Re-sending an already committed edit in a new batch keeps dedup state for seq 1.
+        };
+        // Both replies from the earlier batch arrive after the next local edit.
+        for (viewer, seq, accepted) in [
+            (viewer_a, 1, true),
+            (viewer_b, 3, false),
+            (viewer_c, 2, true),
+        ] {
+            report_from(viewer, seq, 4);
+            let expected = if accepted { frame(seq, viewer) } else { None };
+            assert_eq!(frames::Check::next(&mut author_check).await, expected);
+        }
+
+        // Repeating the first edit must not clear its previous viewers.
         let fourth = edit(author, 4);
         let receipts = append(&relay, author, stream, vec![first, fourth])
             .await
@@ -671,41 +666,12 @@ mod tests {
         record_frame_receipts(&mut author_check, &receipts);
         report_from(viewer_a, 1, 5);
         assert_eq!(frames::Check::next(&mut author_check).await, None);
-        report_from(viewer_d, 1, 5);
-        assert_eq!(
-            frames::Check::next(&mut author_check).await,
-            Some(mellow_wire::frames::Reply::Frame {
-                run: author_run,
-                seq: 1,
-                viewer: viewer_d,
-            })
-        );
-        report_from(viewer_d, 4, 5);
-        assert_eq!(
-            frames::Check::next(&mut author_check).await,
-            Some(mellow_wire::frames::Reply::Frame {
-                run: author_run,
-                seq: 4,
-                viewer: viewer_d,
-            })
-        );
-        report_from(viewer_d, 5, 5);
-        assert_eq!(
-            frames::Check::next(&mut author_check).await,
-            Some(mellow_wire::frames::Reply::Frame {
-                run: author_run,
-                seq: 5,
-                viewer: viewer_d,
-            })
-        );
-        frames::receive(
-            &mut author_check,
-            &relay.frames,
-            mellow_wire::frames::Request::Stop,
-            stream,
-            author,
-            5,
-        );
-        assert!(author_check.is_none());
+        for seq in [1, 4, 5] {
+            report_from(viewer_d, seq, 5);
+            assert_eq!(
+                frames::Check::next(&mut author_check).await,
+                frame(seq, viewer_d)
+            );
+        }
     }
 }

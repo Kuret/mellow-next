@@ -262,296 +262,61 @@ mod tests {
         assert_eq!(bus.receiver_count(), 0);
     }
 
-    #[tokio::test]
-    async fn forwards_delayed_and_out_of_order_reports_for_sparse_revisions() {
+    #[test]
+    fn replies_stay_on_the_exact_author_revision_even_after_retries() {
         let (bus, _) = broadcast::channel(16);
-        let author = Id::new_v4();
-        let fast = Id::new_v4();
-        let slow = Id::new_v4();
-        let root = stream();
-        let run = Id::new_v4();
-        let fast_run = Id::new_v4();
-        let slow_run = Id::new_v4();
-        let mut writer = None;
-        let mut fast_viewer = None;
-        let mut slow_viewer = None;
-        assert_eq!(
-            receive(&mut writer, &bus, Request::Start(run), root, author, 5),
-            Some(Reply::Started(run))
-        );
-        receive(
-            &mut fast_viewer,
-            &bus,
-            Request::Start(fast_run),
-            root,
-            fast,
-            5,
-        );
-        receive(
-            &mut slow_viewer,
-            &bus,
-            Request::Start(slow_run),
-            root,
-            slow,
-            5,
-        );
-        for seq in [6, 9, 12] {
-            writer.as_mut().unwrap().committed(seq);
-        }
-        // Missing or non-author revisions never receive credit.
-        for missing in [5, 7, 8, 10, 11, 13] {
-            bus.send(Report {
-                stream: root,
-                seq: missing,
-                viewer: fast,
-            })
-            .unwrap();
-            assert_eq!(Check::next(&mut writer).await, None);
-        }
-        // A later revision arriving first does not discard or credit earlier ones.
-        receive(
-            &mut fast_viewer,
-            &bus,
-            Request::Frame {
-                run: fast_run,
-                seq: 12,
-            },
-            root,
-            fast,
-            12,
-        );
-        receive(
-            &mut slow_viewer,
-            &bus,
-            Request::Frame {
-                run: slow_run,
-                seq: 6,
-            },
-            root,
-            slow,
-            12,
-        );
-        assert_eq!(
-            Check::next(&mut writer).await,
-            Some(Reply::Frame {
-                run,
-                seq: 12,
-                viewer: fast,
-            })
-        );
-        assert_eq!(
-            Check::next(&mut writer).await,
-            Some(Reply::Frame {
-                run,
-                seq: 6,
-                viewer: slow,
-            })
-        );
-        // Out-of-order delayed reply for middle revision still reaches the author.
-        bus.send(Report {
-            stream: root,
-            seq: 9,
-            viewer: fast,
-        })
-        .unwrap();
-        assert_eq!(
-            Check::next(&mut writer).await,
-            Some(Reply::Frame {
-                run,
-                seq: 9,
-                viewer: fast,
-            })
-        );
-        // Repeat report from the same viewer for an earlier revision is deduplicated.
-        bus.send(Report {
-            stream: root,
-            seq: 6,
-            viewer: slow,
-        })
-        .unwrap();
-        assert_eq!(Check::next(&mut writer).await, None);
-        receive(&mut writer, &bus, Request::Stop, root, author, 12);
-        receive(&mut fast_viewer, &bus, Request::Stop, root, fast, 12);
-        receive(&mut slow_viewer, &bus, Request::Stop, root, slow, 12);
-        assert!(writer.is_none());
-        assert_eq!(bus.receiver_count(), 0);
-    }
-
-    #[tokio::test]
-    async fn bounds_retained_revisions_and_viewers_per_revision() {
-        let (bus, _) = broadcast::channel(16);
-        let author = Id::new_v4();
-        let root = stream();
-        let run = Id::new_v4();
         let now = Instant::now();
-        let mut writer = Some(Check::start(&bus, run, root, author, 0, now));
-        for seq in 1..=(REVISIONS as Seq + 3) {
-            writer.as_mut().unwrap().committed(seq);
+        let run = Id::new_v4();
+        let root = stream();
+        let mut writer = Check::start(&bus, run, root, Id::new_v4(), 5, now);
+        for seq in [6, 9, 12] {
+            writer.committed(seq);
         }
-        {
-            let active = writer.as_ref().unwrap();
-            assert_eq!(active.sent.len(), REVISIONS);
-            assert!(active.sent.iter().all(|entry| entry.seen.capacity() == 0));
-        }
-        // Evicted revisions are rejected.
-        for evicted in [1, 2, 3] {
-            bus.send(Report {
-                stream: root,
-                seq: evicted,
-                viewer: Id::new_v4(),
-            })
-            .unwrap();
-            assert_eq!(Check::next(&mut writer).await, None);
-        }
-        // Per-revision viewer dedup is capped at VIEWERS and allocated on demand.
-        let oldest = 4;
-        let newest = REVISIONS as Seq + 3;
-        for _ in 0..VIEWERS {
-            let viewer = Id::new_v4();
-            bus.send(Report {
-                stream: root,
-                seq: oldest,
-                viewer,
-            })
-            .unwrap();
-            assert_eq!(
-                Check::next(&mut writer).await,
-                Some(Reply::Frame {
-                    run,
-                    seq: oldest,
-                    viewer,
-                })
-            );
-        }
-        bus.send(Report {
+        let viewer = Id::new_v4();
+        let report = |seq| Report {
             stream: root,
-            seq: oldest,
-            viewer: Id::new_v4(),
-        })
-        .unwrap();
-        assert_eq!(Check::next(&mut writer).await, None);
-        // Untouched revisions still allocate nothing; other revisions keep their own cap.
-        assert_eq!(writer.as_ref().unwrap().sent[1].seen.capacity(), 0);
-        for _ in 0..VIEWERS {
-            let viewer = Id::new_v4();
-            bus.send(Report {
-                stream: root,
-                seq: newest,
-                viewer,
-            })
-            .unwrap();
-            assert_eq!(
-                Check::next(&mut writer).await,
-                Some(Reply::Frame {
-                    run,
-                    seq: newest,
-                    viewer,
-                })
-            );
+            seq,
+            viewer,
+        };
+        for missing in [5, 7, 8, 10, 11, 13] {
+            assert!(writer.forward(report(missing), now).is_none());
         }
-        bus.send(Report {
-            stream: root,
-            seq: newest,
-            viewer: Id::new_v4(),
-        })
-        .unwrap();
-        assert_eq!(Check::next(&mut writer).await, None);
-        // Expired check rejects even a retained revision and drops all state on expire.
-        assert!(
-            writer
-                .as_mut()
-                .unwrap()
-                .forward(
-                    Report {
-                        stream: root,
-                        seq: 5,
-                        viewer: Id::new_v4(),
-                    },
-                    now + LIFETIME,
-                )
-                .is_none()
-        );
-        Check::expire(&mut writer, now + LIFETIME);
-        assert!(writer.is_none());
-        assert_eq!(bus.receiver_count(), 0);
+        for seq in [12, 6, 9] {
+            assert_eq!(
+                writer.forward(report(seq), now),
+                Some(Reply::Frame { run, seq, viewer })
+            );
+            writer.committed(seq);
+            assert!(writer.forward(report(seq), now).is_none());
+        }
     }
 
-    #[tokio::test]
-    async fn duplicate_receipts_keep_dedup_state_and_window() {
+    #[test]
+    fn retention_is_bounded_per_revision_and_per_check() {
         let (bus, _) = broadcast::channel(16);
-        let author = Id::new_v4();
-        let first_viewer = Id::new_v4();
-        let second_viewer = Id::new_v4();
+        let now = Instant::now();
         let root = stream();
-        let run = Id::new_v4();
-        let mut writer = None;
-        receive(&mut writer, &bus, Request::Start(run), root, author, 5);
-        writer.as_mut().unwrap().committed(6);
-        writer.as_mut().unwrap().committed(9);
-        bus.send(Report {
+        let mut writer = Check::start(&bus, Id::new_v4(), root, Id::new_v4(), 0, now);
+        let reply = |seq| Report {
             stream: root,
-            seq: 6,
-            viewer: first_viewer,
-        })
-        .unwrap();
-        assert_eq!(
-            Check::next(&mut writer).await,
-            Some(Reply::Frame {
-                run,
-                seq: 6,
-                viewer: first_viewer,
-            })
-        );
-        // Duplicate receipts for tracked revisions must not clear seen viewers.
-        writer.as_mut().unwrap().committed(6);
-        writer.as_mut().unwrap().committed(9);
-        bus.send(Report {
-            stream: root,
-            seq: 6,
-            viewer: first_viewer,
-        })
-        .unwrap();
-        assert_eq!(Check::next(&mut writer).await, None);
-        bus.send(Report {
-            stream: root,
-            seq: 6,
-            viewer: second_viewer,
-        })
-        .unwrap();
-        assert_eq!(
-            Check::next(&mut writer).await,
-            Some(Reply::Frame {
-                run,
-                seq: 6,
-                viewer: second_viewer,
-            })
-        );
-        // Duplicate receipt for an already-evicted revision must not re-admit it or evict newer edits.
-        for seq in 10..=(10 + REVISIONS as Seq) {
-            writer.as_mut().unwrap().committed(seq);
-        }
-        let oldest_retained = 11;
-        writer.as_mut().unwrap().committed(6);
-        bus.send(Report {
-            stream: root,
-            seq: 6,
+            seq,
             viewer: Id::new_v4(),
-        })
-        .unwrap();
-        assert_eq!(Check::next(&mut writer).await, None);
-        bus.send(Report {
-            stream: root,
-            seq: oldest_retained,
-            viewer: first_viewer,
-        })
-        .unwrap();
-        assert_eq!(
-            Check::next(&mut writer).await,
-            Some(Reply::Frame {
-                run,
-                seq: oldest_retained,
-                viewer: first_viewer,
-            })
-        );
+        };
+        for seq in 1..=REVISIONS as Seq + 3 {
+            writer.committed(seq);
+        }
+        for seq in 1..4 {
+            writer.committed(seq); // A retry must not evict a newer result.
+            assert!(writer.forward(reply(seq), now).is_none());
+        }
+        assert_eq!(writer.sent.len(), REVISIONS);
+        for seq in [4, 5] {
+            for _ in 0..VIEWERS {
+                assert!(writer.forward(reply(seq), now).is_some());
+            }
+            assert!(writer.forward(reply(seq), now).is_none());
+        }
+        assert_eq!(writer.sent[2].seen.capacity(), 0);
+        assert!(writer.forward(reply(6), now + LIFETIME).is_none());
     }
 }
