@@ -262,6 +262,8 @@ After each sample we sent the Down key and waited for the compositor to report a
 
 ### Full-screen playback
 
+On 30 December, Chromium, Gecko and WebKitGTK on Sway and Ladybird on Hyprland passed the Linux [full-screen checks](../scripts/browser-smoke.py). An incoming link took the video out of full screen. Dismissing Preview restored the split. Changing the address from the second display ended full screen and loaded the new page in both windows. Closing that tab from the second display ended full screen again. The other pane stayed loaded throughout.
+
 With the [new wakeup behavior](#idle-desktop-windows), Chromium and Gecko played full-screen VP9 at 30 and 60 fps with GPU rendering. Gecko reported 16 dropped frames out of 480 at 60 fps. The other three clips reported no drops.
 
 On Sway, the [playback test](BUILD.md#check-full-screen-playback) read frame numbers from 1080p VP9 video at 30 and 60 fps. In eight-second samples, the longest observed gap between different frames was 80 ms with software rendering in Chromium and Gecko, 66 ms with GPU imports in those two engines and 158 ms with WebKitGTK. These figures measure gaps between samples on a virtual display. Sampling can miss short stalls and individual dropped frames.
@@ -600,7 +602,7 @@ In an earlier 80-test run under Wine, Gecko’s **Find in page** reported the fi
 
 ## Windows interface under Wine
 
-On 30 December, the Windows ZIP passed 106 engine checks in system Wine, including queued paste and embedded frame checks during sign-in. The [window tests](../scripts/windows-ui.py) also checked wheel scrolling, sign-in mode, linked input, full-screen video, reopening and clearing saved sign-ins, web link registration and recovery after the Chromium helper stopped. Both engines kept the same sign-in across ordinary Spaces. Clearing one isolated Space left the ordinary Spaces signed in. All checks used disposable profiles.
+On 30 December, the Windows ZIP passed 115 engine checks in system Wine, including queued paste and embedded frame checks during sign-in. The [window tests](../scripts/windows-ui.py) also checked wheel scrolling, sign-in mode, linked input, full-screen video, reopening and clearing saved sign-ins, web link registration and recovery after the Chromium helper stopped. Both engines kept the same sign-in across ordinary Spaces. Clearing one isolated Space left the ordinary Spaces signed in. All checks used disposable profiles.
 
 On a slow startup, linked comparisons could time out after eight seconds while waiting for Gecko’s first frame. Delaying the helper for 8.15 seconds reproduced the failure. With the fix, the same test passed at 125% scale. Fresh launches of the same test also passed at 100%, 125% and 150%.
 
