@@ -428,7 +428,7 @@ impl Page {
                     ("WebKit", Some(profile)) => profile.webkit(path, url, size, true),
                     #[cfg(target_os = "linux")]
                     ("WebKit", None) => mellow_host::browse_webkit(path, url, size),
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
                     ("Chromium", Some(profile)) if ublock => profile.chromium_ubo(path, url, size),
                     (_, Some(profile)) => profile.chromium(path, url, size, true),
                     (_, None) => mellow_host::browse(path, url, size, true),

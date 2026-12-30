@@ -25,7 +25,7 @@ pub(super) async fn engines(mut send: impl FnMut(Row)) -> State {
         ("Gecko", mellow_host::gecko_helper()),
         #[cfg(target_os = "linux")]
         ("WebKit", mellow_host::webkit_helper()),
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
         ("Chromium + uBO", mellow_host::ubo_helper()),
     ] {
         let Some(binary) = helper else { continue };
@@ -73,7 +73,7 @@ impl Check<'_> {
             "Gecko" => owner.gecko(binary, url, size()),
             #[cfg(target_os = "linux")]
             "WebKit" => owner.webkit(binary, url, size(), true),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
             "Chromium + uBO" => owner.chromium_ubo(binary, url, size()),
             _ => return Err("unsupported"),
         }
