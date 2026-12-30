@@ -25,6 +25,7 @@ zeroize.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+serde.workspace = true
 rustix = { version = "1", features = ["fs", "process", "termios"] }
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 tokio = { workspace = true, features = ["signal"] }
