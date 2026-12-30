@@ -154,6 +154,10 @@ A valid run loads the control script. Compare direct, redirected and service wor
 
 On Android use **Install uBO** in an ordinary GeckoView session. It downloads the signed add-on from Mozilla. Check the popup, picker, a site exception, update and removal. The desktop test uses a managed rule for loopback. For a comparable Android run, add the same [test rules](../scripts/firefox-policy.py) in the extension’s dashboard. Isolated Gecko pages stay unavailable while the add-on can see the shared runtime. Check WebView profile support separately.
 
+### Check sidebar replies
+
+Start [the two-minute check](PERSONAL-SYNC.md#check-when-other-devices-draw-an-edit) on each device in an ordinary Space. Take turns renaming a tab on each device. Wait for one reply per other device before the next rename. Hide a sidebar, rename the tab again and check that one reply is missing. Reveal the sidebar before the next edit and look for the delayed reply. Stop the check on the device whose sidebar you hid and verify that the next edit gets one fewer reply.
+
 ### Measure what the user sees
 
 Film the initiating touch and all eligible screens together. Start at the gesture and stop when the last eligible peer shows the matching edit. Record the frame rate, uncertainty, route, network, round-trip time, sender, slowest peer, failures and timeouts. Keep locked, hidden, suspended and offline devices in distinct runs. A receipt or frame callback cannot establish visibility. Take percentiles over the slowest peer for each edit.

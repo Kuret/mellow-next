@@ -250,6 +250,14 @@ The clock started just before sending Enter to open a tab, or a middle click in 
 
 **Resume after 200 missed edits** · One browser paused sync while a separate client made 199 edits in a second Space and one final visible change. The timer ran from Enter on **Resume sync** through capture of that last change. In 100 trials with two windows, p95 was 58.00 ms and the slowest took 61.38 ms. In 100 trials with five windows and a simulated 100–150 ms round trip per client, p95 was 399.21 ms and the slowest took 432.27 ms. All windows stayed awake.
 
+### Replies from visible sidebars
+
+On a private X11 display, [the reply test](BUILD.md#time-windows-under-wine-with-linux) started the two-minute check on a Windows build under Wine and one or four Linux browsers. Each browser created one folder in turn. With a simulated 150 ms round trip from each browser to a direct TLS relay, the two-window test read one reply per edit, at 324 ms and 334 ms. The five-window test read all four replies per edit. The slowest replies took 328–355 ms. All seven readings include the return trip, starting at the local save. These seven edits checked the reply count. Use the longer runs in this section for percentiles of visible delay.
+
+On Hyprland and Sway, two browsers took turns renaming a tab while showing a Chromium or Gecko page. A covered sidebar sent its reply after Finder closed. Stopping the check left the next edit without a reply. Neither page reloaded.
+
+A Compose test on Robolectric also waited to reply while the sidebar was closed or covered. Two Kotlin clients and one Swift client exchanged edits in both directions. The Swift test called the draw handler directly. Verify the [display timing](HARDWARE.md#measure-what-the-user-sees) separately on hardware.
+
 ### Windows under Wine with Linux
 
 The [test](BUILD.md#time-windows-under-wine-with-linux) ran one Windows release build under Wine alongside one or four Linux release builds on a private Xvfb display. Each tab opened on one platform and closed on the other. Only the opening window requested the article. The timer started just before input and stopped on the first capture that showed the change on every other sidebar.

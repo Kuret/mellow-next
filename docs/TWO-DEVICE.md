@@ -19,6 +19,12 @@ The private page shows connections and the latest edit committed in the ordinary
 
 The first PC and first phone to join keep their slots for the rest of the test. The browser keeps each trial in a separate directory under `%USERPROFILE%\.mellow-next\trials`. Each Android test build gets its own application ID. If joining fails, open the private page on that device and retry from the same installation. Clearing app data, reinstalling or changing devices can leave a slot tied to the previous installation. Use a fresh test in that case.
 
+## Time a rename
+
+On both devices, open an ordinary Space and choose **Sync → Check sync timing → Start 2-minute check**. Leave both sidebars open. On the PC, select a tab, press **F2** and change the name. Once the new name appears on the phone, open **Check sync timing** again on the PC. Look for **1 reply**. Repeat in the other direction.
+
+The [reading](PERSONAL-SYNC.md#check-when-other-devices-draw-an-edit) includes the return trip. A hidden sidebar waits to reply. Each new edit replaces the previous reading.
+
 ## Resolve two offline edits
 
 1. Open a test tab on the PC and wait for it to appear on the phone. On the phone, choose **Sync → Work offline**. Hold the tab, choose **Rename** and call it *Morning walk*.

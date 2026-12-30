@@ -140,6 +140,16 @@ After five seconds, **Changes pending for** shows how long changes have been wai
 
 If the server’s identity changes or part of its history disappears, Mellow Next pauses sync across the profile. You can still browse and make local edits. Switching offline and back won’t clear the warning. Check that the original server and its current database are running before reopening the profile. If you only have a backup, [restore to a new relay](#restore-to-a-new-relay).
 
+### Check when other devices draw an edit
+
+1. On each device, open the same ordinary Space. In **Sync**, choose **Check sync timing**, then **Start 2-minute check**. The option appears when the browser and the connected relay both support it.
+2. Keep **Sync check** visible in each sidebar. Rename one tab and wait for its name to change on the other screens.
+3. On the device where you renamed the tab, open **Check sync timing** again. Check the reply count first. With five devices you want four replies. **Slowest** includes only the devices that replied.
+
+The clock starts when this device begins saving the edit and stops when the last reply arrives. That includes the return trip. A reply means the browser drew the revision number in its sidebar. It can’t tell you when the screen showed the change or whether the tab was visible. Use a camera to measure the delay between the gesture and the visible change.
+
+Only the latest edit is measured. A hidden sidebar can reply when you reveal it if the revision is still current. A later edit can replace a revision before every sidebar draws it. The check stops after two minutes or when this device disconnects. You can also choose **Stop check** on each device. The relay forwards the timing signals without saving them. Isolated Spaces don’t take part.
+
 ### Copy local tabs into sync
 
 Linking a device leaves its existing tabs in the local profile. To copy an ordinary Space or Essentials, switch to synced tabs and open **Sync → Copy local tabs**. Choose one ordinary Space or **Essentials**. Check the names and full addresses, including any private information in the links. Choose **Copy to sync** to confirm.

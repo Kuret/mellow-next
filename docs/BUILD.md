@@ -506,6 +506,7 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --switcher
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --history
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --offline
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --sidebar-timing
 cargo build --locked -p mellow-wayland --example smoke-pointer --example smoke-ime
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --preedit
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --preedit
@@ -539,6 +540,8 @@ The `--linked` runs open a disposable Chromium and Gecko pair. They check a hove
 The `--groups` runs select nonadjacent tabs and move them into a nested folder. They also check the order of the tabs and the shape of the split on the other device. The `--fullscreen` runs play a muted video from a local canvas in a split. They check the compositor’s full-screen flag and the pixels at the edges of the screen, then leave full screen and check that both panes return.
 
 The `--fullscreen` runs play a muted local video in a split, first on its own page and then in a frame from another origin. They check the compositor’s full-screen flag and the pixels at the screen edges during playback, then check that Escape or the player’s controls restore both panes.
+
+The `--sidebar-timing` test needs Tesseract with English data. On a private relay with direct TLS, two browsers take turns renaming a tab. The test reads the result in each window and checks that a covered sidebar waits to reply and a stopped check sends nothing. Add `--mixed` to run the test with Gecko.
 
 The `--history` runs follow a form through `pushState` and `replaceState`, a remote close and undo in both windows. The `--offline` runs pause sync in one window and navigate the same tab in both. They verify the previous page’s Back history, the winning address and the number of page requests before and after restoring the last offline address. They then rename the same tab in both windows, cancel the first review and apply the local name on the second attempt. Both windows must update without fetching another page. The last part creates a split independently in each window, with the tabs in opposite orders. Choosing the local layout must put the panes in the same order in both windows without reloading either page.
 
@@ -601,6 +604,7 @@ export MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129
 scripts/hyprland-test.sh --mixed
 scripts/hyprland-test.sh --linked
 scripts/hyprland-test.sh --registration
+scripts/hyprland-test.sh --sidebar-timing
 scripts/hyprland-test.sh --session-lock
 scripts/hyprland-test.sh --session-lock --mixed
 scripts/hyprland-test.sh --timing target/hyprland.jsonl --clients 5 --pairs 20
@@ -750,12 +754,15 @@ Use the [Windows and Linux timing test](../scripts/cross-timing.py) with the unp
 ```sh
 out=$(mktemp -d)
 win=target/dist/Mellow-Next-Windows.zip
+scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --direct-tls --check-replies --rtt-ms 150 --trace "$out/replies.jsonl"
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --pairs 100 --trace "$out/local.jsonl"
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --engine Gecko --pairs 100 --rtt-ms 150 --trace "$out/delay.jsonl"
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --resume 50 --rtt-ms 150 --trace "$out/resume.jsonl"
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --direct-tls --upload 100 --rtt-ms 150 --trace "$out/wine-upload.jsonl"
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --direct-tls --engine Gecko --hidden 50 --rtt-ms 150 --trace "$out/wine-hidden.jsonl"
 ```
+
+Use `--check-replies` to test [the two-minute check](PERSONAL-SYNC.md#check-when-other-devices-draw-an-edit). Install Tesseract with English data. Each window adds one folder. The test reads the revision, reply count and **Slowest** from the sender’s **Check sync timing** view. It fails if any reply is missing. This trace measures the time from the start of the local save until the last reply, in milliseconds. Use the other tests for the delay before an edit becomes visible.
 
 The first window runs the Windows build in a new Wine prefix. One or four Linux windows join the same temporary relay. Each tab opens on one platform and closes on the other. The test samples all visible sidebars in one X11 capture, checks the engine and counts requests to the local page. The summary groups edits by sender and catch-up times by returning platform. For an offline upload, it reports the slowest visible sidebar on each platform. Each trace uses window 1 for Windows. These runs don’t measure native Windows graphics or a physical network.
 
