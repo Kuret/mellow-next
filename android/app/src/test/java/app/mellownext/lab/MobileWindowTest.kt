@@ -1223,6 +1223,9 @@ class MobileWindowTest {
             swipe(center, center + Offset(290f, 0f), 260)
         }
         compose.onNodeWithText("New tab").assertIsDisplayed()
+        compose
+            .onNodeWithContentDescription("Customize", useUnmergedTree = true)
+            .assertDoesNotExist()
         compose.onRoot().saveScreen("sheet")
         compose.onNodeWithText("New tab").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("rust")
@@ -1387,6 +1390,8 @@ class MobileWindowTest {
     fun unfoldedTabletDocksAutomatically() =
         window("Dusk") {
             compose.onNodeWithContentDescription("Hide sidebar").assertIsDisplayed()
+            compose.onAllNodesWithText("Search or enter an address").assertCountEquals(1)
+            compose.onNodeWithContentDescription("Customize").assertIsDisplayed()
             compose.onRoot().saveScreen("fold")
             compose.onNodeWithText("New tab").performClick()
             compose.onNode(hasSetTextAction()).performTextInput("> ")
@@ -1397,6 +1402,7 @@ class MobileWindowTest {
             }
             compose.onNodeWithContentDescription("Hide sidebar").performClick()
             compose.onNodeWithContentDescription("Show sidebar").assertIsDisplayed()
+            compose.onNodeWithText("Search or enter an address").assertIsDisplayed()
         }
 
     @Config(qualifiers = "w832dp-h354dp-mdpi")
@@ -1405,6 +1411,7 @@ class MobileWindowTest {
         window("Rose") {
             compose.onNodeWithContentDescription("New tab").assertIsDisplayed()
             compose.onNodeWithText("Reading list").assertIsDisplayed()
+            compose.onAllNodesWithText("Search or enter an address").assertCountEquals(1)
             compose.onRoot().saveScreen("landscape")
         }
 }

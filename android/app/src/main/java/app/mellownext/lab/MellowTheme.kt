@@ -111,7 +111,13 @@ internal fun Tool(
 }
 
 @Composable
-internal fun StartPage(artwork: Boolean, newTab: () -> Unit, customize: () -> Unit) {
+internal fun StartPage(
+    artwork: Boolean,
+    newTab: () -> Unit,
+    customize: () -> Unit,
+    docked: Boolean = false,
+    covered: Boolean = false,
+) {
     val p = LocalShades.current
     var clock by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
@@ -152,6 +158,7 @@ internal fun StartPage(artwork: Boolean, newTab: () -> Unit, customize: () -> Un
                 color = color,
             )
             Text(clock.format(date), fontSize = 14.sp, color = color)
+            if (docked || covered) return@Column
             Spacer(Modifier.height(if (small) 14.dp else 27.dp))
             val shape = RoundedCornerShape(16.dp)
             Row(
@@ -175,6 +182,7 @@ internal fun StartPage(artwork: Boolean, newTab: () -> Unit, customize: () -> Un
                 )
             }
         }
+        if (covered) return@BoxWithConstraints
         Box(
             Modifier.align(Alignment.BottomEnd)
                 .padding(10.dp)

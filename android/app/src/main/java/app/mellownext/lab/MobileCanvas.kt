@@ -318,6 +318,8 @@ internal fun MobileCanvas(state: BrowserState, actions: MobileActions, modifier:
                     state.prefs.wallpaper,
                     { state.show(Card.New) },
                     { state.show(Card.Appearance) },
+                    docked = state.docked,
+                    covered = !state.docked && state.revealing,
                 )
             layout != null && visible.size == 2 -> SplitPages(state, actions, visible, layout)
             else -> Pane(state, state.selected, actions, Modifier.fillMaxSize())
