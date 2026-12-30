@@ -169,10 +169,17 @@ def check_replies(trace, screen, positions, focus, metadata):
             x, y - timing["START"], WIDTH, HEIGHT, X.ZPixmap, 0xFFFFFFFF
         )
         frame = Image.frombytes("RGB", (WIDTH, HEIGHT), region.data, "raw", "BGRX")
-        pixels = frame.resize((WIDTH * 2, HEIGHT * 2)).tobytes()
+        # Windows can render both 1s in "1 of 1" very close to the middle
+        # dots. Retry on the enlarged menu instead of guessing at digits.
+        scale = 2
+        if mode == 6:
+            frame = frame.crop((WIDTH - 400, HEIGHT - 350, WIDTH - 10, HEIGHT - 126))
+            scale = 4
+        width, height = frame.width * scale, frame.height * scale
+        pixels = frame.resize((width, height)).tobytes()
         return sp.run(
             ["tesseract", "stdin", "stdout", "--psm", str(mode)],
-            input=f"P6\n{WIDTH * 2} {HEIGHT * 2}\n255\n".encode() + pixels,
+            input=f"P6\n{width} {height}\n255\n".encode() + pixels,
             capture_output=True,
             check=True,
             timeout=6,
