@@ -526,10 +526,12 @@ private final class TestDriver: PageDriver {
 
 // A pane mounts its page again after a rotation or a new split.
 @MainActor
-private func mount(_ page: BrowserPage, in browser: Browsing) -> TestDriver {
+private func mount(
+  _ page: BrowserPage, in browser: Browsing, foreground: Bool = true
+) -> TestDriver {
   let driver = (page.driver as? TestDriver) ?? TestDriver()
   page.driver = driver
-  driver.active(!browser.covered(page))
+  driver.active(browser.canPresent(page, foreground: foreground))
   return driver
 }
 
@@ -618,6 +620,16 @@ private func exerciseCoveredPanes() async throws {
   let split = [first.id, second.id]
   precondition(browser.panes == split && leftVideo.showing && rightVideo.showing)
 
+  // A remount between resigning active and entering the background must
+  // not restart a video, even if the device rotates in between.
+  browser.present(false)
+  browser.wide = false
+  precondition(!mount(left, in: browser, foreground: false).showing)
+  browser.wide = true
+  precondition(!mount(right, in: browser, foreground: false).showing)
+  browser.present(true)
+  precondition(leftVideo.showing && rightVideo.showing)
+
   // Preview keeps both web views of the split, without media or full screen.
   var link = receive("https://incoming.test/")
   precondition(link.showing && !leftVideo.showing && !rightVideo.showing)
@@ -627,6 +639,7 @@ private func exerciseCoveredPanes() async throws {
   // The scene can leave and return, or rotate, while Preview is open.
   browser.present(false)
   precondition(!link.showing && !leftVideo.showing && !rightVideo.showing)
+  precondition(!mount(browser.preview!, in: browser, foreground: false).showing)
   browser.present(true)
   precondition(link.showing && !leftVideo.showing && !rightVideo.showing)
   browser.wide = false

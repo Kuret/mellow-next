@@ -821,19 +821,18 @@ final class Browsing {
     for page in pages.values { page.driver?.active(false) }
   }
 
-  /// Preview covers every pane of its window. A covered page keeps its web
-  /// view and its place in a split, but cannot play, prompt or fill the screen.
-  func covered(_ page: BrowserPage) -> Bool {
-    preview != nil && preview !== page
+  /// SwiftUI can mount a new view during a rotation or scene transition.
+  /// Use the same rule then as on return from Preview or the background.
+  func canPresent(_ page: BrowserPage, foreground: Bool) -> Bool {
+    guard foreground, live, !side.locked, !page.closed, page.failure == nil else { return false }
+    if let preview { return preview === page }
+    return panes.contains { pages[$0] === page }
   }
 
-  /// Only the window on screen calls this. The panes can differ from the
-  /// ones that were active before Preview or before the scene changed.
   func present(_ foreground: Bool) {
-    preview?.driver?.active(foreground)
-    for (id, page) in pages {
-      page.driver?.active(
-        foreground && preview == nil && page.failure == nil && panes.contains(id))
+    if let preview { preview.driver?.active(canPresent(preview, foreground: foreground)) }
+    for page in pages.values {
+      page.driver?.active(canPresent(page, foreground: foreground))
     }
   }
 

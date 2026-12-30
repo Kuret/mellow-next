@@ -716,8 +716,8 @@ struct WebSurface: UIViewRepresentable {
     web.frame = mount.bounds
     web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     mount.addSubview(web)
-    driver.active(!browser.covered(page))
-    // A web view created under Preview has not suspended its media yet.
+    driver.active(browser.canPresent(page, foreground: context.environment.scenePhase == .active))
+    // A new web view starts hidden, so it may still need its first suspension.
     driver.updatePlayback()
     return mount
   }
