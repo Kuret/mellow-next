@@ -522,7 +522,24 @@ def site(*, leave_page=None, finish_download=None, webkit=False, secure=False, p
                     <script>setTimeout(() => {
                         history.replaceState(null, "", "/receipt?confirm")
                         document.body.bgColor = "#407861"
-                    }, 250)</script>""",
+                    }, 250)
+                    // Chromium can keep this document alive in the back/forward cache.
+                    addEventListener("pageshow", event => {
+                        if (!event.persisted || location.search !== "?confirm") return;
+                        const edit = document.links[0];
+                        edit.textContent = "Edit";
+                        edit.onclick = e => {
+                            e.preventDefault();
+                            history.replaceState(null, "", "/receipt?corrected");
+                            document.body.bgColor = "#7758bd";
+                        };
+                        edit.focus();
+                        document.body.bgColor = "#9c65a5";
+                    });</script>""",
+                "/receipt?confirm": """<!doctype html><title>Review</title>
+                    <body bgcolor="#9c65a5"><button autofocus onclick="
+                        history.replaceState(null, '', '/receipt?corrected');
+                        document.body.bgColor = '#7758bd'">Edit</button>""",
                 "/finished": """<!doctype html><title>Trail guide</title><body bgcolor='#da884a'>Map""",
                 "/form": f"""<!doctype html><body bgcolor='#{BLUE}'>
                     <form method=post action="/result"><button autofocus>Send</button></form>""",
@@ -3129,7 +3146,29 @@ def exercise_form_redirect(root, mixed, *, webkit=False):
         assert not requests["/receipt?confirm"], requests
         assert visits["POST"] == 1 and visits["/finished"] == 2, visits
         assert not requests["/send"] and visits["/booking"] == 2, requests
-        print("Only the submitting window saw the receipt and its refresh. Both windows opened the next link.")
+        # A separate visit to the same address should sync. The original
+        # receipt must still stay local when restored from history.
+        key("l", value=base + "/receipt?confirm")
+        left.pixel("9c65a5")
+        right.pixel("9c65a5")
+        checked("wtype", "-s", "150", "-M", "alt", "-k", "Left", "-m", "alt")
+        left.pixel("da884a")
+        right.pixel("da884a")
+        right.title("Trail guide · Mellow Next")
+        checked("wtype", "-s", "150", "-M", "alt", "-k", "Left", "-m", "alt")
+        left.pixel("9c65a5")
+        checked("wtype", "-s", "250", "-k", "Return")
+        left.pixel("7758bd")
+        time.sleep(0.55)
+        right.title("Trail guide · Mellow Next")
+        right.pixel("da884a")
+        assert requests["/receipt?confirm"] in (2, 3) and not requests["/receipt?corrected"], requests
+        for color in ("da884a", "9c65a5"):
+            checked("wtype", "-s", "180", "-M", "alt", "-k", "Right", "-m", "alt")
+            left.pixel(color)
+        right.pixel("9c65a5")
+        assert visits["POST"] == 1 and not requests["/receipt?corrected"], requests
+        print("Back kept the original receipt on this device. Forward shared the separate visit to the same address.")
 
 
 def exercise_history(root, mixed):
