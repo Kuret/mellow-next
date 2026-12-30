@@ -75,7 +75,7 @@ Drag a tab onto another pane in the same split to rearrange it. On a Fold or iPa
 
 To add a tab to a different split, remove it from its current split first. In a split with three or more panes, **Remove tab from split** leaves the others together. **Remove entire split** separates them all. For two panes, choose **Remove split**. All tabs stay open.
 
-A video’s full-screen button hides the sidebar and other panes. Leave full screen with the player’s controls, **Escape** on desktop or **Back** on Android. Your split and sidebar return to their previous layout.
+A video’s full-screen button hides the sidebar and other panes. Leave full screen with the player’s controls, **Escape** on desktop or **Back** on Android. Your split and sidebar return to their previous layout. On desktop, if another device changes the address in a pane the video hid, that pane loads the new address when you leave full screen.
 
 ## When two devices change the same tab
 
@@ -123,7 +123,11 @@ On desktop, **Tab** moves through the prompt controls and **Escape** cancels. A 
 
 ## Choose an engine
 
-Mellow checks for a tab override first. It then tries the Space default, the global default and finally the device’s usual engine. Essentials skip the Space default. The requested engine syncs even when the device uses a fallback. Changing a default or receiving a peer’s preference leaves live pages running. On desktop and Android the next deliberate reload or address entry uses the new preference. An unsuccessful engine switch leaves the original page available.
+Mellow checks for a tab override first. It then tries the Space default, the global default and finally the device’s usual engine. Essentials skip the Space default. Your choice syncs even if this device doesn’t have that engine.
+
+Changing a default or receiving another device’s preference leaves open pages running. On desktop and Android, reloading or using the address field applies the new preference. If the engine is unavailable here, the tab keeps using its current engine. A fresh tab uses the device’s fallback.
+
+If you cancel a switch while the new engine starts, or the new engine fails to open the page, Reload and the address field keep working in the original engine. To retry, choose the engine again. The saved preference still applies the next time Mellow opens the tab from scratch.
 
 Open **Rendering engine** on desktop or Android, or **Tab engine** on iPhone or iPad, to check which engine runs the page. If this device uses a different engine, the menu also shows the requested engine. On Android, **On reload** appears when the next reload will switch engines. **Page protections** shows the current engine and, when available, the GeckoView version, Android System WebView version or WebKit build.
 
@@ -351,7 +355,7 @@ The file review on iPhone and iPad requires [iOS 18.4 or later](https://develope
 
 If a visible desktop page stops responding, Mellow Next hides the page and waits. If a tab stays blank for eight seconds while it’s visible, you get the same warning. You can keep waiting or restart the page. Pages in another profile, the sidebar and sync keep running. A stalled engine process can affect several tabs in the same profile. When the page responds, you can continue editing. To reopen the tab’s saved address, choose **Restart page** or press **Ctrl+R** and confirm. Unsaved changes on that page will be lost.
 
-If this was the only tab using the saved site data, Mellow Next reopens it with the same sign-ins. If a stalled engine still has other tabs open, Mellow Next leaves those tabs running and restarts this tab in a temporary session. Choose the **Temporary session** icon next to the address to see why this tab is temporary. Once the other tabs respond or close, new tabs use the saved site data again. The temporary tab keeps its own sign-ins and drafts until you close it.
+If this is the only tab using the saved site data, Mellow Next reopens it with that data. Restarting the engine clears session cookies, so some sites may ask you to sign in again. If a stalled engine still has other tabs open, Mellow Next leaves those tabs running and restarts this tab in a temporary session. Choose the **Temporary session** icon next to the address to see why this tab is temporary. Once the other tabs respond or close, new tabs use the saved site data again. The temporary tab keeps its own sign-ins and drafts until you close it.
 
 In Preview the panel offers **Dismiss Preview**. A recovered page offers **Copy address**. If the page fails to open, choose **Try again**. If another engine is available, **Choose an engine** opens the engine menu. A crash can erase unsaved form entries.
 
