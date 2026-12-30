@@ -552,6 +552,8 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups --mixed --undo-on-peer
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --linked
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --linked
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --linked-history
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --linked-history
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --retry-pane Chromium
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --retry-pane Gecko --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --fullscreen
@@ -575,6 +577,8 @@ done
 The `--retry-pane` runs stop a single test renderer after both panes have entered the sample text. The check looks for one new request to the starting address. It verifies that the surviving process keeps its edit, the replacement starts with an empty field and linked input resumes only after an explicit choice. Add or remove `--mixed` to change which engine leads.
 
 The `--linked` runs open a disposable Chromium and Gecko pair. They check a hover, a click, a route change, a drag, a nested scroll, a change of leading engine and a deliberate mismatch. They also load the [Lake trail](TWO-DEVICE.md#try-linked-input) assets in both engines and check that each records exactly one click. The test injects local counters into its own loopback copy. The page on the download server has no reporting code.
+
+The `--linked-history` runs delay one engine’s page load and send Tab and Down while it is still loading. After the page loads, one linked click adds an entry to each engine’s history. Back and Forward should move only the selected pane. The test also cancels Back when the page has an unsaved edit, then tries Back again and confirms. Use `--mixed` to start with Gecko leading.
 
 The `--groups` runs select nonadjacent tabs and move them into a nested folder. They also check the order of the tabs and the shape of the split on the other device. Add `--undo-on-peer` to reopen the group from the second window. The first window should keep the draft from the original split.
 
