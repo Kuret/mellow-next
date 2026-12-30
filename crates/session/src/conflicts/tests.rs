@@ -338,6 +338,97 @@ fn a_rejected_cycle_is_visible_but_the_move_cannot_be_forced() {
 }
 
 #[test]
+fn crossed_folder_moves_keep_their_tabs_and_splits_through_restarts() {
+    use crate::DropTarget::Inside;
+    let dir = tempfile::tempdir().unwrap();
+    let (_runtime, task, a, b) = paired(dir.path());
+    let phone = dir.path().join("phone");
+    let bay = folder(&a, "Bay");
+    let pier = folder(&a, "Pier");
+    let fill = |parent: &String, names: [&str; 3]| {
+        let tabs = names.map(|name| tab(&a, name));
+        for id in &tabs {
+            a.relocate(id.clone(), Inside, parent.clone()).unwrap();
+        }
+        a.split_tabs(tabs[0].clone(), tabs[1].clone(), false)
+            .unwrap();
+        let grid = a.layout(tabs[0].clone()).unwrap().grid_id;
+        (tabs, grid)
+    };
+    let in_bay = fill(&bay, ["Map", "Notes", "Tickets"]);
+    let in_pier = fill(&pier, ["Tides", "Ferry", "Ledger"]);
+    separate(&a, &b);
+    let sequence = b.sidebar().sequence;
+    a.set_online(false);
+    wait_for("both devices offline", || !a.sidebar().connected);
+    a.relocate(pier.clone(), Inside, bay.clone()).unwrap();
+    b.relocate(bay.clone(), Inside, pier.clone()).unwrap();
+    assert_eq!(b.sidebar().pending, 1);
+    drop(b);
+    a.set_online(true);
+    settle(&a);
+
+    // Every row once, in order, with its parent, depth and split position.
+    let mut expected = vec![(bay.clone(), String::new(), 0u32, String::new(), 0u32)];
+    let mut contents = |parent: &String, depth, (tabs, grid): ([String; 3], String)| {
+        for (id, grid, pane) in [(0, &grid, 0), (1, &grid, 1), (2, &String::new(), 0)] {
+            expected.push((tabs[id].clone(), parent.clone(), depth, grid.clone(), pane));
+        }
+        if depth == 1 {
+            expected.push((pier.clone(), bay.clone(), 1, String::new(), 0));
+        }
+    };
+    contents(&bay, 1, in_bay);
+    contents(&pier, 2, in_pier);
+    let check = |s: &Session| {
+        let rows = s.sidebar().rows.into_iter();
+        let tree: Vec<_> = rows
+            .map(|r| (r.id, r.parent_id, r.depth, r.grid_id, r.pane_index))
+            .collect();
+        assert_eq!(tree, expected);
+        assert_eq!(s.sidebar().pending, 0);
+        assert_eq!(s.sidebar().sequence, sequence + 2);
+    };
+
+    // The unsent move survives a restart and becomes a review on reconnect.
+    let b = Session::desktop(&phone, None).unwrap();
+    wait_for("the rejected move", || b.sidebar().conflicts == 1);
+    settle(&b);
+    wait_for("the full log", || a.sidebar().sequence == sequence + 2);
+    let list = b.edit_reviews(String::new());
+    assert_eq!(list.len(), 1);
+    let offer = list[0].clone();
+    assert_eq!(offer.kind, "Folder position");
+    assert!(offer.current.starts_with("Bay · "));
+    assert!(offer.mine.starts_with("Bay · "));
+    assert!(offer.mine.ends_with(" › Bay › Pier"));
+    assert!(offer.blocked.as_deref().unwrap().contains("inside itself"));
+    assert!(a.edit_reviews(String::new()).is_empty());
+    check(&a);
+    check(&b);
+    drop(b);
+
+    let b = Session::desktop(&phone, None).unwrap();
+    settle(&b);
+    assert_eq!(b.edit_reviews(String::new()), std::slice::from_ref(&offer));
+    assert!(matches!(
+        b.resolve_edit(offer.clone(), true),
+        Err(LabError::Changed)
+    ));
+    check(&b);
+    assert_eq!(b.edit_reviews(String::new()), std::slice::from_ref(&offer));
+    b.resolve_edit(offer, false).unwrap();
+    drop(b);
+
+    let b = Session::desktop(&phone, None).unwrap();
+    settle(&b);
+    assert!(b.edit_reviews(String::new()).is_empty());
+    check(&a);
+    check(&b);
+    task.abort();
+}
+
+#[test]
 fn a_new_split_blocks_replay_of_a_move_to_essentials() {
     let dir = tempfile::tempdir().unwrap();
     let (_runtime, task, a, b) = paired(dir.path());
