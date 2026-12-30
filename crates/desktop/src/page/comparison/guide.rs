@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Report {
     clicks: u16,
+    wheels: u16,
     selected: u16,
     hover: u16,
     progress: u16,
@@ -29,6 +30,7 @@ impl Report {
             width: n()?,
             height: n()?,
             controls: [(n()?, n()?), (n()?, n()?), (n()?, n()?)],
+            wheels: n()?,
         };
         (fields.next().is_none()
             && data.selected <= 1
@@ -97,6 +99,7 @@ pub struct GuideCheck {
     step: Step,
     since: Instant,
     clicks: u16,
+    wheels: u16,
     scroll_from: u16,
     leader: usize,
 }
@@ -110,6 +113,7 @@ impl GuideCheck {
             step: Step::Load,
             since: Instant::now(),
             clicks: 0,
+            wheels: 0,
             scroll_from: 0,
             leader,
         })
@@ -165,6 +169,15 @@ impl GuideCheck {
             all(&|r| r.clicks <= clicks),
             "A pane received an extra click."
         );
+        // Proportional alignment can move a list even if an engine missed
+        // the input. Require the site to observe one trusted wheel per step.
+        ensure!(
+            all(&|r| r.wheels <= self.wheels),
+            "A pane received an extra wheel event."
+        );
+        if !all(&|r| r.wheels == self.wheels) {
+            return Ok(false);
+        }
         let button = (1 - clicks % 2) as usize;
         let progress = source.progress;
         let aligned = || all(&|r| r.clicked(clicks) && r.progress.abs_diff(progress) <= 10);
@@ -223,6 +236,7 @@ impl GuideCheck {
             }
             Step::Click if all(&|r| r.clicked(clicks) && r.progress <= 10) => {
                 self.scroll_from = progress;
+                self.wheels += 1;
                 scene.scroll(self.leader, source.at(pane, 2), 0, 720);
                 Step::Down
             }
@@ -231,6 +245,7 @@ impl GuideCheck {
             // leader to make progress so the check cannot loop at an edge.
             Step::Down if progress > self.scroll_from && aligned() => {
                 self.scroll_from = progress;
+                self.wheels += 1;
                 let down = progress < 990;
                 scene.scroll(
                     self.leader,
@@ -242,6 +257,7 @@ impl GuideCheck {
             }
             Step::Up if progress < self.scroll_from && progress > 10 && aligned() => {
                 self.scroll_from = progress;
+                self.wheels += 1;
                 scene.scroll(self.leader, source.at(pane, 2), 0, -720);
                 Step::Up
             }
@@ -271,9 +287,10 @@ mod tests {
     use super::*;
     #[test]
     fn only_a_complete_report_with_visible_targets_can_trigger_an_action() {
-        let text = "Guide 1 1 2 0 640 480 100 130 500 130 300 325";
+        let text = "Guide 1 1 2 0 640 480 100 130 500 130 300 325 14";
         let report = Report::parse(text).unwrap();
         assert!(report.clicked(1));
+        assert_eq!(report.wheels, 14);
         assert!(!report.clicked(3));
         for other in [
             text.replace("Guide ", ""),
@@ -283,6 +300,8 @@ mod tests {
             text.replace("1 2 0 ", "1 3 0 "),
             text.replace("1 1 2 ", "1 2 2 "),
             format!("{text} 12"),
+            text.strip_suffix(" 14").unwrap().into(),
+            text.replace("325 14", "325 65536"),
             text.replace("325", "65536"),
         ] {
             assert_eq!(Report::parse(&other), None);
