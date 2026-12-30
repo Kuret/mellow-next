@@ -180,6 +180,7 @@ pub enum Signal {
     Refused,
     InputInterrupted,
     SoundFailed,
+    AddressNotSaved,
     InspectorFailed,
     DownloadOffered,
     Saving(Publication),
@@ -700,6 +701,7 @@ impl Page {
 
     pub fn guard_edits(&self) -> bool {
         self.document.dirty
+            || self.document.address_unsaved()
             || self.host.as_ref().is_some_and(|host| {
                 host.has_pending_edit() || self.pending_input.active(Instant::now())
             })
@@ -1055,6 +1057,7 @@ impl Page {
                     same_document,
                 } => {
                     self.context = Arc::new(());
+                    let was_unsaved = self.document.address_unsaved();
                     if self.document.url != url || !share {
                         self.keep_current();
                     }
@@ -1072,6 +1075,9 @@ impl Page {
                         self.pending_input = PendingInput::default();
                         self.text_focus.reset();
                         self.document.committed(core, url, share);
+                    }
+                    if !was_unsaved && self.document.address_unsaved() {
+                        out.push(Signal::AddressNotSaved);
                     }
                     self.attachment = None;
                     self.hover.clear();

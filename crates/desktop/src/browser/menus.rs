@@ -512,7 +512,12 @@ impl Browser {
                         "Duplicate tab",
                         Op::Visit(row.url.clone(), false),
                     ));
-                    v.push(Item::new("link", "Copy address", Op::Copy(row.url.clone())));
+                    let address = self
+                        .pages
+                        .get(id)
+                        .filter(|page| page.document.address_unsaved())
+                        .map_or(&row.url, |page| &page.document.url);
+                    v.push(Item::new("link", "Copy address", Op::Copy(address.clone())));
                 }
                 v.push(Item::new("pencil", "Rename", Show(Sheet::Rename(id.clone()))).hint("F2"));
                 v.push(Item::new(

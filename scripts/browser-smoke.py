@@ -4882,6 +4882,68 @@ def exercise_address_close(root, mixed):
             "After a peer closed one pane, the address opened in a new tab and the other pane kept its draft."
         )
 
+        # A live page moves first and saves its address afterwards. Only this
+        # device's journal rejects the write, so the peer keeps Trail guide.
+        before = visits.copy()
+        left.focus()
+        (path,) = (root / "db-1").glob("*.sqlite")
+        with closing(sqlite3.connect(path, isolation_level=None)) as db1:
+            db1.execute(
+                "CREATE TRIGGER smoke_reject BEFORE INSERT ON journal "
+                "BEGIN SELECT RAISE(FAIL, 'test write failure'); END"
+            )
+            key("l", value=base + "/ridge")
+            left.pixel(PLUM)
+            # The same journal takes the peer's changes, so the peer stays
+            # idle until the trigger is gone. The row keeps the saved page.
+            time.sleep(0.4)
+            assert left.get()["name"] == "Trail guide · Mellow Next", left.get()
+            assert right.get()["name"] == "West shore · Mellow Next", right.get()
+
+            # Both Copy commands use only this test's private display.
+            def copied_address():
+                return sp.run(
+                    ["wl-paste", "--no-newline"], capture_output=True, timeout=4,
+                ).stdout
+
+            key("l")
+            key("a")
+            key("c")
+            editor = wait_for(copied_address)
+            checked("wtype", "-k", "Escape", "-s", "150")
+            checked("wl-copy", "--clear")
+            wait_for(lambda: not copied_address())
+            # The tab menu starts with Essentials, Duplicate, Copy address.
+            checked("wtype", "-M", "shift", "-k", "F10", "-m", "shift",
+                    "-s", "200", "-k", "Down", "-k", "Down", "-k", "Return")
+            tab = wait_for(copied_address)
+            assert tab == editor == (base + "/ridge").encode(), (tab, editor)
+            db1.execute("DROP TRIGGER smoke_reject")
+        right.focus()
+        key("2")
+        right.title("Trail guide · Mellow Next")
+        right.pixel("da884a")
+        key("w")
+        right.title("West shore · Mellow Next")
+        right.pixel(color)
+        left.title(EMPTY)
+        left.pixel(PLUM)
+        # Leaving and returning shows the kept document, not a stale frame.
+        # Only a Recovered entry carries a page title among the commands.
+        left.focus()
+        key("1")
+        left.title("West shore · Mellow Next")
+        left.pixel(color)
+        key("t", value="> marble ridge")
+        left.title(EMPTY)
+        left.pixel(PLUM)
+        assert visits == before + Counter(
+            {"/ridge": 1, "/finished": 1, "/lake?west": 1}
+        ), visits
+        print(
+            "A live page whose new address could not be saved stayed in Recovered after the other device closed its tab."
+        )
+
 
 def exercise_downloads(root, mixed, *, webkit=False):
     finish = Event()

@@ -77,6 +77,8 @@ use theme::*;
 
 type Cx<'a> = Context<'a, Browser>;
 
+const ADDRESS_WARNING: &str = "Couldn’t save the new address. Copy it before closing this page.";
+
 #[derive(Default)]
 struct Output(tokio::sync::Notify);
 
@@ -702,11 +704,11 @@ impl Browser {
                 change |= self.active.is_empty();
             }
         }
-        if self
-            .message
-            .as_ref()
-            .is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(5))
-        {
+        if self.message.as_ref().is_some_and(|(message, at)| {
+            at.elapsed() > Duration::from_secs(5)
+                || (message == ADDRESS_WARNING
+                    && !self.page().is_some_and(|p| p.document.address_unsaved()))
+        }) {
             self.message = None;
             change = true;
         }
@@ -788,6 +790,11 @@ impl Browser {
                 Signal::DownloadFailed(why) => {
                     if self.preview.is_none() {
                         self.tell(why);
+                    }
+                }
+                Signal::AddressNotSaved => {
+                    if id == self.active && self.page().is_some_and(|p| p.document.address_unsaved()) {
+                        self.tell(ADDRESS_WARNING);
                     }
                 }
                 Signal::SoundFailed => self.tell("Couldn’t change sound for this tab."),
