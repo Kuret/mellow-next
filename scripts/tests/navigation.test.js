@@ -38,6 +38,7 @@ function background() {
   events.commit({ ...nav, documentId: sender.documentId });
   return events;
 }
+const methodQuery = { type: "method", entry: null };
 const nav = {
   url: "https://one.test/a",
   tabId: 7,
@@ -55,12 +56,12 @@ const sender = {
 
 test("a top-level GET only authorizes its own active tab", async () => {
   const { start, response, ask, error, close } = background();
-  assert.equal(await ask("method", sender), false);
+  assert.equal(await ask(methodQuery, sender), false);
   start(nav);
-  assert.equal(await ask("method", sender), false);
+  assert.equal(await ask(methodQuery, sender), false);
   response(nav);
   assert.equal(
-    await ask("method", { ...sender, url: nav.url + "#part" }),
+    await ask(methodQuery, { ...sender, url: nav.url + "#part" }),
     true,
   );
   for (const other of [
@@ -72,29 +73,29 @@ test("a top-level GET only authorizes its own active tab", async () => {
     { documentId: "other-document" },
     { url: nav.url + "?new" },
   ]) {
-    assert.ok(!(await ask("method", { ...sender, ...other })));
+    assert.ok(!(await ask(methodQuery, { ...sender, ...other })));
   }
   assert.ok(!(await ask("write", sender)));
   error({ ...nav, requestId: "stale" });
-  assert.ok(await ask("method", sender));
+  assert.ok(await ask(methodQuery, sender));
   error(nav);
-  assert.ok(!(await ask("method", sender)));
+  assert.ok(!(await ask(methodQuery, sender)));
   start(nav);
   response(nav);
   close(7);
-  assert.ok(!(await ask("method", sender)));
+  assert.ok(!(await ask(methodQuery, sender)));
 });
 
 test("a redirected POST stays local until a separate GET", async () => {
   const { start, response, ask } = background();
   start({ ...nav, method: "POST" });
-  assert.equal(await ask("method", sender), false);
+  assert.equal(await ask(methodQuery, sender), false);
   start(nav);
   response(nav);
-  assert.equal(await ask("method", sender), false);
+  assert.equal(await ask(methodQuery, sender), false);
   start({ ...nav, requestId: "next" });
   response({ ...nav, requestId: "next" });
-  assert.equal(await ask("method", sender), true);
+  assert.equal(await ask(methodQuery, sender), true);
 });
 
 test("a reload needs proof for the original visit as well as a fresh GET", async () => {
@@ -118,16 +119,16 @@ test("a reload needs proof for the original visit as well as a fresh GET", async
 test("a local refresh can arrive before its GET without blocking the next link", async () => {
   const { start, response, commit, ask } = background();
   commit({ ...nav, documentId: "local", transitionType: "reload" });
-  const result = ask("method", { ...sender, documentId: "local" });
+  const result = ask(methodQuery, { ...sender, documentId: "local" });
   start(nav);
   response(nav);
   assert.equal(await result, false);
   const resend = { ...sender, documentId: "other-visit" };
   commit({ ...nav, documentId: resend.documentId, transitionType: "link" });
-  assert.equal(await ask("method", resend), false);
+  assert.equal(await ask(methodQuery, resend), false);
   const next = { ...nav, url: "https://two.test/other", requestId: "other" };
   commit({ ...next, documentId: "other", transitionType: "link" });
-  const proof = ask("method", { ...sender, documentId: "other", url: next.url });
+  const proof = ask(methodQuery, { ...sender, documentId: "other", url: next.url });
   start(next);
   response(next);
   assert.equal(await proof, true);
@@ -139,7 +140,7 @@ test("an earlier unrelated response can arrive before the next link's request", 
   response(nav);
   const next = { ...nav, url: "https://one.test/b", requestId: "other" };
   commit({ ...next, documentId: "other", transitionType: "link" });
-  const proof = ask("method", { ...sender, documentId: "other", url: next.url });
+  const proof = ask(methodQuery, { ...sender, documentId: "other", url: next.url });
   start(next);
   response(next);
   assert.equal(await proof, true);
@@ -155,13 +156,13 @@ test("a second request cannot turn an overlapping POST into a shareable GET", as
   start(nav);
   response(nav);
   complete(nav);
-  assert.equal(await ask("method", sender), false);
+  assert.equal(await ask(methodQuery, sender), false);
   start(next);
   response(nav);
-  assert.equal(await ask("method", sender), false);
+  assert.equal(await ask(methodQuery, sender), false);
   response(next);
   complete(next);
-  assert.equal(await ask("method", sender), true);
+  assert.equal(await ask(methodQuery, sender), true);
 });
 
 test("only a matching response proves a top-level GET", async () => {
@@ -175,30 +176,30 @@ test("only a matching response proves a top-level GET", async () => {
   ]) {
     start(nav);
     response({ ...nav, ...other });
-    assert.equal(await ask("method", sender), false);
+    assert.equal(await ask(methodQuery, sender), false);
     close(nav.tabId);
     commit({ ...nav, documentId: sender.documentId });
   }
   response(nav);
-  assert.equal(await ask("method", sender), false);
+  assert.equal(await ask(methodQuery, sender), false);
 });
 
 test("a document can ask before its final redirect reaches the extension", async () => {
   const { start, response, ask } = background();
   start({ ...nav, url: "https://two.test/redirect" });
-  const result = ask("method", sender);
+  const result = ask(methodQuery, sender);
   start(nav);
   response(nav);
   assert.equal(await result, true);
   assert.equal(
-    await ask("method", { ...sender, documentId: "next-document" }),
+    await ask(methodQuery, { ...sender, documentId: "next-document" }),
     false,
   );
 });
 
 test("a committed document can arrive before any network callbacks", async () => {
   const { start, response, ask } = background();
-  const result = ask("method", sender);
+  const result = ask(methodQuery, sender);
   start(nav);
   response(nav);
   assert.equal(await result, true);
@@ -214,30 +215,30 @@ test("a redirected form cannot reuse a GET for its receipt", async () => {
     transitionType: "form_submit",
     transitionQualifiers: ["server_redirect"],
   });
-  assert.equal(await ask("method", sender), false);
+  assert.equal(await ask(methodQuery, sender), false);
 });
 
 test("a stale document cannot claim a later GET once another page commits", async () => {
   const { start, response, ask, commit } = background();
-  const result = ask("method", sender);
+  const result = ask(methodQuery, sender);
   commit({ ...nav, documentId: "second" });
   start(nav);
   response(nav);
   assert.equal(await result, false);
-  assert.equal(await ask("method", { ...sender, documentId: "second" }), true);
+  assert.equal(await ask(methodQuery, { ...sender, documentId: "second" }), true);
 });
 
 test("a late method reply cannot borrow a later GET to the same URL", async () => {
   const { start, response, commit, ask } = background();
   start(nav);
-  const result = ask("method", sender);
+  const result = ask(methodQuery, sender);
   const next = { ...nav, requestId: "next" };
   start(next);
   response(next);
   assert.equal(await result, false);
   commit({ ...next, documentId: "next-document" });
   assert.equal(
-    await ask("method", { ...sender, documentId: "next-document" }),
+    await ask(methodQuery, { ...sender, documentId: "next-document" }),
     true,
   );
 });
@@ -251,23 +252,23 @@ test("bounded non-GET evidence fails closed only in the affected tab", async () 
   }
   start(nav);
   response(nav);
-  assert.equal(await ask("method", sender), true);
+  assert.equal(await ask(methodQuery, sender), true);
   for (let n = 0; n < 100; ++n) {
     start({ ...nav, requestId: "pending" + n, method: "POST" });
   }
   start(nav);
   response(nav);
-  assert.equal(await ask("method", sender), false);
+  assert.equal(await ask(methodQuery, sender), false);
   const other = { ...nav, tabId: 8 };
   start(other);
   response(other);
   commit({ ...other, documentId: sender.documentId });
-  assert.equal(await ask("method", { ...sender, tab: { id: 8 } }), true);
+  assert.equal(await ask(methodQuery, { ...sender, tab: { id: 8 } }), true);
   close(nav.tabId);
   commit({ ...nav, documentId: sender.documentId });
   start(nav);
   response(nav);
-  assert.equal(await ask("method", sender), true);
+  assert.equal(await ask(methodQuery, sender), true);
 });
 
 test("form -> next -> Back and normal -> form -> Back follow visit history entries", async () => {
@@ -327,7 +328,7 @@ test("form -> next -> Back and normal -> form -> Back follow visit history entri
   assert.equal(backToNormal.ok, true);
   // Same-document icon check still succeeds on a verified Back document.
   assert.equal(
-    await ask("method", {
+    await ask("icon", {
       ...sender,
       documentId: backToNormal.documentId,
       url: "https://one.test/entry",
@@ -351,7 +352,7 @@ test("form -> next -> Back and normal -> form -> Back follow visit history entri
   });
   assert.equal(backToReceipt.ok, false);
   assert.equal(
-    await ask("method", {
+    await ask("icon", {
       ...sender,
       documentId: backToReceipt.documentId,
       url: "https://one.test/receipt",
@@ -570,7 +571,7 @@ test("absent history entry data allows fresh normal links while keeping reload a
     return { ok: await ask(message, { ...sender, documentId }), documentId };
   }
 
-  for (const message of ["method", { type: "method", entry: null }, { type: "method", entry: "" }]) {
+  for (const message of [{ type: "method" }, { type: "method", entry: null }, { type: "method", entry: "" }]) {
     assert.equal((await load(message)).ok, true);
     assert.equal((await load(message, { transitionType: "reload" })).ok, false);
     assert.equal(
@@ -588,16 +589,44 @@ test("absent history entry data allows fresh normal links while keeping reload a
     (await load({ type: "method", entry: null }, { transitionQualifiers: ["forward_back"] })).ok,
     false,
   );
-  // Once document.js verifies a reload with its entry ID, icon.js's bare "method" still succeeds.
+  // Once document.js verifies a reload with its entry ID, the icon check can use the result.
   const verifiedReload = await load(
     { type: "method", entry: "e-real" },
     { transitionType: "reload" },
   );
   assert.equal(verifiedReload.ok, true);
   assert.equal(
-    await ask("method", { ...sender, documentId: verifiedReload.documentId }),
+    await ask("icon", { ...sender, documentId: verifiedReload.documentId }),
     true,
   );
+});
+
+test("an early icon lookup cannot decide whether a visit should sync", async () => {
+  const { start, response, commit, ask } = background();
+  const proof = { type: "method", entry: "stable" };
+  start(nav);
+  response(nav);
+  const initialIcon = ask("icon", sender);
+  assert.equal(await ask(proof, sender), true);
+  assert.equal(await initialIcon, true);
+
+  const next = { ...sender, documentId: "refreshed" };
+  const refresh = { ...nav, requestId: "again" };
+  commit({ ...refresh, documentId: next.documentId, transitionType: "reload" });
+  const result = ask(proof, next);
+  const icon = ask("icon", next);
+  start(refresh);
+  response(refresh);
+  assert.equal(await result, true);
+  assert.equal(await icon, true);
+
+  const privateDoc = { ...next, documentId: "other" };
+  start({ ...nav, requestId: "new" });
+  response({ ...nav, requestId: "new" });
+  commit({ ...nav, documentId: privateDoc.documentId, transitionQualifiers: ["forward_back"] });
+  const stale = ask("icon", privateDoc);
+  assert.equal(await ask({ type: "method", entry: "unknown" }, privateDoc), false);
+  assert.equal(await stale, false);
 });
 
 test("bounded per-tab visit state evicts old entries and cleans up on tab close", async () => {
@@ -1019,7 +1048,10 @@ async function iconTrial(options = {}) {
   const browser = {
     runtime: {
       sendNativeMessage: async (target, event) => events.push([target, event]),
-      sendMessage: async () => options.get ?? true,
+      sendMessage: async (message) => {
+        assert.equal(message, "icon");
+        return options.get ?? true;
+      },
     },
   };
   const context = vm.createContext({

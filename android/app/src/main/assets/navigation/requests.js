@@ -11,9 +11,7 @@ const validEntry = value =>
   typeof value === "string" && value.length > 0 && value.length <= MAX_ENTRY_LENGTH ? value : null;
 const origin = url => {
   try {
-    return typeof URL === "function"
-      ? new URL(url).origin
-      : url.match(/^https?:\/\/[^/?#]+/i)?.[0]?.toLowerCase() ?? null;
+    return new URL(url).origin;
   } catch {
     return null;
   }
@@ -156,7 +154,7 @@ function rememberRewrite(tabId, documentId, url, entryId) {
 
 // document_start can run before the last redirect and response callbacks.
 // Wait only for a matching request, and let just one document claim its result.
-async function verified(tab, documentId, url, entryId) {
+async function verified(tab, documentId, url, entryId, iconOnly = false) {
   let id;
   let observed = false;
   const target = base(url);
@@ -170,6 +168,13 @@ async function verified(tab, documentId, url, entryId) {
     }
     observed = true;
     if (doc.target !== target) return false;
+    // The icon script can run while the document is waiting for its GET.
+    // It may read that answer but never claim a request or reject a visit.
+    if (iconOnly) {
+      if (doc.local) return false;
+      if (!doc.verified) continue;
+      return state.current?.documentId === documentId;
+    }
     if (doc.local) {
       denyDocument(state, doc, entryId);
       return false;
@@ -206,7 +211,7 @@ async function verified(tab, documentId, url, entryId) {
     }
     return true;
   }
-  if (observed && entryId) {
+  if (!iconOnly && observed && entryId) {
     const state = tabs.get(tab);
     if (state?.committed?.documentId === documentId &&
         !state.committed.verified && !state.verifiedEntries.has(entryId)) {
@@ -219,7 +224,7 @@ async function verified(tab, documentId, url, entryId) {
 browser.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== browser.runtime.id || !sender.tab || sender.tab.incognito ||
       sender.frameId !== 0 || typeof sender.url !== "string" || !sender.documentId) return;
-  if (message === "method") return verified(sender.tab.id, sender.documentId, sender.url, null);
+  if (message === "icon") return verified(sender.tab.id, sender.documentId, sender.url, null, true);
   if (!message || typeof message !== "object") return;
   const entry = validEntry(message.entry);
   if (message.type === "method") return verified(sender.tab.id, sender.documentId, sender.url, entry);
