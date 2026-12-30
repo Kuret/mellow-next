@@ -88,7 +88,9 @@ const LISTENER: &str = r#"(notify => {
     addEventListener("input", mark, true);
     addEventListener("change", mark, true);
     addEventListener("pageshow", event => {
-        if (event.isTrusted && event.persisted) sent = false;
+        // Navigating away cleared the tab's edit flag. This cached document
+        // still owns its draft, even if the user never types in it again.
+        if (sent && event.isTrusted && event.persisted) notify();
     }, true);
 })"#;
 

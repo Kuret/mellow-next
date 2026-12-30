@@ -372,6 +372,12 @@ fn gecko_bfcache_edited() -> Result<()> {
     restored_draft(Tab::gecko)
 }
 
+#[test]
+#[ignore = "Requires the CEF helper"]
+fn browser_bfcache_edited() -> Result<()> {
+    restored_draft(Tab::open)
+}
+
 pub(super) fn restored_draft(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
     const SAMPLE: &str = "ridge-7391";
     let site = Site::new(String::new())?;
