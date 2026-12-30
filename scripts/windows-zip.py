@@ -60,6 +60,34 @@ SHADERS = [
 ]
 
 
+DEMO = b'@echo off\r\n"%~dp0mellow-lab.exe" demo 2\r\nif errorlevel 1 pause\r\n'
+
+
+def credits():
+    files = {}
+    files["credits/lucide-license.txt"] = ROOT / "artwork/lucide/LICENSE"
+    files["credits/gpui-windows.txt"] = ROOT / "vendor/gpui_renderer_d3d11/LICENSE-APACHE"
+    files["credits/adaway.txt"] = ROOT / "crates/address/data/adaway.txt"
+    for name in ("NOTICE.txt", "MPL-2.0.txt", "easylist.txt.gz", "easyprivacy.txt.gz"):
+        files[f"credits/{name}"] = ROOT / "crates/blocking/data" / name
+    return files
+
+
+def verify_browser(desktop, dll):
+    helper = dll.read_bytes()
+    if b"RunWinMain" not in helper:
+        raise ValueError("The sandbox entry point is missing.")
+
+    # The experimental DLL also exports RunWinMain and speaks the same
+    # protocol. It cannot run with the unmodified CEF in this ZIP.
+    if b"cef_mellow_blocker_status_v2" in helper:
+        raise ValueError("Use the standard CEF helper for the Windows browser ZIP.")
+    if WEB not in helper or WEB not in desktop.read_bytes():
+        raise ValueError(
+            "Rebuild both the desktop browser and its CEF helper from this checkout."
+        )
+
+
 def verify_runtime(bundle):
     for name, expected in MINIMAL.items():
         digest = hashlib.sha256()
@@ -85,11 +113,7 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None):
         files = {"Mellow-Next.exe": binaries / "mellow-desktop.exe"}
     else:
         files = {name: binaries / name for name in EXECUTABLES}
-    files["credits/lucide-license.txt"] = ROOT / "artwork/lucide/LICENSE"
-    files["credits/gpui-windows.txt"] = ROOT / "vendor/gpui_renderer_d3d11/LICENSE-APACHE"
-    files["credits/adaway.txt"] = ROOT / "crates/address/data/adaway.txt"
-    for name in ("NOTICE.txt", "MPL-2.0.txt", "easylist.txt.gz", "easyprivacy.txt.gz"):
-        files[f"credits/{name}"] = ROOT / "crates/blocking/data" / name
+    files.update(credits())
     files.update({f"cef/{name}": bundle / name for name in RUNTIME})
     files.update(
         {f"cef/{name}": sdk / name for name in ("LICENSE.txt", "CREDITS.html")}
@@ -106,18 +130,7 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None):
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing package file {name}")
     verify_runtime(bundle)
-    helper = files["cef/mellowcef.dll"].read_bytes()
-    if b"RunWinMain" not in helper:
-        raise ValueError("The sandbox entry point is missing.")
-
-    # The experimental DLL also exports RunWinMain and speaks the same
-    # protocol. It cannot run with the unmodified CEF in this ZIP.
-    if b"cef_mellow_blocker_status_v2" in helper:
-        raise ValueError("Use the standard CEF helper for the Windows browser ZIP.")
-    if WEB not in helper or WEB not in (binaries / EXECUTABLES[0]).read_bytes():
-        raise ValueError(
-            "Rebuild both the desktop browser and its CEF helper from this checkout."
-        )
+    verify_browser(binaries / EXECUTABLES[0], files["cef/mellowcef.dll"])
 
     destination.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
@@ -126,10 +139,7 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None):
             for name, path in sorted(files.items()):
                 output.write(path, name)
             if not trial:
-                output.writestr(
-                    "Demo.cmd",
-                    b'@echo off\r\n"%~dp0mellow-lab.exe" demo 2\r\nif errorlevel 1 pause\r\n',
-                )
+                output.writestr("Demo.cmd", DEMO)
         with ZipFile(archive) as check:
             corrupt = check.testzip()
             if corrupt:
