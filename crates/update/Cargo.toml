@@ -3,6 +3,7 @@ name = "mellow-update"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+default-run = "mellow-update"
 
 [features]
 default = ["cli"]
@@ -11,6 +12,11 @@ cli = ["dep:clap"]
 [[bin]]
 name = "mellow-update"
 path = "src/main.rs"
+required-features = ["cli"]
+
+[[bin]]
+name = "mellow-relay-update"
+path = "src/relay/main.rs"
 required-features = ["cli"]
 
 [dependencies]
