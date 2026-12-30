@@ -2,6 +2,12 @@
 //! module also runs in the sandboxed renderer. It cannot reach the session.
 use cef::*;
 
+// The Mac renderer has its own entry point. Keep these handlers here so
+// every renderer gets them without importing the browser process's State.
+#[path = "edits/compare.rs"]
+pub(super) mod compare;
+#[path = "edits/focus.rs"]
+pub(super) mod focus;
 #[path = "secondary.rs"]
 mod secondary;
 
@@ -25,16 +31,8 @@ fn identify(frame: &Frame, message: &ProcessMessage) -> bool {
     true
 }
 
-pub fn renderer(message: &ProcessMessage) -> Option<std::num::NonZeroU32> {
-    if CefString::from(&message.name()).to_string() != RENDERER {
-        return None;
-    }
-    let args = message.argument_list()?;
-    (args.size() == 1).then(|| std::num::NonZeroU32::new(args.int(0) as u32))?
-}
-
-pub fn reply(message: &ProcessMessage) -> Option<std::num::NonZeroU32> {
-    if CefString::from(&message.name()).to_string() != PULSE {
+pub(super) fn number(message: &ProcessMessage, expected: &str) -> Option<std::num::NonZeroU32> {
+    if CefString::from(&message.name()).to_string() != expected {
         return None;
     }
     let args = message.argument_list()?;
@@ -111,7 +109,7 @@ wrap_v8_handler! {
                 2 => IME_READY,
                 _ => {
                     if let Some(frame) = v8_context_get_current_context().and_then(|ctx|ctx.frame()) {
-                        super::sign_in::released(&frame);
+                        focus::released(&frame);
                     }
                     return 1;
                 }
@@ -135,7 +133,7 @@ wrap_render_process_handler! {
             node: Option<&mut Domnode>,
         ) {
             if let Some(frame) = frame {
-                super::sign_in::focused(frame, node.as_deref());
+                focus::focused(frame, node.as_deref());
             }
         }
 
@@ -148,14 +146,14 @@ wrap_render_process_handler! {
         ) -> i32 {
             if source == ProcessId::BROWSER
                 && let (Some(frame), Some(message)) = (frame.as_deref(), message.as_deref())
-                && frame.is_main()==1 && (super::compare::inspect(frame, message) || identify(frame, message))
+                && frame.is_main()==1 && (compare::inspect(frame, message) || identify(frame, message))
             {
                 return 1;
             }
             if source == ProcessId::BROWSER
                 && let (Some(frame), Some(message)) = (frame, message)
                 && frame.is_main() == 1
-                && reply(message).is_some()
+                && number(message, PULSE).is_some()
                 && let Some(mut response) = message.copy()
             {
                 frame.send_process_message(ProcessId::BROWSER, Some(&mut response));

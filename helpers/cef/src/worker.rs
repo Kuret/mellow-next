@@ -719,13 +719,13 @@ wrap_client! {
             }
             if source == ProcessId::RENDERER && self.state.tools.is_none()
                 && _frame.as_deref().is_some_and(|frame|frame.is_main()==1)
-                && let Some(pid) = message.as_deref().and_then(edits::renderer)
+                && let Some(pid) = message.as_deref().and_then(|m| edits::number(m, edits::RENDERER))
             {
                 self.state.emit(WebEvent::RendererProcess(pid));
                 return 1;
             }
             if source == ProcessId::RENDERER && self.state.tools.is_none()
-                && let Some(id) = message.as_deref().and_then(edits::reply)
+                && let Some(id) = message.as_deref().and_then(|m| edits::number(m, edits::PULSE))
                 && _frame.is_some_and(|frame|frame.is_main()==1)
             {
                 self.state.emit(WebEvent::Pulse(id));
