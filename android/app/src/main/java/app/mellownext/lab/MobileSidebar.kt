@@ -441,13 +441,17 @@ private fun Footer(state: BrowserState, spaces: List<SpaceChoice>, index: Int) {
 }
 
 @Composable
-internal fun MobileSidebar(state: BrowserState, modifier: Modifier = Modifier) {
+internal fun MobileSidebar(
+    state: BrowserState,
+    modifier: Modifier = Modifier,
+    fullyOpen: Boolean = true,
+) {
     val side = state.side
     val spaces = state.visibleSpaces()
     if (spaces.isEmpty()) return
     // A previous pager can be measured until the next composition commits.
     // Replace its page count and indexed keys together on insert or removal.
-    key(spaces.map { it.kind to it.id }) { SpacePager(state, side, spaces, modifier) }
+    key(spaces.map { it.kind to it.id }) { SpacePager(state, side, spaces, modifier, fullyOpen) }
 }
 
 @Composable
@@ -456,6 +460,7 @@ private fun SpacePager(
     side: Sidebar,
     spaces: List<SpaceChoice>,
     modifier: Modifier,
+    fullyOpen: Boolean,
 ) {
     val p = LocalShades.current
     val index = spaces.indexOfFirst { it.id == state.activeSpaceId() }.coerceAtLeast(0)
@@ -553,6 +558,11 @@ private fun SpacePager(
                     }
                 }
             }
+            if (state.checkingSidebar)
+                SidebarTimingMark(
+                    state,
+                    fullyOpen && !pager.isScrollInProgress && pager.settledPage == index,
+                )
             if (!short) {
                 HorizontalDivider(color = p.line)
                 Row(

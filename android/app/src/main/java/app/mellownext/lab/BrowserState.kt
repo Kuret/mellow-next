@@ -35,6 +35,7 @@ internal enum class Card {
     ConfirmEngine,
     LinkedComparison,
     Sync,
+    SidebarTiming,
     SwitchProfile,
     Split,
     Move,
@@ -173,6 +174,9 @@ internal class BrowserState(
     var sheet by mutableStateOf<Sheet?>(null)
     var revealing by mutableStateOf(false)
     var foreground by mutableStateOf(true)
+    var checkingSidebar by mutableStateOf(false)
+        private set
+
     var message by mutableStateOf<String?>(null)
     var wide by mutableStateOf(false)
     var folded by mutableStateOf(emptySet<String>())
@@ -569,7 +573,15 @@ internal class BrowserState(
         if (serving == null) core.close() else serving.invokeOnCompletion { core.close() }
     }
 
+    fun watchSidebar(enabled: Boolean) {
+        if (!active) return
+        core.setSidebarCheck(enabled)
+        checkingSidebar = enabled && core.sidebarCheck()?.active == true
+        if (checkingSidebar && !docked) revealing = true
+    }
+
     fun close() {
+        if (checkingSidebar) watchSidebar(false)
         window = null
         active = false
         writer?.cancel()

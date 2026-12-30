@@ -202,6 +202,7 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.Unfinished -> "Unfinished moves"
         Card.Split -> "Split with"
         Card.Sync -> "Sync"
+        Card.SidebarTiming -> "Sidebar timing"
         Card.EditReviews -> "Review conflicts"
         Card.ResolveEdit -> sheet.review?.kind.orEmpty()
         Card.SwitchProfile -> if (side.paired) "Switch to local tabs?" else "Switch to synced tabs?"
@@ -365,6 +366,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
                         }
                     }
+                Card.SidebarTiming -> SidebarTimingMenu(state)
                 Card.Sync -> {
                     val canSwitch = !state.separate && state.core.canSwitchProfile()
                     Note(
@@ -379,13 +381,17 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     if (side.paired) {
                         val core = state.core
                         val details by
-                            produceState("", core, side.status, side.sequence) {
+                            produceState("" to false, core, side.status, side.sequence) {
                                 while (true) {
-                                    value = core.syncDetails()
+                                    value = core.syncDetails() to (core.sidebarCheck() != null)
                                     kotlinx.coroutines.delay(1000)
                                 }
                             }
-                        if (details.isNotEmpty()) Note(details)
+                        if (details.first.isNotEmpty()) Note(details.first)
+                        if (details.second)
+                            Option(R.drawable.ic_cloud_sync, "Check sync timing") {
+                                state.show(Card.SidebarTiming)
+                            }
                         EditReviewOptions(state)
                     }
                     val page =

@@ -70,6 +70,75 @@ class BrowserActivityTest {
     }
 
     @Test
+    fun aSidebarCheckReportsOnlyVisibleRenames() = withReviewPeers { phone, peer ->
+        val tab = peer.openUrl("", "https://ferry.test/")
+        waitForCore { phone.sidebar().rows.singleOrNull()?.id == tab.id }
+        peer.setSidebarCheck(true)
+        waitForCore { peer.sidebarMark(peer.sidebar().sequence) != null }
+        reviewScreen { state ->
+            fun button(label: String) {
+                val match = hasText(label) and hasClickAction()
+                waitForCore { compose.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(match).performClick()
+            }
+            fun rename(title: String) {
+                peer.perform(Action.RENAME, tab.id, title)
+                waitForCore {
+                    // Advance the retained writer's 16 ms poll even when
+                    // the closed sidebar has no animation to drive it.
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                        .idleFor(java.time.Duration.ofMillis(20))
+                    state.side.rows.single().title == title
+                }
+                assertEquals(0uL, phone.sidebar().pending)
+            }
+            // The test compositor advances layout on its own. Ask it to
+            // actually draw, just as a hardware-backed window would.
+            fun draw() {
+                compose.waitForIdle()
+                compose.onRoot().captureToImage()
+                compose.mainClock.advanceTimeBy(80)
+            }
+            fun replied() = peer.sidebarCheck()?.result?.contains("1 reply") == true
+            compose.runOnIdle {
+                state.message = null
+                state.show(Card.Sync)
+            }
+            button("Check sync timing")
+            button("Start 2-minute check")
+            waitForCore { phone.sidebarMark(state.side.sequence) != null }
+            val label = hasText("Sync check", substring = true) and hasClickAction()
+            waitForCore { compose.onAllNodes(label).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(label).assertIsDisplayed()
+            rename("North pier")
+            draw()
+            waitForCore { replied() }
+            compose.onNodeWithText("North pier").assertIsDisplayed()
+            compose.onNode(label).performClick()
+            rename("Harbour")
+            draw()
+            waitForCore { peer.sidebarCheck()?.result?.contains("No replies yet") == true }
+            assertFalse(replied())
+            compose.runOnIdle { state.dismiss() }
+            draw()
+            waitForCore { replied() }
+            compose.runOnIdle { state.revealing = false }
+            compose.mainClock.advanceTimeBy(500)
+            rename("East quay")
+            draw()
+            waitForCore { peer.sidebarCheck()?.result?.contains("No replies yet") == true }
+            compose.runOnIdle { state.revealing = true }
+            draw()
+            waitForCore { replied() }
+            compose.onNode(label).performClick()
+            button("Stop check")
+            compose.onNode(label).assertDoesNotExist()
+            assertEquals(false, phone.sidebarCheck()?.active)
+            assertTrue(state.tabs.isEmpty())
+        }
+    }
+
+    @Test
     fun aReviewShowsBothNamesButNeverReplacesANewerOne() = withReviewPeers { phone, peer ->
         val tab = peer.openUrl("", "https://ferry.test/")
         waitForCore { phone.sidebar().rows.singleOrNull()?.id == tab.id }

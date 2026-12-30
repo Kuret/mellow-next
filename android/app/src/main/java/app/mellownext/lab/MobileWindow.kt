@@ -80,6 +80,7 @@ private fun SlidingSidebar(state: BrowserState, modifier: Modifier) {
                     .clip(shape)
                     .border(1.dp, p.edge, shape)
                     .semantics { paneTitle = "Sidebar" },
+                fullyOpen = open && !dragging && fraction == 1f,
             )
         }
         // Exclude just the thumb grip from system Back. The opposite edge,
