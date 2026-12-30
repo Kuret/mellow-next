@@ -11,7 +11,7 @@ struct Drag {
     space: String,
     title: String,
     folder: bool,
-    tile: bool,
+    can_dock: bool,
     layout: Option<String>,
     theme: Theme,
 }
@@ -91,6 +91,22 @@ impl Browser {
         let other = id.clone();
         let folder = row.folder;
         let batch = self.batch(&id);
+        let grid = self.layout.as_ref().map(|layout| layout.grid_id.as_str());
+        let compatible = |tab: &Row| !tab.split || Some(tab.grid_id.as_str()) == grid;
+        let can_dock = !folder
+            && !tile
+            && compatible(row)
+            && (batch.is_none()
+                || (!self
+                    .sidebar
+                    .essentials
+                    .iter()
+                    .any(|r| self.selection.contains(&r.id))
+                    && !self
+                        .sidebar
+                        .rows
+                        .iter()
+                        .any(|r| self.selection.contains(&r.id) && !compatible(r))));
         let theme = self.theme;
         let bounds = Rc::new(Cell::new(Rect::default()));
         let painted = bounds.clone();
@@ -118,10 +134,7 @@ impl Browser {
                         .unwrap_or_else(|| row.title.clone()),
                     source: Arc::downgrade(&self.core),
                     folder,
-                    tile: tile
-                        || batch.as_ref().is_some_and(|set| {
-                            self.sidebar.essentials.iter().any(|r| set.contains(&r.id))
-                        }),
+                    can_dock,
                     batch,
                     layout: self.layout.as_ref().map(|l| l.revision.clone()),
                     theme,
@@ -192,8 +205,10 @@ fn edge_at(bounds: Rect, pos: Pos) -> Option<SplitEdge> {
 }
 
 impl Drag {
-    fn can_split(&self, target: &str) -> bool {
-        !self.folder && !self.tile && (self.id != target || self.batch.is_some())
+    fn can_split(&self, target: &str, revision: Option<&str>) -> bool {
+        self.can_dock
+            && self.layout.as_deref() == revision
+            && (self.id != target || self.batch.is_some())
     }
     fn picks(&self) -> Vec<TabPick> {
         self.batch
@@ -230,6 +245,7 @@ impl Browser {
             (Bottom, 0., height / 2., width, height / 2.),
         ] {
             let other = id.to_string();
+            let revision = self.layout.as_ref().map(|l| l.revision.clone());
             zone = zone.child(
                 place(rect(x + 3., y + 3., (w - 6.).max(0.), (h - 6.).max(0.)))
                     .id(format!("split-{edge:?}-{id}"))
@@ -237,7 +253,8 @@ impl Browser {
                     .border_2()
                     .border_color(transparent_black())
                     .drag_over::<Drag>(move |s, d, w, _| {
-                        if d.can_split(&other) && edge_at(bounds, w.mouse_position()) == Some(edge)
+                        if d.can_split(&other, revision.as_deref())
+                            && edge_at(bounds, w.mouse_position()) == Some(edge)
                         {
                             s.bg(Rgba { a: 0.24, ..accent })
                                 .border_color(accent)
@@ -256,7 +273,10 @@ impl Browser {
         }
         Some(zone.on_drop(cx.listener(move |this, d: &Drag, w, cx| {
             if d.here(this)
-                && d.can_split(&target.id)
+                && d.can_split(
+                    &target.id,
+                    this.layout.as_ref().map(|l| l.revision.as_str()),
+                )
                 && let Some(edge) = edge_at(bounds, w.mouse_position())
             {
                 this.run(
