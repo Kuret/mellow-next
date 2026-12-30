@@ -2032,6 +2032,41 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
         "Both windows followed the pane move. Removing a tab from the split kept the other panes together. Removing the entire split kept all three pages loaded."
     )
 
+    # A single close flattens only the branch that held Ridge. Undo on
+    # either device must put it back under Lake without reopening the two
+    # surviving pages or taking the other device away from its own pane.
+    drag(3, 845, 150)
+    left.pixel(GREEN, x=790)
+    drag(4, 360, rect["height"] - 65)
+    left.pixel(PLUM, x=380, y=rect["height"] - 70)
+    right.focus()
+    key("1")
+    right.title("Lake journal · Mellow Next")
+    right.pixel(PLUM, x=380, y=rect["height"] - 70)
+    left.focus()
+    key("3")
+    left.title("Marble Ridge · Mellow Next")
+    key("w")
+    for window in (left, right):
+        window.pixel(color, x=380, y=rect["height"] - 70)
+        window.pixel(GREEN, x=790)
+    undo, peer = (right, left) if undo_on_peer else (left, right)
+    undo.focus()
+    key("t", shift=True)
+    undo.title("Marble Ridge · Mellow Next")
+    undo.pixel(PLUM, x=380, y=rect["height"] - 70)
+    undo.pixel(color, x=380)
+    undo.pixel(GREEN, x=790)
+    assert visits == {"/lake": 4, "/ridge": 5, "/detour": 4}, visits
+    peer.focus()
+    key("3")
+    peer.title("Marble Ridge · Mellow Next")
+    peer.pixel(PLUM, x=380, y=rect["height"] - 70)
+    peer.pixel(color, x=380)
+    peer.pixel(GREEN, x=790)
+    assert visits == {"/lake": 4, "/ridge": 6, "/detour": 4}, visits
+    print("Reopening a single closed pane restored its position without reloading its siblings.")
+
 
 def at_comparison_zoom(visits, panes, width, height, tolerance=1):
     # The layout viewport can differ by a CSS pixel between engines.
