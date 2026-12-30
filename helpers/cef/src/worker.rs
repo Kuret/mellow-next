@@ -847,7 +847,9 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
     let mut view = view::View::new(size, page, output, web, filtering, profile.as_mut())?;
     while !view.closed() {
         let turn = pump.begin();
-        pump::run();
+        if !pump::run() {
+            break;
+        }
         view.tick();
         match pump.wait(&commands, turn) {
             Ok(Control::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -938,6 +940,9 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         initialize(Some(args), Some(&settings), Some(&mut observer), sandbox) == 1,
         "CEF initialization failed."
     );
+    // The external pump never enters NSApplication::run, which does this.
+    #[cfg(target_os = "macos")]
+    crate::mac::launched();
     let result = (|| {
         profile::check_root(root)?;
         if transient {

@@ -161,7 +161,9 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
     let mut highest = 0;
     loop {
         let turn = pump.begin();
-        pump::run();
+        if !pump::run() {
+            break;
+        }
         // End the entire process before the host accepts a retry. A live
         // pool with no working extension cannot serve any new view.
         #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]

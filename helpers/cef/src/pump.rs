@@ -108,10 +108,15 @@ impl Pump {
 
 // With the external pump CEF only runs Chromium tasks. The embedder
 // must also dispatch OS events for native windows, including DevTools.
-pub(super) fn run() {
+pub(super) fn run() -> bool {
     #[cfg(target_os = "linux")]
     native_events();
+    #[cfg(target_os = "macos")]
+    let running = crate::mac::drain();
+    #[cfg(not(target_os = "macos"))]
+    let running = true;
     cef::do_message_loop_work();
+    running
 }
 
 #[cfg(target_os = "linux")]
