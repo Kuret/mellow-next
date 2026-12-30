@@ -538,6 +538,7 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --form-redirect
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --form-redirect --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --offline
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --sidebar-timing
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --zen-pair --mixed
 cargo build --locked -p mellow-wayland --example smoke-pointer --example smoke-ime
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --preedit
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --preedit

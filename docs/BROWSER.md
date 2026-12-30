@@ -368,15 +368,17 @@ Only the address transfers, including any query or fragment. Preview sign-ins, b
 
 ## Review a Zen snapshot
 
-1. For a test with no personal data, download the **sample snapshot** from the private two-device page. The importer accepts a copy of `zen-sessions.jsonlz4` or its JSON equivalent. Put any real profile files aside for this preview.
-2. Choose **Settings → Import from Zen**. The desktop flag `--import-zen FILE` also opens the review. Check the date, counts, skipped items and any pins whose current address differs from their original one. Select the address you want for each pin.
-3. Confirm to add the new Spaces and tabs. This writes the import in one local transaction. Remote sidebars can fill in gradually. Selecting a tab loads it. Tabs already in the sidebar can keep loading while you review. If you rearrange the sidebar or change a tab used to place an imported item, review the snapshot again.
-4. **Settings → Sidebar before import** shows a read-only local copy from the last successful import. Reopen an address or delete the copy there. It never rolls other devices back.
+1. In your usual browser, download the **sample snapshot** and **session file** from the private two-device page. Use these samples for the preview. Keep your real Zen profile separate.
+2. Choose **Settings → Import from Zen**. Select the snapshot (`zen-sessions.jsonlz4`) alone or both files together. The desktop flag `--import-zen SNAPSHOT [SESSION]` opens the same review.
+3. If you selected only the snapshot, choose **Add open tabs…** and select `sessionstore.jsonlz4`. The file can be in a different folder. On desktop you can also press **Ctrl+O** or **⌘O** during review. Use files from the same Zen profile. Check both dates. An older session can include tabs you’ve since closed in Zen.
+4. Check the counts and skipped items. **Session file** shows how many new tabs came from the second file. With the samples, that’s one extra tab, **Lake trail**. If the current address of a pin differs from its original address, choose which to keep.
+5. Confirm to add the new Spaces and tabs. This writes the import in one local transaction. Remote sidebars can fill in gradually. Selecting a tab loads it. Tabs already in the sidebar can keep loading while you review. If you rearrange the sidebar or change a tab used to place an imported item, review the files again.
+6. **Settings → Sidebar before import** shows a read-only local copy from the last successful import. Reopen an address or delete the copy there. It never rolls other devices back.
 
 An import into an ordinary Space skips containers and locked Zen Spaces. The sample includes **Container 4** and a locked **Field itinerary** Space. You can try both without a Zen profile.
 
-- **To import one container**, open or create an isolated Space first. Choose **Settings → Import from Zen**, choose the snapshot, then select the container. Each source Space becomes a folder in the destination.
-- **To import a locked Space**, start the review in an ordinary Space. Choose **Review in a protected Space** (**Ctrl+P** on Windows or Linux, **⌘P** on Mac). Unlock or create a protected Space. Mellow Next reads the snapshot again after you enter that Space’s password. Select one container or locked Space and confirm. The snapshot must contain readable tab records for that source.
+- **To import one container**, open or create an isolated Space first. Choose **Settings → Import from Zen**, choose the snapshot, then select the container. Each source Space becomes a folder in the destination. If a Zen Space uses a container by default, tabs explicitly saved outside it appear under **No container**. Choose a separate isolated destination for those tabs.
+- **To import a locked Space**, start the review in an ordinary Space. Choose **Review in a protected Space** (**Ctrl+P** on Windows or Linux, **⌘P** on Mac). If you want to include a session file, add it before you unlock or create the protected Space. Mellow Next reads your chosen files again after you enter that Space’s password. Select one container or locked Space and confirm. The snapshot must contain readable tab records for that source.
 - **To keep containers separate**, choose a different destination for each one. Check the source and destination before confirming. Repeated imports into the same Space skip entries already imported or deliberately closed there. Each destination keeps its own recovery copy.
 
 The importer preserves eligible Essentials, folder order and supported split layouts. Pins become regular tabs. It skips private tabs, form submissions and unsupported addresses. It leaves out history, sign-ins and session data. The browser never writes to Zen or subscribes to Zen sync.

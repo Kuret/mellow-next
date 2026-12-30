@@ -172,6 +172,10 @@ Repeat with the picker open and close the tab remotely. A late selection must ne
 | Use the [sample snapshot](BROWSER.md#review-a-zen-snapshot). Import once, repeat after sync and inspect the saved sidebar. | No page loads during review or import. The second review skips the earlier items. The recovery copy stays on the importing device. |
 | Lock during playback, edit elsewhere and unlock. Repeat after idle, backgrounding, device lock and sleep. | No old frame, media, keyboard input or protected title should escape. Record each missing lifecycle hook as a failure. |
 
+### Check a two-file import
+
+Download both [Zen samples](BROWSER.md#review-a-zen-snapshot) in another browser. Put the files in different folders. In Mellow Next, choose **Settings → Import from Zen** and select the snapshot. Pick the current address for the pin, choose **Add open tabs…** and cancel. Check that the address stays selected. Try again with the session file. On a fresh profile, the review should show one more tab, **Lake trail**, and exactly one split. Confirm the import. Check that the other device shows the tab without loading it. Repeat with both files selected together in the opposite order. The review should offer no new tabs.
+
 ### Check blocking and storage in the engine lab
 
 Use `--lab` for the older desktop controls. On Android choose **Open engine lab**. On iOS choose **Open engine tests**. These controls use synthetic pages and separate test storage. For the browser itself, check the [page protection controls](BROWSER.md) on known pages with and without a site exception.
