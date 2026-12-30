@@ -11,6 +11,12 @@ The personal downloads include a self-contained Xcode project for iPhone and iPa
 
 The Xcode kit includes the Swift bindings and compiled Rust libraries for ARM64 devices and for Apple Silicon and Intel simulators. It has no build scripts and needs no Rust installation. Xcode compiles the interface and signs the app on your Mac.
 
+### Check interrupted navigation
+
+Use a test account and a second device with the same tab open. Submit a slow test form on the iPhone or iPad. Tap a link before the response arrives. Only the link destination should appear on the second device. Repeat with a redirect after submission and check that the form result stays on the first device.
+
+Type a draft, start loading a slow page and tap **Stop** before the new page appears. On a page with a draft, start a download that leaves the form on screen. In both cases, close the tab on the other device. Look for the draft in **Recovered**.
+
 ### Check site data on iPhone or iPad
 
 Choose the **MellowSiteChecks** scheme and press **⌘R**. Xcode installs **Mellow Checks** separately. If a physical device needs a unique bundle identifier, change only the **SiteCheck** configuration in the target’s build settings. Choose a new identifier ending in `.checks`.
