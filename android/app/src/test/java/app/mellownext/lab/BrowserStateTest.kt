@@ -650,4 +650,208 @@ class BrowserStateTest {
         drain()
         assertEquals("editor.test", row?.host)
     }
+
+    private suspend fun BrowserState.openTab(address: String): String {
+        open(address)
+        drain()
+        return selected
+    }
+
+    @Test
+    fun aPeerCloseOfTheSelectedPaneLeavesItsVisibleNeighbourSelected() = runBrowser {
+        wide = true
+        val a = openTab("one.test")
+        val b = openTab("two.test")
+        split(a, b)
+        drain()
+        assertEquals(a, selected)
+        assertEquals(listOf(a, b), panes)
+        val kept = requireNotNull(tabs[b])
+        kept.committed(kept.url, true)
+        kept.finished(true)
+        drain()
+        kept.userInput()
+        val visit = core.currentVisit(b)
+        core.closeTab(a)
+        observe()
+        assertEquals(b, selected)
+        assertEquals(listOf(b), panes)
+        assertNull(layout)
+        assertSame(kept, current)
+        assertTrue(kept.alive && kept.edited && !kept.recovered)
+        assertTrue(recovered.isEmpty())
+        assertNull(tabs[a])
+        drain()
+        assertSame(kept, tabs[b])
+        assertEquals(visit, core.currentVisit(b))
+        assertEquals(b, core.preferences().selectedTab)
+
+        // In a larger grid the neighbour keeps the focus, in the grid as it is now.
+        val c = openTab("three.test")
+        val d = openTab("four.test")
+        val e = openTab("five.test")
+        split(c, d)
+        drain()
+        core.splitTabs(d, e, true)
+        observe()
+        assertEquals(listOf(c, d), panes)
+        val neighbour = requireNotNull(tabs[d])
+        core.closeTab(c)
+        observe()
+        assertEquals(d, selected)
+        assertSame(neighbour, current)
+        assertEquals(core.layout(d), layout)
+    }
+
+    @Test
+    fun aRecoveredDraftOutranksTheNeighbourOfAClosedPane() = runBrowser {
+        wide = true
+        val a = openTab("one.test")
+        val b = openTab("two.test")
+        split(a, b)
+        drain()
+        val draft = requireNotNull(current)
+        draft.committed(draft.url, true)
+        draft.finished(true)
+        drain()
+        draft.userInput()
+        core.closeTab(a)
+        observe()
+        assertSame(draft, current)
+        assertEquals(recovered.single(), selected)
+        assertTrue(draft.alive && draft.recovered && draft.edited)
+        assertNotNull(tabs[b])
+    }
+
+    @Test
+    fun aPeerCloseNeverSelectsAHiddenPaneOrFollowsAMove() = runBrowser {
+        // A phone shows one pane. Closing it still leads to the start page.
+        val a = openTab("one.test")
+        val b = openTab("two.test")
+        split(a, b)
+        drain()
+        assertEquals(listOf(a), panes)
+        core.closeTab(a)
+        observe()
+        assertEquals("", selected)
+        assertNotNull(tabs[b])
+
+        // Both visible panes close. The third pane was hidden and stays unselected.
+        wide = true
+        val c = openTab("three.test")
+        val d = openTab("four.test")
+        val e = openTab("five.test")
+        split(c, d)
+        drain()
+        core.splitTabs(d, e, true)
+        observe()
+        assertEquals(listOf(c, d), panes)
+        core.closeTab(c)
+        core.closeTab(d)
+        observe()
+        assertEquals("", selected)
+        assertNotNull(side.item(e))
+
+        // A tab moved to another Space is still open. The selection doesn't follow or jump.
+        val home = side.spaceId
+        val f = openTab("six.test")
+        val g = openTab("seven.test")
+        split(f, g)
+        drain()
+        assertEquals(listOf(f, g), panes)
+        core.relocate(f, DropTarget.SPACE, core.createSpace("Elsewhere"))
+        observe()
+        assertEquals("", selected)
+        assertEquals(home, side.spaceId)
+        assertNotNull(side.item(g))
+
+        // A close made on this device keeps its own companion rule.
+        split(b, g)
+        drain()
+        assertEquals(listOf(b, g), panes)
+        closeTab(b)
+        drain()
+        assertEquals(g, selected)
+    }
+
+    @Test
+    fun aPeerResizeKeepsTheFocusedPairOfANestedSplit() = runBrowser {
+        fun resize(tab: String, index: Int, percent: Int, stacked: Boolean) {
+            val grid = requireNotNull(core.layout(tab))
+            core.setDivider(
+                grid.gridId,
+                grid.revision,
+                grid.dividers[index].id,
+                percent.toUByte(),
+                stacked,
+            )
+            observe()
+        }
+        wide = true
+        val a = openTab("one.test")
+        val b = openTab("two.test")
+        val c = openTab("three.test")
+        split(a, b)
+        drain()
+        core.splitTabs(b, c, true)
+        observe()
+        // a | (b / c), with the focus moved from a to b.
+        select(a)
+        assertEquals(listOf(a, b), panes)
+        focus(b)
+        val left = requireNotNull(tabs[a])
+        val right = requireNotNull(current)
+        resize(b, 0, 30, false)
+        assertEquals(listOf(a, b), panes)
+        assertEquals(b, selected)
+        assertEquals(core.layout(a), layout)
+        assertEquals(30, layout?.dividers?.first()?.firstPercent?.toInt())
+        resize(b, 0, 30, true)
+        assertEquals(listOf(a, b), panes)
+        assertTrue(layout?.pair?.vertical == true)
+        resize(b, 1, 70, true)
+        assertEquals(listOf(a, b), panes)
+        assertEquals(core.layout(b)?.revision, layout?.revision)
+        assertSame(left, tabs[a])
+        assertSame(right, current)
+
+        // A swap of the two visible panes shows them in their new order.
+        core.perform(Action.SWAP, a, "")
+        observe()
+        assertEquals(listOf(b, a), panes)
+        assertEquals(b, selected)
+        // Selecting a tab in the sidebar asks for that tab's own pair.
+        select(a)
+        assertEquals(listOf(a, c), panes)
+        // A restructure that ends the pair wins over the pair on screen.
+        select(b)
+        focus(a)
+        assertEquals(listOf(b, a), panes)
+        val grid = requireNotNull(layout)
+        core.detachPane(grid.gridId, grid.revision, b)
+        observe()
+        assertEquals(a, selected)
+        assertEquals(listOf(a, c), panes)
+        assertNotNull(side.item(b))
+
+        // (d / e) | f, shown as d and f with the focus on d.
+        val d = openTab("four.test")
+        val e = openTab("five.test")
+        val f = openTab("six.test")
+        split(d, f)
+        drain()
+        core.splitTabs(d, e, true)
+        observe()
+        select(f)
+        assertEquals(listOf(d, f), panes)
+        focus(d)
+        resize(d, 0, 40, false)
+        assertEquals(listOf(d, f), panes)
+        assertEquals(d, selected)
+        assertEquals(core.layout(f), layout)
+        resize(d, 0, 40, true)
+        assertEquals(listOf(d, f), panes)
+        select(d)
+        assertEquals(listOf(d, e), panes)
+    }
 }

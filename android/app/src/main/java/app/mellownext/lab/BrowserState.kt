@@ -426,21 +426,24 @@ internal class BrowserState(
         observe()
     }
 
-    private fun update() {
+    private fun update(neighbor: String? = null) {
         side = core.readSidebar(side.spaceId, side)
         selection.prune(side, folded)
-        if (selected !in recovered && row == null) selected = ""
-        // Tapping the other visible pane must not replace its neighbour
-        // when an unrelated edit refreshes the sidebar.
-        val next = core.layout(selected)
-        val shown = layout
-        if (
-            shown == null ||
-                shown.gridId != next?.gridId ||
-                shown.revision != next.revision ||
-                selected !in shown.pair.tabs
-        )
-            layout = next
+        if (selected !in recovered && row == null) {
+            // Reuse a pane that was already on screen. Selecting through
+            // select() would load pages that only just came into view.
+            if (
+                neighbor != null &&
+                    side.item(neighbor)?.folder == false &&
+                    core.currentVisit(selected) == null
+            ) {
+                selected = neighbor
+                tabs[neighbor]?.lastUsed = ++generation
+                save()
+            } else selected = ""
+        }
+        layout =
+            core.visibleLayout(selected, layout?.gridId.orEmpty(), layout?.pair?.tabs.orEmpty())
     }
 
     fun observe() {
@@ -450,6 +453,9 @@ internal class BrowserState(
         revision = now
         val follow = mutableSetOf<String>()
         val visible = panes.toSet()
+        val neighbor =
+            if (visible.size == 2 && fullscreen == null) visible.singleOrNull { it != selected }
+            else null
         for ((id, tab) in tabs.toMap()) {
             val change = tab.reconcile(core)
             if (change == Change.UNCHANGED) continue
@@ -465,7 +471,7 @@ internal class BrowserState(
             }
         }
         val hidden = side.locked
-        update()
+        update(neighbor)
         if (!side.locked && follow.isNotEmpty())
             panes
                 .filter { it in follow }
