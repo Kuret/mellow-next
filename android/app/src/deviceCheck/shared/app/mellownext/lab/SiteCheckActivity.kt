@@ -275,7 +275,7 @@ internal fun CheckScreen(
                 } else if (!checks.hasReport && checks.selected != CheckKind.Restart)
                     Text(
                         if (checks.selected == CheckKind.WebView)
-                            "Two local pages use Chromium’s built-in blocking in separate test profiles."
+                            "Mellow checks Chromium’s built-in blocking in an ordinary Space and an isolated Space, each with its own test profile."
                         else if (checks.selected == CheckKind.Sites)
                             "Each engine visits a local test page $visitCount times and reloads each page. Mellow Next keeps its own browser profile."
                         else
