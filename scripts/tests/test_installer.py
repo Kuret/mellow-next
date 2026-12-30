@@ -153,6 +153,25 @@ cp "$TEST_ARCHIVES/${{4##*/}}" "$3" """,
         self.install()
         self.version("X64-v2")
 
+    def test_signed_switch_requires_the_original_active_release(self):
+        self.install()
+        releases = self.current.parent
+        active = str(self.current.readlink())
+        self.build("v2")
+        wrong = "1" * 64
+        self.install(success=False, MELLOW_UPDATE_PREVIOUS=wrong, MELLOW_UPDATE_ID="X64-v2")
+        self.install(success=False, MELLOW_UPDATE_PREVIOUS=active, MELLOW_UPDATE_ID="X64-v3")
+        self.install(success=False, MELLOW_UPDATE_PREVIOUS=active)
+        lock = releases / ".switching"
+        lock.mkdir()
+        self.install(success=False)
+        self.assertTrue(lock.is_dir())
+        lock.rmdir()
+        self.version("X64-v1")
+        self.install(MELLOW_UPDATE_PREVIOUS=active, MELLOW_UPDATE_ID="X64-v2")
+        self.assertFalse(lock.exists())
+        self.version("X64-v2")
+
     def test_arm64_uses_the_right_archive_in_a_custom_directory(self):
         self.dest = self.home / "other bin"
         self.install(cpu="aarch64", MELLOW_INSTALL_DIR=self.dest)

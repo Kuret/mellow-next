@@ -73,12 +73,17 @@ install_relay() {
     releases=$dest/.mellow-next-relay
     mkdir -p "$releases"
     check_parent "$releases"
+    active=
     if [ -L "$releases/current" ]; then
         active=$(readlink "$releases/current")
         case "$active" in *[!0-9a-f]*) fail "The active release link is not valid." ;; esac
         [ "${#active}" = 64 ] || fail "The active release link is not valid."
     elif [ -e "$releases/current" ]; then
         fail "The active release path is in use."
+    fi
+    if [ -n "${MELLOW_UPDATE_PREVIOUS:-}" ]; then
+        [ "$active" = "$MELLOW_UPDATE_PREVIOUS" ] && [ -n "${MELLOW_UPDATE_ID:-}" ] ||
+            fail "The installed release changed. Check for updates again."
     fi
     tmp=$(mktemp -d "$releases/.install.XXXXXXXX")
     trap 'rm -rf "$tmp"' EXIT
@@ -95,6 +100,23 @@ install_relay() {
     "$app/mellow-relay" --help >/dev/null
     "$app/mellow-rescue" --help >/dev/null
     "$app/mellow-relay-update" --help >/dev/null
+    if [ -n "${MELLOW_UPDATE_ID:-}" ]; then
+        identity=$("$app/mellow-relay-update" status)
+        [ "$identity" = "$MELLOW_UPDATE_ID" ] ||
+            fail "The package doesn’t match the approved build."
+    fi
+
+    # Competing installs may download together. Only the one that observed
+    # the current generation can replace it.
+    mkdir "$releases/.switching" 2>/dev/null ||
+        fail "Couldn’t switch releases. Check for another installer."
+    trap 'rm -rf "$releases/.switching" "$tmp"' EXIT
+    if [ -n "$active" ]; then
+        [ -L "$releases/current" ] && [ "$(readlink "$releases/current")" = "$active" ] ||
+            fail "The installed release changed. Check for updates again."
+    elif [ -e "$releases/current" ] || [ -L "$releases/current" ]; then
+        fail "Another installer finished first. Run the command again."
+    fi
     release=$releases/$expected
     if [ -e "$release" ] || [ -L "$release" ]; then
         check_parent "$release"
