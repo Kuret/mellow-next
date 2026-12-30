@@ -195,7 +195,7 @@ fn gecko_sign_in_can_use_autofocus_after_reload() -> Result<()> {
             _ => None,
         });
         let Some(Some(id)) = signal else {
-            bail!("Autofocus was lost on load {run}: {:?}", tab.seen)
+            bail!("No autofocus field on load {run}: {:?}", tab.seen)
         };
         ensure!(Some(id) != last);
         ensure!(tab.host.sign_in(id, A::Text("x".into())));
