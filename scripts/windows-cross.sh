@@ -4,30 +4,37 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-: "${GPUI_SHADERS_DIR:?Set GPUI_SHADERS_DIR to the directory of 16 release GPUI .cso files.}"
-export GPUI_SHADERS_DIR
-GPUI_SHADERS_DIR=$(realpath -e "$GPUI_SHADERS_DIR")
 target=x86_64-pc-windows-gnullvm
-dist=${MELLOW_DIST:-"$PWD/target/dist"}
-packages=(-p mellow-desktop)
-options=(--shaders "$GPUI_SHADERS_DIR")
-if [[ -n ${MELLOW_TRIAL:-} ]]; then
-    options+=(--trial)
-else
-    packages+=(-p mellow-lab -p mellow-relay)
-fi
-if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
-    python3 helpers/gecko/build.py windows
-    options+=(--gecko "$PWD/target/gecko-build/windows/dist/firefox")
-fi
-
+fixture=0
+case "$*" in
+    --ubo-fixture) fixture=1 ;;
+    "") ;;
+    *) echo "Usage: scripts/windows-cross.sh [--ubo-fixture]" >&2; exit 2 ;;
+esac
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang
 export CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang
 export CXX_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang++
 export AR_x86_64_pc_windows_gnullvm=llvm-ar
 command -v "$CC_x86_64_pc_windows_gnullvm" >/dev/null
-export CARGO_TARGET_DIR="$PWD/target"
-cargo build --target "$target" --release --locked "${packages[@]}"
+if (( ! fixture )); then
+    : "${GPUI_SHADERS_DIR:?Set GPUI_SHADERS_DIR to the directory of 16 release GPUI .cso files.}"
+    export GPUI_SHADERS_DIR
+    GPUI_SHADERS_DIR=$(realpath -e "$GPUI_SHADERS_DIR")
+    dist=${MELLOW_DIST:-"$PWD/target/dist"}
+    packages=(-p mellow-desktop)
+    options=(--shaders "$GPUI_SHADERS_DIR")
+    if [[ -n ${MELLOW_TRIAL:-} ]]; then
+        options+=(--trial)
+    else
+        packages+=(-p mellow-lab -p mellow-relay)
+    fi
+    if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
+        python3 helpers/gecko/build.py windows
+        options+=(--gecko "$PWD/target/gecko-build/windows/dist/firefox")
+    fi
+    export CARGO_TARGET_DIR="$PWD/target"
+    cargo build --target "$target" --release --locked "${packages[@]}"
+fi
 
 root="$PWD/target/windows-cef"
 mkdir -p "$root"
@@ -55,9 +62,19 @@ tar -xf "$archive" --no-same-owner --strip-components=1 -C "$sdk"
 # cef/dox skips the build script's host SDK discovery. Use the pinned
 # import library and keep the sandbox feature and real bootstrap enabled.
 export CARGO_TARGET_DIR="$PWD/target/cef"
+features=cef/dox
+if (( fixture )); then
+    # Never overwrite the normal helper or put this DLL into a stock ZIP.
+    export CARGO_TARGET_DIR="$PWD/target/cef-ubo-helper"
+    features+=,experimental-ubo
+fi
 manifest=helpers/cef/Cargo.toml
-cargo rustc --release --locked --manifest-path "$manifest" --lib --features cef/dox --target "$target" \
+cargo rustc --release --locked --manifest-path "$manifest" --lib --features "$features" --target "$target" \
     -- -L "native=$sdk/Release" -l dylib=libcef
+if (( fixture )); then
+    printf '%s\n' "$CARGO_TARGET_DIR/$target/release/mellowcef.dll"
+    exit 0
+fi
 crate=$(cargo metadata --format-version 1 --filter-platform "$target" --locked --manifest-path "$manifest" \
     | jq -er '.packages[] | select(.name == "cef") | .manifest_path')
 cp -al "$sdk"/{Release,Resources}/. "$bundle/"
