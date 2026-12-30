@@ -134,11 +134,12 @@ pub(super) fn context(saved: bool) -> Result<RequestContext> {
     Ok(profile)
 }
 
-pub(super) fn run(saved: bool) -> Result<()> {
+pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
     let writer = output::Writer::start();
     #[cfg(target_os = "windows")]
     let frames = writer.frames.clone();
     let (to_ui, commands) = mpsc::sync_channel(256);
+    let notify = pump.notifier();
     thread::spawn(move || {
         let mut reader = BufReader::new(io::stdin().lock());
         while let Ok(message) = ProfileCommand::read(&mut reader) {
@@ -151,15 +152,22 @@ pub(super) fn run(saved: bool) -> Result<()> {
                 continue;
             }
             let done = message == ProfileCommand::Shutdown;
-            if to_ui.send(message).is_err() || done {
-                break;
+            if to_ui.send(message).is_err() {
+                return;
+            }
+            let _ = notify.try_send(());
+            if done {
+                return;
             }
         }
+        drop(to_ui);
+        let _ = notify.try_send(());
     });
     let mut profile = context(saved)?;
     let mut views = BTreeMap::<ViewId, view::View>::new();
     let mut highest = 0;
     loop {
+        let turn = pump.begin();
         do_message_loop_work();
         // End the entire process before the host accepts a retry. A live
         // pool with no working extension cannot serve any new view.
@@ -177,8 +185,7 @@ pub(super) fn run(saved: bool) -> Result<()> {
                 true
             }
         });
-        let delay = if views.is_empty() { 25 } else { 3 };
-        match commands.recv_timeout(Duration::from_millis(delay)) {
+        match pump.wait(&commands, turn) {
             Ok(ProfileCommand::Prepare(id)) => writer.prepared(id),
             Ok(ProfileCommand::Open {
                 id,

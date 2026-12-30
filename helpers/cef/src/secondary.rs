@@ -1,6 +1,7 @@
 //! Chrome may create an additional browser via a native shortcut without a
 //! popup callback. Refuse navigation and close these clientless windows.
 //! The page and its native tools always supply their own explicit client.
+use super::Schedule;
 use cef::*;
 
 wrap_life_span_handler! {
@@ -31,8 +32,15 @@ wrap_client! {
 }
 
 wrap_browser_process_handler! {
-    pub(super) struct SinglePage;
+    pub(super) struct SinglePage {
+        schedule: Schedule,
+    }
     impl BrowserProcessHandler {
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            if let Some(schedule) = &self.schedule {
+                schedule(delay_ms);
+            }
+        }
         fn default_client(&self)->Option<Client>{Some(Unexpected::new())}
     }
 }

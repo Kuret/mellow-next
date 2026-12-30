@@ -1,0 +1,156 @@
+//! CEF schedules UI work from arbitrary threads. Only the main thread may
+//! pump it. The bounded wakeup carries no work of its own, so it is safe to
+//! coalesce it with another timer change or a notification from stdin.
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
+};
+
+// CEF doesn't provide a callback for every task. See
+// CefBrowserProcessHandler::OnScheduleMessagePumpWork.
+const MAX_INTERVAL: Duration = Duration::from_millis(33);
+
+#[derive(Default)]
+struct Schedule(Option<Instant>);
+
+impl Schedule {
+    fn request(&mut self, now: Instant, delay_ms: i64) {
+        // A delayed request replaces the last timer, but cannot take
+        // back work that is already due.
+        if self.0.is_none_or(|t| t > now) {
+            let delay = Duration::from_millis(delay_ms.max(0) as u64);
+            self.0 = Some(now + delay.min(MAX_INTERVAL));
+        }
+    }
+
+    fn begin(&mut self, now: Instant) {
+        // An early command can cause a turn before the timer fires.
+        if self.0.is_some_and(|t| t <= now) {
+            self.0 = None;
+        }
+    }
+
+    fn deadline(&self, turn: Instant) -> Instant {
+        let latest = turn + MAX_INTERVAL;
+        self.0.map_or(latest, |t| t.min(latest))
+    }
+}
+
+pub(super) struct Pump {
+    schedule: Arc<Mutex<Schedule>>,
+    notify: mpsc::SyncSender<()>,
+    wake: mpsc::Receiver<()>,
+}
+
+impl Pump {
+    pub fn new() -> Self {
+        let (notify, wake) = mpsc::sync_channel(1);
+        Self {
+            schedule: Arc::default(),
+            notify,
+            wake,
+        }
+    }
+
+    pub fn callback(&self) -> Arc<dyn Fn(i64) + Send + Sync> {
+        let schedule = self.schedule.clone();
+        let notify = self.notifier();
+        Arc::new(move |delay_ms| {
+            schedule.lock().unwrap().request(Instant::now(), delay_ms);
+            let _ = notify.try_send(());
+        })
+    }
+
+    pub fn notifier(&self) -> mpsc::SyncSender<()> {
+        self.notify.clone()
+    }
+
+    pub fn begin(&self) -> Instant {
+        let mut schedule = self.schedule.lock().unwrap();
+        let now = Instant::now();
+        schedule.begin(now);
+        now
+    }
+
+    pub fn wait<T>(
+        &self,
+        commands: &mpsc::Receiver<T>,
+        turn: Instant,
+    ) -> Result<T, mpsc::RecvTimeoutError> {
+        loop {
+            match commands.try_recv() {
+                Ok(command) => return Ok(command),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err(mpsc::RecvTimeoutError::Disconnected);
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            let deadline = self.schedule.lock().unwrap().deadline(turn);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(mpsc::RecvTimeoutError::Timeout);
+            }
+            // A wakeup may be stale or may just move a deadline. Neither
+            // case should trigger an extra turn or reset the fallback.
+            self.wake.recv_timeout(remaining)?;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_commands_keep_the_latest_delayed_request() {
+        let mut schedule = Schedule::default();
+        let start = Instant::now();
+        schedule.request(start, 5);
+        schedule.request(start, 18);
+        let early = start + Duration::from_millis(6);
+        schedule.begin(early);
+        let due = start + Duration::from_millis(18);
+        assert_eq!(schedule.deadline(early), due);
+        schedule.begin(due);
+        assert_eq!(schedule.deadline(due), due + MAX_INTERVAL);
+    }
+
+    #[test]
+    fn one_turn_has_an_absolute_upper_bound() {
+        let mut schedule = Schedule::default();
+        let start = Instant::now();
+        schedule.request(start + Duration::from_millis(15), i64::MAX);
+        assert_eq!(schedule.deadline(start), start + MAX_INTERVAL);
+        schedule.request(start + Duration::from_millis(16), i64::MIN);
+        schedule.request(start + Duration::from_millis(17), 10);
+        assert_eq!(schedule.deadline(start), start + Duration::from_millis(16));
+    }
+
+    #[test]
+    fn coalescing_notifications_preserves_work_and_input() {
+        let pump = Pump::new();
+        let (send, commands) = mpsc::sync_channel(2);
+        let turn = pump.begin();
+        let request = pump.callback();
+        let notify = pump.notifier();
+        std::thread::spawn(move || {
+            for _ in 0..1024 {
+                request(20);
+            }
+            request(0);
+            for command in [10, 11] {
+                send.send(command).unwrap();
+                let _ = notify.try_send(());
+            }
+        })
+        .join()
+        .unwrap();
+        assert_eq!(pump.wait(&commands, turn), Ok(10));
+        assert_eq!(pump.wait(&commands, turn), Ok(11));
+        assert_eq!(
+            pump.wait(&commands, turn),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        assert!(pump.schedule.lock().unwrap().deadline(turn) <= Instant::now());
+    }
+}

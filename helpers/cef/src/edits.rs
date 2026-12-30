@@ -185,8 +185,12 @@ wrap_render_process_handler! {
     }
 }
 
+pub(super) type Schedule = Option<std::sync::Arc<dyn Fn(i64) + Send + Sync>>;
+
 wrap_app! {
-    pub struct Observer;
+    pub struct Observer {
+        schedule: Schedule,
+    }
     impl App {
         #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         fn on_before_command_line_processing(
@@ -196,7 +200,7 @@ wrap_app! {
         ) {
             super::ubo::configure(kind, line);
         }
-        fn browser_process_handler(&self)->Option<BrowserProcessHandler>{Some(secondary::SinglePage::new())}
+        fn browser_process_handler(&self)->Option<BrowserProcessHandler>{Some(secondary::SinglePage::new(self.schedule.clone()))}
         fn render_process_handler(&self) -> Option<RenderProcessHandler> {
             Some(Observe::new())
         }

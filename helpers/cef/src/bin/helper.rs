@@ -11,7 +11,7 @@ fn main() {
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     let code = cef::execute_process(
         Some(args.as_main_args()),
-        Some(&mut edits::Observer::new()),
+        Some(&mut edits::Observer::new(None)),
         std::ptr::null_mut(),
     );
     if code != 0 {

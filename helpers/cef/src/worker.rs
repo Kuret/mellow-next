@@ -54,6 +54,8 @@ mod output;
 mod popup;
 #[path = "profile.rs"]
 mod profile;
+#[path = "pump.rs"]
+mod pump;
 #[path = "saved.rs"]
 mod saved;
 #[path = "sign_in.rs"]
@@ -863,7 +865,7 @@ fn run(probe: Option<String>) -> Result<()> {
 
 pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
-    let mut observer = edits::Observer::new();
+    let mut observer = edits::Observer::new(None);
     let code = execute_process(Some(args), Some(&mut observer), sandbox);
     if code >= 0 {
         return Ok(code);
@@ -914,7 +916,12 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     // Never leave a debug log next to the executable. Chromium's fatal
     // diagnostics and any probe messages belong to this temporary profile.
     let log_file = std::path::Path::new(&dir).join("chromium.log");
+    let pump = profiled.then(pump::Pump::new);
+    if let Some(pump) = &pump {
+        observer = edits::Observer::new(Some(pump.callback()));
+    }
     let settings = Settings {
+        external_message_pump: i32::from(profiled),
         log_file: CefString::from(log_file.to_string_lossy().as_ref()),
         root_cache_path: CefString::from(root),
         // Use the default profile in this exclusive root. Keep cookies
@@ -937,8 +944,8 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         if transient {
             profile::temporary_settings()?;
         }
-        if profiled {
-            profile::run(store.is_some())
+        if let Some(pump) = pump {
+            profile::run(store.is_some(), pump)
         } else {
             run(probe)
         }
