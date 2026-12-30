@@ -277,3 +277,131 @@ fn two_devices_returning_one_tab_to_its_split_apply_the_same_layout_once() {
     }
     task.abort();
 }
+
+/// Pane and divider IDs in layout order.
+fn names(l: &Layout) -> Vec<String> {
+    l.panes
+        .iter()
+        .chain(&l.dividers)
+        .map(|r| r.id.clone())
+        .collect()
+}
+
+/// One device closes a pane of a nested split of three. Both devices then
+/// go offline and undo that close. `closer_first` picks the device whose
+/// undo reaches the relay first.
+fn both_devices_undo_one_close_offline(close: usize, closer_first: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_service, task, desk, phone) = paired(dir.path());
+    let all: [String; 3] = tabs(&desk);
+    let [a, b, c] = all.clone();
+    desk.split_tabs(a.clone(), b.clone(), false).unwrap();
+    desk.split_tabs(b, c.clone(), true).unwrap();
+    resize(&desk, &a, 0, 62, false);
+    resize(&desk, &a, 1, 30, true);
+    wait_for("the resized split", || {
+        phone.layout(c.clone()).is_some_and(|l| {
+            l.panes.len() == 3
+                && l.dividers[0].first_percent == 62
+                && l.dividers[1].first_percent == 30
+        })
+    });
+    let before = phone.layout(c.clone()).unwrap();
+    let listed = order(&phone);
+    assert_eq!(listed, all);
+
+    let gone = all[close].clone();
+    desk.close_tab(gone.clone()).unwrap();
+    wait_for("the shared close", || {
+        phone.saved_tabs(String::new()).len() == 1
+            && desk.sidebar().pending == 0
+            && desk.sidebar().sequence == phone.sidebar().sequence
+    });
+    let shared = desk.sidebar().sequence;
+    for s in [&desk, &phone] {
+        s.set_online(false);
+    }
+    wait_for("both devices to go offline", || {
+        !desk.sidebar().connected && !phone.sidebar().connected
+    });
+
+    // Neither device has seen the other's undo. They still pick the same
+    // tab, panes and dividers, each under its own revision.
+    let here = desk.reopen(String::new()).unwrap();
+    let there = phone.reopen(String::new()).unwrap();
+    assert_eq!(here.id, there.id);
+    assert_ne!(here.id, gone);
+    assert_ne!(here.navigation_id, there.navigation_id);
+    let back = here.id.clone();
+    let mine = desk.layout(back.clone()).unwrap();
+    let theirs = phone.layout(back.clone()).unwrap();
+    for l in [&mine, &theirs] {
+        assert_eq!(l.grid_id, before.grid_id);
+        assert_eq!(shape(l, &back, &gone), shape(&before, "", ""));
+        assert_eq!(ids(l, &back), ids(&before, &gone));
+    }
+    assert_eq!(names(&mine), names(&theirs));
+    assert_ne!(mine.revision, theirs.revision);
+
+    let (early, late, won, lost, visit) = if closer_first {
+        (&desk, &phone, &mine, &theirs, &here)
+    } else {
+        (&phone, &desk, &theirs, &mine, &there)
+    };
+    early.set_online(true);
+    wait_for("the first undo to publish", || {
+        early.sidebar().connected && early.sidebar().pending == 0
+    });
+    assert!(!late.sidebar().connected);
+    assert_eq!(late.layout(back.clone()).unwrap().revision, lost.revision);
+    late.set_online(true);
+    wait_for("the second undo to settle", || {
+        late.sidebar().connected
+            && late.sidebar().pending == 0
+            && early.sidebar().sequence == late.sidebar().sequence
+    });
+
+    let expected: Vec<String> = listed
+        .iter()
+        .map(|tab| {
+            if *tab == gone {
+                back.clone()
+            } else {
+                tab.clone()
+            }
+        })
+        .collect();
+    for s in [&desk, &phone] {
+        // The first undo to arrive names the tab and the layout on both
+        // devices. The second one is the same change, so it is not a conflict.
+        let l = s.layout(back.clone()).unwrap();
+        assert_eq!(l.grid_id, before.grid_id);
+        assert_eq!(l.revision, won.revision);
+        assert_eq!(shape(&l, &back, &gone), shape(&before, "", ""));
+        assert_eq!(names(&l), names(won));
+        assert_eq!(order(s), expected);
+        let tab = s.current_visit(back.clone()).unwrap();
+        assert_eq!(tab.navigation_id, visit.navigation_id);
+        assert!(s.current_visit(gone.clone()).is_none());
+        assert!(s.saved_tabs(String::new()).is_empty());
+        assert!(s.reopen(String::new()).is_err());
+        assert_eq!(s.sidebar().conflicts, 0);
+        assert!(s.edit_reviews(String::new()).is_empty());
+        // Each device sent one tab and one layout. Neither sent a
+        // correction after it saw the other's copy.
+        assert_eq!(s.sidebar().sequence, shared + 4);
+    }
+    task.abort();
+}
+
+#[test]
+fn both_offline_undos_of_a_remote_close_agree_when_the_receiver_reconnects_first() {
+    // The first pane of the nested pair. The closing device reconnects last.
+    both_devices_undo_one_close_offline(1, false);
+}
+
+#[test]
+fn both_offline_undos_of_a_remote_close_agree_when_the_closer_reconnects_first() {
+    // The pane beside the nested pair. Undo gives its divider a new ID.
+    both_devices_undo_one_close_offline(0, true);
+}
