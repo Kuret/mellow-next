@@ -141,4 +141,90 @@ class PickDocumentsTest {
         assertEquals("test", source.source.bufferedReader().use { it.readText() })
         assertEquals(1, provider.opens)
     }
+
+    @Test
+    fun zenPickerAcceptsOneOrTwoExplicitContentUrisAndRejectsInvalidOnes() {
+        val first = DocumentsContract.buildDocumentUri(authority, "sidebar")
+        val second = DocumentsContract.buildDocumentUri(authority, "open")
+        val third = DocumentsContract.buildDocumentUri(authority, "extra")
+
+        val multi = PickZenDocuments(ZEN_MAX_FILES)
+        val multiIntent = multi.createIntent(app, Unit)
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, multiIntent.action)
+        assertTrue(multiIntent.hasCategory(Intent.CATEGORY_OPENABLE))
+        assertTrue(multiIntent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        assertNull(multi.parseResult(Activity.RESULT_CANCELED, Intent().setData(first)))
+        assertEquals(
+            ZenPick.Selected(listOf(first)),
+            multi.parseResult(Activity.RESULT_OK, Intent().setData(first)),
+        )
+
+        val pair =
+            Intent().apply {
+                clipData =
+                    ClipData.newRawUri("zen", first).apply { addItem(ClipData.Item(second)) }
+            }
+        assertEquals(
+            ZenPick.Selected(listOf(first, second)),
+            multi.parseResult(Activity.RESULT_OK, pair),
+        )
+
+        val duplicate =
+            Intent().apply {
+                clipData =
+                    ClipData.newRawUri("zen", first).apply { addItem(ClipData.Item(first)) }
+            }
+        assertEquals(
+            ZenPick.Rejected(ZEN_MISMATCH_MESSAGE),
+            multi.parseResult(Activity.RESULT_OK, duplicate),
+        )
+
+        val tooMany =
+            Intent().apply {
+                clipData =
+                    ClipData.newRawUri("zen", first).apply {
+                        addItem(ClipData.Item(second))
+                        addItem(ClipData.Item(third))
+                    }
+            }
+        assertEquals(
+            ZenPick.Rejected(ZEN_TOO_MANY_MESSAGE),
+            multi.parseResult(Activity.RESULT_OK, tooMany),
+        )
+
+        val withIntentItem =
+            Intent().apply {
+                clipData =
+                    ClipData.newRawUri("zen", first).apply {
+                        addItem(ClipData.Item(Intent(Intent.ACTION_VIEW)))
+                    }
+            }
+        assertTrue(multi.parseResult(Activity.RESULT_OK, withIntentItem) is ZenPick.Rejected)
+
+        for (bad in
+            listOf(
+                Uri.parse("file:///tmp/zen-sessions.jsonlz4"),
+                DocumentsContract.buildTreeDocumentUri(authority, "folder"),
+                Uri.parse("content://10@$authority/document/sidebar"),
+                Uri.parse("content://$authority/document/sidebar#frag"),
+            )) {
+            assertTrue(
+                "Expected rejection for $bad",
+                multi.parseResult(Activity.RESULT_OK, Intent().setData(bad)) is ZenPick.Rejected,
+            )
+        }
+        assertTrue(multi.parseResult(Activity.RESULT_OK, Intent()) is ZenPick.Rejected)
+
+        val single = PickZenDocuments(1)
+        val singleIntent = single.createIntent(app, Unit)
+        assertFalse(singleIntent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        assertEquals(
+            ZenPick.Rejected(ZEN_SINGLE_FILE_MESSAGE),
+            single.parseResult(Activity.RESULT_OK, pair),
+        )
+        assertEquals(
+            ZenPick.Selected(listOf(second)),
+            single.parseResult(Activity.RESULT_OK, Intent().setData(second)),
+        )
+    }
 }

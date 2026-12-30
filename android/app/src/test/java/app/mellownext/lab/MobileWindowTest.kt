@@ -1436,6 +1436,126 @@ class MobileWindowTest {
         }
 
     @Test
+    fun twoFileZenReviewShowsOpenTabsCountAndOmitsOnlyPinsHint() =
+        window("Dusk") {
+            val pinnedOnly =
+                zenSource.replace(
+                    "\"zenWorkspace\":\"trip\"",
+                    "\"zenWorkspace\":\"trip\",\"pinned\":true",
+                )
+            val emptyOpen =
+                """
+                {
+                  "session":{"lastUpdate":1798333200000},
+                  "windows":[{
+                    "spaces":[{"uuid":"trip","name":"Travel journal"}],
+                    "tabs":[{"zenSyncId":"a","zenWorkspace":"trip","entries":[{"url":"https://ridge.test/"}]}]
+                  }]
+                }
+                """
+                    .trimIndent()
+            val firstUri = android.net.Uri.parse("content://test.mellownext/zen-pinned")
+            val secondUri = android.net.Uri.parse("content://test.mellownext/zen-empty-open")
+
+            compose.runOnIdle {
+                runBlocking { imports.review(firstUri) { pinnedOnly.byteInputStream() } }
+            }
+            compose
+                .onNodeWithText("The only new tabs were pinned in Zen.", substring = true)
+                .performScrollTo()
+                .assertIsDisplayed()
+            compose.onNodeWithText("Add open tabs…").performScrollTo().assertIsDisplayed()
+            compose.runOnIdle { dismiss() }
+
+            compose.runOnIdle {
+                runBlocking {
+                    imports.reviewPair(
+                        first = firstUri,
+                        second = secondUri,
+                        openFirst = { pinnedOnly.byteInputStream() },
+                        openSecond = { emptyOpen.byteInputStream() },
+                    )
+                }
+            }
+            compose
+                .onNodeWithText("Open tabs file · 0 new · ", substring = true)
+                .assertIsDisplayed()
+            compose
+                .onNodeWithText("The only new tabs were pinned in Zen.", substring = true)
+                .assertDoesNotExist()
+            compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
+            compose.runOnIdle { dismiss() }
+        }
+
+    @Test
+    fun isolatedChooserAndEmptyResultOfferAddOpenTabsForOneFileOnly() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            core.createIsolated("Workshop").use { workshop ->
+                val state = BrowserState(workshop)
+                var addClicks = 0
+                try {
+                    activity.get().setContent {
+                        MellowTheme("Dusk") {
+                            MobileWindow(
+                                state,
+                                MobileActions(addOpenTabs = { addClicks++ }),
+                                Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    val firstUri = android.net.Uri.parse("content://test.mellownext/iso-first")
+                    val secondUri = android.net.Uri.parse("content://test.mellownext/iso-second")
+
+                    // Empty isolated result still offers Add open tabs….
+                    compose.runOnIdle {
+                        runBlocking {
+                            state.imports.review(firstUri) { zenSource.byteInputStream() }
+                        }
+                    }
+                    compose.onNodeWithText("Nothing new to import").assertIsDisplayed()
+                    compose.onNodeWithText("Add open tabs…").performScrollTo().performClick()
+                    assertEquals(1, addClicks)
+                    compose.runOnIdle { state.dismiss() }
+
+                    // One-file isolated chooser offers Add open tabs….
+                    val withContainer =
+                        zenSource.replace(
+                            "\"zenWorkspace\":\"trip\"",
+                            "\"zenWorkspace\":\"trip\",\"userContextId\":4",
+                        )
+                    compose.runOnIdle {
+                        runBlocking {
+                            state.imports.review(firstUri) { withContainer.byteInputStream() }
+                        }
+                    }
+                    compose.onNodeWithText("Container 4").assertIsDisplayed()
+                    compose.onNodeWithText("Add open tabs…").assertIsDisplayed().performClick()
+                    assertEquals(2, addClicks)
+                    compose.runOnIdle { state.dismiss() }
+
+                    // Two-file isolated chooser hides Add open tabs….
+                    compose.runOnIdle {
+                        runBlocking {
+                            state.imports.reviewPair(
+                                first = firstUri,
+                                second = secondUri,
+                                openFirst = { withContainer.byteInputStream() },
+                                openSecond = { zenOpenTabs.byteInputStream() },
+                            )
+                        }
+                    }
+                    compose.onNodeWithText("Container 4").assertIsDisplayed()
+                    compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
+                } finally {
+                    activity.pause().stop().destroy()
+                    state.close()
+                }
+            }
+        }
+    }
+
+    @Test
     fun replacingTheSpaceListKeepsTheSidebarOnTheSelectedSpace() = window {
         compose.onNodeWithContentDescription("Show sidebar").performClick()
         val original = side.spaceId

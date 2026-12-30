@@ -967,4 +967,230 @@ class BrowserActivityTest {
             screen.pause().stop().destroy()
         }
     }
+
+    @Test
+    fun twoFileZenPickRejectsInvalidSelectionsBeforeOpeningAndImportsBothWithoutDuplicates() {
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            val activity = screen.get()
+            val core = (activity.application as LabApplication).profiles.open()
+            val starter = if (core.hasTrial()) "Join test" else "Search or enter an address"
+            compose.waitUntil(10000) {
+                compose.onAllNodesWithText(starter).fetchSemanticsNodes().isNotEmpty()
+            }
+            if (core.hasTrial()) compose.onNodeWithText("Use only on this device").performClick()
+            val shadow = org.robolectric.Shadows.shadowOf(activity)
+            val resolver = org.robolectric.Shadows.shadowOf(activity.contentResolver)
+
+            compose.onNodeWithContentDescription("Show sidebar").performClick()
+
+            fun launchZenPicker(): android.content.Intent {
+                compose.onNodeWithContentDescription("Mellow Next menu").performClick()
+                compose.onNodeWithText("Settings").performClick()
+                compose.onNodeWithText("Import from Zen…").performScrollTo().performClick()
+                return shadow.nextStartedActivityForResult.intent
+            }
+
+            val firstUri = android.net.Uri.parse("content://test.mellownext/zen-sidebar")
+            val secondUri = android.net.Uri.parse("content://test.mellownext/zen-open")
+            val thirdUri = android.net.Uri.parse("content://test.mellownext/zen-third")
+            val unopenable =
+                object : java.io.InputStream() {
+                    override fun read(): Int = error("Invalid selection must never be opened")
+                }
+            resolver.registerInputStream(firstUri, unopenable)
+            resolver.registerInputStream(secondUri, unopenable)
+            resolver.registerInputStream(thirdUri, unopenable)
+
+            // Reject >2 files before opening any stream.
+            val intent1 = launchZenPicker()
+            assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, intent1.action)
+            assertTrue(intent1.getBooleanExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, false))
+            val tooMany =
+                android.content.Intent().apply {
+                    clipData =
+                        android.content.ClipData.newRawUri("zen", firstUri).apply {
+                            addItem(android.content.ClipData.Item(secondUri))
+                            addItem(android.content.ClipData.Item(thirdUri))
+                        }
+                }
+            compose.runOnIdle {
+                shadow.receiveResult(intent1, android.app.Activity.RESULT_OK, tooMany)
+            }
+            compose.waitUntil(10000) {
+                compose
+                    .onAllNodesWithText(ZEN_TOO_MANY_MESSAGE)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            assertNull(activity.owner.partitions?.root?.imports?.report)
+
+            // Reject non-content URI before opening.
+            val intent2 = launchZenPicker()
+            compose.runOnIdle {
+                shadow.receiveResult(
+                    intent2,
+                    android.app.Activity.RESULT_OK,
+                    android.content.Intent().setData(android.net.Uri.parse("file:///tmp/zen.json")),
+                )
+            }
+            compose.waitUntil(10000) {
+                compose.onAllNodesWithText(ZEN_READ_FALLBACK).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertNull(activity.owner.partitions?.root?.imports?.report)
+
+            // Two valid files in reverse order succeed and deduplicate overlapping tabs.
+            resolver.registerInputStream(firstUri, zenSource.byteInputStream())
+            resolver.registerInputStream(secondUri, zenOpenTabs.byteInputStream())
+            val intent3 = launchZenPicker()
+            val pair =
+                android.content.Intent().apply {
+                    clipData =
+                        android.content.ClipData.newRawUri("zen", secondUri).apply {
+                            addItem(android.content.ClipData.Item(firstUri))
+                        }
+                }
+            compose.runOnIdle {
+                shadow.receiveResult(intent3, android.app.Activity.RESULT_OK, pair)
+            }
+            compose.waitUntil(10000) {
+                compose
+                    .onAllNodesWithText("Open tabs file · 1 new · ", substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
+            assertTrue(core.sidebar().essentials.isEmpty())
+            compose.onNodeWithText("Import").performClick()
+            waitForCore {
+                activity.owner.partitions?.root?.side?.spaceName == "Travel journal" &&
+                    activity.owner.partitions?.root?.side?.rows?.size == 2
+            }
+            val importedUrls =
+                requireNotNull(activity.owner.partitions)
+                    .root
+                    .side
+                    .rows
+                    .filter { !it.folder }
+                    .map { it.url }
+            assertEquals(listOf("https://ridge.test/", "https://valley.test/"), importedUrls)
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun addOpenTabsPreservesChoiceOnCancelAndFailureThenImportsWithNewTicket() {
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            val activity = screen.get()
+            val core = (activity.application as LabApplication).profiles.open()
+            val starter = if (core.hasTrial()) "Join test" else "Search or enter an address"
+            compose.waitUntil(10000) {
+                compose.onAllNodesWithText(starter).fetchSemanticsNodes().isNotEmpty()
+            }
+            if (core.hasTrial()) compose.onNodeWithText("Use only on this device").performClick()
+            val shadow = org.robolectric.Shadows.shadowOf(activity)
+            val resolver = org.robolectric.Shadows.shadowOf(activity.contentResolver)
+            val sidebarUri = android.net.Uri.parse("content://test.mellownext/zen-main")
+            val mismatchUri = android.net.Uri.parse("content://test.mellownext/zen-wrong")
+            val openUri = android.net.Uri.parse("content://test.mellownext/zen-open")
+            resolver.registerInputStream(sidebarUri, zenSource.byteInputStream())
+
+            compose.onNodeWithContentDescription("Show sidebar").performClick()
+            compose.onNodeWithContentDescription("Mellow Next menu").performClick()
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Import from Zen…").performScrollTo().performClick()
+            val initialIntent = shadow.nextStartedActivityForResult.intent
+            compose.runOnIdle {
+                shadow.receiveResult(
+                    initialIntent,
+                    android.app.Activity.RESULT_OK,
+                    android.content.Intent().setData(sidebarUri),
+                )
+            }
+            compose.waitUntil(10000) {
+                compose.onAllNodesWithText("Add open tabs…").fetchSemanticsNodes().isNotEmpty()
+            }
+            val originalTicket = requireNotNull(activity.owner.partitions?.root?.imports?.report).ticket
+            compose.onNodeWithText("Current").performScrollTo().performClick()
+            compose.onNode(hasText("Current") and isSelected()).assertExists()
+
+            // Cancel picking the second file: preserves radio choice and ticket.
+            compose.onNodeWithText("Add open tabs…").performScrollTo().performClick()
+            val cancelIntent = shadow.nextStartedActivityForResult.intent
+            assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT, cancelIntent.action)
+            assertFalse(
+                cancelIntent.getBooleanExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE, false)
+            )
+            compose.runOnIdle {
+                shadow.receiveResult(cancelIntent, android.app.Activity.RESULT_CANCELED, null)
+            }
+            compose.waitForIdle()
+            assertEquals(
+                originalTicket,
+                activity.owner.partitions?.root?.imports?.report?.ticket,
+            )
+            compose.onNode(hasText("Current") and isSelected()).assertExists()
+
+            // Mismatched second file: preserves radio choice and ticket.
+            resolver.registerInputStream(sidebarUri, zenSource.byteInputStream())
+            resolver.registerInputStream(mismatchUri, zenSource.byteInputStream())
+            compose.onNodeWithText("Add open tabs…").performScrollTo().performClick()
+            val failIntent = shadow.nextStartedActivityForResult.intent
+            compose.runOnIdle {
+                shadow.receiveResult(
+                    failIntent,
+                    android.app.Activity.RESULT_OK,
+                    android.content.Intent().setData(mismatchUri),
+                )
+            }
+            compose.waitUntil(10000) {
+                compose.onAllNodesWithText(ZEN_MISMATCH_MESSAGE).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(
+                originalTicket,
+                activity.owner.partitions?.root?.imports?.report?.ticket,
+            )
+            compose.onNode(hasText("Current") and isSelected()).assertExists()
+
+            // Valid second file: replaces ticket, shows open tabs summary, hides Add open tabs….
+            resolver.registerInputStream(sidebarUri, zenSource.byteInputStream())
+            resolver.registerInputStream(openUri, zenOpenTabs.byteInputStream())
+            compose.onNodeWithText("Add open tabs…").performScrollTo().performClick()
+            val addIntent = shadow.nextStartedActivityForResult.intent
+            compose.runOnIdle {
+                shadow.receiveResult(
+                    addIntent,
+                    android.app.Activity.RESULT_OK,
+                    android.content.Intent().setData(openUri),
+                )
+            }
+            compose.waitUntil(10000) {
+                compose
+                    .onAllNodesWithText("Open tabs file · 1 new · ", substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            val nextTicket = requireNotNull(activity.owner.partitions?.root?.imports?.report).ticket
+            assertNotEquals(originalTicket, nextTicket)
+            compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
+            compose.onNodeWithText("Import").performClick()
+            waitForCore {
+                activity.owner.partitions?.root?.side?.spaceName == "Travel journal" &&
+                    activity.owner.partitions?.root?.side?.rows?.size == 2
+            }
+            assertEquals(
+                listOf("https://ridge.test/", "https://valley.test/"),
+                requireNotNull(activity.owner.partitions)
+                    .root
+                    .side
+                    .rows
+                    .filter { !it.folder }
+                    .map { it.url },
+            )
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
 }

@@ -78,9 +78,11 @@ class ProtectedActivityTest {
             submit(phrase)
             waitFor("Container 4")
             assertEquals(0, fresh.available())
+            compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
             compose.onRoot().saveScreen("zen-choices")
             compose.onNodeWithText("Locked Space 1 · Field itinerary").performClick()
             waitFor("Import")
+            compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
             assertTrue(root.sidebar().rows.isEmpty())
             compose.onNodeWithText("Import").performClick()
             waitFor("Field itinerary")
@@ -96,6 +98,87 @@ class ProtectedActivityTest {
             space.lock()
         }
         assertNull(root.beforeImport(""))
+    }
+
+    @Test
+    fun twoFileProtectedHandoffReReadsBothAfterUnlockAndNeverOffersPicker() {
+        val root = app.profiles.open()
+        val sidebarUri = android.net.Uri.parse("content://test.mellownext/zen-pair-sidebar")
+        val openUri = android.net.Uri.parse("content://test.mellownext/zen-pair-open")
+        val provider = org.robolectric.Shadows.shadowOf(app.contentResolver)
+        val snapshot =
+            zenSource
+                .replace("\"locked\":true", "\"name\":\"Field itinerary\",\"locked\":true")
+                .replace(
+                    "\"zenWorkspace\":\"trip\"",
+                    "\"zenWorkspace\":\"trip\",\"userContextId\":4",
+                )
+        val openSnapshot =
+            zenOpenTabs.replace("\"locked\":true", "\"name\":\"Field itinerary\",\"locked\":true")
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            ready(screen.get())
+            val owner = screen.get().owner
+            provider.registerInputStream(sidebarUri, snapshot.byteInputStream())
+            provider.registerInputStream(openUri, openSnapshot.byteInputStream())
+            compose.runOnIdle {
+                val flow = requireNotNull(owner.partitions).root.imports
+                kotlinx.coroutines.runBlocking {
+                    flow.reviewDocuments(listOf(sidebarUri, openUri), app.contentResolver)
+                }
+            }
+            compose.onNodeWithText("Field itinerary", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Field Ledger", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
+            compose.onNodeWithText("Review in a protected Space…").performScrollTo().performClick()
+            compose.onNodeWithText("New protected Space").performClick()
+            assertNull(org.robolectric.Shadows.shadowOf(screen.get()).nextStartedActivity)
+            assertNull(owner.partitions?.root?.imports?.report)
+
+            val freshSidebar = snapshot.byteInputStream()
+            val freshOpen = openSnapshot.byteInputStream()
+            provider.registerInputStream(sidebarUri, freshSidebar)
+            provider.registerInputStream(openUri, freshOpen)
+            val initialSidebar = freshSidebar.available()
+            val initialOpen = freshOpen.available()
+            assertTrue(initialSidebar > 0 && initialOpen > 0)
+
+            submit(phrase)
+            assertEquals(initialSidebar, freshSidebar.available())
+            assertEquals(initialOpen, freshOpen.available())
+            submit(phrase)
+
+            waitFor("Locked Space 1 · Field itinerary")
+            assertEquals(0, freshSidebar.available())
+            assertEquals(0, freshOpen.available())
+            compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
+            compose.onNodeWithText("Locked Space 1 · Field itinerary").performClick()
+            waitFor("Import")
+            compose
+                .onNodeWithText("Open tabs file · 1 new · ", substring = true)
+                .assertIsDisplayed()
+            compose.onNodeWithText("Add open tabs…").assertDoesNotExist()
+            assertTrue(root.sidebar().rows.isEmpty())
+            compose.onNodeWithText("Import").performClick()
+            waitFor("Field Ledger")
+
+            // Protected Space must never offer Import from Zen….
+            compose.onNodeWithContentDescription("Mellow Next menu").performClick()
+            compose.onNodeWithText("Settings").performClick()
+            compose.onNodeWithText("Import from Zen…").assertDoesNotExist()
+            assertNull(org.robolectric.Shadows.shadowOf(screen.get()).nextStartedActivity)
+        } finally {
+            screen.pause().stop().destroy()
+        }
+        assertTrue(root.sidebar().rows.isEmpty())
+        val id = root.protectedSpaces().single().id
+        root.openProtected(root.beginProtected(), id, phrase).use { space ->
+            assertEquals(
+                listOf("https://private.test/", "https://vault.test/"),
+                space.sidebar().rows.filter { !it.folder }.map { it.url },
+            )
+            space.lock()
+        }
     }
 
     @Test
@@ -174,6 +257,18 @@ class ProtectedActivityTest {
                 assertFalse(gate.request(id, link = link.copy(url = "file:///test")))
                 assertFalse(
                     gate.request(id, snapshots = listOf(android.net.Uri.parse("file:///snapshot")))
+                )
+                assertFalse(gate.request(id, snapshots = listOf(uri, uri)))
+                assertFalse(
+                    gate.request(
+                        id,
+                        snapshots =
+                            listOf(
+                                uri,
+                                android.net.Uri.parse("content://test.mellownext/second"),
+                                android.net.Uri.parse("content://test.mellownext/third"),
+                            ),
+                    )
                 )
                 assertFalse(gate.request(id, snapshots = listOf(uri), link = link))
                 assertFalse(gate.request(id, title = "Another"))
