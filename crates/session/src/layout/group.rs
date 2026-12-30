@@ -56,27 +56,69 @@ fn arrange(tabs: &[Id], axis: Axis, kept: &BTreeMap<Id, Id>) -> Pane {
     )
 }
 
-fn place(tree: &mut Pane, target: Id, additions: &[Id], edge: SplitEdge) -> bool {
-    use SplitEdge::*;
-    match tree {
-        Pane::Tab { tab, .. } if *tab == target => {
-            let (axis, inner) = match edge {
-                Left | Right => (Axis::Horizontal, Axis::Vertical),
-                Top | Bottom => (Axis::Vertical, Axis::Horizontal),
-            };
-            let added = arrange(additions, inner, &BTreeMap::new());
-            *tree = if matches!(edge, Left | Top) {
-                join(axis, 50, added, tree.clone())
-            } else {
-                join(axis, 50, tree.clone(), added)
-            };
-            true
+// When the two tabs already share a divider, retain its ID and
+// proportions. The user can swap the panes or turn the split in place.
+fn reposition_pair(tree: &mut Pane, target: Id, moved: Id, axis: Axis, before: bool) -> bool {
+    let Pane::Split {
+        first,
+        second,
+        axis: direction,
+        ..
+    } = tree
+    else {
+        return false;
+    };
+    if let (Pane::Tab { tab: a, .. }, Pane::Tab { tab: b, .. }) = (&**first, &**second) {
+        if (*a, *b) != (target, moved) && (*b, *a) != (target, moved) {
+            return false;
         }
-        Pane::Tab { .. } => false,
+        if (*a == moved) != before {
+            std::mem::swap(first, second);
+        }
+        *direction = axis;
+        return true;
+    }
+    reposition_pair(first, target, moved, axis, before)
+        || reposition_pair(second, target, moved, axis, before)
+}
+
+fn find_leaf(tree: &mut Pane, target: Id) -> Option<&mut Pane> {
+    match tree {
+        Pane::Tab { tab, .. } if *tab == target => Some(tree),
+        Pane::Tab { .. } => None,
         Pane::Split { first, second, .. } => {
-            place(first, target, additions, edge) || place(second, target, additions, edge)
+            find_leaf(first, target).or_else(|| find_leaf(second, target))
         }
     }
+}
+
+fn place(mut tree: Pane, target: Id, additions: &[Id], edge: SplitEdge) -> Option<Pane> {
+    use SplitEdge::*;
+    let (axis, inner) = match edge {
+        Left | Right => (Axis::Horizontal, Axis::Vertical),
+        Top | Bottom => (Axis::Vertical, Axis::Horizontal),
+    };
+    let before = matches!(edge, Left | Top);
+    if let &[moved] = additions
+        && reposition_pair(&mut tree, target, moved, axis, before)
+    {
+        return Some(tree);
+    }
+    let mut kept = BTreeMap::new();
+    collect(&tree, &mut kept);
+    for &tab in additions {
+        if kept.contains_key(&tab) {
+            tree = tree.detach(tab)?;
+        }
+    }
+    let added = arrange(additions, inner, &kept);
+    let at = find_leaf(&mut tree, target)?;
+    *at = if before {
+        join(axis, 50, added, at.clone())
+    } else {
+        join(axis, 50, at.clone(), added)
+    };
+    Some(tree)
 }
 
 fn collect(tree: &Pane, old: &mut BTreeMap<Id, Id>) {
@@ -178,18 +220,15 @@ impl Session {
                 if current.map(|(_, g)| g.revision.to_string()) != expected {
                     return Err(LabError::Changed.into());
                 }
-                if m.grids
-                    .values()
-                    .any(|g| additions.iter().any(|id| g.tree.contains(*id)))
-                {
-                    return Err(LabError::ExistingSplit.into());
-                }
-                let (id, prior, mut tree) = current
+                let (id, prior, tree) = current
                     .map(|(id, g)| (*id, Some(g.revision), g.tree.clone()))
                     .unwrap_or_else(|| (Id::new_v4(), None, leaf(target)));
-                if !place(&mut tree, target, &additions, edge) {
-                    return Err(LabError::Changed.into());
+                if m.grids.iter().any(|(other, g)| {
+                    *other != id && additions.iter().any(|id| g.tree.contains(*id))
+                }) {
+                    return Err(LabError::ExistingSplit.into());
                 }
+                let tree = place(tree, target, &additions, edge).ok_or(LabError::Changed)?;
                 push(Command::Grid {
                     id,
                     space,
@@ -369,6 +408,68 @@ mod tests {
             assert_eq!(p.tab, row(i + 4).id);
             assert_eq!((p.left, p.width, p.height), (0., 0.5, 0.125));
         }
+    }
+
+    #[test]
+    fn dragging_a_pane_within_its_own_grid_keeps_the_other_panes() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Session::desktop(d.path(), None).unwrap();
+        let initial = fixture(&s);
+        let row = |n: usize| TabPick::from(&initial.rows[n]);
+        let layout = || s.layout(row(1).id).unwrap();
+        let drop = |picks: &[usize], expected: &str, edge| {
+            s.split_at(
+                initial.space_id.clone(),
+                picks.iter().map(|&i| row(i)).collect(),
+                row(1),
+                Some(expected.into()),
+                edge,
+            )
+        };
+        s.split_tabs(row(0).id, row(1).id, false).unwrap();
+        let start = layout();
+        let divider = start.dividers[0].id.clone();
+        s.set_divider(
+            start.grid_id.clone(),
+            start.revision,
+            divider.clone(),
+            35,
+            false,
+        )
+        .unwrap();
+        drop(&[0], &layout().revision, SplitEdge::Bottom).unwrap();
+        let stacked = layout();
+        assert_eq!(stacked.grid_id, start.grid_id);
+        assert_eq!(stacked.dividers[0].id, divider);
+        assert_eq!(stacked.dividers[0].first_percent, 35);
+        assert!(stacked.dividers[0].vertical);
+        assert_eq!(stacked.panes[1].id, start.panes[0].id);
+        assert_eq!(stacked.pair.tabs, [row(1).id, row(0).id]);
+
+        // Another split cannot donate panes without an explicit detach.
+        s.split_tabs(row(4).id, row(5).id, false).unwrap();
+        assert!(matches!(
+            drop(&[0, 4], &stacked.revision, SplitEdge::Left),
+            Err(LabError::ExistingSplit)
+        ));
+        assert_eq!(layout().revision, stacked.revision);
+        drop(&[2], &stacked.revision, SplitEdge::Right).unwrap();
+        let nested = layout();
+        assert!(matches!(
+            drop(&[0], &stacked.revision, SplitEdge::Top),
+            Err(LabError::Changed)
+        ));
+        let sibling = nested.panes[1].clone();
+        drop(&[3, 0], &nested.revision, SplitEdge::Left).unwrap();
+        let moved = layout();
+        let ids: Vec<_> = moved.panes.iter().map(|p| p.tab.clone()).collect();
+        assert_eq!(ids, [row(0).id, row(3).id, row(1).id, row(2).id]);
+        assert_eq!(moved.panes[0].id, start.panes[0].id);
+        assert_eq!(moved.panes[2].id, start.panes[1].id);
+        assert_eq!(moved.panes[3].id, sibling.id);
+        assert_eq!(moved.dividers[0].id, nested.dividers[1].id);
+        assert_eq!(moved.pair.tabs, [row(0).id, row(1).id]);
+        assert_eq!(s.layout(row(4).id).unwrap().panes.len(), 2);
     }
 
     #[test]
