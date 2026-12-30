@@ -18,7 +18,7 @@ const section = source.slice(
 function fixture() {
   const events = [];
   const browser = { browsingContext: {} };
-  const flags = { LOCATION_CHANGE_SAME_DOCUMENT: 1 };
+  const flags = { LOCATION_CHANGE_SAME_DOCUMENT: 1, LOCATION_CHANGE_RELOAD: 4 };
   let report;
   const order = fs.readFileSync(
     path.resolve(__dirname, "../../helpers/gecko/order.js"),
@@ -66,7 +66,7 @@ function fixture() {
       },
     },
   );
-  async function visit(innerWindowId, path, sendQuery, same = false) {
+  async function visit(innerWindowId, path, sendQuery, same = false, reload = false) {
     // Use a new JS wrapper even when the underlying document is unchanged.
     browser.browsingContext.currentWindowGlobal = {
       innerWindowId,
@@ -78,7 +78,8 @@ function fixture() {
       { isTopLevel: true },
       null,
       browser.currentURI,
-      same ? flags.LOCATION_CHANGE_SAME_DOCUMENT : 0,
+      (same ? flags.LOCATION_CHANGE_SAME_DOCUMENT : 0) |
+        (reload ? flags.LOCATION_CHANGE_RELOAD : 0),
     );
   }
   const focus = (serial) =>
@@ -90,6 +91,25 @@ function fixture() {
     );
   return { visit, events, focus };
 }
+
+test("a reload preserves a local receipt until a separate navigation", async () => {
+  const { visit, events } = fixture();
+  await visit(11, "receipt", () => false);
+  let observed;
+  await visit(
+    12, "receipt",
+    (name, data) => {
+      observed = [name, data.localReload];
+      return true;
+    },
+    false, true,
+  );
+  assert.deepEqual(observed, ["IsGet", true]);
+  await visit(12, "review", () => true, true);
+  await visit(13, "next", () => true);
+  await visit(14, "next", () => true, false, true);
+  assert.deepEqual(events.map((e) => e.share), [false, false, false, true, true]);
+});
 
 test("a same-document navigation reuses only its own method decision", async () => {
   const { visit, events } = fixture();

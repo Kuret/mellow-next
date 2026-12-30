@@ -432,6 +432,10 @@ export class MellowChild extends JSWindowActorChild {
     }
     if (name === "Pulse") return true;
     if (name === "IsGet") {
+      // The actor follows this document, including its time in the page
+      // cache. An inline history rewrite can ask again before the reply.
+      if (data?.localReload) this.localReload = true;
+      if (this.localReload) return false;
       try {
         const channel =
           this.browsingContext.docShell.currentDocumentChannel.QueryInterface(

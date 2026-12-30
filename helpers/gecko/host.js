@@ -341,12 +341,17 @@ function startView({ extension, action }, owners) {
       if (sameDocument) {
         if (share) method = "GET";
       } else {
+        // A refresh of a redirected form is a bodyless GET. It still
+        // belongs to the local result, including after a cache restore.
+        const localReload = !!(flags & wp.LOCATION_CHANGE_RELOAD) && !share;
         committedWindowId = null;
         current = "";
         share = false;
         try {
-          if ((await source.getActor("Mellow").sendQuery("IsGet")) === true)
-            method = "GET";
+          const get = await source
+            .getActor("Mellow")
+            .sendQuery("IsGet", { localReload });
+          if (get === true && !localReload) method = "GET";
         } catch {
           /* A missing or retired channel is private. */
         }
