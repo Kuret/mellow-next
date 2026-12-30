@@ -57,6 +57,13 @@ struct DeviceSetupView: View {
     }
   }
 
+  private var waiting: DeviceLink? {
+    guard opened, !scanning, !submitting, phase == .active,
+      browser.sheet == .sync, !browser.side.locked
+    else { return nil }
+    return flow.waiting
+  }
+
   private func advance(cancel: Bool = false, server: Bool = false) {
     guard !submitting else { return }
     guard browser.side.paired || !browser.hasLocalEdits else {
@@ -225,6 +232,12 @@ struct DeviceSetupView: View {
         _ = await flow.submit(changeServer: true)
       }
       opened = true
+    }
+    .task(id: waiting) {
+      guard let expected = waiting, await flow.waitForPeer(expected),
+        !Task.isCancelled, waiting == expected
+      else { return }
+      advance()
     }
     .onDisappear { value.removeAll() }
     .onChange(of: phase) { _, state in

@@ -54,6 +54,36 @@ final class DeviceSetup {
     return String(digits.prefix(4)) + " " + String(digits.suffix(4))
   }
 
+  var waiting: DeviceLink? {
+    guard !busy, failure == nil, let page,
+      page.step == .share || page.step == .verify || page.step == .sent
+    else { return nil }
+    return page
+  }
+
+  /// A dismissed or superseded sheet can only finish its read, never install a link.
+  func waitForPeer(_ expected: DeviceLink) async -> Bool {
+    let session = self.session
+    var seconds = 3
+    for _ in 0..<120 {
+      guard waiting == expected else { return false }
+      do {
+        try await Task.sleep(for: .seconds(seconds))
+        guard !Task.isCancelled, waiting == expected else { return false }
+        let ready = try await Task.detached {
+          try session.linkReady(id: expected.id, step: expected.step)
+        }.value
+        if ready { return !Task.isCancelled && waiting == expected }
+        seconds = 5
+      } catch LabError.LinkOffline, LabError.LinkBusy {
+        seconds = min(seconds * 2, 30)
+      } catch {
+        return false
+      }
+    }
+    return false
+  }
+
   // QR recognition and pasting reach only the review step. Connecting to a
   // new server always takes a separate tap after its address is displayed.
   func submit(

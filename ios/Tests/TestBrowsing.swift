@@ -1618,6 +1618,10 @@ func exercisePersonalLink(directory: String) async throws {
   precondition(!DeviceSetup.recognizes(link + String(repeating: "x", count: 768)))
   try send(link)
   let digits = try receive()
+  guard let outgoing = approval.waiting, await approval.waitForPeer(outgoing) else {
+    fatalError("Missing approval request")
+  }
+  precondition(approval.page == outgoing)
   _ = await approval.submit()
   precondition(
     approval.page?.step == .approve && approval.invitation() == nil && approval.image() == nil)
@@ -1627,7 +1631,9 @@ func exercisePersonalLink(directory: String) async throws {
   precondition(approval.page?.step == .sent && approval.failure == nil)
   try send("approved")
   try await seen("https://android.test/", on: owner)
-  guard case .connected(nil) = await approval.submit() else { fatalError("Missing confirmation") }
+  guard let sent = approval.waiting, await approval.waitForPeer(sent),
+    case .connected(nil) = await approval.submit()
+  else { fatalError("Missing confirmation") }
   _ = try owner.openUrl(space: "", url: "https://apple.test/")
 
   // Reverse roles on a fresh Swift client, including dismissing the check sheet.
@@ -1637,13 +1643,19 @@ func exercisePersonalLink(directory: String) async throws {
     let joining = DeviceSetup(session: local)
     _ = await joining.submit(try receive())
     precondition(joining.page?.step == .review && joining.verification() == nil)
+    precondition(joining.waiting == nil)
     _ = await joining.submit()
     let resumed = DeviceSetup(session: local)
     guard let code = resumed.verification() else { fatalError("Missing verification") }
     precondition(code.count == 9 && code == joining.verification())
     try send(code.replacingOccurrences(of: " ", with: ""))
     guard try receive() == "approved" else { fatalError("Missing approval") }
-    guard case .connected(let last?) = await resumed.submit() else {
+    guard let request = resumed.waiting else { fatalError("Missing request") }
+    let paused = Task { await resumed.waitForPeer(request) }
+    paused.cancel()
+    let dismissed = await paused.value
+    precondition(!dismissed && resumed.waiting == request && !local.sidebar().paired)
+    guard await resumed.waitForPeer(request), case .connected(let last?) = await resumed.submit() else {
       fatalError("Request not installed")
     }
     return last
