@@ -59,9 +59,9 @@ To close a group, choose **Close selected tabs…** and check the count. If you 
 
 In the same Space, choose **Reopen closed tab** on any linked device that saw the whole group close. Mellow Next restores the tabs in that device’s sidebar order, with the addresses, names, folders and engine choices they had before the close. A split returns with its original proportions if you closed all its panes together. Only the device where you chose **Reopen closed tab** loads the visible panes.
 
-Each device keeps its own list of closed tabs. Reopen the group once and let it sync. Reopening it again on a different device creates another copy. Older builds and devices that missed part of a group can still reopen individual tabs.
+Once a tab reopens, your other devices remove it from **Recently closed** (**Closed** on Android) as they sync. Even if two devices reopen the same group while offline, you get one copy of each tab when they reconnect. If a device last saw a different address, custom name or engine for a tab, you can still reopen that version there. Older builds can create duplicate tabs. Devices that missed part of a group can still reopen individual tabs.
 
-To reopen just one tab, choose it in **History → Recently closed** or **History → Closed** on Android. If you reopen a tab separately, **Reopen closed tab** on that device leaves it where you put it. Its old split stays closed.
+To reopen just one tab, choose it in **History → Recently closed** or **History → Closed** on Android. If you reopen a tab separately, **Reopen closed tab** leaves it where you put it. The other tabs reopen without recreating that split.
 
 ### Split a page
 
