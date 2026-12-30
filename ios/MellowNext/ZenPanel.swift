@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ZenPanel: View {
   let browser: Browsing
-  @State private var current = Set<String>()
+  @State private var current = Set<ZenPin>()
   @State private var deleteCopy = false
   @State private var addTabs = false
   @State private var pickerTicket: String?
@@ -52,9 +52,9 @@ struct ZenPanel: View {
   }
 
   private func addressChoice(_ pin: ZenPin, latest: Bool) -> some View {
-    let checked = current.contains(pin.tab) == latest
+    let checked = current.contains(pin) == latest
     return Button {
-      if latest { current.insert(pin.tab) } else { current.remove(pin.tab) }
+      if latest { current.insert(pin) } else { current.remove(pin) }
     } label: {
       HStack(spacing: 12) {
         Image(systemName: checked ? "checkmark.circle.fill" : "circle")
@@ -185,7 +185,7 @@ struct ZenPanel: View {
           )
           // A choice made before a second file was added applies only to
           // a pin that is still in this review.
-          Button("Import") { browser.importZen(current.intersection(report.pins.map(\.tab))) }
+          Button("Import") { browser.importZen(report.currentAddresses(current)) }
             .disabled(adding)
         }
       }

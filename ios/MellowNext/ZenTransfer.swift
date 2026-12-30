@@ -27,8 +27,12 @@ extension LabError {
 }
 
 extension ZenReport {
-  var ordinaryPins: Set<String> {
-    Set(pins.lazy.filter { !$0.essential }.map(\.tab))
+  var ordinaryPins: Set<ZenPin> {
+    Set(pins.lazy.filter { !$0.essential })
+  }
+
+  func currentAddresses(_ choices: Set<ZenPin>) -> Set<String> {
+    Set(pins.lazy.filter { choices.contains($0) }.map(\.tab))
   }
 }
 

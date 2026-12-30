@@ -1193,8 +1193,12 @@ private func exerciseZenOpenTabs() async throws {
   ordinary.reviewZen([mixed])
   await ordinary.drain()
   let report = shown(ordinary)
-  let ids = report.ordinaryPins
+  let chosen = report.ordinaryPins
+  let ids = report.currentAddresses(chosen)
   precondition(ids.count == 2 && report.pins.count == 3)
+  var changed = report
+  changed.pins[0].currentUrl = "https://lake.test/another"
+  precondition(changed.currentAddresses(chosen) == [report.pins[1].tab])
   precondition(report.pins.filter { ids.contains($0.tab) }.map(\.currentUrl) == [
     "https://lake.test/next", "https://valley.test/post",
   ])
