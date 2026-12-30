@@ -311,6 +311,10 @@ impl Browser {
             self.choice_scroll.scroll_to_item(index);
         }
         let selected = self.choice.find(&entries);
+        // The field and a result can never both claim accessibility focus.
+        // A result that disappeared gives it back to the field.
+        let announced = self.announces_choice();
+        let browsing = self.choice.browsing() && selected.is_some();
         let kind = self.editing.as_ref().unwrap();
         let outside = move |this: &mut Browser, _: &MouseDownEvent, _: &mut Window, cx: &mut Cx| {
             this.dismiss();
@@ -344,7 +348,10 @@ impl Browser {
                 .p(px(6.))
                 .pl(px(12.))
                 .gap(px(5.))
-                .child(self.text_field("Find in page", 14., cx))
+                .child(
+                    self.text_field("Find in page", 14., cx)
+                        .when(announced, |el| el.aria_active_descendant()),
+                )
                 .child(caption(matches, p.quiet))
                 .child(self.tool(
                     "find-back",
@@ -401,7 +408,10 @@ impl Browser {
                     .gap(px(12.))
                     .text_color(p.sub)
                     .child(icon(glyph, 20.).text_color(p.sub))
-                    .child(self.text_field(placeholder, 17., cx))
+                    .child(
+                        self.text_field(placeholder, 17., cx)
+                            .when(announced && !browsing, |el| el.aria_active_descendant()),
+                    )
                     .child(self.tool(
                         "finder-go",
                         "corner-down-left",
@@ -458,6 +468,9 @@ impl Browser {
                         .id(("choice", i))
                         .role(Role::Button)
                         .aria_label(e.label)
+                        .when(announced && browsing && active, |row| {
+                            row.aria_active_descendant()
+                        })
                         .w_full()
                         .h(px(47.))
                         .flex_none()

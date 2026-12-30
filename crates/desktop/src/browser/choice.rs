@@ -33,12 +33,25 @@ impl Key {
 pub(super) struct Choice {
     key: Option<Key>,
     place: usize,
+    browsing: bool,
 }
 
 impl Choice {
     pub fn pick(&mut self, entries: &[Entry], index: usize) {
         self.key = entries.get(index).map(Key::of);
         self.place = index;
+        self.browsing = false;
+    }
+
+    /// Editing the text hands accessibility focus back to the field. The
+    /// highlight and what Enter opens stay the same.
+    pub fn edit(&mut self) {
+        self.browsing = false;
+    }
+
+    /// Whether the keyboard last moved the highlight instead of the caret.
+    pub fn browsing(&self) -> bool {
+        self.browsing
     }
 
     /// A command can be listed twice. Prefer the copy nearest the last place,
@@ -69,6 +82,7 @@ impl Choice {
             None => self.place.min(last),
         };
         self.pick(entries, index);
+        self.browsing = true;
         Some(index)
     }
 
@@ -107,6 +121,23 @@ mod tests {
     }
     fn opens(choice: &Choice, entries: &[Entry], tab: &str) -> bool {
         matches!(choice.op(entries), Op::Switch(_, id) if id == tab)
+    }
+
+    #[test]
+    fn only_a_keyboard_step_moves_accessibility_focus_to_a_result() {
+        let entries = [search(), tab("home", "alpha", "Docs Alpha")];
+        let mut choice = picked(&entries, 0);
+        assert!(!choice.browsing());
+        assert_eq!(choice.step(&[], Some), None);
+        assert!(!choice.browsing());
+        down(&mut choice, &entries);
+        assert!(choice.browsing());
+        choice.edit();
+        assert!(!choice.browsing());
+        assert!(opens(&choice, &entries, "alpha"));
+        down(&mut choice, &entries);
+        choice.pick(&entries, 0);
+        assert!(!choice.browsing());
     }
 
     #[test]

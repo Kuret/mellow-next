@@ -1731,6 +1731,7 @@ impl Browser {
             header = header.child(offer.address_row(p));
         }
         menu = menu.child(header);
+        let announced = self.announces_choice();
         for (i, item) in entries.into_iter().enumerate() {
             let color = if item.danger { p.danger } else { p.ink };
             if item.line {
@@ -1744,6 +1745,9 @@ impl Browser {
                     .flex_none()
                     .role(Role::Button)
                     .aria_label(item.label.clone())
+                    .when(announced && self.pointer == i, |row| {
+                        row.aria_active_descendant()
+                    })
                     .cursor_pointer()
                     .px(px(10.))
                     .rounded(px(7.))

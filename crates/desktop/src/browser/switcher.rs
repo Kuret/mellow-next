@@ -140,6 +140,7 @@ impl Browser {
             .floor()
             .clamp(2., 7.) as usize;
         let (index, count) = held.cycle.position();
+        let announced = self.announces_choice();
         let panel = popup_card(p)
             .id("tab-switcher")
             .role(Role::Dialog)
@@ -183,6 +184,7 @@ impl Browser {
                     .id(SharedString::from(format!("switch-tab-{id}")))
                     .role(Role::Button)
                     .aria_label(description)
+                    .when(active && announced, |el| el.aria_active_descendant())
                     .h(px(50.))
                     .px(px(12.))
                     .gap(px(12.))

@@ -163,6 +163,7 @@ impl Browser {
                             .id(label)
                             .role(Role::Button)
                             .aria_label(label)
+                            .when(focused, |el| el.aria_active_descendant())
                             .cursor_pointer()
                             .rounded(px(8.))
                             .h(px(33.))

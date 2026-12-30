@@ -83,7 +83,7 @@ impl Browser {
         placeholder: &'static str,
         pt: f32,
         cx: &mut Cx,
-    ) -> impl IntoElement {
+    ) -> Stateful<Div> {
         let entity = cx.entity();
         let p = self.theme;
         let display = if self.field.line.text().is_empty() {
@@ -114,6 +114,7 @@ impl Browser {
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
                     cx.stop_propagation();
                     this.focus_answer();
+                    this.choice.edit();
                     let i = this.field.hit(e.position);
                     match e.click_count {
                         1 => this.field.line.place(i, e.modifiers.shift),
@@ -238,6 +239,7 @@ impl Browser {
         if edited {
             self.changed(w, cx);
         } else {
+            self.choice.edit();
             self.field.lit = true;
             self.field.blink = Instant::now();
             w.notify_text_selection_changed(&self.focus);

@@ -105,6 +105,16 @@ impl Browser {
             && self.typing.is_none()
             && self.linked.is_none()
     }
+
+    /// Menus, Finder and the tab switcher can stay drawn below a layer that
+    /// takes their keys. Only a list that still gets them may claim focus.
+    pub(super) fn announces_choice(&self) -> bool {
+        self.closing.is_none()
+            && self.gate.is_none()
+            && self.transfer.is_none()
+            && !self.importing
+            && !self.sidebar.locked
+    }
 }
 
 fn semantic(node: &N, focused: bool, generation: u32, cx: &Cx) -> Stateful<Div> {
