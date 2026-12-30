@@ -29,7 +29,6 @@ use std::{
 enum Note {
     Visible(bool),
     Event(Event),
-    Done,
     Failed,
 }
 
@@ -158,7 +157,7 @@ impl NativePane {
                 .filter(|s| s.length() <= mellow_address::MAX_ADDRESS)
                 .map(|s| then(&s.to_string()))
                 .unwrap_or(Note::Failed);
-            if !matches!(result, Note::Done) && send.try_send((generation, result)).is_err() {
+            if send.try_send((generation, result)).is_err() {
                 failed.store(true, Ordering::Release);
             }
         });
@@ -237,7 +236,6 @@ impl NativePane {
                 }
                 Note::Event(event) => events.push((lane, event)),
                 Note::Failed => self.failed.store(true, Ordering::Release),
-                _ => {}
             }
         }
         if self.failed.load(Ordering::Acquire) {
@@ -396,13 +394,12 @@ impl NativePane {
             Command::Inspect(q) => self.inspect(q),
             Command::Cancel => self.leave(true),
             Command::Deliver(gesture) => {
-                if !self.current() {
-                    let _ = self
+                if (!self.current() || !self.visible || !self.deliver(gesture.at, gesture.action))
+                    && self
                         .send
-                        .try_send((self.generation, Note::Event(Event::InputInterrupted)));
-                    return;
-                }
-                if !self.visible || !self.deliver(gesture.at, gesture.action) {
+                        .try_send((self.generation, Note::Event(Event::InputInterrupted)))
+                        .is_err()
+                {
                     self.failed.store(true, Ordering::Release);
                 }
             }
@@ -443,23 +440,45 @@ impl NativePane {
             Action::Release => self.mouse(local, NSEventType::LeftMouseUp),
             Action::Motion => self.motion(local),
             Action::Navigation(key) => self.navigate(key),
-            Action::Wheel { dx, dy } => {
-                let script = format!(
-                    "String(({})(document,{},{},{dx},{dy}))",
-                    include_str!("native-scroll.js"),
-                    at.x,
-                    at.y
-                );
-                self.evaluate(&script, |ok| {
-                    if ok == "true" {
-                        Note::Done
-                    } else {
-                        Note::Event(Event::InputInterrupted)
-                    }
-                });
-                true
-            }
+            Action::Wheel { dx, dy } => self.wheel(local, dx, dy).is_some(),
         }
+    }
+
+    // Like WebKit's Mac test runner, deliver directly to the target view.
+    // Never post the event or move the system pointer.
+    fn wheel(&self, local: NSPoint, dx: i16, dy: i16) -> Option<()> {
+        use objc2_app_kit::NSScreen;
+        use objc2_core_graphics::{CGEvent, CGEventFlags, CGScrollEventUnit};
+        let mtm = MainThreadMarker::new()?;
+        let window = self.view.window()?;
+        let at = self.view.convertPoint_toView(local, None);
+        // A CGEvent wrapped in NSEvent has no associated window. WebKit
+        // reads locationInWindow in AppKit points, with the opposite Y axis
+        // to Quartz. Use the first screen's height even on other displays.
+        let height = NSScreen::screens(mtm).firstObject()?.frame().size.height;
+        let x = -i32::from(dx);
+        let y = -i32::from(dy);
+        let scroll = CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Pixel, 2, y, x, 0)?;
+        CGEvent::set_flags(Some(&scroll), CGEventFlags::empty());
+        CGEvent::set_location(Some(&scroll), NSPoint::new(at.x, height - at.y));
+        let event = NSEvent::eventWithCGEvent(&scroll)?;
+        // Reject a conversion to line steps, a different pane or a shifted
+        // point. Let the comparison pause rather than scrolling a neighbour.
+        let pos = event.locationInWindow();
+        let hit = (pos.x - at.x).abs() <= 0.5 && (pos.y - at.y).abs() <= 0.5;
+        if event.r#type() != NSEventType::ScrollWheel
+            || event
+                .window(mtm)
+                .is_some_and(|w| w.windowNumber() != window.windowNumber())
+            || !event.hasPreciseScrollingDeltas()
+            || event.scrollingDeltaX() != f64::from(x)
+            || event.scrollingDeltaY() != f64::from(y)
+            || !hit
+        {
+            return None;
+        }
+        self.view.scrollWheel(&event);
+        Some(())
     }
 
     fn motion(&self, local: NSPoint) -> bool {
