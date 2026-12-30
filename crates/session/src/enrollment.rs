@@ -311,6 +311,58 @@ impl Session {
         .ok_or(LabError::LinkChanged)
     }
 
+    /// Inspect a waiting link on a worker. Only the visible sheet may take
+    /// the next step. A late reply cannot register a device or write keys.
+    pub fn link_ready(&self, id: String, step: LinkStep) -> Result<bool> {
+        let pending = {
+            let prompt = self.enrolling.try_lock().map_err(|_| LabError::LinkBusy)?;
+            if prompt.is_some() {
+                return Err(LabError::LinkChanged);
+            }
+            self.eligibility()?.ok_or(LabError::LinkChanged)?;
+            self.enrollment()?
+                .filter(|p| p.submitted && p.id.to_string() == id)
+                .ok_or(LabError::LinkChanged)?
+        };
+        // Release the enrollment lock before network IO so Cancel and
+        // manual checks stay responsive. Advance only a private snapshot,
+        // restricted to Inspect or Collect. Both reads are repeatable.
+        let ready = match pending.role {
+            Role::Trusted(mut invite) if self.paired => {
+                let expected = match step {
+                    LinkStep::Share => InviteStage::Waiting,
+                    LinkStep::Sent => InviteStage::Approved,
+                    _ => return Err(LabError::LinkChanged),
+                };
+                if invite.stage() != expected {
+                    return Err(LabError::LinkChanged);
+                }
+                if !self.client.network_enabled() {
+                    return Err(LabError::LinkOffline);
+                }
+                let profile = self.device_profile().map_err(|_| LabError::Profile)?;
+                self._runtime.block_on(invite.advance(&profile))?;
+                invite.stage() != expected
+            }
+            Role::New(mut joining)
+                if !self.paired
+                    && step == LinkStep::Verify
+                    && joining.stage() == JoinStage::Waiting =>
+            {
+                self._runtime.block_on(joining.advance())?;
+                joining.stage() == JoinStage::Activate
+            }
+            _ => return Err(LabError::LinkChanged),
+        };
+        if ready {
+            let current = self.device_link()?;
+            if current.id != id || current.step != step {
+                return Err(LabError::LinkChanged);
+            }
+        }
+        Ok(ready)
+    }
+
     /// May do network IO. Run on a worker, reload device_link after every
     /// result and replace the unpaired session only on a successful return.
     pub fn change_link(
