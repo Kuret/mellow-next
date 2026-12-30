@@ -67,7 +67,11 @@ To reopen just one tab, choose it in **History → Recently closed** or **Histor
 
 Drag a tab onto a page. The highlight shows where the new pane will go. Release near the left, right, top or bottom edge. If the page is already in a split, aim at the pane you want to divide. On a phone, drag past the inner edge of the sidebar to reveal the page.
 
-To start a split with several tabs, select them and choose **Split side by side** or **Split top and bottom**. Essentials cannot join this split. Move them into the tab list first. If a tab already belongs to another split, remove it from that split before adding it.
+To start a split with several tabs, select them and choose **Split side by side** or **Split top and bottom**. Move any Essentials into the current Space’s main list before you add them to a split.
+
+Drag a tab onto another pane in the same split to rearrange it. On a Fold or iPad, drop a third tab below the right pane to stack the two tabs. Drag the divider between them to resize them. On the desktop, the left pane keeps its width. To see a hidden pane, tap the pane count on Android, tap the split icon on iPad or select a tab in the sidebar.
+
+To add a tab to a different split, remove it from its current split first. In a split with three or more panes, **Remove tab from split** leaves the others together. **Remove entire split** separates them all. For two panes, choose **Remove split**. All tabs stay open.
 
 A video’s full-screen button hides the sidebar and other panes. Leave full screen with the player’s controls, **Escape** on desktop or **Back** on Android. Your split and sidebar return to their previous layout.
 

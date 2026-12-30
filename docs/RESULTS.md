@@ -164,6 +164,18 @@ The [optional Linux helper](BUILD.md#webkitgtk-on-linux) ran with WebKitGTK 2.54
 
 The desktop preview transfers rendered pixels through local helpers. Chromium uses CEF off-screen paint buffers. Linux Gecko uses shared memory from a private Wayland compositor. A separate headless path, used by the Windows build, captures viewport snapshots. Gecko input still uses a synthetic keyboard. Sustained video playback, accessibility and release security still need work.
 
+### Editing a nested split
+
+In the [two-window check](../scripts/browser-smoke.py), a third tab dropped below the left pane appeared there in both Linux windows. Dragging that tab to the right edge of the pane above changed only the left half of the split. **Remove tab from split** kept that tab selected in the other window. Restoring it and choosing **Remove entire split** made no extra page requests. The check passed with Chromium and with Gecko.
+
+The [Fold test](../android/app/src/test/java/app/mellownext/lab/MobileWindowTest.kt) reproduced a drop below the right pane that left the new tab off screen. After the fix, both tabs appeared together. Dragging their divider left the rest of the grid unchanged. The Fold test used Robolectric. The [iPad state tests](../ios/Tests/TestBrowsing.swift) ran on Linux. Both tests kept the draft when the tab left the split. [Physical device checks](HARDWARE.md#run-the-handoff) remain open.
+
+### Returning to the original viewport
+
+A quick resize or zoom, then a return to the original size, could leave a comparison waiting for a frame. The [test](../crates/host/tests/web/comparison.rs) reproduced this on Linux with WebKitGTK and the offline Ladybird helper. Both passed ten consecutive runs after the fixes. Chromium and Gecko passed with the default helpers.
+
+The [Gecko compositor tests](../scripts/tests/gecko-compositor.test.js) simulated a resize with no fresh pixels. The helper now repeats the frame once for the same document. A navigation during the wait discards the old result. Ten live Linux tests passed with the experimental compositor, including the viewport check. Only the simulation reproduced the stall on Gecko.
+
 ### Rapid clicks and text input
 
 In [the busy form test](../crates/host/tests/web/input_order.rs), a script delayed each click while the test alternated ten characters between two fields. Gecko put all ten in the second field. Its [input queue](../helpers/gecko/order.js) now waits for the click to reach the page before it forwards a key, and for that key before the next click. The test passed in a top-level page and an iframe on Linux and under Wine. After an interrupted click, typing and pasting need a fresh click. A completed conversion also drops its reference to the field, so a late message cannot end a newer composition.
