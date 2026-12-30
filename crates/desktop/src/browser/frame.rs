@@ -426,6 +426,9 @@ impl Browser {
             root = root.child(
                 center().absolute().bottom(px(27.)).w_full().child(
                     div()
+                        .id("browser-notice")
+                        .role(Role::Status)
+                        .aria_label(message.clone())
                         .max_w(px(440.))
                         .px(px(15.))
                         .py(px(9.))
