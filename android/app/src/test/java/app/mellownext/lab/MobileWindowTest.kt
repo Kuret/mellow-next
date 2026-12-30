@@ -1076,6 +1076,39 @@ class MobileWindowTest {
 
     @Test
     @Config(qualifiers = "w900dp-h880dp-mdpi")
+    fun aDockedDragCanTurnTheSamePairButCannotStealAnotherSplitsPane() =
+        window(factory = { Surface(it) }) {
+            val mdn = side.rows.single { it.title == "MDN Web Docs" }.id
+            val source = side.rows.single { it.title == "Firefox Source Docs" }.id
+            val review = side.rows.single { it.title == "The Paris Review" }.id
+            val left = checkNotNull(core.layout(mdn)).panes.first().tab
+            compose.runOnIdle {
+                core.splitTabs(source, review, true)
+                observe()
+                select(mdn)
+            }
+            val initial = checkNotNull(layout)
+            drag(row("Firefox Source Docs"), Offset(750f, 120f), false)
+            compose.runOnIdle { assertNull(paneDrag.target) }
+            compose.onRoot().performTouchInput { cancel() }
+            drag(row("MDN Web Docs"), Offset(418f, 100f), false)
+            compose.runOnIdle {
+                assertEquals(left, paneDrag.target?.tab?.id)
+                assertEquals(SplitEdge.TOP, paneDrag.target?.edge)
+            }
+            compose.onRoot().performTouchInput { up() }
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertEquals(listOf(mdn, left), panes)
+                val turned = checkNotNull(layout)
+                assertTrue(turned.pair.vertical)
+                assertEquals(initial.pair.dividerId, turned.pair.dividerId)
+                assertEquals(listOf(source, review), core.layout(source)?.pair?.tabs)
+            }
+        }
+
+    @Test
+    @Config(qualifiers = "w900dp-h880dp-mdpi")
     fun aTabCanLeaveANestedSplitWithoutLosingItsDraft() =
         window(factory = { Surface(it) }) {
             val mdn = side.rows.single { it.title == "MDN Web Docs" }.id

@@ -38,7 +38,13 @@ internal class PaneDrag {
 
     fun start(state: BrowserState, batch: TabBatch) {
         end()
-        if (state.fullscreen != null || state.side.essentials.any { it.id in batch.ids }) return
+        val grid = state.layout?.gridId
+        if (
+            state.fullscreen != null ||
+                state.side.essentials.any { it.id in batch.ids } ||
+                state.side.rows.any { it.id in batch.ids && it.split && it.gridId != grid }
+        )
+            return
         panes =
             state.panes
                 .mapNotNull { id ->
