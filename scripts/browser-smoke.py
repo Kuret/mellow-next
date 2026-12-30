@@ -1696,7 +1696,7 @@ def exercise_fullscreen(left, right, send, base, visits, *, docked=False):
     assert visits == {"/lookout": 2, "/ridge": 1}, visits
 
 
-def exercise_groups(left, right, send, base, visits, mixed):
+def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
     rect = left.get()["rect"]
     color = GECKO if mixed else BLUE
 
@@ -1832,6 +1832,10 @@ def exercise_groups(left, right, send, base, visits, mixed):
     left.pixel(GREEN)
     right.title(EMPTY)
     assert visits == {"/lake": 2, "/ridge": 2, "/detour": 2}, visits
+    if undo_on_peer:
+        left, right = right, left
+        left.focus()
+        rect = left.get()["rect"]
     key("t", shift=True)
     left.title("Marble Ridge · Mellow Next")
     left.pixel(PLUM, x=380, y=rect["height"] - 70)
@@ -2316,7 +2320,7 @@ def shell_environment(base, ladybird):
 
 
 def exercise_pointer(
-    root, mixed, links=False, fullscreen=False, groups=False, linked=False,
+    root, mixed, links=False, fullscreen=False, groups=False, undo_on_peer=False, linked=False,
     three=False, four=False, webkit=False, ladybird=False
 ):
     width = 1820 if four else 1430 if three else WIDTH
@@ -2383,7 +2387,7 @@ def exercise_pointer(
         if linked:
             return exercise_linked(left, right, send, base, visits, mixed)
         if groups:
-            return exercise_groups(left, right, send, base, visits, mixed)
+            return exercise_groups(left, right, send, base, visits, mixed, undo_on_peer)
         if fullscreen:
             exercise_fullscreen(left, right, send, base, visits, docked=mixed or webkit)
             if ladybird:
@@ -6007,7 +6011,14 @@ if __name__ == "__main__":
     mode.add_argument(
         "--incoming", action="store_true", help="exercise disposable incoming links"
     )
+    cli.add_argument(
+        "--undo-on-peer",
+        action="store_true",
+        help="reopen the closed selection in the second window",
+    )
     args = cli.parse_args()
+    if args.undo_on_peer and not args.groups:
+        cli.error("Use --undo-on-peer with --groups.")
     if args.webkit and (
         args.mixed or not any(
             (args.preedit, args.fullscreen, args.device_sites, args.downloads, args.uploads, args.tools, args.reader)
@@ -6046,6 +6057,7 @@ if __name__ == "__main__":
                 links=args.links,
                 fullscreen=args.fullscreen,
                 groups=args.groups,
+                undo_on_peer=args.undo_on_peer,
                 linked=args.linked,
                 three=args.three_engines,
                 four=args.four_engines,
