@@ -106,6 +106,11 @@ pub(super) enum Op {
     KeepProtected(String, mellow_session::ProtectedEntry),
     Keep(Arc<keep::Offer>, String),
     Dock(Arc<drag::PaneDrop>),
+    Unsplit {
+        grid: String,
+        expected: String,
+        only: Option<String>,
+    },
     ClearSelection,
     ReviewClose(Arc<selection::Batch>),
     CloseSelected(Arc<mellow_session::CloseReview>),
@@ -618,6 +623,20 @@ impl Browser {
                 self.update_side(cx);
             }
             Op::Dock(drop) => self.dock_tabs(&drop, cx),
+            Op::Unsplit {
+                grid,
+                expected,
+                only,
+            } => {
+                let result = match only {
+                    Some(tab) => self.core.detach_pane(grid, expected, tab),
+                    None => self.core.remove_split(grid, expected),
+                };
+                if let Err(error) = result {
+                    self.tell(error.to_string());
+                }
+                self.update_side(cx);
+            }
             Op::ClearSelection => {
                 self.selection.clear();
             }

@@ -15,6 +15,43 @@ fn developer_tools(page: &super::Page) -> Entry {
     Item::new("square-terminal", label, Op::Inspect(None)).hint("F12")
 }
 
+fn split_items(items: &mut Vec<Entry>, id: &str, split: Layout) {
+    let nested = split.panes.len() > 2;
+    items.push(Item::new(
+        "arrow-left-right",
+        if nested {
+            "Swap with next pane"
+        } else {
+            "Swap panes"
+        },
+        Op::Edit(Edit::Swap, id.into(), String::new()),
+    ));
+    if nested {
+        items.push(Item::new(
+            "arrow-up-right",
+            "Remove tab from split",
+            Op::Unsplit {
+                grid: split.grid_id.clone(),
+                expected: split.revision.clone(),
+                only: Some(id.into()),
+            },
+        ));
+    }
+    items.push(Item::new(
+        "square",
+        if nested {
+            "Remove entire split"
+        } else {
+            "Remove split"
+        },
+        Op::Unsplit {
+            grid: split.grid_id,
+            expected: split.revision,
+            only: None,
+        },
+    ));
+}
+
 // The sidebar contains the full tree in display order, even below
 // collapsed folders. Stop skipping at the next sibling or ancestor.
 fn move_folders<'a>(rows: &'a [Row], source: &'a str) -> impl Iterator<Item = &'a Row> {
@@ -495,17 +532,10 @@ impl Browser {
                             "Split top and bottom",
                             Show(Sheet::Split(id.clone(), true)),
                         ));
-                        if row.split {
-                            v.push(Item::new(
-                                "arrow-left-right",
-                                "Swap panes",
-                                Op::Edit(Edit::Swap, id.clone(), "".into()),
-                            ));
-                            v.push(Item::new(
-                                "square",
-                                "Remove split",
-                                Op::Edit(Edit::Split, id.clone(), "".into()),
-                            ));
+                        if row.split
+                            && let Some(split) = self.core.layout(id.clone())
+                        {
+                            split_items(&mut v, id, split);
                         }
                     }
                 }
@@ -1748,7 +1778,42 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{DropTarget, Session, move_folders};
+    use super::{DropTarget, Op, Session, move_folders, split_items};
+
+    #[test]
+    fn only_a_larger_split_needs_two_removal_choices() {
+        let home = tempfile::tempdir().unwrap();
+        let core = Session::desktop(home.path(), None).unwrap();
+        let tab = |url: &str| core.open_url(String::new(), url.into()).unwrap().id;
+        let a = tab("https://example.test/a");
+        let b = tab("https://example.test/b");
+        let c = tab("https://example.test/c");
+        core.split_tabs(a.clone(), b.clone(), false).unwrap();
+        let entries = || {
+            let mut items = Vec::new();
+            split_items(&mut items, &b, core.layout(b.clone()).unwrap());
+            items
+        };
+        let pair = entries();
+        assert_eq!(pair.len(), 2);
+        assert!(matches!(pair[1].op, Op::Unsplit { only: None, .. }));
+        core.split_tabs(b.clone(), c, true).unwrap();
+        let multi = entries();
+        assert_eq!(multi.len(), 3);
+        let Op::Unsplit {
+            grid,
+            expected,
+            only: Some(tab),
+        } = multi[1].op.clone()
+        else {
+            panic!("Missing tab action");
+        };
+        assert_eq!(tab, b);
+        assert!(matches!(multi[2].op, Op::Unsplit { only: None, .. }));
+        core.detach_pane(grid, expected, tab).unwrap();
+        assert!(core.layout(b).is_none());
+        assert_eq!(core.layout(a).unwrap().panes.len(), 2);
+    }
 
     #[test]
     fn move_picker_skips_only_the_selected_subtree() {
