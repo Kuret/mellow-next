@@ -302,10 +302,26 @@ impl Session {
     /// Run off the UI thread after stopping the old helpers or on reopening
     /// a profile. Failed removals stay in the local journal for another try.
     pub fn clear_retired_sites(&self) -> Result<(), LabError> {
+        self.clear_generations(Store::erase)
+    }
+
+    /// The Mac shell must confirm removal on the main thread. The worker
+    /// keeps the retired record and generation lock until that completes.
+    pub fn clear_retired_sites_with_apple_webkit(
+        &self,
+        remove: impl Fn(Id) -> anyhow::Result<()>,
+    ) -> Result<(), LabError> {
+        self.clear_generations(|store| store.erase_with_apple_webkit(&remove))
+    }
+
+    fn clear_generations(
+        &self,
+        erase: impl Fn(&Store) -> anyhow::Result<()>,
+    ) -> Result<(), LabError> {
         let state = self.site_record()?;
         let mut failed = false;
         for &id in &state.retired {
-            if state.active == Some(id) || self.sites(&state, id)?.erase().is_err() {
+            if state.active == Some(id) || erase(&self.sites(&state, id)?).is_err() {
                 failed = true;
                 continue;
             }
@@ -510,6 +526,45 @@ mod tests {
         core.clear_retired_sites().unwrap();
         assert!(core.site_storage().unwrap().saved.is_none());
         assert!(next.claim(Engine::Chromium).is_err());
+    }
+
+    #[test]
+    fn apple_cleanup_retries_the_retired_store_even_after_reopening_the_browser() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = std::sync::Arc::new(crate::storage::tests::MemoryStore::default());
+        let core = Session::managed(dir.path(), vault.clone()).unwrap();
+        let old = core.site_storage().unwrap().saved.unwrap();
+        let page = old.claim_apple_webkit().unwrap();
+        core.change_site_storage(Some(old.id()), true).unwrap();
+        let current = active(&core).unwrap();
+        assert_ne!(old.id(), current);
+        assert!(
+            core.clear_retired_sites_with_apple_webkit(|_| panic!("view still alive"))
+                .is_err()
+        );
+        drop(page);
+        assert!(core.clear_retired_sites().is_err());
+        assert!(
+            core.clear_retired_sites_with_apple_webkit(|id| {
+                assert_eq!(id, old.id());
+                anyhow::bail!("OS store is busy")
+            })
+            .is_err()
+        );
+        drop(core);
+        let reopened = Session::managed(dir.path(), vault).unwrap();
+        assert!(reopened.site_storage().unwrap().needs_cleanup);
+        let removed = std::cell::Cell::new(None);
+        reopened
+            .clear_retired_sites_with_apple_webkit(|id| {
+                removed.set(Some(id));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(removed.get(), Some(old.id()));
+        assert_eq!(active(&reopened), Some(current));
+        assert!(!reopened.site_storage().unwrap().needs_cleanup);
+        assert!(old.claim_apple_webkit().is_err());
     }
 
     #[test]
