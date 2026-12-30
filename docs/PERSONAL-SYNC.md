@@ -148,7 +148,11 @@ If the server’s identity changes or part of its history disappears, Mellow Nex
 
 The clock starts when this device begins saving the edit and stops when the last reply arrives. That includes the return trip. A reply means the browser drew the revision number in its sidebar. It can’t tell you when the screen showed the change or whether the tab was visible. Use a camera to measure the delay between the gesture and the visible change.
 
-Only the latest edit is measured. A hidden sidebar can reply when you reveal it if the revision is still current. A later edit can replace a revision before every sidebar draws it. The check stops after two minutes or when this device disconnects. You can also choose **Stop check** on each device. The relay forwards the timing signals without saving them. Isolated Spaces don’t take part.
+**Check sync timing** shows only the latest local edit. To review several edits, choose **Copy timing report** before the check ends. Paste the report into a text editor or spreadsheet. It lists up to 32 recent edits from this device in order, even those with no replies. Each row gives the revision, reply count, slowest time and each viewer’s time in milliseconds. `V1 82` means the first viewer replied in 82 ms. The same viewer number means the same device within one report. A new copy can number them differently. The report leaves out device IDs, tab names and addresses.
+
+**Unconfirmed** means this device hasn’t received a revision number for that edit. A dash means no reply arrived before you copied the report. A hidden sidebar can reply when you reveal it if the revision is still current. A later edit can replace a revision before every sidebar draws it. Wait for replies between edits to measure each one.
+
+The check stops after two minutes or when this device disconnects. You can also choose **Stop check** on each device. Stopping clears the readings in Mellow Next. Anything you copied stays on your clipboard. The relay forwards the timing signals without saving them. Isolated Spaces don’t take part.
 
 ### Copy local tabs into sync
 

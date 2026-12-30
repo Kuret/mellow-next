@@ -23,7 +23,7 @@ The first PC and first phone to join keep their slots for the rest of the test. 
 
 On both devices, open an ordinary Space and choose **Sync → Check sync timing → Start 2-minute check**. Leave both sidebars open. On the PC, select a tab, press **F2** and change the name. Once the new name appears on the phone, open **Check sync timing** again on the PC. Look for **1 reply**. Repeat in the other direction.
 
-The [reading](PERSONAL-SYNC.md#check-when-other-devices-draw-an-edit) includes the return trip. A hidden sidebar waits to reply. Each new edit replaces the previous reading.
+The [reading](PERSONAL-SYNC.md#check-when-other-devices-draw-an-edit) includes the return trip. A hidden sidebar waits to reply. To save several readings, choose **Copy timing report** before the check ends. Each device can copy its own last 32 local edits, including any without replies.
 
 ## Resolve two offline edits
 

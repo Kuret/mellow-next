@@ -310,6 +310,8 @@ On a private X11 display, [the reply test](BUILD.md#time-windows-under-wine-with
 
 On Hyprland and Sway, two browsers took turns renaming a tab while showing a Chromium or Gecko page. A covered sidebar sent its reply after Finder closed. Stopping the check left the next edit without a reply. Neither page reloaded.
 
+The [Sway check](../scripts/browser-smoke.py) copied a report with two readings on each engine. Both reports kept a reply delayed by over a second and left out the page title and address. The [Android test](../android/app/src/test/java/app/mellownext/lab/BrowserActivityTest.kt) copied the same report the core returned and confirmed that stopping the check cleared the readings in the browser.
+
 A Compose test on Robolectric also waited to reply while the sidebar was closed or covered. Two Kotlin clients and one Swift client exchanged edits in both directions. The Swift test called the draw handler directly. Verify the [display timing](HARDWARE.md#measure-what-the-user-sees) separately on hardware.
 
 ### Windows under Wine with Linux
