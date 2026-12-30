@@ -85,6 +85,11 @@ impl Inbox {
     pub fn receive(&self) -> Option<Destination> {
         self.receiver.try_recv().ok()
     }
+    /// A lock forgets links nobody has seen. Nothing else may: the launcher
+    /// was told they arrived and never sends them again.
+    pub fn forget(&self) {
+        while self.receive().is_some() {}
+    }
     /// Called only after taking the session's exclusive writer lock.
     pub fn listen(&mut self, data: &Path, profile: Option<&Path>) -> Result<()> {
         ensure!(self.server.is_none());
@@ -192,6 +197,25 @@ mod tests {
         for _ in 0..CAPACITY {
             assert_eq!(inbox.receive().unwrap().url, URL);
         }
+        assert!(inbox.receive().is_none());
+    }
+
+    #[test]
+    fn an_accepted_link_waits_for_a_busy_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut inbox = Inbox::default();
+        inbox.listen(root, None).unwrap();
+        // A profile change reads nothing while it runs and may not empty
+        // the queue when it ends. The launcher has already been told yes.
+        forward(root, None, URL).unwrap();
+        forward(root, None, URL).unwrap();
+        assert_eq!(inbox.receive().unwrap().url, URL);
+        // Only a lock drops what is left. The endpoint keeps listening.
+        inbox.forget();
+        assert!(inbox.receive().is_none());
+        forward(root, None, URL).unwrap();
+        assert_eq!(inbox.receive().unwrap().url, URL);
         assert!(inbox.receive().is_none());
     }
 

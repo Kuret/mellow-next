@@ -382,6 +382,7 @@ impl Browser {
             if self.core.is_isolated() && self.parked.contains_key(&None) {
                 self.close_partition(cx);
             } else {
+                self.inbox.forget();
                 self.drop_all(cx);
             }
             return;
@@ -613,7 +614,6 @@ impl Browser {
         self.leave_partitions(cx);
         self.release_gate(cx);
         self.preview = None;
-        while self.inbox.receive().is_some() {}
         for (_, mut page) in self.pages.drain() {
             page.retire(cx);
         }

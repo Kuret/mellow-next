@@ -240,6 +240,9 @@ impl Browser {
     }
 
     pub(super) fn install_profile(&mut self, core: Arc<Session>, cx: &mut Cx) {
+        // Every page, offer and draft of the old profile ends here. A link
+        // that arrived during the change was never opened. It stays queued
+        // and becomes a Preview once this profile is ready.
         self.drop_all(cx);
         let old = std::mem::replace(&mut self.core, core);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
