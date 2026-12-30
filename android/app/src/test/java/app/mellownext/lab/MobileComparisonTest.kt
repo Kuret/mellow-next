@@ -579,6 +579,43 @@ class MobileComparisonTest {
     }
 
     @Test
+    fun resizingWhileTheOtherPaneAnswersCannotReplayAnOldTap() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            touch(MotionEvent.ACTION_DOWN, 120f, 60f)
+            touch(MotionEvent.ACTION_UP, 120f, 60f)
+            pair.reply(1)
+            assertEquals(1, receivers[0].queries.size)
+
+            val width = MeasureSpec.makeMeasureSpec(300, MeasureSpec.EXACTLY)
+            val height = MeasureSpec.makeMeasureSpec(250, MeasureSpec.EXACTLY)
+            views[0].measure(width, height)
+            views[0].layout(0, 0, 300, 250)
+            assertEquals(ComparisonPause.LAYOUT, pair.reason)
+            assertTrue(native.all { it.touches.isEmpty() })
+
+            pair.link(1)
+            touch(MotionEvent.ACTION_DOWN, 120f, 60f)
+            touch(MotionEvent.ACTION_UP, 120f, 60f)
+            pair.reply(1)
+            assertEquals(2, receivers[0].queries.size)
+            pair.reply(0) // The old answer must not satisfy the new query.
+            assertTrue(native.all { it.touches.isEmpty() })
+            pair.reply(0)
+            pair.reply(1)
+            pair.reply(0)
+            assertNull(pair.reason)
+            native.forEach { child ->
+                assertEquals(
+                    listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP),
+                    child.touches.map { it.first },
+                )
+            }
+            assertTrue(receivers.all { it.queries.isEmpty() })
+            close()
+        }
+    }
+
+    @Test
     fun aFlickCanStartOnTheReleaseButNeverTurnsIntoAnUncheckedTap() = exercise { pair ->
         with(SwipeViews(pair)) {
             touch(MotionEvent.ACTION_DOWN, 168f, 100f)
