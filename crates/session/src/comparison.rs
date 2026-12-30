@@ -132,10 +132,17 @@ impl From<Instruction> for ComparisonStep {
 }
 
 #[derive(Clone, uniffi::Record)]
+pub struct ComparisonPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, uniffi::Record)]
 pub struct ComparisonBatch {
     pub leader: i32,
     pub problem: Option<i32>,
     pub reason: Option<ComparisonPause>,
+    pub mismatch_point: Option<ComparisonPoint>,
     pub steps: Vec<ComparisonStep>,
 }
 
@@ -153,6 +160,10 @@ impl ComparisonInput {
             leader: replay.leader() as i32,
             problem: replay.stopped().map(|s| s.pane as i32),
             reason: replay.stopped().map(|s| s.reason.into()),
+            mismatch_point: replay.mismatch_point().map(|at| ComparisonPoint {
+                x: f64::from(at.x) / f64::from(u16::MAX),
+                y: f64::from(at.y) / f64::from(u16::MAX),
+            }),
             steps: instructions.into_iter().map(Into::into).collect(),
         }
     }
@@ -277,6 +288,24 @@ mod tests {
             }),
         }
         .json()
+    }
+    #[test]
+    fn mismatch_reports_the_source_point_until_the_view_changes() {
+        let input = ComparisonInput::new(true);
+        let source = input.gesture(1, ComparisonAction::Press, 0.4, 0.6, 0, 0);
+        let target = input.answer(1, answer(&source.steps[0]));
+        let q = Probe::parse(target.steps[0].question.as_ref().unwrap()).unwrap();
+        let blocked = input.answer(0, Reply::stopped(q.id, Reason::Control).json());
+        assert_eq!(blocked.reason, Some(ComparisonPause::Control));
+        assert_eq!(blocked.problem, Some(0));
+        assert_eq!(blocked.leader, 1);
+        assert!(blocked.steps.is_empty());
+        let mark = blocked.mismatch_point.unwrap();
+        assert!((mark.x - 0.4).abs() < 0.0001);
+        assert!((mark.y - 0.6).abs() < 0.0001);
+        let resized = input.invalidate(1, true);
+        assert_eq!(resized.reason, blocked.reason);
+        assert!(resized.mismatch_point.is_none());
     }
     #[test]
     fn only_a_real_pair_of_answers_can_release_input() {
