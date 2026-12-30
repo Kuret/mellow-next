@@ -5,6 +5,9 @@ pub use apple::Storage;
 #[cfg(not(all(target_os = "macos", feature = "mac-webkit-tabs")))]
 pub use mellow_host::SiteData as Storage;
 
+#[cfg(any(test, all(target_os = "macos", feature = "mac-webkit-tabs")))]
+mod native;
+
 mod capture;
 pub mod comparison;
 pub use capture::{Capture, CaptureStage};
