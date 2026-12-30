@@ -49,19 +49,26 @@ struct Seat {
     #[serde(default)]
     grid: Id,
     tree: Pane,
-    /// A pair ends with its tab and leaves no layout to compare. Only the
-    /// exact tombstones of that close show that its sibling stayed alone.
+    /// A two-pane split disappears on close. Only rebuild it if the
+    /// close of this tab and grid accounts for all new tombstones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    alone: Option<Id>,
+    before_close: Option<[u8; 32]>,
 }
 
-fn tombstones(tab: Id, closed: &BTreeSet<Id>) -> Id {
-    let bytes: Vec<u8> = closed.iter().flat_map(|id| id.into_bytes()).collect();
-    Id::new_v5(&tab, &bytes)
+// The set can cover years of browsing. Stream the IDs in their stable
+// order instead of cloning the whole set to append two elements.
+fn earlier_closes(model: &Model, tab: Id, grid: Id) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut stamp = Sha256::new();
+    for &id in &model.closed {
+        if id != tab && id != grid {
+            stamp.update(id.as_bytes());
+        }
+    }
+    stamp.finalize().into()
 }
 
-/// Put a restored tab where the old one was. Its pane and the divider that
-/// collapsed with it get new IDs. Every other pane and divider keeps its own.
+// Only the missing pane and its immediate divider get new identities.
 fn rebind(tree: &mut Pane, old: Id, fresh: Id) -> Option<Id> {
     let Pane::Split {
         divider,
@@ -72,30 +79,19 @@ fn rebind(tree: &mut Pane, old: Id, fresh: Id) -> Option<Id> {
     else {
         return None;
     };
-    let mut seated = false;
-    let mut roots = [Id::nil(); 2];
-    for (root, side) in roots.iter_mut().zip([first, second]) {
-        *root = match &mut **side {
-            Pane::Tab { pane, tab } if *tab == old => {
-                seated = true;
-                *tab = fresh;
-                *pane = Id::new_v5(&fresh, b"restored-pane-v1");
-                *pane
-            }
-            Pane::Tab { pane, .. } => *pane,
-            Pane::Split { divider, .. } => *divider,
+    let leaf = [first.as_mut(), second.as_mut()]
+        .into_iter()
+        .find(|side| matches!(side, Pane::Tab { tab, .. } if *tab == old));
+    if let Some(side) = leaf {
+        *side = Pane::Tab {
+            tab: fresh,
+            pane: Id::new_v5(&fresh, b"restored-pane-v1"),
         };
+        *divider = Id::new_v5(&root(first), root(second).as_bytes());
+    } else {
+        rebind(first, old, fresh).or_else(|| rebind(second, old, fresh))?;
     }
-    if seated {
-        *divider = Id::new_v5(&roots[0], roots[1].as_bytes());
-        return Some(*divider);
-    }
-    let Pane::Split { first, second, .. } = tree else {
-        return None;
-    };
-    rebind(first, old, fresh)
-        .or_else(|| rebind(second, old, fresh))
-        .map(|_| root(tree))
+    Some(*divider)
 }
 
 fn root(tree: &Pane) -> Id {
@@ -154,16 +150,13 @@ impl ClosedTab {
             .grids
             .iter()
             .find(|(_, grid)| grid.tree.contains(id))
-            .map(|(grid, found)| {
-                let pair = matches!(found.tree.clone().detach(id), Some(Pane::Tab { .. }));
+            .map(|(&grid, found)| {
+                let pair = matches!(&found.tree, Pane::Split { first, second, .. }
+                    if matches!(**first, Pane::Tab { .. }) && matches!(**second, Pane::Tab { .. }));
                 Seat {
-                    grid: *grid,
+                    grid,
                     tree: found.tree.clone(),
-                    alone: pair.then(|| {
-                        let mut closed = model.closed.clone();
-                        closed.extend([id, *grid]);
-                        tombstones(id, &closed)
-                    }),
+                    before_close: pair.then(|| earlier_closes(model, id, grid)),
                 }
             });
         self
@@ -185,7 +178,9 @@ impl ClosedTab {
                     .then_some((seat.grid, Some(grid.revision)))?
             }
             Pane::Tab { tab, .. } => {
-                if seat.alone != Some(tombstones(old, &model.closed))
+                if !model.closed.contains(&old)
+                    || !model.closed.contains(&seat.grid)
+                    || seat.before_close != Some(earlier_closes(model, old, seat.grid))
                     || model.space_of(tab) != Some(space)
                     || model.grids.values().any(|grid| grid.tree.contains(tab))
                 {
