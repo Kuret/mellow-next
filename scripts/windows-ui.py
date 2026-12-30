@@ -23,6 +23,7 @@ from x11_test import (
     check_menu,
     check_site_data,
     check_wheel,
+    client_rect,
     locate,
     start_x,
 )
@@ -475,7 +476,25 @@ def check_window(options, start, env, root):
             # The first shortcut must work immediately after the tools close.
             navigate("ctrl+l", ridge, b"Tools ridge", (61, 130, 92))
             navigate("ctrl+l", lake, b"Tools lake", (55, 91, 128))
-            print("Navigated twice after closing Developer Tools three times.")
+            # The browser can close a native shell that never processes
+            # input. Exercise the tools window's own message loop too.
+            key("F12")
+            tool = wait_for(tools_window, 25).split()[0].decode()
+            x, y, w, h = client_rect(tool)
+
+            def focus_tools():
+                checked("xdotool", "mousemove", str(x + w // 3), str(y + h // 3), "click", "1")
+                return checked("xdotool", "getwindowfocus", "getwindowname").startswith(b"DevTools - ")
+
+            wait_for(focus_tools)
+            key("ctrl+w")
+            wait_for(lambda: not tools_window())
+            wait_for(
+                lambda: checked("xdotool", "getwindowfocus", "getwindowname")
+                .startswith(b"Tools lake")
+            )
+            navigate("ctrl+l", ridge, b"Tools ridge", (61, 130, 92))
+            print("Developer Tools accepted a click and Ctrl+W. Ctrl+L still worked in the browser.")
         key("alt+F4")
         wait_closed(12)
         return
