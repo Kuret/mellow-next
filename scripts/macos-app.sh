@@ -8,11 +8,12 @@ if [[ $(uname -s) != Darwin ]]; then
 fi
 
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
-features=()
+# The system's Bash 3.2 treats an empty array as unset under nounset.
+build_args=(build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay)
 if [[ ${MELLOW_WITH_WEBKIT:-0} == 1 ]]; then
-    features+=(--features mellow-desktop/mac-webkit)
+    build_args+=(--features mellow-desktop/mac-webkit)
 fi
-cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay "${features[@]}"
+cargo "${build_args[@]}"
 mkdir -p target/dist
 build=$(mktemp -d "$PWD/target/dist/mac.XXXXXXXX")
 app="$build/Mellow Next.app"
