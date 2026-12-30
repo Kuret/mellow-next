@@ -82,8 +82,8 @@
     switch value {
     case .blocked: return "Blocked"
     case .allowed: return "Allowed"
-    case .directAllowed: return "Only the direct request was allowed"
-    case .redirectAllowed: return "Only the redirected request was allowed"
+    case .directAllowed: return "Only the direct request got through"
+    case .redirectAllowed: return "Only the redirected request got through"
     case .waiting: return "Incomplete"
     case .unavailable: return "Unavailable"
     case .invalid: return "Inconclusive"
@@ -95,10 +95,10 @@
     switch error {
     case .space: return "The browser couldn’t switch Spaces."
     case .store: return "The browser used an unexpected site data store."
-    case .tab: return "A tab did not open or close as expected."
+    case .tab: return "A tab didn’t open or close as expected."
     case .page: return "WebKit couldn’t load the test page."
-    case .timeout: return "The page did not report its results within 45 seconds."
-    case .mismatch: return "The site data did not match the expected values."
+    case .timeout: return "The page didn’t report its results within 45 seconds."
+    case .mismatch: return "The site data didn’t match the expected values."
     case .cleanup: return "WebKit couldn’t remove a test store."
     case .origin: return "The local test site couldn’t reopen on the same port."
     case .busy: return "A check is already running in another window."
@@ -153,7 +153,7 @@
         case .success(.passed): lines.append("Form privacy · Passed")
         case .success(.sharedResult):
           lines.append(
-            "Form privacy · The receipt was marked for sharing or the shared address changed too soon."
+            "Form privacy · The engine marked the receipt for sharing or the shared address changed before the next link."
           )
         case .failure(let error): lines.append("Form privacy · \(checkExplanation(error))")
         default: lines.append("Form privacy · Incomplete")
