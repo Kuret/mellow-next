@@ -3060,10 +3060,10 @@ def exercise_sidebar_timing(root, mixed):
         def press(name):
             checked("wtype", "-k", name, "-s", "280")
 
-        def read(peer, name):
+        def read(peer, name, region=None):
             r = peer.get()["rect"]
             raw = checked(
-                "grim", "-s", "2", "-g", f"{r['x']},{r['y']} {WIDTH}x760", "-"
+                "grim", "-s", "2", "-g", region or f"{r['x']},{r['y']} {WIDTH}x760", "-"
             )
             if folder := os.getenv("MELLOW_TIMING_SCREENS"):
                 (Path(folder) / f"{name}.png").write_bytes(raw)
@@ -3091,13 +3091,25 @@ def exercise_sidebar_timing(root, mixed):
             for client in (left, right):
                 client.title(title + " · Mellow Next")
 
+        def drawn(peer, title):
+            # Crop the first sidebar row. Window title and the address bar
+            # can already show the new name while that row is still old.
+            r = peer.get()["rect"]
+            region = f"{r['x'] + 40},{r['y'] + 118} 149x44"
+            needle = re.sub(r"[^a-z]", "", title.lower())
+            wait(
+                title,
+                lambda: needle in re.sub(r"[^a-z]", "", read(peer, title, region)),
+            )
+
         for peer in (left, right):
             check(peer)
             expect(peer, "start", r"start 2.minute check")
             press("Return")
             expect(peer, "active", r"sync check")
-        for sender, name in [(left, "Sand martin"), (right, "Little tern")]:
+        for sender, name in [(left, "Sand martin"), (right, "Cape robin")]:
             rename(sender, name)
+            drawn(right if sender is left else left, name)
             check(sender)
             expect(sender, "result", r"1\s*of\s*1\s*replied.*slowest\s*[0-9]+\s*ms")
             press("Escape")
@@ -3109,7 +3121,7 @@ def exercise_sidebar_timing(root, mixed):
             press("Return")
             report = checked("wl-paste", "--no-newline").decode()
             rows = [r.split("\t") for r in report.splitlines() if re.match(r"[0-9]+\t", r)]
-            assert all(t not in report for t in (base, "Oystercatcher", "Sand martin"))
+            assert all(t not in report for t in (base, "Oystercatcher", "Sand martin", "Cape robin"))
             return rows
 
         # The observer's Finder covers the sidebar. The revision is applied
