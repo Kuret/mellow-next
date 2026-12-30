@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import release_gecko
+from release_desktop import check_distribution
 from wayland_test import checked, headless_display, wait_for, windows
 
 sys.path.insert(0, str(Path(__file__).parent / "tests"))
@@ -213,9 +214,11 @@ def main():
                 subprocess.run(
                     build, cwd=ROOT, env={**os.environ, **channel}, check=True
                 )
+                app = ROOT / "target/release/mellow-desktop"
+                check_distribution(app, "preview", 1, authority.root.read_bytes())
                 download = inspect(
                     work,
-                    ROOT / "target/release/mellow-desktop",
+                    app,
                     server,
                     package,
                     args.screenshots,

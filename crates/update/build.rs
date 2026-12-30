@@ -67,5 +67,17 @@ fn main() {
                     })),
         "Use signed public TUF root metadata."
     );
-    fs::write(out,format!("Some(Distribution {{ channel: Channel::{channel}, build: {number}, base: {url:?}, root: {raw:?} }})")).unwrap();
+    // The release builder can check the channel, build number and exact
+    // public root in a linked executable without having to run that build.
+    let prefix = format!("MellowRelease/v1/{track}/{number}/{}\n", raw.len());
+    let record = format!("{prefix}{raw}");
+    fs::write(
+        out,
+        format!(
+            "Some(Distribution {{ channel: Channel::{channel}, build: {number}, \
+             base: {url:?}, root: {record:?}.split_at({}).1 }})",
+            prefix.len()
+        ),
+    )
+    .unwrap();
 }
