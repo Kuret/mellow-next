@@ -17,6 +17,10 @@ pub(super) fn options(args: &[String]) -> Result<(&[String], Option<&Path>)> {
             path.is_absolute(),
             "Use an absolute path for daily backups."
         );
+        ensure!(
+            !value.chars().any(char::is_control),
+            "Use a daily backup directory without control characters."
+        );
         return Ok((&args[..args.len() - 2], Some(path)));
     }
     Ok((args, None))
@@ -49,9 +53,9 @@ pub(super) fn watch(log: &Log, db: &Path, root: Option<&Path>) {
                 Ok(Err(err)) => Some(format!(
                     "Daily backup failed. The relay will retry in 15 minutes. {err:#}"
                 )),
-                Err(_) => {
-                    Some("Daily backup stopped. The relay will retry in 15 minutes.".to_owned())
-                }
+                Err(_) => Some(
+                    "Daily backup did not finish. The relay will retry in 15 minutes.".to_owned(),
+                ),
             };
             if let Some(text) = &message
                 && message != previous

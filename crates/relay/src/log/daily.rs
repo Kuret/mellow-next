@@ -256,7 +256,7 @@ impl Log {
                 && db
                     .prepare("SELECT 1 FROM server WHERE singleton=1 AND id=?")?
                     .exists([server.to_string()])?,
-            "The relay database changed. Check it before making a daily backup."
+            "The live database does not match this relay. Check it before making a daily backup."
         );
         let mut folder = Folder::open(root, server)?;
         let Some(slot) = recovery(&db)? else {

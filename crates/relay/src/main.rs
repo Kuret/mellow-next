@@ -38,7 +38,7 @@ async fn main() -> Result<()> {
         [cmd, dir] if cmd == "list-backups" => {
             ensure!(
                 !dir.chars().any(char::is_control),
-                "Use a backup path without control characters."
+                "Use a daily backup directory without control characters."
             );
             for copy in Log::list_daily_backups(Path::new(dir))? {
                 println!("{}", copy.display());

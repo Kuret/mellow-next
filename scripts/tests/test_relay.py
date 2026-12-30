@@ -178,6 +178,10 @@ class PersonalRelay(unittest.TestCase):
                     command = ["service-unit"]
                 self.assertNotIn(b"--daily-backups", self.invoke(*command))
                 self.invoke(*command, "--daily-backups", "relative", fail=True)
+                bad = self.root / "private\npath"
+                bad.mkdir(mode=0o700, exist_ok=True)
+                self.invoke(*command, "--daily-backups", bad, fail=True)
+                self.invoke("list-backups", bad, fail=True)
                 self.invoke(*command, "--daily-backups", target / "missing", fail=True)
                 unit = self.invoke(*command, "--daily-backups", target)
                 self.check_service(unit)
