@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign a trusted personal Windows build with a certificate from the Windows store."""
+"""Sign a trusted personal Windows build with a certificate from the Personal store."""
 
 import argparse
 import hashlib

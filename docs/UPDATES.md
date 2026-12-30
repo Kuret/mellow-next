@@ -87,6 +87,19 @@ python3 -B scripts/test-android-stable.py
 
 The [test](../scripts/test-android-stable.py) signs both a release build and a debug build with the same temporary Android key. It checks that the release tool rejects a missing fingerprint, a different signer, a debug APK and a different public root. It then verifies the signed release with the matching certificate and root. Discard these test builds. They can’t update an installation that uses your regular signing key.
 
+### Check a stable Windows release
+
+On x64 Linux, use the [Windows cross-build setup](BUILD.md#windows-and-macos), OpenSSL and [osslsigncode](https://github.com/mtrojnar/osslsigncode) 2.9. Leave `MELLOW_TRIAL` and the four release variables unset. Run this separately from other Windows builds.
+
+```sh
+cargo build --locked --release -p mellow-update
+python3 -B scripts/test-windows-stable.py
+```
+
+The [test](../scripts/test-windows-stable.py) makes a fresh Windows build, creates disposable signing keys and starts a local [timestamp service](https://docs.openssl.org/3.5/man1/openssl-ts/). It uses the same staging and release checks as a real build. It signs with osslsigncode on Linux. It leaves the system trust store alone and never installs or publishes a package.
+
+Before a release, sign the files on Windows with SignTool and the intended certificate. Check both engines on native Windows and confirm that the sandboxed Chromium helper starts.
+
 ### Check both engine upgrades
 
 Use the personal Linux package built with both engines. Install bubblewrap with working user namespaces. Allow disk space for a second Gecko source tree, both versions of Chromium and temporary profiles. The [older Gecko fixture](../scripts/tests/prior_gecko.py) uses the [Mozilla 162.0.1 archives](https://archive.mozilla.org/pub/firefox/releases/162.0.1/) in a separate build directory. The [CEF fixture](../scripts/tests/release_patch.py) checks a pinned SHA-256 before extracting the [earlier Chromium client](https://cef-builds.spotifycdn.com/index.html). Neither older runtime belongs in a release.
@@ -185,6 +198,32 @@ apksigner sign --ks "$STORE" --ks-key-alias "$ALIAS" \
 Add `--android-cert-sha256 "$FINGERPRINT"` to the [release command](#prepare-a-channel) with `--channel stable` and `--package "$STAGE/Mellow-Next-Personal.apk"`. Use the same build number and public root file as the APK. The check accepts the fingerprint with or without colons.
 
 Before signing the update metadata, the [release tool](../scripts/release_android.py) verifies the APK signature and certificate, the release channel, and the public root in each native updater. It rejects debug, test-only and split APKs. It checks the APK and each native library for [16 KB alignment](https://developer.android.com/guide/practices/page-sizes) on ARM64 and x86-64. Test the upgrade over the previous release on hardware before publishing.
+
+### Sign the Windows ZIP
+
+Set the four [release variables](#prepare-a-channel), choose `stable` and build a [personal Windows ZIP](BUILD.md#windows-and-macos) with both engines. Record the SHA-256 digest of `Mellow-Next-Windows.zip` on the build host. Keep it with the trusted build records, separate from the ZIP.
+
+On Windows, use a private NTFS staging directory and the Windows SDK [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool). Your code signing certificate must be available in the current user’s Personal store. Export **only the public certificate** as a DER file. Set `$Certificate` to that file and `$SignTool` to the full path of `signtool.exe`. Supply the original ZIP digest in `$Digest`, the public update root in `$Root` and the HTTPS address of your RFC 3161 service in `$Timestamp`.
+
+```powershell
+python scripts/sign-windows.py --archive .\Mellow-Next-Windows.zip `
+  --sha256 $Digest --root $Root --build 42 --signtool $SignTool `
+  --certificate $Certificate --timestamp $Timestamp --out .\staging
+(Get-FileHash -Algorithm SHA256 $Certificate).Hash
+```
+
+The script writes `Mellow-Next-Personal-Windows.zip` in the output directory. The last command prints the SHA-256 fingerprint of the public certificate.
+
+Use the same build number throughout. The [signing script](../scripts/sign-windows.py) checks the ZIP digest, update settings, file list and CEF helper before signing copies of ten files. It leaves the Microsoft D3D compiler and Mozilla’s binaries intact. The [CEF bootstrap](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/libcef_dll/bootstrap/bootstrap_win.cc#L163-L187) checks that `mellowcef.exe`, `mellowcef.dll` and `chrome_elf.dll` share a primary signer. SignTool selects the certificate by thumbprint and uses SHA-256 for the file digest and the timestamp digest.
+
+On the Linux release host, use [osslsigncode](https://github.com/mtrojnar/osslsigncode) 2.9. Set `FINGERPRINT` to the SHA-256 fingerprint of the trusted public certificate and `ROOTS` to a PEM file with the trusted code signing and timestamp roots. Add these arguments to the [release command](#prepare-a-channel) and select `--channel stable`.
+
+```sh
+--package "$STAGING/Mellow-Next-Personal-Windows.zip" \
+--windows-cert-sha256 "$FINGERPRINT" --windows-ca "$ROOTS"
+```
+
+The [release check](../scripts/release_windows.py) requires a single verified signature from that certificate and a verified SHA-256 timestamp on each of the ten files. It also checks the vendor binaries, the build number, channel and exact public update root before signing the update metadata.
 
 ### Verify an archive from the command line
 
