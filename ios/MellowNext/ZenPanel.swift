@@ -4,6 +4,8 @@ struct ZenPanel: View {
   let browser: Browsing
   @State private var current = Set<String>()
   @State private var deleteCopy = false
+  @State private var addTabs = false
+  private var adding: Bool { browser.zenAdding != nil }
 
   @ViewBuilder private func collected(_ millis: UInt64?) -> some View {
     if let millis, millis < 253_402_300_800_000 {
@@ -12,6 +14,35 @@ struct ZenPanel: View {
           date: .long, time: .shortened)
       )
       .foregroundStyle(.secondary)
+    }
+  }
+
+  // A protected Space never opens the system picker. Its files come from
+  // the ordinary review.
+  @ViewBuilder private func addOpenTabs(hint: Bool = false) -> some View {
+    let offered = browser.zenFiles.count == 1 && !browser.protectedSpace
+    if hint || offered {
+      Section {
+        if hint {
+          Text(
+            "The only new tabs were pinned in Zen. Zen may have saved ordinary tabs in a separate session file."
+          )
+        }
+        if offered {
+          if adding {
+            ProgressView()
+          } else {
+            Button("Add open tabs…") { addTabs = true }
+          }
+          if let problem = browser.zenProblem { Text(problem) }
+        }
+      } footer: {
+        if offered {
+          Text(
+            "Optional. Choose a copy of sessionstore.jsonlz4 from the same Zen profile. The file can be in another folder."
+          )
+        }
+      }
     }
   }
 
@@ -51,7 +82,7 @@ struct ZenPanel: View {
       if let target = report.destination {
         LabeledContent("Destination", value: target)
       }
-      Section("Choose what to import") {
+      Section {
         ForEach(report.sources.indices, id: \.self) { i in
           let source = report.sources[i]
           Button {
@@ -65,9 +96,14 @@ struct ZenPanel: View {
               Spacer()
               Image(systemName: "chevron.right").foregroundStyle(.secondary)
             }
-          }
+          }.disabled(adding)
         }
+      } header: {
+        Text("Choose what to import")
+      } footer: {
+        if browser.zenFiles.count == 2 { Text("These numbers include tabs from the session file.") }
       }
+      addOpenTabs()
     }
   }
 
@@ -109,17 +145,13 @@ struct ZenPanel: View {
       }
       if !browser.separate && report.protectedNote != nil && !browser.zenFiles.isEmpty {
         Section {
-          NavigationLink("Review in a protected Space") { destinations }
+          NavigationLink("Review in a protected Space") { destinations }.disabled(adding)
         } footer: {
           Text("For containers, open an isolated Space and choose Import from Zen there.")
         }
       }
       // With a session file the open tabs were read, so the hint is stale.
-      if report.onlyPins && report.openTabs == nil {
-        Text(
-          "The only new tabs were pinned in Zen. Zen may have saved ordinary tabs in a separate session file."
-        )
-      }
+      addOpenTabs(hint: report.onlyPins && report.openTabs == nil)
       ForEach(report.pins, id: \.tab) { pin in
         Section("Which address should this pin keep?") {
           addressChoice(pin, latest: false)
@@ -135,7 +167,10 @@ struct ZenPanel: View {
           Text(
             "Importing saves your current sidebar as the recovery copy and replaces any earlier copy. Use synthetic data only."
           )
-          Button("Import") { browser.importZen(current) }
+          // A choice made before a second file was added applies only to
+          // a pin that is still in this review.
+          Button("Import") { browser.importZen(current.intersection(report.pins.map(\.tab))) }
+            .disabled(adding)
         }
       }
     }
@@ -187,13 +222,19 @@ struct ZenPanel: View {
     }
   }
 
-  @ViewBuilder var body: some View {
+  @ViewBuilder private var content: some View {
     switch browser.transfer {
     case .review(let report):
       if report.sources.isEmpty { review(report).id(report.ticket) } else { sources(report) }
     case .previous(let saved): previous(saved)
     case .problem(let error): Text(error).padding(25)
     case .loading, nil: ProgressView()
+    }
+  }
+
+  var body: some View {
+    content.fileImporter(isPresented: $addTabs, allowedContentTypes: [.data]) {
+      browser.addZenTabs($0)
     }
   }
 }

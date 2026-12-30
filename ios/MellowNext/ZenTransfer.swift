@@ -110,6 +110,8 @@ enum ZenTransfer: Sendable {
 extension Browsing {
   func cancelTransfer() {
     zenFiles = []
+    zenAdding = nil
+    zenProblem = nil
     if case .review(let report) = transfer { session.cancelZen(ticket: report.ticket) }
     transfer = nil
   }
@@ -131,6 +133,7 @@ extension Browsing {
     _ files: [URL]?, work: @escaping @Sendable (Session) -> ZenTransfer
   ) {
     let id = UUID()
+    zenProblem = nil
     transfer = .loading(id)
     write(work) { [weak self, session] result in
       guard let self, case .loading(id) = self.transfer, self.sheet == .importZen, !self.side.locked
@@ -139,7 +142,7 @@ extension Browsing {
         return
       }
       // A protected Space receives its files from the ordinary review and
-      // keeps no reference to them.
+      // never asks for more, so it keeps no reference to them.
       if case .review = result {
         if let files, !protectedSpace { zenFiles = files }
       } else {
@@ -149,8 +152,45 @@ extension Browsing {
     }
   }
 
+  /// The first review and its pin choices stay on screen while the second
+  /// file is read. A cancelled picker, a wrong file or a failed read leaves
+  /// them as they were.
+  func addZenTabs(_ picked: Result<URL, Error>) {
+    guard sheet == .importZen, !side.locked, preview == nil, !protectedSpace, zenAdding == nil,
+      zenFiles.count == 1, case .review(let shown) = transfer
+    else { return }
+    guard case .success(let file) = picked, file.isFileURL else {
+      zenProblem = "Couldn’t open the selected session file."
+      return
+    }
+    let files = zenFiles + [file]
+    // The session keeps a review only while it has something to import or
+    // choose. Nothing else can be replaced in place.
+    let replacing = shown.canImport || !shown.sources.isEmpty ? shown.ticket : nil
+    let id = UUID()
+    zenAdding = id
+    zenProblem = nil
+    write({ ZenTransfer.read(files, replacing: replacing, session: $0) }) {
+      [weak self, session] result in
+      guard let self, zenAdding == id, sheet == .importZen, !side.locked,
+        case .review(let current) = transfer, current.ticket == shown.ticket
+      else {
+        if case .review(let report) = result { session.cancelZen(ticket: report.ticket) }
+        return
+      }
+      zenAdding = nil
+      switch result {
+      case .review:
+        zenFiles = files
+        transfer = result
+      case .problem(let message): zenProblem = message
+      case .loading, .previous: break
+      }
+    }
+  }
+
   func selectZenSource(_ index: Int) {
-    guard sheet == .importZen, !side.locked, case .review(let review) = transfer,
+    guard sheet == .importZen, !side.locked, zenAdding == nil, case .review(let review) = transfer,
       review.sources.indices.contains(index), let choice = UInt32(exactly: index)
     else { return }
     let ticket = review.ticket
@@ -165,7 +205,7 @@ extension Browsing {
   }
 
   func protectZen(_ entry: ProtectedEntry? = nil) {
-    guard sheet == .importZen, !side.locked, let access, !zenFiles.isEmpty,
+    guard sheet == .importZen, !side.locked, zenAdding == nil, let access, !zenFiles.isEmpty,
       case .review(let report) = transfer, report.protectedNote != nil
     else { return }
     let files = zenFiles
@@ -175,7 +215,9 @@ extension Browsing {
   }
 
   func importZen(_ current: Set<String>) {
-    guard sheet == .importZen, case .review(let review) = transfer, review.canImport else { return }
+    guard sheet == .importZen, zenAdding == nil, case .review(let review) = transfer,
+      review.canImport
+    else { return }
     let ticket = review.ticket
     transfer = nil
     sheet = nil

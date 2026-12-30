@@ -416,6 +416,7 @@ func exerciseBrowser() async throws {
   try await exerciseUploadReview()
   try await exerciseAddressMoves()
   try await exerciseZenPartitions()
+  try await exerciseZenOpenTabs()
   try await exerciseKeptLinks()
   try await exerciseIsolatedWindow()
   try await exerciseSpaceRow()
@@ -1139,6 +1140,223 @@ private func exerciseZenPartitions() async throws {
   let copy = try root.beforeImport(space: "")
   let after = try Data(contentsOf: source)
   precondition(after == bytes && copy == nil && root.sidebar().rows.isEmpty)
+}
+
+@MainActor
+private func exerciseZenOpenTabs() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let ordinary = Browsing(session: root)
+  guard let access = ordinary.access else { fatalError("Missing Space access") }
+  defer { ordinary.dispose() }
+  // The session file is picked later, from a different folder.
+  let elsewhere = directory.appendingPathComponent("backups")
+  try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+  let side = directory.appendingPathComponent("zen-sessions.json")
+  let extra = elsewhere.appendingPathComponent("sessionstore.json")
+  let spaces = #"[{"uuid":"s","name":"Travel"},{"uuid":"vault","name":"Itinerary","locked":true}]"#
+  func sidebar(_ more: String = "") -> Data {
+    Data(
+      """
+      {"lastCollected":1730010000111,"spaces":\(spaces),
+       "tabs":[{"zenSyncId":"p","zenWorkspace":"s","pinned":true,"entries":[{"url":"https://lake.test/next"}],
+         "_zenPinnedInitialState":{"entry":{"url":"https://lake.test/"}}},
+         {"zenSyncId":"b","zenWorkspace":"vault","entries":[{"url":"https://ridge.test/"}]}\(more)]}
+      """.utf8)
+  }
+  func sessionFile(_ more: String = "") -> Data {
+    Data(
+      """
+      {"session":{"lastUpdate":1729000000000},"windows":[{"spaces":\(spaces),
+       "tabs":[{"zenSyncId":"new","zenWorkspace":"s","entries":[{"url":"https://valley.test/"}]},
+         {"zenSyncId":"work","zenWorkspace":"s","userContextId":4,"entries":[{"url":"https://work.test/"}]},
+         {"zenSyncId":"kept","zenWorkspace":"vault","entries":[{"url":"https://harbor.test/"}]}\(more)]}]}
+      """.utf8)
+  }
+  try sidebar().write(to: side)
+  try sessionFile().write(to: extra)
+  func shown(_ browser: Browsing) -> ZenReport {
+    guard case .review(let report) = browser.transfer else { fatalError("Missing Zen review") }
+    return report
+  }
+
+  ordinary.reviewZen([side, extra, side])
+  guard case .problem = ordinary.transfer else { fatalError("Three files accepted") }
+  ordinary.reviewZen([extra])
+  await ordinary.drain()
+  guard case .problem(let alone) = ordinary.transfer else { fatalError("Session file accepted") }
+  precondition(alone.contains("zen-sessions.jsonlz4") && ordinary.zenFiles.isEmpty)
+
+  ordinary.reviewZen([side])
+  await ordinary.drain()
+  let first = shown(ordinary)
+  precondition(first.canImport && first.onlyPins && first.openTabs == nil)
+  precondition(first.tabs == 1 && first.pins.count == 1 && ordinary.zenFiles == [side])
+  // A picker error, the wrong file and an unreadable file leave the review
+  // on screen, and the session still accepts it.
+  ordinary.addZenTabs(.failure(CocoaError(.fileReadNoPermission)))
+  precondition(ordinary.zenProblem != nil && ordinary.zenAdding == nil)
+  for wrong in [side, elsewhere.appendingPathComponent("missing")] {
+    ordinary.addZenTabs(.success(wrong))
+    precondition(ordinary.zenAdding != nil && ordinary.zenProblem == nil)
+    precondition(shown(ordinary).ticket == first.ticket)
+    ordinary.importZen([])
+    ordinary.protectZen()
+    precondition(ordinary.sheet == .importZen && access.prompt == nil)
+    await ordinary.drain()
+    precondition(ordinary.zenProblem != nil && ordinary.zenAdding == nil)
+    precondition(shown(ordinary).ticket == first.ticket && ordinary.zenFiles == [side])
+  }
+  ordinary.importZen([first.pins[0].tab])
+  await ordinary.drain()
+  precondition(ordinary.side.rows.map { $0.url } == ["https://lake.test/next"])
+
+  // A review with nothing new is not kept by the session. A failed attempt
+  // leaves it on screen, and it can still gain a session file.
+  ordinary.reviewZen([side])
+  await ordinary.drain()
+  let done = shown(ordinary)
+  precondition(!done.canImport && done.openTabs == nil && ordinary.zenFiles == [side])
+  ordinary.addZenTabs(.success(side))
+  await ordinary.drain()
+  precondition(ordinary.zenProblem != nil && shown(ordinary).ticket == done.ticket)
+  ordinary.addZenTabs(.success(extra))
+  await ordinary.drain()
+  let added = shown(ordinary)
+  precondition(added.canImport && added.tabs == 1 && added.openTabs == 1 && !added.onlyPins)
+  precondition(ordinary.zenProblem == nil && ordinary.zenFiles == [side, extra])
+  ordinary.sheet = nil
+
+  // Closing the panel during the read drops both reviews.
+  try sidebar(
+    #","#
+      + #"{"zenSyncId":"late","zenWorkspace":"s","pinned":true,"entries":[{"url":"https://meadow.test/next"}],"#
+      + #""_zenPinnedInitialState":{"entry":{"url":"https://meadow.test/"}}}"#
+  ).write(to: side)
+  ordinary.reviewZen([side])
+  await ordinary.drain()
+  let closed = shown(ordinary)
+  ordinary.addZenTabs(.success(extra))
+  ordinary.sheet = nil
+  await ordinary.drain()
+  precondition(ordinary.transfer == nil && ordinary.zenAdding == nil && ordinary.zenFiles.isEmpty)
+  do {
+    _ = try root.confirmZen(ticket: closed.ticket, useCurrent: [])
+    fatalError("A cancelled review was accepted.")
+  } catch let error as LabError { precondition(error.userMessage.contains("Review")) }
+  precondition(ordinary.side.rows.count == 1)
+
+  // The first review stays up during the read. Its pins are still there
+  // for the choices made before the second file was added.
+  ordinary.reviewZen([side])
+  await ordinary.drain()
+  let before = shown(ordinary)
+  precondition(before.canImport && before.pins.count == 1 && before.tabs == 1)
+  ordinary.addZenTabs(.success(extra))
+  precondition(shown(ordinary).ticket == before.ticket)
+  await ordinary.drain()
+  let both = shown(ordinary)
+  precondition(both.ticket != before.ticket && both.canImport && ordinary.zenProblem == nil)
+  precondition(both.tabs == 2 && both.openTabs == 1 && both.openCollectedMs == 1_729_000_000_000)
+  precondition(
+    both.collectedMs == 1_730_010_000_111 && both.pins.map(\.tab) == before.pins.map(\.tab))
+  precondition(ordinary.zenFiles == [side, extra] && ordinary.side.rows.count == 1)
+  ordinary.addZenTabs(.success(extra))
+  precondition(ordinary.zenAdding == nil)
+  do {
+    _ = try root.confirmZen(ticket: before.ticket, useCurrent: [])
+    fatalError("A replaced review was accepted.")
+  } catch let error as LabError { precondition(error.userMessage.contains("Review")) }
+  precondition(shown(ordinary).ticket == both.ticket)
+
+  // Both references cross the password prompt and are read inside the grant.
+  ordinary.protectZen()
+  guard let canceled = access.prompt else { fatalError("Missing prompt") }
+  precondition(canceled.snapshots == [side, extra] && ordinary.zenFiles.isEmpty)
+  access.close()
+  precondition(canceled.snapshots.isEmpty && ordinary.transfer == nil)
+  ordinary.reviewZen([extra, side])
+  await ordinary.drain()
+  precondition(shown(ordinary).openTabs == 1 && ordinary.zenFiles == [extra, side])
+  ordinary.protectZen()
+  guard let request = access.prompt else { fatalError("Missing prompt") }
+  try sessionFile(
+    #","# + #"{"zenSyncId":"pier","zenWorkspace":"vault","entries":[{"url":"https://pier.test/"}]}"#
+  ).write(to: extra)
+  let password = "a quiet harbor before the rain"
+  for _ in 1...2 {
+    request.password = password
+    await access.submit(request)
+  }
+  guard let child = access.child else { fatalError("Missing protected review") }
+  await child.drain()
+  let locked = shown(child)
+  precondition(request.snapshots.isEmpty && child.zenFiles.isEmpty && locked.openTabs == nil)
+  precondition(locked.sources.map(\.label) == ["Container 4", "Locked Space 1 · Itinerary"])
+  // A protected Space has no file of its own to pair and opens no picker.
+  child.addZenTabs(.success(extra))
+  precondition(child.zenAdding == nil && child.zenProblem == nil)
+  child.selectZenSource(1)
+  await child.drain()
+  let vault = shown(child)
+  precondition(vault.tabs == 3 && vault.openTabs == 2 && vault.openCollectedMs == 1_729_000_000_000)
+  child.importZen([])
+  await child.drain()
+  precondition(
+    child.side.rows.filter { !$0.folder }.map { $0.url }
+      == ["https://ridge.test/", "https://harbor.test/", "https://pier.test/"])
+  access.close()
+  precondition(child.side.locked && child.transfer == nil)
+  precondition(ordinary.side.rows.map { $0.url } == ["https://lake.test/next"])
+
+  // Selecting both files at once works in either order. A repeat shows
+  // that the session file was read and had nothing new.
+  ordinary.reviewZen([extra, side])
+  await ordinary.drain()
+  ordinary.importZen([before.pins[0].tab])
+  await ordinary.drain()
+  precondition(
+    ordinary.side.rows.map { $0.url }
+      == ["https://lake.test/next", "https://meadow.test/next", "https://valley.test/"])
+  ordinary.reviewZen([side, extra])
+  await ordinary.drain()
+  let again = shown(ordinary)
+  precondition(!again.canImport && again.openTabs == 0 && again.openCollectedMs != nil)
+  precondition(ordinary.zenFiles.count == 2)
+  ordinary.sheet = nil
+
+  // An isolated Space lists a container that only the session file has.
+  // Leaving the Space during the read ends the review.
+  access.open(nil, title: "Work", from: ordinary)
+  await ordinary.drain()
+  guard let work = access.isolated else { fatalError("Missing isolated window") }
+  work.reviewZen([side])
+  await work.drain()
+  let empty = shown(work)
+  precondition(empty.sources.isEmpty && !empty.canImport && work.zenFiles == [side])
+  work.addZenTabs(.success(extra))
+  work.hide()
+  await work.drain()
+  precondition(access.isolated == nil && work.transfer == nil && work.zenAdding == nil)
+  access.open(work.isolatedID, title: "", from: ordinary)
+  precondition(access.isolated === work)
+  work.reviewZen([side])
+  await work.drain()
+  work.addZenTabs(.success(extra))
+  await work.drain()
+  let choices = shown(work)
+  precondition(choices.sources.map(\.label) == ["Container 4"] && choices.openTabs == nil)
+  precondition(work.zenFiles == [side, extra])
+  work.selectZenSource(0)
+  await work.drain()
+  let container = shown(work)
+  precondition(container.tabs == 1 && container.openTabs == 1 && work.zenFiles.count == 2)
+  work.importZen([])
+  await work.drain()
+  precondition(work.side.rows.filter { !$0.folder }.map { $0.url } == ["https://work.test/"])
+  let kept = try (Data(contentsOf: side), Data(contentsOf: extra))
+  precondition(kept.0.count > sidebar().count && kept.1.count > sessionFile().count)
 }
 
 @MainActor

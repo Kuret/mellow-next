@@ -284,6 +284,8 @@ final class Browsing {
   var localRequest: UUID?
   var transfer: ZenTransfer?
   var zenFiles: [URL] = []
+  var zenAdding: UUID?
+  var zenProblem: String?
   @ObservationIgnored weak var offeredLink: PageLink?
   let capture = SiteCapture()
   let icons = SiteIcons()
