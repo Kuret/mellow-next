@@ -38,6 +38,14 @@ fn no_sidecars(path: &Path) -> Result<()> {
 
 impl Log {
     pub fn backup(&self, destination: &Path) -> Result<()> {
+        self.backup_checked(destination, |_| Ok(()))
+    }
+
+    pub(super) fn backup_checked(
+        &self,
+        destination: &Path,
+        check: impl FnOnce(&Connection) -> Result<()>,
+    ) -> Result<()> {
         let name = destination
             .file_name()
             .context("Choose a backup file.")?
@@ -67,11 +75,13 @@ impl Log {
             let mode: String = db.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
             ensure!(mode == "delete", "Could not make a standalone backup.");
         }
-        let info = Self::verify_backup(&private)?;
-        ensure!(
-            info.server == self.server,
-            "The backup belongs to a different relay."
-        );
+        Self::inspect_backup(&private, |db, info| {
+            ensure!(
+                info.server == self.server,
+                "The backup belongs to a different relay."
+            );
+            check(db)
+        })?;
         File::options().write(true).open(&private)?.sync_all()?;
         no_sidecars(destination)?;
         private.persist_noclobber(destination)?;
