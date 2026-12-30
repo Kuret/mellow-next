@@ -594,6 +594,104 @@ fn detaching_a_pane_keeps_an_independent_resize_in_either_sync_order() {
 }
 
 #[test]
+fn moving_a_pane_to_a_space_never_hides_an_offline_swap_of_the_others() {
+    for swap_arrives_first in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_runtime, task, a, b) = paired(dir.path());
+        let work = a.create_space("Work".into()).unwrap();
+        let [map, notes, table] = ["Map", "Notes", "Table"].map(|name| tab(&a, name));
+        a.split_tabs(map.clone(), notes.clone(), false).unwrap();
+        a.split_tabs(notes.clone(), table.clone(), true).unwrap();
+        let l = a.layout(map.clone()).unwrap();
+        a.set_divider(l.grid_id, l.revision, l.dividers[1].id.clone(), 30, true)
+            .unwrap();
+        separate(&a, &b);
+        let before = b.layout(map.clone()).unwrap();
+        let sequence = b.sidebar().sequence;
+
+        // Drag the lower pane onto the top edge of the one above it.
+        let swap = |s: &Session| {
+            let rows = s.sidebar().rows;
+            let pick = |id: &String| rows.iter().find(|r| r.id == *id).unwrap().into();
+            let revision = s.layout(notes.clone()).unwrap().revision;
+            s.split_at(
+                String::new(),
+                vec![pick(&table)],
+                pick(&notes),
+                Some(revision),
+                crate::SplitEdge::Top,
+            )
+            .unwrap();
+        };
+        let leave = |s: &Session| {
+            s.relocate(map.clone(), crate::DropTarget::Space, work.clone())
+                .unwrap();
+        };
+        if swap_arrives_first {
+            leave(&b);
+            swap(&a);
+            settle(&a);
+            b.set_online(true);
+        } else {
+            swap(&b);
+            leave(&a);
+            // The swap still names a tab that left. Show it for review, but
+            // never pull that tab back or resend the old layout.
+            let offer = rejoin(&a, &b);
+            assert_eq!(offer.kind, "Split layout");
+            let reason = offer.blocked.as_deref().unwrap();
+            assert!(reason.contains("moved out of this Space"));
+            assert!(b.edit_reviews(work.clone()).is_empty());
+            assert!(matches!(
+                b.resolve_edit(offer.clone(), true),
+                Err(LabError::Changed)
+            ));
+            let kept = b.layout(notes.clone()).unwrap();
+            assert_eq!(kept.panes[0].tab, notes);
+            b.resolve_edit(offer, false).unwrap();
+            // The remaining pair accepts the same drag again.
+            swap(&b);
+        }
+        wait_for("the move and the swap on both devices", || {
+            let at = b.sidebar();
+            at.connected
+                && at.pending == 0
+                && a.sidebar().sequence == at.sequence
+                && [&a, &b].into_iter().all(|s| {
+                    s.layout(notes.clone())
+                        .is_some_and(|l| l.panes.len() == 2 && l.panes[0].tab == table)
+                })
+        });
+        for s in [&a, &b] {
+            let ids = |space: &str| -> Vec<_> {
+                let rows = s.workspace(space.into()).rows;
+                rows.into_iter().map(|r| r.id).collect()
+            };
+            assert_eq!(ids(&work), std::slice::from_ref(&map));
+            assert_eq!(ids(""), [notes.clone(), table.clone()]);
+            assert!(s.layout(map.clone()).is_none());
+            let now = s.layout(notes.clone()).unwrap();
+            assert_eq!(now.grid_id, before.grid_id);
+            assert_eq!(now.dividers[0].id, before.dividers[1].id);
+            assert_eq!(now.dividers[0].first_percent, 30);
+            assert!(now.dividers[0].vertical);
+            assert_eq!(now.panes[0].id, before.panes[2].id);
+            assert_eq!(now.panes[1].id, before.panes[1].id);
+            assert!(s.edit_reviews(String::new()).is_empty());
+            assert!(s.edit_reviews(work.clone()).is_empty());
+            // One move and one swap. The rejected swap also has a place in
+            // the log, but nothing was resent without the user.
+            let edits = if swap_arrives_first { 2 } else { 3 };
+            assert_eq!(s.sidebar().sequence, sequence + edits);
+        }
+        if swap_arrives_first {
+            assert_eq!(b.sidebar().conflicts, 0);
+        }
+        task.abort();
+    }
+}
+
+#[test]
 fn moving_an_essential_to_a_space_conflicts_with_an_offline_essential_reorder() {
     use crate::DropTarget::{Before, Essentials, Space};
     for move_to_space_wins in [true, false] {
