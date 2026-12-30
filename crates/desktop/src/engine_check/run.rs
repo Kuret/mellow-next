@@ -177,6 +177,64 @@ impl Check<'_> {
             .await
     }
 
+    async fn forms(&mut self, regular: &mut SiteData) -> Result<()> {
+        use mellow_probe::FormResult;
+        self.stage("form privacy");
+        let (id, entry) = self.site.form_page();
+        let host = self.open(regular, entry.clone())?;
+        // Follow every address the engine would send to the model. A later
+        // correction cannot undo a private result that was already published.
+        let mut published = entry;
+        let mut unchanged = true;
+        let deadline = Instant::now() + COLD;
+        loop {
+            if host.error().is_some() {
+                return Err("engine stopped");
+            }
+            let mut passed = false;
+            for event in host.events() {
+                let (url, share) = match event {
+                    WebEvent::Address { url, share, .. } => (url, share),
+                    WebEvent::Failure { .. } | WebEvent::Refused => {
+                        return Err("the test page failed to load");
+                    }
+                    _ => continue,
+                };
+                if share {
+                    unchanged &= published == url;
+                    published.clone_from(&url);
+                }
+                let stage = match self
+                    .site
+                    .sample_form(id, &url, share, &published, unchanged)
+                {
+                    FormResult::Loading => "form privacy",
+                    FormResult::Submitting => "form redirect",
+                    FormResult::Reviewing => "receipt address change",
+                    FormResult::Following => "link after the receipt",
+                    FormResult::Passed => {
+                        passed = true;
+                        continue;
+                    }
+                    FormResult::SharedResult => {
+                        return Err("the engine marked a form result for sync");
+                    }
+                    FormResult::Invalid => return Err("unexpected form submission"),
+                };
+                if self.row.stage != stage {
+                    self.stage(stage);
+                }
+            }
+            if passed {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err("timed out");
+            }
+            sleep(POLL).await;
+        }
+    }
+
     async fn storage(
         &self,
         owner: &mut SiteData,
@@ -226,6 +284,7 @@ impl Check<'_> {
         };
         let mut owners = open_all(&stores);
         self.input(&mut owners[0]).await?;
+        self.forms(&mut owners[0]).await?;
         self.stage("site data and reload");
         self.storage(&mut owners[0], 0, Visit::Fresh, true).await?;
         self.stage("isolated Spaces");
