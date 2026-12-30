@@ -14,6 +14,7 @@ from pathlib import Path
 
 import release_gecko
 import release_ladybird
+import release_windows
 from release_android import check_stable, version_code
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -197,6 +198,10 @@ def create(args, work):
         args.channel != "stable" or not any(PRODUCTS.get(p.name) == "android" for p in args.package)
     ):
         raise ValueError("Use --android-cert-sha256 with a stable Android APK.")
+    if (args.windows_cert_sha256 is not None or args.windows_ca is not None) and (
+        args.channel != "stable" or not any(PRODUCTS.get(p.name) == "windows-x64" for p in args.package)
+    ):
+        raise ValueError("Use --windows-cert-sha256 and --windows-ca with a stable Windows ZIP.")
     packages = work / "packages"
     packages.mkdir()
     repo = work / "repository"
@@ -205,6 +210,10 @@ def create(args, work):
         name = f"{args.channel}-{args.build}-{path.name}"
         copy = packages / name
         shutil.copyfile(path, copy)
+        if product == "windows-x64" and args.channel == "stable":
+            release_windows.check_stable(
+                copy, args.build, args.windows_cert_sha256, args.windows_ca, args.root.read_bytes()
+            )
         check_contents(copy, product, args.build)
         if product == "android" and args.channel == "stable":
             check_stable(copy, args.build, args.android_cert_sha256, args.root.read_bytes())
@@ -318,6 +327,14 @@ def main():
         help="SHA-256 fingerprint of the trusted app signing certificate for stable Android releases.",
     )
     parser.add_argument(
+        "--windows-cert-sha256",
+        help="SHA-256 fingerprint of the trusted signing certificate for stable Windows releases.",
+    )
+    parser.add_argument(
+        "--windows-ca", type=Path,
+        help="PEM file with trusted roots for Windows code signing and timestamps.",
+    )
+    parser.add_argument(
         "--build", required=True, type=number, help="Build number of these packages"
     )
     parser.add_argument(
@@ -363,6 +380,7 @@ def main():
         tarfile.TarError,
         zipfile.BadZipFile,
         subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
     ) as error:
         parser.error(str(error))
     print(output)
