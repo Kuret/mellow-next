@@ -307,6 +307,28 @@ class MobileComparisonTest {
         assertTrue(pair.historyNote!!.forward)
         assertEquals(listOf(false), native[0].travels)
         assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
+
+        val edited = pair.pages[1]
+        edited.userInput()
+        assertTrue(pair.travel(1, true))
+        assertTrue(pair.confirming)
+        assertFalse(pair.requestClose())
+        assertFalse(pair.confirming)
+        val before = native[1].travels.toList()
+        assertTrue(pair.travel(1, true))
+        val stale = pair.leaving!!
+        edited.committed("${edited.url}#next", true, sameDocument = true)
+        pair.confirmTravel(stale)
+        assertFalse(pair.confirming)
+        assertEquals(before, native[1].travels)
+        assertTrue(pair.travel(1, true))
+        val current = pair.leaving!!
+        pair.confirmTravel(stale)
+        assertSame(current, pair.leaving)
+        pair.confirmTravel(current)
+        assertFalse(pair.confirming)
+        assertEquals(before + true, native[1].travels)
+        assertEquals(listOf(false), native[0].travels)
     }
 
     @Test
@@ -603,9 +625,7 @@ class MobileComparisonTest {
             )
             assertFalse(views[1].pressing)
             assertTrue(
-                views[1].deliver(
-                    ComparisonStep(1, ComparisonAction.PRESS, -0.25, 1.25, 0, 0, null)
-                )
+                views[1].deliver(ComparisonStep(1, ComparisonAction.PRESS, -0.25, 1.25, 0, 0, null))
             )
             assertTrue(
                 views[1].deliver(ComparisonStep(1, ComparisonAction.MOVE, 0.2, 0.2, 0, 0, null))

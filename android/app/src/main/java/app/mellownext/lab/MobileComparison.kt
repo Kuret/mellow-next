@@ -223,6 +223,11 @@ internal class MobileComparison(
         if (!closed && separate && i in pages.indices) used = i
     }
 
+    class Departure(val pane: Int, val forward: Boolean, val revision: Long)
+
+    var leaving by mutableStateOf<Departure?>(null)
+        private set
+
     fun canTravel(i: Int, forward: Boolean): Boolean {
         val page = pages.getOrNull(i) ?: return false
         return !closed &&
@@ -240,9 +245,28 @@ internal class MobileComparison(
         if (linked) useSeparately()
         if (!separate) return false
         used = i
-        historyNote = if (linked) HistoryNote(i, forward, true) else null
-        pages[i].travel(forward)
+        val page = pages[i]
+        if (page.edited || page.localResult) {
+            historyNote = null
+            confirming = true
+            leaving = Departure(i, forward, channel(i).revision)
+        } else {
+            historyNote = if (linked) HistoryNote(i, forward, true) else null
+            page.travel(forward)
+        }
         return true
+    }
+
+    fun confirmTravel(step: Departure) {
+        if (leaving !== step) return
+        leaving = null
+        confirming = false
+        if (
+            separate &&
+                canTravel(step.pane, step.forward) &&
+                channel(step.pane).revision == step.revision
+        )
+            pages[step.pane].travel(step.forward)
     }
 
     /** False leaves Back to the caller: an open overlay, or no pane has an earlier page. */
@@ -418,6 +442,7 @@ internal class MobileComparison(
             return false
         }
         if (confirming) {
+            leaving = null
             confirming = false
             restarting = false
             return false
@@ -430,6 +455,7 @@ internal class MobileComparison(
 
     fun hide() {
         if (closed) return
+        if (leaving != null) requestClose()
         interrupt(leader)
         pages.forEach { it.lifecycle(false, false) }
     }

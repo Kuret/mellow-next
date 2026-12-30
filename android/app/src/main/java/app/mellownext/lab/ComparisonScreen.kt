@@ -269,7 +269,22 @@ internal fun ComparisonScreen(
         if (working && pair.canInspect) key(request) { ComparisonInspection(pair, request) }
         else SideEffect { if (pair.inspection === request) pair.stopInspection() }
     }
-    if (pair.confirming)
+    val leaving = pair.leaving
+    if (leaving != null)
+        AlertDialog(
+            onDismissRequest = { state.leaveComparison() },
+            title = { Text("Leave the ${pair.engines[leaving.pane]} page?") },
+            text = { Text("You may lose edits in this pane. The other page will stay open.") },
+            confirmButton = {
+                TextButton(enabled = working, onClick = { pair.confirmTravel(leaving) }) {
+                    Text(if (leaving.forward) "Go forward" else "Go back", color = p.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { state.leaveComparison() }) { Text("Cancel") }
+            },
+        )
+    else if (pair.confirming)
         AlertDialog(
             onDismissRequest = { state.leaveComparison() },
             title = {

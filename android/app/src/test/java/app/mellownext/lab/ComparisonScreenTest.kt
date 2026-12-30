@@ -125,8 +125,9 @@ class ComparisonScreenTest {
                 }
                 // Each pane walks its own history. Back never reaches the other engine.
                 val (chromium, gecko) = pair.pages.map { mounts.getValue(it) }
-                fun systemBack() =
-                    compose.runOnIdle { activity.get().onBackPressedDispatcher.onBackPressed() }
+                fun systemBack() = compose.runOnIdle {
+                    activity.get().onBackPressedDispatcher.onBackPressed()
+                }
                 compose.onNodeWithContentDescription("Back in Gecko").assertDoesNotExist()
                 compose.runOnIdle { pair.pages.forEach { it.back = true } }
                 val target =
@@ -257,7 +258,21 @@ class ComparisonScreenTest {
                 compose.onNodeWithText("Independent").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Compare pixels").assertDoesNotExist()
                 compose.onNodeWithText("Gecko").assertIsNotEnabled()
-                compose.runOnIdle { pair.pages[1].userInput() }
+                compose.runOnIdle {
+                    pair.pages[1].userInput()
+                    pair.pages[1].back = true
+                }
+                compose.onNodeWithContentDescription("Back in Gecko").performClick()
+                compose.onNodeWithText("Leave the Gecko page?").assertIsDisplayed()
+                compose.onNodeWithText("Cancel").performClick()
+                compose.runOnIdle { assertEquals(listOf(false, true), gecko.travels) }
+                compose.onNodeWithContentDescription("Back in Gecko").performClick()
+                compose.onNodeWithText("Go back").performClick()
+                compose.runOnIdle {
+                    assertEquals(listOf(false, true, false), gecko.travels)
+                    assertEquals(listOf(false), chromium.travels)
+                    pair.pages[1].back = false
+                }
                 option("Link", "Independent")
                 compose.onNodeWithContentDescription("Close comparison").performClick()
                 compose.onNodeWithText("Cancel").performClick()
