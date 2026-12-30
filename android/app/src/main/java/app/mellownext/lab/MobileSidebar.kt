@@ -58,10 +58,24 @@ internal fun BrowserState.visibleSpaces(): List<SpaceChoice> =
 
 internal fun BrowserState.activeSpaceId() = sitePartition?.id ?: side.spaceId
 
-internal fun BrowserState.chooseVisible(space: SpaceChoice) {
+internal fun BrowserState.chooseVisible(space: SpaceChoice): Boolean {
     val host = window
-    if (host != null) host.choose(this, space)
-    else if (space.kind == SpaceKind.ORDINARY) changeSpace(space.id)
+    if (host != null) return host.choose(this, space)
+    if (space.kind != SpaceKind.ORDINARY || side.locked || reviewing) return false
+    changeSpace(space.id)
+    return side.spaceId == space.id
+}
+
+// A row in the incoming page can receive a tap or an accessibility action
+// before the pager settles. Enter its ordinary Space before using the row.
+private inline fun BrowserState.onSidebarRow(space: String, action: BrowserState.() -> Unit) {
+    if (side.locked || reviewing || window?.let { it.current !== this } == true) return
+    if (side.spaceId != space) {
+        if (separate) return
+        val next = visibleSpaces().firstOrNull { it.kind == SpaceKind.ORDINARY && it.id == space }
+        if (next == null || !chooseVisible(next) || side.spaceId != space) return
+    }
+    action()
 }
 
 @Composable
@@ -124,7 +138,7 @@ private fun Tile(state: BrowserState, item: Item, modifier: Modifier, drag: TabD
                 selected = active
             }
             .dragSlot(drag, state, item, true)
-            .clickable(role = Role.Button) { state.tapTab(item.id) },
+            .clickable(role = Role.Button) { state.onSidebarRow(drag.space) { tapTab(item.id) } },
         contentAlignment = Alignment.Center,
     ) {
         if (marked) Glyph(R.drawable.ic_check, size = 20.dp, color = p.accent)
@@ -153,13 +167,15 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
             .then(
                 if (row != null)
                     Modifier.dragSlot(drag, state, row).clickable(role = Role.Button) {
-                        if (folder) state.collapse(id) else state.tapTab(id)
+                        state.onSidebarRow(drag.space) {
+                            if (folder) collapse(id) else tapTab(id)
+                        }
                     }
                 else
                     Modifier.combinedClickable(
                         role = Role.Button,
-                        onClick = { state.select(id) },
-                        onLongClick = { state.show(Card.Tab, id) },
+                        onClick = { state.onSidebarRow(drag.space) { select(id) } },
+                        onLongClick = { state.onSidebarRow(drag.space) { show(Card.Tab, id) } },
                         onLongClickLabel = "Tab options",
                     )
             )
@@ -498,8 +514,10 @@ private fun SpacePager(
     val pager = rememberPagerState(initialPage = index) { spaces.size }
     LaunchedEffect(index, spaces.size) { if (pager.settledPage != index) pager.scrollToPage(index) }
     LaunchedEffect(pager.settledPage) {
-        if (pager.settledPage != index)
-            spaces.getOrNull(pager.settledPage)?.let { state.chooseVisible(it) }
+        val target = spaces.getOrNull(pager.settledPage)
+        if (pager.settledPage != index && target != null && !state.chooseVisible(target)) {
+            pager.scrollToPage(index)
+        }
     }
     BoxWithConstraints(modifier.background(p.wash)) {
         val short = maxHeight < 500.dp

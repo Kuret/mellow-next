@@ -4,12 +4,17 @@ import android.content.Context
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.unit.dp
@@ -1264,6 +1269,35 @@ class MobileWindowTest {
     }
 
     @Test
+    fun tappingAnIncomingTabBeforeTheSwipeSettlesOpensItsSpace() =
+        window(factory = { Surface(it) }) {
+            val travel = side.spaces.first { it.name == "Travel" }.id
+            val tab = compose.runOnIdle {
+                val visit = core.openUrl(travel, "https://trail.test/")
+                core.describe(visit.id, visit.navigationId, "Coastal trail")
+                observe()
+                revealing = true
+                visit.id
+            }
+            compose.onRoot().performTouchInput {
+                down(Offset(318f, 340f))
+                moveTo(Offset(240f, 340f), 60)
+                moveTo(Offset(48f, 340f), 140)
+            }
+            compose.onNodeWithText("Coastal trail").assertIsDisplayed()
+            compose.runOnIdle { assertNotEquals(travel, side.spaceId) }
+            // Invoke the same row action TalkBack can send during a partial swipe.
+            compose
+                .onNodeWithText("Coastal trail")
+                .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+            compose.onRoot().performTouchInput { cancel() }
+            compose.runOnIdle {
+                assertEquals(travel, side.spaceId)
+                assertEquals(tab, selected)
+            }
+        }
+
+    @Test
     fun ordinaryVerticalScrollingAndSpaceSwipesNeverMoveATab() = window {
         compose.runOnIdle {
             repeat(24) {
@@ -1782,4 +1816,197 @@ class MobileWindowTest {
             compose.onAllNodesWithText("Search or enter an address").assertCountEquals(1)
             compose.onRoot().saveScreen("landscape")
         }
+
+    private fun swipeNext(visibleTab: String) {
+        compose
+            .onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange) and
+                    hasAnyDescendant(hasText(visibleTab))
+            )
+            .performTouchInput {
+                swipe(Offset(right * 0.9f, centerY), Offset(left + width * 0.1f, centerY), 250)
+            }
+    }
+
+    @Config(qualifiers = "w772dp-h740dp-mdpi")
+    @Test
+    fun dockedFooterAndPagerSwitchAcrossOrdinaryAndIsolatedSpaces() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val spaces =
+                listOf(core.sidebar().spaceId) + (2..12).map { core.createSpace("Space $it") }
+            val homeName = core.sidebar().spaceName
+            for (index in listOf(1, 6, 12)) {
+                val tab = core.openUrl(spaces[index - 1], "https://space$index.test/")
+                core.describe(tab.id, tab.navigationId, "Tab $index")
+            }
+
+            val root = BrowserState(core, profiles = false)
+            val partitions = BrowserPartitions(root)
+            try {
+                fun openField(name: String) = runBlocking {
+                    partitions.open(null, "Field $name", chromium = false)
+                    val state = partitions.current
+                    val tab = state.core.openUrl("", "https://${name.lowercase()}.test/")
+                    state.core.describe(tab.id, tab.navigationId, "$name tab")
+                    state.observe()
+                    partitions.main()
+                    state
+                }
+                val alpha = openField("Alpha")
+                val beta = openField("Beta")
+                root.observe()
+                assertEquals(14, partitions.spaces().size)
+                activity.get().setContent {
+                    val state = partitions.current
+                    MellowTheme(state.prefs.appearance) {
+                        key(state) {
+                            val actions =
+                                remember(state) {
+                                    MobileActions(
+                                        factory = { Surface(it) },
+                                        leave = { partitions.main() },
+                                        lock = { if (state.separate) partitions.lock(state) },
+                                    )
+                                }
+                            MobileWindow(state, actions, Modifier.fillMaxSize())
+                        }
+                    }
+                }
+
+                fun footer(visibleLabel: String) =
+                    compose.onNode(
+                        hasScrollAction() and hasAnyChild(hasContentDescription(visibleLabel))
+                    )
+
+                compose.runOnIdle { assertTrue(root.docked) }
+                compose.onNodeWithText("Tab 1").assertIsDisplayed()
+                compose
+                    .onNodeWithContentDescription(homeName)
+                    .assertIsDisplayed()
+                    .assertIsSelected()
+                compose.onNodeWithContentDescription("Field Beta").assertDoesNotExist()
+
+                footer(homeName).performScrollToIndex(5)
+                compose.onNodeWithContentDescription("Space 6").assertIsDisplayed().performClick()
+                compose.onNodeWithText("Tab 6").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Space 6").assertIsSelected()
+
+                footer("Space 6").performScrollToIndex(13)
+                compose.onNodeWithContentDescription("Field Beta").assertIsDisplayed()
+
+                footer("Field Beta").performScrollToIndex(0)
+                compose.onNodeWithContentDescription(homeName).assertIsDisplayed().performClick()
+                compose.onNodeWithText("Tab 1").assertIsDisplayed()
+
+                footer(homeName).performScrollToIndex(11)
+                compose.onNodeWithContentDescription("Space 12").assertIsDisplayed().performClick()
+                compose.onNodeWithText("Tab 12").assertIsDisplayed()
+                compose.onNodeWithContentDescription("Space 12").assertIsSelected()
+
+                swipeNext("Tab 12")
+                compose.onNodeWithText("Field Alpha").assertIsDisplayed()
+                compose.onNodeWithText("Alpha tab").assertIsDisplayed()
+                compose
+                    .onNodeWithContentDescription("Field Alpha")
+                    .assertIsDisplayed()
+                    .assertIsSelected()
+                compose.runOnIdle { assertSame(alpha, partitions.current) }
+
+                footer("Field Alpha").performScrollToIndex(13)
+                compose
+                    .onNodeWithContentDescription("Field Beta")
+                    .assertIsDisplayed()
+                    .performClick()
+                compose.onNodeWithText("Field Beta").assertIsDisplayed()
+                compose.onNodeWithText("Beta tab").assertIsDisplayed()
+                compose
+                    .onNodeWithContentDescription("Field Beta")
+                    .assertIsDisplayed()
+                    .assertIsSelected()
+                compose.runOnIdle { assertSame(beta, partitions.current) }
+
+                compose.onNodeWithText("Field Beta").performClick()
+                compose.onNodeWithText("Lock Space").performScrollTo().performClick()
+                compose.runOnIdle {
+                    assertSame(root, partitions.current)
+                    assertEquals(13, partitions.spaces().size)
+                    assertTrue(partitions.spaces().none { it.label == "Field Beta" })
+                }
+                compose.onNodeWithText("Tab 12").assertIsDisplayed()
+
+                footer("Space 12").performScrollToIndex(12)
+                compose.onNodeWithContentDescription("Field Beta").assertDoesNotExist()
+                compose
+                    .onNodeWithContentDescription("Field Alpha")
+                    .assertIsDisplayed()
+                    .performClick()
+                compose.onNodeWithText("Field Alpha").assertIsDisplayed()
+                compose.onNodeWithText("Alpha tab").assertIsDisplayed().performClick()
+                compose.runOnIdle {
+                    runBlocking { alpha.drain() }
+                    assertSame(alpha, partitions.current)
+                    assertEquals("https://alpha.test/", alpha.current?.url)
+                }
+
+                footer("Field Alpha").performScrollToIndex(11)
+                compose.onNodeWithContentDescription("Space 12").assertIsDisplayed().performClick()
+                compose.onNodeWithText("Tab 12").assertIsDisplayed()
+                compose.runOnIdle { assertSame(root, partitions.current) }
+            } finally {
+                activity.pause().stop().destroy()
+                partitions.close()
+            }
+        }
+    }
+
+    @Config(qualifiers = "w772dp-h740dp-mdpi")
+    @Test
+    fun refusedSpaceSwipeSnapsThePagerBackToTheSelectedSpace() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val home = core.sidebar().spaceId
+            val homeTab = core.openUrl(home, "https://space1.test/")
+            core.describe(homeTab.id, homeTab.navigationId, "Tab 1")
+            val second = core.createSpace("Space 2")
+            val secondTab = core.openUrl(second, "https://space2.test/")
+            core.describe(secondTab.id, secondTab.navigationId, "Tab 2")
+
+            val root = BrowserState(core, profiles = false)
+            val partitions = BrowserPartitions(root)
+            try {
+                root.observe()
+                activity.get().setContent {
+                    MellowTheme(root.prefs.appearance) {
+                        MobileSidebar(root, Modifier.width(268.dp).fillMaxHeight())
+                    }
+                }
+
+                compose.onNodeWithText("Tab 1").assertIsDisplayed()
+                compose.runOnIdle {
+                    root.show(Card.CopyLocal)
+                    assertTrue(root.reviewing)
+                }
+
+                swipeNext("Tab 1")
+                compose.waitForIdle()
+                compose.runOnIdle {
+                    assertSame(root, partitions.current)
+                    assertEquals(home, root.side.spaceId)
+                }
+                compose.onNodeWithText("Tab 1").assertIsDisplayed()
+
+                compose.runOnIdle {
+                    root.dismiss()
+                    assertFalse(root.reviewing)
+                }
+                swipeNext("Tab 1")
+                compose.onNodeWithText("Tab 2").assertIsDisplayed()
+                compose.runOnIdle { assertEquals(second, root.side.spaceId) }
+            } finally {
+                activity.pause().stop().destroy()
+                partitions.close()
+            }
+        }
+    }
 }
