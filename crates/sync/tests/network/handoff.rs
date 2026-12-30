@@ -64,6 +64,7 @@ impl Link {
                 head: 0,
                 checkpoint: None,
                 frames: None,
+                compact: None,
             },
         )
         .await;

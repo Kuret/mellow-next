@@ -281,6 +281,7 @@ async fn connected(
     let positions = shared.continuity().siblings(stream.scope);
     let follow = if let Some((revision, account)) = known.zip(shared.account.get()) {
         Request::FollowLinked {
+            compact: None,
             version: VERSION,
             parent: shared.parent,
             stream,
@@ -294,6 +295,7 @@ async fn connected(
     } else {
         match shared.parent {
             Some(parent) => Request::FollowSpace {
+                compact: None,
                 version: VERSION,
                 parent,
                 stream,
@@ -302,6 +304,7 @@ async fn connected(
                 create: cursor == 0,
             },
             None => Request::Follow {
+                compact: None,
                 version: VERSION,
                 stream,
                 cursor: cursor.saturating_sub(1),
@@ -410,6 +413,7 @@ async fn connected(
                     head,
                     checkpoint,
                     frames: capability,
+                    compact: _,
                 } => {
                     if stream != profile.binding.stream {
                         return Ok(Some(Stop::WrongStream));

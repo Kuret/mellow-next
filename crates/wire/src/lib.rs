@@ -71,6 +71,10 @@ pub enum Request {
         cursor: Seq,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         positions: Vec<Position>,
+        /// The client can read this compact format from the first replay
+        /// entry. Only the first watermark can enable compact uploads.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compact: Option<u16>,
     },
     /// Independently sequenced encrypted stream. The device must be a
     /// member of the parent at the exact epoch it originally joined.
@@ -81,6 +85,10 @@ pub enum Request {
         cursor: Seq,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         positions: Vec<Position>,
+        /// The client can read this compact format from the first replay
+        /// entry. Only the first watermark can enable compact uploads.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compact: Option<u16>,
         create: bool,
     },
     /// Register the local recipient on the account before following any
@@ -92,6 +100,10 @@ pub enum Request {
         cursor: Seq,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         positions: Vec<Position>,
+        /// The client can read this compact format from the first replay
+        /// entry. Only the first watermark can enable compact uploads.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compact: Option<u16>,
         create: bool,
         card: String,
         revision: devices::Revision,
@@ -125,6 +137,8 @@ pub enum Reply {
         /// older clients to understand any new reply variants.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frames: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compact: Option<u16>,
     },
     Frames(frames::Reply),
     Entry(Entry),

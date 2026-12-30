@@ -285,6 +285,7 @@ fn older_peers_without_checkpoint_support_use_the_original_live_protocol() {
     #[derive(serde::Deserialize)]
     enum Earlier {
         Watermark { stream: Stream, head: u64 },
+        FollowLinked { stream: Stream, cursor: u64 },
     }
     let stream = Stream {
         server: Id::new_v4(),
@@ -298,10 +299,21 @@ fn older_peers_without_checkpoint_support_use_the_original_live_protocol() {
         follow,
         Request::FollowLinked {
             checkpoint: None,
+            compact: None,
             ..
         }
     ));
     assert_eq!(serde_json::to_value(follow).unwrap(), raw);
+    let mut offered = raw;
+    offered["FollowLinked"]["compact"] = serde_json::json!(mellow_wire::compact::VERSION);
+    let Earlier::FollowLinked {
+        stream: known,
+        cursor: 0,
+    } = serde_json::from_value(offered).unwrap()
+    else {
+        panic!("missing follow");
+    };
+    assert_eq!(known, stream);
     let old = serde_json::json!({"Watermark":{"stream":stream,"head":1091}});
     let mark: Reply = serde_json::from_value(old.clone()).unwrap();
     assert_eq!(
@@ -311,6 +323,7 @@ fn older_peers_without_checkpoint_support_use_the_original_live_protocol() {
             head: 1091,
             checkpoint: None,
             frames: None,
+            compact: None,
         }
     );
     assert_eq!(serde_json::to_value(mark).unwrap(), old);
@@ -319,8 +332,11 @@ fn older_peers_without_checkpoint_support_use_the_original_live_protocol() {
         head: 1091,
         checkpoint: Some(1024),
         frames: Some(mellow_wire::frames::VERSION),
+        compact: Some(mellow_wire::compact::VERSION),
     })
     .unwrap();
-    let Earlier::Watermark { stream: read, head } = serde_json::from_value(current).unwrap();
+    let Earlier::Watermark { stream: read, head } = serde_json::from_value(current).unwrap() else {
+        panic!("missing watermark");
+    };
     assert_eq!((read, head), (stream, 1091));
 }

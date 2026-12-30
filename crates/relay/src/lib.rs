@@ -235,6 +235,7 @@ async fn catch_up(
             head,
             checkpoint,
             frames: offer_frames.then_some(mellow_wire::frames::VERSION),
+            compact: None,
         },
     )
     .await
@@ -256,6 +257,7 @@ async fn session(
                 stream,
                 cursor,
                 positions,
+                compact: _,
             } => (version, stream, cursor, None, None, positions),
             Request::FollowSpace {
                 version,
@@ -264,6 +266,7 @@ async fn session(
                 cursor,
                 create,
                 positions,
+                compact: _,
             } => (
                 version,
                 stream,
@@ -282,6 +285,7 @@ async fn session(
                 revision,
                 checkpoint,
                 positions,
+                compact: _,
             } if parent.is_some() || !create => (
                 version,
                 stream,

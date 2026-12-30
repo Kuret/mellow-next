@@ -244,6 +244,7 @@ async fn lost_and_duplicate_receipts_do_not_stall_a_long_queue() {
             head: 0,
             checkpoint: None,
             frames: None,
+            compact: None,
         }))
         .await
         .unwrap();
@@ -272,6 +273,7 @@ async fn lost_and_duplicate_receipts_do_not_stall_a_long_queue() {
             head: TOTAL,
             checkpoint: None,
             frames: None,
+            compact: None,
         }))
         .await
         .unwrap();
@@ -333,6 +335,7 @@ async fn interrupted_upload_replays_only_uncommitted_edits_after_restart() {
             head,
             checkpoint: None,
             frames: None,
+            compact: None,
         })
     };
     let request = |msg: Message| serde_json::from_str::<Request>(msg.to_text().unwrap()).unwrap();
