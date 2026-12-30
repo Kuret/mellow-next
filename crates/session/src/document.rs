@@ -790,6 +790,84 @@ mod tests {
     }
 
     #[test]
+    fn drafts_go_home_after_a_peer_removes_their_space_but_never_to_an_isolated_one() {
+        use crate::peers::{paired, wait_for};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (_runtime, task, peer, core) = paired(dir.path());
+        let home = HOME.to_string();
+        let space = peer.create_space("Trips".into()).unwrap();
+        let plan = peer
+            .open_url(space.clone(), "https://plan.example/".into())
+            .unwrap();
+        let mail = peer
+            .open_url(space.clone(), "https://mail.example/".into())
+            .unwrap();
+        peer.relocate(
+            mail.id.clone(),
+            crate::DropTarget::Essentials,
+            String::new(),
+        )
+        .unwrap();
+        wait_for("the Space and its tabs", || {
+            core.workspace(space.clone()).rows.len() == 1 && core.sidebar().essentials.len() == 1
+        });
+        let separate = core.create_isolated("Work".into()).unwrap();
+        let own = separate
+            .open_url(String::new(), "https://work.example/".into())
+            .unwrap();
+
+        let edit = |id: &str| {
+            let mut page = Document::new(core.current_visit(id.into()).unwrap(), "Draft".into());
+            page.viewed_in(&core, &space);
+            page.committed(&core, page.url.clone(), true);
+            page.dirty = true;
+            assert_eq!(page.reconcile(&core), Change::Unchanged);
+            page
+        };
+        let mut ordinary = edit(&plan.id);
+        let mut essential = edit(&mail.id);
+
+        peer.close_tab(plan.id).unwrap();
+        peer.remove_space(space.clone()).unwrap();
+        wait_for("the removed Space", || {
+            core.sidebar().spaces.iter().all(|s| s.id != space)
+        });
+        assert_eq!(ordinary.reconcile(&core), Change::Preserve);
+        // The Essential outlives the Space where it was last viewed.
+        assert_eq!(essential.reconcile(&core), Change::Unchanged);
+        assert!(essential.recovery_space(&core).is_none());
+        peer.close_tab(mail.id).unwrap();
+        wait_for("the closed Essential", || {
+            core.sidebar().essentials.is_empty()
+        });
+        assert_eq!(essential.reconcile(&core), Change::Preserve);
+
+        // Every stream uses the same HOME ID, so only the scope separates them.
+        assert_eq!(separate.sidebar().space_id, home);
+        for page in [&ordinary, &essential] {
+            assert!(page.dirty && page.detached());
+            assert_eq!(page.recovery_space(&core), Some(home.clone()));
+            assert!(page.recovery_space(&separate).is_none());
+            for (session, target) in [(&separate, &home), (&core, &space)] {
+                assert!(
+                    page.reopen_address(session, target.clone(), page.url.clone())
+                        .is_err()
+                );
+            }
+            let next = page
+                .reopen_address(&core, home.clone(), page.url.clone())
+                .unwrap();
+            assert_eq!(core.current_visit(next.id).unwrap().url, page.url);
+        }
+        assert_eq!(core.sidebar().rows.len(), 2);
+        let rows = separate.sidebar().rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, own.id);
+        task.abort();
+    }
+
+    #[test]
     fn essentials_recover_in_the_viewed_space_but_private_results_never_reopen() {
         let dir = tempfile::tempdir().unwrap();
         let core = Session::desktop(dir.path(), None).unwrap();
