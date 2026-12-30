@@ -41,6 +41,17 @@ Look for each engine’s page and site data results and the two sandbox flags. T
 
 With Xcode 26 or newer, the source archive also lets you try the [Ladybird native check](LADYBIRD.md#native-check) and [compare the built-in trail guide](LADYBIRD.md#compare-the-built-in-trail-guide) with Chromium. For a comparison with the system WebKit, run `python3 scripts/ladybird-local.py --guide --engines Ladybird WebKit`. The Chromium and WebKit comparisons use a separate build and temporary profiles. The native check and both comparisons still need a native Mac run.
 
+### Check WebKit site data
+
+On macOS 14 or newer, add `MELLOW_WITH_WEBKIT=1` to the Mac build command. Set `app` to the path the builder printed.
+
+```sh
+app="/path/to/Mellow Next.app"
+"$app/Contents/MacOS/mellow-desktop" --check-webkit-sites
+```
+
+The check creates three test stores for one ordinary Space and two isolated Spaces. It opens new tabs, dismisses two Previews and restarts the test process. It then clears one isolated Space and checks that the other two stores still contain their own data. Look for confirmation that WebKit removed all three test stores. The check uses a local page and leaves your saved Spaces alone.
+
 ### Compare WebKit with Chromium or Gecko
 
 Add `MELLOW_WITH_WEBKIT=1` to the Mac build command. You can leave out Gecko. In Terminal, set `app` to the path the builder printed and run the [Mac WebKit comparison](BUILD.md#mac-webkit-comparison).

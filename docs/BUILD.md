@@ -421,6 +421,12 @@ codesign --verify --deep --strict "$app"
 
 The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2/mac/en-US/) provides the Intel and Apple Silicon binaries. The [builder](../helpers/gecko/build.py) verifies the image against its pinned [SHA-512 digest](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA512SUMS) and stages a private renderer without the Firefox updater. Only Mellow Next registers for web links. The [inside-out signing order](https://developer.apple.com/library/archive/technotes/tn2206/_index.html) uses local ad hoc signatures. Native signing, sandbox behavior and rendering still need a Mac.
 
+### Mac WebKit site data
+
+The [site data check](APPLE.md#check-webkit-site-data) runs in the same optional build as the comparison. Two processes take turns serving the same page on the same local port. If either process can’t bind the port, the test stops. A different port would change the origin.
+
+The first process checks a reload, new tabs and two disposable Preview stores. The second checks all three saved stores for a persistent cookie, local storage and an IndexedDB entry. It also checks that session cookies and session storage are gone. After deleting one [named WebKit store](https://webkit.org/blog/14423/building-profiles-with-new-webkit-api/), it opens a new store with the same identifier to catch any leftover data. The command takes no profile names or URLs. A crash in the parent process can leave test data on disk.
+
 ### Mac WebKit comparison
 
 On macOS 14 or newer, add the experimental WebKit pane to a local Mac build. The following example includes Gecko. Leave out `MELLOW_WITH_GECKO=1` for Chromium and WebKit only.

@@ -25,6 +25,10 @@ Rust tests on Linux rejected a renderer with the wrong parent, an executable in 
 
 The packaging run recorded the signing commands. A Mac still needs to [build and sign the app](APPLE.md#mac), launch a sandboxed renderer and check keyboard input, sign-in focus and linked input.
 
+## Mac WebKit site data
+
+The [Mac site data test](BUILD.md#mac-webkit-site-data) passed Rust type checks for both Mac architectures. On Linux, two test processes used the same local port in succession and derived the same test store identifiers. Checking the actual WebKit stores still requires macOS 14 or later. On the Mac, WebKit is still limited to disposable comparisons.
+
 ## Mac WebKit comparison
 
 The [optional Mac build](BUILD.md#mac-webkit-comparison) passed Rust type checks for Apple Silicon and Intel using staged headers and the generated GPUI shader source on Linux. The app still needs a native Mac run to check AppKit event delivery, content rule compilation, focus, page layout and the temporary data store.
