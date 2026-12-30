@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 const TOOL: &str = "mellow-relay-update";
 const STORE: &str = ".mellow-next-relay";
 const INSTALLER: &str = include_str!("../../../../scripts/install-relay.sh.in");
-const LOCATION: &str = "Run the update command from the current one-line installation.";
+const LOCATION: &str = "Run the current copy of this command installed by the one-line installer.";
 
 #[derive(Debug)]
 pub struct Installation {
@@ -47,7 +47,7 @@ impl Installation {
     pub async fn apply(&self, client: &Client, state: &Path, release: &Release) -> Result<()> {
         ensure!(
             release.product == super::product(false)?,
-            "Choose a Linux relay archive."
+            "This update is not a Linux relay package."
         );
         let work = tempfile::Builder::new()
             .prefix("package-")

@@ -19,14 +19,14 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Action {
-    /// Show this package’s release channel and build without going online.
+    /// Show the release channel and build, or manual download status. Works offline.
     Status,
     /// Check for a newer Linux package or list the latest Docker image.
     Check {
         #[arg(long)]
         docker: bool,
     },
-    /// Install a checked Linux build without restarting a running relay.
+    /// Install a Linux build from the last check without restarting a running relay.
     Install { build: u64 },
     /// Save a build from the last check without installing it.
     Download {
@@ -88,7 +88,10 @@ impl State {
         }
         builder.recursive(true).create(&dir)?;
         let metadata = dir.symlink_metadata()?;
-        ensure!(metadata.is_dir(), "Use a private update directory.");
+        ensure!(
+            metadata.is_dir(),
+            "The update path must be a private directory."
+        );
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::fs::MetadataExt;
@@ -162,7 +165,7 @@ fn main() -> Result<()> {
         Action::Check { docker } | Action::Download { docker, .. } => *docker,
     };
     let dist = DISTRIBUTION.context(
-        "This package has no update channel. Download a new installer from the original source.",
+        "This package has no release channel. Get a fresh installer from the original download page.",
     )?;
     update(args, docker, dist)
 }

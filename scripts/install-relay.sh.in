@@ -109,7 +109,7 @@ install_relay() {
     # Competing installs may download together. Only the one that observed
     # the current generation can replace it.
     mkdir "$releases/.switching" 2>/dev/null ||
-        fail "Couldn’t switch releases. Check for another installer."
+        fail "Couldn’t switch releases. Another installer may still be running."
     trap 'rm -rf "$releases/.switching" "$tmp"' EXIT
     if [ -n "$active" ]; then
         [ -L "$releases/current" ] && [ "$(readlink "$releases/current")" = "$active" ] ||
