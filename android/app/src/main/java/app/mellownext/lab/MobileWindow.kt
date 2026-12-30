@@ -276,23 +276,28 @@ private fun WindowContent(state: BrowserState, actions: MobileActions, modifier:
             // A Material Surface consumes taps even without an onClick.
             // Keep a status update clear of the active menu's actions.
             val above = sheet != null && sheet.card !in entryCards && sheet.card != Card.Find
-            Box(
-                Modifier.align(if (above) Alignment.TopCenter else Alignment.BottomCenter)
-                    .padding(20.dp)
-                    .widthIn(max = 430.dp)
-                    .shadow(7.dp, RoundedCornerShape(16.dp))
-                    .background(Color(0xff242735))
-            ) {
-                Text(
-                    message,
-                    Modifier.padding(horizontal = 17.dp, vertical = 12.dp).semantics {
-                        liveRegion = LiveRegionMode.Polite
-                    },
-                    fontSize = 14.sp,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            BrowserNotice(message, above)
         }
+    }
+}
+
+@Composable
+internal fun BoxScope.BrowserNotice(message: String, above: Boolean = false) {
+    Box(
+        Modifier.align(if (above) Alignment.TopCenter else Alignment.BottomCenter)
+            .padding(20.dp)
+            .widthIn(max = 430.dp)
+            .shadow(7.dp, RoundedCornerShape(16.dp))
+            .background(Color(0xff242735))
+    ) {
+        Text(
+            message,
+            Modifier.padding(horizontal = 17.dp, vertical = 12.dp).semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
+            fontSize = 14.sp,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+        )
     }
 }

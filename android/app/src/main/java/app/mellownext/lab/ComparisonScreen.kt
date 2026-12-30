@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -23,7 +22,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -243,25 +241,7 @@ internal fun ComparisonScreen(
                     delay(4100)
                     pair.forget(note)
                 }
-                // Drawn over the pages, so neither viewport changes size.
-                // A plain Box lets taps through to the page below.
-                Box(
-                    Modifier.align(Alignment.BottomCenter)
-                        .padding(20.dp)
-                        .widthIn(max = 430.dp)
-                        .shadow(7.dp, RoundedCornerShape(16.dp))
-                        .background(Color(0xff242735))
-                ) {
-                    Text(
-                        pair.historyText(note),
-                        Modifier.padding(horizontal = 17.dp, vertical = 12.dp).semantics {
-                            liveRegion = LiveRegionMode.Polite
-                        },
-                        fontSize = 14.sp,
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                BrowserNotice(pair.historyText(note))
             }
         }
     }
