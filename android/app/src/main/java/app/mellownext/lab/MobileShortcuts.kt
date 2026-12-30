@@ -75,12 +75,21 @@ internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
                     )
                 KeyEvent.KEYCODE_PAGE_UP,
                 KeyEvent.KEYCODE_PAGE_DOWN -> {
-                    if (!event.isShiftPressed) return false
+                    if (
+                        !event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) ||
+                            state.sheet != null ||
+                            state.choosingLink ||
+                            state.current?.links?.current != null ||
+                            state.current?.questions?.current != null ||
+                            state.current?.uploads?.current != null ||
+                            state.downloads.active?.phase == SavePhase.Review
+                    )
+                        return false
                     val spaces = state.visibleSpaces()
                     val at = spaces.indexOfFirst { it.id == state.activeSpaceId() }
                     if (at < 0 || spaces.size < 2) return false
                     val delta = if (event.keyCode == KeyEvent.KEYCODE_PAGE_DOWN) 1 else -1
-                    state.chooseVisible(spaces[(at + delta).mod(spaces.size)])
+                    return state.chooseVisible(spaces[(at + delta).mod(spaces.size)])
                 }
                 KeyEvent.KEYCODE_COMMA -> state.show(Card.Settings)
                 KeyEvent.KEYCODE_R -> state.reload()
