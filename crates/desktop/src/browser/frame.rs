@@ -197,8 +197,8 @@ impl Browser {
         if self.core.is_protected() {
             return vault::TITLE.to_owned();
         }
-        if self.closing.is_some() {
-            return "Close this window? · Mellow Next".into();
+        if let Some(question) = self.closing_question() {
+            return format!("{question} · Mellow Next");
         }
         if self.sidebar.locked {
             return "Mellow Next".into();

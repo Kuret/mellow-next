@@ -421,7 +421,7 @@ impl Browser {
         if self.core.is_isolated() {
             match op {
                 Op::Lock => {
-                    self.close_partition(cx);
+                    self.request_lock(w, cx);
                     return;
                 }
                 Op::Inspect(_) if self.core.is_protected() => return,
