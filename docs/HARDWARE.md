@@ -72,6 +72,8 @@ Each engine makes 16 visits and reloads every page. The checks cover two ordinar
 
 Open **Mellow Checks** and select **Linked input**. Tap **Run checks** and leave the app in the foreground. Chromium taps a button. The app shrinks both panes and restores them. Each engine must report a smaller viewport height in CSS pixels, then its original viewport size. The two engines can report different sizes. Chromium then scrolls a list to the bottom and GeckoView taps the same button. The app captures both test panes and checks the button colors. The Chromium button should be green and the GeckoView button purple. Both text fields should have the same light background. The app discards the images, then GeckoView scrolls back to the top. Both engines must reach each end of the list and report exactly two taps by the end of the check. After each scroll, the app also tries to tap an empty text field. Input must pause before either page receives the touch.
 
+The colored rows have different heights in the two panes. Each swipe starts on different rows in the two panes. The lists should reach the same end even if the labels don’t line up.
+
 Both buttons keep the same label. Only the GeckoView button has `aria-pressed="true"`. When the app tries a third tap, linked input must pause before either button receives it.
 
 Finally, the app chooses **Insert “Café 42”**. Both pages must receive one `beforeinput` event and one `input` event, in that order. Each field should contain the sample. Neither page should receive a tap, and neither field should take focus.
