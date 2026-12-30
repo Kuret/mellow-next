@@ -24,6 +24,7 @@ struct WebNavigation {
   private struct Request {
     let url: String
     let get: Bool
+    let traversal: Bool
   }
 
   private struct Load {
@@ -39,6 +40,15 @@ struct WebNavigation {
     }
   }
 
+  // Back can restore a redirected POST as a bodyless request. Only the
+  // original history entry can authorize the restored address, even when
+  // another visit used the very same URL. Let WebKit own entry lifetimes.
+  private struct Visit {
+    weak var item: AnyObject?
+    let address: String
+  }
+
+  private var shared: [Visit] = []
   private var pending: Request?
   private var load: Load?
 
@@ -55,9 +65,11 @@ struct WebNavigation {
     return String(url.prefix(while: { $0 != "#" }))
   }
 
-  mutating func request(url: String, method: String?, hasBody: Bool) -> Bool {
+  mutating func request(url: String, method: String?, hasBody: Bool, traversal: Bool = false)
+    -> Bool
+  {
     guard let address = Self.address(url) else { return false }
-    pending = Request(url: address, get: method == "GET" && !hasBody)
+    pending = Request(url: address, get: method == "GET" && !hasBody, traversal: traversal)
     return true
   }
 
@@ -81,18 +93,37 @@ struct WebNavigation {
   }
 
   func permitsFile(url: String) -> Bool {
-    guard let load, !load.committed, let address = Self.address(url) else { return false }
+    guard let load, !load.committed, load.request?.traversal == false,
+      let address = Self.address(url)
+    else { return false }
     return load.permits(address)
+  }
+
+  mutating func record(_ item: AnyObject?, url: String, share: Bool) {
+    guard let item else { return }
+    shared.removeAll { $0.item == nil || $0.item === item }
+    if share, let address = Self.address(url) {
+      if shared.count >= 128 { shared.removeFirst() }
+      shared.append(Visit(item: item, address: address))
+    }
   }
 
   /// nil means that this callback no longer belongs to the displayed load.
   /// A false result still commits the page locally.
-  mutating func commit(_ slot: AnyObject?, url: String) -> Bool? {
+  mutating func commit(_ slot: AnyObject?, url: String, item: AnyObject? = nil) -> Bool? {
     guard let current = load, current.slot === slot, !current.committed else { return nil }
     load?.committed = true
     previous = nil
     document = UUID()
-    return Self.address(url).map(current.permits) ?? false
+    let share =
+      Self.address(url).map { address in
+        guard current.permits(address) else { return false }
+        guard current.request?.traversal == true else { return true }
+        guard let item else { return false }
+        return shared.contains { $0.item === item && $0.address == address }
+      } ?? false
+    record(item, url: url, share: share)
+    return share
   }
 
   mutating func stop() {

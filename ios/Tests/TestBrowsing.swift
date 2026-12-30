@@ -52,7 +52,47 @@ private func exerciseWebKitRules() throws {
   }
 }
 
+private func exerciseWebHistoryVisits() {
+  let origin = "https://shop.test"
+  let receipt = origin + "/receipt"
+  let review = origin + "/review"
+  var policy = WebNavigation()
+  let slot = NSObject()
+  let submitted = NSObject()
+  let rewritten = NSObject()
+  let separate = NSObject()
+
+  precondition(policy.request(url: origin + "/submit", method: "POST", hasBody: true))
+  policy.start(slot)
+  policy.redirect(slot)
+  precondition(policy.response(url: receipt))
+  precondition(policy.commit(slot, url: receipt, item: submitted) == false)
+  precondition(policy.end(slot, committed: true))
+  policy.record(rewritten, url: review, share: false)
+
+  func visit(_ entry: AnyObject?, _ address: String, _ expected: Bool, traversal: Bool = true) {
+    precondition(
+      policy.request(url: address, method: "GET", hasBody: false, traversal: traversal))
+    policy.start(slot)
+    if traversal { precondition(!policy.permitsFile(url: address)) }
+    precondition(policy.commit(slot, url: address, item: entry) == expected)
+    precondition(policy.end(slot, committed: true))
+  }
+
+  visit(separate, review, true, traversal: false)
+  visit(rewritten, review, false)
+  visit(submitted, receipt, false)
+  visit(nil, review, false)
+  visit(NSObject(), review, false)
+  visit(separate, review, true)
+  policy.record(separate, url: origin + "/step", share: true)
+  visit(separate, origin + "/step#notes", true)
+  visit(separate, review, false)
+  visit(separate, origin + "/step", false)
+}
+
 private func exerciseWebNavigation() {
+  exerciseWebHistoryVisits()
   let page = "https://site.test/"
   let form = "https://site.test/form"
   let next = "https://site.test/next"

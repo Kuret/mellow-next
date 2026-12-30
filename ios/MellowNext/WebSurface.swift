@@ -390,6 +390,14 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     if navigation.suspended != nil { observeDocument(resuming: true) }
   }
 
+  private func currentEntry(for raw: String) -> WKBackForwardListItem? {
+    guard let item = view.backForwardList.currentItem,
+      let visible = webAddress(url: raw),
+      webAddress(url: item.url.absoluteString)?.url == visible.url
+    else { return nil }
+    return item
+  }
+
   private func observeDocument(install: Bool = false, resuming: Bool = false) {
     guard let token = resuming ? navigation.suspended : documentToken,
       resuming || page?.committed == true, page?.closed == false,
@@ -412,6 +420,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
         page.committed = true
       }
       guard documentToken == token, page.committed else { return }
+      guard sameWebOrigin(first: page.url, second: url.url) else { return }
+      navigation.record(currentEntry(for: raw), url: url.url, share: page.shareable)
       browser?.inPage(page, url: url.url, title: view.title)
       hideAds(token, address: raw)
       collectIcon(token, page: page, address: raw)
@@ -570,7 +580,10 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
       page.document?.localAction()
     }
     decisionHandler(
-      navigation.request(url: raw, method: method, hasBody: hasBody) ? .allow : .cancel)
+      navigation.request(
+        url: raw, method: method, hasBody: hasBody,
+        traversal: action.navigationType == .backForward || action.navigationType == .reload)
+        ? .allow : .cancel)
   }
 
   func webView(
@@ -628,7 +641,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
 
   func webView(_ webView: WKWebView, didCommit slot: WKNavigation!) {
     guard let page, let url = webView.url?.absoluteString,
-      let share = navigation.commit(slot, url: url)
+      let share = navigation.commit(slot, url: url, item: currentEntry(for: url))
     else { return }
     browser?.commit(page, url: url, share: share)
     observeDocument(install: true)
