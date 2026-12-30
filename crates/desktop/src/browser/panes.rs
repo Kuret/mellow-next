@@ -267,7 +267,7 @@ impl Browser {
                 && Adapters::installed().available().count() > 1
             {
                 panel = panel.child(self.panel_link(
-                    "Choose engine",
+                    "Choose an engine",
                     Op::Menu(Panel::Engine(Edit::TabEngine, id)),
                     cx,
                 ));

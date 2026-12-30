@@ -1308,10 +1308,10 @@ fn supervise(
             if saved_chromium {
                 match status.code() {
                     Some(mellow_surface::CHROMIUM_PROFILE_NEWER) => bail!(
-                        "A newer Chromium version used this site data. Update Mellow Next or choose another engine."
+                        "This site data needs a newer Chromium version. Update Mellow Next or choose another engine."
                     ),
                     Some(mellow_surface::CHROMIUM_PROFILE_UNVERIFIED) => bail!(
-                        "Couldn’t check the Chromium version for this site data. Check the disk or choose another engine."
+                        "Couldn’t check the Chromium version for this site data. Choose another engine or check the profile files."
                     ),
                     _ => {}
                 }

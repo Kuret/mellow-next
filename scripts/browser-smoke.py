@@ -4109,7 +4109,7 @@ def marker_counts(requests):
 
 
 def exercise_profile_rollback(root, mixed):
-    """Simulate a newer profile, switch explicitly and never touch the original store."""
+    """Check the response to a newer version marker in a disposable profile."""
     with (
         site() as (base, visits, _),
         headless_display(root, WIDTH, keyring=True) as start,
@@ -4153,10 +4153,10 @@ def exercise_profile_rollback(root, mixed):
             words = [row.split("\t") for row in cells[1:]]
             expected = "newergecko" if mixed else "newerchromium"
             text = re.sub("[^a-z]", "", "".join(w[-1] for w in words))
-            if expected not in text or "chooseengine" not in text:
+            if expected not in text or "chooseanengine" not in text:
                 return None
             return next(
-                (a for a, b in pairwise(words) if (a[-1], b[-1]) == ("choose", "engine")),
+                (a for a, b in pairwise(words) if (a[-1], b[-1]) == ("choose", "an")),
                 None,
             )
 
@@ -6169,7 +6169,7 @@ if __name__ == "__main__":
         "--storage", action="store_true", help="check site data across Spaces"
     )
     mode.add_argument(
-        "--profile-rollback", action="store_true", help="switch engines after a refused profile downgrade"
+        "--profile-rollback", action="store_true", help="refuse a newer profile, then switch engines"
     )
     mode.add_argument(
         "--device-sites", action="store_true", help="check default site data in a new desktop profile"

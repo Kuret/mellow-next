@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::Path;
 
 const LIMIT: u64 = 64 * 1024;
-const UNREADABLE: &str = "Couldn’t check the Gecko version for this site data. Try another engine or reinstall Mellow Next.";
+const UNREADABLE: &str = "Couldn’t check the Gecko version for this site data. Choose another engine or check the profile files.";
 
 fn read(path: &Path, group: &[u8], key: &[u8]) -> Result<Option<[u32; 4]>> {
     let Some(meta) = existing(path)? else {
@@ -56,7 +56,7 @@ pub(super) fn check(profile: &Path, binary: &Path) -> Result<()> {
             .context(UNREADABLE)?;
         ensure!(
             saved <= current,
-            "A newer Gecko version used this site data. Update Mellow Next or choose another engine."
+            "This site data needs a newer Gecko version. Update Mellow Next or choose another engine."
         );
     }
     Ok(())
