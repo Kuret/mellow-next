@@ -301,6 +301,12 @@ fn webkit_history() -> Result<()> {
     history::check(private)
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires WebKitGTK and the Mellow helper"]
+async fn webkit_form_check() -> Result<()> {
+    history::form_check(private).await
+}
+
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
 fn webkit_post_redirect() -> Result<()> {

@@ -209,3 +209,44 @@ pub(super) fn while_loading(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()
     tab.title("Streaming")?;
     Ok(())
 }
+// Drive the same pages as Mellow Checks. The separate mobile trials also
+// verify the address and its revision in the browser model after each load.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires the CEF helper"]
+async fn browser_form_check() -> Result<()> {
+    form_check(Tab::open).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+async fn gecko_form_check() -> Result<()> {
+    form_check(Tab::gecko).await
+}
+
+pub(super) async fn form_check(open: impl Fn(&str) -> Result<Tab>) -> Result<()> {
+    use mellow_probe::{FormResult::*, Probe};
+    let site = Probe::start().await?;
+    let (id, entry) = site.form_page();
+    let mut tab = open(&entry)?;
+    for (name, share, stage) in [
+        ("entry", true, Submitting),
+        ("receipt", false, Reviewing),
+        ("review", false, Following),
+        ("done", true, Passed),
+    ] {
+        let url = entry.replace("/entry", &format!("/{name}"));
+        tab.address(&url, share)?;
+        let finished = name == "done";
+        ensure!(
+            site.sample_form(
+                id,
+                &url,
+                share,
+                if finished { &url } else { &entry },
+                !finished
+            ) == stage
+        );
+    }
+    ensure!(!tab.seen.iter().any(|e| matches!(e, E::Address {url, share: true, ..} if url.ends_with("/receipt") || url.ends_with("/review"))));
+    Ok(())
+}
