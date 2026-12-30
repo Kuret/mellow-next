@@ -104,6 +104,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = releaseCode
+        manifestPlaceholders["mellowChannel"] = releaseConfig["MELLOW_RELEASE_CHANNEL"] ?: "off"
         buildConfigField("boolean", "RELEASE_UPDATES", configured.toString())
         buildConfigField("boolean", "PREVIEW_RELEASE", (releaseConfig["MELLOW_RELEASE_CHANNEL"] == "preview").toString())
         versionName = "0.1.0"
