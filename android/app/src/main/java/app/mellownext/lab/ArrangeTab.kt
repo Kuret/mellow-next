@@ -66,6 +66,7 @@ internal class ArrangeTab(
                         detail,
                         if (row.folder) R.drawable.ic_folder else R.drawable.ic_globe,
                         host = row.host,
+                        key = "position:${row.id}",
                     ) {
                         if (batch == null) state.place(source, space, mode, row.id)
                         else state.place(batch, mode, row.id)

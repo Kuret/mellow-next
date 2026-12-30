@@ -52,6 +52,7 @@ internal data class Suggestion(
     val detail: String = "",
     @DrawableRes val icon: Int = R.drawable.ic_search,
     val host: String = "",
+    val key: String,
     val click: () -> Unit,
 )
 
@@ -71,6 +72,7 @@ internal fun BrowserState.suggestions(
                 "Create without password",
                 "Anyone with the ordinary profile can open it.",
                 R.drawable.ic_box,
+                key = "isolated:open",
             ) {
                 if (query.isBlank()) message = "Enter a name for this Space."
                 else actions.isolate(null, query)
@@ -81,6 +83,7 @@ internal fun BrowserState.suggestions(
                 "Set password…",
                 "Hides the Space name and requires a password to unlock.",
                 R.drawable.ic_key_round,
+                key = "isolated:protected",
             ) {
                 val title = runCatching { core.protectedTitle(query) }
                 title
@@ -97,7 +100,7 @@ internal fun BrowserState.suggestions(
         if (query.isEmpty()) return@buildList
         val label = if (sheet.card in listOf(Card.NewSpace, Card.NewFolder)) "Create" else "Rename"
         add(
-            Suggestion(label, query, R.drawable.ic_check) {
+            Suggestion(label, query, R.drawable.ic_check, key = "action:${sheet.card.name}") {
                 when (sheet.card) {
                     Card.NewSpace -> createSpace(query)
                     Card.NewFolder -> createFolder(sheet.id, query, sheet.batch?.tabs.orEmpty())
@@ -133,7 +136,7 @@ internal fun BrowserState.suggestions(
             if (card in listOf(Card.Split, Card.TabEngine) && current == null) continue
             if (label.contains(filter, true))
                 add(
-                    Suggestion(label, icon = icon) {
+                    Suggestion(label, icon = icon, key = "command:${card.name}") {
                         show(card, if (card == Card.NewFolder) side.spaceId else sheet.id)
                     }
                 )
@@ -142,13 +145,25 @@ internal fun BrowserState.suggestions(
             for (record in core.isolatedSpaces()) {
                 if (record.label.contains(filter, true))
                     add(
-                        Suggestion(record.label, "Isolated", R.drawable.ic_box) {
+                        Suggestion(
+                            record.label,
+                            "Isolated",
+                            R.drawable.ic_box,
+                            key = "isolated:${record.id}",
+                        ) {
                             actions.isolate(record.id, "")
                         }
                     )
             }
         } else if (partition != null && "Back to Spaces".contains(filter, true))
-            add(Suggestion("Back to Spaces", icon = R.drawable.ic_layers, click = actions.leave))
+            add(
+                Suggestion(
+                    "Back to Spaces",
+                    icon = R.drawable.ic_layers,
+                    key = "command:leave",
+                    click = actions.leave,
+                )
+            )
         return@buildList
     }
     if (sheet.card != Card.History && query.isNotEmpty()) {
@@ -159,6 +174,7 @@ internal fun BrowserState.suggestions(
                     if (dest.search) query else dest.host,
                     if (dest.search) "Search with " + prefs.search else dest.url,
                     if (dest.search) R.drawable.ic_search else R.drawable.ic_arrow_up_right,
+                    key = "address:${dest.search}:${dest.url}",
                 ) {
                     open(query, if (sheet.card == Card.Address) sheet.id else "")
                 }
@@ -172,7 +188,12 @@ internal fun BrowserState.suggestions(
             if (hit.id == sheet.id && sheet.card == Card.Address) continue
             seen += hit.url
             add(
-                Suggestion(hit.title, "Switch to tab · " + hit.spaceName, host = hit.host) {
+                Suggestion(
+                    hit.title,
+                    "Switch to tab · " + hit.spaceName,
+                    host = hit.host,
+                    key = "tab:${hit.id}",
+                ) {
                     switchTo(hit)
                 }
             )
@@ -187,7 +208,12 @@ internal fun BrowserState.suggestions(
         )
             continue
         add(
-            Suggestion(entry.title, entry.host, R.drawable.ic_history) {
+            Suggestion(
+                entry.title,
+                entry.host,
+                R.drawable.ic_history,
+                key = "recent:${entry.url}",
+            ) {
                 open(entry.url, if (sheet.card == Card.Address) sheet.id else "")
             }
         )
@@ -310,7 +336,6 @@ internal fun MobileFinder(
                 }
             else null
         }
-    var pointer by remember(query, group, arrange?.placement) { mutableIntStateOf(0) }
     if (find) LaunchedEffect(query) { state.current?.driver?.find(query, false) }
     val recent by
         produceState<List<Recent>>(emptyList(), state, kind) {
@@ -335,15 +360,28 @@ internal fun MobileFinder(
                                 it.title.contains(query.trim(), true))
                     }
                     .map { tab ->
-                        Suggestion(tab.title, tab.url, R.drawable.ic_undo_2) {
+                        Suggestion(
+                            tab.title,
+                            tab.url,
+                            R.drawable.ic_undo_2,
+                            key = "saved:${tab.token}",
+                        ) {
                             state.restore(tab.token)
                         }
                     }
         }
+    val keys = remember(choices) { choices.map { it.key } }
+    var chosenKey by
+        remember(sheet, query, group, arrange?.placement) { mutableStateOf(keys.firstOrNull()) }
+    SideEffect {
+        if (chosenKey == null && keys.isNotEmpty()) chosenKey = keys.first()
+    }
+    fun activeIndex(): Int = (chosenKey ?: keys.firstOrNull())?.let(keys::indexOf) ?: -1
+    val pointer = activeIndex()
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     fun submit() {
         if (find) state.current?.driver?.find(query, false)
-        else choices.getOrNull(pointer)?.click?.invoke()
+        else choices.getOrNull(activeIndex())?.click?.invoke()
     }
     LaunchedEffect(sheet) { requester.requestFocus() }
     LaunchedEffect(pointer, choices.size) {
@@ -387,10 +425,17 @@ internal fun MobileFinder(
                                 Key.DirectionDown,
                                 Key.DirectionUp -> {
                                     if (choices.isEmpty()) return@onPreviewKeyEvent false
-                                    pointer =
-                                        (pointer + if (it.key == Key.DirectionDown) 1 else -1).mod(
-                                            choices.size
-                                        )
+                                    val current = activeIndex()
+                                    val next =
+                                        when {
+                                            current >= 0 ->
+                                                (current +
+                                                        if (it.key == Key.DirectionDown) 1 else -1)
+                                                    .mod(choices.size)
+                                            it.key == Key.DirectionDown -> 0
+                                            else -> choices.lastIndex
+                                        }
+                                    chosenKey = keys[next]
                                 }
                                 Key.Enter,
                                 Key.NumPadEnter -> submit()
@@ -479,7 +524,7 @@ internal fun MobileFinder(
             Modifier.fillMaxWidth().weight(1f, fill = false).padding(top = 5.dp),
             state = list,
         ) {
-            items(choices.size) { index ->
+            items(choices.size, key = { keys[it] }) { index ->
                 val option = choices[index]
                 val chosen = pointer == index && input.text.isNotEmpty()
                 Row(

@@ -3,6 +3,7 @@ package app.mellownext.lab
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Surface
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import app.mellownext.core.*
@@ -48,6 +49,154 @@ class MobileFinderTest {
                 field.performTextReplacement("> appe")
                 compose.onNodeWithText("Appearance").performClick()
                 compose.runOnIdle { assertEquals(Card.Appearance, state.sheet?.card) }
+            } finally {
+                activity.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
+
+    @Test
+    fun highlightFollowsTabAcrossReorder() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val home = core.sidebar().spaceId
+            fun page(title: String, url: String): String {
+                val visit = core.openUrl(home, url)
+                core.describe(visit.id, visit.navigationId, title)
+                return visit.id
+            }
+            val start = page("Home", "https://home.test/")
+            val alpha = page("Docs Alpha", "https://alpha.test/")
+            val beta = page("Docs Beta", "https://beta.test/")
+            page("Docs Gamma", "https://gamma.test/")
+            val state =
+                BrowserState(core).apply {
+                    select(start)
+                    runBlocking { drain() }
+                }
+            try {
+                activity.get().setContent {
+                    MellowTheme("Mist") {
+                        Surface { MobileFinder(state, Sheet(Card.New, state.selected)) }
+                    }
+                }
+                val field = compose.onNode(hasSetTextAction())
+                field.performTextInput("docs")
+                compose.onNodeWithText("Docs Beta").assertIsDisplayed()
+                field.performKeyInput { pressKey(Key.DirectionDown) }
+                field.performKeyInput { pressKey(Key.DirectionDown) }
+                compose.runOnIdle {
+                    core.perform(Action.RENAME, alpha, "Docs Zebra")
+                    state.observe()
+                }
+                compose.onNodeWithText("Docs Zebra").assertIsDisplayed()
+                field.performKeyInput { pressKey(Key.Enter) }
+                compose.runOnIdle {
+                    runBlocking { state.drain() }
+                    assertEquals(beta, state.selected)
+                }
+            } finally {
+                activity.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
+
+    @Test
+    fun removedHighlightBlocksEnterUntilKeyboardRecovery() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val home = core.sidebar().spaceId
+            fun page(title: String, url: String): String {
+                val visit = core.openUrl(home, url)
+                core.describe(visit.id, visit.navigationId, title)
+                return visit.id
+            }
+            val start = page("Home", "https://home.test/")
+            val alpha = page("Docs Alpha", "https://alpha.test/")
+            val beta = page("Docs Beta", "https://beta.test/")
+            val state =
+                BrowserState(core).apply {
+                    select(start)
+                    runBlocking { drain() }
+                }
+            try {
+                activity.get().setContent {
+                    MellowTheme("Mist") {
+                        Surface { MobileFinder(state, Sheet(Card.New, state.selected)) }
+                    }
+                }
+                val field = compose.onNode(hasSetTextAction())
+                field.performTextInput("docs")
+                compose.onNodeWithText("Docs Beta").assertIsDisplayed()
+                field.performKeyInput { pressKey(Key.DirectionDown) }
+                field.performKeyInput { pressKey(Key.DirectionDown) }
+                var revision = core.revision()
+                compose.runOnIdle {
+                    core.closeTab(beta)
+                    state.observe()
+                    revision = core.revision()
+                }
+                compose.onNodeWithText("Docs Beta").assertDoesNotExist()
+                field.performKeyInput { pressKey(Key.Enter) }
+                field.performImeAction()
+                compose.runOnIdle {
+                    runBlocking { state.drain() }
+                    assertEquals(start, state.selected)
+                    assertEquals(revision, core.revision())
+                }
+                field.performKeyInput { pressKey(Key.DirectionDown) }
+                field.performKeyInput { pressKey(Key.DirectionDown) }
+                field.performKeyInput { pressKey(Key.Enter) }
+                compose.runOnIdle {
+                    runBlocking { state.drain() }
+                    assertEquals(alpha, state.selected)
+                }
+            } finally {
+                activity.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
+
+    @Test
+    fun positionSheetFollowsTargetAcrossReorder() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        Session.open(folder.newFolder().path, null).use { core ->
+            val home = core.sidebar().spaceId
+            fun page(title: String, url: String): String {
+                val visit = core.openUrl(home, url)
+                core.describe(visit.id, visit.navigationId, title)
+                return visit.id
+            }
+            val source = page("Move Me", "https://source.test/")
+            val alpha = page("Docs Alpha", "https://alpha.test/")
+            val beta = page("Docs Beta", "https://beta.test/")
+            val gamma = page("Docs Gamma", "https://gamma.test/")
+            val state =
+                BrowserState(core).apply {
+                    select(source)
+                    runBlocking { drain() }
+                }
+            try {
+                activity.get().setContent {
+                    MellowTheme("Mist") { Surface { MobileFinder(state, Sheet(Card.Position, source)) } }
+                }
+                val field = compose.onNode(hasSetTextAction())
+                field.performTextInput("docs")
+                compose.onNodeWithText("Docs Beta").assertIsDisplayed()
+                field.performKeyInput { pressKey(Key.DirectionDown) }
+                compose.runOnIdle {
+                    core.relocate(gamma, DropTarget.BEFORE, alpha)
+                    core.perform(Action.RENAME, beta, "Docs Beta updated")
+                    state.observe()
+                }
+                field.performKeyInput { pressKey(Key.Enter) }
+                compose.runOnIdle {
+                    runBlocking { state.drain() }
+                    assertEquals(listOf(gamma, alpha, source, beta), state.side.rows.map { it.id })
+                }
             } finally {
                 activity.pause().stop().destroy()
                 state.close()
