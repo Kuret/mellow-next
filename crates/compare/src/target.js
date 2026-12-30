@@ -316,6 +316,46 @@ function mellowTarget(doc, query, guidePort) {
         return !leaf.closest("iframe,frame,object,embed,portal");
       return !unsafe(leaf);
     }
+    // Different line wrapping puts unnamed text a row or two away from
+    // the same screen point. For a hover alone, compare what surrounds
+    // the point and a margin above or below it: a few ancestors, their
+    // closest siblings and the first descendants of each. Only the exact
+    // expected identity counts, and its mapped point is hit-tested again.
+    function nearby(from) {
+      const seen = new Set([element]);
+      let found = null,
+        budget = 384;
+      const check = (el) => {
+        if (found === false || seen.has(el) || --budget < 0) return;
+        seen.add(el);
+        try {
+          if (equal(identity(el, false), expected.node))
+            found = found ? false : el;
+        } catch {}
+      };
+      const inside = (el) => {
+        check(el);
+        if (typeof doc.createTreeWalker !== "function") return;
+        const walker = doc.createTreeWalker(el, 1);
+        for (let i = 0, e; i < 12 && (e = walker.nextNode()); i++) check(e);
+      };
+      for (const dy of [0, -16, 16, -32, 32]) {
+        let e = dy ? hit(x, y + dy)?.leaf : from;
+        for (let depth = 0; e && e !== root && depth < 4; depth++) {
+          check(e);
+          let before = e.previousElementSibling,
+            after = e.nextElementSibling;
+          for (let i = 0; i < 8 && (before || after); i++) {
+            if (before) inside(before);
+            if (after) inside(after);
+            before = before?.previousElementSibling;
+            after = after?.nextElementSibling;
+          }
+          e = e.parentElement;
+        }
+      }
+      return found;
+    }
     let x = xs(at.x),
       y = ys(at.y);
     let sample = keyboard ? { leaf: active, element: active } : hit(x, y);
@@ -346,6 +386,7 @@ function mellowTarget(doc, query, guidePort) {
             }
           }
         }
+        if (!found && purpose === "Hover") found = nearby(sample.leaf);
         if (!found) return fail("Control");
         element = found;
         node = identity(element, false);

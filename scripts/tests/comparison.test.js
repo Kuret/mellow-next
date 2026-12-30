@@ -703,3 +703,119 @@ test("the top and bottom take priority over named rows", () => {
     assert.equal(peer.region.scrollTop, end * 2);
   }
 });
+
+// Unnamed blocks in normal flow below y=200. A renderer that wraps the
+// same text onto more lines has a taller block and moves every later one.
+function flow(heights, { tag = "p", gap = 0 } = {}) {
+  const app = page();
+  const last = new Map();
+  function add(parent, localName, rect, attrs) {
+    const el = app.make(localName, "", 0, attrs);
+    const previous = last.get(parent) ?? null;
+    el.parentElement = parent;
+    el.previousElementSibling = previous;
+    if (previous) previous.nextElementSibling = el;
+    last.set(parent, el);
+    el.getBoundingClientRect = () => rect;
+    return el;
+  }
+  const total = heights.reduce((sum, height) => sum + height + gap, 0);
+  const column = add(app.doc.body, "div", {
+    left: 0, top: 200, width: 200, height: total,
+  });
+  let top = 200;
+  const rows = heights.map((height, index) => {
+    const row = add(column, tag, { left: 0, top, width: 200, height });
+    row.textContent = "Private paragraph " + index;
+    top += height + gap;
+    return row;
+  });
+  const hover = (expected, y) => app.sample("Hover", expected, 0.1, y);
+  return { ...app, add, column, rows, hover };
+}
+
+test("a hover follows an unnamed paragraph that wrapping moved a row away", () => {
+  const lead = flow([40, 40, 40, 40]);
+  const peer = flow([80, 40, 60, 40]);
+  const first = lead.hover(null, 0.29).Ok;
+  assert.ok(Math.abs(first.target.within.y / 65535 - 0.25) < 0.001);
+  // The same screen point is one paragraph earlier in the taller layout.
+  assert.notDeepEqual(peer.hover(null, 0.29).Ok.target.node, first.target.node);
+  const second = peer.hover(first.target, 0.29).Ok;
+  assert.deepEqual(second.target.node, first.target.node);
+  assert.ok(Math.abs(second.at.y / 65535 - 0.335) < 0.001);
+  assert.equal(second.at.x, first.at.x);
+  assert.doesNotMatch(JSON.stringify(second), /Private|paragraph/);
+  const back = lead.hover(peer.hover(null, 0.35).Ok.target, 0.35).Ok;
+  assert.ok(Math.abs(back.at.y / 65535 - 0.3) < 0.001);
+  // Presses and drags keep stopping when the point lands elsewhere.
+  for (const purpose of ["Press", "Drag", "Release"]) {
+    const expected = lead.sample(purpose, null, 0.1, 0.29).Ok.target;
+    assert.equal(peer.sample(purpose, expected, 0.1, 0.29).Err, "Control");
+  }
+});
+
+test("a hover finds the same part of a list row or a paragraph past a margin", () => {
+  function list(heights) {
+    const app = flow(heights, { tag: "li" });
+    for (const row of app.rows) {
+      const { top, height } = row.getBoundingClientRect();
+      for (const half of [0, 1])
+        app.add(row, "span", {
+          left: 0, top: top + (half * height) / 2, width: 200, height: height / 2,
+        });
+    }
+    return app;
+  }
+  const lead = list([40, 40, 40, 40]);
+  const peer = list([80, 40, 60, 40]);
+  // The title of the third row. The peer has the second row's details there.
+  const title = lead.hover(null, 0.285).Ok;
+  assert.ok(Math.abs(title.target.within.y / 65535 - 0.25) < 0.001);
+  const mapped = peer.hover(title.target, 0.285).Ok;
+  assert.deepEqual(mapped.target.node, title.target.node);
+  assert.ok(Math.abs(mapped.at.y / 65535 - 0.3275) < 0.001);
+
+  const tight = flow([40, 40, 40]);
+  const spaced = flow([40, 40, 40], { gap: 20 });
+  const row = tight.hover(null, 0.25).Ok;
+  // The peer has the margin between its first two paragraphs there.
+  assert.notDeepEqual(spaced.hover(null, 0.25).Ok.target.node, row.target.node);
+  const moved = spaced.hover(row.target, 0.25).Ok;
+  assert.deepEqual(moved.target.node, row.target.node);
+  assert.ok(Math.abs(moved.at.y / 65535 - 0.27) < 0.001);
+});
+
+test("a moved paragraph must still be the same, close, visible and uncovered", () => {
+  const lead = flow([40, 40, 40, 40]);
+  const third = lead.hover(null, 0.29).Ok.target;
+  const fourth = lead.hover(null, 0.33).Ok.target;
+  // No such paragraph, or a different kind of block in its place.
+  assert.equal(flow([120, 40, 40]).hover(fourth, 0.33).Err, "Control");
+  const quoted = flow([80, 40, 60, 40]);
+  quoted.rows[2].localName = "blockquote";
+  assert.equal(quoted.hover(third, 0.29).Err, "Control");
+  // Below the visible page.
+  assert.equal(flow([80, 760, 60]).hover(third, 0.29).Err, "Layout");
+  // Under a banner. An inline element at the mapped point isn't it either.
+  const covered = flow([80, 40, 60, 40]);
+  covered.make("div", "banner").getBoundingClientRect = () => ({
+    left: 0, top: 320, width: 200, height: 60,
+  });
+  assert.equal(covered.hover(third, 0.29).Err, "Layout");
+  const inline = flow([80, 40, 60, 40]);
+  const phrase = inline.add(inline.rows[2], "em", {
+    left: 80, top: 320, width: 60, height: 30,
+  });
+  assert.equal(inline.hover(third, 0.29).Err, "Layout");
+  phrase.getBoundingClientRect = () => ({
+    left: 80, top: 350, width: 60, height: 30,
+  });
+  assert.ok(inline.hover(third, 0.29).Ok);
+  // More rows away than the search covers.
+  const long = flow(Array(12).fill(40));
+  const far = flow([600, ...Array(11).fill(40)]);
+  const eleventh = long.hover(null, 0.61).Ok.target;
+  assert.equal(far.hover(eleventh, 0.61).Err, "Control");
+  assert.ok(flow([200, ...Array(11).fill(40)]).hover(eleventh, 0.61).Ok);
+});
