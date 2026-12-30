@@ -193,6 +193,7 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         "/mark.svg",
         "/mark.png",
         "/zen-sessions.jsonlz4",
+        "/sessionstore.jsonlz4",
         "/trail-note.txt",
         "/stillwater.jpg",
         "/Mellow-Next-Windows.zip",
@@ -210,7 +211,10 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
         assert_eq!(
             response.headers().contains_key(header::CONTENT_DISPOSITION),
             path.starts_with("/Mellow-Next")
-                || matches!(path, "/zen-sessions.jsonlz4" | "/trail-note.txt")
+                || matches!(
+                    path,
+                    "/zen-sessions.jsonlz4" | "/sessionstore.jsonlz4" | "/trail-note.txt"
+                )
         );
         assert!(
             response.headers()["content-security-policy"]
@@ -236,7 +240,25 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
             assert_eq!(choices.len(), 2);
             assert_eq!(choices[1].locked_space, Some((1, "Field itinerary".into())));
             assert_eq!(choices[1].plan.summary().tabs, 1);
-            let plan = mellow_zen::prepare(bytes.into(), Id::new_v4(), &home).unwrap();
+            let session = request("/sessionstore.jsonlz4", "test").await.unwrap();
+            let extra = to_bytes(session.into_body(), 65536).await.unwrap();
+            assert!(extra.starts_with(b"mozLz40\0"));
+            let combined = mellow_zen::prepare(
+                mellow_zen::Files::pair(bytes.to_vec(), extra.into()),
+                Id::new_v4(),
+                &home,
+            )
+            .unwrap();
+            let s = combined.summary();
+            assert_eq!((s.folders, s.essentials, s.tabs, s.splits), (2, 1, 3, 1));
+            assert_eq!(
+                s.open_tabs,
+                Some(mellow_zen::OpenTabs {
+                    collected_ms: Some(1_798_329_600_000),
+                    tabs: 1
+                })
+            );
+            let plan = mellow_zen::prepare(bytes.to_vec(), Id::new_v4(), &home).unwrap();
             let s = plan.summary();
             assert_eq!((s.protected_spaces, s.protected_tabs), (1, 2));
             assert_eq!(

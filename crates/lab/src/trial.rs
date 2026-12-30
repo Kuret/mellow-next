@@ -161,7 +161,10 @@ async fn access(
     let download = path.starts_with("/Mellow-Next")
         || path.starts_with("/personal/Mellow-Next")
         || path.starts_with("/personal/server/Mellow-Next")
-        || matches!(path, "/zen-sessions.jsonlz4" | "/trail-note.txt");
+        || matches!(
+            path,
+            "/zen-sessions.jsonlz4" | "/sessionstore.jsonlz4" | "/trail-note.txt"
+        );
     let static_page = matches!(path, "/lake" | "/ridge" | "/autofill" | "/personal")
         || path.starts_with("/personal/");
     let storage_worker = path == "/storage-check/worker.js";
@@ -275,9 +278,8 @@ fn journal(ridge: bool) -> Html<String> {
 
 // The only variable is the configured HTTPS host, independent of the
 // request, any paired profiles and any saved browsing data.
-async fn zen_example(State(trial): State<Arc<Trial>>) -> Response {
-    let source = include_str!("trial/zen.json")
-        .replace("@ORIGIN@", &format!("https://{}", trial.owner.host));
+fn zen_sample(trial: &Trial, template: &str) -> Response {
+    let source = template.replace("@ORIGIN@", &format!("https://{}", trial.owner.host));
     let mut buffer = b"mozLz40\0".to_vec();
     buffer.extend(lz4_flex::block::compress_prepend_size(source.as_bytes()));
     ([(header::CONTENT_TYPE, "application/octet-stream")], buffer).into_response()
@@ -421,7 +423,18 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
                 )
             }),
         )
-        .route("/zen-sessions.jsonlz4", get(zen_example))
+        .route(
+            "/zen-sessions.jsonlz4",
+            get(|State(trial): State<Arc<Trial>>| async move {
+                zen_sample(&trial, include_str!("trial/zen.json"))
+            }),
+        )
+        .route(
+            "/sessionstore.jsonlz4",
+            get(|State(trial): State<Arc<Trial>>| async move {
+                zen_sample(&trial, include_str!("trial/session.json"))
+            }),
+        )
         .route(
             "/trail-note.txt",
             get(|| async { "Stillwater Lake\nTwo swifts above the reeds.\n" }),

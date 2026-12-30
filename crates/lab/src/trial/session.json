@@ -1,0 +1,16 @@
+{
+  "session": {"lastUpdate": 1798329600000},
+  "windows": [{
+    "spaces": [{"uuid": "sample-alps", "name": "Travel journal"}],
+    "tabs": [
+      {
+        "zenSyncId": "sample-lake", "zenWorkspace": "sample-alps", "groupId": "sample-view",
+        "entries": [{"url": "@ORIGIN@/lake", "title": "Stillwater Lake"}]
+      },
+      {
+        "zenSyncId": "sample-trail", "zenWorkspace": "sample-alps", "groupId": "sample-notes",
+        "entries": [{"url": "@ORIGIN@/compare", "title": "Lake trail"}]
+      }
+    ]
+  }]
+}
