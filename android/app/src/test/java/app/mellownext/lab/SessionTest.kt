@@ -7,6 +7,7 @@ import app.mellownext.core.LinkStep
 import app.mellownext.core.Session
 import app.mellownext.core.Sidebar
 import app.mellownext.core.address
+import app.mellownext.core.buildLabel
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -16,6 +17,12 @@ import org.junit.rules.TemporaryFolder
 
 class SessionTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    fun publicBuildLabelNeedsNoSession() {
+        val version = buildLabel()
+        assertTrue(version.contains(" · ") && version.length < 64)
+    }
 
     private fun Session.awaitState(check: (Sidebar) -> Boolean): Sidebar {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)

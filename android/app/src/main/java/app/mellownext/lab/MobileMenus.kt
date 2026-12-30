@@ -22,6 +22,7 @@ import app.mellownext.core.DropTarget
 import app.mellownext.core.EditReview
 import app.mellownext.core.LinkStep
 import app.mellownext.core.SpaceKind
+import app.mellownext.core.buildLabel
 import app.mellownext.core.searchEngines
 import app.mellownext.core.webAddress
 import kotlinx.coroutines.Dispatchers
@@ -792,6 +793,12 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Option(R.drawable.ic_corner_left_up, "Cancel") { state.dismiss() }
                 }
                 Card.Info -> {
+                    val context = LocalContext.current
+                    val version = remember { buildLabel() }
+                    Option(R.drawable.ic_info, "Version $version", "Copy") {
+                        context.copySensitive("Mellow Next $version")
+                        state.dismiss()
+                    }
                     Note(
                         "Experimental build for test sites. Avoid signing in or entering private information."
                     )
