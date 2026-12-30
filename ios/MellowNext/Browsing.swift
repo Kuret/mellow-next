@@ -499,7 +499,7 @@ final class Browsing {
         }
         cancelRequests(from: page)
         capture.leave(page)
-        if download?.owner == page.key { dismissDownload() }
+        if downloadNeeds(page) { dismissDownload() }
         // A recovery copy can stay in the selected pane. Native full screen
         // would keep covering the window and the notice about this change.
         page.driver?.leaveFullScreen(nil)
@@ -886,8 +886,8 @@ final class Browsing {
   }
 
   private func drop(_ id: String) {
-    if let page = pages[id], download?.owner == page.key { dismissDownload() }
     if let page = pages[id] {
+      if downloadNeeds(page) { dismissDownload() }
       cancelRequests(from: page)
       capture.closed(page)
     }
@@ -912,7 +912,7 @@ final class Browsing {
 
   func trim(_ limit: Int, parked: Bool = false) {
     let idle = pages.filter {
-      (parked || !panes.contains($0.key)) && download?.owner != $0.value.key && !$0.value.edited
+      (parked || !panes.contains($0.key)) && !downloadNeeds($0.value) && !$0.value.edited
         && (!$0.value.local || $0.value.previous)
         && (!$0.value.committed || $0.value.shareable)
     }

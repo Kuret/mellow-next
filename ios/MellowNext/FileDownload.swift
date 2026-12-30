@@ -107,6 +107,13 @@ extension Browsing {
       && access?.prompt == nil
   }
 
+  /// A verified file no longer needs its page. Files may still be reading it
+  /// when a peer closes the tab or changes its address.
+  func downloadNeeds(_ page: BrowserPage) -> Bool {
+    guard let download, download.owner == page.key else { return false }
+    return download.phase != .ready
+  }
+
   func dismissDownload(_ file: FileDownload? = nil, message note: String? = nil) {
     guard let current = download, file == nil || file === current else { return }
     download = nil

@@ -443,6 +443,7 @@ func exerciseBrowser() async throws {
   try await exerciseSiteQuestions()
   try await exerciseCapturePermissions()
   try await exerciseFileDownloads()
+  try await exerciseReadyDownloads()
   try exerciseUploadCopies()
   try await exerciseUploadReview()
   try await exerciseAddressMoves()
@@ -2613,6 +2614,104 @@ private func exerciseFileDownloads() async throws {
   browser.refresh()
   precondition(browser.side.sequence == received)
   browser.dispose()
+}
+// A verified file outlives its page, but not a dismissal, reset or lock.
+@MainActor
+private func exerciseReadyDownloads() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let bytes = Data("shore".utf8)
+  var replies = [URL?]()
+  var stops = 0
+
+  func offer() async -> (BrowserPage, TestDriver, FileDownload) {
+    browser.home()
+    browser.message = nil
+    browser.submit("https://lake.test/files")
+    await browser.drain()
+    let page = browser.active!
+    browser.commit(page, url: page.url, share: true)
+    browser.finished(page, title: "Files", success: true)
+    await browser.drain()
+    let file = FileDownload(
+      owner: page.key, url: "https://files.test/notice", suggested: "notice.txt", status: 200,
+      expected: Int64(bytes.count), start: { replies.append($0) }, stop: { stops += 1 })!
+    browser.download = file
+    return (page, mount(page, in: browser), file)
+  }
+  func receive(_ file: FileDownload) throws -> URL {
+    browser.confirmDownload(file)
+    precondition(file.phase == .receiving)
+    try bytes.write(to: file.url!)
+    return file.url!
+  }
+  func kept(_ file: FileDownload, at path: URL) -> Bool {
+    browser.download === file && file.phase == .ready && file.url == path
+      && (try? Data(contentsOf: path)) == bytes
+  }
+  func removed(_ file: FileDownload, at path: URL) -> Bool {
+    browser.download == nil && file.phase == .closed && file.url == nil
+      && !FileManager.default.fileExists(atPath: path.deletingLastPathComponent().path)
+  }
+  func navigate(_ page: BrowserPage) throws {
+    let visit = session.currentVisit(tab: page.tab)!
+    _ = try session.navigate(
+      tab: visit.id, expected: visit.navigationId, url: "https://lake.test/peer")
+    browser.refresh()
+  }
+
+  // An offer and an unfinished transfer still end with their page.
+  let (asked, _, offered) = await offer()
+  try session.closeTab(tab: asked.tab)
+  browser.refresh()
+  precondition(asked.closed && browser.download == nil && offered.phase == .closed)
+  precondition(replies.count == 1 && replies[0] == nil && stops == 0)
+  let (moving, _, partial) = await offer()
+  let unfinished = try receive(partial)
+  moving.input()
+  try navigate(moving)
+  precondition(moving.local && removed(partial, at: unfinished) && stops == 1)
+
+  // A peer closes the tab. The page goes, and Cancel removes the file.
+  let (closed, closedView, first) = await offer()
+  let firstPath = try receive(first)
+  try first.finish()
+  try session.closeTab(tab: closed.tab)
+  browser.refresh()
+  precondition(closed.closed && closedView.destroyed && closed.driver == nil)
+  precondition(kept(first, at: firstPath))
+  browser.dismissDownload(first)
+  precondition(removed(first, at: firstPath))
+
+  // Only an unfinished transfer keeps a hidden page from being unloaded.
+  let (idle, _, second) = await offer()
+  let secondPath = try receive(second)
+  browser.home()
+  browser.trim(0)
+  precondition(!idle.closed && browser.download === second)
+  try second.finish()
+  browser.trim(0)
+  precondition(idle.closed)
+  precondition(kept(second, at: secondPath))
+  browser.resetSites()
+  await browser.drain()
+  precondition(removed(second, at: secondPath))
+
+  // A peer changes the address while the page has a draft.
+  let (draft, _, third) = await offer()
+  let thirdPath = try receive(third)
+  try third.finish()
+  draft.input()
+  try navigate(draft)
+  precondition(draft.local && !draft.closed && browser.active !== draft)
+  precondition(kept(third, at: thirdPath))
+  browser.hide(confirmed: true)
+  precondition(removed(third, at: thirdPath))
+  await browser.drain()
+  precondition(stops == 1 && replies.count == 5)
 }
 @MainActor
 private func exerciseSiteQuestions() async throws {
