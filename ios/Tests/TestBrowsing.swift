@@ -449,6 +449,7 @@ func exerciseBrowser() async throws {
   try await exerciseKeptLinks()
   try await exerciseIsolatedWindow()
   try await exerciseSpaceRow()
+  try await exerciseLongSpaceRow()
   try await exerciseSiteReset()
   try await exerciseProtectedSiteStorage()
   try await exerciseProtectedWindow()
@@ -2114,6 +2115,69 @@ private func exerciseSpaceRow() async throws {
   precondition(access.current === ordinary && note.closed && !draft.closed)
   precondition(ordinary.visibleSpaces.map(\.id) == [first, second])
   ordinary.dispose()
+}
+
+@MainActor
+private func exerciseLongSpaceRow() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let ordinary = Browsing(session: root)
+  defer { ordinary.dispose() }
+  guard let access = ordinary.access else { fatalError("Missing Space access") }
+  let home = ordinary.activeSpace
+  var order = [home]
+  for number in 2...12 { order.append(try root.createSpace(title: "Trail \(number)")) }
+  ordinary.refresh()
+  let edge = order[11]
+  ordinary.chooseVisible(edge)
+  ordinary.submit("https://lake.test")
+  await ordinary.drain()
+  let draft = ordinary.active!
+  draft.input()
+
+  func openIsolated(_ title: String) async -> (Browsing, BrowserPage) {
+    access.open(nil, title: title, from: ordinary)
+    await ordinary.drain()
+    guard let window = access.isolated else { fatalError("Missing isolated window") }
+    window.submit("https://notes.test")
+    await window.drain()
+    let page = window.active!
+    page.input()
+    return (window, page)
+  }
+  let (journal, note) = await openIsolated("Journal")
+  journal.chooseVisible(edge)
+  let (office, report) = await openIsolated("Office")
+  order += [journal.activeSpace, office.activeSpace]
+  precondition(office.visibleSpaces.map(\.id) == order)
+  precondition(office.visibleSpaces.prefix(12).allSatisfy { $0.kind == .ordinary })
+  precondition(office.visibleSpaces.suffix(2).allSatisfy { $0.kind == .isolated })
+
+  // Cross from the last ordinary Space to each isolated Space and back.
+  office.chooseVisible(journal.activeSpace)
+  precondition(access.current === journal && journal.active === note)
+  journal.chooseVisible(edge)
+  precondition(access.current === ordinary && ordinary.activeSpace == edge)
+  precondition(ordinary.active === draft)
+  ordinary.chooseVisible(office.activeSpace)
+  precondition(access.current === office && office.active === report)
+
+  // Locking the last Space returns to the tab last used in the root window.
+  let locked = order.removeLast()
+  access.lock(office)
+  precondition(access.current === ordinary && access.isolated == nil)
+  precondition(ordinary.activeSpace == edge && ordinary.active === draft)
+  precondition(report.closed && !note.closed && !draft.closed)
+  precondition(ordinary.visibleSpaces.map(\.id) == order)
+  ordinary.chooseVisible(locked)
+  precondition(access.current === ordinary && ordinary.activeSpace == edge)
+  ordinary.chooseVisible(order.last!)
+  precondition(access.current === journal && journal.active === note)
+  precondition(journal.visibleSpaces.map(\.id) == order)
+  journal.chooseVisible(home)
+  precondition(access.current === ordinary && ordinary.activeSpace == home)
+  precondition(ordinary.active == nil && !draft.closed)
 }
 
 @MainActor
