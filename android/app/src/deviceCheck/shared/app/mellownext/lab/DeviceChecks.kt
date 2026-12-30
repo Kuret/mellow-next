@@ -5,12 +5,13 @@ import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 
 internal enum class CheckKind(val title: String) {
+    Local("Local checks"),
     Sites("Site data"),
+    Forms("Form privacy"),
+    WebView("WebView blocking"),
     Input("Linked input"),
     Restart("Restart"),
     Filters("uBlock Origin"),
-    WebView("WebView blocking"),
-    Forms("Form privacy"),
 }
 
 internal class GestureChecks {
@@ -91,23 +92,33 @@ internal class DeviceChecks(
 ) {
     val restart = RestartChecks(phase)
     val filters = FilterChecks(filter)
-    val webView = WebViewChecks()
-    val forms = FormChecks()
-    val sites = SiteChecks()
-    val gestures = GestureChecks()
+    val local = LocalChecks()
+    var webView by mutableStateOf(WebViewChecks())
+        private set
+
+    var forms by mutableStateOf(FormChecks())
+        private set
+
+    var sites by mutableStateOf(SiteChecks())
+        private set
+
+    var gestures by mutableStateOf(GestureChecks())
+        private set
+
     var selected by
         mutableStateOf(
             when {
                 filter != FilterPhase.Install -> CheckKind.Filters
                 phase != RestartPhase.Empty -> CheckKind.Restart
-                else -> CheckKind.Sites
+                else -> CheckKind.Local
             }
         )
         private set
 
     val running
         get() =
-            sites.running ||
+            local.running ||
+                sites.running ||
                 gestures.status == CheckStatus.Running ||
                 restart.running ||
                 filters.running ||
@@ -123,6 +134,7 @@ internal class DeviceChecks(
         get() =
             !running &&
                 when (selected) {
+                    CheckKind.Local -> local.hasReport
                     CheckKind.Forms -> forms.hasReport
                     CheckKind.WebView -> webView.status != CheckStatus.Idle
                     CheckKind.Filters -> filters.hasReport
@@ -132,15 +144,45 @@ internal class DeviceChecks(
                 }
 
     fun canSelect(kind: CheckKind) =
-        !running && (filters.phase == FilterPhase.Install || kind == CheckKind.Filters)
+        !running &&
+            (filters.phase == FilterPhase.Install || kind == CheckKind.Filters) &&
+            (kind != CheckKind.Local || restart.phase == RestartPhase.Empty)
 
     fun select(kind: CheckKind) {
         if (canSelect(kind)) selected = kind
     }
 
     suspend fun run(host: FrameLayout) {
-        if (running) return
-        when (selected) {
+        if (!canSelect(selected)) return
+        if (selected == CheckKind.Local) {
+            runLocal { runSingle(it, host) }
+        } else runSingle(selected, host)
+    }
+
+    suspend fun runLocal(exercise: suspend (CheckKind) -> Unit) {
+        if (selected != CheckKind.Local || !canSelect(selected)) return
+        // A stopped rerun must not expose earlier outcomes in the individual tabs.
+        sites = SiteChecks()
+        forms = FormChecks()
+        webView = WebViewChecks()
+        gestures = GestureChecks()
+        local.run { kind ->
+            exercise(kind)
+            when (kind) {
+                CheckKind.Sites ->
+                    CheckResult(combinedStatus(sites.rows.map { it.status }), sites.summary())
+                CheckKind.Forms ->
+                    CheckResult(combinedStatus(forms.rows.map { it.status }), forms.summary())
+                CheckKind.WebView -> CheckResult(webView.status, webView.summary())
+                CheckKind.Input -> CheckResult(gestures.status, gestures.summary())
+                else -> error("Expected a local check")
+            }
+        }
+    }
+
+    private suspend fun runSingle(kind: CheckKind, host: FrameLayout) {
+        when (kind) {
+            CheckKind.Local -> error("Expected a single check")
             CheckKind.Forms ->
                 forms.run(::canCheckForms) { engine, next -> checkFormPrivacy(host, engine, next) }
             CheckKind.WebView -> webView.start(host)
@@ -164,6 +206,7 @@ internal class DeviceChecks(
     fun report(sdk: Int): String {
         check(hasReport)
         return when (selected) {
+            CheckKind.Local -> local.report(sdk)
             CheckKind.Forms -> forms.report(sdk)
             CheckKind.WebView -> webView.report(sdk)
             CheckKind.Filters -> filters.report(sdk)

@@ -23,9 +23,90 @@ class SiteCheckScreenTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test
-    fun storageScreenCanStopThenCopyOnlyTheSecondReport() {
+    fun aLocalRunCanStopWhileTheSecondGroupIsActive() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val checks = DeviceChecks()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        var pending: Job? = null
+        try {
+            screen.get().setContent {
+                MellowTheme("Mist") {
+                    CheckScreen(
+                        checks,
+                        start = {
+                            pending = scope.launch {
+                                checks.runLocal { kind ->
+                                    if (kind == CheckKind.Forms) {
+                                        checks.forms.run({ true }) { _, next ->
+                                            next(app.mellownext.core.FormStatus.SUBMITTING)
+                                            awaitCancellation()
+                                        }
+                                    } else checks.completeLocalCheck(kind)
+                                }
+                            }
+                        },
+                        stop = { pending?.cancel() },
+                        copy = {},
+                    )
+                }
+            }
+            compose.onRoot().saveScreen("checks-overview")
+            compose.onNodeWithText("Run four checks").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Form privacy · Checking", substring = true).assertExists()
+            compose.onNodeWithText("Site data").assertIsNotEnabled()
+            compose.onNodeWithText("Copy results").assertDoesNotExist()
+            compose.onRoot().saveScreen("checks-progress")
+            compose.onNodeWithText("Stop checks").performScrollTo().performClick()
+            compose.onNodeWithText("Stopped").assertExists()
+            compose.onNodeWithText("Site data · Passed", substring = true).assertExists()
+            compose.onNodeWithText("Linked input · Stopped", substring = true).assertExists()
+            compose.onNodeWithText("Copy results").performScrollTo().assertIsEnabled()
+        } finally {
+            scope.cancel()
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h570dp-mdpi")
+    fun aLocalRunCollectsAllFourChecksOnASmallScreen() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val checks = DeviceChecks()
+        var copied = ""
+        try {
+            screen.get().setContent {
+                MellowTheme("Dusk") {
+                    CheckScreen(
+                        checks,
+                        start = {
+                            runBlocking { checks.runLocal { checks.completeLocalCheck(it) } }
+                        },
+                        stop = {},
+                        copy = { copied = checks.report(35) },
+                    )
+                }
+            }
+            compose.onNodeWithText("Local checks").assertIsSelected()
+            compose.onNodeWithText("Run four checks").performScrollTo().performClick()
+            compose.onNodeWithText("Passed").assertExists()
+            compose.onNodeWithText("Copy results").performScrollTo().performClick()
+            compose.onNodeWithText("Results copied").assertExists()
+            assertEquals(checks.report(35), copied)
+            assertTrue(copied.contains("Form privacy"))
+            compose.onRoot().saveScreen("checks-local")
+            compose.onNodeWithText("Site data").performScrollTo().performClick()
+            compose.onAllNodesWithText("Passed").assertCountEquals(2)
+            compose.onNodeWithText("Local checks").performScrollTo().performClick()
+            compose.onNodeWithText("Run again").performScrollTo().assertIsEnabled()
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun storageScreenCanStopThenCopyOnlyTheSecondReport() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val checks = DeviceChecks().apply { select(CheckKind.Sites) }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         var attempt = 0
         var job: Job? = null
@@ -61,14 +142,18 @@ class SiteCheckScreenTest {
             }
             compose.onRoot().saveScreen("checks-ready")
             compose.onNodeWithText("Copy results").assertDoesNotExist()
-            compose.onNodeWithText("Run checks").assertIsDisplayed().performClick()
+            compose
+                .onNodeWithText("Run checks")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .performClick()
             compose.onNodeWithText("Visit 10 of 16", substring = true).assertExists()
             compose.onNodeWithText("Local page").assertExists()
             compose.onNodeWithText("Copy results").assertDoesNotExist()
-            compose.onNodeWithText("Stop checks").performClick()
+            compose.onNodeWithText("Stop checks").performScrollTo().performClick()
             compose.onNodeWithText("Local page").assertDoesNotExist()
             compose.onAllNodesWithText("Stopped").assertCountEquals(2)
-            compose.onNodeWithText("Run again").performClick()
+            compose.onNodeWithText("Run again").performScrollTo().performClick()
             compose.onNodeWithText("Passed").assertExists()
             compose.onNodeWithText("Failed").assertExists()
             compose.onNodeWithText(StorageIssue.Crossed.explanation).assertExists()
@@ -153,7 +238,7 @@ class SiteCheckScreenTest {
     fun anUnavailableEngineIsNotAPassOnASmallScreen() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
-            val checks = DeviceChecks()
+            val checks = DeviceChecks().apply { select(CheckKind.Sites) }
             runBlocking {
                 checks.sites.run({ it == Engine.Gecko }) { _, next ->
                     next(StorageProgress(StorageStep.Last, 162u))

@@ -157,7 +157,10 @@ internal fun CheckScreen(
             ) {
                 val columns = if (maxWidth < 480.dp * LocalDensity.current.fontScale) 2 else 3
                 Column {
-                    for (row in CheckKind.entries.chunked(columns)) {
+                    val groups =
+                        listOf(listOf(CheckKind.Local)) +
+                            (CheckKind.entries - CheckKind.Local).chunked(columns)
+                    for (row in groups) {
                         Row(Modifier.fillMaxWidth()) {
                             for (kind in row) {
                                 val chosen = checks.selected == kind
@@ -194,7 +197,9 @@ internal fun CheckScreen(
                     }
                 }
             }
-            if (checks.selected == CheckKind.Filters) {
+            if (checks.selected == CheckKind.Local) {
+                LocalCard(checks)
+            } else if (checks.selected == CheckKind.Filters) {
                 val run = checks.filters
                 CheckCard(
                     run.version,
@@ -263,7 +268,14 @@ internal fun CheckScreen(
                 }
                 Box(
                     Modifier.fillMaxWidth()
-                        .height(if (checks.selected == CheckKind.Input) 210.dp else 160.dp)
+                        .height(
+                            if (
+                                checks.selected == CheckKind.Input ||
+                                    checks.selected == CheckKind.Local
+                            )
+                                210.dp
+                            else 160.dp
+                        )
                         .clip(RoundedCornerShape(14.dp))
                         .background(p.panel)
                 ) {
@@ -278,7 +290,9 @@ internal fun CheckScreen(
                         )
                 } else if (!checks.hasReport && checks.selected != CheckKind.Restart)
                     Text(
-                        if (checks.selected == CheckKind.Forms)
+                        if (checks.selected == CheckKind.Local)
+                            "Run four checks with temporary profiles on this device. Restart and uBlock Origin have separate checks."
+                        else if (checks.selected == CheckKind.Forms)
                             "Each engine submits an empty form on this device. Only the next link should change the shared tab. The check uses no relay."
                         else if (checks.selected == CheckKind.WebView)
                             "Mellow checks Chromium’s built-in blocking in an ordinary Space and an isolated Space, each with its own test profile."
@@ -300,6 +314,7 @@ internal fun CheckScreen(
                             checks.selected == CheckKind.Filters -> checks.filters.button
                             checks.selected == CheckKind.Restart -> checks.restart.button
                             checks.hasReport -> "Run again"
+                            checks.selected == CheckKind.Local -> "Run four checks"
                             else -> "Run checks"
                         }
                     )
@@ -328,6 +343,33 @@ internal fun CheckScreen(
             }
         }
     }
+}
+
+@Composable
+private fun LocalCard(checks: DeviceChecks) {
+    val run = checks.local
+    val current =
+        when (run.current) {
+            CheckKind.Sites ->
+                checks.sites.rows
+                    .firstOrNull { it.status == CheckStatus.Running }
+                    ?.let { "${it.name} · ${it.detail}" }
+            CheckKind.Forms ->
+                checks.forms.rows
+                    .firstOrNull { it.status == CheckStatus.Running }
+                    ?.let { "${it.title} · ${it.detail}" }
+            CheckKind.WebView -> checks.webView.detail
+            CheckKind.Input -> checks.gestures.detail
+            else -> null
+        }
+    val lines = localChecks.joinToString("\n") { "${it.title} · ${run.outcome(it).label}" }
+    CheckCard(
+        "On this device",
+        run.status,
+        listOfNotNull(lines, current).joinToString("\n\n"),
+        null,
+        run.results.size.toFloat() / localChecks.size,
+    )
 }
 
 @Composable
