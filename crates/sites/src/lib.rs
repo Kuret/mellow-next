@@ -140,17 +140,58 @@ impl Store {
         }))
     }
 
+    fn apple_marker(&self) -> PathBuf {
+        self.sites.join(format!("{}.wkstore", self.id.simple()))
+    }
+
+    /// WKWebsiteDataStore keeps its data outside the engine folder. Register
+    /// the cleanup obligation before opening the OS store. Its identifier
+    /// always comes from the authenticated local generation, never a filename.
+    pub fn claim_apple_webkit(&self) -> Result<Lease> {
+        let writer = self.claim(Engine::WebKit)?;
+        let marker = open_control(&self.apple_marker(), true)?;
+        ensure!(marker.metadata()?.len() == 0, "Invalid site data marker.");
+        marker.sync_all()?;
+        #[cfg(unix)]
+        File::open(&self.sites)?.sync_all()?;
+        Ok(writer)
+    }
+
     /// The marker lives outside the folder. After a partial recursive delete,
     /// the device journal can safely retry exactly the same generation.
     pub fn erase(&self) -> Result<()> {
+        self.erase_with_apple_webkit(|_| {
+            anyhow::bail!("Open a Mac build with WebKit to clear this site data.")
+        })
+    }
+
+    /// Keep the generation locked through OS removal. A callback must also
+    /// succeed if the OS already removed the store before an interruption.
+    pub fn erase_with_apple_webkit(&self, remove: impl FnOnce(Uuid) -> Result<()>) -> Result<()> {
         if !directory(&self.sites)? {
             return Ok(());
         }
         let root = self.root();
-        if !directory(&root)? && !self.marker().try_exists()? {
+        if !directory(&root)?
+            && !self.marker().try_exists()?
+            && !self.apple_marker().try_exists()?
+        {
             return Ok(());
         }
         let guard = self.lock(true)?;
+        let apple = self.apple_marker();
+        match fs::symlink_metadata(&apple) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            result => {
+                let info = result?;
+                ensure!(
+                    info.is_file() && plain(&info) && info.len() == 0,
+                    "Invalid site data marker."
+                );
+                remove(self.id)?;
+                fs::remove_file(apple)?;
+            }
+        }
         if directory(&root)? {
             fs::remove_dir_all(&root)?;
         }
@@ -229,6 +270,76 @@ fn open_control(path: &Path, create: bool) -> Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn apple_store_removal_holds_the_generation_until_the_os_confirms() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let owner = Uuid::new_v4();
+        let store = Store::reserve(root.path(), owner)?;
+        let other = Store::reserve(root.path(), owner)?;
+        let active = store.claim_apple_webkit()?;
+        let sibling = other.claim_apple_webkit()?;
+        assert!(store.claim_apple_webkit().is_err());
+        assert!(
+            store
+                .erase_with_apple_webkit(|_| panic!("still open"))
+                .is_err()
+        );
+        drop(active);
+        assert!(store.erase().is_err());
+        let wrong = Store::recorded(root.path(), Uuid::new_v4(), store.id())?;
+        assert!(
+            wrong
+                .erase_with_apple_webkit(|_| panic!("wrong owner"))
+                .is_err()
+        );
+        assert!(
+            store
+                .erase_with_apple_webkit(|id| {
+                    assert_eq!(id, store.id());
+                    assert!(store.claim(Engine::Chromium).is_err());
+                    anyhow::bail!("OS store is busy")
+                })
+                .is_err()
+        );
+        assert!(store.apple_marker().exists() && store.marker().exists());
+        fs::remove_dir_all(store.root())?;
+        let resumed = Store::recorded(root.path(), owner, store.id())?;
+        let mut removed = None;
+        resumed.erase_with_apple_webkit(|id| {
+            removed = Some(id);
+            Ok(())
+        })?;
+        assert_eq!(removed, Some(store.id()));
+        assert!(!store.apple_marker().exists() && !store.marker().exists());
+        resumed.erase_with_apple_webkit(|_| panic!("already gone"))?;
+        assert!(other.apple_marker().exists());
+        drop(sibling);
+        other.erase_with_apple_webkit(|id| {
+            assert_eq!(id, other.id());
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn apple_store_markers_cannot_redirect_erasure() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = Store::reserve(root.path(), Uuid::new_v4())?;
+        let unrelated = root.path().join("unrelated");
+        fs::write(&unrelated, b"unchanged")?;
+        std::os::unix::fs::symlink(&unrelated, store.apple_marker())?;
+        assert!(store.claim_apple_webkit().is_err());
+        assert!(
+            store
+                .erase_with_apple_webkit(|_| panic!("invalid marker"))
+                .is_err()
+        );
+        assert_eq!(fs::read(unrelated)?, b"unchanged");
+        assert!(store.marker().exists());
+        Ok(())
+    }
+
     #[test]
     fn one_writer_per_engine_excludes_deletion() -> Result<()> {
         let dir = tempfile::tempdir()?;
