@@ -287,7 +287,7 @@ private struct ProtectionsView: View {
           }
         }
         Section {
-          Label("Tracker blocking", systemImage: "shield")
+          Label("Ad and tracker blocking", systemImage: "shield")
           TabMediaControl(browser: browser, id: browser.selected)
           LabeledContent(
             "Site data",
@@ -338,7 +338,7 @@ private struct PreferencesView: View {
         EngineChoice(
           browser: browser, action: .globalEngine, target: "", value: browser.side.globalEngine)
         LabeledContent("On this device", value: WebKitRuntime.current)
-        Label("Tracker blocking", systemImage: "shield")
+        Label("Ad and tracker blocking", systemImage: "shield")
         Toggle("Remember recent visits", isOn: value(\.rememberHistory))
         if browser.protectedSpace {
           let saved = browser.dataStore != nil

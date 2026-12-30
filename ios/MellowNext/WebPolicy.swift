@@ -1,28 +1,5 @@
 import Foundation
 
-/// WebKit's if-domain refers to the document that initiated a request. To filter the resource
-/// itself, anchor url-filter at the start of its host and match complete DNS labels.
-enum WebRules {
-  static func pattern(for host: String) -> String {
-    let literal = host.replacingOccurrences(of: ".", with: "\\.")
-    return "^https?://([^/:?#@]+\\.)?" + literal + "\\.?[:/]"
-  }
-
-  static func encoded(_ hosts: [String]) throws -> String {
-    let resources = ["image", "style-sheet", "script", "font", "raw", "media"]
-    let rules = hosts.map { host -> [String: Any] in
-      let trigger: [String: Any] = [
-        "url-filter": pattern(for: host),
-        "url-filter-is-case-sensitive": true, "resource-type": resources,
-      ]
-      return ["trigger": trigger, "action": ["type": "block"]]
-    }
-    let bytes = try JSONSerialization.data(
-      withJSONObject: rules, options: [.sortedKeys, .withoutEscapingSlashes])
-    return String(decoding: bytes, as: UTF8.self)
-  }
-}
-
 /// Bind the main frame's request method to its provisional navigation. An
 /// incoming policy decision can precede the previous load's last callback.
 struct WebNavigation {

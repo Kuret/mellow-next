@@ -17,6 +17,37 @@ private final class TestDeviceStorage: DeviceStorage, @unchecked Sendable {
   }
 }
 
+private func exerciseWebKitRules() throws {
+  let key = webkitFilterId()
+  precondition(key.hasPrefix("mellow-") && key.utf8.count == 71)
+  let rules = webkitRequestRules()!
+  let encoded = try JSONSerialization.jsonObject(with: Data(rules.utf8)) as! [[String: Any]]
+  precondition(encoded.count > 100_000 && encoded.count <= 150_000)
+  let last = encoded.last!
+  precondition((last["action"] as? [String: String])?["type"] == "ignore-previous-rules")
+  let context = last["trigger"] as! [String: Any]
+  precondition(context["resource-type"] as? [String] == ["document"])
+  precondition(context["load-context"] as? [String] == ["top-frame"])
+
+  // AdAway follows the network filters and their exceptions. Read the actual
+  // expression that iOS sends to WebKit, including the host boundaries.
+  let hosts = filterDomains()
+  let index = hosts.firstIndex(of: "doubleclick.net")!
+  let blocked = encoded[encoded.count - hosts.count - 1 + index]
+  precondition((blocked["action"] as? [String: String])?["type"] == "block")
+  let trigger = blocked["trigger"] as! [String: Any]
+  let tracker = try NSRegularExpression(pattern: trigger["url-filter"] as! String)
+  for url in [
+    "https://ads.doubleclick.net/banner", "http://foo.bar.doubleclick.net.:8080/track",
+    "https://doubleclick.net/", "https://example.test/doubleclick.net/",
+    "https://doubleclick.net.example/", "https://notdoubleclick.net/",
+    "https://doubleclick.net@example.com/",
+  ] {
+    let matched = tracker.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil
+    precondition(matched == blockedRequest(url: url))
+  }
+}
+
 private func exerciseWebNavigation() {
   let page = "https://site.test/"
   let form = "https://site.test/form"
@@ -134,20 +165,7 @@ func exerciseBrowser() async throws {
   let browser = Browsing(session: session)
   let home = browser.side.spaceId
 
-  let tracker = try NSRegularExpression(pattern: WebRules.pattern(for: "doubleclick.net"))
-  for url in [
-    "https://ads.doubleclick.net/banner", "http://foo.bar.doubleclick.net.:8080/track",
-    "https://doubleclick.net/", "https://example.test/doubleclick.net/",
-    "https://doubleclick.net.example/", "https://notdoubleclick.net/",
-    "https://doubleclick.net@example.com/",
-  ] {
-    let matched = tracker.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil
-    precondition(matched == blockedRequest(url: url))
-  }
-  let rules = try WebRules.encoded(filterDomains())
-  let encoded = try JSONSerialization.jsonObject(with: Data(rules.utf8)) as! [[String: Any]]
-  precondition(encoded.count == filterDomains().count && encoded.count > 5000)
-
+  try exerciseWebKitRules()
   exerciseWebNavigation()
 
   let remote = try session.openUrl(space: home, url: "https://first.example/test")

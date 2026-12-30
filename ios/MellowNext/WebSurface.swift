@@ -1,4 +1,3 @@
-import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
@@ -10,17 +9,19 @@ private enum WebFilters {
   static func list() async throws -> WKContentRuleList {
     if let cached { return try await cached.value }
     let task = Task { @MainActor in
-      let (json, identifier) = try await Task.detached(priority: .userInitiated) {
-        let json = try WebRules.encoded(filterDomains())
-        let digest = SHA256.hash(data: Data(json.utf8)).map { String(format: "%02x", $0) }.joined()
-        return (json, "Mellow-\(digest)")
-      }.value
+      let identifier = webkitFilterId()
       guard let store = WKContentRuleListStore.default() else {
         throw URLError(.cannotLoadFromNetwork)
       }
       if let saved = try? await store.contentRuleList(forIdentifier: identifier) {
         return saved
       }
+      // Decompress the shared rule list only on a cache miss. The first
+      // request, including in Preview, waits for WebKit to install it.
+      let json = try await Task.detached(priority: .userInitiated) {
+        guard let rules = webkitRequestRules() else { throw URLError(.cannotDecodeRawData) }
+        return rules
+      }.value
       return try await withCheckedThrowingContinuation { continuation in
         store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) {
           rules, error in
