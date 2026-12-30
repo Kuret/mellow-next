@@ -693,13 +693,13 @@ impl Transfer {
                     .map(|entry| {
                         (
                             entry.label.clone(),
-                            "Unlock to review the snapshot".to_string(),
+                            "Unlock to review the selected files".to_string(),
                         )
                     })
                     .collect();
                 rows.push((
                     "New protected Space".into(),
-                    "Create a password before you review the snapshot".into(),
+                    "Create a password before you review the selected files".into(),
                 ));
                 picker(
                     p,

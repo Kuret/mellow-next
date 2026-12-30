@@ -69,7 +69,7 @@ internal fun MobileImport(state: BrowserState, actions: MobileActions) {
                         ImportChoice(
                             R.drawable.ic_lock,
                             entry.label,
-                            "Unlock to review the snapshot",
+                            "Unlock to review the selected files",
                         ) {
                             actions.protectImport(entry.id)
                         }
@@ -78,7 +78,7 @@ internal fun MobileImport(state: BrowserState, actions: MobileActions) {
                         ImportChoice(
                             R.drawable.ic_plus,
                             "New protected Space",
-                            "Create a password before you review the snapshot",
+                            "Create a password before you review the selected files",
                         ) {
                             actions.protectImport(null)
                         }

@@ -102,7 +102,7 @@ impl Browser {
         {
             return;
         }
-        let token = self.start_transfer("Reading Zen snapshot…", cx);
+        let token = self.start_transfer("Reading Zen files…", cx);
         self.read_zen(source, token, None, cx);
     }
 

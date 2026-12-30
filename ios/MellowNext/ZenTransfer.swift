@@ -109,7 +109,7 @@ enum ZenTransfer: Sendable {
     } catch {
       return .problem(
         pair
-          ? "Couldn’t read one of these files. Try again."
+          ? "Couldn’t read one of these files. Choose the Zen snapshot and its session file again."
           : "Couldn’t read this file. Choose a Zen session snapshot.")
     }
   }
@@ -209,7 +209,7 @@ extension Browsing {
       do { return .review(try session.selectZenSource(ticket: ticket, index: choice)) } catch let
         error as LabError
       { return .problem(error.userMessage) } catch {
-        return .problem("Couldn’t open this review. Select the snapshot again.")
+        return .problem("Couldn’t open this review. Select the files again.")
       }
     }
   }

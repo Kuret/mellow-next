@@ -76,7 +76,7 @@ struct ZenPanel: View {
         Button("New protected Space", systemImage: "plus") { browser.protectZen() }
       } footer: {
         Text(
-          "Unlock or create a protected Space to review the snapshot. Only the selected Space can receive this import."
+          "Unlock or create a protected Space to review the selected files. Only the selected Space can receive this import."
         )
       }
     }.navigationTitle("Choose a protected Space")
