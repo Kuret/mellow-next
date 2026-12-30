@@ -64,6 +64,71 @@ pub(super) fn check(open: impl FnOnce(&str) -> Result<Tab>) -> Result<()> {
     );
     Ok(())
 }
+pub const REDIRECT_FORM: &[u8] = br#"<!doctype html><title>Submit test</title>
+<style>body{margin:0;background:#1470d0}button{width:200px;height:50px}</style>
+<form method=post action="/accept"><button>Submit</button></form>"#;
+pub const REDIRECT_RECEIPT: &[u8] = br#"<!doctype html><title>Receipt</title>
+<style>body{margin:0;background:#b3ca81}button,a{display:block;width:200px;height:50px}</style>
+<button onclick="history.pushState(null,'','/private-review');document.title='Review'">Review</button>
+<a href="/follow">Next</a>"#;
+
+#[test]
+#[ignore = "Requires the CEF helper"]
+fn browser_post_redirect() -> Result<()> {
+    post_redirect(Tab::open)
+}
+
+#[test]
+#[ignore = "Requires a Gecko build with the Mellow chrome module"]
+fn gecko_post_redirect() -> Result<()> {
+    post_redirect(Tab::gecko)
+}
+
+pub(super) fn post_redirect(open: impl Fn(&str) -> Result<Tab>) -> Result<()> {
+    for different_origin in [false, true] {
+        let target = Site::new(String::new())?;
+        let source = Site::new(target.origin.clone())?;
+        let entry = if different_origin { &source } else { &target };
+        check_redirect(
+            open(&format!("{}/submit-test", entry.origin))?,
+            entry,
+            &target,
+        )?;
+    }
+    Ok(())
+}
+
+fn check_redirect(mut tab: Tab, entry: &Site, target: &Site) -> Result<()> {
+    let at = |path: &str| format!("{}{path}", target.origin);
+    tab.title("Submit test")?;
+    tab.address(&format!("{}/submit-test", entry.origin), true)?;
+    tab.painted([208, 112, 20, 255])?;
+    tab.click(25.);
+    tab.title("Receipt")?;
+    tab.painted([129, 202, 179, 255])?;
+    tab.click(25.);
+    tab.title("Review")?;
+    tab.click(75.);
+    tab.title("Public landing")?;
+    tab.address(&at("/public-landing"), true)?;
+    for (path, same) in [("/private-receipt", false), ("/private-review", true)] {
+        ensure!(
+            tab.seen.iter().any(|e| matches!(e, E::Address {url, share:false, same_document} if url == &at(path) && *same_document == same)),
+            "Form result {path} was missing or shared (cross-origin = {}). Events {:#?}", entry.origin != target.origin, tab.seen
+        );
+    }
+    tab.host.web(A::Back);
+    tab.wait(|e| matches!(e,E::Address{url,share:false,same_document:false} if url == &at("/private-review")))?;
+    tab.host.web(A::Forward);
+    tab.address(&at("/public-landing"), true)?;
+    ensure!(
+        !tab.seen
+            .iter()
+            .any(|e| matches!(e, E::Address {url, share:true, ..} if url.contains("/private-")))
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "Requires the CEF helper"]
 fn browser_address_bar_history() -> Result<()> {

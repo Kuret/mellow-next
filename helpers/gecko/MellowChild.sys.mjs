@@ -433,10 +433,16 @@ export class MellowChild extends JSWindowActorChild {
     if (name === "Pulse") return true;
     if (name === "IsGet") {
       try {
-        return (
+        const channel =
           this.browsingContext.docShell.currentDocumentChannel.QueryInterface(
             Ci.nsIHttpChannel,
-          ).requestMethod === "GET"
+          );
+        // A 302 or 303 can turn a form POST into a GET. A redirected
+        // submission no longer proves the initiating method.
+        const info = channel.loadInfo;
+        return (
+          channel.requestMethod === "GET" &&
+          (!info.isFormSubmission || info.redirectChain.length === 0)
         );
       } catch {
         return false;

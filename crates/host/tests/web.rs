@@ -234,6 +234,21 @@ impl Site {
                         "/long-reader" => format!("<!doctype html><title>Gazetteer</title><main>{}<button autofocus>Last entry</button></main>", "<p>Other towns</p>".repeat(480)).into_bytes(),
                         "/ime" => composition::EDITOR.to_vec(),
                         "/editor" => history::ENTRY.to_vec(),
+                        "/submit-test" => history::REDIRECT_FORM.to_vec(),
+                        "/accept" if request.starts_with("POST ") => {
+                            status=format!("303 See Other\r\nLocation: {remote}/private-next");
+                            Vec::new()
+                        }
+                        "/private-next" if request.starts_with("GET ") => {
+                            status="302 Found\r\nLocation: /private-receipt".into();
+                            Vec::new()
+                        }
+                        "/private-receipt" if request.starts_with("GET ") => history::REDIRECT_RECEIPT.to_vec(),
+                        "/follow" => {
+                            status="302 Found\r\nLocation: /public-landing".into();
+                            Vec::new()
+                        }
+                        "/public-landing" => b"<title>Public landing</title>".to_vec(),
                         "/private-form" if request.starts_with("POST ") => history::RECEIPT.to_vec(),
                         "/edit" => br#"<!doctype html>
                           <title>Unchanged</title><style>body{margin:0;background:#1470d0}
