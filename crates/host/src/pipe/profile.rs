@@ -94,7 +94,7 @@ impl SiteData {
 
     /// Ordinary and passwordless isolated Spaces have separate profile owners.
     /// Protected Spaces and incoming previews stay on the standard helper.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
     pub fn chromium_ubo(
         &mut self,
         binary: PathBuf,
@@ -1356,7 +1356,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
     #[test]
     fn protected_spaces_cannot_launch_experimental_chromium() {
         let mut restricted = SiteData::restricted(None);

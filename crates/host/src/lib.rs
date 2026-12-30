@@ -389,14 +389,16 @@ fn webkit_requires_the_exact_helper_protocol() {
 pub fn ubo_helper() -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     return optional::Helper::ChromiumUbo.requested();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(windows, feature = "windows-ubo"))]
+    return std::env::var_os("MELLOW_CEF_UBO").map(PathBuf::from);
+    #[cfg(not(any(target_os = "linux", all(windows, feature = "windows-ubo"))))]
     None
 }
 
 /// A fresh browser with the same blocker as the ordinary Chromium path.
 /// Never fall back to another blocker if an explicit helper fails.
 pub fn compare_chromium(url: String, size: Size) -> Result<Box<dyn Host>> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
     if let Some(binary) = ubo_helper() {
         anyhow::ensure!(
             binary.is_absolute(),

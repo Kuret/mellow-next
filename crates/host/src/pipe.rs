@@ -357,7 +357,7 @@ impl Backend {
                 inspector,
                 gecko::Mode::Dedicated { native },
             ),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
             Self::Chromium { ublock: true, .. } => {
                 let mut child = command(binary, home, None, false, false);
                 child.env(
