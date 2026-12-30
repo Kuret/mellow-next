@@ -318,7 +318,7 @@ fn restore_group(
             at = Placement::end(space);
         }
         let id = Id::new_v4();
-        if let Some(old) = entry.original {
+        if member && let Some(old) = entry.original {
             fresh.insert(old, id);
             after.insert(old, Some(id));
         }

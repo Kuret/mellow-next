@@ -1,4 +1,5 @@
 mod resizes;
+mod selections;
 use super::*;
 use crate::recovery::{CLOSED, ClosedTab};
 use mellow_model::{HOME, Placement};

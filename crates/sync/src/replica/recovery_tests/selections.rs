@@ -1,0 +1,154 @@
+use super::*;
+use mellow_model::{Axis, Pane};
+
+fn entries(peer: &Replica) -> Vec<Entry> {
+    peer.pending()
+        .unwrap()
+        .into_iter()
+        .enumerate()
+        .map(|(i, envelope)| Entry {
+            seq: peer.received() + i as u64 + 1,
+            envelope,
+        })
+        .collect()
+}
+
+fn setup(ids: &[Id]) -> (Replica, Replica, String) {
+    let (mut phone, mut desk, secret) = peers();
+    phone
+        .local_batch(|_, add| {
+            for &id in ids {
+                add(open(id));
+            }
+            Ok(())
+        })
+        .unwrap();
+    let initial = entries(&phone);
+    desk.receive_batch(&initial).unwrap();
+    phone.receive_batch(&initial).unwrap();
+    (phone, desk, secret)
+}
+
+fn saved(peer: &Replica) -> Vec<ClosedTab> {
+    peer.read_local(CLOSED).unwrap()
+}
+
+#[test]
+fn a_linked_undo_is_whole_after_separate_receipts_and_a_lock() {
+    let ids: [Id; 44] = std::array::from_fn(|_| Id::new_v4());
+    let (mut phone, mut desk, secret) = setup(&ids);
+    let mut tree = Pane::Tab {
+        tab: ids[1],
+        pane: Id::new_v4(),
+    };
+    assert!(tree.split(
+        ids[1],
+        ids[17],
+        Axis::Horizontal,
+        Id::new_v4(),
+        Id::new_v4()
+    ));
+    assert!(tree.split(ids[17], ids[42], Axis::Vertical, Id::new_v4(), Id::new_v4()));
+    phone
+        .local(Command::Grid {
+            id: Id::new_v4(),
+            space: HOME,
+            prior: None,
+            tree: Some(tree.clone()),
+        })
+        .unwrap();
+    let grid = entries(&phone);
+    desk.receive_batch(&grid).unwrap();
+    phone.receive_batch(&grid).unwrap();
+    let prior = desk.view().unwrap().tab(ids[17]).unwrap().url.revision;
+    desk.local(Command::Navigate {
+        id: ids[17],
+        prior,
+        url: "https://sample.test/desk".into(),
+    })
+    .unwrap();
+
+    let selected = &ids[1..43];
+    phone.close_reviewed(selected, |_| Ok(())).unwrap();
+    let batch = entries(&phone);
+    desk.receive_batch(&batch[..3]).unwrap();
+    assert!(saved(&desk).iter().all(|item| item.group.is_none()));
+    desk.checkpoint().unwrap();
+    desk.lock();
+    desk.receive_batch(&batch[3..36]).unwrap();
+    assert!(desk.read_local::<Vec<ClosedTab>>(CLOSED).is_err());
+    desk.unlock(Key::decode(&secret).unwrap()).unwrap();
+    assert_eq!(saved(&desk).len(), 36);
+    for entry in batch[36..].iter().cloned() {
+        desk.receive(entry.clone()).unwrap();
+        desk.receive(entry).unwrap();
+    }
+    let list = saved(&desk);
+    let group = list[0].group.unwrap();
+    assert_eq!(list.len(), selected.len());
+    assert_eq!(list[16].url, "https://sample.test/desk");
+    assert_eq!(
+        list.iter()
+            .filter_map(|tab| tab.split.as_ref())
+            .collect::<Vec<_>>(),
+        [&tree]
+    );
+    for (i, tab) in list.iter().enumerate() {
+        assert_eq!(tab.group, Some(group));
+        assert_eq!(tab.original, Some(selected[i]));
+        assert_eq!(tab.at.after, Some(ids[i]));
+        assert_eq!(tab.at.before, Some(ids[i + 2]));
+    }
+    assert_eq!(desk.view().unwrap().nodes.len(), 2);
+}
+
+#[test]
+fn a_peer_only_groups_tabs_that_were_here_and_still_have_undo_entries() {
+    for cleared in [false, true] {
+        let ids: [Id; 4] = std::array::from_fn(|_| Id::new_v4());
+        let known = if cleared { &ids[..] } else { &ids[..3] };
+        let (mut phone, mut desk, _) = setup(known);
+        desk.replay_view(true);
+        if !cleared {
+            phone.local(open(ids[3])).unwrap();
+        }
+        // The last tab can appear in the replay without ever being on screen.
+        phone.close_reviewed(&ids, |_| Ok(())).unwrap();
+        let log = entries(&phone);
+        desk.receive_batch(&log[..2]).unwrap();
+        if cleared {
+            desk.write_local(CLOSED, &Vec::<ClosedTab>::new()).unwrap();
+        }
+        for item in &log[2..] {
+            desk.receive(item.clone()).unwrap();
+        }
+        desk.replay_view(false);
+        let list = saved(&desk);
+        assert_eq!(list.len(), if cleared { 2 } else { 3 });
+        assert!(list.iter().all(|item| item.group.is_none()));
+    }
+}
+
+#[test]
+fn an_unrelated_close_between_two_receipts_is_not_part_of_the_selection() {
+    let ids: [Id; 5] = std::array::from_fn(|_| Id::new_v4());
+    let (mut phone, mut desk, _) = setup(&ids);
+    phone.close_reviewed(&ids[..3], |_| Ok(())).unwrap();
+    let mut batch = entries(&phone);
+    desk.receive(batch[0].clone()).unwrap();
+    desk.local_with(CLOSED, |model, list: &mut Vec<ClosedTab>| {
+        ClosedTab::from_model(model, ids[3]).unwrap().push(list);
+        Ok(Command::close(ids[3]))
+    })
+    .unwrap();
+    desk.receive_batch(&entries(&desk)).unwrap();
+    for entry in &mut batch[1..] {
+        entry.seq += 1;
+    }
+    desk.receive_batch(&batch[1..]).unwrap();
+    let list = saved(&desk);
+    assert_eq!(list.len(), 4);
+    let group = list[0].group.unwrap();
+    assert!(list[..3].iter().all(|item| item.group == Some(group)));
+    assert!(list[3].group.is_none());
+}

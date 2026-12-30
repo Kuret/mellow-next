@@ -348,6 +348,11 @@ mod tests {
 
     #[test]
     fn grouping_undo_preserves_names_folders_and_engine_overrides_across_sync() {
+        restore_on_linked_device(false);
+        restore_on_linked_device(true);
+    }
+
+    fn restore_on_linked_device(remote: bool) {
         let dir = tempfile::tempdir().unwrap();
         let (_runtime, task, a, b) = peers::paired(dir.path());
         let rows = setup(&a, 4);
@@ -374,9 +379,12 @@ mod tests {
         a.close_selected(selection).unwrap();
         peers::wait_for("the folder alone", || b.sidebar().rows.len() == 1);
         assert_eq!(b.saved_tabs(String::new()).len(), 4);
-        a.reopen(String::new()).unwrap();
+        let (undo, watch) = if remote { (&b, &a) } else { (&a, &b) };
+        undo.reopen(String::new()).unwrap();
+        assert_eq!(undo.sidebar().rows.len(), 5);
+        assert!(undo.saved_tabs(String::new()).is_empty());
         peers::wait_for("the restored split", || {
-            let rows = b.sidebar().rows;
+            let rows = watch.sidebar().rows;
             rows.len() == 5 && rows[2].split && rows[4].split
         });
         let restored = b.sidebar().rows;

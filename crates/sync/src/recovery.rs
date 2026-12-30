@@ -1,10 +1,12 @@
 //! Device-local undo uses the last visible address in this encrypted stream.
 //! Only this device keeps the undo stack and the addresses it lost during replay.
 pub mod reviews;
+mod selection;
 use crate::records::LocalRecords;
 use anyhow::{Context, Result, ensure};
 use mellow_model::{Command, Engine, Id, Model, Pane, Placement};
 use mellow_wire::Header;
+use selection::Member;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -24,15 +26,16 @@ pub struct ClosedTab {
     pub token: Option<Id>,
     #[serde(default)]
     pub displaced: bool,
-    /// Only the originating device groups a reviewed close for undo.
+    /// Each device assigns its own undo ID after seeing a complete group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<Id>,
-    /// Store each fully closed split once, with one of its members. Only
-    /// the device that reviewed the selection knows it was one group.
+    /// Store an original split on its first member while the group arrives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split: Option<Pane>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    incoming: Option<Member>,
 }
 
 impl ClosedTab {
@@ -54,6 +57,7 @@ impl ClosedTab {
             group: None,
             original: None,
             split: None,
+            incoming: None,
             renamed: tab.renamed,
             title: model.label(id).unwrap_or_default().to_owned(),
             url: tab.url.value.clone(),
@@ -73,6 +77,11 @@ impl ClosedTab {
             keep += list[keep..]
                 .iter()
                 .take_while(|entry| entry.group == Some(group))
+                .count();
+        } else if let Some(incoming) = list.get(keep - 1).and_then(|entry| entry.incoming) {
+            keep += list[keep..]
+                .iter()
+                .take_while(|entry| incoming.includes(entry))
                 .count();
         }
         list.truncate(keep);
@@ -150,14 +159,14 @@ impl ReplayView {
 // still be closing an older URL. Never take the peer's URL, history or forms.
 #[derive(Default)]
 pub(super) struct PeerChanges {
-    closes: Vec<Id>,
+    closes: Vec<(Id, Option<Member>)>,
     navigated: BTreeSet<Id>,
 }
 
 impl PeerChanges {
-    fn observe(&mut self, cmd: &Command) {
+    fn observe(&mut self, h: &Header, cmd: &Command) {
         match cmd {
-            Command::Close { id, .. } => self.closes.push(*id),
+            Command::Close { id, group } => self.closes.push((*id, Member::from_close(h, *group))),
             Command::Navigate { id, .. } => {
                 self.navigated.insert(*id);
             }
@@ -180,7 +189,7 @@ impl PeerChanges {
             .copied()
             .filter(|id| visible.tab(*id).is_some() && incoming.closed.contains(id))
             .collect();
-        let closes = if missing.len() < 2 {
+        let closed: Vec<_> = if missing.len() < 2 {
             missing.into_iter().collect()
         } else {
             let ordered: Vec<_> = recent
@@ -198,6 +207,7 @@ impl PeerChanges {
                 _ => None,
             })
             .collect();
+        let closes = closed.into_iter().map(|id| (id, None)).collect();
         Ok(Self { closes, navigated })
     }
 
@@ -225,11 +235,11 @@ impl PeerChanges {
         let after = (!contested.is_empty()).then(project);
         let mut list: Option<Vec<ClosedTab>> = None;
         let mut seen = BTreeSet::new();
-        for (id, displaced) in self
+        for (id, member, displaced) in self
             .closes
             .into_iter()
-            .map(|id| (id, false))
-            .chain(contested.into_iter().map(|id| (id, true)))
+            .map(|(id, member)| (id, member, false))
+            .chain(contested.into_iter().map(|id| (id, None, true)))
         {
             if !seen.insert(id) {
                 continue;
@@ -270,7 +280,12 @@ impl PeerChanges {
             if !displaced && replay.is_some() {
                 stack.retain(|entry: &ClosedTab| !entry.displaced || entry.token != Some(revision));
             }
-            tab.push(stack);
+            if let Some(member) = member {
+                let model = replay.map_or(visible, |start| &start.initial);
+                member.save(tab, id, model, stack);
+            } else {
+                tab.push(stack);
+            }
         }
         if let Some(stack) = list {
             records.write(CLOSED, &stack)?;
@@ -291,7 +306,7 @@ pub(super) fn save_live(
     let mut changes = PeerChanges::default();
     for (h, cmd) in commands {
         if h.author != device {
-            changes.observe(cmd);
+            changes.observe(h, cmd);
         }
     }
     changes.save(records, visible, before_replay, pending.iter(), || {
@@ -330,7 +345,7 @@ impl CatchUp {
         if h.author == device {
             self.acknowledged.push((h.op, cmd.clone()));
         } else {
-            self.changes.observe(cmd);
+            self.changes.observe(h, cmd);
         }
     }
 
