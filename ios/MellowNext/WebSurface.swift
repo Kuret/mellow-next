@@ -205,7 +205,6 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   private func receive(_ file: WKDownload) {
-    navigation = WebNavigation()
     downloads.attach(
       file, browser: browser, page: page,
       visible: showing && UIApplication.shared.applicationState == .active)
@@ -537,9 +536,13 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
       || disposition?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("attachment")
         == true
     {
-      changingToFile =
-        canDownload && response.isForMainFrame && navigation.permitsFile
-        && response.response.url.flatMap { webAddress(url: $0.absoluteString) } != nil
+      guard response.isForMainFrame, let url = response.response.url?.absoluteString,
+        navigation.response(url: url)
+      else {
+        decisionHandler(.cancel)
+        return
+      }
+      changingToFile = canDownload && navigation.permitsFile(url: url)
       decisionHandler(changingToFile ? .download : .cancel)
       return
     }
@@ -557,6 +560,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation slot: WKNavigation!) {
+    navigation.start(slot)
     capture?.leave()
     cancelRequests()
     documentToken = nil
@@ -566,22 +570,31 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     page?.failure = nil
   }
 
+  func webView(
+    _ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation slot: WKNavigation!
+  ) {
+    navigation.redirect(slot)
+  }
+
   func webView(_ webView: WKWebView, didCommit slot: WKNavigation!) {
-    guard let page, let url = webView.url?.absoluteString else { return }
-    browser?.commit(page, url: url, share: navigation.commit(url: url))
+    guard let page, let url = webView.url?.absoluteString,
+      let share = navigation.commit(slot, url: url)
+    else { return }
+    browser?.commit(page, url: url, share: share)
     documentToken = UUID()
     observeDocument(install: true)
     history()
   }
 
   func webView(_ webView: WKWebView, didFinish slot: WKNavigation!) {
-    guard let page else { return }
+    guard navigation.end(slot, committed: true), let page else { return }
     history()
     browser?.finished(page, title: webView.title, success: true)
     scheduleDocumentCheck()
   }
 
   func webView(_ webView: WKWebView, didFail slot: WKNavigation!, withError error: Error) {
+    guard navigation.end(slot, committed: true) else { return }
     if changingToFile && (error as NSError).code == 102 { return }
     if (error as NSError).code != NSURLErrorCancelled { failed("This page couldn’t load.") }
   }
@@ -589,11 +602,13 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   func webView(
     _ webView: WKWebView, didFailProvisionalNavigation slot: WKNavigation!, withError error: Error
   ) {
+    guard navigation.end(slot, committed: false) else { return }
     if changingToFile && (error as NSError).code == 102 { return }
     if (error as NSError).code != NSURLErrorCancelled { failed("Couldn’t reach this site.") }
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    navigation = WebNavigation()
     downloads.cancel()
     failed("WebKit stopped. Reload this page to try again.")
   }

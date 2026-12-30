@@ -17,6 +17,73 @@ private final class TestDeviceStorage: DeviceStorage, @unchecked Sendable {
   }
 }
 
+private func exerciseWebNavigation() {
+  let page = "https://site.test/"
+  let form = "https://site.test/form"
+  let next = "https://site.test/next"
+  let download = "https://site.test/archive"
+  var policy = WebNavigation()
+  let first = NSObject()
+  let second = NSObject()
+
+  precondition(!policy.request(url: "about:blank", method: "GET", hasBody: false))
+  precondition(policy.request(url: page, method: "GET", hasBody: false))
+  precondition(!policy.permitsFile(url: page))
+  policy.start(first)
+  precondition(policy.permitsFile(url: page))
+  policy.redirect(first)
+  precondition(policy.response(url: next))
+  precondition(policy.commit(first, url: next + "#section") == true)
+  precondition(policy.commit(first, url: next) == nil)
+  precondition(!policy.permitsFile(url: next))
+  precondition(policy.end(first, committed: true))
+  precondition(!policy.end(first, committed: true))
+
+  // WebKit can ask for policy on a new link before the old form is done.
+  // Never apply that GET to the form or consume it on the earlier commit.
+  precondition(policy.request(url: form, method: "POST", hasBody: true))
+  policy.start(first)
+  precondition(policy.request(url: next, method: "GET", hasBody: false))
+  precondition(policy.response(url: form))
+  precondition(!policy.permitsFile(url: form))
+  precondition(policy.commit(first, url: form) == false)
+  policy.start(second)
+  precondition(!policy.end(first, committed: true))
+  precondition(!policy.end(first, committed: false))
+  precondition(policy.commit(first, url: next) == nil)
+  precondition(policy.response(url: next))
+  precondition(policy.commit(second, url: next) == true)
+  precondition(policy.end(second, committed: true))
+
+  // A response alone is not evidence that a different address was a redirect.
+  precondition(policy.request(url: next, method: "GET", hasBody: false))
+  policy.start(second)
+  policy.redirect(first)
+  precondition(policy.response(url: form))
+  precondition(!policy.permitsFile(url: form))
+  precondition(policy.commit(second, url: form) == false)
+  precondition(policy.end(second, committed: true))
+
+  // A redirect of a form stays private even if its final method is GET.
+  precondition(policy.request(url: form, method: "POST", hasBody: true))
+  policy.start(first)
+  policy.redirect(first)
+  precondition(policy.request(url: download, method: "GET", hasBody: false))
+  precondition(policy.response(url: download))
+  precondition(!policy.permitsFile(url: download))
+  precondition(policy.commit(first, url: download) == false)
+  precondition(policy.end(first, committed: true))
+
+  precondition(policy.request(url: next, method: "GET", hasBody: false))
+  policy.start(first)
+  precondition(policy.commit(first, url: "https://unrelated.test/") == false)
+  precondition(policy.end(first, committed: true))
+  policy.start(nil)
+  precondition(policy.response(url: page))
+  precondition(policy.commit(nil, url: page) == false)
+  precondition(policy.end(nil, committed: true))
+}
+
 @MainActor
 func exerciseBrowser() async throws {
   try exerciseSidebarUpdates()
@@ -46,19 +113,7 @@ func exerciseBrowser() async throws {
   let encoded = try JSONSerialization.jsonObject(with: Data(rules.utf8)) as! [[String: Any]]
   precondition(encoded.count == filterDomains().count && encoded.count > 5000)
 
-  var policy = WebNavigation()
-  precondition(!policy.request(url: "about:blank", method: "GET", hasBody: false))
-  precondition(policy.request(url: "https://site.test", method: "GET", hasBody: false))
-  precondition(policy.permitsFile)
-  precondition(policy.response(url: "https://site.test/next"))
-  precondition(policy.commit(url: "https://site.test/next#section"))
-  precondition(!policy.commit(url: "https://site.test/next"))
-  precondition(policy.request(url: "https://site.test", method: "POST", hasBody: true))
-  precondition(!policy.permitsFile)
-  precondition(policy.response(url: "https://site.test/form"))
-  precondition(!policy.commit(url: "https://site.test/form"))
-  precondition(policy.request(url: "https://site.test", method: "GET", hasBody: false))
-  precondition(!policy.commit(url: "https://unrelated.test/"))
+  exerciseWebNavigation()
 
   let remote = try session.openUrl(space: home, url: "https://first.example/test")
   browser.refresh()
