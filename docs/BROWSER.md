@@ -32,8 +32,47 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+, | Open Settings |
 | Ctrl+Q | Close the current browser window |
 | F11 | Toggle full screen |
+| Shift+F10 or Menu | Open the current tab’s menu |
 
 Use Command on macOS, except for Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+M. To switch in sidebar order without Page Up and Page Down, use `Ctrl+Shift+[` or `Ctrl+Shift+]` (`Command+Shift+[` or `Command+Shift+]` on macOS). In Finder type `>` for commands. Suggestions come from local data. Submitting a search opens a results page. DuckDuckGo is the initial provider. The search results address, which can include the search text, syncs like any other tab address.
+
+While a page has focus, press **Shift+F10** or **Menu** to open the current tab’s menu. You can also open Finder and type `> tab menu`. To manage a folder in the current Space, type `> folder menu`. Finder lists folders even inside collapsed parent folders and shows the path for nested folders, such as **In Work › Docs**.
+
+Use **Up**, **Down**, **Home** or **End** to highlight an action. Press **Enter** to run it or **Escape** to close the menu. If another device removes the highlighted action, highlight another action before you press Enter. **Expand folder** also expands any collapsed parent folders.
+
+A screen reader can follow the selected tab or Space and the keyboard highlight in Finder, a menu or the **Ctrl+Tab** list. On Linux, a folder name includes **collapsed** or **expanded**. Page reading still omits field values, embedded frames and hidden text, and a long page can leave items out.
+
+| Android shortcut | Action |
+|---|---|
+| Ctrl+T | Open a new tab |
+| Ctrl+L or Ctrl+K | Edit the current address |
+| Ctrl+F | Find in the page |
+| Ctrl+W | Close the tab, or dismiss an open sheet |
+| Ctrl+Shift+T | Reopen a closed tab |
+| Ctrl+N or Ctrl+Shift+N | Make a folder or a Space |
+| Ctrl+H | Open history |
+| Ctrl+R | Reload |
+| Ctrl+M | Mute or unmute this tab |
+| Ctrl+B | Show or hide the sidebar |
+| Ctrl+, | Open Settings |
+| Ctrl+Shift+Page Up or Ctrl+Shift+Page Down | Switch between open Spaces |
+| Ctrl+Shift+L | Lock an isolated Space |
+
+| iPhone or iPad shortcut | Action |
+|---|---|
+| Command+T | Open a new tab from the sidebar |
+| Command+L | Edit the current address |
+| Command+F | Find in the page |
+| Command+W | Close the tab |
+| Command+Shift+T | Reopen a closed tab |
+| Command+R | Reload |
+| Command+B | Show or hide the sidebar |
+| Command+Shift+Page Up or Command+Shift+Page Down | Switch between open Spaces |
+| Command+Shift+L | Lock an isolated Space |
+
+Use the Space shortcuts to cycle through two or more open Spaces in the order shown in the switcher. When you reach the last Space, the next press takes you back to the first. Locking a Space removes it from the switcher.
+
+On Android, close the current sheet, link choice, website message, file request or download review first. On iPhone and iPad, bring the window to the front and finish any open Preview, sheet, download or prompt. If a video is full screen, the switch waits for the player to close.
 
 ## Work with tabs
 
@@ -83,6 +122,8 @@ A new tab from another device appears in the sidebar. Select it to load the page
 
 If another device moves the page you’re reading to another ordinary Space, this device switches to that Space. The page stays open with your scroll position and any draft. Moving a background tab leaves your view alone.
 
+If you’re typing in **New tab**, the tab opens in the Space where you started. If the Space has been removed, the text stays in the editor. If you’re editing an existing tab’s address and a peer closes it, submitting the address opens a new tab. It leaves the other pane of a split alone.
+
 If another device closes the selected tab in a split, a pane that was already visible takes its place. If you had unsaved edits, the draft stays selected under **Recovered on this device**.
 
 On a Fold or iPad, resizing a split on another device keeps the same two panes in view.
@@ -99,7 +140,7 @@ On Android, Chromium shares a redirected address only when System WebView can co
 - **You chose different names** · If you renamed the same tab, folder or Space on two devices, the first name the relay accepts wins. On the other device, open **History → Review conflicts** or **Sync → Review conflicts** in that Space. **Keep current** leaves the shared name in place. **Use my change** applies the name you chose and sends it to your other devices. If the name has changed again, reopen the review to see both names.
 - **Two devices moved the same item** · In **Review conflicts**, compare the current folder and position with the move you made. If that move would put a folder inside itself or break up a split, Mellow explains why. Keep the current position or choose a new one in the sidebar.
 - **Both devices changed a split** · Mellow can combine changes to different dividers. It can also keep both edits if you remove one tab from a split while another device adjusts a divider that stays in the split. If the changes conflict, compare the pane order, direction and sizes in **Review conflicts**. You can apply your layout if all the tabs are still available and the change won’t displace another tab. If you’re restoring a split that came apart, Mellow creates a new split using the open tabs.
-- **You were typing** · Look under **Recovered on this device** for a live copy in the original Space. Changing the address within a document, for example between steps of a form, keeps the draft marked as edited. Recovery depends on the engine reporting the edit. Copy your work out before quitting, locking a Space or hiding the session. A crash can lose unsaved text.
+- **You were typing** · Look under **Recovered on this device** for a live copy in the original Space. Changing the address within a document, for example between steps of a form, keeps the draft marked as edited. If **Back** restores the same live form, the browser can still recognize the draft. A fresh page load can lose your changes. Recovery depends on the engine reporting the edit. Copy your work out before quitting, locking a Space or hiding the session. A crash can lose unsaved text.
 
 The count of past conflicts includes changes you’ve already reviewed and automatic page updates. For ordinary Spaces, Mellow checks up to 100 recent conflicts in each group on this device. The groups are names, positions and split layouts. The review shows items in the current Space and Essentials. Each isolated Space has its own lists. If you tried several names, positions or split layouts for one item, you’ll see only the last one of each kind. Mellow leaves out automatic page titles. Closed tabs and folders stay out of name and position reviews. A split review shows **Unavailable tab** in place of a closed tab’s name.
 
@@ -408,7 +449,7 @@ From an ordinary Space, choose the Space name in the sidebar, then **New isolate
 
 Open isolated Spaces appear alongside ordinary Spaces at the bottom of the same sidebar. Select an icon or swipe across the switcher. **Back to Spaces** returns to the ordinary sidebar and leaves the isolated Space open. Switching preserves drafts on this device. If a peer changes a tab with unsaved edits, look in **Recovered on this device** in the original Space.
 
-Choose **Lock Space** to close the pages and remove the icon from the switcher. Save your work first. Locking discards unsaved edits. To reopen the Space, select it from the Space menu. Its tabs, history, recently closed list and Essentials stay separate.
+Choose **Lock Space** to close the pages and remove the icon from the switcher. Save your work first. Locking discards unsaved edits. If the Space has unsaved edits, local recovery copies or a download in progress, Mellow Next asks before locking it. To reopen the Space, select it from the Space menu. Its tabs, history, recently closed list and Essentials stay separate.
 
 On another device, choose **Isolated Space 1**. The name appears after that device opens the Space and catches up. Select a tab to load its page. The global engine default applies to all Spaces unless a Space or tab overrides it.
 
@@ -430,7 +471,7 @@ If a protected Space locks during a move, unlock it and review the move again. A
 
 From an ordinary Space, choose the Space name in the sidebar, then **New isolated Space**. Enter a name and choose **Set password…**. Enter a unique test password of 15 to 256 characters twice. Another device sees a numbered entry such as **Protected Space 1**. Open it with the same password to see its real name and tabs. Renaming it only changes the name inside the Space. The recovery code can’t unlock a protected Space. To prepare for a forgotten password, you can [save a separate key file](PERSONAL-SYNC.md#save-a-key-for-a-protected-space) for an offline restore. The file can’t unlock a Space in the browser.
 
-**Locking closes all pages in the Space and discards unsaved edits.** Choose **Lock Space** or press **Ctrl+Shift+L** on desktop. Switching Spaces inside Mellow Next leaves the Space open. If no tab from that Space is visible for five minutes, it locks. Returning to the Space restarts the timer even if you haven’t loaded a page yet. Reading a page or watching a video keeps it unlocked. Leaving the app, losing window focus or putting the device to sleep can lock it sooner.
+**Locking closes all pages in the Space and discards unsaved edits.** Choose **Lock Space** or press **Ctrl+Shift+L** on desktop. If the Space has unsaved edits, local recovery copies or a download in progress, Mellow Next asks **Lock this Space?** first. You can cancel to keep browsing. Only **Lock Space** and its shortcut show this question. If the timer expires, the window loses focus or the device locks, the Space locks at once, even while the question is open. Switching Spaces inside Mellow Next leaves the Space open. If no tab from that Space is visible for five minutes, it locks. Returning to the Space restarts the timer even if you haven’t loaded a page yet. Reading a page or watching a video keeps it unlocked. Leaving the app, losing window focus or putting the device to sleep can lock it sooner.
 
 When you confirm the password, you can choose **Keep site data after locking**. On Android, the option is **Keep Chromium site data after locking** and needs a WebView that supports named profiles. It starts off. This choice applies only on the current device. You can change it later in Settings.
 
