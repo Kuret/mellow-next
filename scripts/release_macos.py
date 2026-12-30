@@ -1,4 +1,4 @@
-"""Check the code and release identity of a two-engine Mac browser."""
+"""Check the nested code and release settings of a two-engine Mac browser."""
 
 import hashlib
 import json
@@ -99,7 +99,7 @@ def version(info, build):
 
 
 def inspect_bundle(app, build, root):
-    """Check all nested code before invoking the signing identity."""
+    """Check all nested code before signing."""
     app = app.resolve(strict=True)
     if app.name != APP:
         raise ValueError(f"Choose {APP}.")
@@ -175,5 +175,5 @@ def check_stable(path, product, build, expected, root):
             if header[:8] != struct.pack("<II", 0xFEEDFACF, cpu) or header[
                 12:
             ] != struct.pack("<I", 2):
-                raise ValueError(f"Choose the Mac executable for {product}.")
+                raise ValueError(f"The Mac executable does not match {product}.")
             check_stream(stream, DESKTOP, "stable", build, root)

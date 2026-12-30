@@ -155,7 +155,7 @@ def main():
     parser.add_argument(
         "--stage", required=True, type=Path, help="Private staging directory"
     )
-    parser.add_argument("--team", required=True, help="Developer ID team identifier")
+    parser.add_argument("--team", required=True, help="Apple Developer Team ID")
     parser.add_argument(
         "--root", required=True, type=Path, help="Signed public TUF root metadata"
     )
