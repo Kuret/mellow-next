@@ -127,6 +127,24 @@ draft.addEventListener("input", () => {{
     }}
 }});
 </script>"""
+RESTORED = "3c8ea8"
+# Colors are the only report. The text never reaches the title or the address.
+# Only a document that Back kept alive still has both the script state and the
+# text when a persisted pageshow arrives. A fresh load stays blue.
+MEMO = f"""<!doctype html><title>Harbour memo</title>
+<style>body {{background:#{BLUE}}} a {{position:fixed;left:8px;bottom:8px}}</style>
+<textarea id="draft" autofocus></textarea><a href="/ridge">Marble Ridge</a>
+<script>
+let typed = false;
+draft.addEventListener("input", () => {{
+    typed = draft.value === "{DRAFT}";
+    document.body.style.background = typed ? "#{GREEN}" : "#ffdddd";
+}});
+addEventListener("pageshow", event => {{
+    if (event.persisted) document.body.style.background =
+        typed && draft.value === "{DRAFT}" ? "#{RESTORED}" : "#f8052c";
+}});
+</script>"""
 RIDGE = (
     f"<!doctype html><title>Marble Ridge</title><body bgcolor='#{PLUM}'>Marble Ridge"
 )
@@ -627,6 +645,7 @@ def site(
                     if (event.key === "s") document.body.style.background = "#{GREEN}";
                 }});
                 </script>""",
+                "/memo": MEMO,
                 "/reader": (ROOT / "crates/host/tests/web/reader.html").read_text(),
                 "/preedit": PREEDIT,
                 "/practice": PRACTICE,
@@ -678,7 +697,10 @@ def site(
                 self.send_header(
                     "Set-Cookie", "trail=lake; HttpOnly; SameSite=Lax; Path=/"
                 )
-            self.send_header("Cache-Control", "no-store")
+            # Chromium may refuse to keep a no-store document for Back.
+            self.send_header(
+                "Cache-Control", "no-cache" if self.path == "/memo" else "no-store"
+            )
             self.end_headers()
             self.wfile.write(body.encode())
 
@@ -3352,7 +3374,64 @@ def exercise_form_redirect(root, mixed, *, webkit=False):
         print("Back kept the original receipt on this device. Forward shared the separate visit to the same address.")
 
 
-def exercise_history(root, mixed):
+def exercise_cached_draft(left, right, base, visits, requests, color):
+    memo = "Harbour memo · Mellow Next"
+    ridge = "Marble Ridge · Mellow Next"
+
+    def private():
+        shown = [w["name"] for w in windows(APP_ID)] + [str(path) for path in requests]
+        assert not any(word in text for text in shown for word in DRAFT.split()), shown
+
+    key("t", value=base + "/memo")
+    left.title(memo)
+    left.pixel(color)
+    # A live copy on the other device shows each shared address by itself.
+    # An unselected tab gives no sign of its arrival. Selecting it again is harmless.
+    def selected():
+        key("1")
+        try:
+            return wait_for(lambda: right.get()["name"] == memo, seconds=1)
+        except TimeoutError:
+            return False
+
+    right.focus()
+    wait("selection on the other device", selected)
+    right.pixel(color)
+    left.focus()
+    checked("wtype", "-s", "150", "-d", "30", DRAFT)
+    left.pixel(GREEN)
+    private()
+    checked("wtype", "-s", "100", "-k", "Tab", "-s", "70", "-k", "Return")
+    for window in (left, right):
+        window.title(ridge)
+        window.pixel(PLUM)
+    checked("wtype", "-s", "150", "-M", "alt", "-k", "Left", "-m", "alt")
+    left.title(memo)
+    left.pixel(RESTORED)
+    right.title(memo)
+    right.pixel(color)
+    private()
+    loads = visits.copy()
+    # Nothing touches the form between Back and the close on the other device.
+    right.focus()
+    key("w")
+    right.title(EMPTY)
+    left.title(EMPTY)
+    left.pixel(RESTORED)
+    left.focus()
+    key("t", value="> reopen address")
+    left.title(memo)
+    left.pixel(color)
+    key("t", value="> recovered")
+    left.pixel(RESTORED)
+    assert visits == loads + Counter({"/memo": 1}), visits
+    private()
+    print(
+        "Back restored the draft. After the other device closed the tab, the draft stayed in Recovered on this device."
+    )
+
+
+def exercise_history(root, mixed, cached=False):
     with (
         site() as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
@@ -3375,6 +3454,9 @@ def exercise_history(root, mixed):
         if mixed:
             default_engine(True)
         color = GECKO if mixed else BLUE
+        if cached:
+            exercise_cached_draft(left, right, base, visits, requests, color)
+            return
         key("t", value=base + "/notes")
         left.pixel(color)
         left.title("Field notes · Mellow Next")
@@ -6811,6 +6893,11 @@ if __name__ == "__main__":
         help="keep drafts through page history changes",
     )
     mode.add_argument(
+        "--cached-draft",
+        action="store_true",
+        help="check that a draft restored by Back stays in Recovered after another device closes the tab",
+    )
+    mode.add_argument(
         "--cleanup", action="store_true", help="verify cleanup after a crash"
     )
     mode.add_argument(
@@ -6984,8 +7071,8 @@ if __name__ == "__main__":
             if args.offline
             else partial(exercise_form_redirect, webkit=args.webkit)
             if args.form_redirect
-            else exercise_history
-            if args.history
+            else partial(exercise_history, cached=args.cached_draft)
+            if args.history or args.cached_draft
             else exercise_switcher
             if args.switcher
             else exercise_cleanup
