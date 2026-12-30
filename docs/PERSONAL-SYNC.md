@@ -242,6 +242,31 @@ docker cp mellow-relay:/data/backup-01.sqlite "$HOME/mellow-relay-01.sqlite"
 
 The relay uses SQLite’s [online backup API](https://www.sqlite.org/backup.html). Before publishing the file, the relay checks [database integrity](https://www.sqlite.org/pragma.html#pragma_integrity_check), references, stream positions and entry headers. Only a client with the keys can verify the encrypted contents. A recovery code cannot replace a missing database. A database backup alone cannot unlock your tabs.
 
+### Keep daily backups
+
+Daily backups are optional. First [save a recovery code](#keep-a-recovery-code) and store it separately. Choose a directory on a local disk with room for at least eight copies of the database. The relay user must own the directory and have exclusive access to it.
+
+```sh
+mkdir -m 700 "$HOME/mellow-backups"
+./mellow-sync serve --daily-backups "$HOME/mellow-backups"
+```
+
+For direct TLS, add `--daily-backups "$HOME/mellow-backups"` after the listener address in the `serve-direct` command. To use a systemd user service, add the same option at the end of the `service-unit` command before generating the unit.
+
+The relay checks at startup and every 15 minutes. It saves one verified copy each day in UTC and another when it detects a new recovery code. Without an active recovery code, it waits. **The relay keeps the seven newest automatic copies.** A new copy must pass the checks before the oldest one can be removed. Manual backups stay separate. If the disk fills up or a check fails, look in the relay logs. The relay retries while sync continues.
+
+```sh
+./mellow-sync list-backups "$HOME/mellow-backups"
+```
+
+For Docker, add `serve-direct /data/relay --daily-backups /data/relay` after `"$IMAGE"` on the line that starts the container. This keeps the copies in the same volume. List the files with the following command and use `docker cp` as above to take a copy out of the volume.
+
+```sh
+docker exec mellow-relay /mellow-relay list-backups /data/relay
+```
+
+**Keep a separate copy off the relay host.** Use the recovery code that was active when the relay saved that file. Keep the passwords or key files for protected Spaces too. The list shows file paths. Use `verify` to check a file and `mellow-rescue --check` to verify the encrypted contents.
+
 ### Check the encrypted contents
 
 On a trusted x64 or ARM64 Linux computer, run the following command from the relay package. Use a copy of the backup and the recovery code that was active when you made it.

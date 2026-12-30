@@ -61,7 +61,7 @@ To add the two archives, two images, installer and checksums to a [private previ
 
 Use `scripts/test-personal-sync.sh 19455` for a disposable integration test. It starts a temporary private Tailscale Serve mapping on the requested port, links five Rust clients, measures 101 edits, removes a device, redeems a recovery code and verifies a backup of the running relay. The test removes its private directory and mapping on exit. All clients run on the same host. The timings end when the models agree.
 
-To test a [restore](PERSONAL-SYNC.md#restore-to-a-new-relay), install Python’s `pexpect` module and run the following commands. The last one tests both hidden prompts with disposable data. It stops the original relay, restores the backup and checks that a second client can link over HTTPS. The test removes the temporary files and Serve mapping on exit.
+To test a [restore](PERSONAL-SYNC.md#restore-to-a-new-relay), install Python’s `pexpect` module and run the following commands. The last one tests both hidden prompts with disposable data. It verifies a manual backup, restarts the relay with [daily backups](PERSONAL-SYNC.md#keep-daily-backups) enabled and restores the automatic copy to a new relay. A second client then links over HTTPS. The test removes the temporary files and Serve mapping on exit.
 
 ```sh
 cargo test --locked -p mellow-sync -p mellow-relay --features restore
