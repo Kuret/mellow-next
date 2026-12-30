@@ -21,6 +21,7 @@ pub struct Navigation {
     initial_get: Option<bool>,
     response: Option<(String, bool)>,
     traversal: Option<String>,
+    local_reload: bool,
     known: std::collections::VecDeque<(BackForwardListItem, String)>,
     address: String,
     generation: u64,
@@ -52,6 +53,14 @@ impl Navigation {
 
     pub fn can_reload(&self, uri: &str) -> bool {
         !self.pending && self.can_refresh && self.share && self.address == uri
+    }
+
+    fn intent(&mut self, kind: NavigationType, uri: &str, get: bool, redirect: bool) {
+        if redirect {
+            return;
+        }
+        self.traversal = (kind == NavigationType::BackForward && get).then(|| uri.to_owned());
+        self.local_reload = kind == NavigationType::Reload && !self.share;
     }
 
     fn start(&mut self) {
@@ -94,19 +103,25 @@ impl Navigation {
         // A restored document can still contain unsaved form input.
         // Only a fresh GET may be reloaded after a change in protection.
         self.can_refresh = self.response.is_some() && traversal.is_none();
+        // Reloading a receipt is a GET even if the original visit started
+        // with a POST. Preserve that decision through any further redirects.
+        let local_reload = std::mem::take(&mut self.local_reload);
+        let known = || {
+            traversal.as_deref() == Some(uri)
+                && self
+                    .known
+                    .iter()
+                    .any(|(entry, url)| Some(entry) == item.as_ref() && url == uri)
+        };
         self.share = match self.response.take() {
             Some((expected, get)) => {
-                self.initial_get == Some(true)
+                !local_reload
+                    && (traversal.is_none() || known())
+                    && self.initial_get == Some(true)
                     && get
                     && expected.split('#').next() == uri.split('#').next()
             }
-            None => {
-                traversal.as_deref() == Some(uri)
-                    && self
-                        .known
-                        .iter()
-                        .any(|(entry, url)| Some(entry) == item.as_ref() && url == uri)
-            }
+            None => known(),
         };
         if !web_url(uri) {
             self.address.clear();
@@ -218,10 +233,12 @@ fn decide(
                 if let Some(request) = action.request()
                     && let Some(uri) = request.uri().filter(|u| web_url(u))
                 {
-                    nav.borrow_mut().traversal = (action.navigation_type()
-                        == NavigationType::BackForward
-                        && request.http_method().as_deref() == Some("GET"))
-                    .then(|| uri.to_string());
+                    nav.borrow_mut().intent(
+                        action.navigation_type(),
+                        &uri,
+                        request.http_method().as_deref() == Some("GET"),
+                        action.is_redirect(),
+                    );
                     decision.use_();
                     return true;
                 }
@@ -445,6 +462,30 @@ mod tests {
                 n.same(n.generation, B),
                 Some(Event::Address { share: false, .. })
             ));
+        }
+    }
+
+    #[test]
+    fn a_refresh_and_its_redirects_require_an_original_get() {
+        for method in ["GET", "POST"] {
+            let mut n = Navigation::default();
+            n.start();
+            n.requested(Some(method));
+            n.responded(A, Some("GET"));
+            n.commit(A, None);
+            n.intent(NavigationType::Reload, A, true, false);
+            n.start();
+            n.requested(Some("GET"));
+            n.intent(NavigationType::Other, B, true, true);
+            n.responded(B, Some("GET"));
+            n.commit(B, None);
+            assert_eq!(n.share, method == "GET");
+            n.intent(NavigationType::LinkClicked, B, true, false);
+            n.start();
+            n.requested(Some("GET"));
+            n.responded(B, Some("GET"));
+            n.commit(B, None);
+            assert!(n.share);
         }
     }
 
