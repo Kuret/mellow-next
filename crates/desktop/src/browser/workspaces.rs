@@ -10,6 +10,20 @@ pub(super) fn symbol(item: &SpaceChoice, index: usize) -> &'static str {
     }
 }
 
+/// Reserve room for the other controls, including Lock in a separate Space.
+/// Each 26 px button needs a 2 px gap.
+pub(super) fn icon_window(
+    count: usize,
+    index: usize,
+    width: u16,
+    isolated: bool,
+) -> std::ops::Range<usize> {
+    let room = usize::from(width).saturating_sub(if isolated { 137 } else { 107 });
+    let capacity = (room / 28).clamp(2, 7).min(count);
+    let start = index.saturating_sub(capacity / 2).min(count - capacity);
+    start..start + capacity
+}
+
 #[derive(Default)]
 pub(super) struct Swipe {
     last: Option<Instant>,
@@ -130,7 +144,7 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Instant, Swipe};
+    use super::{Duration, Instant, Swipe, icon_window};
     #[test]
     fn one_switch_per_trackpad_gesture_but_each_wheel_notch_counts() {
         let now = Instant::now();
@@ -142,5 +156,29 @@ mod tests {
         assert_eq!(swipe.push(later, 50., false), Some(true));
         assert_eq!(swipe.push(later, -40., true), Some(false));
         assert_eq!(swipe.push(later, -40., true), Some(false));
+    }
+
+    #[test]
+    fn footer_icon_window_keeps_the_active_space_visible() {
+        for (width, isolated, slots) in [
+            (210, false, 3),
+            (210, true, 2),
+            (232, false, 4),
+            (232, true, 3),
+            (400, true, 7),
+        ] {
+            assert_eq!(icon_window(0, 0, width, isolated), 0..0);
+            for count in [1, 2, 14, 78] {
+                for index in 0..count {
+                    let window = icon_window(count, index, width, isolated);
+                    assert!(window.contains(&index));
+                    assert_eq!(window.len(), count.min(slots));
+                    assert!(window.end <= count);
+                }
+            }
+        }
+        // Lock returns to the ordinary Space at the other end of the strip.
+        assert_eq!(icon_window(14, 13, 210, true), 12..14);
+        assert_eq!(icon_window(13, 0, 210, false), 0..3);
     }
 }

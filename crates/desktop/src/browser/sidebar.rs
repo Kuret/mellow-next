@@ -671,21 +671,23 @@ impl Browser {
             cx,
         ));
         let choices = self.open_spaces();
-        let index = choices
-            .iter()
-            .position(|v| self.is_current_space(v))
-            .unwrap_or_default();
-        let capacity = ((self.prefs.sidebar_width as usize)
-            .saturating_sub(if self.core.is_isolated() { 137 } else { 107 })
-            / 28)
-            .clamp(2, 7);
-        let start = index
-            .saturating_sub(capacity / 2)
-            .min(choices.len().saturating_sub(capacity));
+        let current = choices.iter().position(|v| self.is_current_space(v));
+        let window = workspaces::icon_window(
+            choices.len(),
+            current.unwrap_or(0),
+            self.prefs.sidebar_width,
+            self.core.is_isolated(),
+        );
         let mut spaces = hbox().gap(px(2.));
-        for (i, sp) in choices.into_iter().enumerate().skip(start).take(capacity) {
+        for (i, sp) in choices
+            .into_iter()
+            .enumerate()
+            .skip(window.start)
+            .take(window.len())
+        {
             let space = sp.clone();
-            let color = if i == index { tint(i, p.dark) } else { p.quiet };
+            let active = current == Some(i);
+            let color = if active { tint(i, p.dark) } else { p.quiet };
             let button = center()
                 .id(("space", i))
                 .size(px(26.))
@@ -697,7 +699,7 @@ impl Browser {
                     el.tooltip(hint(sp.label.clone()))
                 })
                 .text_color(color)
-                .when(i == index, |el| el.bg(p.field))
+                .when(active, |el| el.bg(p.field))
                 .hover(|el| el.bg(p.hover))
                 .child(icon(workspaces::symbol(&sp, i), 15.).text_color(color))
                 .on_click(
