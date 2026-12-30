@@ -435,6 +435,7 @@ func exerciseBrowser() async throws {
   try await exerciseRemovingPanes()
   try await exerciseSplitFocus()
   try await exerciseAddressTarget()
+  try await exerciseNewTabSpace()
   try await exerciseTabPositions()
   try await exerciseInPageHistory()
   try await exerciseSiteIcons()
@@ -932,7 +933,7 @@ private func exerciseAddressTarget() async throws {
   let home = browser.side.spaceId
   let next = "https://lake.test/next"
   browser.wide = true
-  precondition(browser.addressPanel == .newTab)
+  precondition(browser.addressPanel == .newTab(home))
 
   func load(_ id: String) -> (BrowserPage, TestDriver) {
     let page = browser.pages[id]!
@@ -997,7 +998,7 @@ private func exerciseAddressTarget() async throws {
     draft.input()
     try session.closeTab(tab: a)
     browser.refresh()
-    precondition(browser.active === draft && draft.local && browser.addressPanel == .newTab)
+    precondition(browser.active === draft && draft.local && browser.addressPanel == .newTab(home))
     browser.submit(next, in: a)
     await browser.drain()
     openedFresh(besides: [a, b])
@@ -1031,6 +1032,77 @@ private func exerciseAddressTarget() async throws {
   await browser.drain()
   openedFresh(besides: [a, b])
   precondition(session.currentVisit(tab: a)?.url == "https://lake.test/a")
+}
+
+// A New tab editor keeps the Space it opened in. A peer can move the page
+// behind it, and this window with it, to another Space.
+@MainActor
+private func exerciseNewTabSpace() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let home = browser.side.spaceId
+  let next = "https://lake.test/next"
+
+  // Opens the editor over a draft in Work. A peer then moves that tab Home.
+  func edit() async throws -> (work: String, tab: String, draft: BrowserPage, view: TestDriver) {
+    let work = try session.createSpace(title: "Work")
+    let tab = try session.openUrl(space: work, url: "https://lake.test/a").id
+    await browser.drain()
+    browser.choose(work)
+    browser.select(tab)
+    let draft = browser.pages[tab]!
+    browser.commit(draft, url: draft.url, share: true)
+    browser.finished(draft, title: "Pane", success: true)
+    let view = mount(draft, in: browser)
+    await browser.drain()
+    draft.input()
+    browser.sheet = browser.newTabPanel
+    browser.message = nil
+    try session.relocate(item: tab, placement: .space, anchor: home)
+    browser.refresh()
+    await browser.drain()
+    precondition(browser.side.spaceId == home && browser.selected == tab)
+    precondition(browser.sheet == .newTab(work) && browser.newTabPanel == .newTab(home))
+    return (work, tab, draft, view)
+  }
+
+  // The typed address opens in Work, and this window shows it there. The
+  // moved tab stays in Home with its page and draft.
+  do {
+    let (work, tab, draft, view) = try await edit()
+    browser.submit(next, space: work)
+    browser.submit(next, space: work)
+    await browser.drain()
+    precondition(browser.sheet == nil)
+    precondition(browser.side.spaceId == work && browser.row?.url == next)
+    precondition(session.workspace(space: work).rows.map(\.url) == [next])
+    precondition(session.workspace(space: home).rows.contains { $0.id == tab })
+    precondition(browser.pages[tab] === draft && draft.edited && !draft.closed && !draft.local)
+    precondition(view.requests == 0 && !view.destroyed && browser.message == nil)
+    browser.choose(home)
+    precondition(browser.selected == tab && browser.active === draft)
+    await browser.drain()
+  }
+
+  // A peer removes Work once it is empty. Nothing opens in Home. The editor
+  // stays open with its input even before this window knows Work is gone.
+  for known in [true, false] {
+    let (work, tab, draft, view) = try await edit()
+    let rows = session.workspace(space: home).rows.count
+    try session.removeSpace(space: work)
+    if known { browser.refresh() }
+    browser.submit(next, space: work)
+    await browser.drain()
+    precondition(browser.message == "This Space is no longer available.")
+    precondition(browser.sheet == .newTab(work))
+    precondition(browser.side.spaceId == home && browser.selected == tab)
+    precondition(session.workspace(space: home).rows.count == rows)
+    precondition(browser.active === draft && draft.edited && view.requests == 0)
+    browser.sheet = nil
+  }
 }
 
 @MainActor

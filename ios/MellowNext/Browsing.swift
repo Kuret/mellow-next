@@ -6,7 +6,8 @@ import Observation
 #endif
 
 enum Panel: Hashable, Identifiable {
-  case newTab, newFolder, createSpace, createIsolated, renameSpace
+  case newFolder, createSpace, createIsolated, renameSpace
+  case newTab(String)
   case location(String)
   case subfolder(String)
   case group(TabPickup)
@@ -314,6 +315,7 @@ final class Browsing {
   @ObservationIgnored private var currentRevision: UInt64
   @ObservationIgnored private var previous: Task<Void, Never>?
   @ObservationIgnored private var pending = 0
+  @ObservationIgnored private var openingTab = false
   @ObservationIgnored private var counter: UInt64 = 0
   @ObservationIgnored private var selections: [String: String] = [:]
   @ObservationIgnored private var live = true
@@ -349,7 +351,9 @@ final class Browsing {
   var row: Row? { side.item(selected) }
   var active: BrowserPage? { pages[selected] }
   // The editor keeps this tab ID. A peer can move the focus while it is open.
-  var addressPanel: Panel { row.map { Panel.location($0.id) } ?? .newTab }
+  var addressPanel: Panel { row.map { Panel.location($0.id) } ?? newTabPanel }
+  // The editor keeps this Space. A peer can move this window out of it.
+  var newTabPanel: Panel { .newTab(side.spaceId) }
   var panes: [String] {
     if selected.isEmpty { return [] }
     return layout?.project(selected, wide: wide) ?? [selected]
@@ -417,7 +421,8 @@ final class Browsing {
   }
 
   func write<T: Sendable>(
-    _ command: @escaping @Sendable (Session) throws -> T, after: @escaping (T) -> Void = { _ in }
+    onFinish: (() -> Void)? = nil, _ command: @escaping @Sendable (Session) throws -> T,
+    after: @escaping (T) -> Void = { _ in }
   ) {
     guard live else { return }
     let previous = self.previous
@@ -430,6 +435,7 @@ final class Browsing {
         .value
       guard live else { return }
       pending -= 1
+      onFinish?()
       switch result {
       case .success(let value): after(value)
       case .failure(let error as LabError): message = error.userMessage
@@ -633,23 +639,35 @@ final class Browsing {
 
   /// Replaces `tab` only while it is still selected and open. Otherwise the
   /// address opens in a new tab, so a neighbor keeps its page and draft.
-  func submit(_ input: String, in tab: String? = nil) {
+  /// A New tab editor passes its own Space. The new tab opens and shows
+  /// there, even after a peer has moved the selected page and this window.
+  func submit(_ input: String, in tab: String? = nil, space origin: String? = nil) {
     guard let dest = address(input: input, provider: prefs.search) else {
       message = "Enter a web address or search term."
       return
     }
-    sheet = nil
-    reveal = false
-    let space = side.spaceId
+    let space = origin ?? side.spaceId
     let row = self.row.flatMap { row in
       row.id == tab && session.currentVisit(tab: row.id) != nil ? row : nil
     }
+    // Keep New tab open until the write succeeds. A peer can remove
+    // its original Space even between the last refresh and this save.
+    let editor = origin == nil ? nil : sheet
+    if editor != nil {
+      guard !openingTab else { return }
+      openingTab = true
+    } else {
+      sheet = nil
+    }
+    reveal = false
     if row != nil, let page = active, page.failure == nil, let driver = page.driver {
       page.document?.localAction()
       driver.load(dest.url)
       return
     }
-    write({ core in
+    write(onFinish: { [weak self] in
+      if editor != nil { self?.openingTab = false }
+    }, { core in
       if let row {
         return try core.navigate(tab: row.id, expected: row.navigationId, url: dest.url)
       }
@@ -657,6 +675,11 @@ final class Browsing {
     }) { [weak self] visit in
       guard let self else { return }
       if let row { drop(row.id) }
+      if let editor {
+        guard sheet == editor else { return }
+        sheet = nil
+      }
+      if origin != nil { choose(space) }
       show(visit, in: space)
     }
   }

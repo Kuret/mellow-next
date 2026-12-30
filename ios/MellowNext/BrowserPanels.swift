@@ -86,8 +86,13 @@ private struct Finder: View {
     return nil
   }
 
+  private var space: String? {
+    if case .newTab(let space) = panel { return space }
+    return nil
+  }
+
   var commands: [Panel] {
-    var values: [Panel] = [.newTab, .newFolder, .history, .sync, .settings]
+    var values: [Panel] = [browser.newTabPanel, .newFolder, .history, .sync, .settings]
     if !browser.separate { values.insert(contentsOf: [.createSpace, .createIsolated], at: 2) }
     if let row = browser.row, !browser.side.essentials.contains(row) {
       values.insert(.split(row.id), at: 1)
@@ -102,7 +107,7 @@ private struct Finder: View {
     if input.hasPrefix(">") {
       if let first = commands.first { browser.sheet = first }
     } else {
-      browser.submit(input, in: original)
+      browser.submit(input, in: original, space: space)
     }
   }
 
@@ -154,7 +159,7 @@ private struct Finder: View {
             }
           }
           let matches = browser.session.findTabs(
-            space: browser.side.spaceId, query: input, limit: 10)
+            space: space ?? browser.side.spaceId, query: input, limit: 10)
           if !matches.isEmpty {
             Section("Switch to tab") {
               ForEach(matches, id: \.id) { tab in
@@ -180,7 +185,7 @@ private struct Finder: View {
             Section("Recent on this device") {
               ForEach(visits.prefix(6), id: \.url) { visit in
                 Button {
-                  browser.submit(visit.url, in: original)
+                  browser.submit(visit.url, in: original, space: space)
                 } label: {
                   result(title: visit.title, hint: visit.url, host: visit.host)
                 }

@@ -166,7 +166,7 @@ struct Landing: View {
           }
           if !browser.docked && !browser.reveal {
             Button {
-              browser.sheet = .newTab
+              browser.sheet = browser.newTabPanel
             } label: {
               Label("Search or enter an address", systemImage: "magnifyingglass")
                 .font(.callout.weight(.medium)).padding(.horizontal, 21)
