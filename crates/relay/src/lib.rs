@@ -228,6 +228,7 @@ async fn catch_up(
             stream,
             head,
             checkpoint,
+            frames: None,
         },
     )
     .await

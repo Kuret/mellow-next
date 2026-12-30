@@ -366,10 +366,15 @@ async fn connected(
                 .peekable();
         let mut refill = false;
         while let Some(reply) = replies.next() {
-            checking_path = false;
-            deadline.as_mut().reset(tokio::time::Instant::now() + IO);
-            let offered = std::mem::take(&mut can_join);
+            let offered = if matches!(reply, Ok(Reply::Frames(_))) {
+                None
+            } else {
+                checking_path = false;
+                deadline.as_mut().reset(tokio::time::Instant::now() + IO);
+                can_join.take()
+            };
             match reply? {
+                Reply::Frames(_) => continue,
                 Reply::Stop(reason) => return Ok(Some(reason)),
                 Reply::Checkpoint { stream, version } => {
                     if offered != Some(version) || stream != profile.binding.stream {
@@ -393,6 +398,7 @@ async fn connected(
                     stream,
                     head,
                     checkpoint,
+                    frames: _,
                 } => {
                     if stream != profile.binding.stream {
                         return Ok(Some(Stop::WrongStream));

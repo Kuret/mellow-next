@@ -86,6 +86,7 @@ fn a_live_page_only_follows_the_final_address_after_reconnect() {
         stream,
         head,
         checkpoint: None,
+        frames: None,
     };
     let send = connected();
     send.send(Reply::Entry(initial.clone())).unwrap();

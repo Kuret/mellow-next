@@ -309,7 +309,8 @@ fn older_peers_without_checkpoint_support_use_the_original_live_protocol() {
         Reply::Watermark {
             stream,
             head: 1091,
-            checkpoint: None
+            checkpoint: None,
+            frames: None,
         }
     );
     assert_eq!(serde_json::to_value(mark).unwrap(), old);
@@ -317,6 +318,7 @@ fn older_peers_without_checkpoint_support_use_the_original_live_protocol() {
         stream,
         head: 1091,
         checkpoint: Some(1024),
+        frames: Some(mellow_wire::frames::VERSION),
     })
     .unwrap();
     let Earlier::Watermark { stream: read, head } = serde_json::from_value(current).unwrap();

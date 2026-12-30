@@ -2,6 +2,7 @@
 pub mod checkpoint;
 pub mod devices;
 pub mod direct;
+pub mod frames;
 pub mod link;
 pub mod recovery;
 #[cfg(all(feature = "local-stages", target_os = "linux"))]
@@ -103,6 +104,7 @@ pub enum Request {
     },
     Push(Envelope),
     Ping,
+    Frames(frames::Request),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -118,7 +120,12 @@ pub enum Reply {
         /// checkpoints. Zero means no checkpoint is currently stored.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         checkpoint: Option<Seq>,
+        /// The first watermark can advertise frame checks without requiring
+        /// older clients to understand any new reply variants.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frames: Option<u16>,
     },
+    Frames(frames::Reply),
     Entry(Entry),
     Receipt {
         op: Id,

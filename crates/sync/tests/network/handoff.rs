@@ -63,6 +63,7 @@ impl Link {
                 stream: self.stream,
                 head: 0,
                 checkpoint: None,
+                frames: None,
             },
         )
         .await;
