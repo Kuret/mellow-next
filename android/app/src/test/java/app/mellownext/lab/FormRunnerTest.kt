@@ -59,6 +59,9 @@ class FormRunnerTest {
                             assertEquals(FormStatus.SUBMITTING, observe())
                             load("send", "receipt", false)
                             assertEquals(FormStatus.REVIEWING, observe())
+                            load("receipt", "receipt", false)
+                            assertEquals(FormStatus.REVIEWING, observe())
+                            assertEquals(first, session.currentVisit(first.id))
                             tab.committed(
                                 entry.resolve("review").toString(),
                                 false,

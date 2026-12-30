@@ -30,6 +30,8 @@ pub(super) enum Phase {
     Posted,
     Redirected,
     Receipt,
+    Reload,
+    Reloaded,
     Rewrite,
     Link,
     Followed,
@@ -92,6 +94,10 @@ impl Probe {
                     }
                     Fresh | Entry => FormResult::Loading,
                     Receipt if at("/receipt") && !shareable => {
+                        *phase = Reload;
+                        FormResult::Reviewing
+                    }
+                    Reloaded if at("/receipt") && !shareable => {
                         *phase = Rewrite;
                         FormResult::Reviewing
                     }
@@ -100,7 +106,7 @@ impl Probe {
                         *phase = Link;
                         FormResult::Following
                     }
-                    Rewrite => FormResult::Reviewing,
+                    Reload | Reloaded | Rewrite => FormResult::Reviewing,
                     Destination if at("/done") && shareable && !original => FormResult::Passed,
                     Link | Followed | Destination => FormResult::Following,
                     Failed | Leaked => unreachable!(),
@@ -165,6 +171,7 @@ async fn gate(
     visits.with_form(id, |phase| {
         Ok(match phase {
             Phase::Submit => "send",
+            Phase::Reload => "reload",
             Phase::Rewrite => "review",
             Phase::Link => "link",
             Phase::Failed | Phase::Leaked => "stop",
@@ -204,7 +211,21 @@ async fn receipt(
     State(visits): State<Visits>,
     Path(id): Path<Uuid>,
 ) -> Result<Html<&'static str>, StatusCode> {
-    visits.advance(id, Phase::Redirected, Phase::Receipt)?;
+    visits.with_form(id, |phase| {
+        // Count a real second request. Observing the first address twice
+        // while the page is loading must not release the history edit.
+        *phase = match *phase {
+            Phase::Redirected => Phase::Receipt,
+            Phase::Reload => Phase::Reloaded,
+            _ => {
+                if *phase != Phase::Leaked {
+                    *phase = Phase::Failed;
+                }
+                return Err(StatusCode::CONFLICT);
+            }
+        };
+        Ok(())
+    })?;
     Ok(Html(include_str!("forms.html")))
 }
 
@@ -313,6 +334,12 @@ mod tests {
         t.receipt().await;
         assert_eq!(t.visit("gate", StatusCode::OK).await, "wait");
         assert_eq!(t.sample("receipt", false, "entry", true), Reviewing);
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "reload");
+        assert_eq!(t.sample("receipt", false, "entry", true), Reviewing);
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "reload");
+        t.visit("receipt", StatusCode::OK).await;
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "wait");
+        assert_eq!(t.sample("receipt", false, "entry", true), Reviewing);
         assert_eq!(t.visit("gate", StatusCode::OK).await, "review");
         assert_eq!(t.sample("review", false, "entry", true), Following);
         assert_eq!(t.visit("gate", StatusCode::OK).await, "link");
@@ -341,6 +368,32 @@ mod tests {
             assert_eq!(t.sample("receipt", share, model, original), SharedResult);
             assert_eq!(t.visit("gate", StatusCode::OK).await, "stop");
             assert_eq!(t.sample("receipt", false, "entry", true), SharedResult);
+        }
+    }
+
+    #[tokio::test]
+    async fn sharing_a_refreshed_receipt_fails_before_the_page_can_change_its_address() {
+        let t = Trial::start().await;
+        t.receipt().await;
+        assert_eq!(t.sample("receipt", false, "entry", true), Reviewing);
+        t.visit("receipt", StatusCode::OK).await;
+        assert_eq!(t.sample("receipt", true, "entry", true), SharedResult);
+        t.visit("receipt", StatusCode::CONFLICT).await;
+        assert_eq!(t.sample("receipt", false, "entry", true), SharedResult);
+        assert_eq!(t.visit("gate", StatusCode::OK).await, "stop");
+    }
+
+    #[tokio::test]
+    async fn the_page_must_refresh_exactly_once_on_request() {
+        for early in [true, false] {
+            let t = Trial::start().await;
+            t.receipt().await;
+            if !early {
+                assert_eq!(t.sample("receipt", false, "entry", true), Reviewing);
+                t.visit("receipt", StatusCode::OK).await;
+            }
+            t.visit("receipt", StatusCode::CONFLICT).await;
+            assert_eq!(t.sample("receipt", false, "entry", true), Invalid);
         }
     }
 

@@ -292,6 +292,7 @@ pub(super) async fn form_check(open: impl Fn(&str) -> Result<Tab>) -> Result<()>
     for (name, share, stage) in [
         ("entry", true, Submitting),
         ("receipt", false, Reviewing),
+        ("receipt", false, Reviewing), // The page requested a reload.
         ("review", false, Following),
         ("done", true, Passed),
     ] {

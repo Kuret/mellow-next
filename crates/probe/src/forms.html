@@ -14,6 +14,7 @@
         const step = await response.text();
         if (step === "stop") return;
         if (entry && step === "send") return document.forms[0].submit();
+        if (!entry && step === "reload") return location.reload();
         if (!entry && !moved && step === "review") {
             history.pushState(null, "", "review");
             moved = true;
