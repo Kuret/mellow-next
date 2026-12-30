@@ -42,6 +42,8 @@ pub fn compile(filters: FilterSet, output: &Path) {
         "trigger":{"url-filter":".*", "resource-type":["document"], "load-context":["top-frame"]},
         "action":{"type":"ignore-previous-rules"}
     }));
+    // WebCore rejects the complete list above this count, including exceptions.
+    assert!(rules.len() <= 150_000);
     let mut writer = GzEncoder::new(Vec::new(), Compression::fast());
     serde_json::to_writer(&mut writer, &rules).unwrap();
     let data = writer.finish().unwrap();
