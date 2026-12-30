@@ -320,7 +320,7 @@ If a visible desktop page stops responding, Mellow Next hides the page and waits
 
 If this was the only tab using the saved site data, Mellow Next reopens it with the same sign-ins. If a stalled engine still has other tabs open, Mellow Next leaves those tabs running and restarts this tab in a temporary session. Choose the **Temporary session** icon next to the address to see why this tab is temporary. Once the other tabs respond or close, new tabs use the saved site data again. The temporary tab keeps its own sign-ins and drafts until you close it.
 
-In Preview the panel offers **Dismiss Preview**. A recovered page offers **Copy address**. If the renderer crashes, choose **Try again**. A crash can erase unsaved form entries.
+In Preview the panel offers **Dismiss Preview**. A recovered page offers **Copy address**. If the page fails to open, choose **Try again**. If another engine is available, **Choose an engine** opens the engine menu. A crash can erase unsaved form entries.
 
 ## Inspect a page
 
@@ -423,6 +423,8 @@ The file you import, explicit `--profile` files, lab data and the two-device hos
 To include the Mellow Next version in a bug report, open **About Mellow Next** on desktop or Android and choose **Version** to copy it. On desktop, you can also type `> version` in Finder and press Enter. On iOS, tap **Version** in **Settings → Experimental build**.
 
 Only builds with a configured [signed release channel](UPDATES.md) have **Settings → Browser updates**. From an ordinary Space, choose **Check for updates** to see the build number and size. Choose **Download build** followed by the build number to start a transfer. Desktop saves the verified archive in Downloads. On Android, choose **Save APK…** after verification and select a new file. You decide when to install the update. The Windows and Android trial has no update channel.
+
+Mellow Next leaves an engine’s saved site data closed if the profile records a newer Chromium or Gecko version or if the version record is unreadable. For a newer version, install the latest build. To open the page with another engine’s own sign-ins, use **Choose an engine**. Keep a backup from before the upgrade if you need to go back to an older build. Earlier previews lack this check.
 
 ## Limits of this build
 

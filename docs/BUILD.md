@@ -527,6 +527,8 @@ cargo build --locked -p mellow-wayland --example smoke-pointer --example smoke-i
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --preedit
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --preedit
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --engine-checks
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --profile-rollback
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --profile-rollback
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --reader
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --reader
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --organize
@@ -571,6 +573,8 @@ The Android checks exercise the [WebView navigation callbacks](https://developer
 The `--cleanup` runs terminate one browser with its page helper suspended, then restart it alongside a signed-in peer. They check the remaining profile locks and close an isolated Space and a standalone Preview. To check GPU shutdown on a Linux Vulkan adapter, run `cargo test --locked -p mellow-desktop --test renderer_lifetime -- --ignored`.
 
 The `--uploads` runs require `dbus-daemon` and PyGObject with Gio. A [file picker on an isolated session bus](../scripts/tests/file_chooser.py) returns disposable files to the real browser window. The test cancels at each step, shares one file and then two, and closes the tab remotely while the picker is open. The [engine tests](../crates/host/tests/web/uploads.rs) verify the received bytes.
+
+The `--profile-rollback` test uses Tesseract and `smoke-pointer`. It writes a newer version into a temporary profile, checks that the page does not load and chooses the other engine. With `--mixed` it starts with Gecko. The [upgrade test](UPDATES.md#check-both-engine-upgrades) repeats the refusal with two real releases of each engine.
 
 The `--engine-checks` test uses Tesseract and `wl-paste` on a private display. It cancels the checks, retries while a page stays open, closes the menu and opens it again to copy the results. For a run with no window and no saved browser profile, use `mellow-desktop --check-engines`. The process exits with a nonzero status if it finds no engines or any check fails. The Linux package launcher also accepts `./Mellow-Next --webkit --chromium-ubo --check-engines` when both optional helpers are installed.
 
