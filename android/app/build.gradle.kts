@@ -79,6 +79,15 @@ val buildArtwork = tasks.register<Exec>("buildArtwork") {
 val buildCore = tasks.register<Exec>("buildCore") {
     workingDir = repository
     commandLine("bash", "scripts/android-core.sh")
+    // A native or UI change can move HEAD without touching a Rust source.
+    // In a source archive the revision is already a tracked input below.
+    if (repository.resolve(".git").exists()) {
+        val revision = providers.exec {
+            workingDir = repository
+            commandLine("git", "rev-parse", "--verify", "HEAD")
+        }.standardOutput.asText.map { it.trim() }
+        inputs.property("revision", revision)
+    }
     inputs.files(fileTree(repository.resolve("crates")), repository.resolve("Cargo.lock"),
         repository.resolve("Cargo.toml"), repository.resolve("rust-toolchain.toml"),
         repository.resolve("scripts/android-core.sh"))
