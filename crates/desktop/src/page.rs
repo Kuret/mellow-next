@@ -1,7 +1,7 @@
 #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
 mod apple;
 #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
-pub use apple::Storage;
+pub use apple::{Storage, check_webkit_tabs};
 #[cfg(not(all(target_os = "macos", feature = "mac-webkit-tabs")))]
 pub use mellow_host::SiteData as Storage;
 

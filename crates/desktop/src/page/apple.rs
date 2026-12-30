@@ -19,6 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub(super) use tab::Tab;
+pub use tab::check_webkit_tabs;
 
 #[derive(Default)]
 pub struct Storage {

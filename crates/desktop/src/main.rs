@@ -140,6 +140,10 @@ fn main() -> std::process::ExitCode {
     }
     #[cfg(windows)]
     mellow_host::texture_probe::install(&["--probe-d3d11"]);
+    #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+    if std::env::args_os().skip(1).eq(["--check-webkit-tabs"]) {
+        return mellow_desktop::page::check_webkit_tabs();
+    }
     #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
     if std::env::args_os().skip(1).eq(["--check-webkit-sites"]) {
         return mellow_desktop::page::comparison::check_webkit_sites();

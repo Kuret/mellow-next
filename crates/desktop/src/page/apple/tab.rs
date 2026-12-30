@@ -1,5 +1,6 @@
 //! Directly mounted WKWebView. The shell still owns navigation history,
 //! sync decisions, recovery, engine switching, and site data lifetime.
+mod check;
 use super::{Partition, Storage};
 use crate::page::{
     native::{Endpoint, Request},
@@ -7,6 +8,7 @@ use crate::page::{
 };
 use anyhow::{Context, Result, ensure};
 use block2::RcBlock;
+pub use check::check_webkit_tabs;
 use gpui::{App, Bounds, NativeView, Pixels, Window};
 use mellow_host::{BlockerPanel, Host, WebAction, WebEvent};
 use objc2::{MainThreadOnly, rc::Retained, runtime::AnyObject};
