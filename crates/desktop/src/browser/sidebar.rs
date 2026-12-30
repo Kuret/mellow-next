@@ -913,6 +913,10 @@ impl Browser {
             && self.question.is_none()
             && self.picker.is_none()
             && self.closing.is_none()
+            && self.switcher.is_none()
+            && self.transfer.is_none()
+            && !self.importing
+            && self.message.is_none()
     }
 
     fn timing_mark(&self, cx: &mut Cx) -> Option<Stateful<Div>> {
