@@ -6050,7 +6050,59 @@ def exercise_zen_private(root, mixed, separate=False):
         )
 
 
+def exercise_zen_pins(root):
+    with (
+        site() as (base, visits, requests),
+        headless_display(root, WIDTH, keyring=True) as start,
+    ):
+        def pin(name, original, current):
+            return {
+                "zenSyncId": name, "zenWorkspace": "alps", "pinned": True,
+                "_zenPinnedInitialState": {"entry": {"url": base + original}},
+                "entries": [{"url": base + current}],
+            }
+
+        source = {
+            "spaces": [{"uuid": "alps", "name": "Travel journal"}],
+            "tabs": [
+                dict(pin("tile", "/ridge", "/lake?tile"), zenEssential=True),
+                pin("one", "/ridge?one", "/lake"),
+                pin("two", "/ridge?two", "/lake?west"),
+            ],
+        }
+        files = zen_files(root, source, False)
+        start("keyboard", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+        client = start(
+            "peer-1", BIN / "mellow-desktop", "--data", root / "data",
+            "--import-zen", *files,
+        )
+        window = Window(client)
+        window.focus()
+        time.sleep(0.5)
+        for _ in range(3):
+            key("a")
+        time.sleep(0.2)
+        zen_frame(window, "current-pins")
+        key("Return")
+        time.sleep(0.4)
+        assert not requests, requests
+        for index, (path, shade) in enumerate(
+            [("/ridge", PLUM), ("/lake", BLUE), ("/lake?west", BLUE)], 1
+        ):
+            key(str(index))
+            window.pixel(shade)
+            wait("address choice", lambda path=path: visits.get(path) == 1)
+        assert visits == {"/ridge": 1, "/lake": 1, "/lake?west": 1}, visits
+        key("q")
+        assert client.wait(timeout=12) == 0
+        print("Current addresses for both pins left the Essential at its original address.")
+
+
 def exercise_zen_pair(root, mixed):
+    trial = root / "pin-choices"
+    trial.mkdir(mode=0o700)
+    exercise_zen_pins(trial)
     for run in (exercise_zen, exercise_zen_private):
         trial = root / run.__name__
         trial.mkdir(mode=0o700)
@@ -6491,7 +6543,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--large", action="store_true", help="navigate 10,000 imported tabs"
     )
-    mode.add_argument("--zen-pair", action="store_true", help="review a Zen snapshot with an open tabs file")
+    mode.add_argument("--zen-pair", action="store_true", help="review a Zen snapshot with a session file")
     mode.add_argument("--zen", action="store_true", help="exercise one-way Zen import")
     mode.add_argument(
         "--zen-private",

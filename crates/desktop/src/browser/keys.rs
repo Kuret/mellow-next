@@ -310,7 +310,7 @@ impl Browser {
             return;
         }
         if self.transfer.is_some() {
-            if !e.is_held || !matches!(keyname, "enter" | "space" | "p") {
+            if !e.is_held || !matches!(keyname, "enter" | "space" | "p" | "a" | "o") {
                 self.transfer_key(keyname, cmd, cx);
             }
             cx.stop_propagation();

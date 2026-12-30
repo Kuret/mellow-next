@@ -418,7 +418,11 @@ fn review(
                     div()
                         .flex_1()
                         .font_weight(FontWeight::MEDIUM)
-                        .child("Which address should this pin keep?"),
+                        .child(if pin.essential {
+                            "Address for this tile"
+                        } else {
+                            "Address for this pin"
+                        }),
                 )
                 .child(caption(format!("{} / {n}", index + 1), p.quiet))
                 .child(step(p, "left", "arrow-left", index > 0, cx))
@@ -451,6 +455,35 @@ fn review(
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.choose_pin(index, i == 1, cx)),
                     ),
+            );
+        }
+        if let Some((count, use_current)) = ordinary_pin_action(r, current) {
+            let label = if use_current {
+                format!("Use current addresses for {count} pins")
+            } else {
+                format!("Restore original addresses for {count} pins")
+            };
+            options = options.child(
+                hbox()
+                    .id("zen-pin-addresses")
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .h(px(30.))
+                    .w_full()
+                    .px(px(8.))
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.hover))
+                    .child(div().flex_1().text_color(p.accent).child(label))
+                    .child(keycap(
+                        if cfg!(target_os = "macos") {
+                            "⌘ A"
+                        } else {
+                            "Ctrl A"
+                        },
+                        p.sub,
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.transfer_key("a", true, cx))),
             );
         }
         body = body.child(options);

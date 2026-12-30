@@ -30,6 +30,13 @@ pub(super) enum Transfer {
 
 const PAGE: usize = 6;
 
+// Essentials keep their own per-tile choice even on a large import.
+fn ordinary_pin_action(report: &ZenReport, current: &HashSet<String>) -> Option<(usize, bool)> {
+    let mut pins = report.pins.iter().filter(|pin| !pin.essential);
+    let count = pins.clone().count();
+    (count > 1).then(|| (count, !pins.all(|pin| current.contains(&pin.tab))))
+}
+
 impl Browser {
     fn start_transfer(&mut self, message: &'static str, cx: &mut Cx) -> Weak<()> {
         self.dismiss();
@@ -457,7 +464,17 @@ impl Browser {
                 index,
                 ..
             }) if !report.pins.is_empty() => {
-                if next {
+                if cmd && key == "a" {
+                    if let Some((_, use_current)) = ordinary_pin_action(report, current) {
+                        for pin in report.pins.iter().filter(|pin| !pin.essential) {
+                            if use_current {
+                                current.insert(pin.tab.clone());
+                            } else {
+                                current.remove(&pin.tab);
+                            }
+                        }
+                    }
+                } else if next {
                     *index = (*index + 1).min(report.pins.len() - 1);
                 } else if previous {
                     *index = index.saturating_sub(1);
