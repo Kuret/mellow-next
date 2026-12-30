@@ -8,6 +8,7 @@ const MAX_WAIT_MS: u64 = 650;
 const FOCUS_WINDOW_MS: u64 = 200;
 const FOCUS_RECHECK_MS: u64 = 16;
 const SETTLE_MS: u64 = 240;
+const SWIPE_SETTLE_MS: u64 = 680;
 const VERIFY_SCROLL_MS: u64 = 180;
 
 /// No general-purpose keystrokes, characters, shortcuts or clipboard actions.
@@ -43,6 +44,13 @@ pub struct Gesture {
 pub enum Command {
     Inspect(Probe),
     Deliver(Gesture),
+    // Native touches remain with the view that accepted the down event.
+    // Send displacement from that pane's own mapped start, never a new hit.
+    Slide {
+        from: Point,
+        to: Point,
+        release: bool,
+    },
     Cancel,
 }
 
@@ -59,11 +67,28 @@ pub struct Stopped {
 }
 
 #[derive(Clone, Copy, Debug)]
+struct Queued {
+    entered: u64,
+    gesture: Gesture,
+    // Preserve the movement that first crossed the tap threshold. It must
+    // survive coalescing even if the finger immediately reverses course.
+    first_move: Option<FirstMove>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FirstMove {
+    to: Point,
+    // Decide the axis in device pixels before normalizing for each view.
+    horizontal: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Step {
     entered: u64,
     at: Point,
     purpose: Purpose,
     gesture: Option<Gesture>,
+    first_move: Option<Point>,
     // A scroll correction must stay with the original region.
     previous: Option<Target>,
     recheck_scroll: bool,
@@ -107,6 +132,32 @@ struct Waiting {
 }
 
 impl Waiting {
+    fn scroll(&self, count: usize, mut source: Target, entered: u64) -> Step {
+        // Only follow a chained scroll when all panes started at the
+        // same end of a list with the same parent.
+        if let Some(parent) = source.outer
+            && !self.hits[..count].iter().flatten().all(|hit| {
+                hit.target.offset == source.offset
+                    && hit.target.outer.map(|v| v.node) == Some(parent.node)
+            })
+        {
+            source.outer = None;
+        }
+        let purpose = match self.step.purpose {
+            Purpose::ScrollX | Purpose::PanX => Purpose::AlignX,
+            _ => Purpose::AlignY,
+        };
+        Step {
+            entered,
+            purpose,
+            at: self.step.at,
+            previous: Some(source),
+            gesture: None,
+            first_move: None,
+            recheck_scroll: true,
+        }
+    }
+
     fn answered(&self, pane: usize) -> bool {
         self.hits[pane].is_some() || self.missed_focus[pane]
     }
@@ -141,7 +192,8 @@ pub struct Replay {
     mismatch_point: Option<Point>,
     pressed_at: Option<u64>,
     pending: Option<Waiting>,
-    queue: VecDeque<(u64, Gesture)>,
+    queue: VecDeque<Queued>,
+    swipe: Option<Step>,
     settle: Option<Step>,
 }
 
@@ -159,6 +211,7 @@ impl Replay {
             pressed_at: None,
             pending: None,
             queue: VecDeque::new(),
+            swipe: None,
             settle: None,
         })
     }
@@ -196,6 +249,8 @@ impl Replay {
                     | Purpose::Drag
                     | Purpose::ScrollX
                     | Purpose::ScrollY
+                    | Purpose::PanX
+                    | Purpose::PanY
             )
             && request.hits[self.leader].is_some()
         {
@@ -216,6 +271,7 @@ impl Replay {
         });
         self.pending = None;
         self.settle = None;
+        self.swipe = None;
         self.queue.clear();
         if self.pressed_at.take().is_some() {
             (0..self.count)
@@ -238,7 +294,10 @@ impl Replay {
                 matches!(p.step.purpose, Purpose::SampleField | Purpose::InsertSample)
                     || p.step.gesture.is_some_and(|g| g.action != Action::Motion)
             })
-            || self.queue.iter().any(|(_, g)| g.action != Action::Motion)
+            || self
+                .queue
+                .iter()
+                .any(|item| item.gesture.action != Action::Motion)
         {
             return self.stop(pane, reason);
         }
@@ -274,10 +333,50 @@ impl Replay {
     /// Submit only genuine local inputs from the selected pane. The app
     /// provides a monotonic clock in milliseconds, including time in queue.
     pub fn input(&mut self, now: u64, pane: usize, gesture: Gesture) -> Vec<Instruction> {
+        self.enqueue(now, pane, gesture, None)
+    }
+
+    /// The view has observed an actual one-finger movement beyond touch slop.
+    /// Taps, mouse presses and drags on controls keep their exact hit checks.
+    pub fn begin_swipe(
+        &mut self,
+        now: u64,
+        pane: usize,
+        at: Point,
+        moved: Point,
+        horizontal: bool,
+    ) -> Vec<Instruction> {
+        if pane != self.leader {
+            return Vec::new();
+        }
+        if at == moved {
+            return self.stop(pane, Reason::Interrupted);
+        }
+        self.enqueue(
+            now,
+            pane,
+            Gesture {
+                at,
+                action: Action::Press,
+            },
+            Some(FirstMove {
+                to: moved,
+                horizontal,
+            }),
+        )
+    }
+
+    fn enqueue(
+        &mut self,
+        now: u64,
+        pane: usize,
+        gesture: Gesture,
+        first_move: Option<FirstMove>,
+    ) -> Vec<Instruction> {
         if self.stopped.is_some() || pane != self.leader {
             return Vec::new();
         }
-        if let Some((_, last)) = self.queue.back_mut() {
+        if let Some(Queued { gesture: last, .. }) = self.queue.back_mut() {
             match (&mut last.action, gesture.action) {
                 (Action::Motion, Action::Motion) => {
                     last.at = gesture.at;
@@ -298,7 +397,11 @@ impl Replay {
         if self.queue.len() >= 32 {
             return self.stop(pane, Reason::Timeout);
         }
-        self.queue.push_back((now, gesture));
+        self.queue.push_back(Queued {
+            entered: now,
+            gesture,
+            first_move,
+        });
         self.tick(now)
     }
 
@@ -318,6 +421,7 @@ impl Replay {
                 at,
                 purpose: Purpose::SampleField,
                 gesture: None,
+                first_move: None,
                 previous: None,
                 recheck_scroll: false,
             },
@@ -354,10 +458,18 @@ impl Replay {
                 },
                 previous: None,
                 gesture: None,
+                first_move: None,
                 recheck_scroll: true,
             },
             None,
         )
+    }
+
+    fn slide(&self, from: Point, to: Point, release: bool) -> impl Iterator<Item = Instruction> {
+        (0..self.count).map(move |pane| Instruction {
+            pane,
+            command: Command::Slide { from, to, release },
+        })
     }
 
     pub fn tick(&mut self, now: u64) -> Vec<Instruction> {
@@ -383,14 +495,41 @@ impl Replay {
             }
             return Vec::new();
         }
-        let step = if let Some((entered, g)) = self.queue.pop_front() {
+        let step = if let Some(Queued {
+            entered,
+            gesture: g,
+            first_move,
+        }) = self.queue.pop_front()
+        {
             if now.saturating_sub(entered) > MAX_WAIT_MS {
                 return self.stop(self.leader, Reason::Timeout);
+            }
+            if let Some(scroll) = self.swipe {
+                let release = match g.action {
+                    Action::Motion => false,
+                    Action::Release => true,
+                    _ => return self.stop(self.leader, Reason::Interrupted),
+                };
+                if release {
+                    self.swipe = None;
+                    self.pressed_at = None;
+                    self.settle = Some(Step {
+                        entered: now.saturating_add(SWIPE_SETTLE_MS),
+                        ..scroll
+                    });
+                }
+                let mut out: Vec<_> = self.slide(scroll.at, g.at, release).collect();
+                out.extend(self.tick(now));
+                return out;
             }
             let purpose = match g.action {
                 Action::Motion if self.pressed_at.is_some() => Purpose::Drag,
                 Action::Motion => Purpose::Hover,
-                Action::Press if self.pressed_at.is_none() => Purpose::Press,
+                Action::Press if self.pressed_at.is_none() => match first_move {
+                    None => Purpose::Press,
+                    Some(movement) if movement.horizontal => Purpose::PanX,
+                    Some(_) => Purpose::PanY,
+                },
                 Action::Release if self.pressed_at.is_some() => Purpose::Release,
                 Action::Wheel { dx, dy } if dx.unsigned_abs() > dy.unsigned_abs() => {
                     Purpose::ScrollX
@@ -407,6 +546,7 @@ impl Replay {
                 at: g.at,
                 purpose,
                 gesture: Some(g),
+                first_move: first_move.map(|movement| movement.to),
                 previous: None,
                 recheck_scroll: false,
             }
@@ -530,6 +670,19 @@ impl Replay {
                 wait.missed_focus[pane] = true;
                 return self.after_followers(now);
             }
+            // The leader may be dragging a slider or another control.
+            // Recheck the exact start as a press before sending anything.
+            // A follower's mismatch or a sensitive hit must still stop.
+            Err(Reason::Control)
+                if pane == self.leader
+                    && matches!(wait.step.purpose, Purpose::PanX | Purpose::PanY) =>
+            {
+                let step = Step {
+                    purpose: Purpose::Press,
+                    ..wait.step
+                };
+                return self.inspect(step, None);
+            }
             Err(why) => return self.reject_hit(pane, why),
             Ok(sample) => sample,
         };
@@ -599,33 +752,11 @@ impl Replay {
         let mut out = Vec::new();
         if let Some(gesture) = wait.step.gesture {
             match wait.step.purpose {
-                Purpose::Press => self.pressed_at = Some(now),
+                Purpose::Press | Purpose::PanX | Purpose::PanY => self.pressed_at = Some(now),
                 Purpose::Release => self.pressed_at = None,
                 Purpose::ScrollX | Purpose::ScrollY => {
-                    let purpose = if wait.step.purpose == Purpose::ScrollX {
-                        Purpose::AlignX
-                    } else {
-                        Purpose::AlignY
-                    };
-                    // Only follow a chained wheel when all panes started
-                    // at the same end of a list with the same parent.
-                    let mut source = source;
-                    if let Some(parent) = source.outer
-                        && !wait.hits[..self.count].iter().flatten().all(|hit| {
-                            hit.target.offset == source.offset
-                                && hit.target.outer.map(|v| v.node) == Some(parent.node)
-                        })
-                    {
-                        source.outer = None;
-                    }
-                    self.settle = Some(Step {
-                        entered: now.saturating_add(SETTLE_MS),
-                        at: gesture.at,
-                        purpose,
-                        gesture: None,
-                        previous: Some(source),
-                        recheck_scroll: true,
-                    });
+                    self.settle =
+                        Some(wait.scroll(self.count, source, now.saturating_add(SETTLE_MS)));
                 }
                 _ => {}
             }
@@ -635,6 +766,22 @@ impl Replay {
                     pane,
                     command: Command::Deliver(Gesture { at, ..gesture }),
                 });
+            }
+            if let Some(to) = wait.step.first_move {
+                if wait.step.purpose == Purpose::Press {
+                    // A control drag still checks each point before dispatch.
+                    self.queue.push_front(Queued {
+                        entered: wait.step.entered,
+                        gesture: Gesture {
+                            at: to,
+                            action: Action::Motion,
+                        },
+                        first_move: None,
+                    });
+                } else {
+                    self.swipe = Some(wait.scroll(self.count, source, now));
+                    out.extend(self.slide(wait.step.at, to, false));
+                }
             }
         } else if wait.step.recheck_scroll {
             // A native animation can finish after the first correction, or

@@ -544,6 +544,154 @@ fn an_automatic_stop_waits_for_an_explicit_choice() {
     assert!(r.resume(1));
     assert!(r.stopped().is_none());
 }
+fn slide(to: Point, release: bool) -> Vec<Instruction> {
+    (0..2)
+        .map(|pane| Instruction {
+            pane,
+            command: Command::Slide {
+                from: HERE,
+                to,
+                release,
+            },
+        })
+        .collect()
+}
+
+#[test]
+fn a_swipe_follows_the_original_scroll_region_even_after_reversing() {
+    for horizontal in [false, true] {
+        let mut r = Replay::new(2, 0).unwrap();
+        let pan = inspect(&r.begin_swipe(0, 0, HERE, THERE, horizontal), 0);
+        assert_eq!(
+            pan.purpose,
+            if horizontal {
+                Purpose::PanX
+            } else {
+                Purpose::PanY
+            }
+        );
+        // The finger has returned to the origin and lifted before the
+        // follower replies. Keep the first movement so this cannot be a tap.
+        for point in [Point { x: 4444, y: 12121 }, HERE] {
+            assert!(
+                r.input(
+                    1,
+                    0,
+                    Gesture {
+                        at: point,
+                        action: Action::Motion
+                    }
+                )
+                .is_empty()
+            );
+        }
+        assert!(r.input(2, 0, action(Action::Release)).is_empty());
+        let next = inspect(&r.answer(3, 0, ok(pan, HERE)), 1);
+        assert_eq!(next.expected, Some(MARK));
+        assert_eq!(
+            r.answer(4, 1, ok(next, THERE)),
+            [
+                sent(Action::Press),
+                slide(THERE, false),
+                slide(HERE, false),
+                slide(HERE, true),
+            ]
+            .concat()
+        );
+        assert!(!r.settled());
+        assert!(r.tick(683).is_empty());
+        let measure = inspect(&r.tick(684), 0);
+        assert_eq!(measure.at, HERE);
+        assert_eq!(measure.expected, Some(MARK));
+        assert_eq!(
+            measure.purpose,
+            if horizontal {
+                Purpose::MeasureX
+            } else {
+                Purpose::MeasureY
+            }
+        );
+        let mut reply = ok(measure, HERE);
+        sample(&mut reply).target.offset = 14703;
+        let adjust = inspect(&r.answer(685, 0, reply), 1);
+        assert_eq!(
+            adjust.purpose,
+            if horizontal {
+                Purpose::AlignX
+            } else {
+                Purpose::AlignY
+            }
+        );
+        assert_eq!(adjust.expected.unwrap().offset, 14703);
+        assert!(r.answer(688, 1, ok(adjust, THERE)).is_empty());
+        let verify = inspect(&r.tick(868), 0);
+        // A new list under the same point has no authority over the old one.
+        let mut other = ok(verify, HERE);
+        sample(&mut other).target.node = [42, 0];
+        assert!(r.answer(870, 0, other).is_empty());
+        assert!(r.settled());
+    }
+}
+
+#[test]
+fn a_drag_on_a_control_still_needs_exact_press_drag_and_release_checks() {
+    let mut r = Replay::new(2, 0).unwrap();
+    let pan = inspect(&r.begin_swipe(0, 0, HERE, THERE, true), 0);
+    let press = inspect(&r.answer(1, 0, Reply::stopped(pan.id, Reason::Control)), 0);
+    assert_eq!(press.purpose, Purpose::Press);
+    assert_eq!(press.at, HERE);
+    assert_ne!(pan.id, press.id);
+    let peer = inspect(&r.answer(2, 0, ok(press, HERE)), 1);
+    let sent_down = r.answer(3, 1, ok(peer, THERE));
+    assert_eq!(sent_down[..2], sent(Action::Press));
+    let drag = inspect(&sent_down[2..], 0);
+    assert_eq!((drag.at, drag.purpose), (THERE, Purpose::Drag));
+    let peer = inspect(&r.answer(4, 0, ok(drag, THERE)), 1);
+    let moved = r.answer(5, 1, ok(peer, HERE));
+    assert_eq!(moved[1].command, Command::Deliver(action(Action::Motion)));
+    assert_eq!(
+        cycle(&mut r, 6, Action::Release, Purpose::Release),
+        sent(Action::Release)
+    );
+    assert!(r.tick(900).is_empty());
+    assert!(r.settled());
+}
+
+#[test]
+fn a_refused_or_interrupted_swipe_never_generates_a_tap_or_a_scroll_correction() {
+    for (pane, why) in [
+        (0, Reason::Sensitive),
+        (1, Reason::Control),
+        (1, Reason::Layout),
+    ] {
+        let mut r = Replay::new(2, 0).unwrap();
+        assert!(r.begin_swipe(0, 1, HERE, THERE, false).is_empty());
+        let pan = inspect(&r.begin_swipe(0, 0, HERE, THERE, false), 0);
+        if pane == 1 {
+            inspect(&r.answer(1, 0, ok(pan, HERE)), 1);
+        }
+        assert!(r.input(2, 0, action(Action::Release)).is_empty());
+        assert!(r.answer(3, pane, Reply::stopped(pan.id, why)).is_empty());
+        assert_eq!(r.stopped(), Some(Stopped { pane, reason: why }));
+        assert!(r.tick(800).is_empty());
+    }
+    let mut r = Replay::new(2, 0).unwrap();
+    let pan = inspect(&r.begin_swipe(0, 0, HERE, THERE, false), 0);
+    let next = inspect(&r.answer(1, 0, ok(pan, HERE)), 1);
+    assert_eq!(
+        r.answer(2, 1, ok(next, THERE)),
+        [sent(Action::Press), slide(THERE, false)].concat()
+    );
+    assert_eq!(r.input(3, 0, action(Action::Motion)), slide(HERE, false));
+    let cancelled = r.invalidate(1, Reason::Page);
+    assert_eq!(cancelled.len(), 2);
+    assert!(cancelled.iter().all(|i| i.command == Command::Cancel));
+    assert!(r.input(4, 0, action(Action::Release)).is_empty());
+    assert!(r.resume(0));
+    assert!(r.tick(800).is_empty());
+    assert!(r.settled());
+}
+
 #[test]
 fn inertial_scroll_waits_for_release_and_uses_the_leading_pane() {
     let mut r = Replay::new(2, 0).unwrap();

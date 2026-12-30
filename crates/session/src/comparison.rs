@@ -23,6 +23,8 @@ pub enum ComparisonAction {
     Down,
     Home,
     End,
+    PanMove,
+    PanEnd,
 }
 
 impl ComparisonAction {
@@ -102,6 +104,11 @@ impl From<Instruction> for ComparisonStep {
                 step.question = Some(q.json());
             }
             Command::Cancel => {}
+            Command::Slide { from, to, release } => {
+                step.action = if release { C::PanEnd } else { C::PanMove };
+                step.x = (f64::from(to.x) - f64::from(from.x)) / f64::from(u16::MAX);
+                step.y = (f64::from(to.y) - f64::from(from.y)) / f64::from(u16::MAX);
+            }
             Command::Deliver(g) => {
                 step.x = g.at.x as f64 / u16::MAX as f64;
                 step.y = g.at.y as f64 / u16::MAX as f64;
@@ -201,6 +208,25 @@ impl ComparisonInput {
             },
         )
     }
+    pub fn begin_swipe(
+        &self,
+        pane: i32,
+        x: f64,
+        y: f64,
+        to_x: f64,
+        to_y: f64,
+        horizontal: bool,
+    ) -> ComparisonBatch {
+        self.update(
+            |replay, now| match (Point::from_ratio(x, y), Point::from_ratio(to_x, to_y)) {
+                (Some(from), Some(to)) => {
+                    replay.begin_swipe(now, pane as usize, from, to, horizontal)
+                }
+                _ => replay.stop(pane as usize, Reason::Layout),
+            },
+        )
+    }
+
     pub fn sample_text(&self, pane: i32, x: f64, y: f64) -> ComparisonBatch {
         self.update(|replay, now| match Point::from_ratio(x, y) {
             Some(at) => replay.sample_text(now, pane as usize, at),

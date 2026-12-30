@@ -392,7 +392,7 @@ impl NativePane {
     pub(super) fn send(&self, command: Command) {
         match command {
             Command::Inspect(q) => self.inspect(q),
-            Command::Cancel => self.leave(true),
+            Command::Cancel | Command::Slide { .. } => self.leave(true),
             Command::Deliver(gesture) => {
                 if (!self.current() || !self.visible || !self.deliver(gesture.at, gesture.action))
                     && self

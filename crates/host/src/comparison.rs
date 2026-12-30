@@ -16,7 +16,7 @@ impl ComparisonPort {
     pub fn send(&mut self, host: &mut dyn Host, size: Size, command: Command) {
         match command {
             Command::Inspect(query) => host.web(WebAction::Compare(query)),
-            Command::Cancel => {
+            Command::Cancel | Command::Slide { .. } => {
                 self.reset();
                 host.send(Input::Motion(-20., -20.));
                 button(host, false);
