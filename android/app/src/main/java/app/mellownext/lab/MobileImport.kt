@@ -88,14 +88,27 @@ internal fun MobileImport(state: BrowserState, actions: MobileActions) {
                 InfoLine(R.drawable.ic_layers, "Destination · ${report.destination}")
                 LazyColumn(Modifier.weight(1f, fill = false)) {
                     itemsIndexed(report.sources) { index, source ->
-                        ImportChoice(R.drawable.ic_layers, source.label, source.detail) {
+                        ImportChoice(
+                            R.drawable.ic_layers,
+                            source.label,
+                            source.detail,
+                            enabled = !flow.adding,
+                        ) {
                             flow.select(index)
                         }
                     }
                 }
+                if (flow.canAddOpenTabs || flow.adding) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.Start,
+                    ) {
+                        AddOpenTabsButton(flow.adding, actions.addOpenTabs)
+                    }
+                }
             }
             report != null && !flow.selecting && !flow.saving ->
-                Review(state, report) { chooseDestination = true }
+                Review(state, report, actions) { chooseDestination = true }
             else ->
                 Box(Modifier.fillMaxWidth().padding(22.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(27.dp), color = p.accent)
@@ -105,14 +118,20 @@ internal fun MobileImport(state: BrowserState, actions: MobileActions) {
 }
 
 @Composable
-internal fun ImportChoice(icon: Int, label: String, detail: String, choose: () -> Unit) {
+internal fun ImportChoice(
+    icon: Int,
+    label: String,
+    detail: String,
+    enabled: Boolean = true,
+    choose: () -> Unit,
+) {
     val p = LocalShades.current
     Row(
         Modifier.fillMaxWidth()
             .padding(4.dp)
             .clip(RoundedCornerShape(13.dp))
             .background(p.field)
-            .clickable(role = Role.Button, onClick = choose)
+            .clickable(enabled = enabled, role = Role.Button, onClick = choose)
             .padding(horizontal = 13.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -179,8 +198,38 @@ private fun AddressChoice(label: String, url: String, chosen: Boolean, choose: (
     }
 }
 
+private fun formatSnapshotDate(millis: ULong?): String? =
+    millis
+        ?.takeIf { it <= 253402300799999uL }
+        ?.let {
+            Instant.ofEpochMilli(it.toLong())
+                .atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("d MMMM yyyy · HH:mm"))
+        }
+
 @Composable
-private fun ColumnScope.Review(state: BrowserState, r: ZenReport, protect: () -> Unit) {
+private fun AddOpenTabsButton(adding: Boolean, onClick: () -> Unit) {
+    val p = LocalShades.current
+    TextButton(onClick = onClick, enabled = !adding) {
+        if (adding) {
+            CircularProgressIndicator(
+                Modifier.size(15.dp).clearAndSetSemantics {},
+                strokeWidth = 2.dp,
+                color = p.accent,
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Text("Add open tabs…")
+    }
+}
+
+@Composable
+private fun ColumnScope.Review(
+    state: BrowserState,
+    r: ZenReport,
+    actions: MobileActions,
+    protect: () -> Unit,
+) {
     val p = LocalShades.current
     var which by remember(r.ticket) { mutableIntStateOf(0) }
     val current = remember(r.ticket) { mutableStateMapOf<String, Boolean>() }
@@ -189,16 +238,8 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport, protect: () ->
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 6.dp)
     ) {
-        val date =
-            remember(r.collectedMs) {
-                r.collectedMs
-                    ?.takeIf { it <= 253402300799999uL }
-                    ?.let {
-                        Instant.ofEpochMilli(it.toLong())
-                            .atZone(ZoneId.systemDefault())
-                            .format(DateTimeFormatter.ofPattern("d MMMM yyyy · HH:mm"))
-                    }
-            }
+        val date = remember(r.collectedMs) { formatSnapshotDate(r.collectedMs) }
+        val openDate = remember(r.openCollectedMs) { formatSnapshotDate(r.openCollectedMs) }
         if (date != null)
             Text(
                 date,
@@ -232,6 +273,12 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport, protect: () ->
             )
         }
         Spacer(Modifier.height(6.dp))
+        r.openTabs?.let { count ->
+            val detail =
+                openDate?.let { "Open tabs file · $count new · $it" }
+                    ?: "Open tabs file · $count new"
+            InfoLine(R.drawable.ic_file_up, detail)
+        }
         if (r.existing > 0u)
             InfoLine(R.drawable.ic_check, "Already imported or closed here · ${r.existing}")
         r.protectedNote?.let {
@@ -246,11 +293,14 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport, protect: () ->
             }
         }
         r.skippedNote?.let { InfoLine(R.drawable.ic_circle_alert, it) }
-        if (r.onlyPins)
+        if (r.onlyPins && r.openTabs == null)
             InfoLine(
                 R.drawable.ic_bookmark,
                 "The only new tabs were pinned in Zen. Zen may have saved ordinary tabs in a separate session file.",
             )
+        if (state.imports.canAddOpenTabs || state.imports.adding) {
+            AddOpenTabsButton(state.imports.adding, actions.addOpenTabs)
+        }
         r.pins.getOrNull(which)?.let { pin ->
             key(pin.tab) {
                 Row(
@@ -313,6 +363,7 @@ private fun ColumnScope.Review(state: BrowserState, r: ZenReport, protect: () ->
         if (r.canImport)
             Button(
                 onClick = { state.imports.confirm(current.keys.toSet()) },
+                enabled = !state.imports.adding,
                 shape = RoundedCornerShape(13.dp),
             ) {
                 Text("Import")
