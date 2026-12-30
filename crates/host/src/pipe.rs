@@ -40,6 +40,7 @@ pub use upload::{FileSelection, PreparedUpload, UploadTarget};
 
 #[derive(Default)]
 struct State {
+    window: std::sync::OnceLock<std::task::Waker>,
     frame: Mutex<Option<Surface>>,
     events: Mutex<Vec<WebEvent>>,
     dialogs: Mutex<dialog::Inbox>,
@@ -53,6 +54,16 @@ struct State {
 }
 
 impl State {
+    fn wake_on_output(&self, wake: &std::task::Waker) -> bool {
+        self.window.get_or_init(|| wake.clone()).will_wake(wake)
+    }
+
+    fn notify_window(&self) {
+        if let Some(window) = self.window.get() {
+            window.wake_by_ref();
+        }
+    }
+
     // Semantics describe the whole current document. Retain at most one
     // pending copy, preserving the relative order of every discrete event.
     fn enqueue(&self, event: WebEvent) -> bool {
@@ -84,6 +95,8 @@ impl State {
             return false;
         }
         events.push(event);
+        drop(events);
+        self.notify_window();
         true
     }
 
@@ -93,6 +106,8 @@ impl State {
         let mut slot = self.frame.lock().unwrap();
         if !self.stop.load(Ordering::Acquire) {
             *slot = surface;
+            drop(slot);
+            self.notify_window();
         }
     }
 
@@ -500,6 +515,10 @@ impl PipeHost {
 }
 
 impl Host for PipeHost {
+    fn wake_on_output(&self, wake: &std::task::Waker) -> bool {
+        self.state.wake_on_output(wake)
+    }
+
     fn opening_status(&self) -> Option<crate::OpeningStatus> {
         self.profile.as_ref()?.upgrade()?.opening_status(self.view?)
     }
@@ -1028,6 +1047,36 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_live_view_wakes_its_own_window() {
+        #[derive(Default)]
+        struct Pulse(AtomicBool);
+        impl std::task::Wake for Pulse {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let state = State::default();
+        let pulse = Arc::new(Pulse::default());
+        let wake = std::task::Waker::from(pulse.clone());
+        assert!(state.wake_on_output(&wake));
+        assert!(state.wake_on_output(&wake));
+        assert!(!state.wake_on_output(std::task::Waker::noop()));
+        state.publish(None);
+        assert!(pulse.0.swap(false, Ordering::Acquire));
+        assert!(state.enqueue(WebEvent::Edited));
+        assert!(state.enqueue(WebEvent::Blocked));
+        assert!(pulse.0.swap(false, Ordering::Acquire));
+        assert_eq!(
+            *state.events.lock().unwrap(),
+            [WebEvent::Edited, WebEvent::Blocked]
+        );
+        state.discard();
+        state.publish(None);
+        assert!(state.enqueue(WebEvent::Edited));
+        assert!(!pulse.0.load(Ordering::Acquire));
+    }
+
     #[test]
     fn only_the_last_visible_reading_order_can_wait_in_the_queue() {
         let state = State::default();

@@ -48,6 +48,11 @@ pub enum OpeningStatus {
 }
 
 pub trait Host: Send {
+    /// Tell the owning window when frames or events arrive. Callers must
+    /// drain pending output after subscribing and keep a fallback timer.
+    fn wake_on_output(&self, _wake: &std::task::Waker) -> bool {
+        false
+    }
     /// A snapshot for diagnostics only. A dispatch can race the caller.
     fn opening_status(&self) -> Option<OpeningStatus> {
         None
