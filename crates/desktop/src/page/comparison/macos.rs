@@ -1,9 +1,7 @@
 //! Native WKWebView under GPUI for disposable comparisons. This
 //! main-thread view has no connection to ordinary adapters, files or sync.
 #[cfg(feature = "mac-webkit")]
-mod navigation;
-#[cfg(feature = "mac-webkit")]
-mod rules;
+use crate::page::webkit::navigation;
 #[cfg(feature = "mac-webkit")]
 mod sites;
 mod snapshot;
@@ -11,10 +9,10 @@ use super::{Action, Command, Event, Key, Point, Reason, Web};
 use block2::RcBlock;
 use gpui::{App, NativeView, Window};
 use mellow_host::compare::{Probe, Reply};
-use objc2::{ClassType, MainThreadOnly, rc::Retained, runtime::AnyObject};
+use objc2::{MainThreadOnly, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::{
-    MainThreadMarker, NSBundle, NSError, NSPoint, NSProcessInfo, NSRect, NSString, NSURL,
+    MainThreadMarker, NSError, NSPoint, NSProcessInfo, NSRect, NSString, NSURL,
 };
 use objc2_web_kit::{WKContentWorld, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 #[cfg(feature = "mac-webkit")]
@@ -178,20 +176,6 @@ impl NativePane {
         }
     }
 
-    fn version() -> String {
-        // SAFETY: WKWebView is a public class in the linked WebKit framework.
-        let bundle = unsafe { NSBundle::bundleForClass(WKWebView::class()) };
-        for key in ["CFBundleShortVersionString", "CFBundleVersion"] {
-            if let Some(value) = bundle.objectForInfoDictionaryKey(&NSString::from_str(key))
-                && let Some(s) = value.downcast_ref::<NSString>()
-                && (1..=64).contains(&s.length())
-            {
-                return s.to_string();
-            }
-        }
-        "WKWebView".into()
-    }
-
     #[cfg(feature = "mac-webkit")]
     pub(super) fn preparing_filters(&self) -> bool {
         self.network
@@ -219,7 +203,7 @@ impl NativePane {
                     self.measuring = false;
                     if ready && !self.reported {
                         self.reported = true;
-                        events.push((lane, Event::Version(Self::version())));
+                        events.push((lane, Event::Version(crate::page::webkit::version())));
                         events.push((
                             lane,
                             Event::Address {

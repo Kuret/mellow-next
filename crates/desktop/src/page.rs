@@ -23,6 +23,8 @@ mod switching;
 mod text;
 pub use text::TextFocus;
 mod upload;
+#[cfg(any(test, all(target_os = "macos", feature = "native-webkit")))]
+mod webkit;
 use crate::document::{Change, Document};
 use gpui::{App, Bounds, CursorStyle, Pixels, Point, RenderImage, px};
 use image::{Frame, RgbaImage};

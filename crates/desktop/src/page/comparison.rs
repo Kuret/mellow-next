@@ -16,10 +16,8 @@ mod difference;
 pub use difference::Inspection;
 mod measurement;
 mod size;
-pub use size::PageSize;
-#[cfg(any(test, all(target_os = "macos", feature = "mac-webkit")))]
-mod web_policy;
 use measurement::Measurement;
+pub use size::PageSize;
 
 use super::{Adapters, TextFocus, cursor, health::Health, image, viewport};
 use crate::layout::{GAP, Pos, Rect, rect};
@@ -35,7 +33,7 @@ use std::{
 
 #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
 pub(super) fn allows_webkit(address: &str) -> bool {
-    web_policy::Site::from_url(address).is_some()
+    super::webkit::allowed(address)
 }
 
 pub struct Pane {

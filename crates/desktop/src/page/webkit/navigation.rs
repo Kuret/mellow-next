@@ -1,6 +1,6 @@
 //! A network pane is owned by a single disposable comparison. The delegate
 //! has no reference to a session, clipboard, file chooser, or desktop window.
-use super::{super::web_policy::Site, rules::Rules};
+use super::{policy::Site, rules::Rules};
 use block2::DynBlock;
 use objc2::{
     DefinedClass, MainThreadOnly, Message, define_class, msg_send,
@@ -19,7 +19,7 @@ use objc2_web_kit::{
 };
 use std::cell::{Cell, RefCell};
 
-pub(super) fn address(url: &NSURL) -> Option<String> {
+pub(in crate::page) fn address(url: &NSURL) -> Option<String> {
     let raw = url.absoluteString()?;
     (raw.length() <= mellow_address::MAX_ADDRESS).then(|| raw.to_string())
 }
@@ -282,14 +282,14 @@ define_class!(
     }
 );
 
-pub(super) struct Network {
+pub(in crate::page) struct Network {
     delegate: Retained<Delegate>,
     content: Retained<WKUserContentController>,
     pending: Option<(Rules, Retained<NSURLRequest>)>,
 }
 
 impl Network {
-    pub(super) fn prepare(
+    pub(in crate::page) fn prepare(
         config: &WKWebViewConfiguration,
         first: &str,
         mtm: MainThreadMarker,
@@ -327,7 +327,7 @@ impl Network {
         })
     }
 
-    pub(super) fn bind(&self, view: &WKWebView) {
+    pub(in crate::page) fn bind(&self, view: &WKWebView) {
         // SAFETY: Self retains both weak delegates until the view is retired.
         unsafe {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*self.delegate)));
@@ -337,7 +337,7 @@ impl Network {
         }
     }
 
-    pub(super) fn advance(&mut self, view: &WKWebView) -> Result<(), ()> {
+    pub(in crate::page) fn advance(&mut self, view: &WKWebView) -> Result<(), ()> {
         let state = self.delegate.ivars();
         if state.failed.get() || state.closed.get() {
             return Err(());
@@ -356,23 +356,23 @@ impl Network {
         Ok(())
     }
 
-    pub(super) fn preparing_filters(&self) -> bool {
+    pub(in crate::page) fn preparing_filters(&self) -> bool {
         self.pending.is_some()
     }
 
-    pub(super) fn ready(&self) -> bool {
+    pub(in crate::page) fn ready(&self) -> bool {
         self.delegate.ivars().finished.get()
     }
 
-    pub(super) fn stamp(&self) -> u64 {
+    pub(in crate::page) fn stamp(&self) -> u64 {
         self.delegate.ivars().stamp.get()
     }
 
-    pub(super) fn refused(&self) -> bool {
+    pub(in crate::page) fn refused(&self) -> bool {
         self.delegate.ivars().refused.replace(false)
     }
 
-    pub(super) fn committed(&self, view: &WKWebView) -> Option<String> {
+    pub(in crate::page) fn committed(&self, view: &WKWebView) -> Option<String> {
         let state = self.delegate.ivars();
         if !self.ready() || state.closed.get() || state.failed.get() {
             return None;
@@ -382,7 +382,7 @@ impl Network {
         state.site.contains(&url).then_some(url)
     }
 
-    pub(super) fn close(&self) {
+    pub(in crate::page) fn close(&self) {
         self.delegate.ivars().closed.set(true);
     }
 }
