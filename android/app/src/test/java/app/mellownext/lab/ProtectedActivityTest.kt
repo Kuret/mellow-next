@@ -1,10 +1,12 @@
 package app.mellownext.lab
 
+import android.content.res.Configuration
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.core.view.WindowCompat
 import app.mellownext.core.Action
 import app.mellownext.core.webAddress
 import org.junit.Assert.*
@@ -412,6 +414,78 @@ class ProtectedActivityTest {
             compose.onNodeWithText("Private ideas").assertDoesNotExist()
         } finally {
             again.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun themeAndInputDeviceChangesKeepTheProtectedDraftInPlace() {
+        app.profiles.open()
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            val activity = screen.get()
+            ready(activity)
+            compose.runOnIdle { assertTrue(activity.access.request(null)) }
+            submit(phrase)
+            submit(phrase)
+            waitFor("Search or enter an address")
+            val spaces = requireNotNull(activity.owner.partitions)
+            val state = spaces.current
+            assertTrue(state.protectedSpace)
+            val draft = compose.runOnIdle {
+                val url = "https://lake.test/notes"
+                val tab = state.core.openUrl("", url)
+                state.observe()
+                state.select(tab.id)
+                requireNotNull(state.current).apply {
+                    started()
+                    committed(url, true)
+                    finished(true)
+                    userInput()
+                }
+            }
+
+            fun change(update: Configuration.() -> Unit) {
+                val config = Configuration(screen.get().resources.configuration).apply(update)
+                screen.configurationChange(config)
+                compose.waitForIdle()
+                assertSame(activity, screen.get())
+                val window = activity.window
+                val light =
+                    config.uiMode and Configuration.UI_MODE_NIGHT_MASK !=
+                        Configuration.UI_MODE_NIGHT_YES
+                val insets = WindowCompat.getInsetsController(window, window.decorView)
+                assertEquals(light, insets.isAppearanceLightStatusBars)
+                assertSame(state, spaces.current)
+                assertSame(draft, state.current)
+                assertTrue(draft.alive && draft.edited && state.foreground)
+                assertTrue(spaces.secureWindow())
+                assertNotEquals(
+                    0,
+                    activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE,
+                )
+            }
+
+            change {
+                uiMode =
+                    (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                        Configuration.UI_MODE_NIGHT_YES
+            }
+            change {
+                keyboard = Configuration.KEYBOARD_QWERTY
+                navigation = Configuration.NAVIGATION_DPAD
+            }
+            change { densityDpi = 240 }
+            change { fontScale = 1.25f }
+            change {
+                uiMode =
+                    (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                        Configuration.UI_MODE_NIGHT_NO
+            }
+            activity.onTopResumedActivityChanged(false)
+            assertFalse(draft.alive)
+            assertSame(spaces.root, spaces.current)
+        } finally {
+            screen.pause().stop().destroy()
         }
     }
 
