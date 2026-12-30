@@ -2,6 +2,7 @@
 //! split and engine profiles remain intact until the comparison is closed.
 use super::*;
 mod inspect;
+pub(super) use mellow_desktop::page::comparison::HistoryStep;
 use mellow_desktop::page::comparison::{Comparison, PageSize, Pane};
 use mellow_host::compare::{Key, Reason};
 
@@ -9,7 +10,10 @@ use mellow_host::compare::{Key, Reason};
 pub(super) enum Control {
     Pause,
     Lead(usize),
+    Select(usize),
     Resume,
+    History(bool),
+    Leave(HistoryStep),
     Retry(usize),
     Sample,
     Reset(bool),
@@ -206,9 +210,21 @@ impl Browser {
                 }
             }
             Control::Live => scene.exit_inspection(cx),
+            Control::History(forward) => {
+                if let Some(step) = scene.history(forward) {
+                    if step.edited {
+                        scene.separate();
+                        self.popup(Panel::LeaveTestPage(step), at);
+                    } else {
+                        scene.travel(step);
+                    }
+                }
+            }
+            Control::Leave(step) => scene.travel(step),
             Control::Pause => scene.separate(),
             Control::Sample => scene.toggle_sample(),
             Control::Lead(i) => scene.resume(i),
+            Control::Select(i) => scene.select_pane(i),
             Control::Resume => scene.resume(scene.leader()),
             Control::Retry(i) => scene.retry_failed(i, cx),
             Control::Reset(false) | Control::End(false) if scene.edited => {
@@ -589,6 +605,8 @@ impl Browser {
         let lead = scene.linked() && scene.leader() == i;
         let paused = scene.waiting() && scene.stopped().is_some_and(|stop| stop.pane == i);
         let switch = scene.linked() && !lead && scene.can_link();
+        let separate = !scene.linked() && scene.interactive(i);
+        let select = separate && scene.focus != i;
         let dimensions = pane
             .css_viewport()
             .map(|(width, height)| format!("{width} × {height}"));
@@ -599,7 +617,7 @@ impl Browser {
         };
         let color = if paused {
             p.danger
-        } else if lead || switch {
+        } else if lead || switch || separate {
             p.accent
         } else {
             p.sub
@@ -610,6 +628,10 @@ impl Browser {
             "Lead"
         } else if lead {
             "Leading"
+        } else if select {
+            "Select"
+        } else if separate {
+            "Selected"
         } else {
             ""
         };
@@ -636,15 +658,18 @@ impl Browser {
                 |el, size| el.child(caption(size, p.sub).flex_none()),
             )
             .child(caption(action, color));
-        if switch {
+        if switch || select {
+            let action = if switch { "Lead with" } else { "Select" };
             label = label
                 .role(Role::Button)
-                .aria_label(format!("Lead with {accessible_name}"))
+                .aria_label(format!("{action} {accessible_name}"))
                 .cursor_pointer()
                 .hover(move |el| el.bg(p.hover))
                 .on_click(cx.listener(move |this, _, w, cx| {
                     // A mismatch may arrive between pointer down and up.
-                    if this.linked.as_deref().is_some_and(Comparison::linked) {
+                    if select {
+                        this.run(Op::Linked(Control::Select(i)), w, cx);
+                    } else if this.linked.as_deref().is_some_and(Comparison::linked) {
                         this.run(Op::Linked(Control::Lead(i)), w, cx);
                     }
                 }));
@@ -911,6 +936,30 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
+        if !k.modifiers.shift {
+            let history = if k.modifiers.alt && !k.modifiers.control && !k.modifiers.platform {
+                match name {
+                    "left" => Some(false),
+                    "right" => Some(true),
+                    _ => None,
+                }
+            } else if cfg!(target_os = "macos") && k.modifiers.platform && !k.modifiers.alt {
+                match name {
+                    "[" => Some(false),
+                    "]" => Some(true),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(forward) = history {
+                if !e.is_held {
+                    self.run(Op::Linked(Control::History(forward)), w, cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+        }
         if name == "escape" && scene.choosing_field() {
             if !e.is_held {
                 scene.toggle_sample();
@@ -927,9 +976,11 @@ impl Browser {
         }
         if cmd {
             match name {
-                "1" | "2" | "3" | "4" if !e.is_held && !k.modifiers.shift && scene.linked() => {
+                "1" | "2" | "3" | "4" if !e.is_held && !k.modifiers.shift => {
                     let pane = usize::from(name.as_bytes()[0] - b'1');
-                    if pane < scene.panes.len() && pane != scene.leader() {
+                    if !scene.linked() {
+                        scene.select_pane(pane);
+                    } else if pane < scene.panes.len() && pane != scene.leader() {
                         scene.resume(pane);
                     }
                 }

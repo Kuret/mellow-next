@@ -36,6 +36,15 @@ pub(super) fn allows_webkit(address: &str) -> bool {
     super::webkit::allowed(address)
 }
 
+/// A pending decision is valid for one pane at one history entry only.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HistoryStep {
+    pane: usize,
+    entry: u64,
+    pub forward: bool,
+    pub edited: bool,
+}
+
 pub struct Pane {
     pub engine: &'static str,
     #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
@@ -58,6 +67,10 @@ pub struct Pane {
     health: Health,
     awaiting_frame: bool,
     shared: bool,
+    entry: u64,
+    back: bool,
+    forward: bool,
+    edited: bool,
 }
 
 fn split(bounds: Rect, index: usize, count: usize) -> Rect {
@@ -190,6 +203,10 @@ impl Pane {
             health: Health::default(),
             awaiting_frame: true,
             shared: false,
+            entry: 0,
+            back: false,
+            forward: false,
+            edited: false,
         }
     }
     #[cfg(all(target_os = "macos", feature = "native-webkit"))]
@@ -685,7 +702,9 @@ impl Comparison {
                     self.invalidate(i, Reason::Page);
                     let pane = &mut self.panes[i];
                     pane.port.reset();
+                    pane.entry = pane.entry.wrapping_add(1);
                     if !same_document {
+                        pane.edited = false;
                         pane.measurement = Measurement::new(Instant::now());
                         pane.text_focus.reset();
                     }
@@ -695,7 +714,13 @@ impl Comparison {
                         self.pause(i, Reason::Sensitive);
                     }
                 }
-                Event::Loading { running, .. } => {
+                Event::Loading {
+                    running,
+                    back,
+                    forward,
+                } => {
+                    self.panes[i].back = back;
+                    self.panes[i].forward = forward;
                     if running {
                         self.invalidate(i, Reason::Page);
                         self.panes[i].measurement = Measurement::new(Instant::now());
@@ -710,7 +735,10 @@ impl Comparison {
                 }
                 Event::Version(v) => self.panes[i].version = v,
                 Event::Cursor(pointer) => self.panes[i].cursor = cursor(pointer),
-                Event::Edited => self.edited = true,
+                Event::Edited => {
+                    self.panes[i].edited = true;
+                    self.edited = true;
+                }
                 Event::CompositionBounds { x, y, height } => {
                     self.panes[i].text_focus.place(x, y, height)
                 }
@@ -837,6 +865,58 @@ impl Comparison {
                 pane.web(Web::CancelComposition);
             }
         }
+    }
+
+    pub fn select_pane(&mut self, pane: usize) {
+        if self.linked()
+            || pane >= self.panes.len()
+            || pane == self.focus
+            || self.pressed.is_some()
+            || !self.interactive(pane)
+        {
+            return;
+        }
+        let prior = &mut self.panes[self.focus];
+        prior.web(Web::CancelComposition);
+        prior.text_focus.reset();
+        self.char_key = None;
+        self.focus = pane;
+    }
+
+    /// Back and Forward are browser controls. Use the selected engine's
+    /// history only, even when both pages happen to show the same URL.
+    pub fn history(&self, forward: bool) -> Option<HistoryStep> {
+        let pane = &self.panes[self.focus];
+        let available = if forward { pane.forward } else { pane.back };
+        if !available
+            || !self.interactive(self.focus)
+            || pane.loading
+            || self.pressed.is_some()
+            || self.choosing_field()
+        {
+            return None;
+        }
+        Some(HistoryStep {
+            pane: self.focus,
+            entry: pane.entry,
+            forward,
+            edited: pane.edited,
+        })
+    }
+
+    pub fn travel(&mut self, step: HistoryStep) {
+        if self.history(step.forward) != Some(step) {
+            return;
+        }
+        self.separate();
+        self.char_key = None;
+        let pane = &mut self.panes[step.pane];
+        pane.text_focus.reset();
+        pane.web(if step.forward {
+            Web::Forward
+        } else {
+            Web::Back
+        });
     }
 
     pub fn independent(&self, action: Web) {
@@ -1213,6 +1293,46 @@ mod tests {
             pointer: None,
         };
         (scene, hosts)
+    }
+
+    #[test]
+    fn history_only_moves_the_focused_pane_after_separating() {
+        let (mut scene, hosts) = test_scene(true);
+        assert!(scene.history(false).is_none());
+        scene.panes[1].back = true;
+        scene.panes[1].edited = true;
+        scene.resume(1);
+        for host in &hosts {
+            host.take_web();
+        }
+        let step = scene.history(false).unwrap();
+        assert!(step.edited);
+        assert!(scene.history(true).is_none());
+        scene.panes[1].entry += 1;
+        scene.travel(step);
+        assert!(scene.linked());
+        assert!(hosts[1].take_web().is_empty());
+
+        scene.travel(scene.history(false).unwrap());
+        assert!(!scene.linked());
+        assert!(!scene.waiting());
+        assert!(matches!(hosts[1].take_web().as_slice(), [Web::Back]));
+        assert!(hosts[0].take_web().is_empty());
+        scene.panes[1].forward = true;
+        scene.panes[1].loading = true;
+        assert!(scene.history(true).is_none());
+        scene.panes[1].loading = false;
+        let pending = scene.history(true).unwrap();
+        scene.select_pane(0);
+        assert_eq!(scene.focus, 0);
+        hosts[1].take_web();
+        scene.travel(pending);
+        assert!(hosts[1].take_web().is_empty());
+        scene.select_pane(1);
+        hosts[0].take_web();
+        scene.travel(pending);
+        assert!(matches!(hosts[1].take_web().as_slice(), [Web::Forward]));
+        assert!(hosts[0].take_web().is_empty());
     }
 
     #[test]

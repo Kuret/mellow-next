@@ -109,8 +109,17 @@ impl Browser {
         let controls = super::frame::captions(window) && !self.full;
         let mac = cfg!(target_os = "macos") && !self.full && !self.prefs.right_side;
         let p = self.theme;
-        let back = self.page().is_some_and(|p| p.back);
-        let forward = self.page().is_some_and(|p| p.forward);
+        let (back, forward) = if let Some(scene) = self.linked.as_deref() {
+            (
+                scene.history(false).is_some(),
+                scene.history(true).is_some(),
+            )
+        } else {
+            (
+                self.page().is_some_and(|p| p.back),
+                self.page().is_some_and(|p| p.forward),
+            )
+        };
         let loading = self.page().is_some_and(|p| p.loading);
         let drag = div()
             .flex_1()
@@ -130,7 +139,7 @@ impl Browser {
         if mac {
             row = row.child(div().w(px(70.)).flex_none());
         }
-        if !self.sidebar.locked && self.linked.is_none() {
+        if !self.sidebar.locked && self.linked.as_ref().is_none_or(|scene| !scene.inspecting()) {
             row = row
                 .child(
                     self.tool("back", "arrow-left", "Back", Op::Web(Web::Back), cx)
@@ -145,8 +154,9 @@ impl Browser {
                         cx,
                     )
                     .opacity(if forward { 1. } else { 0.45 }),
-                )
-                .child(if loading {
+                );
+            if self.linked.is_none() {
+                row = row.child(if loading {
                     self.tool("stop", "x", "Stop loading", Op::Web(Web::Stop), cx)
                 } else {
                     self.tool(
@@ -157,6 +167,7 @@ impl Browser {
                         cx,
                     )
                 });
+            }
         }
         row = row.child(drag);
         if controls {

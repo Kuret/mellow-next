@@ -1182,6 +1182,25 @@ impl Browser {
                     ));
                 }
             }
+            LeaveTestPage(step) => {
+                v.push(Item::new("x", "Cancel", Op::Disabled));
+                v.push(
+                    Item::new(
+                        if step.forward {
+                            "arrow-right"
+                        } else {
+                            "arrow-left"
+                        },
+                        if step.forward {
+                            "Go forward"
+                        } else {
+                            "Go back"
+                        },
+                        Op::Linked(linked::Control::Leave(*step)),
+                    )
+                    .danger(),
+                );
+            }
             DiscardComparison(reset) => {
                 v.push(Item::new("x", "Cancel", Op::Disabled));
                 v.push(
@@ -1346,6 +1365,10 @@ impl Browser {
                 }
                 return (names, "Use a test site. A click can make a real change in every pane. Pause linked input to type in one pane.".into());
             }
+            LeaveTestPage(_) => (
+                "Leave the test page?",
+                "You may lose edits in this pane. The other pages will stay open.",
+            ),
             DiscardComparison(reset) => (
                 if *reset {
                     "Restart the comparison?"
@@ -1551,7 +1574,7 @@ impl Browser {
             ConfirmMove(_) | ConfirmClose(_) => 370.,
             Page(link, ..) if !link.url.is_empty() => 330.,
             Protection | Destination(_) | LinkedEngines(..) | LinkedSetup(..)
-            | DiscardComparison(_) => 336.,
+            | LeaveTestPage(_) | DiscardComparison(_) => 336.,
             Media(_) | Passwords(_) => 370.,
             #[cfg(any(windows, target_os = "linux"))]
             WebLinks(_) => 358.,

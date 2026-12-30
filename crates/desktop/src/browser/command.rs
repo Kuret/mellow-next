@@ -66,6 +66,7 @@ pub(super) enum Panel {
     LinkedEngines(String, String),
     LinkedSetup(String, String, Adapters),
     DiscardComparison(bool),
+    LeaveTestPage(linked::HistoryStep),
     ComparisonUnavailable,
     Keep(String),
     Destination(Arc<keep::Offer>),
@@ -341,6 +342,20 @@ impl Browser {
         if self.closing.is_some() {
             return;
         }
+        // Route both sidebar arrows and the mouse's history buttons
+        // before any action can reach the ordinary tab underneath.
+        let op = match op {
+            Op::Web(Web::Back | Web::Forward) if self.linked.is_some() => {
+                if self.menu.is_some() {
+                    return;
+                }
+                Op::Linked(linked::Control::History(matches!(
+                    op,
+                    Op::Web(Web::Forward)
+                )))
+            }
+            other => other,
+        };
         if matches!(op, Op::Paste) && !self.accepts_typing(w) {
             return;
         }
