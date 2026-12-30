@@ -710,7 +710,6 @@ def exercise_engine_checks(root, mixed):
 
         expected = checked(str(BIN / "mellow-desktop"), "--version").strip()
         key("l", value="> version")
-        enter()
         wait(
             "copy browser version",
             lambda: sp.run(
