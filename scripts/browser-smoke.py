@@ -1661,7 +1661,9 @@ def exercise_links(left, right, send, base, visits, change, mixed):
     print("Changing the document address closed its old link menu.")
 
 
-def exercise_fullscreen(left, right, send, base, visits, *, docked=False):
+def exercise_fullscreen(left, right, send, base, visits, clients, mixed, webkit):
+    docked = mixed or webkit
+
     def tap(x):
         bounds = left.get()["rect"]
         send(f"move {bounds['x'] + x} 275 {2 * WIDTH} {bounds['height']}")
@@ -1754,6 +1756,21 @@ def exercise_fullscreen(left, right, send, base, visits, *, docked=False):
     split("Balcony")
     right.title(EMPTY)
     assert visits == {"/lookout": 2, "/ridge": 1}, visits
+
+    # Hand a link to the running browser as another app would, without
+    # switching focus or giving the video a chance to exit on blur.
+    tap(390)
+    verify()
+    checked(*clients[0].args, "--preview", base + "/entry")
+    native(False)
+    left.title("Preview · Mellow Next")
+    left.pixel(GECKO if mixed else BLUE)
+    checked("wtype", "-k", "Escape")
+    split("Balcony")
+    native(False)
+    right.title(EMPTY)
+    assert visits == {"/lookout": 2, "/ridge": 1, "/entry": 1}, visits
+    print("An incoming link left full screen. Dismissing Preview restored the split.")
 
 
 def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
@@ -2559,7 +2576,7 @@ def exercise_pointer(
         if groups:
             return exercise_groups(left, right, send, base, visits, mixed, undo_on_peer)
         if fullscreen:
-            exercise_fullscreen(left, right, send, base, visits, docked=mixed or webkit)
+            exercise_fullscreen(left, right, send, base, visits, clients, mixed, webkit)
             if ladybird:
                 binary = Path(shell["MELLOW_LADYBIRD"]).resolve()
                 assert len(renderer_children(clients[0], binary)) == 1
