@@ -2,7 +2,8 @@
 //! Accept no URL, store ID or profile path. Only fresh stores that this
 //! process allocated and verified absent may be erased.
 use super::{
-    Bounds, Host, MainThreadMarker, NonZeroU32, Pixels, RcBlock, Storage, Tab, WebAction, WebEvent,
+    Bounds, Host, MainThreadMarker, NonZeroU32, Pane, Pixels, RcBlock, Storage, Tab, WebAction,
+    WebEvent,
 };
 use crate::engine_check::storage::Visit;
 use anyhow::{Context, Result, ensure};
@@ -156,6 +157,21 @@ impl Windowless {
         let bounds = Bounds::new(Default::default(), size(px(720.), px(460.)));
         let (id, url) = site.saved_storage(slot);
         let (tab, host) = Tab::open(storage, &url, bounds)?;
+        // Only the pane receives a new GPUI frame. Its child should follow
+        // both directions of a resize before the first navigation.
+        let pane = Pane::new(&tab.view);
+        let original = pane.frame().size;
+        let mut smaller = original;
+        smaller.width -= 65.;
+        smaller.height -= 37.;
+        for size in [smaller, original] {
+            pane.setFrameSize(size);
+            ensure!(
+                tab.view.frame().size == size,
+                "The WebKit page didn’t follow the pane size."
+            );
+        }
+        tab.view.removeFromSuperview();
         ensure!(
             host.uses_saved_site_data() == storage.generation().is_some(),
             "This tab opened the wrong kind of site data store."

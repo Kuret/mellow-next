@@ -1,6 +1,7 @@
-//! Directly mounted WKWebView. The shell still owns navigation history,
+//! WKWebView in a stable AppKit pane. The shell still owns navigation history,
 //! sync decisions, recovery, engine switching, and site data lifetime.
 mod check;
+mod pane;
 use super::{Partition, Storage};
 use crate::page::{
     native::{Endpoint, Request},
@@ -18,6 +19,7 @@ use objc2_web_kit::{
     WKContentWorld, WKFindConfiguration, WKFindResult, WKSnapshotConfiguration, WKWebView,
     WKWebViewConfiguration,
 };
+use pane::Pane;
 use std::{
     cell::OnceCell,
     num::NonZeroU32,
@@ -30,7 +32,7 @@ use std::{
 };
 
 pub(in crate::page) struct Tab {
-    mounted: OnceCell<NativeView>,
+    mounted: OnceCell<(Retained<Pane>, NativeView)>,
     network: Network,
     view: Retained<WKWebView>,
     port: Endpoint,
@@ -100,17 +102,15 @@ impl Tab {
 
     pub(in crate::page) fn mount(&self, w: &mut Window, cx: &mut App) -> Option<NativeView> {
         if self.mounted.get().is_none() {
-            // SAFETY: GPUI retains the live NSView and detaches it when the
-            // last handle is dropped. It belongs to this window only.
-            let view = unsafe { NativeView::new(NonNull::from(&*self.view).cast(), w, cx) };
-            if let Ok(view) = view {
-                let _ = self.mounted.set(view);
+            let pane = Pane::new(&self.view);
+            if let Ok(view) = pane.attach(w, cx) {
+                let _ = self.mounted.set((pane, view));
             } else {
                 self.port
                     .fail("WebKit couldn’t display this page in the window.");
             }
         }
-        self.mounted.get().cloned()
+        self.mounted.get().map(|(_, view)| view.clone())
     }
 
     pub(in crate::page) fn painted(&self) -> bool {
@@ -131,6 +131,11 @@ impl Tab {
         if self.mounted.get().is_none() && self.view.frame().size != size(bounds) {
             self.view.setFrameSize(size(bounds));
             self.proof = None;
+        }
+        if !self.hidden
+            && let Some((pane, _)) = self.mounted.get()
+        {
+            pane.focus_child(&self.view);
         }
         let began = self.network.preparing_filters();
         self.network.advance(&self.view)?;
