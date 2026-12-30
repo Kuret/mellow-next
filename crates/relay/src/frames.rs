@@ -34,6 +34,8 @@ pub(super) struct Check {
     until: Instant,
     reported: Seq,
     next: Instant,
+    pending: Option<Seq>,
+    broadcast: broadcast::Sender<Report>,
     sent: VecDeque<Sent>,
     reports: broadcast::Receiver<Report>,
 }
@@ -54,6 +56,8 @@ impl Check {
             until: now + LIFETIME,
             reported: cursor,
             next: now,
+            pending: None,
+            broadcast: reports.clone(),
             sent: VecDeque::new(),
             reports: reports.subscribe(),
         }
@@ -105,26 +109,44 @@ impl Check {
         let Some(active) = check else {
             return std::future::pending().await;
         };
-        let report = active.reports.recv().await.ok()?;
+        let report = tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(active.next.into()), if active.pending.is_some() => {
+                let seq = active.pending.take()?;
+                let now = Instant::now();
+                if now < active.until {
+                    let report = active.release(seq, now);
+                    let _ = active.broadcast.send(report);
+                }
+                return None;
+            }
+            report = active.reports.recv() => report.ok()?,
+        };
         active.forward(report, Instant::now())
     }
 
     fn report(&mut self, run: Id, seq: Seq, cursor: Seq, now: Instant) -> Option<Report> {
-        if run != self.run
-            || seq <= self.reported
-            || seq > cursor
-            || now >= self.until
-            || now < self.next
-        {
+        if run != self.run || seq <= self.reported || seq > cursor || now >= self.until {
             return None;
         }
         self.reported = seq;
+        // The viewer sends each revision once. Keep the final draw in a
+        // burst without holding up the WebSocket reader or log replay.
+        if now < self.next {
+            self.pending = Some(seq);
+            return None;
+        }
+        self.pending = None;
+        Some(self.release(seq, now))
+    }
+
+    fn release(&mut self, seq: Seq, now: Instant) -> Report {
         self.next = now + Duration::from_millis(32);
-        Some(Report {
+        Report {
             stream: self.stream,
             seq,
             viewer: self.device,
-        })
+        }
     }
 }
 
@@ -254,12 +276,34 @@ mod tests {
         assert!(view.report(run, 13, 13, now).is_none());
         let next = now + Duration::from_millis(100);
         assert!(view.report(run, 12, 13, next).is_none());
-        assert!(view.report(run, 13, 13, next).is_some());
-        assert!(view.report(run, 14, 14, now + LIFETIME).is_none());
+        assert!(view.report(run, 13, 13, next).is_none());
+        assert!(view.report(run, 14, 14, next).is_some());
+        assert!(view.pending.is_none());
+        assert!(view.report(run, 15, 15, now + LIFETIME).is_none());
         let mut active = Some(view);
         Check::expire(&mut active, now + LIFETIME);
         assert!(active.is_none());
         assert_eq!(bus.receiver_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_burst_delivers_the_final_draw_without_a_second_request() {
+        let (bus, mut notices) = broadcast::channel(8);
+        let now = Instant::now();
+        let run = Id::new_v4();
+        let mut view = Check::start(&bus, run, stream(), Id::new_v4(), 11, now);
+        assert!(view.report(run, 12, 12, now).is_some());
+        assert!(view.report(run, 13, 14, now).is_none());
+        assert!(view.report(run, 14, 14, now).is_none());
+        assert!(view.report(run, 13, 14, now).is_none());
+        assert!(notices.is_empty());
+        let mut active = Some(view);
+        tokio::time::timeout(Duration::from_secs(2), Check::next(&mut active))
+            .await
+            .unwrap();
+        assert_eq!(notices.try_recv().unwrap().seq, 14);
+        assert!(notices.is_empty());
+        assert!(active.unwrap().pending.is_none());
     }
 
     #[test]
