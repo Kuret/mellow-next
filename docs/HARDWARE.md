@@ -70,6 +70,12 @@ Finally, the app chooses **Insert “Café 42”**. Both pages must receive one 
 
 The pages and profiles belong to the checks app. **Unavailable** means this version of System WebView lacks separate profiles or isolated scripts. **Copy results** copies the Android API level, the two engine names and the outcome. A failure includes the step and the reason. The report excludes page titles and addresses. Switching back to **Site data** shows its own result.
 
+## Check Android form privacy
+
+Choose **Form privacy → Run checks** in **Mellow Checks**. GeckoView and Chromium each submit an empty form to a local site. A redirect opens a receipt. The page then changes its address without a reload. Both receipt addresses should stay local. The next ordinary link should update the shared tab.
+
+Look for **Passed** for each engine. If a check fails, choose **Copy results**. The report omits page addresses. The check reads the shared tab from its own test profile and uses no relay.
+
 ## Check Android uBlock Origin
 
 1. Open **Mellow Checks → uBlock Origin**. Choose **Install uBlock Origin for this test**. The app downloads [Mozilla’s signed extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) over HTTPS. The extension can read and change ordinary test pages and update its filter lists. It runs in the separate checks app. Your browser keeps its own copy and settings.
