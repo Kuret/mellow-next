@@ -16,6 +16,32 @@ internal class MobileSites(
     private val token = UUID.fromString(key).toString().replace("-", "")
     val webView = if (testing) "MellowCompare$token" else "MellowSites$token"
     val gecko = if (testing) "compare-$token" else "mellow-$token"
+
+    // A replacement Activity can acquire the same profile before the
+    // previous window has released its renderers. Only retain use counts.
+    private var held = false
+
+    fun acquire() =
+        synchronized(users) {
+            check(!held)
+            users[key] = users.getOrDefault(key, 0) + 1
+            held = true
+        }
+
+    fun release() =
+        synchronized(users) {
+            if (!held) return@synchronized
+            held = false
+            val count = users.getValue(key)
+            if (count == 1) users.remove(key) else users[key] = count - 1
+            Unit
+        }
+
+    companion object {
+        private val users = mutableMapOf<String, Int>()
+
+        fun inUse(key: String) = synchronized(users) { key in users }
+    }
 }
 
 // A WebView service worker can outlive every tab. The network callback

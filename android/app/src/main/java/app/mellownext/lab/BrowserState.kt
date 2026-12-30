@@ -261,6 +261,7 @@ internal class BrowserState(
     }
 
     init {
+        sites?.acquire()
         if (!side.locked) {
             if (siteError)
                 message = "Couldn’t open site data on this device. Reopen the app to retry."
@@ -333,6 +334,8 @@ internal class BrowserState(
             if (!active || side.locked || prior !== sites || scope !== sitePartition) return@queue
             clearPages()
             scope?.close()
+            prior?.release()
+            next?.acquire()
             choices.clear()
             sitePartition = scope?.let { MobilePartition(it.id, next?.webView, protectedSpace) }
             sites = next
@@ -356,7 +359,7 @@ internal class BrowserState(
             var pending = false
             for ((key, webview) in retired) {
                 if (!active || sites !== current || key == current?.key) return
-                if (erase(MobileSites(key, webview), separate)) {
+                if (!MobileSites.inUse(key) && erase(MobileSites(key, webview), separate)) {
                     if (!active) return
                     withContext(io) { core.finishMobileReset(key) }
                 } else pending = true
@@ -368,6 +371,8 @@ internal class BrowserState(
                 sitePartition?.let {
                     sitePartition = MobilePartition(it.id, next?.webView, protectedSpace)
                 }
+                sites?.release()
+                next?.acquire()
                 sites = next
                 siteDays = restored.clearAfterDays.toInt()
                 siteError = false
@@ -647,6 +652,7 @@ internal class BrowserState(
         pending.cancel()
         clearPages()
         sitePartition?.close()
+        sites?.release()
     }
 
     fun show(kind: Card, id: String = selected, hint: String = "") {
