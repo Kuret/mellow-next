@@ -798,6 +798,7 @@ def choose_engine(gecko):
 
 
 QUIT_TITLE = "Close this window? · Mellow Next"
+LOCK_TITLE = "Lock this Space? · Mellow Next"
 
 
 def confirm_quit(window):
@@ -4328,6 +4329,11 @@ def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
         left.title(PROTECTED_TITLE)
         reader.read("Another island")
         key("l", shift=True)
+        # Activating the checkbox edited the document.
+        reader.control("Keep browsing", reader.roles.BUTTON, reader.focused)
+        checked("wtype", "-k", "Right")
+        reader.control("Lock Space", reader.roles.BUTTON, reader.focused)
+        checked("wtype", "-k", "Return")
         wait("protected lock", no_protected_view)
         reader.covered()
         right.title(EMPTY)
@@ -6642,14 +6648,23 @@ def exercise_isolated(root, mixed):
         key("t", value="> workshop")
         right.title(space)
         right.pixel(GREEN)
+        key("l", shift=True)
+        right.title(LOCK_TITLE)
+        checked("wtype", "-s", "100", "-k", "Escape")
+        right.title(space)
+        right.pixel(GREEN)
+        # The same document still accepts edits after Escape.
         checked("wtype", "-s", "75", "s")
         right.pixel("ffdddd")
         checked("wtype", "-s", "75", "-k", "BackSpace")
         right.pixel(GREEN)
-        key("t", value="> back to spaces")
+        key("l", shift=True)
+        right.title(LOCK_TITLE)
+        checked("wtype", "-s", "100", "-k", "Right", "-s", "70", "-k", "Return")
         right.title(journal)
         right.pixel(BLUE)
-        right.title(journal)
+        # The peer's ordinary draft is untouched, and no page loads again.
+        left.pixel(GREEN)
         assert not requests["cookie"], requests
         assert visits == {"/lake": 2, "/entry": 3 if mixed else 2, "/lake?west": 2}, (
             visits
@@ -6666,6 +6681,9 @@ def exercise_isolated(root, mixed):
                 assert secret.encode() not in raw, path.name
         print(
             "A remote close while away preserves the editable draft inside its isolated Space."
+        )
+        print(
+            "Locking a Space with a draft asks first. Escape keeps the draft. Confirming returns to the ordinary page."
         )
 
         def move(confirm, steps=1):
@@ -6758,6 +6776,8 @@ def exercise_isolated(root, mixed):
         protected_space(right)
         right.pixel("ffdddd")
         key("l", shift=True)
+        # The protected title stays generic while the question is open.
+        checked("wtype", "-s", "250", "-k", "Right", "-s", "70", "-k", "Return")
         right.title(EMPTY)
         left.pixel(GREEN)
         assert len(windows(APP_ID)) == 2
@@ -7253,6 +7273,55 @@ def exercise_protected(root, mixed):
             )
         print("Lock hides live video and stops the suspended helper.")
         assert visits["/lookout"] == (2 if mixed else 1)
+
+        # A question about a draft must not hold up a lock on focus loss.
+        def shade():
+            origin = left.get()["rect"]["x"]
+            return checked("grim", "-g", f"{origin + 420},140 1x1", "-t", "ppm", "-")[-3:]
+
+        def ask():
+            key("l", shift=True)
+            # The protected title stays generic, so look for the dimmed page.
+            wait("lock question", lambda: sum(shade()) < sum(bytes.fromhex(GREEN)) - 60)
+            left.title(PROTECTED_TITLE)
+
+        unlock(left)
+        key("t", value=base + "/lake?west")
+        left.pixel(BLUE, x=420)
+        if mixed:
+            choose_engine(True)
+            wait("Gecko draft", lambda: visits["/lake?west"] == 2)
+            left.pixel(BLUE, x=420)
+        checked("wtype", "-s", "150", "-d", "18", DRAFT)
+        left.pixel(GREEN, x=420)
+        ask()
+        checked("wtype", "-s", "100", "-k", "Escape")
+        left.pixel(GREEN, x=420)
+        ask()
+        # Choose Lock Space, but leave before confirming it.
+        checked("wtype", "-s", "100", "-k", "Right", "-s", "100")
+        left.title(PROTECTED_TITLE)
+        held = renderer_children(first, binary) - earlier
+        assert held
+        right.focus()
+        wait_for(no_protected_view, seconds=3)
+        wait("draft renderer retired", lambda: not held & renderer_children(first, binary))
+        right.title(EMPTY)
+        left.title("Lake journal · Mellow Next")
+        left.focus()
+        time.sleep(0.3)
+        left.title("Lake journal · Mellow Next")
+        left.pixel(BLUE)
+        # Return now belongs to the ordinary page. An old question would take it.
+        checked("wtype", "-s", "100", "-k", "Return")
+        left.pixel("ffdddd")
+        left.title("Lake journal · Mellow Next")
+        assert len(windows(APP_ID)) == 2
+        assert visits["/lake?west"] == (2 if mixed else 1), visits
+        print(
+            "Focus loss locks a Space while its draft question is open. "
+            "Return then reaches only the ordinary page."
+        )
         right.focus()
         key("1")
         right.title("Lake journal · Mellow Next")
@@ -7270,6 +7339,9 @@ def exercise_protected(root, mixed):
                 "/lookout",
                 "/entry",
                 "/ridge",
+                "/lake?west",
+                "West shore",
+                DRAFT,
             ]:
                 assert secret.encode() not in raw, path.name
         print(
