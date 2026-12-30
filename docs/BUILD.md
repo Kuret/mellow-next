@@ -190,6 +190,19 @@ done
 
 When testing Windows under Wine, add `--failure-frame "$out/failure.png"` to the `scripts/windows-ui.py` command to save a PNG of the private test display on failure. Set `out` to an existing directory and use a new filename.
 
+### Measure an idle Linux window
+
+Use the [Sway test setup](#check-full-screen-playback) with an extracted Linux build, D-Bus and GNOME Keyring. The [idle test](../scripts/idle-browser.py) opens static local pages in a temporary profile, waits four seconds and samples the window process and its Chromium helper. It then sends the Down key. The page waits 40 ms, changes color on the next animation frame and updates its title. The test waits for the compositor to report the new title and checks that the helper stayed alive.
+
+```sh
+export MELLOW_BIN=/path/to/Mellow-Next
+export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
+python3 scripts/idle-browser.py --seconds 12 --pages 1
+python3 scripts/idle-browser.py --seconds 12 --pages 8
+```
+
+Run each command three times. Compare `main_timeslices_per_s` from `/proc/PID/schedstat` and `process_cpu_ms_per_s` from `/proc/PID/stat`. The process total covers all its threads and excludes child processes. Other workloads can affect the measurements.
+
 ### Check full-screen playback
 
 The [playback test](../scripts/video-smoke.py) uses FFmpeg with libvpx to generate a silent 1920 × 1080 VP9 clip. A row of black and white squares in the video encodes the frame number. The test samples those squares on the display and compares them with the player’s clock. A page can report that it’s playing even when the picture is frozen.

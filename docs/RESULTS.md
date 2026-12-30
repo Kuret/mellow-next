@@ -232,7 +232,17 @@ On Xvfb with Openbox in that root, the extracted archive passed seven [X11 check
 
 These tests used the host kernel, software rendering and synthetic sign-ins. The optional WebKit and Ladybird experiments were outside the Debian run.
 
+### Idle desktop windows
+
+In a [Linux test on Sway](BUILD.md#measure-an-idle-linux-window), the main thread of the Chromium helper went from 326 to 31 scheduled time slices per second. The window’s main thread went from 83 to 21. The [Chromium helper](../helpers/cef/src/pump.rs) runs the event loop when CEF requests work, with a 33 ms fallback. The [desktop window](../crates/desktop/src/browser/mod.rs) wakes when a page produces output or a sidebar change arrives.
+
+These are medians from six 12-second samples per build, three with one static tab and three with eight static tabs. Median CPU time for the window process fell from 10 to 2.5 ms per second. The helper used 5.4 ms per second on the earlier build and 4.2 ms per second on the updated build. These counters exclude renderer processes. We haven’t measured battery life.
+
+After each sample we sent the Down key and waited for the compositor to report a new page title. All six responses on the updated build took 51–63 ms, including the page’s 40 ms timer.
+
 ### Full-screen playback
+
+With the [new wakeup behavior](#idle-desktop-windows), Chromium and Gecko played full-screen VP9 at 30 and 60 fps with GPU rendering. Gecko reported 16 dropped frames out of 480 at 60 fps. The other three clips reported no drops.
 
 On Sway, the [playback test](BUILD.md#check-full-screen-playback) read frame numbers from 1080p VP9 video at 30 and 60 fps. In eight-second samples, the longest observed gap between different frames was 80 ms with software rendering in Chromium and Gecko, 66 ms with GPU imports in those two engines and 158 ms with WebKitGTK. These figures measure gaps between samples on a virtual display. Sampling can miss short stalls and individual dropped frames.
 
@@ -338,6 +348,8 @@ Each run included 2,000 opens, 2,000 renames, 2,000 moves into nested folders, 1
 | 5 | 53.48 ms | 77.64 ms | 99.12 ms | 389.54 ms | 92 | 0 | 4.82 kB |
 
 Both runs used Chromium with no added delay. Neither needed a reconnect. Moving a tab into a subfolder took the longest in the two-window test. A split took the longest with five windows. The two-window run took 3,159 seconds and used 612 CPU seconds. The five-window run took 3,338 seconds and used 1,016 CPU seconds. The runner stopped an earlier five-window attempt after 3,892 edits. The table excludes that partial run.
+
+**After the [idle window changes](#idle-desktop-windows)** · With five Hyprland windows, the last sidebar showed 95% of 250 mixed edits within 69 ms on loopback. With 50–75 ms of simulated delay in each direction the same measure was 199 ms. In 20 trials with that delay, a window catching up on 200 missed edits took at most 481 ms.
 
 #### Compact sync messages
 
