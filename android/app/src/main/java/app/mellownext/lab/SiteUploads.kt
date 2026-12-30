@@ -42,6 +42,7 @@ internal class SiteUploads(private val page: MobileTab) {
             page.hasCommit &&
             page.sites != null &&
             page.visible &&
+            page.fullscreen == null &&
             page.links.current == null &&
             page.focused &&
             page.failure == null &&

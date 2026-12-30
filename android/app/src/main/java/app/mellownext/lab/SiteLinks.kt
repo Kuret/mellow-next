@@ -18,6 +18,7 @@ internal class SiteLinks(private val page: MobileTab) {
     private fun eligible() =
         page.alive &&
             page.visible &&
+            page.fullscreen == null &&
             page.focused &&
             page.hasCommit &&
             !page.recovered &&

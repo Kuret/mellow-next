@@ -155,6 +155,7 @@ internal class MobileDownloads(
             page.uploads.current == null &&
             state.foreground &&
             page.visible &&
+            page.fullscreen == null &&
             page.links.current == null &&
             state.sheet == null &&
             !state.revealing

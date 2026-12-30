@@ -100,6 +100,10 @@ internal class MobileTab(
                 origin == null ||
                 driver !== owner ||
                 reviewingDevices ||
+                links.current != null ||
+                questions.current != null ||
+                uploads.current != null ||
+                downloads?.active?.phase == SavePhase.Review ||
                 view?.parent != null ||
                 fullscreen != null
         ) {

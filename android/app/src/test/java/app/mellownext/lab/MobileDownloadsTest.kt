@@ -66,6 +66,54 @@ class MobileDownloadsTest {
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)
 
     @Test
+    fun aSiteCannotCoverFullScreenVideoWithAPrompt() = windows { page ->
+        val video = TestComparisonEngine()
+        page.driver = video
+        page.committed(page.url, true)
+        page.finished(true)
+        var exits = 0
+        fun enter() = page.presentFullscreen(video, null) { exits++ }
+        fun prompt() = page.questions.offer(QuestionKind.Alert, page.url, "Play") {}
+        fun selectFile(): FileRequest? {
+            page.uploads.userGesture()
+            return page.uploads.offer(false) {}
+        }
+        enter()
+        assertNotNull(fullscreen)
+        assertFalse(page.links.offer("https://water.example/link"))
+        assertNull(prompt())
+        assertNull(selectFile())
+        val hidden = Body(payload)
+        downloads.offer(page, response(hidden))
+        assertTrue(hidden.closed)
+        assertNull(downloads.active)
+        assertEquals(0, exits)
+        page.exitFullscreen()
+
+        assertNotNull(prompt())
+        enter()
+        assertNull(fullscreen)
+        page.questions.cancel()
+        assertNotNull(selectFile())
+        enter()
+        assertNull(fullscreen)
+        page.uploads.reset()
+        assertNull(page.uploads.current)
+        assertTrue(page.links.offer("https://water.example/link"))
+        enter()
+        assertNull(fullscreen)
+        page.links.reset()
+        val visible = Body(payload)
+        downloads.offer(page, response(visible))
+        assertNotNull(downloads.active)
+        enter()
+        assertNull(fullscreen)
+        assertEquals(5, exits)
+        downloads.cancel()
+        assertTrue(visible.closed)
+    }
+
+    @Test
     fun confirmThenWriteTheOriginalByteStreamOnce() = windows { tab ->
         val body = Body(payload)
         val before = core.sidebar().sequence
