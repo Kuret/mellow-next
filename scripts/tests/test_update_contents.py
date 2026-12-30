@@ -1,6 +1,7 @@
 import hashlib
 import io
 import runpy
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -177,6 +178,26 @@ class BrowserArchive(unittest.TestCase):
                     )
                 ]
             )
+
+
+class EarlierChromium(unittest.TestCase):
+    def test_outdated_helper_stops_before_creating_a_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "mellowcef").write_bytes(b"MellowNext-Web-v0")
+            result = subprocess.run(
+                [
+                    sys.executable, "-B", SCRIPTS / "test-browser-update.py",
+                    "--package", directory / "unused.tar.gz",
+                    "--prior-ubo", directory,
+                ],
+                cwd=directory,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("helpers/cef/experimental/prior.py", result.stderr)
 
 
 class LadybirdLab(unittest.TestCase):

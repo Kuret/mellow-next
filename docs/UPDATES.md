@@ -94,7 +94,7 @@ This runs the previous engines and the engines from the verified download in a n
 
 For a package with the optional [Chromium uBlock Origin helper](CHROMIUM-UBO.md), add `--chromium-ubo` to the last command. The signing tool checks the extension contents. After the desktop saves the verified archive, the offline tests run against the extracted helper. One check opens the helper from a different directory and verifies that the profile still applies a saved filter.
 
-To also check the Chromium upgrade from [uBlock Origin 1.78.0](https://github.com/gorhill/uBlock/releases/tag/1.78.0) to [1.78.2](https://github.com/gorhill/uBlock/releases/tag/1.78.2), build the earlier fixture first. Use the same `--work` path as the current [experimental build](CHROMIUM-UBO.md#reproduce-the-experiment). The fixture uses a private copy of the object files. Its helper runs only inside the loopback test.
+To also check the Chromium upgrade from [uBlock Origin 1.78.0](https://github.com/gorhill/uBlock/releases/tag/1.78.0) to [1.78.2](https://github.com/gorhill/uBlock/releases/tag/1.78.2), build the earlier fixture first. Use the same `--work` path as the current [experimental build](CHROMIUM-UBO.md#reproduce-the-experiment). The fixture uses a private copy of the object files. Its helper runs only inside the loopback test. If the browser protocol changes, rebuild the earlier fixture in a new directory with `--destination`. Pass that directory to `--prior-ubo`.
 
 ```sh
 python3 -B helpers/cef/experimental/prior.py --work "$PWD/target/cef-ubo"

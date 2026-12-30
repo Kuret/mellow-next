@@ -17,7 +17,7 @@ from wayland_test import checked, headless_display, wait_for, windows
 
 sys.path.insert(0, str(Path(__file__).parent / "tests"))
 from release_fixture import ROOT, Authority, mirror
-from release_patch import compare
+from release_patch import compare, current_ubo_helper
 
 
 def demo(directory):
@@ -188,6 +188,11 @@ def main():
         parser.error(
             "Run with Python assertions enabled, and without MELLOW_TRIAL or MELLOW_RELEASE_*."
         )
+    if args.prior_ubo:
+        try:
+            current_ubo_helper(args.prior_ubo)
+        except ValueError as exc:
+            parser.error(str(exc))
     os.umask(0o077)
     build = ["cargo", "build", "--locked", "--release", "-p", "mellow-desktop"]
     with tempfile.TemporaryDirectory(prefix="mellow-update-ui-") as tmp:

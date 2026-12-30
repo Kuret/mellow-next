@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -107,6 +108,22 @@ def check_saved_extension(before, after):
     print(report)
     if f"test {name} ... ok" not in report:
         raise AssertionError(f"Missing test result for {name}.")
+
+
+def current_ubo_helper(directory):
+    # The fixture has an older extension but runs today's IPC protocol.
+    # Check before building the test app or downloading a signed update.
+    marker = re.search(
+        rb'pub const WEB_PROTOCOL: &str = "([a-zA-Z0-9._-]+)"',
+        (ROOT / "crates/surface/src/web.rs").read_bytes(),
+    )[1]
+    helper = directory / "mellowcef"
+    if not helper.is_file() or not re.search(re.escape(marker) + rb"(?!\d)", helper.read_bytes()):
+        raise ValueError(
+            "The earlier Chromium uBlock Origin helper is missing or uses a different browser "
+            "protocol. Run helpers/cef/experimental/prior.py with a new --destination directory. "
+            "Pass that directory to --prior-ubo."
+        )
 
 
 def check_ubo_pair(before, after):
