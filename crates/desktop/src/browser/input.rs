@@ -53,7 +53,8 @@ impl Browser {
     pub(super) fn changed(&mut self, w: &mut Window, cx: &mut Cx) {
         self.field.lit = true;
         self.field.blink = Instant::now();
-        self.pointer = 0;
+        let entries = self.choices();
+        self.choice.pick(&entries, 0);
         self.choice_scroll.set_offset(Point::default());
         self.choice_scroll.scroll_to_item(0);
         w.notify_text_input_changed(&self.focus);

@@ -5,6 +5,7 @@ mod address_move;
 #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
 mod apple;
 mod capture;
+mod choice;
 mod close;
 mod command;
 mod connectivity;
@@ -146,6 +147,7 @@ pub struct Browser {
     composition: preedit::Composition,
     menu: Option<(Panel, Pos)>,
     pointer: usize,
+    choice: choice::Choice,
     choice_scroll: ScrollHandle,
     mouse_page: Option<(String, WebButton)>,
     importing: bool,
@@ -285,6 +287,7 @@ impl Browser {
             composition: Default::default(),
             menu: None,
             pointer: 0,
+            choice: Default::default(),
             choice_scroll: ScrollHandle::new(),
             mouse_page: None,
             importing: false,
@@ -1044,6 +1047,7 @@ impl Browser {
         self.editing = None;
         self.menu = None;
         self.pointer = 0;
+        self.choice = Default::default();
         self.choice_scroll = ScrollHandle::new();
         self.field = input::Field::default();
     }

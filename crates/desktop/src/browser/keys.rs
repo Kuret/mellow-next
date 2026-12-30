@@ -175,17 +175,21 @@ impl Browser {
     fn move_choice(&mut self, key: &str, shift: bool, entries: &[Entry], menu: bool) -> bool {
         let row_height = if menu { 32. } else { 48. };
         let page = (f32::from(self.choice_scroll.bounds().size.height) / row_height) as usize;
-        let Some(index) = choice_index(
-            key,
-            shift,
-            self.pointer,
-            entries.len(),
-            page.saturating_sub(1),
-            menu,
-        ) else {
+        let next = |index| {
+            let page = page.saturating_sub(1);
+            choice_index(key, shift, index, entries.len(), page, menu)
+        };
+        let index = if menu {
+            next(self.pointer)
+        } else {
+            self.choice.step(entries, next)
+        };
+        let Some(index) = index else {
             return false;
         };
-        self.pointer = index;
+        if menu {
+            self.pointer = index;
+        }
         // The menu's header and separators are separate scroll children.
         let before = if menu {
             1 + entries[..=index].iter().filter(|entry| entry.line).count()
@@ -545,10 +549,7 @@ impl Browser {
                     let op = if matches!(sheet, Sheet::Find) {
                         Op::FindNext(!shift)
                     } else {
-                        self.choices()
-                            .get(self.pointer)
-                            .map(|e| e.op.clone())
-                            .unwrap_or(Op::Submit)
+                        self.choice.op(&self.choices())
                     };
                     self.run(op, w, cx);
                 }

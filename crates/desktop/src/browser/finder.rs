@@ -273,8 +273,13 @@ impl Browser {
             Err(e) => self.tell(e.to_string()),
         }
     }
-    pub(super) fn finder(&self, window: &Window, cx: &mut Cx) -> AnyElement {
+    pub(super) fn finder(&mut self, window: &Window, cx: &mut Cx) -> AnyElement {
         let p = self.theme;
+        let entries = self.choices();
+        if let Some(index) = self.choice.follow(&entries) {
+            self.choice_scroll.scroll_to_item(index);
+        }
+        let selected = self.choice.find(&entries);
         let kind = self.editing.as_ref().unwrap();
         let outside = move |this: &mut Browser, _: &MouseDownEvent, _: &mut Window, cx: &mut Cx| {
             this.dismiss();
@@ -347,7 +352,6 @@ impl Browser {
             Sheet::Find => unreachable!(),
         };
         let finder = matches!(kind, Sheet::New | Sheet::Go);
-        let entries = self.choices();
         let width = (if finder { 644.0_f32 } else { 478. })
             .min(f32::from(window.viewport_size().width) - 40.);
         let top = (f32::from(window.viewport_size().height) * 0.20).clamp(40., 220.);
@@ -367,17 +371,13 @@ impl Browser {
                     .text_color(p.sub)
                     .child(icon(glyph, 20.).text_color(p.sub))
                     .child(self.text_field(placeholder, 17., cx))
-                    .child(
-                        self.tool(
-                            "finder-go",
-                            "corner-down-left",
-                            "Open",
-                            entries
-                                .get(self.pointer)
-                                .map_or(Op::Submit, |item| item.op.clone()),
-                            cx,
-                        ),
-                    ),
+                    .child(self.tool(
+                        "finder-go",
+                        "corner-down-left",
+                        "Open",
+                        self.choice.op(&entries),
+                        cx,
+                    )),
             );
         if matches!(kind, Sheet::NewIsolated) {
             panel = panel.child(
@@ -400,7 +400,7 @@ impl Browser {
                 .p(px(7.))
                 .gap(px(1.));
             for (i, e) in entries.into_iter().enumerate() {
-                let active = i == self.pointer;
+                let active = selected == Some(i);
                 let id = match &e.op {
                     Op::Switch(_, id) => Some(id.as_str()),
                     _ => None,
