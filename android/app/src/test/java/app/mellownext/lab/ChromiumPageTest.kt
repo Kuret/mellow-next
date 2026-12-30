@@ -1,9 +1,19 @@
 package app.mellownext.lab
 
+import android.annotation.SuppressLint
+import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
 import android.webkit.*
 import androidx.activity.ComponentActivity
+import androidx.webkit.Navigation
+import androidx.webkit.NavigationListener
+import androidx.webkit.Page
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import app.mellownext.core.*
+import java.lang.reflect.InvocationHandler
+import java.util.concurrent.Callable
+import java.util.concurrent.Executor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -16,7 +26,10 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 
 @RunWith(BrowserTestRunner::class)
-@Config(sdk = [35], shadows = [ShadowWorkers::class])
+@Config(
+    sdk = [35],
+    shadows = [ShadowWorkers::class, ShadowWebViewFeature::class, ShadowWebViewCompat::class],
+)
 class ChromiumPageTest {
     @get:Rule val folder = TemporaryFolder()
 
@@ -487,6 +500,225 @@ class ChromiumPageTest {
         }
         screen.pause().stop().destroy()
     }
+
+    private fun withNavigationListener(block: () -> Unit) {
+        ShadowWebViewFeature.navigationListener = true
+        ShadowWebViewCompat.listeners.clear()
+        try {
+            block()
+        } finally {
+            ShadowWebViewFeature.navigationListener = false
+            ShadowWebViewCompat.listeners.clear()
+        }
+    }
+
+    private fun loadPage(
+        view: WebView,
+        listener: NavigationListener,
+        url: String,
+        page: SyntheticPage,
+        initiatedByPage: Boolean,
+    ) {
+        org.robolectric.Shadows.shadowOf(view).pushEntryToHistory(url)
+        val nav = syntheticNavigation(url, page, wasInitiatedByPage = initiatedByPage)
+        listener.onNavigationStarted(nav)
+        if (initiatedByPage) {
+            view.webViewClient.shouldInterceptRequest(view, Resource(url, main = true))
+        }
+        listener.onNavigationCompleted(nav)
+        view.webViewClient.onPageStarted(view, url, null)
+        view.webViewClient.onPageCommitVisible(view, url)
+        view.webViewClient.doUpdateVisitedHistory(view, url, false)
+        view.webViewClient.onPageFinished(view, url)
+    }
+
+    @Test
+    fun backToCachedEditedPageRestoresStateAndCoreDirtyWithoutPageFinished() =
+        withNavigationListener {
+            val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+            try {
+                Session.open(folder.newFolder().path, null).use { core ->
+                    val urlA = "https://draft.test/form"
+                    val urlB = "https://clean.test/article"
+                    val start = core.openUrl("", urlA)
+                    val tab =
+                        MobileTab(
+                            core.sidebar().rows.single(),
+                            Engine.Chromium,
+                            { page, action -> page.document.action(core) },
+                            { _, _ -> fail() },
+                            sites = MobileSites(core.mobileSiteId()),
+                        )
+                    val adapter =
+                        ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                    tab.driver = adapter
+                    val view = adapter.attach(screen.get()) as WebView
+                    val listener = requireNotNull(ShadowWebViewCompat.listeners[view])
+                    tab.lifecycle(true, true)
+
+                    val pageA = SyntheticPage(urlA)
+                    loadPage(view, listener, urlA, pageA, initiatedByPage = false)
+                    assertFalse(tab.loading)
+                    assertEquals("https://draft.test", tab.activeOrigin)
+                    assertFalse(tab.edited)
+                    assertFalse(tab.localResult)
+
+                    view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                    assertTrue(tab.edited)
+
+                    val pageB = SyntheticPage(urlB)
+                    loadPage(view, listener, urlB, pageB, initiatedByPage = true)
+                    assertFalse(tab.loading)
+                    assertEquals("https://clean.test", tab.activeOrigin)
+                    assertFalse(tab.edited)
+                    assertFalse(tab.localResult)
+                    assertTrue(tab.back)
+                    assertFalse(tab.forward)
+
+                    // BFCache hit back to the exact Page A: onPageStarted +
+                    // doUpdateVisitedHistory, with no onPageFinished.
+                    adapter.back()
+                    val restore = syntheticNavigation(urlA, pageA, history = true, back = true)
+                    listener.onNavigationStarted(restore)
+                    listener.onNavigationCompleted(restore)
+                    view.webViewClient.onPageStarted(view, urlA, null)
+                    view.webViewClient.doUpdateVisitedHistory(view, urlA, false)
+
+                    assertFalse(tab.loading)
+                    assertEquals(urlA, tab.url)
+                    assertEquals("https://draft.test", tab.activeOrigin)
+                    assertTrue(tab.edited)
+                    assertFalse(tab.localResult)
+                    assertFalse(tab.back)
+                    assertTrue(tab.forward)
+
+                    core.closeTab(start.id)
+                    assertEquals(Change.PRESERVE, tab.document.change(core))
+                    tab.destroy()
+                }
+            } finally {
+                screen.pause().stop().destroy()
+            }
+        }
+
+    @Test
+    fun backToCachedUneditedPageFinishesWithoutPageFinishedAndStaysClean() =
+        withNavigationListener {
+            val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+            try {
+                Session.open(folder.newFolder().path, null).use { core ->
+                    val urlA = "https://draft.test/form"
+                    val urlB = "https://clean.test/article"
+                    val start = core.openUrl("", urlA)
+                    val tab =
+                        MobileTab(
+                            core.sidebar().rows.single(),
+                            Engine.Chromium,
+                            { page, action -> page.document.action(core) },
+                            { _, _ -> fail() },
+                            sites = MobileSites(core.mobileSiteId()),
+                        )
+                    val adapter =
+                        ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                    tab.driver = adapter
+                    val view = adapter.attach(screen.get()) as WebView
+                    val listener = requireNotNull(ShadowWebViewCompat.listeners[view])
+                    tab.lifecycle(true, true)
+
+                    val pageA = SyntheticPage(urlA)
+                    loadPage(view, listener, urlA, pageA, initiatedByPage = false)
+                    assertFalse(tab.edited)
+
+                    val pageB = SyntheticPage(urlB)
+                    loadPage(view, listener, urlB, pageB, initiatedByPage = true)
+                    assertEquals("https://clean.test", tab.activeOrigin)
+
+                    adapter.back()
+                    val restore = syntheticNavigation(urlA, pageA, history = true, back = true)
+                    listener.onNavigationStarted(restore)
+                    listener.onNavigationCompleted(restore)
+                    view.webViewClient.onPageStarted(view, urlA, null)
+                    view.webViewClient.doUpdateVisitedHistory(view, urlA, false)
+
+                    assertFalse(tab.loading)
+                    assertEquals(urlA, tab.url)
+                    assertEquals("https://draft.test", tab.activeOrigin)
+                    assertFalse(tab.edited)
+                    assertFalse(tab.localResult)
+
+                    core.closeTab(start.id)
+                    assertEquals(Change.RETIRE, tab.document.change(core))
+                    tab.destroy()
+                }
+            } finally {
+                screen.pause().stop().destroy()
+            }
+        }
+
+    @Test
+    fun backAfterDeletedCachedPageWaitsForPageFinishedAndDoesNotRestoreEdited() =
+        withNavigationListener {
+            val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+            try {
+                Session.open(folder.newFolder().path, null).use { core ->
+                    val urlA = "https://draft.test/form"
+                    val urlB = "https://clean.test/article"
+                    val start = core.openUrl("", urlA)
+                    val tab =
+                        MobileTab(
+                            core.sidebar().rows.single(),
+                            Engine.Chromium,
+                            { page, action -> page.document.action(core) },
+                            { _, _ -> fail() },
+                            sites = MobileSites(core.mobileSiteId()),
+                        )
+                    val adapter =
+                        ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                    tab.driver = adapter
+                    val view = adapter.attach(screen.get()) as WebView
+                    val listener = requireNotNull(ShadowWebViewCompat.listeners[view])
+                    tab.lifecycle(true, true)
+
+                    val pageA = SyntheticPage(urlA)
+                    loadPage(view, listener, urlA, pageA, initiatedByPage = false)
+                    view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                    assertTrue(tab.edited)
+
+                    val pageB = SyntheticPage(urlB)
+                    loadPage(view, listener, urlB, pageB, initiatedByPage = true)
+                    assertFalse(tab.edited)
+
+                    // Evict Page A from BFCache so Back becomes a fresh reload.
+                    listener.onPageDeleted(pageA.page)
+
+                    adapter.back()
+                    val pageA2 = SyntheticPage(urlA)
+                    val reload = syntheticNavigation(urlA, pageA2, history = true, back = true)
+                    listener.onNavigationStarted(reload)
+                    view.webViewClient.shouldInterceptRequest(view, Resource(urlA, main = true))
+                    listener.onNavigationCompleted(reload)
+                    view.webViewClient.onPageStarted(view, urlA, null)
+                    view.webViewClient.doUpdateVisitedHistory(view, urlA, false)
+
+                    assertTrue(tab.loading)
+                    assertNull(tab.activeOrigin)
+                    assertFalse(tab.edited)
+
+                    view.webViewClient.onPageFinished(view, urlA)
+                    assertFalse(tab.loading)
+                    assertEquals(urlA, tab.url)
+                    assertEquals("https://draft.test", tab.activeOrigin)
+                    assertFalse(tab.edited)
+                    assertFalse(tab.localResult)
+
+                    core.closeTab(start.id)
+                    assertEquals(Change.RETIRE, tab.document.change(core))
+                    tab.destroy()
+                }
+            } finally {
+                screen.pause().stop().destroy()
+            }
+        }
 }
 
 private class Resource(
@@ -556,4 +788,108 @@ class ShadowWorkers {
                 }
             }
     }
+}
+
+@Implements(WebViewFeature::class)
+class ShadowWebViewFeature {
+    companion object {
+        var navigationListener = false
+
+        @JvmStatic
+        @Implementation
+        fun isFeatureSupported(feature: String): Boolean =
+            navigationListener && feature == WebViewFeature.NAVIGATION_LISTENER
+    }
+}
+
+@Implements(WebViewCompat::class)
+class ShadowWebViewCompat {
+    companion object {
+        val listeners = linkedMapOf<WebView, NavigationListener>()
+
+        @JvmStatic
+        @Implementation
+        fun addNavigationListener(view: WebView, listener: NavigationListener) {
+            listeners[view] = listener
+        }
+
+        @JvmStatic
+        @Implementation
+        fun addNavigationListener(
+            view: WebView,
+            executor: Executor,
+            listener: NavigationListener,
+        ) {
+            listeners[view] = listener
+        }
+    }
+}
+
+@SuppressLint("RestrictedApi")
+private class SyntheticPage(private val url: String) {
+    private var peer: Any? = null
+
+    val handler: InvocationHandler = InvocationHandler { proxy, method, args ->
+        when (method.name) {
+            "getOrCreatePeer" -> {
+                val existing = peer
+                if (existing != null) existing
+                else (args!![0] as Callable<*>).call().also { peer = it }
+            }
+            "getUrl" -> url
+            "hashCode" -> System.identityHashCode(proxy)
+            "equals" -> proxy === args?.firstOrNull()
+            "toString" -> "SyntheticPage($url)"
+            else -> throw UnsupportedOperationException(method.name)
+        }
+    }
+
+    val page: Page
+        get() = Page.forInvocationHandler(handler)
+}
+
+@SuppressLint("RestrictedApi")
+private fun syntheticNavigation(
+    url: String,
+    page: SyntheticPage?,
+    wasInitiatedByPage: Boolean = false,
+    sameDocument: Boolean = false,
+    reload: Boolean = false,
+    history: Boolean = false,
+    restore: Boolean = false,
+    back: Boolean = false,
+    forward: Boolean = false,
+    didCommit: Boolean = true,
+    didCommitErrorPage: Boolean = false,
+    statusCode: Int = 200,
+): Navigation {
+    var peer: Any? = null
+    val handler = InvocationHandler { proxy, method, args ->
+        when (method.name) {
+            "getOrCreatePeer" -> {
+                val existing = peer
+                if (existing != null) existing
+                else (args!![0] as Callable<*>).call().also { peer = it }
+            }
+            "getUrl" -> url
+            "wasInitiatedByPage" -> wasInitiatedByPage
+            "isSameDocument" -> sameDocument
+            "isReload" -> reload
+            "isHistory" -> history
+            "isRestore" -> restore
+            "isBack" -> back
+            "isForward" -> forward
+            "didCommit" -> didCommit
+            "didCommitErrorPage" -> didCommitErrorPage
+            "getStatusCode" -> statusCode
+            "getPage" -> page?.handler
+            "getWebResourceError" -> null
+            "getResponseHeaders" -> emptyMap<String, String>()
+            "hashCode" -> System.identityHashCode(proxy)
+            "equals" -> proxy === args?.firstOrNull()
+            "toString" -> "SyntheticNavigation($url)"
+            else -> throw UnsupportedOperationException(method.name)
+        }
+    }
+    return Navigation.forInvocationHandler(handler)
 }

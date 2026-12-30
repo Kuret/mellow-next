@@ -12,11 +12,18 @@ internal class ChromiumLocation(
     private val requests: NavigationPolicy,
     private val nativeEvents: Boolean,
 ) {
-    private class Document(val root: String, val share: Boolean)
+    private class Document(val root: String, val share: Boolean) {
+        var edited = false
+    }
 
     private class Entry(val url: String, val document: Document)
 
-    data class Commit(val share: Boolean, val sameDocument: Boolean)
+    data class Commit(
+        val share: Boolean,
+        val sameDocument: Boolean,
+        val restored: Boolean = false,
+        val edited: Boolean = false,
+    )
 
     // AndroidX reuses the Page key when Chromium restores a cached document.
     // Once evicted, a new GET at a former receipt address does not by itself
@@ -26,6 +33,7 @@ internal class ChromiumLocation(
 
     private var latest: Entry? = null
     private var displayed: Entry? = null
+    private var restoring: Document? = null
 
     // A collision can only withhold a visit. Keep no private URL list.
     private fun ambiguous(key: Int) = localVisits.size >= 128 || key in localVisits
@@ -37,6 +45,7 @@ internal class ChromiumLocation(
     fun deleted(page: Any) {
         val removed = pages.remove(page) ?: return
         if (latest?.document === removed) latest = null
+        if (restoring === removed) restoring = null
         if (displayed?.document === removed) displayed = null
     }
 
@@ -52,6 +61,7 @@ internal class ChromiumLocation(
         if (error || canonical == null) {
             if (page != null) deleted(page)
             latest = null
+            restoring = null
             return
         }
         val parent = latest?.document
@@ -75,14 +85,19 @@ internal class ChromiumLocation(
             pages[page] = document
             if (pages.size > 128) pages.remove(pages.keys.first())
         }
+        // A script may rewrite the restored address before WebView posts its first visible URL.
+        if (!sameDocument) restoring = document.takeIf { traversal && it === cached }
+        else if (document !== restoring) restoring = null
         latest = Entry(url, document)
     }
 
-    fun started() {
+    fun started(edited: Boolean = false) {
+        if (edited) displayed?.document?.edited = true
         displayed = null
     }
 
-    fun visible(url: String): Commit? {
+    fun visible(url: String, edited: Boolean = false, failed: Boolean = false): Commit? {
+        if (failed && restoring == null) return null
         val prior = displayed
         val incoming =
             if (nativeEvents) {
@@ -103,8 +118,16 @@ internal class ChromiumLocation(
                 Entry(url, Document(url, share))
             }
         if (prior?.url == url && prior.document === incoming.document) return null
+        if (edited) prior?.document?.edited = true
         displayed = incoming
-        return Commit(incoming.document.share, prior?.document === incoming.document)
+        val restored = restoring === incoming.document
+        restoring = null
+        return Commit(
+            incoming.document.share,
+            prior?.document === incoming.document,
+            restored,
+            restored && incoming.document.edited,
+        )
     }
 
     fun belongs(url: String, visible: String): Boolean {

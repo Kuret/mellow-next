@@ -88,11 +88,37 @@ class ChromiumLocationTest {
         locations.completed(step, false, true, page = separate)
         assertEquals(ChromiumLocation.Commit(true, false), locations.visible(step))
         locations.completed(step, false, true, page = receipt, traversal = true)
-        assertEquals(ChromiumLocation.Commit(false, false), locations.visible(step))
+        assertEquals(
+            ChromiumLocation.Commit(false, false, restored = true),
+            locations.visible(step),
+        )
         locations.completed(review, true, true, page = receipt)
         assertEquals(ChromiumLocation.Commit(false, true), locations.visible(review))
         locations.completed(step, false, false, page = separate, traversal = true)
-        assertEquals(ChromiumLocation.Commit(true, false), locations.visible(step))
+        assertEquals(ChromiumLocation.Commit(true, false, restored = true), locations.visible(step))
+    }
+
+    @Test
+    fun aRestoredDraftSurvivesAnInlineRewriteWithoutAPageStart() {
+        val form = Any()
+        val second = Any()
+        locations.completed(url, false, true, page = form)
+        locations.visible(url)
+        locations.completed(step, false, true, page = second)
+        locations.visible(step, edited = true)
+        locations.completed(url, false, false, page = form, traversal = true)
+        locations.completed(review, true, false, page = form)
+        assertNull(locations.visible(url))
+        assertEquals(
+            ChromiumLocation.Commit(true, false, restored = true, edited = true),
+            locations.visible(review, failed = true),
+        )
+        locations.completed(url, true, false, page = form)
+        assertEquals(ChromiumLocation.Commit(true, true), locations.visible(url))
+        locations.completed(step, false, false, page = second, traversal = true)
+        assertEquals(ChromiumLocation.Commit(true, false, restored = true), locations.visible(step))
+        locations.completed(url, false, true, page = Any())
+        assertNull(locations.visible(url, failed = true))
     }
 
     @Test

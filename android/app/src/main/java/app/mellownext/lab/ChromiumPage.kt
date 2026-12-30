@@ -236,20 +236,22 @@ internal class ChromiumPage(
         page.forward = view.canGoForward()
     }
 
-    private fun commit(view: WebView, url: String?) {
-        if (
-            closed ||
-                page.failure != null ||
-                url == null ||
-                view.url != url ||
-                webAddress(url) == null
-        )
-            return
-        val update = locations.visible(url) ?: return
+    private fun commit(view: WebView, url: String?): Boolean {
+        if (closed || url == null || view.url != url || webAddress(url) == null) return false
+        val update = locations.visible(url, page.edited, page.failure != null) ?: return false
+        if (update.restored && !page.loading) page.started()
         committed = url
         document = url
         page.committed(url, update.share, update.sameDocument)
         history(view)
+        // WebView omits onPageFinished on a cache hit. Mark the edit after
+        // committing, so a peer close can still recover the restored draft.
+        if (update.restored) {
+            if (update.edited) page.userInput()
+            page.named(url, view.title)
+            page.finished(true)
+        }
+        return update.restored
     }
 
     private inner class Navigation : WebViewClient() {
@@ -281,7 +283,7 @@ internal class ChromiumPage(
             if (closed) return
             page.started()
             document = url.orEmpty()
-            locations.started()
+            locations.started(page.edited)
             committed = null
         }
 
@@ -293,7 +295,7 @@ internal class ChromiumPage(
             if (closed) return
             history(view)
             val previous = committed
-            commit(view, url)
+            if (commit(view, url)) return
             if (
                 !page.loading &&
                     page.failure == null &&
@@ -309,7 +311,7 @@ internal class ChromiumPage(
         override fun onPageFinished(view: WebView, url: String?) {
             if (closed || url == null) return
             val visible = view.url ?: return
-            if (visible == url) commit(view, url)
+            if (visible == url && commit(view, url)) return
             if (!locations.belongs(url, visible)) return
             if (page.failure == null && visible == committed) {
                 page.named(visible, view.title)
