@@ -225,6 +225,29 @@ On the Linux release host, use [osslsigncode](https://github.com/mtrojnar/osslsi
 
 The [release check](../scripts/release_windows.py) requires a single verified signature from that certificate and a verified SHA-256 timestamp on each of the ten files. It also checks the vendor binaries, the build number, channel and exact public update root before signing the update metadata.
 
+### Sign the Mac app
+
+Use a Mac with Xcode, Python 3.11 or newer and a [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates). Set all four [release variables](#prepare-a-channel), select `stable` and build a fresh [Mac app with both engines](APPLE.md#mac) for one architecture. Set `APP` to the full path of `Mellow Next.app`, `STAGE` to a new private directory, `TEAM` to the ten-character Team ID and `IDENTITY` to the full Developer ID Application signing identity from Keychain.
+
+```sh
+python3 scripts/sign-macos.py prepare --app "$APP" --stage "$STAGE" \
+  --identity "$IDENTITY" --team "$TEAM" --root "$MELLOW_RELEASE_ROOT" \
+  --build "$MELLOW_RELEASE_BUILD"
+```
+
+The [signing script](../scripts/sign-macos.py) works on a copy. It checks the build, update root and architecture, then [signs nested code first](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac) with the hardened runtime and secure timestamps. The [Chromium renderer and GPU helpers](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/docs/code_signing.md#choose-entitlements) and four Gecko processes receive the JIT entitlement. The browser shell receives no extra entitlements. Each signature must match the [Developer ID requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) for your team.
+
+The script leaves `For-notarization.zip` in the staging directory. It does not submit the archive. When the build is approved for external submission, [send that ZIP to Apple](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) with `xcrun notarytool` and a Keychain profile. Keep the staged app unchanged. Once Apple accepts the submission, run the following command on the signing Mac.
+
+```sh
+python3 scripts/sign-macos.py finish --stage "$STAGE" --team "$TEAM" \
+  --root "$MELLOW_RELEASE_ROOT" --build "$MELLOW_RELEASE_BUILD"
+```
+
+This attaches Apple’s ticket, creates the release ZIP and extracts a fresh copy. The script rechecks the signatures, validates the ticket and runs `syspolicy_check distribution` on that copy. Record the printed SHA-256 digest in the trusted release records, separate from the ZIP. Test startup, both sandboxes and both engines on the target Mac.
+
+On the [release host](#prepare-a-channel), use the final ZIP with `--channel stable`. Pass the recorded digest with `--macos-arm64-sha256` for Apple Silicon or `--macos-x64-sha256` for Intel. The release host checks the digest, architecture, build and update root. Only the Mac performs Apple’s trust checks. Keep the local ad hoc builds for testing.
+
 ### Verify an archive from the command line
 
 Use `mellow-update` on a trusted machine for desktop, Android or relay packages. Keep the same state directory between runs. Change `--repository "$STAGING/preview-120"` to `--url "$MELLOW_RELEASE_URL"` to check an HTTPS mirror.

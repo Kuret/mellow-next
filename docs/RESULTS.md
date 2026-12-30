@@ -27,6 +27,8 @@ Rust tests on Linux rejected a renderer with the wrong parent, an executable in 
 
 The packaging run recorded the signing commands. A Mac still needs to [build and sign the app](APPLE.md#mac), launch a sandboxed renderer and check keyboard input, sign-in focus and linked input.
 
+The [Mac release rehearsal](UPDATES.md#sign-the-mac-app) inspected 31 code items per architecture on Linux. It used the real Chromium frameworks and Gecko runtime with small Mach-O test programs in place of the Mac browser and Chromium launchers. Both packages passed architecture, update settings, file digest and uBlock Origin checks after extraction. The test recorded the calls to Apple’s signing and assessment tools. Developer ID signing, notarization, Gatekeeper and both running engines still need a Mac.
+
 ## Mac WebKit site data
 
 The [Mac site data test](BUILD.md#mac-webkit-site-data) passed Rust type checks for both Mac architectures. On Linux, two test processes used the same local port in succession and derived the same test store identifiers. Checking the actual WebKit stores still requires macOS 14 or later. On the Mac, WebKit is still limited to disposable comparisons.
