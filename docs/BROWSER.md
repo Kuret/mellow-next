@@ -112,7 +112,7 @@ Open **Rendering engine** on desktop or Android, or **Tab engine** on iPhone or 
 | Build | Local engines and filtering |
 |---|---|
 | Linux and Windows | Chromium through CEF by default. If Gecko is installed, choose it for full uBlock Origin. The [optional engines on Linux](#optional-engines-on-linux) include Chromium with full uBlock Origin and WebKit when available. |
-| macOS | Chromium through CEF. The optional Gecko build includes full uBlock Origin. A [separate build option](APPLE.md#compare-webkit-with-chromium-or-gecko) adds WebKit for linked input only. All three need native Mac testing. |
+| macOS | Chromium through CEF. The optional Gecko build includes full uBlock Origin. Choose the [WebKit test build](APPLE.md#try-webkit-in-tabs-and-splits) for tabs and splits, or enable WebKit just for [linked comparisons](APPLE.md#compare-webkit-with-chromium-or-gecko). All three need native Mac testing. |
 | Android | GeckoView by default in ordinary Spaces. Passwordless isolated Spaces default to Chromium when WebView supports named profiles. Open **Page protections** to install the signed uBlock Origin extension. Chromium requires Android System WebView with named profiles. |
 | iOS and iPadOS | WKWebView with WebKit content rules. The device keeps other requested engines in the shared model. |
 

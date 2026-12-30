@@ -421,6 +421,12 @@ codesign --verify --deep --strict "$app"
 
 The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2/mac/en-US/) provides the Intel and Apple Silicon binaries. The [builder](../helpers/gecko/build.py) verifies the image against its pinned [SHA-512 digest](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA512SUMS) and stages a private renderer without the Firefox updater. Only Mellow Next registers for web links. The [inside-out signing order](https://developer.apple.com/library/archive/technotes/tn2206/_index.html) uses local ad hoc signatures. Native signing, sandbox behavior and rendering still need a Mac.
 
+### Mac WebKit tabs
+
+The [optional Mac tab build](APPLE.md#try-webkit-in-tabs-and-splits) mounts a native WKWebView in each WebKit pane. AppKit handles selection, scrolling and text input. A switch keeps the previous engine until the new one reports a version, commits a GET and renders a one-point snapshot. Mellow discards the snapshot immediately.
+
+The tab check creates two fresh named stores and a temporary one. It verifies that a live tab prevents deletion, that sibling tabs share a session and that separate Spaces keep their own cookies and storage. It also checks the renderer response, filtering setup, an in-page address change and rejection of an insecure address. The check runs without a window. Verify visible input and locking separately.
+
 ### Mac WebKit site data
 
 The [site data check](APPLE.md#check-webkit-site-data) runs in the same optional build as the comparison. Two processes take turns serving the same page on the same local port. If either process can’t bind the port, the test stops. A different port would change the origin.

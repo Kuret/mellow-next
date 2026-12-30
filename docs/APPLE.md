@@ -41,6 +41,23 @@ Look for each engine’s page and site data results and the two sandbox flags. T
 
 With Xcode 26 or newer, the source archive also lets you try the [Ladybird native check](LADYBIRD.md#native-check) and [compare the built-in trail guide](LADYBIRD.md#compare-the-built-in-trail-guide) with Chromium. For a comparison with the system WebKit, run `python3 scripts/ladybird-local.py --guide --engines Ladybird WebKit`. The Chromium and WebKit comparisons use a separate build and temporary profiles. The native check and both comparisons still need a native Mac run.
 
+### Try WebKit in tabs and splits
+
+This option is for local Mac testing on macOS 14 or newer. Use a fresh Mellow Next profile and test sites you control. It also enables [linked comparisons](#compare-webkit-with-chromium-or-gecko). For linked comparisons only, use `MELLOW_WITH_WEBKIT=1`.
+
+```sh
+MELLOW_WITH_WEBKIT_TABS=1 scripts/desktop-lab.sh scripts/macos-app.sh
+app="/path/to/Mellow Next.app"
+"$app/Contents/MacOS/mellow-desktop" --check-webkit-tabs
+"$app/Contents/MacOS/mellow-desktop" --check-webkit-sites
+```
+
+Use the app path printed by the builder. Both checks run without a relay. The first opens local pages in WebKit tabs, tests storage across tabs, reloads a page and checks an in-page address change. It must remove both test stores. The second [tests a restart](#check-webkit-site-data).
+
+Open the app and press **⌘E** to switch a tab to WebKit. Try it next to Chromium in a split. Click in each pane, scroll, type accented text and check **⌘L**, **⌘T** and **⌘W** while the page has focus. Type a draft in WebKit, close that tab from another device and check the local recovery copy. Lock an isolated Space and verify that no page or audio remains.
+
+Use HTTPS or a local test server on `127.0.0.1` or `[::1]`. Local pages stay on that origin. WebKit allows GET requests and blocks form submissions, downloads, uploads, new windows and media capture. Blocking uses WebKit content rules. Reload after changing protection. Muting pauses playback. Full-screen video, extension controls and the browser’s sign-in mode are unavailable in WebKit tabs.
+
 ### Check WebKit site data
 
 On macOS 14 or newer, add `MELLOW_WITH_WEBKIT=1` to the Mac build command. Set `app` to the path the builder printed.

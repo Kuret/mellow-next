@@ -30,9 +30,15 @@ The packaging run recorded the signing commands. A Mac still needs to [build and
 
 The [Mac release rehearsal](UPDATES.md#sign-the-mac-app) inspected 31 code items per architecture on Linux. It used the real Chromium frameworks and Gecko runtime with small Mach-O test programs in place of the Mac browser and Chromium launchers. Both packages passed architecture, update settings, file digest and uBlock Origin checks after extraction. The test recorded the calls to Apple’s signing and assessment tools. Developer ID signing, notarization, Gatekeeper and both running engines still need a Mac.
 
+## Mac WebKit tabs
+
+The [optional Mac tab build](APPLE.md#try-webkit-in-tabs-and-splits) passed Clippy for Apple Silicon and Intel from Linux. Linux tests covered navigation policy, pending edits, history changes, the engine switch and clearing a retired store after an interrupted attempt. They also checked that Mac shortcuts leave copy, paste and undo to the focused view. The build script selected the expected feature and network settings for all four combinations of WebKit flags.
+
+The Mac app and both native checks still need to run on macOS. In particular, check keyboard focus across panes and confirm that a hidden WebKit tab can produce its first snapshot during an engine switch before the old page closes.
+
 ## Mac WebKit site data
 
-The [Mac site data test](BUILD.md#mac-webkit-site-data) passed Rust type checks for both Mac architectures. On Linux, two test processes used the same local port in succession and derived the same test store identifiers. Checking the actual WebKit stores still requires macOS 14 or later. On the Mac, WebKit is still limited to disposable comparisons.
+The [Mac site data test](BUILD.md#mac-webkit-site-data) passed Rust type checks for both Mac architectures. On Linux, two test processes used the same local port in succession and derived the same test store identifiers. Checking the actual WebKit stores still requires macOS 14 or later.
 
 ## Mac WebKit comparison
 
