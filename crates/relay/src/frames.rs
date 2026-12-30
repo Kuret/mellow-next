@@ -409,6 +409,54 @@ mod tests {
     }
 
     #[test]
+    fn stop_restart_and_expire_drop_a_pending_final_draw() {
+        let bus = Hub::new();
+        let notices = bus.tx.subscribe();
+        let now = Instant::now();
+        let root = stream();
+        let device = Id::new_v4();
+        let burst = |run| {
+            let mut view = Check::start(&bus, run, root, device, 11, now);
+            let first = view.report(run, 12, 12, now).unwrap();
+            assert_eq!(first.seq, 12);
+            assert!(view.report(run, 13, 13, now).is_none());
+            assert_eq!(view.pending, Some(13));
+            view
+        };
+
+        let run = Id::new_v4();
+        let mut active = Some(burst(run));
+        Check::expire(&mut active, now);
+        assert_eq!(active.as_ref().and_then(|check| check.pending), Some(13));
+        Check::expire(&mut active, now + LIFETIME);
+        assert!(active.is_none());
+        assert!(notices.is_empty());
+
+        let mut active = Some(burst(run));
+        receive(&mut active, &bus, Request::Stop, root, device, 13);
+        assert!(active.is_none());
+        assert!(notices.is_empty());
+
+        let mut active = Some(burst(run));
+        let restarted = Id::new_v4();
+        assert_eq!(
+            receive(
+                &mut active,
+                &bus,
+                Request::Start(restarted),
+                root,
+                device,
+                13
+            ),
+            Some(Reply::Started(restarted))
+        );
+        let check = active.as_ref().unwrap();
+        assert_eq!(check.run, restarted);
+        assert!(check.pending.is_none());
+        assert!(notices.is_empty());
+    }
+
+    #[test]
     fn replies_stay_on_the_exact_author_revision_even_after_retries() {
         let bus = Hub::new();
         let now = Instant::now();
