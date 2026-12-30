@@ -5458,15 +5458,38 @@ def exercise_incoming(root, mixed):
             wait("clean window close", lambda client=window: not client.get())
 
 
-def exercise_zen(root, mixed):
+def zen_files(root, source, separate):
+    snapshot = root / "zen-sessions.json"
+    files = {}
+    if separate:
+        # A previous session can be older than the sidebar snapshot. Both
+        # windows remember the same tabs, in addition to the current pins.
+        old = {"windows": [source.copy(), source.copy()], "session": {"lastUpdate": 1798603200000}}
+        files[root / "open tabs.json"] = json.dumps(old)
+        source = dict(source, tabs=source["tabs"][:1], lastCollected=1798675200000)
+        source.pop("splitViewData", None)
+    files[snapshot] = json.dumps(source)
+    for path, content in files.items():
+        path.write_text(content)
+    return files
+
+
+def zen_frame(window, name):
+    if folder := os.getenv("MELLOW_ZEN_SCREENS"):
+        rect = window.get()["rect"]
+        checked(
+            "grim", "-g", f"{rect['x']},0 {WIDTH}x{rect['height']}",
+            str(Path(folder) / f"{name}.png"),
+        )
+
+
+def exercise_zen(root, mixed, separate=False):
     with (
         site() as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
     ):
         source = (ROOT / "crates/lab/src/trial/zen.json").read_text()
-        data = source.replace("@ORIGIN@", base)
-        snapshot = root / "example.json"
-        snapshot.write_text(data)
+        files = zen_files(root, json.loads(source.replace("@ORIGIN@", base)), separate)
 
         def launch(i, review=False):
             return start(
@@ -5476,7 +5499,7 @@ def exercise_zen(root, mixed):
                 root / f"db-{i}",
                 "--profile",
                 db / f"peer-{i}.mellow.json",
-                *(["--import-zen", snapshot] if review else []),
+                *(["--import-zen", *files] if review else []),
             )
 
         first = launch(1, True)
@@ -5488,6 +5511,7 @@ def exercise_zen(root, mixed):
         right.title(EMPTY)
         time.sleep(0.45)
         left.focus()
+        zen_frame(left, "pair" if separate else "snapshot")
         # Enter by itself and a browser shortcut must not accept the review
         # or reach the underlying page. Neither peer may load a site.
         checked("wtype", "-s", "75", "-k", "Return", "-s", "200")
@@ -5501,7 +5525,7 @@ def exercise_zen(root, mixed):
         key("Return")
         time.sleep(0.6)
         assert not requests, requests
-        assert snapshot.read_text() == data
+        assert all(path.read_text() == data for path, data in files.items())
         left.title(EMPTY)
         right.title(EMPTY)
         right.focus()
@@ -5533,13 +5557,14 @@ def exercise_zen(root, mixed):
         restored = Window(launch(2, True))
         restored.focus()
         time.sleep(0.6)
+        zen_frame(restored, "pair-repeat" if separate else "snapshot-repeat")
         key("Return")
         checked("wtype", "-s", "120", "-k", "Escape", "-s", "130")
         assert requests == history, (requests, history)
         key("1")
         restored.pixel(BLUE)
         assert visits["/lake?west"] == 2, visits
-        assert snapshot.read_text() == data
+        assert all(path.read_text() == data for path, data in files.items())
         print(
             "Reviewing the same snapshot on the second device preserves the chosen URL and leaves the source untouched."
         )
@@ -5875,7 +5900,7 @@ def no_protected_view():
     )
 
 
-def exercise_zen_private(root, mixed):
+def exercise_zen_private(root, mixed, separate=False):
     with (
         site() as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
@@ -5899,9 +5924,7 @@ def exercise_zen_private(root, mixed):
                 },
             ],
         }
-        data = json.dumps(source)
-        snapshot = root / "container.json"
-        snapshot.write_text(data)
+        files = zen_files(root, source, separate)
 
         def launch(i):
             return start(
@@ -5912,7 +5935,7 @@ def exercise_zen_private(root, mixed):
                 "--profile",
                 db / f"peer-{i}.mellow.json",
                 "--import-zen",
-                snapshot,
+                *reversed(files),
             )
 
         first = launch(1)
@@ -5943,6 +5966,7 @@ def exercise_zen_private(root, mixed):
         key("1")
         left.title(EMPTY)
         assert not visits["/ridge"], visits
+        assert all(path.read_text() == data for path, data in files.items())
         print(
             "The locked Zen Space opens only in the new protected Space. The container is not imported."
         )
@@ -5977,7 +6001,7 @@ def exercise_zen_private(root, mixed):
             peer.title(EMPTY)
         assert requests == before, requests
         assert visits["/ridge"] == 1, visits
-        assert snapshot.read_text() == data
+        assert all(path.read_text() == data for path, data in files.items())
         for path in [*db.rglob("*.sqlite*"), *root.glob("db-*/**/*.sqlite*")]:
             raw = path.read_bytes()
             for secret in [
@@ -5992,6 +6016,13 @@ def exercise_zen_private(root, mixed):
         print(
             "A second device can add one container after unlocking. Neither ordinary sidebar can reopen these pages."
         )
+
+
+def exercise_zen_pair(root, mixed):
+    for run in (exercise_zen, exercise_zen_private):
+        trial = root / run.__name__
+        trial.mkdir(mode=0o700)
+        run(trial, mixed, separate=True)
 
 
 def exercise_session_lock(root, mixed):
@@ -6428,6 +6459,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--large", action="store_true", help="navigate 10,000 imported tabs"
     )
+    mode.add_argument("--zen-pair", action="store_true", help="review a Zen snapshot with an open tabs file")
     mode.add_argument("--zen", action="store_true", help="exercise one-way Zen import")
     mode.add_argument(
         "--zen-private",
@@ -6545,6 +6577,8 @@ if __name__ == "__main__":
             if args.protected
             else exercise_large
             if args.large
+            else exercise_zen_pair
+            if args.zen_pair
             else exercise_zen_private
             if args.zen_private
             else exercise_zen
