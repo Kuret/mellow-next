@@ -359,6 +359,77 @@ class MobileWindowTest {
     }
 
     @Test
+    fun ctrlWDoesNotCloseTabBehindPagePrompts() =
+        window(factory = { Surface() }) {
+            compose.runOnIdle {
+                open("https://lake.test/path")
+                runBlocking { drain() }
+            }
+            compose.runOnIdle {
+                val page = current!!
+                page.committed(page.url, true)
+                page.finished(true)
+                runBlocking { drain() }
+                val id = selected
+                val ctrlW =
+                    android.view.KeyEvent(
+                        1L,
+                        3L,
+                        android.view.KeyEvent.ACTION_DOWN,
+                        android.view.KeyEvent.KEYCODE_W,
+                        0,
+                        android.view.KeyEvent.META_CTRL_ON,
+                    )
+                fun stillOpen() {
+                    assertTrue(shortcut(ctrlW))
+                    runBlocking { drain() }
+                    assertEquals(id, selected)
+                    assertNotNull(core.currentVisit(id))
+                }
+
+                assertNotNull(page.questions.offer(QuestionKind.Confirm, page.url, "Continue?") {})
+                stillOpen()
+                assertNotNull(page.questions.current)
+                page.questions.cancel()
+
+                assertTrue(page.links.offer("https://other.test/"))
+                stillOpen()
+                assertNotNull(page.links.current)
+                assertTrue(back())
+                assertNull(page.links.current)
+
+                page.uploads.userGesture()
+                assertNotNull(page.uploads.offer(false) {})
+                stillOpen()
+                assertNotNull(page.uploads.current)
+                page.uploads.cancel()
+
+                val response =
+                    org.mozilla.geckoview.WebResponse.Builder("https://lake.test/file.txt")
+                        .statusCode(200)
+                        .body("file".byteInputStream())
+                        .build()
+                downloads.offer(page, response)
+                assertEquals(SavePhase.Review, downloads.active?.phase)
+                stillOpen()
+                assertNotNull(downloads.active)
+                downloads.cancel()
+
+                choosingLink = true
+                stillOpen()
+                choosingLink = false
+
+                show(Card.Settings)
+                assertTrue(shortcut(ctrlW))
+                assertNull(sheet)
+                assertEquals(id, selected)
+                assertTrue(shortcut(ctrlW))
+                runBlocking { drain() }
+                assertNull(core.currentVisit(id))
+            }
+        }
+
+    @Test
     fun pageRepliesNeverEnterFinderOrHistory() =
         window(factory = { Surface() }) {
             compose.runOnIdle {

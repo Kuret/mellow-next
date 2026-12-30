@@ -39,6 +39,13 @@ internal fun MobileComparison.leaderShortcut(event: KeyEvent): Boolean {
     return true
 }
 
+private fun BrowserState.promptCoversPage() =
+    choosingLink ||
+        current?.links?.current != null ||
+        current?.questions?.current != null ||
+        current?.uploads?.current != null ||
+        downloads.active?.phase == SavePhase.Review
+
 internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
     val state = this
     comparing?.let { pair ->
@@ -66,8 +73,10 @@ internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
                 KeyEvent.KEYCODE_K -> state.show(if (state.row != null) Card.Address else Card.New)
                 KeyEvent.KEYCODE_F -> state.show(Card.Find)
                 KeyEvent.KEYCODE_H -> state.show(Card.History)
-                KeyEvent.KEYCODE_W ->
+                KeyEvent.KEYCODE_W -> {
+                    if (state.promptCoversPage()) return true
                     if (state.sheet != null) state.dismiss() else state.closeTab(state.selected)
+                }
                 KeyEvent.KEYCODE_N ->
                     state.show(
                         if (event.isShiftPressed) Card.NewSpace else Card.NewFolder,
@@ -78,11 +87,7 @@ internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
                     if (
                         !event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) ||
                             state.sheet != null ||
-                            state.choosingLink ||
-                            state.current?.links?.current != null ||
-                            state.current?.questions?.current != null ||
-                            state.current?.uploads?.current != null ||
-                            state.downloads.active?.phase == SavePhase.Review
+                            state.promptCoversPage()
                     )
                         return false
                     val spaces = state.visibleSpaces()
