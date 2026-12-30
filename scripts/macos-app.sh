@@ -10,7 +10,9 @@ fi
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
 # The system's Bash 3.2 treats an empty array as unset under nounset.
 build_args=(build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay)
-if [[ ${MELLOW_WITH_WEBKIT:-0} == 1 ]]; then
+if [[ ${MELLOW_WITH_WEBKIT_TABS:-0} == 1 ]]; then
+    build_args+=(--features mellow-desktop/mac-webkit-tabs)
+elif [[ ${MELLOW_WITH_WEBKIT:-0} == 1 ]]; then
     build_args+=(--features mellow-desktop/mac-webkit)
 fi
 cargo "${build_args[@]}"
@@ -23,7 +25,7 @@ cp artwork/lucide/LICENSE "$contents/Resources/Credits/lucide-license.txt"
 cp crates/address/data/adaway.txt crates/blocking/data/{NOTICE.txt,MPL-2.0.txt,easylist.txt.gz,easyprivacy.txt.gz} "$contents/Resources/Credits/"
 cp target/release/mellow-{desktop,lab,relay} "$contents/MacOS/"
 cp artwork/Info.plist "$contents/Info.plist"
-if [[ ${MELLOW_WITH_WEBKIT:-0} != 1 ]]; then
+if [[ ${MELLOW_WITH_WEBKIT:-0} != 1 && ${MELLOW_WITH_WEBKIT_TABS:-0} != 1 ]]; then
     plutil -remove NSAppTransportSecurity "$contents/Info.plist"
 fi
 plutil -lint "$contents/Info.plist"
