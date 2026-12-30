@@ -32,12 +32,11 @@ enum ZenTransfer: Sendable {
   case previous(Sidebar)
   case problem(String)
 
-  private static func source(_ url: URL, limit: Int) throws -> Data {
-    guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
-    #if canImport(Darwin)
-      let scoped = url.startAccessingSecurityScopedResource()
-      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-    #endif
+  private static func bounded(_ selected: URL, limit: Int) throws -> Data {
+    // The same reference is read again in a protected Space. Its size must
+    // not come from the earlier read.
+    var url = selected
+    url.removeAllCachedResourceValues()
     let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
     guard info.isRegularFile == true else { throw CocoaError(.fileReadCorruptFile) }
     if let size = info.fileSize, size > limit { throw CocoaError(.fileReadTooLarge) }
@@ -54,6 +53,28 @@ enum ZenTransfer: Sendable {
       throw CocoaError(.fileReadTooLarge)
     }
     return data
+  }
+
+  // Files can return a document that another app or a file provider still
+  // owns. Read it under its own scope and a coordinated claim.
+  private static func source(_ url: URL, limit: Int) throws -> Data {
+    guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+    #if canImport(Darwin)
+      let scoped = url.startAccessingSecurityScopedResource()
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+      var failure: NSError?
+      var result: Result<Data, Error>?
+      NSFileCoordinator(filePresenter: nil).coordinate(
+        readingItemAt: url, options: [], error: &failure
+      ) { current in
+        result = Result { try bounded(current, limit: limit) }
+      }
+      if let failure { throw failure }
+      guard let result else { throw CocoaError(.fileReadUnknown) }
+      return try result.get()
+    #else
+      return try bounded(url, limit: limit)
+    #endif
   }
 
   static func read(_ url: URL, session: Session) -> ZenTransfer {
