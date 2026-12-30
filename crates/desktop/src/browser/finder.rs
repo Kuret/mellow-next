@@ -99,7 +99,7 @@ impl Browser {
                 .chain(
                     self.items(&Panel::About)
                         .into_iter()
-                        .filter(|e| matches!(e.op, Op::Menu(Panel::EngineChecks))),
+                        .filter(|e| matches!(e.op, Op::Menu(Panel::EngineChecks) | Op::Copy(_))),
                 )
                 .chain(self.items(&Panel::Protection).into_iter().filter(|e| {
                     matches!(

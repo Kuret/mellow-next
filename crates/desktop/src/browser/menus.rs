@@ -1097,6 +1097,15 @@ impl Browser {
                     });
                     v.extend(self.updates.entry());
                 }
+                let version = mellow_session::build_label();
+                v.push(
+                    Item::new(
+                        "copy",
+                        format!("Version {version}"),
+                        Op::Copy(format!("Mellow Next {version}")),
+                    )
+                    .hint("Copy"),
+                );
                 v.push(Item::new("settings", "Settings", Menu(Settings)));
             }
             LinkedEngines(id, revision) => {

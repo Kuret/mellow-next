@@ -708,6 +708,15 @@ def exercise_engine_checks(root, mixed):
             ).stdout.decode()
             return label in re.sub("[^a-z]", "", text.lower())
 
+        expected = checked(str(BIN / "mellow-desktop"), "--version").strip()
+        key("l", value="> version")
+        enter()
+        wait(
+            "copy browser version",
+            lambda: sp.run(
+                ["wl-paste", "--no-newline"], capture_output=True, timeout=4, check=False,
+            ).stdout == expected,
+        )
         key("l", value="> check engines")
         enter()
         wait("disposable profile", lambda: renderer_children(first, cef) - original)
