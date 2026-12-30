@@ -35,7 +35,7 @@ REQUIRED = {
 
 
 def fingerprint(value):
-    """Allow a 32-byte keytool fingerprint or the plain apksigner format."""
+    """Allow a SHA-256 fingerprint with or without colons."""
     if not re.fullmatch(
         r"[a-fA-F0-9]{64}|(?:[a-fA-F0-9]{2}:){31}[a-fA-F0-9]{2}", value
     ):
@@ -81,7 +81,7 @@ def stable_manifest(xml, build):
         app.get(ANDROID + key, "false") != "false" for key in ("debuggable", "testOnly")
     ):
         raise ValueError(
-            "Stable releases need an APK built without debug or test mode."
+            "Stable releases need an APK built without debug or test-only mode."
         )
     if app.get(ANDROID + "allowBackup") != "false":
         raise ValueError("Disable Android backup for the release build.")

@@ -125,10 +125,10 @@ def exercise(work):
 
     verify(apk, "missing-pin", None, "--android-cert-sha256")
     verify(apk, "wrong-pin", "00" * 32, "signing certificate")
-    verify(debug, "debug-build", pin, "debug or test mode")
+    verify(debug, "debug-build", pin, "debug or test-only mode")
     verify(apk, "wrong-root", pin, "release root", Authority(work / "other"))
     print(
-        "Rejected a missing pin, a different signer, a debug APK and a different release root."
+        "Rejected a missing fingerprint, a different signer, a debug APK and a different public root."
     )
     verify(apk, "signed", pin)
     print("Verified the signed Android release for ARM64 and x86-64.")
