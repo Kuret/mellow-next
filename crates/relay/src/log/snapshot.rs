@@ -64,11 +64,15 @@ impl Log {
             .filter(|dir| !dir.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let private = tempfile::NamedTempFile::new_in(dir)?.into_temp_path();
-        self.db.backup(
+        // Keep one WAL snapshot across SQLite's incremental backup steps. A
+        // steady stream of edits must not restart the copy indefinitely.
+        let source = self.db.unchecked_transaction()?;
+        source.backup(
             rusqlite::MAIN_DB,
             &private,
             None::<fn(rusqlite::backup::Progress)>,
         )?;
+        source.commit()?;
         {
             // The backup API can copy WAL mode from the live database.
             let db = Connection::open_with_flags(&private, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
