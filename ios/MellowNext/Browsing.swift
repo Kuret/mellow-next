@@ -346,6 +346,11 @@ final class Browsing {
     if selected.isEmpty { return [] }
     return layout?.project(selected, wide: wide) ?? [selected]
   }
+  // A pair projected from a larger grid has no divider of its own.
+  var visibleDivider: Region? {
+    guard let layout, layout.panes.count == 2, panes.count == 2 else { return nil }
+    return layout.dividers.first
+  }
   var docked: Bool { wide && !prefs.compact }
 
   func watchSidebar(_ enabled: Bool) {

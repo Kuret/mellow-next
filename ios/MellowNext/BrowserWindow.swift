@@ -58,25 +58,24 @@ private struct PageView: View {
   }
 }
 
-private struct PairView: View {
+private struct PaneGroup: View {
   let browser: Browsing
-  let first: String
-  let second: String
-  let split: Layout
+  let keys: [String]
   @Environment(\.look) private var look
   @State private var initial: Layout?
   @GestureState private var dragging: CGFloat?
 
-  private var divider: Region? { split.panes.count == 2 ? split.dividers.first : nil }
-
-  @ViewBuilder private func pane(_ key: String) -> some View {
-    let frame = RoundedRectangle(cornerRadius: 11, style: .continuous)
-    PageView(browser: browser, id: key).clipShape(frame)
-      .overlay(
-        frame.stroke(
-          browser.selected == key ? look.accent : look.edge,
-          lineWidth: browser.selected == key ? 1.6 : 0.6
-        ).allowsHitTesting(false))
+  private func pane(_ key: String) -> some View {
+    let frame = RoundedRectangle(cornerRadius: keys.count == 2 ? 11 : 0, style: .continuous)
+    return PageView(browser: browser, id: key).clipShape(frame)
+      .overlay {
+        if keys.count == 2 {
+          frame.stroke(
+            browser.selected == key ? look.accent : look.edge,
+            lineWidth: browser.selected == key ? 1.6 : 0.6
+          ).allowsHitTesting(false)
+        }
+      }
   }
 
   private func resize(_ layout: Layout, by translation: CGFloat, range: CGFloat) -> CGFloat {
@@ -84,8 +83,9 @@ private struct PairView: View {
     return min(max(old + translation / max(1, range), 0.16), 0.84)
   }
 
-  private func handle(stacked: Bool, range: CGFloat) -> some View {
-    Capsule().fill(look.sub.opacity(0.47))
+  private func handle(_ split: Layout, line: Region, range: CGFloat) -> some View {
+    let stacked = line.vertical
+    return Capsule().fill(look.sub.opacity(0.47))
       .frame(width: stacked ? 36 : 4, height: stacked ? 4 : 36)
       .frame(width: stacked ? 64 : 32, height: stacked ? 32 : 64)
       .contentShape(Rectangle())
@@ -111,7 +111,6 @@ private struct PairView: View {
       )
       .accessibilityLabel("Resize split")
       .accessibilityAdjustableAction { increment in
-        guard let line = divider else { return }
         let percent = UInt8(
           clamping: min(90, max(10, Int(line.firstPercent) + (increment == .increment ? 5 : -5))))
         let layout = split
@@ -125,30 +124,36 @@ private struct PairView: View {
 
   var body: some View {
     GeometryReader { area in
-      let stacked = divider?.vertical == true
-      let extent = (stacked ? area.size.height : area.size.width) - 9
-      let share: CGFloat =
-        divider == nil ? 0.5 : resize(initial ?? split, by: dragging ?? 0, range: extent)
-      let span = max(0, extent * share)
+      let split = browser.layout
+      let line = browser.visibleDivider
+      let stacked = line?.vertical == true
+      let extent = max(0, (stacked ? area.size.height : area.size.width) - 9)
+      let share = (initial ?? split).map { resize($0, by: dragging ?? 0, range: extent) } ?? 0.5
+      let span = extent * (line == nil ? 0.5 : share)
+      // Keep each web view in the same ForEach when a split changes, the
+      // iPad narrows or the other pane disappears during native video.
+      let layout =
+        stacked ? AnyLayout(VStackLayout(spacing: 9)) : AnyLayout(HStackLayout(spacing: 9))
       ZStack(alignment: .topLeading) {
-        if stacked {
-          VStack(spacing: 9) {
-            pane(first).frame(height: span)
-            pane(second)
-          }
-        } else {
-          HStack(spacing: 9) {
-            pane(first).frame(width: span)
-            pane(second)
+        layout {
+          ForEach(keys, id: \.self) { key in
+            let length: CGFloat? =
+              keys.count == 2 ? (key == keys.first ? span : extent - span) : nil
+            pane(key).frame(
+              width: stacked ? area.size.width : length,
+              height: stacked ? length : area.size.height)
           }
         }
-        if divider != nil {
-          handle(stacked: stacked, range: extent)
+        if let split, let line {
+          handle(split, line: line, range: extent)
             .position(
               x: stacked ? area.size.width * 0.5 : span + 4.5,
-              y: stacked ? span + 4.5 : area.size.height * 0.5)
+              y: stacked ? span + 4.5 : area.size.height * 0.5
+            )
+            .onDisappear { initial = nil }
         }
       }
+      .onChange(of: dragging == nil) { _, ended in if ended { initial = nil } }
     }
   }
 }
@@ -160,12 +165,10 @@ private struct CanvasView: View {
   var body: some View {
     let keys = browser.panes
     ZStack {
-      if keys.count == 2, let layout = browser.layout {
-        PairView(browser: browser, first: keys[0], second: keys[1], split: layout)
-      } else if let key = keys.first {
-        PageView(browser: browser, id: key)
-      } else {
+      if keys.isEmpty {
         Landing(browser: browser)
+      } else {
+        PaneGroup(browser: browser, keys: keys)
       }
     }
     .overlay(alignment: .topTrailing) {

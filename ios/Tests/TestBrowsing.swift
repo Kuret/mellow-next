@@ -620,6 +620,26 @@ private func exerciseCoveredPanes() async throws {
   let split = [first.id, second.id]
   precondition(browser.panes == split && leftVideo.showing && rightVideo.showing)
 
+  // A remote rearrangement changes the layout of the same two views.
+  let grid = browser.layout!
+  let line = browser.visibleDivider!
+  precondition(!line.vertical)
+  try session.setDivider(
+    grid: grid.gridId, expected: grid.revision, divider: line.id, percent: 35, stacked: true)
+  browser.refresh()
+  precondition(browser.visibleDivider?.firstPercent == 35 && browser.visibleDivider?.vertical == true)
+  _ = try session.perform(action: .swap, selected: first.id, value: "")
+  browser.refresh()
+  precondition(browser.panes == [second.id, first.id])
+  browser.wide = false
+  precondition(browser.panes == [first.id] && browser.visibleDivider == nil)
+  browser.wide = true
+  _ = try session.perform(action: .swap, selected: first.id, value: "")
+  browser.refresh()
+  precondition(browser.panes == split && browser.visibleDivider?.firstPercent == 35)
+  precondition(browser.pages[first.id] === left && browser.pages[second.id] === right)
+  precondition(leftVideo.fullScreenExits == 0 && rightVideo.fullScreenExits == 0)
+
   // A remount between resigning active and entering the background must
   // not restart a video, even if the device rotates in between.
   browser.present(false)
@@ -1875,6 +1895,9 @@ private func exerciseTabPositions() async throws {
   await browser.drain()
   precondition(browser.selected == extra.id && browser.layout?.panes.count == 3)
   precondition(browser.layout?.panes.map(\.tab) == [second.id, extra.id, link.id])
+  browser.wide = true
+  precondition(browser.panes.count == 2 && browser.visibleDivider == nil)
+  browser.wide = false
   browser.select(second.id)
   precondition(browser.splitDestination(source, on: second.id) == nil)
   browser.dock(source, on: target, edge: .top)
