@@ -443,6 +443,7 @@ impl Browser {
     ) -> Stateful<Div> {
         let rects = self.rectangles();
         self.scale = w.scale_factor();
+        self.resume_covered(&rects);
         let reading = self.can_read(w);
         for (id, page) in &mut self.pages {
             let shown = rects.iter().find(|(key, _)| key == id).map(|v| v.1);

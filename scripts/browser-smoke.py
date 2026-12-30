@@ -1921,13 +1921,29 @@ def exercise_fullscreen(
         with patch.dict(os.environ, primary, clear=True):
             # The other client can publish its own title for the same URL.
             verify(local_title=False)
+        key("1")
+        key("l", value=base + "/lake")
+        other.title("Lake journal · Mellow Next")
+        other.pixel(GECKO if mixed else BLUE, x=795)
+        with patch.dict(os.environ, primary, clear=True):
+            # A hidden pane should wait until the video gives it room again.
+            time.sleep(0.35)
+            verify(local_title=False)
+            assert visits["/lake"] == 1, visits
+            checked("wtype", "-k", "Escape")
+            native(False, width=WIDTH * 2)
+            left.pixel(GECKO if mixed else BLUE, x=WIDTH + 280)
+            assert visits["/lake"] == 2, visits
+            tap(390)
+            verify(local_title=False)
+        key("2")
         key("l", value=base + "/summit")
         other.title("Lookout · Mellow Next")
         with patch.dict(os.environ, primary, clear=True):
             native(False, width=WIDTH * 2)
             left.title("Lookout · Mellow Next")
             left.pixel("12d4e5", x=390, tolerance=7)
-            left.pixel(PLUM, x=WIDTH + 280)
+            left.pixel(GECKO if mixed else BLUE, x=WIDTH + 280)
             assert visits["/summit"] == 2, visits
             tap(390)
             verify()
@@ -1935,8 +1951,8 @@ def exercise_fullscreen(
     native(False, width=WIDTH * 2)
     left.title(EMPTY)
     key("1")
-    left.pixel(PLUM)
-    assert visits == {"/lookout": 3, "/ridge": 2, "/entry": 1, "/summit": 2}, visits
+    left.pixel(GECKO if mixed else BLUE)
+    assert visits == {"/lookout": 3, "/ridge": 2, "/entry": 1, "/lake": 2, "/summit": 2}, visits
     print("A remote navigation and close each ended full screen. The other pane stayed loaded.")
 
 

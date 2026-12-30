@@ -407,8 +407,10 @@ impl Browser {
                 continue;
             }
             page.cancel_switch(cx);
-            let live = (page.visible || *id == self.active) && !page.crashed();
+            let live = (page.visible || *id == self.active || self.presentation.covered(id))
+                && !page.crashed();
             if live && page.document.should_follow() {
+                self.presentation.defer_follow(id);
                 follow.insert(id.clone());
             }
             match change {
@@ -483,6 +485,8 @@ impl Browser {
         }
         self.refresh_switcher();
         self.layout = self.core.layout(self.active.clone());
+        self.presentation
+            .keep_panes(&self.active, self.layout.as_ref());
         if !follow.is_empty() {
             // Only replace an existing pane that is still on display. A peer
             // opening a background tab or adding a split starts no requests.
@@ -593,6 +597,7 @@ impl Browser {
     }
 
     fn drop_all(&mut self, cx: &mut Cx) {
+        self.presentation.forget_panes();
         self.checks.cancel();
         self.cancel_drag |= cx.has_active_drag();
         self.end_comparison(cx);

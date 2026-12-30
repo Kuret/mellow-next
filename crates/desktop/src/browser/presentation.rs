@@ -17,6 +17,44 @@ pub(super) struct Presentation {
     window: WindowMode,
     page: Option<Instant>,
     notice: Option<Instant>,
+    covered: Option<Covered>,
+}
+
+// Only neighbours that were already displaying a page can follow a
+// navigation on exit. A pane added by a peer has never been opened here.
+struct Covered {
+    owner: String,
+    grid: String,
+    live: HashSet<String>,
+    follow: HashSet<String>,
+}
+
+impl Presentation {
+    pub(super) fn forget_panes(&mut self) {
+        self.covered = None;
+    }
+
+    pub(super) fn covered(&self, id: &str) -> bool {
+        self.covered.as_ref().is_some_and(|c| c.live.contains(id))
+    }
+
+    pub(super) fn defer_follow(&mut self, id: &str) {
+        if let Some(c) = &mut self.covered
+            && c.live.contains(id)
+        {
+            c.follow.insert(id.to_owned());
+        }
+    }
+
+    pub(super) fn keep_panes(&mut self, owner: &str, layout: Option<&Layout>) {
+        let Some(c) = &mut self.covered else { return };
+        let Some(grid) = layout.filter(|g| g.grid_id == c.grid && owner == c.owner) else {
+            self.forget_panes();
+            return;
+        };
+        c.live.retain(|id| grid.panes.iter().any(|r| r.tab == *id));
+        c.follow.retain(|id| c.live.contains(id));
+    }
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -109,6 +147,28 @@ impl Browser {
         true
     }
 
+    pub(super) fn resume_covered(&mut self, rects: &[(String, Rect)]) {
+        if self.presenting() || self.presentation.covered.is_none() {
+            return;
+        }
+        self.presentation
+            .keep_panes(&self.active, self.layout.as_ref());
+        if let Some(c) = self.presentation.covered.take() {
+            if c.follow.is_empty() {
+                return;
+            }
+            if !self.core.can_resume_following() || self.core.revision() != self.revision {
+                self.presentation.covered = Some(c);
+                return;
+            }
+            for (id, bounds) in rects {
+                if c.follow.contains(id) && !self.pages.contains_key(id) {
+                    self.load_pane(id.clone(), *bounds, true);
+                }
+            }
+        }
+    }
+
     pub(super) fn update_presentation(&mut self, w: &Window) {
         let native = w.is_fullscreen();
         let now = Instant::now();
@@ -157,6 +217,24 @@ impl Browser {
             Action::None => (),
         }
         if self.presentation.page != requested {
+            if requested.is_some() && self.presentation.page.is_none() {
+                self.presentation.covered = self.layout.as_ref().map(|grid| Covered {
+                    owner: self.active.clone(),
+                    grid: grid.grid_id.clone(),
+                    live: grid
+                        .panes
+                        .iter()
+                        .filter(|r| {
+                            r.tab != self.active
+                                && self.pages.get(&r.tab).is_some_and(|p| {
+                                    p.visible && !p.crashed() && !p.document.detached()
+                                })
+                        })
+                        .map(|r| r.tab.clone())
+                        .collect(),
+                    follow: HashSet::new(),
+                });
+            }
             self.presentation.page = requested;
             self.presentation.notice = requested.map(|_| now);
         }
