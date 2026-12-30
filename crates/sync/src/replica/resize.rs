@@ -1,5 +1,5 @@
-//! When two devices adjust different dividers, the second device can
-//! issue one fresh edit without changing how older clients replay a grid.
+//! A resize can coexist with a change to another divider or a detach that
+//! keeps this divider. Retry once without changing replay on older clients.
 //! All failures leave the original edit available for explicit review.
 use super::{Command, Conflict, Envelope, Id, Replica, Seq, check_header};
 use crate::recovery::reviews::{DECISIONS, Decisions};

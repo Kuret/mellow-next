@@ -544,3 +544,51 @@ fn separate_dividers_converge_without_overwriting_either_adjustment() {
     assert_eq!(b.layout(first).unwrap().dividers[1].first_percent, 42);
     task.abort();
 }
+
+#[test]
+fn detaching_a_pane_keeps_an_independent_resize_in_either_sync_order() {
+    for offline_detach in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_runtime, task, a, b) = paired(dir.path());
+        let [bay, pier, ridge] = ["Bay", "Pier", "Ridge"].map(|name| tab(&a, name));
+        a.split_tabs(bay.clone(), pier.clone(), false).unwrap();
+        a.split_tabs(pier.clone(), ridge.clone(), true).unwrap();
+        separate(&a, &b);
+        let before = b.layout(ridge.clone()).unwrap();
+        let sequence = b.sidebar().sequence;
+        let (detach, adjust) = if offline_detach { (&b, &a) } else { (&a, &b) };
+        detach
+            .detach_pane(before.grid_id.clone(), before.revision, ridge.clone())
+            .unwrap();
+        resize(adjust, &bay, 65, false);
+        settle(&a);
+        b.set_online(true);
+        wait_for("the two edits and any retry", || {
+            let at = b.sidebar();
+            at.connected
+                && at.pending == 0
+                && at.sequence >= sequence + 2
+                && a.sidebar().sequence == at.sequence
+        });
+        for client in [&a, &b] {
+            let now = client.layout(pier.clone()).unwrap();
+            assert!(
+                client.layout(ridge.clone()).is_none(),
+                "offline detach {offline_detach}"
+            );
+            assert!(client.current_visit(ridge.clone()).is_some());
+            assert_eq!(now.grid_id, before.grid_id);
+            assert_eq!(now.panes.len(), 2);
+            assert_eq!(now.dividers[0].id, before.dividers[0].id);
+            assert_eq!(now.dividers[0].first_percent, 65);
+            assert_eq!(client.sidebar().sequence, sequence + 3);
+            assert!(client.edit_reviews(String::new()).is_empty());
+        }
+        drop(b);
+        let b = Session::desktop(&dir.path().join("phone"), None).unwrap();
+        assert!(b.layout(ridge).is_none());
+        assert_eq!(b.layout(pier).unwrap().dividers[0].first_percent, 65);
+        assert!(b.edit_reviews(String::new()).is_empty());
+        task.abort();
+    }
+}
