@@ -47,6 +47,14 @@ struct WebNavigation {
   private var pending: Request?
   private var load: Load?
 
+  // Only a commit replaces the current document. Hide its token while a
+  // navigation is pending. A stopped load or attachment can leave the old
+  // document in the view, including unsaved edits and its original method.
+  private(set) var document: UUID?
+  private var previous: UUID?
+  var suspended: UUID? { load == nil ? previous : nil }
+  var loading: Bool { load != nil }
+
   private static func address(_ raw: String) -> String? {
     guard let url = webAddress(url: raw)?.url else { return nil }
     return String(url.prefix(while: { $0 != "#" }))
@@ -59,6 +67,8 @@ struct WebNavigation {
   }
 
   mutating func start(_ slot: AnyObject?) {
+    if let document { previous = document }
+    document = nil
     load = Load(slot: slot, request: pending)
     pending = nil
   }
@@ -85,7 +95,29 @@ struct WebNavigation {
   mutating func commit(_ slot: AnyObject?, url: String) -> Bool? {
     guard let current = load, current.slot === slot, !current.committed else { return nil }
     load?.committed = true
+    previous = nil
+    document = UUID()
     return Self.address(url).map(current.permits) ?? false
+  }
+
+  mutating func stop() {
+    load = nil
+    pending = nil
+  }
+
+  mutating func interceptFile() -> Bool {
+    guard load?.committed == false else { return false }
+    load = nil
+    return true
+  }
+
+  /// Require the app's document marker in WebKit's isolated world. The
+  /// displayed address by itself cannot distinguish a same-URL replacement.
+  mutating func resume(_ marker: UUID) -> Bool {
+    guard load == nil, suspended == marker else { return false }
+    document = marker
+    previous = nil
+    return true
   }
 
   mutating func end(_ slot: AnyObject?, committed: Bool) -> Bool {

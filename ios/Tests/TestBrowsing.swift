@@ -82,6 +82,41 @@ private func exerciseWebNavigation() {
   precondition(policy.response(url: page))
   precondition(policy.commit(nil, url: page) == false)
   precondition(policy.end(nil, committed: true))
+
+  // A file response doesn't install a new document. The previous page
+  // stays private, and only the original document's proof can restore it.
+  let saved = policy.document!
+  precondition(policy.request(url: download, method: "GET", hasBody: false))
+  policy.start(first)
+  precondition(policy.document == nil && policy.suspended == nil)
+  precondition(policy.response(url: download))
+  precondition(policy.permitsFile(url: download))
+  precondition(policy.interceptFile())
+  precondition(!policy.interceptFile())
+  precondition(!policy.end(first, committed: false))
+  precondition(!policy.resume(UUID()))
+  precondition(policy.suspended == saved)
+  precondition(policy.resume(saved))
+  precondition(policy.document == saved && policy.suspended == nil)
+
+  // A stopped load can restore that page. A late reply cannot restore
+  // it over another navigation, even one targeting the same URL.
+  precondition(policy.request(url: next, method: "GET", hasBody: false))
+  policy.start(first)
+  policy.stop()
+  precondition(policy.suspended == saved && !policy.loading)
+  precondition(policy.request(url: page, method: "GET", hasBody: false))
+  policy.start(second)
+  precondition(policy.loading && !policy.resume(saved))
+  precondition(policy.commit(second, url: page) == true)
+  precondition(policy.document != nil && policy.document != saved)
+  precondition(policy.end(second, committed: true))
+  precondition(!policy.resume(saved))
+  let committed = policy.document!
+  precondition(policy.request(url: next, method: "GET", hasBody: false))
+  policy.start(first)
+  precondition(policy.end(first, committed: false))
+  precondition(policy.resume(committed))
 }
 
 @MainActor

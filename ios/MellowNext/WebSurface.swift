@@ -224,7 +224,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   private var progress: NSKeyValueObservation?
   private var addressChanges: NSKeyValueObservation?
   private var titleChanges: NSKeyValueObservation?
-  private var documentToken: UUID?
+  private var documentToken: UUID? { navigation.document }
   private var iconDocument: UUID?
   private var documentCheckPending = false
   private var ready = false
@@ -304,7 +304,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   func stop() {
     queued = nil
     view.stopLoading()
-    page?.loading = false
+    navigation.stop()
+    resumeVisiblePage()
   }
 
   func find(_ text: String, reverse: Bool) {
@@ -341,7 +342,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     progress = nil
     addressChanges = nil
     titleChanges = nil
-    documentToken = nil
+    navigation = WebNavigation()
     page = nil
     browser = nil
     view.navigationDelegate = nil
@@ -361,7 +362,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
 
   private func failed(_ message: String) {
     capture?.leave()
-    documentToken = nil
+    navigation = WebNavigation()
     cancelRequests()
     page?.failure = message
     page?.loading = false
@@ -371,8 +372,15 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   // WKWebView.url can also describe the start of an unrelated navigation.
   // Read the live location in the app's isolated world. A replacement page
   // has a different global object, even on a same-origin form submission.
-  private func observeDocument(install: Bool = false) {
-    guard let token = documentToken, page?.committed == true, page?.closed == false,
+  private func resumeVisiblePage() {
+    guard !navigation.loading else { return }
+    page?.loading = false
+    if navigation.suspended != nil { observeDocument(resuming: true) }
+  }
+
+  private func observeDocument(install: Bool = false, resuming: Bool = false) {
+    guard let token = resuming ? navigation.suspended : documentToken,
+      resuming || page?.committed == true, page?.closed == false,
       page?.failure == nil
     else { return }
     let script =
@@ -380,11 +388,18 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
       ? "globalThis.__mellowDocument = '\(token.uuidString)'; location.href"
       : "globalThis.__mellowDocument === '\(token.uuidString)' ? location.href : null"
     view.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
-      guard let self, documentToken == token, let page, page.committed, !page.closed,
+      guard let self, let page, !page.closed, page.failure == nil,
         case .success(let value) = result, let raw = value as? String,
         let url = webAddress(url: raw), let visible = view.url?.absoluteString,
         webAddress(url: visible)?.url == url.url
       else { return }
+      if resuming {
+        guard sameWebOrigin(first: page.url, second: url.url), navigation.resume(token) else {
+          return
+        }
+        page.committed = true
+      }
+      guard documentToken == token, page.committed else { return }
       browser?.inPage(page, url: url.url, title: view.title)
       collectIcon(token, page: page, address: raw)
       history()
@@ -421,12 +436,12 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   }
 
   private func scheduleDocumentCheck() {
-    guard !documentCheckPending, documentToken != nil else { return }
+    guard !documentCheckPending, documentToken != nil || navigation.suspended != nil else { return }
     documentCheckPending = true
     Task { @MainActor [weak self] in
       guard let self else { return }
       documentCheckPending = false
-      observeDocument()
+      observeDocument(resuming: navigation.suspended != nil)
     }
   }
 
@@ -543,7 +558,9 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
         return
       }
       changingToFile = canDownload && navigation.permitsFile(url: url)
+      let intercepted = navigation.interceptFile()
       decisionHandler(changingToFile ? .download : .cancel)
+      if intercepted { resumeVisiblePage() }
       return
     }
     guard page != nil else {
@@ -563,7 +580,6 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     navigation.start(slot)
     capture?.leave()
     cancelRequests()
-    documentToken = nil
     page?.dialogsLeft = 3
     page?.loading = true
     page?.committed = false
@@ -581,7 +597,6 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
       let share = navigation.commit(slot, url: url)
     else { return }
     browser?.commit(page, url: url, share: share)
-    documentToken = UUID()
     observeDocument(install: true)
     history()
   }
@@ -595,20 +610,27 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
 
   func webView(_ webView: WKWebView, didFail slot: WKNavigation!, withError error: Error) {
     guard navigation.end(slot, committed: true) else { return }
-    if changingToFile && (error as NSError).code == 102 { return }
-    if (error as NSError).code != NSURLErrorCancelled { failed("This page couldn’t load.") }
+    let code = (error as NSError).code
+    if code == NSURLErrorCancelled || (changingToFile && code == 102) {
+      page?.loading = false
+      return
+    }
+    failed("This page couldn’t load.")
   }
 
   func webView(
     _ webView: WKWebView, didFailProvisionalNavigation slot: WKNavigation!, withError error: Error
   ) {
     guard navigation.end(slot, committed: false) else { return }
-    if changingToFile && (error as NSError).code == 102 { return }
-    if (error as NSError).code != NSURLErrorCancelled { failed("Couldn’t reach this site.") }
+    let code = (error as NSError).code
+    if code == NSURLErrorCancelled || (changingToFile && code == 102) {
+      resumeVisiblePage()
+      return
+    }
+    failed("Couldn’t reach this site.")
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    navigation = WebNavigation()
     downloads.cancel()
     failed("WebKit stopped. Reload this page to try again.")
   }

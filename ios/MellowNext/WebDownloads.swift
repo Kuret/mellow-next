@@ -28,7 +28,6 @@ final class WebDownloads: NSObject, WKDownloadDelegate {
     self.browser = browser
     self.page = page
     current = download
-    page.loading = false
     download.delegate = self
     watch = Task { @MainActor [weak self, weak download] in
       let now = ContinuousClock.now
