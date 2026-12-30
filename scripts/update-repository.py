@@ -15,6 +15,7 @@ from pathlib import Path
 import release_desktop
 import release_gecko
 import release_ladybird
+import release_macos
 import release_windows
 from release_android import check_stable, version_code
 
@@ -211,6 +212,12 @@ def create(args, work):
         args.channel != "stable" or not any(PRODUCTS.get(p.name) == "windows-x64" for p in args.package)
     ):
         raise ValueError("Use --windows-cert-sha256 and --windows-ca with a stable Windows ZIP.")
+    mac_digests = {"macos-arm64": args.macos_arm64_sha256, "macos-x64": args.macos_x64_sha256}
+    for mac, checksum in mac_digests.items():
+        if checksum is not None and (
+            args.channel != "stable" or not any(PRODUCTS.get(p.name) == mac for p in args.package)
+        ):
+            raise ValueError(f"Use --{mac}-sha256 with a stable {mac} ZIP.")
     packages = work / "packages"
     packages.mkdir()
     repo = work / "repository"
@@ -219,6 +226,10 @@ def create(args, work):
         name = f"{args.channel}-{args.build}-{path.name}"
         copy = packages / name
         shutil.copyfile(path, copy)
+        if product in mac_digests and args.channel == "stable":
+            release_macos.check_stable(
+                copy, product, args.build, mac_digests[product], args.root.read_bytes()
+            )
         if product == "windows-x64" and args.channel == "stable":
             release_windows.check_stable(
                 copy, args.build, args.windows_cert_sha256, args.windows_ca, args.root.read_bytes()
@@ -338,6 +349,11 @@ def main():
         "--android-cert-sha256",
         help="SHA-256 fingerprint of the trusted app signing certificate for stable Android releases.",
     )
+    for mac in release_macos.PRODUCTS.values():
+        parser.add_argument(
+            f"--{mac}-sha256",
+            help=f"SHA-256 recorded on the Mac after verifying the notarized {mac} ZIP.",
+        )
     parser.add_argument(
         "--windows-cert-sha256",
         help="SHA-256 fingerprint of the trusted signing certificate for stable Windows releases.",

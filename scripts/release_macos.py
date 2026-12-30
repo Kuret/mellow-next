@@ -4,12 +4,15 @@ import hashlib
 import json
 import plistlib
 import runpy
+import stat
+import struct
 import subprocess
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import release_gecko
-from release_desktop import check_distribution
+from release_desktop import check_distribution, check_stream
 
 HERE = Path(__file__).resolve().parent
 CEF = runpy.run_path(str(HERE / "macos-cef.py"))
@@ -134,3 +137,43 @@ def inspect_bundle(app, build, root):
     for unit in order[:-1]:
         subprocess.run(["lipo", unit.binary, "-verify_arch", arch], check=True)
     return PRODUCTS[arch], order
+
+
+def check_stable(path, product, build, expected, root):
+    # The independent digest is recorded by the trusted Mac after Gatekeeper
+    # accepts the extracted release. The metadata host can run on Linux.
+    option = f"--{product}-sha256"
+    if not expected:
+        raise ValueError(f"Supply {option} from the Mac release check.")
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected.lower():
+            raise ValueError(
+                f"The Mac ZIP differs from the verified release. Check {option}."
+            )
+    contents = f"{APP}/Contents/"
+    desktop = contents + "MacOS/" + DESKTOP
+    required = {
+        desktop,
+        contents + "Info.plist",
+        contents + "_CodeSignature/CodeResources",
+        contents + GECKO + "/Contents/MacOS/firefox",
+        contents + CHROMIUM + "/Contents/MacOS/mellowcef",
+    }
+    with zipfile.ZipFile(path) as archive:
+        for name in required:
+            info = archive.getinfo(name)
+            if info.file_size < 1 or stat.S_IFMT(info.external_attr >> 16) not in (
+                0,
+                stat.S_IFREG,
+            ):
+                raise ValueError(f"Expected a regular file for {name}.")
+        version(plistlib.loads(archive.read(contents + "Info.plist")), build)
+        # One little-endian 64-bit Mach-O executable per release package.
+        cpu = {"macos-arm64": 0x0100000C, "macos-x64": 0x01000007}[product]
+        with archive.open(desktop) as stream:
+            header = stream.read(16)
+            if header[:8] != struct.pack("<II", 0xFEEDFACF, cpu) or header[
+                12:
+            ] != struct.pack("<I", 2):
+                raise ValueError(f"Choose the Mac executable for {product}.")
+            check_stream(stream, DESKTOP, "stable", build, root)
