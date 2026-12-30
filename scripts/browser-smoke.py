@@ -3638,6 +3638,150 @@ def exercise_switcher(root, mixed):
         )
 
 
+def exercise_finder_reorder(root, mixed):
+    with (
+        site() as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i):
+            return start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        first = launch(1)
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2)
+        wait("peer", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        app = " · Mellow Next"
+        # The query is a loopback address. Its first result opens that
+        # address, so no Enter in this check can reach a search service.
+        query = base.removeprefix("http://") + "/l"
+        ridge = "Marble Ridge"
+
+        def rename(title):
+            # A name such as "Alder: west" is neither an address nor a search,
+            # should these keys ever land in Finder instead of the name field.
+            checked(
+                "wtype", "-s", "150", "-k", "F2", "-s", "170",
+                "-d", "20", title, "-s", "90", "-k", "Return",
+            )
+            right.title(title + app)
+
+        def reached_left(title):
+            # The left window shows Ridge, which matches no query below. Its
+            # title follows that sidebar row under an open Finder as well.
+            # One device's edits arrive in order, so once this name shows on
+            # the left, the earlier peer edits are in the left's results.
+            nonlocal ridge
+            right.focus()
+            key("1")
+            right.title(ridge + app)
+            right.pixel(PLUM)
+            rename(title)
+            left.title(title + app)
+            ridge = title
+
+        def highlight(row):
+            left.focus()
+            key("t")
+            steps = ["-k", "Down", "-s", "75"] * row
+            checked("wtype", "-s", "90", "-d", "6", query, "-s", "80", *steps)
+
+        def close_on_peer(digit, title):
+            right.focus()
+            key(digit)
+            right.title(title + app)
+            key("w")
+            wait("the peer closed its tab", lambda: right.get()["name"] != title + app)
+
+        def enter_opens_nothing(path, title, shade):
+            # Finder stays open on a result that is gone. A fresh tab then
+            # proves it: Ctrl+Tab returns to the tab selected before that
+            # one, which is Ridge only when Enter selected nothing else.
+            left.focus()
+            checked(
+                "wtype", "-s", "80", "-k", "Return", "-s", "120", "-k", "Escape", "-s", "80"
+            )
+            key("t", value=base + path)
+            left.title(title + app)
+            left.pixel(shade)
+            loaded[path] = 1
+            key("Tab")
+            left.title(ridge + app)
+            left.pixel(PLUM)
+            assert visits == loaded, visits
+            assert not requests["/l"], requests
+
+        # The peer makes every tab, in a known sidebar order. The left never
+        # loads a tab that closes later, so its history adds no results.
+        right.focus()
+        key("t", value=base + "/ridge")
+        right.title(ridge + app)
+        right.pixel(PLUM)
+        key("t", value=base + "/lake")
+        right.title("Lake journal" + app)
+        key("t", value=base + "/links")
+        right.title("Walks near the lake" + app)
+        key("t", value=base + "/lake?west")
+        right.title("West shore" + app)
+        left.focus()
+        # The row may still be on its way. Selecting it twice does no harm.
+        wait("Ridge on the left", lambda: key("1") or left.get()["name"] == ridge + app)
+        left.pixel(PLUM)
+        reached_left("Ridge: one")
+        loaded = {"/ridge": 2, "/lake": 1, "/links": 1, "/lake?west": 1}
+        assert visits == loaded, visits
+
+        # Results sort by name: Lake journal, Walks near the lake, West shore.
+        # The new name moves West shore from the last row to the first.
+        highlight(3)
+        right.focus()
+        key("4")
+        right.title("West shore" + app)
+        rename("Alder: west")
+        reached_left("Ridge: two")
+        left.focus()
+        checked("wtype", "-s", "80", "-k", "Return")
+        left.title("Alder: west" + app)
+        wait("the renamed tab's own address", lambda: visits["/lake?west"] == 2)
+        loaded["/lake?west"] = 2
+        assert visits == loaded, visits
+        assert not requests["/l"], requests
+        print(
+            "Enter opened the highlighted tab after a rename on the other device reordered the results."
+        )
+
+        # Alder: west, Lake journal, Walks near the lake. Without Lake
+        # journal, the row that was highlighted holds Walks near the lake.
+        key("1")
+        left.title(ridge + app)
+        left.pixel(PLUM)
+        highlight(2)
+        close_on_peer("2", "Lake journal")
+        reached_left("Ridge: three")
+        enter_opens_nothing("/finished", "Trail guide", "da884a")
+        print("Enter did not open another tab after the other device closed the highlighted tab.")
+
+        # Alder: west, Walks near the lake. Without the last result, a row
+        # number past the end would fall back to opening the typed address.
+        highlight(2)
+        close_on_peer("2", "Walks near the lake")
+        reached_left("Ridge: four")
+        enter_opens_nothing("/detour", "Later address", GREEN)
+        print("Enter did not submit the typed address after the last result closed.")
+
+
 def exercise_cleanup(root, mixed):
     with (
         site() as (base, visits, _),
@@ -7138,6 +7282,11 @@ if __name__ == "__main__":
         help="check that a draft restored by Back stays in Recovered after another device closes the tab",
     )
     mode.add_argument(
+        "--finder-reorder",
+        action="store_true",
+        help="check Enter in Finder after a peer renames or closes the highlighted tab",
+    )
+    mode.add_argument(
         "--cleanup", action="store_true", help="verify cleanup after a crash"
     )
     mode.add_argument(
@@ -7325,6 +7474,8 @@ if __name__ == "__main__":
             if args.history or args.cached_draft
             else exercise_switcher
             if args.switcher
+            else exercise_finder_reorder
+            if args.finder_reorder
             else exercise_cleanup
             if args.cleanup
             else exercise_stall
