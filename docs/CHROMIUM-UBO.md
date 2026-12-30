@@ -72,6 +72,22 @@ With the optional helper, ordinary Spaces share one Chromium profile. Each passw
 
 For a saved profile test, set `MELLOW_CEF_UBO` to `$MELLOW_BIN/cef-ubo/mellowcef` and run `python3 scripts/browser-smoke.py --device-sites`. The test opens the uBlock Origin logger in a passwordless isolated Space. It checks which profile each Space used, restarts the browser and verifies that clearing the isolated profile leaves the ordinary sign-in intact.
 
+## Test the Windows helper with stock CEF
+
+**Use Gecko for full uBlock Origin on Windows.** The Chromium experiment needs a separate Windows build of CEF with the [extension patch](../helpers/cef/experimental/ublock-origin.patch). The Windows ZIP still ships the standard Chromium helper with the built-in blocker.
+
+On Linux, use the [Windows build tools](BUILD.md#windows-and-macos), Wine and Xvfb. Start with a Windows ZIP built from this checkout and the official [uBlock Origin 1.78.2 Chromium ZIP](https://github.com/gorhill/uBlock/releases/tag/1.78.2). Set `UBO_ZIP` to the path of that extension ZIP.
+
+```sh
+scripts/windows-cross.sh --ubo-fixture
+python3 -B scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 \
+  --stock-ubo target/cef-ubo-helper/x86_64-pc-windows-gnullvm/release/mellowcef.dll "$UBO_ZIP"
+```
+
+The first command builds the experimental DLL in its own directory. The second runs it with the stock CEF runtime in a temporary Wine prefix. A new tab and a comparison must both stop before contacting the test page. The helper must also reject a changed extension file and a comparison that requests a saved profile. The [Windows packager](../scripts/windows-zip.py) rejects this DLL in the Windows ZIP.
+
+A separate desktop build with `--features windows-ubo` can use `MELLOW_CEF_UBO` to locate a test helper. Set it to the absolute path of the sandbox bootstrap (`mellowcef.exe`). Keep that bootstrap beside the experimental DLL, a matching patched CEF runtime and the `mellow-ublock` directory. Keep the standard helper for Preview and protected Spaces. The [Chromium cross-build instructions](https://chromium.googlesource.com/chromium/src/+/main/docs/win_cross.md) require a Visual Studio and Windows SDK toolchain prepared on Windows. The DLL test alone can’t establish that the extension runs on Windows.
+
 ## Remaining checks
 
-Repeat the [extension upgrade](UPDATES.md#check-both-engine-upgrades) and reload tests on each new platform. Recheck the [source pins](../helpers/cef/experimental/sources.json), extension privileges, renderer sandbox and first-load behavior after every engine update. We have no Windows or macOS build of this patch yet. Use test accounts only.
+Repeat the [extension upgrade](UPDATES.md#check-both-engine-upgrades) and reload tests on each new platform. Recheck the [source pins](../helpers/cef/experimental/sources.json), extension privileges, renderer sandbox and first-load behavior after every engine update. We still need to build the patched CEF runtime for Windows and macOS. Use test accounts only.
