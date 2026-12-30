@@ -71,6 +71,10 @@ impl Folder {
             Err(err) if err.kind() == ErrorKind::AlreadyExists => (),
             Err(err) => return Err(err.into()),
         }
+        Self::read(path, server, true)
+    }
+
+    fn read(path: PathBuf, server: Id, initialize: bool) -> Result<Self> {
         let lock = directory(&path)?;
         lock.try_lock().context("Another backup is running.")?;
         let mut folder = Self {
@@ -85,7 +89,7 @@ impl Folder {
         let book = folder.path.join(BOOK);
         if !fs::exists(&book)? {
             ensure!(
-                fs::read_dir(&folder.path)?.next().is_none(),
+                initialize && fs::read_dir(&folder.path)?.next().is_none(),
                 "The daily backup index is missing. Keep the existing copies and choose a new directory."
             );
             folder.store()?;
@@ -201,6 +205,38 @@ fn continuation(previous: &Path, server: Id, current: &Connection) -> Result<()>
 }
 
 impl Log {
+    /// Locate the published files without needing the original database.
+    /// This reads only the indexes and file metadata. Use verify_backup to
+    /// check the contents of any file chosen for recovery.
+    pub fn list_daily_backups(root: &Path) -> Result<Vec<PathBuf>> {
+        ensure!(
+            root.is_absolute(),
+            "Use an absolute path for daily backups."
+        );
+        directory(root)?;
+        let mut files = vec![];
+        for item in fs::read_dir(root)? {
+            let item = item?;
+            let name = item.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let Some(server) = name
+                .strip_prefix("mellow-daily-")
+                .and_then(|text| text.parse::<Id>().ok())
+                .filter(|server| name == format!("mellow-daily-{server}"))
+            else {
+                continue;
+            };
+            let folder = Folder::read(item.path(), server, false)?;
+            for receipt in folder.catalog.copies.iter().rev() {
+                let path = receipt.path(&folder.path);
+                private_file(&path)?;
+                files.push((receipt.day, path));
+            }
+        }
+        files.sort_by_key(|(day, _)| std::cmp::Reverse(*day));
+        Ok(files.into_iter().map(|(_, path)| path).collect())
+    }
+
     /// A separate read-only connection keeps backup IO off the delivery path.
     /// A fresh recovery code also needs a fresh snapshot, even on the same day.
     pub fn daily_backup(

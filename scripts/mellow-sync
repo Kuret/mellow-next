@@ -27,6 +27,8 @@ Usage
   mellow-sync devices             List devices and recovery codes by ID.
   mellow-sync revoke DEVICE_ID    Block a credential on the relay.
   mellow-sync backup NEW_FILE     Save a verified backup.
+  mellow-sync list-backups DIRECTORY
+                                  List daily backup files, newest first.
   mellow-sync verify BACKUP       Check a standalone backup without opening the live relay.
 END
 }
@@ -48,7 +50,7 @@ case "${1:-}" in
     renew-direct) (( $# <= 2 )) || fail "Pass just the new hostname or IP address and optional port, or omit both." ;;
     server-qr|server-code) (( $# <= 2 )) || fail "Pass just the previous server ID, or omit it." ;;
     reissue|devices|qr) (( $# == 1 )) || fail "This command takes no arguments." ;;
-    revoke|backup|verify) (( $# == 2 )) || fail "Pass one argument after $1." ;;
+    revoke|backup|verify|list-backups) (( $# == 2 )) || fail "Pass one argument after $1." ;;
     *) usage >&2; exit 2 ;;
 esac
 base=$(dirname -- "$(realpath -e -- "$0")")
@@ -57,7 +59,7 @@ if [[ ! -x $relay && -f $base/../crates/relay/Cargo.toml ]]; then
     relay="$base/../target/release/mellow-relay"
 fi
 [[ -x $relay ]] || fail "Keep mellow-relay next to mellow-sync or build the release binary."
-if [[ $1 == verify ]]; then exec "$relay" verify "$2"; fi
+if [[ $1 == verify || $1 == list-backups ]]; then exec "$relay" "$1" "$2"; fi
 
 state=${MELLOW_RELAY_HOME:-"${XDG_DATA_HOME:-"$HOME/.local/share"}/mellow-next/relay"}
 [[ $state == /* && $state != / && ! -L $state ]] || fail "Use an absolute path to a private relay directory."

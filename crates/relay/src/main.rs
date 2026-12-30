@@ -35,6 +35,16 @@ async fn main() -> Result<()> {
     let daily = None;
     match args {
         #[cfg(target_os = "linux")]
+        [cmd, dir] if cmd == "list-backups" => {
+            ensure!(
+                !dir.chars().any(char::is_control),
+                "Use a backup path without control characters."
+            );
+            for copy in Log::list_daily_backups(Path::new(dir))? {
+                println!("{}", copy.display());
+            }
+        }
+        #[cfg(target_os = "linux")]
         [cmd, dir, rest @ ..] if cmd == "service-unit" && rest.len() <= 1 => {
             service::print(Path::new(dir), rest.first().map(String::as_str), daily)?;
         }
@@ -68,7 +78,7 @@ async fn main() -> Result<()> {
             );
             #[cfg(target_os = "linux")]
             println!(
-                "mellow-relay init-direct DIRECTORY HOST[:PORT]\nmellow-relay reissue-direct DIRECTORY\nmellow-relay finish-direct DIRECTORY\nmellow-relay renew-direct DIRECTORY [HOST[:PORT]]\nmellow-relay server-qr DIRECTORY [PREVIOUS_SERVER_ID]\nmellow-relay server-code DIRECTORY [PREVIOUS_SERVER_ID]\nmellow-relay serve-direct DIRECTORY [BIND_IP:PORT]\nmellow-relay qr DIRECTORY\nmellow-relay service-unit DIRECTORY [BIND_IP:PORT]\nFor serve, serve-direct or service-unit, add --daily-backups DIRECTORY to keep seven verified copies."
+                "mellow-relay init-direct DIRECTORY HOST[:PORT]\nmellow-relay reissue-direct DIRECTORY\nmellow-relay finish-direct DIRECTORY\nmellow-relay renew-direct DIRECTORY [HOST[:PORT]]\nmellow-relay server-qr DIRECTORY [PREVIOUS_SERVER_ID]\nmellow-relay server-code DIRECTORY [PREVIOUS_SERVER_ID]\nmellow-relay serve-direct DIRECTORY [BIND_IP:PORT]\nmellow-relay qr DIRECTORY\nmellow-relay service-unit DIRECTORY [BIND_IP:PORT]\nmellow-relay list-backups DIRECTORY\nFor serve, serve-direct or service-unit, add --daily-backups DIRECTORY to keep seven verified copies."
             );
             println!(
                 "mellow-relay devices DB\nmellow-relay revoke DB DEVICE\nmellow-relay backup DB DESTINATION\nmellow-relay verify BACKUP"

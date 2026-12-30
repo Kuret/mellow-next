@@ -154,6 +154,12 @@ fn retains_seven_verified_copies_without_touching_a_manual_backup() -> Result<()
         }
     }
     assert_eq!(counts, [4, 5, 6, 7, 8, 9, 10]);
+    drop(t.log);
+    drop(t.source);
+    let list = Log::list_daily_backups(t.root.path())?;
+    assert_eq!(list.len(), 7);
+    assert_eq!(Log::verify_backup(&list[0])?.entries, 10);
+    assert!(!list.contains(&manual));
     Ok(())
 }
 
@@ -229,6 +235,8 @@ fn no_replacement_for_a_missing_or_malformed_index() -> Result<()> {
     fs::write(&book, b"{")?;
     assert!(t.save(1).is_err());
     fs::remove_file(&book)?;
+    assert!(Log::list_daily_backups(t.root.path()).is_err());
+    assert!(!book.exists());
     assert!(t.save(1).is_err());
     assert_eq!(t.copies()?.len(), 1);
     fs::write(&book, bytes)?;
