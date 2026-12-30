@@ -18,6 +18,25 @@ Mellow Next checks the APK’s package name, [version code](https://developer.an
 
 After verification, choose **Save APK…** and select a new file. Mellow Next checks the digest again as it writes. If you decide to update, open that file in your files app and review the Android installer prompt. Mellow Next cannot install the update for you.
 
+## On a Linux relay host
+
+Use `mellow-relay-update status` to see the installed package, channel and build. It works offline. If the output ends with `manual`, use a fresh command from the original trusted download page. The private preview works this way.
+
+In a standalone package built with a release channel, run `mellow-relay-update check`. The command checks the signed metadata and shows the build, size and SHA-256 checksum. It won’t download the archive until you run `install` or `download` with that build number. Run the following commands as the user who installed the tools. Replace `42` with the build you just checked.
+
+```sh
+mellow-relay-update check
+mellow-relay-update install 42
+```
+
+Take a [relay backup](PERSONAL-SYNC.md#keep-a-backup) before installing. The install command works only with tools installed by the one-line installer. It verifies the archive, checks the build number and channel inside it, then switches all four commands to the new release. The previous files stay under `.mellow-next-relay` in the installation directory. A running relay keeps using the old executable until you restart it. Never run `init` again to upgrade.
+
+If you unpacked the tools yourself, use `mellow-relay-update download 42 .` to save a verified archive in the current folder. Extract it into a fresh directory. An existing file with the same name stops the download.
+
+For Docker, use `mellow-relay-update check --docker` followed by `mellow-relay-update download 42 . --docker`. This checks the latest image for the host’s CPU. The command has no access to the Docker daemon. It can’t tell which image is running and won’t load the new image or replace a container.
+
+Keep `$XDG_STATE_HOME/mellow-next/relay-updates` between checks. The default is `~/.local/state/mellow-next/relay-updates`. The command keeps separate records for the Linux archive and the Docker image. If the release changes, check again before approving the new build.
+
 ## Rehearse locally
 
 Use Linux with Python 3.11 or newer, OpenSSL and the [desktop build tools](BUILD.md#desktop). Build the verifier and install [tuftool](https://github.com/awslabs/tough/blob/develop/tuftool/README.md) with its lockfile. The [TUF client](../crates/update/src/lib.rs) uses tough 0.24.1. Check [upstream advisories](https://aws.amazon.com/security/security-bulletins/2026-019-aws/) before changing either pin.
@@ -30,6 +49,10 @@ python3 -B scripts/test-updates.py
 ```
 
 This creates two sets of signing keys and a temporary HTTPS server. The first root requires two root signatures and two signatures for the targets role. Snapshot and timestamp each have a separate key. The second root rotates all four roles. The test checks the required signatures, expiry, rotation, rejection of redirects and older builds, and recovery after an interrupted download. Pass `--package PATH` once per real archive to verify complete downloads too. APK checks need `apksigner` and `aapt2` on the path.
+
+### Check a relay upgrade
+
+On x64 Linux, run `python3 -B scripts/test-relay-update.py`. Add `--static` to use the [musl build](BUILD.md#package-the-personal-relay). Add `--arm-runner /path/to/qemu-aarch64-static` to run the ARM64 command under QEMU. It checks and downloads test packages for both Linux and Docker. The test rotates a temporary signing root and checks a running relay before and after the switch. It also checks failed downloads and an incorrect build label. Run this separately from packaging. If the test stops before cleanup, rebuild the tools without the release settings.
 
 ### Check the desktop menu
 

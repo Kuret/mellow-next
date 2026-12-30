@@ -18,11 +18,13 @@ You need an always-on x64 or ARM64 Linux host. Pick one setup.
 
 ### Install the Linux tools
 
-On the private downloads page, choose **Personal builds → Install a relay on Linux or Docker**. Review the installer and run the command shown there as your normal user. It detects the CPU, checks the archive against the SHA-256 digest in the installer and installs the tools in `~/.local/bin`. This check depends on trusting the installer. To choose another directory, export `MELLOW_INSTALL_DIR` with an absolute path first.
+On the private downloads page, choose **Personal builds → Install a relay on Linux or Docker**. Review the installer and run the command shown there as your normal user. The command checks the installer’s SHA-256 checksum before running it. The installer detects the CPU, checks the archive and installs the tools in `~/.local/bin`. Get the command from a trusted source. To choose another directory, export `MELLOW_INSTALL_DIR` with an absolute path first.
 
 If the host can’t reach the downloads page, copy `install.sh` and the matching `Mellow-Next-Relay-Linux-x64.tar.gz` or `Mellow-Next-Relay-Linux-arm64.tar.gz` into the same folder and run `sh install.sh --from .`. You can also extract the archive manually.
 
-The examples below run from `~/.local/bin` or the extracted `Mellow-Next-Relay` directory. The installer leaves your settings and data alone. To upgrade, take a [backup](#keep-a-backup), run the updated installer and restart the relay. Run `init` or `init-direct` only for a new relay.
+The examples below run from `~/.local/bin` or the extracted `Mellow-Next-Relay` directory. The installer leaves your settings and data alone. To upgrade this preview, take a [backup](#keep-a-backup), copy the latest command from the downloads page, run it and restart the relay. Run `init` or `init-direct` only for a new relay.
+
+In a standalone package, `./mellow-relay-update status` shows `manual` or the release channel and build. If it shows a release channel, run `./mellow-relay-update check`. Back up the relay before using the suggested install command. A running relay keeps using the old version until you restart it.
 
 ### Tailscale
 

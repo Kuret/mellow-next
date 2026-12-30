@@ -35,7 +35,7 @@ The client replays the missing edits if a transfer fails, a receipt is unresolve
 
 ### Package the personal relay
 
-On x64 Linux, run `scripts/relay-package.sh`. The archive includes the relay, the `mellow-sync` launcher, the `mellow-rescue` offline client and the [setup guide](PERSONAL-SYNC.md). The regular Linux browser archive includes the same tools. You can also use `scripts/mellow-sync` from the repository after building the release relay.
+On x64 Linux, run `scripts/relay-package.sh`. The archive includes the relay, the `mellow-sync` launcher, the `mellow-rescue` offline client, [`mellow-relay-update`](UPDATES.md#on-a-linux-relay-host) and the [setup guide](PERSONAL-SYNC.md). The regular Linux browser archive includes the relay, launcher and rescue tool. You can also use `scripts/mellow-sync` from the repository after building the release relay.
 
 For the static releases, install the two Rust musl targets, Zig, `llvm-ar`, `readelf` and Python 3.11+. Building a container image also needs a running Docker engine with Buildx. The [image](../crates/relay/Dockerfile) uses a `scratch` base. Only the static relay executable and a private empty directory go into the image. Keep the rescue tool on a trusted Linux computer.
 
