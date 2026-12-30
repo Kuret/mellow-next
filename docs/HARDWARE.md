@@ -4,9 +4,17 @@ Use an always-on machine near the devices and a fresh test directory. Keep the r
 
 For a personal relay, [link five regular browser builds](PERSONAL-SYNC.md) and skip to [Run the handoff](#run-the-handoff). The synthetic lab below keeps the test keys on the host. Use it when you need reproducible profiles or the measurement controls.
 
+## First run on real devices
+
+1. On the private downloads page, choose **Personal builds**. Use one build for the whole run. Keep the two-device Windows and Android downloads for a separate test.
+2. On the Fold, install `Mellow-Next-Personal.apk`. On Linux, extract `Mellow-Next-Linux-x64.tar.gz`. On Windows, extract `Mellow-Next-Personal-Windows.zip`. On a Mac, [build the Mac app and the iPhone app](APPLE.md) from `Mellow-Next-Apple-source.zip` and `Mellow-Next-iOS.zip`.
+3. [Connect the first browser](PERSONAL-SYNC.md#connect-the-first-browser) to a private relay. [Add the other four](PERSONAL-SYNC.md#add-a-phone-or-computer) one at a time. Use fresh profiles and a test page with no personal information.
+4. [Pass one tab between all five](#run-the-handoff). Repeat with the iPhone offline, change another tab on the iPhone and reconnect. Record any missing, duplicated or misplaced tabs.
+5. [Check sidebar replies](#check-sidebar-replies). Record the build, OS versions, network and slowest reply. Check the new name on each sidebar too. A reply alone only confirms that the sidebar drew the revision number.
+
 ## Set up the relay
 
-Use the [release binaries](BUILD.md) on the host. Sign the devices into the same tailnet and check that its access policy allows the test devices to reach the host on TCP 9443. Check `tailscale serve status` before choosing a port. Use another free port in both commands if 9443 is taken. Leave existing mappings alone.
+On the host, install Tailscale and `jq`, then use the release `mellow-lab` and `mellow-relay` binaries from [BUILD.md](BUILD.md). A checkout build puts them in `target/release`. The Linux package keeps both next to `./Mellow-Next`. A Mac build keeps both in `Mellow Next.app/Contents/MacOS`. Sign the devices into the same tailnet and check that its access policy allows the test devices to reach the host on TCP 9443. Check `tailscale serve status` before choosing a port. Use another free port in both commands if 9443 is taken. Leave existing mappings alone.
 
 In the first terminal, create five profiles once and start the relay. The directory must be new. For subsequent runs, use only the last command with the same database.
 
@@ -29,7 +37,7 @@ The client accepts secure WebSockets on `/v1/live`. Plain WebSockets work only w
 
 Transfer exactly one of `peer-1.mellow.json` through `peer-5.mellow.json` to each device over a private channel. Never reuse a file on another device. Each contains a device credential and the shared test key. Keep them out of source control, shared logs and screenshots. Anyone with the key can read the ordinary test data. Each protected Space requires its own password.
 
-Start the app in its own window. On Linux launch `./Mellow-Next`, on Windows use `mellow-desktop.exe` and on macOS open the locally built app. On Android and iOS, launch Mellow Next. Open **Sync**, choose **Import device profile**, then select that device’s file. The app keeps a private copy and never merges previous local experiments into the shared stream. Import is available only in an unpaired profile. Keep the original credentials secure.
+Start the app in its own window. On Linux launch `./Mellow-Next` from the extracted package. On Windows extract the desktop ZIP and start `mellow-desktop.exe` next to `cef`. On macOS open **Mellow Next.app**. The engines load from that bundle. On Android and iOS, launch Mellow Next. Open **Sync**, choose **Import device profile**, then select that device’s file. The app keeps a private copy and never merges previous local experiments into the shared stream. Import is available only in an unpaired profile. Keep the original credentials secure.
 
 The desktop app also accepts a profile file on the command line. This mode needs the same file on each launch. Give each profile its own data directory. Without `--data`, desktop uses `~/.mellow-next`. The older `--lab` mode uses `~/.mellow-next-lab`.
 
@@ -197,7 +205,7 @@ On Android use **Install uBO** in an ordinary GeckoView session. It downloads th
 
 ### Check sidebar replies
 
-Start [the two-minute check](PERSONAL-SYNC.md#check-when-other-devices-draw-an-edit) on five devices in the same ordinary Space. Keep the same tab visible on every screen. Take turns renaming the tab. On the device where you renamed the tab, open **Check sync timing** and wait for **4 of 4 replied**. Close the **Sidebar timing** view before another device takes its turn.
+Start [the two-minute check](PERSONAL-SYNC.md#check-when-other-devices-draw-an-edit) on five devices in the same ordinary Space. Keep the same tab visible on every screen. Take turns renaming the tab. Check that the new name appears on the tab row in all four other sidebars. A timing reply confirms that the sidebar drew the revision number. It can arrive even if the tab row is scrolled out of view. On the device where you renamed the tab, open **Check sync timing** and wait for **4 of 4 replied**. Close the **Sidebar timing** view before another device takes its turn.
 
 Hide one sidebar. On another device, rename the tab again. On that device, open **Check sync timing** and look for **3 of 4 replied** with no **Slowest** time. Reveal that sidebar before the next edit and wait for **4 of 4 replied**. Stop the check on the device whose sidebar you just revealed. On another device, rename the tab and look for **3 of 3 replied**. Choose **Copy timing report** before the timer runs out.
 

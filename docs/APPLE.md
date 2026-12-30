@@ -6,7 +6,7 @@ The personal downloads include a self-contained Xcode project for iPhone and iPa
 
 1. On a Mac, extract `Mellow-Next-iOS.zip`. Keep `Core`, `Resources` and `MellowNext` next to `MellowNext.xcodeproj`.
 2. Open that project in Xcode 16.3 or later with the iOS 18.4 SDK or newer. Choose the **MellowNext** scheme and an iOS 17 or newer simulator. Press **⌘R**.
-3. For a physical [iPhone or iPad](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices), select the **MellowNext** target, open **Signing & Capabilities** and choose your team. Use a unique bundle identifier. Select your connected device and press **⌘R**.
+3. For a physical [iPhone or iPad](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices), select the **MellowNext** target, open **Signing & Capabilities** and choose your team. Use a unique bundle identifier in both the **Debug** and **Release** configurations. Do not add a `.checks` suffix to those identifiers. Select your connected device and press **⌘R**.
 4. Start with a local tab. Check the sidebar and open a test page in WebKit. When your relay is ready, choose **Sync → Link this device**.
 
 The Xcode kit includes the Swift bindings and compiled Rust libraries for ARM64 devices and for Apple Silicon and Intel simulators. It has no build scripts and needs no Rust installation. Xcode compiles the interface and signs the app on your Mac.
@@ -17,17 +17,21 @@ Use a test account and a second device with the same tab open. Submit a slow tes
 
 Type a draft, start loading a slow page and tap **Stop** before the new page appears. On a page with a draft, start a download that leaves the form on screen. In both cases, close the tab on the other device. Look for the draft in **Recovered**.
 
+With VoiceOver, check that you can identify the selected tab, a selected Essential and whether a folder is expanded. In a protected Space, type a draft and choose **Lock Space**. Choose **Cancel** and check the draft. Choose **Lock Space** again and leave the app. The Space should lock immediately.
+
+On iPad, use **⌘⇧Page Up** and **⌘⇧Page Down** to cycle between two open Spaces. Open a sheet and check that **⌘T** and the Space shortcuts leave it open.
+
 ### Check site data on iPhone or iPad
 
-Choose the **MellowSiteChecks** scheme and press **⌘R**. Xcode installs **Mellow Checks** separately. If a physical device needs a unique bundle identifier, change only the **SiteCheck** configuration in the target’s build settings. Choose a new identifier ending in `.checks`.
+Choose the **MellowSiteChecks** scheme and press **⌘R**. Xcode installs **Mellow Checks** separately. If a physical device needs a unique bundle identifier, change only the **SiteCheck** configuration in the target’s build settings. Choose a new identifier ending in `.checks`. Changing **Debug** or **Release** does not update **SiteCheck**.
 
 Keep the app in the foreground. First, it checks blocking in a new tab. Look for **Blocked** next to both **Page requests** and **Service worker requests**. Each check needs a working control request. It tests a direct request and a redirect to the same ad script. **Unavailable** means the worker check couldn’t run.
 
 The next tab checks form privacy. It submits an empty form and follows a redirect to a receipt. The page reloads, then changes its address without leaving the page. Both receipt addresses should stay local. The next ordinary link should update the shared tab. The check then opens the same receipt address with an ordinary link. **Back** should keep the original receipt on this device, including a later address change on that page. **Forward** should share the separate visit to the same address. Look for the form privacy result.
 
-The app then opens a local page in 16 new tabs, one at a time, and reloads each tab. Ordinary Spaces should share site data in the same [named WebKit store](https://webkit.org/blog/14423/building-profiles-with-new-webkit-api/). Each isolated Space should keep its own site data. The test also checks a protected Space with saved site data turned on, then clears one store at a time.
+The app then opens a local page in 20 new tabs, one at a time, and reloads each tab. Ordinary Spaces should share site data in the same [named WebKit store](https://webkit.org/blog/14423/building-profiles-with-new-webkit-api/). Each isolated Space should keep its own site data. The test also checks a protected Space with saved site data turned on, then clears one store at a time. A second protected Space leaves that setting off. Its site data should remain after the last tab closes and clear when the Space locks.
 
-Look for the check result and the icon count. All 16 tabs should load the test icon. A missing icon won’t interrupt the site data checks. Choose **Copy results** to copy the Mellow build, system version, WebKit build when available, visit and icon counts, and each outcome. Copy the first report before starting the restart check. Paste it on the same device within two minutes.
+Look for the check result and the icon count. All 20 tabs should load the test icon. A missing icon won’t interrupt the site data checks. Choose **Copy results** to copy the Mellow build, system version, WebKit build when available, visit and icon counts, and each outcome. Copy the first report before starting the restart check. Paste it into a text editor on the same device within two minutes.
 
 To check what survives a restart, tap **Save test data**. Wait until Mellow Checks reports that it saved data in five Spaces. Close Mellow Checks in the app switcher on your [iPhone](https://support.apple.com/en-us/109359) or [iPad](https://support.apple.com/guide/ipad/quit-and-reopen-an-app-ipad79518d15/ipados). Reopen it from the Home Screen within 30 minutes and tap **Check saved data**. Returning to the same running app doesn’t count as a restart.
 
@@ -39,7 +43,9 @@ The test uses temporary browser data and no relay. Wait for the result on screen
 
 1. Extract `Mellow-Next-Apple-source.zip`. Open Terminal in the extracted `Mellow-Next` folder. Use macOS 14 or newer with Xcode, the command line tools, CMake, Ninja, Python 3.9 or newer and Rustup.
 2. Run `scripts/desktop-lab.sh scripts/macos-app.sh` for Chromium. To include Gecko and uBlock Origin, first install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11 or newer, Node.js, rsync and 7-Zip, then run `MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh`. The first build downloads the engine components and can use several gigabytes of disk space.
-3. Open **Mellow Next.app** in the directory printed by the builder. The app uses a local ad hoc signature. Use **⌘E** to select an engine in a two-engine build.
+3. The builder prints `Local Mac test build at` and the full path to **Mellow Next.app**. Open that app. `mellow-lab` and `mellow-relay` are in `Contents/MacOS` in the same bundle. The app uses a local ad hoc signature. Use **⌘E** to select an engine in a two-engine build. Native Mac testing is still pending.
+
+In a Chromium tab, open **Developer Tools**. Click in the inspector, type in the search field, resize the window and close it. Check that the page still takes input and that **⌘L** works.
 
 ### Run the Mac checks
 
@@ -68,7 +74,7 @@ app="/path/to/Mellow Next.app"
 
 Use the app path printed by the builder. Both checks run without a relay. The first checks the pane size and the full-screen setting, opens local pages in WebKit tabs, tests storage across tabs, reloads a page and checks an in-page address change. It must remove both test stores. The second [tests a restart](#check-webkit-site-data).
 
-Open the app and press **⌘E** to switch a tab to WebKit. Try it next to Chromium in a split. Click in each pane, scroll, type accented text and check **⌘L**, **⌘T** and **⌘W** while the page has focus. Type a draft in WebKit, close that tab from another device and check the local recovery copy. Lock an isolated Space and verify that no page or audio remains.
+Open the app and press **⌘E** to switch a tab to WebKit. Try it next to Chromium in a split. Click in each pane, scroll, type accented text and check **⌘L**, **⌘T** and **⌘W** while the page has focus. Type a draft in WebKit, close that tab from another device and check the local recovery copy. Lock an isolated Space. Confirm **Lock Space** if asked and verify that no page or audio remains.
 
 In an ordinary Space, start a video in the WebKit pane of a split. Use the player’s full-screen control. The video should fill the display. Press **Escape** and check that the split returns to its previous size and that keyboard focus returns to the page. Repeat the full-screen check after resizing the window. With the video in full screen, close the tab on a second device. The full-screen video window should close with the tab. Check that the other pane stays usable. Preview, isolated Spaces and linked comparisons keep WebKit’s full-screen option off.
 
