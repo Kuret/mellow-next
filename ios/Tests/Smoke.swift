@@ -153,7 +153,7 @@ struct BindingSmoke {
     precondition(peer.sidebarMark(revision: revision)?.ticket == nil)
     try meet("drawn")
     _ = try peer.perform(action: .rename, selected: browser.side.rows[0].id, value: "Ferry")
-    waitFor("both viewers") { peer.sidebarCheck()?.result.contains("2 replies") == true }
+    waitFor("both viewers") { peer.sidebarCheck()?.result.contains("2 of 2 replied") == true }
     precondition(peer.sidebarCheck()?.hasReadings == true)
     let report = peer.sidebarReport()!
     precondition(report.contains("\n3\t2\t") && report.contains("V1 ") && report.contains("V2 "))

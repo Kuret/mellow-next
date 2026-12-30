@@ -203,10 +203,10 @@ class SpaceInteropTest {
         apple.proceed()
         report(viewer, "East quay")
         apple.expect("covered")
-        waitFor("first reply") { writer.sidebarCheck()?.result?.contains("1 reply") == true }
+        waitFor("first reply") { writer.sidebarCheck()?.result?.contains("1 of 2 replied") == true }
         apple.proceed()
         apple.expect("drawn")
-        waitFor("later reply") { writer.sidebarCheck()?.result?.contains("2 replies") == true }
+        waitFor("later reply") { writer.sidebarCheck()?.result?.contains("2 of 2 replied") == true }
         val text = checkNotNull(writer.sidebarReport())
         assertTrue(text.contains("\n2\t2\t") && text.contains("V1 ") && text.contains("V2 "))
         assertTrue(!text.contains("East quay") && !text.contains("Ferry"))

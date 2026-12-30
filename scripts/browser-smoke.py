@@ -2748,9 +2748,18 @@ def exercise_sidebar_timing(root, mixed):
         for sender, name in [(left, "Sand martin"), (right, "Little tern")]:
             rename(sender, name)
             check(sender)
-            expect(sender, "result", r"reply.*slowest [0-9]+ ms")
+            expect(sender, "result", r"1\s*of\s*1\s*replied.*slowest\s*[0-9]+\s*ms")
             press("Escape")
         print("Both devices measured a reply after an edit on a direct TLS connection.")
+
+        def copy_report():
+            left.focus()
+            press("Down")
+            press("Return")
+            report = checked("wl-paste", "--no-newline").decode()
+            rows = [r.split("\t") for r in report.splitlines() if re.match(r"[0-9]+\t", r)]
+            assert all(t not in report for t in (base, "Oystercatcher", "Sand martin"))
+            return rows
 
         # The observer's Finder covers the sidebar. The revision is applied
         # but cannot be reported until the sidebar can draw again.
@@ -2758,24 +2767,23 @@ def exercise_sidebar_timing(root, mixed):
         key("t")
         rename(left, "Oystercatcher")
         check(left)
-        expect(left, "pending", r"no replies yet")
+        expect(left, "pending", r"0\s*of\s*1\s*replied")
+        pending = copy_report()
+        assert len(pending) == 2 and pending[-1][1:] == ["0", "—", "—", "1", "1"], pending
+        check(left)
         right.focus()
         press("Escape")
-        expect(left, "slow", r"reply.*slowest [0-9]{4,} ms")
-        left.focus()
-        press("Down")
-        press("Return")
-        report = checked("wl-paste", "--no-newline").decode()
-        rows = [r.split("\t") for r in report.splitlines() if re.match(r"[0-9]+\t", r)]
+        expect(left, "slow", r"1\s*of\s*1\s*replied.*slowest\s*[0-9]{4,}\s*ms")
+        rows = copy_report()
         assert len(rows) == 2 and int(rows[-1][2]) >= 1000, rows
-        assert all(r[1] == "1" and r[3] == f"V1 {r[2]}" for r in rows), rows
-        assert all(t not in report for t in (base, "Oystercatcher", "Sand martin"))
-        print("The copied report kept both replies without the page title or address.")
+        assert all(r[1] == "1" and r[3] == f"V1 {r[2]}" and r[4:] == ["1", "0"] for r in rows), rows
+        assert pending[0] == rows[0] and pending[1][0] == rows[1][0]
+        print("The report marked the missing reply, then showed its time on the same revision.")
         check(left)
         press("Return")
         rename(right, "Ringed plover")
         check(right)
-        expect(right, "stopped", r"no replies yet")
+        expect(right, "stopped", r"no other devices in the check")
         assert visits == {"/lake": 2}, visits
         print("A covered sidebar deferred its reply. A stopped check sent none.")
 

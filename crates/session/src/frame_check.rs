@@ -25,34 +25,48 @@ fn elapsed_ms(time: Duration) -> u128 {
 }
 
 fn report(history: FrameHistory) -> String {
+    let complete = |expected: Option<u32>, count: usize| {
+        count > 0 && expected.is_some_and(|n| n as usize == count)
+    };
+    let received = history
+        .edits
+        .iter()
+        .filter(|e| complete(e.expected, e.replies.len()))
+        .count();
     let mut text = format!(
-        "Mellow Next {} · Sidebar timing\nLocal edits listed\t{} of {}\nTimes include the return trip. Viewer numbers identify devices only in this report.\nRevision\tReplies\tSlowest (ms)\tTimes by viewer (ms)\n",
+        "Mellow Next {} · Sidebar timing\nLocal edits listed\t{} of {}\nEdits with all replies\t{received} of {}\nExpected counts the other devices in the check at each edit. Slowest includes the return trip and needs every expected reply. Viewer numbers apply only to this report.\nRevision\tReplies\tSlowest (ms)\tTimes by viewer (ms)\tExpected\tMissing\n",
         crate::build_label(),
         history.edits.len(),
-        history.total
+        history.total,
+        history.edits.len()
     );
     for edit in history.edits {
         let revision = edit
             .revision
             .map_or_else(|| "Unconfirmed".into(), |seq| seq.to_string());
-        let Some((_, slowest)) = edit.replies.last() else {
-            writeln!(text, "{revision}\t0\t—\t—").unwrap();
-            continue;
-        };
-        write!(
-            text,
-            "{revision}\t{}\t{}\t",
-            edit.replies.len(),
-            elapsed_ms(*slowest)
-        )
-        .unwrap();
+        let count = edit.replies.len();
+        write!(text, "{revision}\t{count}\t").unwrap();
+        if let Some((_, slowest)) = edit.replies.last()
+            && complete(edit.expected, count)
+        {
+            write!(text, "{}\t", elapsed_ms(*slowest)).unwrap();
+        } else {
+            text.push_str("—\t");
+        }
+        if count == 0 {
+            text.push('—');
+        }
         for (i, (number, elapsed)) in edit.replies.iter().enumerate() {
             if i > 0 {
                 text.push_str(", ");
             }
             write!(text, "V{number} {}", elapsed_ms(*elapsed)).unwrap();
         }
-        text.push('\n');
+        if let Some(n) = edit.expected {
+            writeln!(text, "\t{n}\t{}", (n as usize).saturating_sub(count)).unwrap();
+        } else {
+            text.push_str("\t—\t—\n");
+        }
     }
     text
 }
@@ -61,6 +75,20 @@ fn reading(sample: FrameSample) -> String {
     let Some(seq) = sample.revision else {
         return "Waiting for the relay…".into();
     };
+    let count = sample.responses;
+    if let Some(expected) = sample.expected {
+        if expected == 0 {
+            return format!("Revision {seq} · No other devices in the check");
+        }
+        let mut line = format!("Revision {seq} · {count} of {expected} replied");
+        if let Some(time) = sample.slowest
+            && count == expected as usize
+        {
+            write!(line, " · Slowest {} ms", elapsed_ms(time)).unwrap();
+        }
+        return line;
+    }
+    // A previous relay version cannot tell us whether the set is complete.
     let Some(time) = sample.slowest else {
         return if sample.age.as_secs() > 0 {
             format!("Revision {seq} · No replies yet")
@@ -68,14 +96,11 @@ fn reading(sample: FrameSample) -> String {
             format!("Revision {seq} · Waiting for replies…")
         };
     };
-    let count = sample.responses;
-    let devices = if count == 1 {
-        "1 reply".into()
-    } else {
-        format!("{count} replies")
-    };
-    let ms = elapsed_ms(time);
-    format!("Revision {seq} · {devices} · Slowest {ms} ms")
+    let suffix = if count == 1 { "reply" } else { "replies" };
+    format!(
+        "Revision {seq} · {count} {suffix} · Up to {} ms",
+        elapsed_ms(time)
+    )
 }
 
 #[uniffi::export]
@@ -91,18 +116,23 @@ impl Session {
                 active: false,
                 has_readings: false,
                 action: "Start 2-minute check".into(),
-                detail: "Start on each device. For two minutes, each device in this check reports when its open sidebar has drawn the new revision.".into(),
+                detail: "Start on each device. Keep the Sync check row and the same tab visible. Rename a tab, then check the replies here.".into(),
                 result: String::new(),
             }),
             FrameCheck::Starting => "Starting…".into(),
             FrameCheck::Active(None) => "Ready to check the next edit".into(),
             FrameCheck::Active(Some(sample)) => reading(sample),
         };
+        let left = self.client.frame_time_left()?.as_millis().div_ceil(1000);
         Some(SidebarCheck {
             active: true,
             has_readings: matches!(check, FrameCheck::Active(Some(_))),
             action: "Stop check".into(),
-            detail: "Keep the sync check visible in each sidebar. Rename a tab, then check the result here. Times include the return trip. Only devices that reply are counted.".into(),
+            detail: format!(
+                "{}:{:02} left · A reply means the sidebar drew the revision number. Times include the return trip.",
+                left / 60,
+                left % 60
+            ),
             result,
         })
     }
@@ -159,13 +189,23 @@ mod tests {
             total: 36,
             edits: vec![
                 FrameReading {
-                    expected: None,
+                    expected: Some(2),
                     revision: Some(5),
                     replies: vec![(2, Duration::ZERO), (1, Duration::from_micros(999_001))],
                 },
                 FrameReading {
-                    expected: None,
+                    expected: Some(4),
                     revision: Some(9),
+                    replies: vec![],
+                },
+                FrameReading {
+                    expected: Some(4),
+                    revision: Some(11),
+                    replies: vec![(1, Duration::from_millis(32))],
+                },
+                FrameReading {
+                    expected: Some(0),
+                    revision: Some(13),
                     replies: vec![],
                 },
                 FrameReading {
@@ -175,10 +215,41 @@ mod tests {
                 },
             ],
         });
-        assert!(text.contains("3 of 36"));
-        assert!(text.contains("5\t2\t1000\tV2 1, V1 1000\n"));
-        assert!(text.contains("9\t0\t—\t—\n"));
-        assert!(text.ends_with("Unconfirmed\t0\t—\t—\n"));
+        assert!(text.contains("5 of 36"));
+        assert!(text.contains("Edits with all replies\t1 of 5"));
+        assert!(text.contains("5\t2\t1000\tV2 1, V1 1000\t2\t0\n"));
+        assert!(text.contains("9\t0\t—\t—\t4\t4\n"));
+        assert!(text.contains("11\t1\t—\tV1 32\t4\t3\n"));
+        assert!(text.contains("13\t0\t—\t—\t0\t0\n"));
+        assert!(text.ends_with("Unconfirmed\t0\t—\t—\t—\t—\n"));
+    }
+
+    #[test]
+    fn only_a_complete_set_of_replies_shows_the_slowest_time() {
+        let sample = super::FrameSample {
+            revision: Some(42),
+            age: super::Duration::from_secs(2),
+            responses: 1,
+            slowest: Some(super::Duration::from_millis(105)),
+            expected: Some(4),
+        };
+        assert_eq!(super::reading(sample), "Revision 42 · 1 of 4 replied");
+        let done = super::FrameSample {
+            responses: 4,
+            ..sample
+        };
+        assert_eq!(
+            super::reading(done),
+            "Revision 42 · 4 of 4 replied · Slowest 105 ms"
+        );
+        let legacy = super::FrameSample {
+            expected: None,
+            ..sample
+        };
+        assert_eq!(
+            super::reading(legacy),
+            "Revision 42 · 1 reply · Up to 105 ms"
+        );
     }
 
     #[test]
@@ -200,10 +271,10 @@ mod tests {
         let mark = b.sidebar_mark(1).unwrap();
         assert_eq!(mark.label, "Sync check · 1");
         assert!(b.sidebar_mark(0).unwrap().ticket.is_none());
-        assert!(!a.sidebar_check().unwrap().result.contains("1 reply"));
+        assert!(!a.sidebar_check().unwrap().result.contains("1 of 1 replied"));
         b.sidebar_drawn(mark.revision, mark.ticket.unwrap());
         peers::wait_for("sidebar frame", || {
-            a.sidebar_check().unwrap().result.contains("1 reply")
+            a.sidebar_check().unwrap().result.contains("1 of 1 replied")
         });
         assert!(b.sidebar_mark(1).unwrap().ticket.is_none());
         assert_eq!(a.sidebar().sequence, 1);

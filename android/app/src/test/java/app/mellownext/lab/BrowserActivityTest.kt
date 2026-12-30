@@ -99,7 +99,7 @@ class BrowserActivityTest {
                 compose.onRoot().captureToImage()
                 compose.mainClock.advanceTimeBy(80)
             }
-            fun replied() = peer.sidebarCheck()?.result?.contains("1 reply") == true
+            fun replied() = peer.sidebarCheck()?.result?.contains("1 of 1 replied") == true
             compose.runOnIdle {
                 state.message = null
                 state.show(Card.Sync)
@@ -117,7 +117,7 @@ class BrowserActivityTest {
             compose.onNode(label).performClick()
             rename("Harbour")
             draw()
-            waitForCore { peer.sidebarCheck()?.result?.contains("No replies yet") == true }
+            waitForCore { peer.sidebarCheck()?.result?.contains("0 of 1 replied") == true }
             assertFalse(replied())
             compose.runOnIdle { state.dismiss() }
             draw()
@@ -126,7 +126,7 @@ class BrowserActivityTest {
             compose.mainClock.advanceTimeBy(500)
             rename("East quay")
             draw()
-            waitForCore { peer.sidebarCheck()?.result?.contains("No replies yet") == true }
+            waitForCore { peer.sidebarCheck()?.result?.contains("0 of 1 replied") == true }
             compose.runOnIdle { state.revealing = true }
             draw()
             waitForCore { replied() }
@@ -139,7 +139,7 @@ class BrowserActivityTest {
             waitForCore { peer.sidebar().rows.single().title == "Return sailing" }
             val mark = checkNotNull(peer.sidebarMark(peer.sidebar().sequence))
             peer.sidebarDrawn(mark.revision, checkNotNull(mark.ticket))
-            waitForCore { phone.sidebarCheck()?.result?.contains("1 reply") == true }
+            waitForCore { phone.sidebarCheck()?.result?.contains("1 of 1 replied") == true }
             compose.onNode(label).performClick()
             button("Copy timing report")
             val app = org.robolectric.RuntimeEnvironment.getApplication()

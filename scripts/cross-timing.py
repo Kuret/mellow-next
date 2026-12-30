@@ -155,9 +155,8 @@ def launch(root, start, env, args):
 def parse_replies(words, revision, count):
     # Match the entire heading. The instructions below it also mention replies.
     line = re.sub(r"\s+", "", words.lower())
-    suffix = "reply" if count == 1 else "replies"
     match = re.search(
-        rf"revision{revision}\D{count}{suffix}\Dslowest([0-9]+)ms", line
+        rf"revision{revision}\D{count}of{count}replied\Dslowest([0-9]+)ms", line
     )
     return int(match[1]) if match else None
 
