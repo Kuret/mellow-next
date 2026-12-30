@@ -96,6 +96,73 @@ fn three_engines_wait_for_each_other_never_for_themselves() {
 }
 
 #[test]
+fn a_control_mismatch_marks_only_the_original_pointer_position() {
+    for action_type in [
+        Action::Press,
+        Action::Motion,
+        Action::Wheel { dx: 0, dy: 80 },
+    ] {
+        let mut r = Replay::new(3, 1).unwrap();
+        let q = inspect(&r.input(0, 1, action(action_type)), 1);
+        let others = r.answer(1, 1, ok(q, HERE));
+        let t = inspect(&others[..1], 0);
+        assert!(r.answer(2, 0, ok(t, THERE)).is_empty());
+        assert_eq!(r.mismatch_point(), None);
+        let mut reply = ok(t, THERE);
+        sample(&mut reply).target.node[1] += 1;
+        assert!(r.answer(3, 2, reply).is_empty());
+        assert_eq!(r.stopped().unwrap().pane, 2);
+        assert_eq!(r.mismatch_point(), Some(HERE));
+        // A late answer cannot move the marker or approve a click.
+        assert!(r.answer(4, 2, ok(t, THERE)).is_empty());
+        assert_eq!(r.mismatch_point(), Some(HERE));
+        assert!(r.resume(2));
+        assert_eq!(r.mismatch_point(), None);
+    }
+}
+
+#[test]
+fn a_marker_never_survives_a_layout_change_navigation_or_manual_input() {
+    for change in [Reason::Layout, Reason::Page, Reason::Paused] {
+        let mut r = Replay::new(2, 0).unwrap();
+        let q = inspect(&r.input(0, 0, action(Action::Press)), 0);
+        let t = inspect(&r.answer(1, 0, ok(q, HERE)), 1);
+        assert!(
+            r.answer(2, 1, Reply::stopped(t.id, Reason::Control))
+                .is_empty()
+        );
+        assert_eq!(r.mismatch_point(), Some(HERE));
+        if change == Reason::Paused {
+            r.separate();
+        } else {
+            assert!(r.invalidate(1, change).is_empty());
+            assert!(r.needs_decision());
+        }
+        assert_eq!(r.mismatch_point(), None);
+    }
+}
+
+#[test]
+fn sensitive_controls_keyboard_input_and_incomplete_hits_have_no_marker() {
+    let mut r = Replay::new(2, 0).unwrap();
+    let q = inspect(&r.input(0, 0, action(Action::Press)), 0);
+    r.answer(1, 0, Reply::stopped(q.id, Reason::Control));
+    assert_eq!(r.mismatch_point(), None);
+    assert!(r.resume(0));
+    for (a, why) in [
+        (Action::Press, Reason::Sensitive),
+        (Action::Motion, Reason::Page),
+        (Action::Navigation(Key::Tab), Reason::Control),
+    ] {
+        let q = inspect(&r.input(5, 0, action(a)), 0);
+        let t = inspect(&r.answer(6, 0, ok(q, HERE)), 1);
+        r.answer(7, 1, Reply::stopped(t.id, why));
+        assert_eq!(r.mismatch_point(), None);
+        assert!(r.resume(0));
+    }
+}
+
+#[test]
 fn pointer_stream_keeps_edges_ordered() {
     let mut r = Replay::new(2, 0).unwrap();
     for (i, (a, p)) in [

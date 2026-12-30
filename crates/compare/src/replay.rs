@@ -109,6 +109,7 @@ pub struct Replay {
     leader: usize,
     next: u32,
     stopped: Option<Stopped>,
+    mismatch_point: Option<Point>,
     pressed_at: Option<u64>,
     pending: Option<Waiting>,
     queue: VecDeque<(u64, Gesture)>,
@@ -125,6 +126,7 @@ impl Replay {
             leader,
             next: 0,
             stopped: None,
+            mismatch_point: None,
             pressed_at: None,
             pending: None,
             queue: VecDeque::new(),
@@ -145,6 +147,34 @@ impl Replay {
     }
     pub fn stopped(&self) -> Option<Stopped> {
         self.stopped
+    }
+
+    /// Where the user acted in the leading viewport. Never guess a
+    /// location in a layout where the matching control wasn't found.
+    pub fn mismatch_point(&self) -> Option<Point> {
+        self.mismatch_point
+    }
+
+    fn reject_hit(&mut self, pane: usize, reason: Reason) -> Vec<Instruction> {
+        if reason == Reason::Control
+            && pane != self.leader
+            && let Some(request) = self.pending.as_ref()
+            && matches!(
+                request.step.purpose,
+                Purpose::Hover
+                    | Purpose::Press
+                    | Purpose::Release
+                    | Purpose::Drag
+                    | Purpose::ScrollX
+                    | Purpose::ScrollY
+            )
+            && request.hits[self.leader].is_some()
+        {
+            // Only keep the submitted point. A renderer cannot supply
+            // the marker position or label anything in another pane.
+            self.mismatch_point = Some(request.step.at);
+        }
+        self.stop(pane, reason)
     }
 
     pub fn stop(&mut self, pane: usize, reason: Reason) -> Vec<Instruction> {
@@ -173,6 +203,7 @@ impl Replay {
     /// Called on navigation, zoom or resize. A stale hit must never
     /// authorize a click in the replacement document or viewport.
     pub fn invalidate(&mut self, pane: usize, reason: Reason) -> Vec<Instruction> {
+        self.mismatch_point = None;
         if self.pressed_at.is_some()
             || self.pending.is_some_and(|p| {
                 matches!(p.step.purpose, Purpose::SampleField | Purpose::InsertSample)
@@ -195,6 +226,7 @@ impl Replay {
     }
 
     pub fn separate(&mut self) {
+        self.mismatch_point = None;
         if let Some(stop) = &mut self.stopped {
             stop.reason = Reason::Paused;
         }
@@ -205,6 +237,7 @@ impl Replay {
             return false;
         }
         self.leader = leader;
+        self.mismatch_point = None;
         self.stopped = None;
         true
     }
@@ -468,7 +501,7 @@ impl Replay {
                 wait.missed_focus[pane] = true;
                 return self.after_followers(now);
             }
-            Err(why) => return self.stop(pane, why),
+            Err(why) => return self.reject_hit(pane, why),
             Ok(sample) => sample,
         };
         wait.hits[pane] = Some(sample);
@@ -508,7 +541,7 @@ impl Replay {
         }
         let source = wait.hits[self.leader].unwrap().target;
         if let Err(why) = source.matches(sample.target) {
-            return self.stop(pane, why);
+            return self.reject_hit(pane, why);
         }
         self.after_followers(now)
     }
