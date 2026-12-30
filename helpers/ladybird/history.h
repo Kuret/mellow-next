@@ -19,6 +19,12 @@ public:
         , m_start(start)
         , m_mode(mode)
     {
+        // WebContent records the first trusted edit per document, including
+        // a checkbox activated through the accessibility tree.
+        m_page.on_mellow_user_edit = [this] {
+            if (!Comparison::emit(m_stream, "Edited"sv, JsonValue {}, m_id))
+                m_loop.quit(4);
+        };
         m_page.on_top_level_navigation_commit = [this] { report(); };
         m_page.on_browser_history_traversal_complete = [this] { report(); };
         m_page.on_loading_state_change = [this](bool) { report(); };

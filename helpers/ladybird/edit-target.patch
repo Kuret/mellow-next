@@ -1,0 +1,30 @@
+--- a/Libraries/LibWeb/Rust/src/html/input_activation.rs
++++ b/Libraries/LibWeb/Rust/src/html/input_activation.rs
+@@ -133,3 +133,7 @@
+             if event.is_trusted() {
+                 set_user_validity(main_thread, input, true);
++                // Mellow: a toggle by pointer, keyboard or assistive technology is the user's edit, as typing is. A
++                //         script's click() is not trusted and records nothing. The document keeps one flag, with
++                //         neither the control nor its state.
++                hooks::did_make_user_edit(main_thread, input.document());
+             }
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -839,4 +839,6 @@
+     Function<void(Gfx::Cursor const&)> on_cursor_change;
+     Function<void()> on_input_method_state_change;
++    // Mellow: a page of this view recorded the first user edit of a document. Carries no field and no value.
++    Function<void()> on_mellow_user_edit;
+     Function<void(ByteString const&)> on_enter_tooltip_area;
+     Function<void()> on_leave_tooltip_area;
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -1418,3 +1418,8 @@
+ {
+     m_had_user_edits = had_user_edits;
++    // Mellow: WebContent sends this only when the answer changes, so the view hears once for each edited document.
++    if (had_user_edits) {
++        if (auto* view = view_if_exists(); view && view->on_mellow_user_edit)
++            view->on_mellow_user_edit();
++    }
+ }
