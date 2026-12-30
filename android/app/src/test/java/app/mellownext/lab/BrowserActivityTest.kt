@@ -1018,10 +1018,7 @@ class BrowserActivityTest {
                 shadow.receiveResult(intent1, android.app.Activity.RESULT_OK, tooMany)
             }
             compose.waitUntil(10000) {
-                compose
-                    .onAllNodesWithText(ZEN_TOO_MANY_MESSAGE)
-                    .fetchSemanticsNodes()
-                    .isNotEmpty()
+                compose.onAllNodesWithText(ZEN_TOO_MANY_MESSAGE).fetchSemanticsNodes().isNotEmpty()
             }
             assertNull(activity.owner.partitions?.root?.imports?.report)
 
@@ -1080,6 +1077,56 @@ class BrowserActivityTest {
     }
 
     @Test
+    fun delayedSessionFileCannotReplaceTheNextImportReview() {
+        val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+        try {
+            val activity = screen.get()
+            val core = (activity.application as LabApplication).profiles.open()
+            val starter = if (core.hasTrial()) "Join test" else "Search or enter an address"
+            compose.waitUntil(10000) {
+                compose.onAllNodesWithText(starter).fetchSemanticsNodes().isNotEmpty()
+            }
+            if (core.hasTrial()) compose.onNodeWithText("Use only on this device").performClick()
+            waitForCore { activity.owner.partitions != null }
+            val state = requireNotNull(activity.owner.partitions).root
+            val shadow = org.robolectric.Shadows.shadowOf(activity)
+            val resolver = org.robolectric.Shadows.shadowOf(activity.contentResolver)
+            val snapshot = android.net.Uri.parse("content://test.mellownext/sidebar")
+            val session = android.net.Uri.parse("content://test.mellownext/late-file")
+            val stale = zenOpenTabs.byteInputStream()
+            resolver.registerInputStream(snapshot, zenSource.byteInputStream())
+            resolver.registerInputStream(session, stale)
+
+            fun review() = compose.runOnIdle {
+                state.dismiss()
+                kotlinx.coroutines.runBlocking {
+                    state.imports.review(snapshot) { zenSource.byteInputStream() }
+                }
+                requireNotNull(state.imports.report).ticket
+            }
+
+            val first = review()
+            compose.onNodeWithText("Add open tabs…").performScrollTo().performClick()
+            val intent = shadow.nextStartedActivityForResult.intent
+            val replacement = review()
+            assertTrue(first != replacement)
+            compose.runOnIdle {
+                shadow.receiveResult(
+                    intent,
+                    android.app.Activity.RESULT_OK,
+                    android.content.Intent().setData(session),
+                )
+            }
+            compose.waitForIdle()
+            waitForCore { !state.imports.adding }
+            assertEquals(replacement, state.imports.report?.ticket)
+            assertEquals(zenOpenTabs.toByteArray().size, stale.available())
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun addOpenTabsPreservesChoiceOnCancelAndFailureThenImportsWithNewTicket() {
         val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
         try {
@@ -1112,7 +1159,8 @@ class BrowserActivityTest {
             compose.waitUntil(10000) {
                 compose.onAllNodesWithText("Add open tabs…").fetchSemanticsNodes().isNotEmpty()
             }
-            val originalTicket = requireNotNull(activity.owner.partitions?.root?.imports?.report).ticket
+            val originalTicket =
+                requireNotNull(activity.owner.partitions?.root?.imports?.report).ticket
             compose.onNodeWithText("Current").performScrollTo().performClick()
             compose.onNode(hasText("Current") and isSelected()).assertExists()
 

@@ -62,6 +62,60 @@ class BrowserActivity : ComponentActivity() {
     private var addon: Blocker? by mutableStateOf(null)
     private var showingUi = false
 
+    @Composable
+    private fun rememberZenPicker(state: BrowserState?, additional: Boolean): () -> Unit {
+        val scope = rememberCoroutineScope()
+        val limit = if (additional) 1 else ZEN_MAX_FILES
+        val ticket = state?.imports?.report?.ticket
+        // Discard the result if the owner locks, changes Space or starts a new review.
+        var requested by
+            remember(state, ticket, state?.side?.locked, owner.welcome) {
+                mutableStateOf(false)
+            }
+
+        fun available(): Boolean =
+            state != null &&
+                state === model &&
+                !owner.welcome &&
+                !state.protectedSpace &&
+                !state.side.locked &&
+                state.imports.report?.ticket == ticket &&
+                if (additional) state.imports.canAddOpenTabs else !state.imports.showing
+
+        val picker =
+            rememberLauncherForActivityResult(remember(limit) { PickZenDocuments(limit) }) { pick ->
+                val expected = requested
+                requested = false
+                if (expected && state != null && available()) {
+                    when (pick) {
+                        null -> Unit
+                        is ZenPick.Rejected -> state.message = pick.message
+                        is ZenPick.Selected ->
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                if (additional) {
+                                    state.imports.addOpenTabsDocument(
+                                        pick.uris.single(),
+                                        contentResolver,
+                                    )
+                                } else {
+                                    state.imports.reviewDocuments(pick.uris, contentResolver)
+                                }
+                            }
+                    }
+                }
+            }
+        return {
+            if (!requested && available()) {
+                requested = true
+                runCatching { picker.launch(Unit) }
+                    .onFailure {
+                        requested = false
+                        state?.message = "No file picker is available."
+                    }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -93,55 +147,8 @@ class BrowserActivity : ComponentActivity() {
                 rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
                     if (it != null) owner.connect(true, it)
                 }
-            var pendingZen by remember { mutableStateOf<ZenPick?>(null) }
-            val chooseZen =
-                rememberLauncherForActivityResult(remember { PickZenDocuments(ZEN_MAX_FILES) }) {
-                    pendingZen = it
-                }
-            var pendingOpenTabs by remember { mutableStateOf<ZenPick?>(null) }
-            val chooseOpenTabs =
-                rememberLauncherForActivityResult(remember { PickZenDocuments(1) }) {
-                    pendingOpenTabs = it
-                }
-            LaunchedEffect(pendingZen, state, welcome) {
-                val pick = pendingZen
-                if (pick != null && state != null && !welcome) {
-                    try {
-                        if (!state.protectedSpace && !state.side.locked) {
-                            when (pick) {
-                                is ZenPick.Rejected -> state.message = pick.message
-                                is ZenPick.Selected ->
-                                    state.imports.reviewDocuments(pick.uris, contentResolver)
-                            }
-                        }
-                    } finally {
-                        if (pendingZen === pick) pendingZen = null
-                    }
-                }
-            }
-            LaunchedEffect(pendingOpenTabs, state, welcome) {
-                val pick = pendingOpenTabs
-                if (pick != null && state != null && !welcome) {
-                    try {
-                        if (
-                            !state.protectedSpace &&
-                                !state.side.locked &&
-                                state.imports.canAddOpenTabs
-                        ) {
-                            when (pick) {
-                                is ZenPick.Rejected -> state.message = pick.message
-                                is ZenPick.Selected -> {
-                                    pick.uris.singleOrNull()?.let { uri ->
-                                        state.imports.addOpenTabsDocument(uri, contentResolver)
-                                    }
-                                }
-                            }
-                        }
-                    } finally {
-                        if (pendingOpenTabs === pick) pendingOpenTabs = null
-                    }
-                }
-            }
+            val chooseZen by rememberUpdatedState(rememberZenPicker(state, additional = false))
+            val chooseOpenTabs by rememberUpdatedState(rememberZenPicker(state, additional = true))
             LaunchedEffect(Unit) { owner.connect() }
             LaunchedEffect(Unit) { app.comparisons.reap() }
             LaunchedEffect(state, state?.sites, state?.side?.locked) {
@@ -251,28 +258,8 @@ class BrowserActivity : ComponentActivity() {
                                             owner.switchProfile()
                                         },
                                         profile = { choose.launch(arrayOf("*/*")) },
-                                        zen = {
-                                            if (!state.protectedSpace && !state.side.locked) {
-                                                runCatching { chooseZen.launch(Unit) }
-                                                    .onFailure {
-                                                        state.message =
-                                                            "No file picker is available."
-                                                    }
-                                            }
-                                        },
-                                        addOpenTabs = {
-                                            if (
-                                                !state.protectedSpace &&
-                                                    !state.side.locked &&
-                                                    state.imports.canAddOpenTabs
-                                            ) {
-                                                runCatching { chooseOpenTabs.launch(Unit) }
-                                                    .onFailure {
-                                                        state.message =
-                                                            "No file picker is available."
-                                                    }
-                                            }
-                                        },
+                                        zen = { chooseZen() },
+                                        addOpenTabs = { chooseOpenTabs() },
                                         protect = { id -> access.request(id) },
                                         createProtected = { title ->
                                             access.request(null, title = title)
