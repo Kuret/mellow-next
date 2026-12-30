@@ -64,6 +64,7 @@ internal class StorageTrial(
     private val erase: suspend (MobileSites, Boolean) -> Boolean,
     private val onVisit: (StorageStep) -> Unit = {},
     private val record: suspend (MobileSites, Engine) -> Unit = { _, _ -> },
+    private val stop: suspend (BrowserPartitions) -> Unit = {},
     private val sample: suspend (MobileTab, Page, Boolean) -> Unit,
 ) {
     private val profiles = engine == Engine.Chromium
@@ -190,6 +191,8 @@ internal class StorageTrial(
             val fixtures =
                 RestartFixtures(checkNotNull(restartPort), ordinary, another, a, b, secret)
             check(saved == null || saved == fixtures)
+            // Let the lifecycle check pause the active protected Space first.
+            if (saved == null) stop(spaces)
             return fixtures
         } finally {
             spaces.close()

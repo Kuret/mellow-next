@@ -1,8 +1,6 @@
 package app.mellownext.lab
 
 import android.widget.FrameLayout
-import androidx.webkit.ProfileStore
-import androidx.webkit.WebViewFeature
 import app.mellownext.core.Session
 import java.io.File
 import kotlinx.coroutines.*
@@ -46,6 +44,27 @@ internal suspend fun checkRestart(
                                     records.record(profile, owner)
                                     if (owner == Engine.Chromium) touched.add(profile.webView)
                                 },
+                                stop = { spaces ->
+                                    if (engine == Engine.Chromium) {
+                                        // Pause locks the protected Space first. Stop then
+                                        // flushes the remaining ordinary and isolated stores.
+                                        check(spaces.current.protectedSpace)
+                                        val secret = checkNotNull(spaces.current.sites)
+                                        spaces.expireProtected(force = true)
+                                        val kept = spaces.saveCookies()
+                                        check(secret.cookieWrite?.await() == true)
+                                        check(secret !in kept)
+                                        val ordinary = checkNotNull(spaces.root.sites)
+                                        check(kept.count { it === ordinary } == 1)
+                                        val isolated = kept.filter { it !== ordinary }
+                                        check(isolated.size == 2)
+                                        check(
+                                            touched.size == 4 &&
+                                                (kept + secret).map { it.webView }.toSet() ==
+                                                    touched
+                                        )
+                                    }
+                                },
                             ) { tab, probe, restored ->
                                 // Only the second ordinary Space shares an already-open session.
                                 // A reopened profile should still have its persistent cookie.
@@ -68,18 +87,6 @@ internal suspend fun checkRestart(
                     }
                 }
             }
-        if (engine == Engine.Chromium && previous == null) {
-            check(touched.size == 4)
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                val manager = ProfileStore.getInstance()
-                for (name in touched) {
-                    val profile = checkNotNull(manager.getProfile(name))
-                    check(profile.name == name)
-                    val cookies = profile.cookieManager
-                    withContext(Dispatchers.IO) { cookies.flush() }
-                }
-            } else throw StorageFailure(StorageIssue.Setup)
-        }
         result
     }
 }

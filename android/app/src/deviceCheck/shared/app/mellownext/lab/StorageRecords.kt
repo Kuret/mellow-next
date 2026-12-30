@@ -37,7 +37,10 @@ internal class StorageRecords(private val directory: File) {
         withTimeoutOrNull(12_000) {
             for ((engine, sites) in pending()) {
                 try {
-                    if (erase(sites, engine == Engine.Chromium)) {
+                    if (
+                        MobileSites.readyToErase(sites.key) &&
+                            erase(sites, engine == Engine.Chromium)
+                    ) {
                         withContext(Dispatchers.IO) {
                             File(directory, "${engine.name}-${sites.key}").delete()
                         }
