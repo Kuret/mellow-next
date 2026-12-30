@@ -4,9 +4,9 @@
 
 The desktop sidebar holds the navigation buttons, the current host, the rendering engine, Essentials, the tab tree and the Space switcher. On Windows the minimize, maximize and close buttons sit in the sidebar. Drag the empty part of that row to move the window. Try double-click, edge resize, the Windows snap menu and Alt+Space on a real PC. There is no separate title bar above the page.
 
-On a narrow sidebar, long addresses show the end of the host and any port number. **Cr** and **Ge** stand for Chromium and Gecko. To see the full origin and protocol, choose the shield. On Android, the HTTP warning replaces the shield on unencrypted pages.
+On a narrow sidebar, long addresses show the end of the host and any port number. **Cr** and **Ge** stand for Chromium and Gecko. On Android, tap the engine badge in the navigation row to change engines. In a protected Space, open the menu and choose **Rendering engine**. To see the full origin and protocol, choose the shield. On Android, the HTTP warning replaces the shield on unencrypted pages.
 
-On a phone, swipe from the sidebar edge or tap the edge handle. The address, new tab button and navigation controls are inside the sheet, near your thumb. Tap outside to dismiss it. On a wide Fold or tablet the sidebar can stay docked. Hold a tab for its menu. Changing screen width affects the visible panes locally. Android keeps ordinary pages and drafts when it recreates the window for a theme change. Unsaved drafts can still disappear if you close the app or Android stops its process.
+On a phone, swipe from the sidebar edge or tap the edge handle. The address, new tab button and navigation controls are inside the sheet, near your thumb. Tap outside to dismiss it. On a wide Fold or tablet the sidebar can stay docked. When the sidebar is open, use its address field. When it’s hidden, the start page shows **Search or enter an address** below the clock. Hold a tab for its menu. Changing screen width affects the visible panes locally. Android keeps ordinary pages and drafts when it recreates the window for a theme change. Unsaved drafts can still disappear if you close the app or Android stops its process.
 
 | Desktop shortcut | Action |
 |---|---|
