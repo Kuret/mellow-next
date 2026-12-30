@@ -1,11 +1,7 @@
 //! Read the extension action for a particular Alloy browser. Never infer
 //! Chrome's tab ID from a Mellow ID, a URL, or creation order.
+use super::renderer::Renderer;
 use super::*;
-use rustix::{
-    event::{PollFd, PollFlags, Timespec, poll},
-    fd::OwnedFd,
-    process::{Pid, PidfdFlags, pidfd_open},
-};
 use sha2::{Digest, Sha256};
 
 #[repr(C)]
@@ -24,7 +20,7 @@ type Background = unsafe extern "C" fn() -> i32;
 pub(super) struct Api {
     read: ReadStatus,
     background: Background,
-    verified: OnceLock<OwnedFd>,
+    verified: OnceLock<Renderer>,
     id: String,
 }
 
@@ -56,40 +52,24 @@ impl Api {
         })
     }
 
-    fn renderer(&self) -> Option<Pid> {
+    fn renderer_id(&self) -> i32 {
         // SAFETY: the library stays loaded until the process exits.
-        Pid::from_raw(unsafe { (self.background)() })
+        unsafe { (self.background)() }
     }
 
     /// Keep a handle to the exact renderer that passed the startup check.
     /// A replacement process must pass the same check in a new helper.
     pub fn bind(&self) -> bool {
-        let Some(pid) = self.renderer() else {
+        let Some(renderer) = Renderer::open(self.renderer_id()) else {
             return false;
         };
-        let Ok(fd) = pidfd_open(pid, PidfdFlags::empty()) else {
-            return false;
-        };
-        self.verified.set(fd).is_ok() && self.live()
+        self.verified.set(renderer).is_ok() && self.live()
     }
 
     pub fn live(&self) -> bool {
-        let Some(fd) = self.verified.get() else {
-            return false;
-        };
-        // The native observer catches a reload in the same process. The
-        // pidfd also catches a crash before the UI thread handles it.
-        if self.renderer().is_none() {
-            return false;
-        }
-        let mut fds = [PollFd::new(fd, PollFlags::IN)];
-        loop {
-            match poll(&mut fds, Some(&Timespec::default())) {
-                Ok(0) => return true,
-                Err(rustix::io::Errno::INTR) => continue,
-                _ => return false,
-            }
-        }
+        self.verified
+            .get()
+            .is_some_and(|renderer| renderer.live(self.renderer_id()))
     }
 
     pub fn own_origin(&self, raw: &str) -> bool {

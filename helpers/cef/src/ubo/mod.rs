@@ -8,6 +8,7 @@ mod canary;
 pub(super) mod links;
 mod package;
 mod panel;
+mod renderer;
 pub(super) use panel::Layer;
 mod status;
 pub(super) use canary::check_ready;
