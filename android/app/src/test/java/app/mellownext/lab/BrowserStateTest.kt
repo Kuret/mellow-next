@@ -1359,6 +1359,21 @@ class BrowserStateTest {
     }
 
     @Test
+    fun failedNewTabDoesNotReopenOverALaterAction() = runBrowser {
+        val home = side.spaceId
+        val (work, moved) = openWork()
+        show(Card.New)
+        openNew("fresh.test", requireNotNull(sheet))
+        show(Card.History)
+        dismiss()
+        core.relocate(moved, DropTarget.SPACE, home)
+        core.removeSpace(work)
+        drain()
+        assertNull(sheet)
+        assertEquals("This Space is no longer available.", message)
+    }
+
+    @Test
     fun finderKeepsRankingByTheSpaceWhereNewTabWasOpened() = runBrowser {
         fun page(space: String, title: String, url: String): String {
             val visit = core.openUrl(space, url)

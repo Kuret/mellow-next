@@ -168,7 +168,15 @@ internal class BrowserState(
     var comparing by mutableStateOf<MobileComparison?>(null)
         private set
 
-    var sheet by mutableStateOf<Sheet?>(null)
+    private var sheetChanges = 0L
+    private var shownSheet by mutableStateOf<Sheet?>(null)
+    var sheet: Sheet?
+        get() = shownSheet
+        set(value) {
+            shownSheet = value
+            sheetChanges++
+        }
+
     var revealing by mutableStateOf(false)
     var choosingLink by mutableStateOf(false)
     var foreground by mutableStateOf(true)
@@ -1066,25 +1074,42 @@ internal class BrowserState(
 
     /** Open an address from New tab in the Space where that sheet was opened. */
     fun openNew(value: String, request: Sheet) {
-        val space = request.space ?: return open(value)
+        val space = request.space ?: side.spaceId
         val dest = address(value, prefs.search)?.url
         if (dest == null) {
             message = "Enter a web address or search term."
             return
         }
-        if (side.spaces.none { it.id == space }) {
+        if (request.space != null && side.spaces.none { it.id == space }) {
             message = "This Space is no longer available."
             return
         }
         unobstruct()
         val changes = spaceChanges
+        val sheets = sheetChanges
+        val selection = selected
         queue {
             val visit =
                 try {
                     withContext(io) { core.openUrl(space, dest) }
-                } catch (e: LabException.Space) {
-                    // The Space went away after the check above. Give the input back.
-                    if (sheet == null && !side.locked) sheet = request.copy(hint = value)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (
+                        active &&
+                            foreground &&
+                            !side.locked &&
+                            sheet == null &&
+                            runCatching {
+                                    !core.sidebar().locked &&
+                                        (!protectedSpace || core.protectedActive())
+                                }
+                                .getOrDefault(false) &&
+                            sheetChanges == sheets &&
+                            spaceChanges == changes &&
+                            selected == selection
+                    )
+                        sheet = request.copy(hint = value)
                     throw e
                 }
             update()
