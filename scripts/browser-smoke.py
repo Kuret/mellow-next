@@ -4155,6 +4155,30 @@ def exercise_sidebar_reader(reader, left, right, base):
     left.title("Lake journal · Mellow Next")
     right.title("Lake journal · Mellow Next")
 
+    # Returning to Coast shows the same Essential without another click.
+    # A peer close must keep its draft in this Space, even after it was
+    # explicitly selected in Personal.
+    checked("wtype", "-s", "100", "-d", "20", DRAFT)
+    left.pixel(GREEN)
+    key("Page_Up", shift=True)
+    reader.control("Switch Space · Personal", role.BUTTON)
+    key("1")
+    left.pixel(GREEN)
+    key("Page_Down", shift=True)
+    selected("Coast")
+    left.pixel(GREEN)
+    right.focus()
+    key("w")
+    right.title(EMPTY)
+    left.title(EMPTY)
+    left.pixel(GREEN)
+    left.focus()
+    key("t")
+    checked("wtype", "-d", "20", "> recovered")
+    reader.control("Recovered · Lake journal", role.BUTTON)
+    checked("wtype", "-k", "Return")
+    left.pixel(GREEN)
+
 
 def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
     from reader_test import ScreenReader

@@ -989,6 +989,11 @@ impl Browser {
         } else {
             String::new()
         };
+        // Returning to a Space can show its last Essential without a click.
+        // Keep the live draft here if a peer closes it. Don't start an unloaded page.
+        if let Some(page) = self.pages.get_mut(&self.active) {
+            page.document.viewed_in(&self.core, &self.sidebar.space_id);
+        }
         self.tab_list.reveal(&self.active);
         self.update_side(cx);
         self.dismiss();
