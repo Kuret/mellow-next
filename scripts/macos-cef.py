@@ -99,7 +99,7 @@ def stage(directory, framework, binaries):
         raise ValueError(f"Unknown Mac CEF architecture for {parent}.")
     for path in [version / FRAMEWORK, *libraries, binaries["mellowcef_helper"]]:
         if not path.is_file() or path.is_symlink():
-            raise ValueError(f"Expected a CEF executable at {path}.")
+            raise ValueError(f"Expected a regular CEF binary at {path}.")
         sp.run(["lipo", path, "-verify_arch", *archs], check=True)
 
     helpers = []
