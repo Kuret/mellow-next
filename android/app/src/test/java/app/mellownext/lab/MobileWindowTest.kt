@@ -767,6 +767,41 @@ class MobileWindowTest {
         }
 
     @Test
+    @Config(qualifiers = "w900dp-h880dp-mdpi")
+    fun focusingTheOtherVisiblePaneTurnsAutofillOff() =
+        window(factory = { Surface(it, form = true) }) {
+            val left = side.rows.single { it.title == "The Rust Programming Language" }.id
+            val right = side.rows.single { it.title == "MDN Web Docs" }.id
+            compose.runOnIdle { select(left) }
+            val (tab, offer) =
+                compose.runOnIdle {
+                    assertEquals(listOf(left, right), panes)
+                    val tab = checkNotNull(current)
+                    assertEquals(Engine.Chromium, tab.engine)
+                    tab.committed(tab.url, true)
+                    tab.finished(true)
+                    val offer = checkNotNull(tab.forms.offer)
+                    assertTrue(tab.forms.approve(offer))
+                    tab to offer
+                }
+            compose.runOnIdle {
+                assertTrue(tab.forms.approved)
+                focus(right)
+            }
+            compose.runOnIdle {
+                assertTrue(tab.visible)
+                assertFalse(tab.forms.approved)
+                assertNull(tab.forms.offer)
+                focus(left)
+            }
+            compose.runOnIdle {
+                // The same document is still loaded. Only the focus change ended approval.
+                assertSame(offer, tab.forms.offer)
+                assertFalse(tab.forms.approved)
+            }
+        }
+
+    @Test
     fun soundFollowsTheLocalTabAcrossVisiblePanesAndRendererChanges() =
         window(factory = { Surface(it) }) {
             compose.runOnIdle {

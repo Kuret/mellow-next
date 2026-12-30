@@ -837,6 +837,74 @@ class ChromiumPageTest {
         }
 
     @Test
+    fun pageInitiatedBackToACachedPageTurnsAutofillOff() = withNavigationListener {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            Session.open(folder.newFolder().path, null).use { core ->
+                val login = "https://lake.test/login"
+                core.openUrl("", login)
+                val tab =
+                    MobileTab(
+                        core.sidebar().rows.single(),
+                        Engine.Chromium,
+                        { page, action -> page.document.action(core) },
+                        { _, _ -> fail() },
+                        sites = MobileSites(core.mobileSiteId()),
+                        accessOwner = { true },
+                    )
+                val adapter = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                tab.driver = adapter
+                val view = adapter.attach(screen.get()) as WebView
+                val listener = requireNotNull(ShadowWebViewCompat.listeners[view])
+                val forms = tab.forms
+                tab.lifecycle(true, true)
+                fun approve(): PageTicket {
+                    val offer = requireNotNull(forms.offer)
+                    assertTrue(forms.approve(offer))
+                    assertEquals(
+                        android.view.View.IMPORTANT_FOR_AUTOFILL_YES,
+                        view.importantForAutofill,
+                    )
+                    return offer
+                }
+                fun checkOff(vararg old: PageTicket) {
+                    assertFalse(forms.approved)
+                    assertEquals(
+                        android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
+                        view.importantForAutofill,
+                    )
+                    // The page can be reviewed again, but no earlier review applies.
+                    assertNotNull(forms.offer)
+                    for (offer in old) assertFalse(forms.approve(offer))
+                }
+
+                val cached = SyntheticPage(login)
+                loadPage(view, listener, login, cached, initiatedByPage = false)
+                // The second visit opens another document at the same address.
+                for (next in listOf("https://lake.test/next", login)) {
+                    val first = approve()
+                    loadPage(view, listener, next, SyntheticPage(next), initiatedByPage = true)
+                    checkOff(first)
+                    val second = approve()
+
+                    // history.back() never passes through the browser's Back button.
+                    view.goBack()
+                    val restore = syntheticNavigation(login, cached, history = true, back = true)
+                    listener.onNavigationStarted(restore)
+                    listener.onNavigationCompleted(restore)
+                    view.webViewClient.doUpdateVisitedHistory(view, login, false)
+                    assertEquals(login, tab.url)
+                    assertFalse(tab.loading)
+                    checkOff(first, second)
+                }
+                tab.destroy()
+            }
+        } finally {
+            screen.pause().stop().destroy()
+        }
+    }
+
+    @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun backToCachedPageShowsItsOwnIconAndNeverALateOne() =
         withNavigationListener {
