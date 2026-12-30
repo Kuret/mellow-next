@@ -270,8 +270,641 @@ test("bounded non-GET evidence fails closed only in the affected tab", async () 
   assert.equal(await ask("method", sender), true);
 });
 
+test("form -> next -> Back and normal -> form -> Back follow visit history entries", async () => {
+  const { start, response, complete, commit, ask } = background();
+  let seq = 0;
+  async function load({
+    url = nav.url,
+    entry,
+    transitionType = "link",
+    transitionQualifiers,
+    method = "GET",
+    redirectFrom,
+  }) {
+    const requestId = "req-" + ++seq;
+    const documentId = "doc-" + seq;
+    if (redirectFrom) {
+      start({ ...nav, requestId, url: redirectFrom, method });
+      start({ ...nav, requestId, url, method: "GET" });
+      response({ ...nav, requestId, url, method: "GET" });
+      complete({ ...nav, requestId, url, method: "GET" });
+    } else {
+      start({ ...nav, requestId, url, method });
+      response({ ...nav, requestId, url, method });
+      complete({ ...nav, requestId, url, method });
+    }
+    commit({
+      ...nav,
+      url,
+      documentId,
+      transitionType,
+      transitionQualifiers,
+    });
+    const ok = await ask(
+      { type: "method", entry },
+      { ...sender, documentId, url },
+    );
+    return { ok, documentId };
+  }
+
+  // Normal visit -> form POST redirect -> Back to normal visit -> Forward to form receipt
+  const normal = await load({ url: "https://one.test/entry", entry: "e-entry" });
+  assert.equal(normal.ok, true);
+  const receipt = await load({
+    url: "https://one.test/receipt",
+    entry: "e-receipt",
+    method: "POST",
+    redirectFrom: "https://one.test/send",
+    transitionType: "form_submit",
+    transitionQualifiers: ["server_redirect"],
+  });
+  assert.equal(receipt.ok, false);
+  const backToNormal = await load({
+    url: "https://one.test/entry",
+    entry: "e-entry",
+    transitionQualifiers: ["forward_back"],
+  });
+  assert.equal(backToNormal.ok, true);
+  // Same-document icon check still succeeds on a verified Back document.
+  assert.equal(
+    await ask("method", {
+      ...sender,
+      documentId: backToNormal.documentId,
+      url: "https://one.test/entry",
+    }),
+    true,
+  );
+  const forwardToReceipt = await load({
+    url: "https://one.test/receipt",
+    entry: "e-receipt",
+    transitionQualifiers: ["forward_back"],
+  });
+  assert.equal(forwardToReceipt.ok, false);
+
+  // Form receipt -> normal next -> Back to form receipt -> reload form receipt
+  const next = await load({ url: "https://one.test/next", entry: "e-next" });
+  assert.equal(next.ok, true);
+  const backToReceipt = await load({
+    url: "https://one.test/receipt",
+    entry: "e-receipt",
+    transitionQualifiers: ["forward_back"],
+  });
+  assert.equal(backToReceipt.ok, false);
+  assert.equal(
+    await ask("method", {
+      ...sender,
+      documentId: backToReceipt.documentId,
+      url: "https://one.test/receipt",
+    }),
+    false,
+  );
+  const reloadReceipt = await load({
+    url: "https://one.test/receipt",
+    entry: "e-receipt",
+    transitionType: "reload",
+  });
+  assert.equal(reloadReceipt.ok, false);
+  // Even without a forward_back qualifier, reusing a known local entry stays local.
+  const unmarkedReturn = await load({
+    url: "https://one.test/receipt",
+    entry: "e-receipt",
+    transitionType: "link",
+  });
+  assert.equal(unmarkedReturn.ok, false);
+});
+
+test("a separate normal visit to the same URL syncs while Back to the form visit stays local", async () => {
+  const { start, response, complete, commit, ask } = background();
+  let seq = 0;
+  async function load(url, entry, options = {}) {
+    const requestId = "same-" + ++seq;
+    const documentId = "doc-same-" + seq;
+    if (options.postFrom) {
+      start({ ...nav, requestId, url: options.postFrom, method: "POST" });
+      start({ ...nav, requestId, url, method: "GET" });
+      response({ ...nav, requestId, url, method: "GET" });
+      complete({ ...nav, requestId, url, method: "GET" });
+    } else {
+      const method = options.method ?? "GET";
+      start({ ...nav, requestId, url, method });
+      response({ ...nav, requestId, url, method });
+      complete({ ...nav, requestId, url, method });
+    }
+    commit({
+      ...nav,
+      url,
+      documentId,
+      transitionType: options.transitionType ?? "link",
+      transitionQualifiers: options.transitionQualifiers,
+    });
+    return ask({ type: "method", entry }, { ...sender, documentId, url });
+  }
+
+  const receipt = "https://one.test/receipt";
+  assert.equal(
+    await load(receipt, "e-form", {
+      postFrom: "https://one.test/submit",
+      transitionType: "form_submit",
+      transitionQualifiers: ["server_redirect"],
+    }),
+    false,
+  );
+  assert.equal(
+    await load(receipt, "e-form", { transitionType: "reload" }),
+    false,
+  );
+  // A distinct normal link visit to the exact same URL gets a fresh entry ID and syncs.
+  assert.equal(await load(receipt, "e-normal"), true);
+  assert.equal(
+    await load(receipt, "e-normal", { transitionType: "reload" }),
+    true,
+  );
+  // Back to the original form entry at the same URL stays local.
+  assert.equal(
+    await load(receipt, "e-form", { transitionQualifiers: ["forward_back"] }),
+    false,
+  );
+  // Forward back to the normal visit at the same URL syncs.
+  assert.equal(
+    await load(receipt, "e-normal", { transitionQualifiers: ["forward_back"] }),
+    true,
+  );
+  // A direct POST (no redirect) followed by a POST reload does not block a later GET link.
+  assert.equal(
+    await load(receipt, "e-direct-post", {
+      method: "POST",
+      transitionType: "form_submit",
+    }),
+    false,
+  );
+  assert.equal(
+    await load(receipt, "e-direct-post", {
+      method: "POST",
+      transitionType: "reload",
+    }),
+    false,
+  );
+  assert.equal(await load(receipt, "e-after-post"), true);
+});
+
+test("reloads stay bound to the visited entry even after a bfcache restore", async () => {
+  const { start, response, commit, ask } = background();
+  let seq = 0;
+  async function load(url, entry, options = {}) {
+    const requestId = "bf-" + ++seq;
+    const documentId = "doc-bf-" + seq;
+    const method = options.method ?? "GET";
+    start({ ...nav, requestId, url, method });
+    response({ ...nav, requestId, url, method });
+    commit({
+      ...nav,
+      url,
+      documentId,
+      transitionType: options.transitionType ?? "link",
+      transitionQualifiers: options.transitionQualifiers,
+    });
+    return ask({ type: "method", entry }, { ...sender, documentId, url });
+  }
+
+  // Normal -> Form -> Normal; bfcache Back to Form does not fire onCommitted,
+  // so committed still points to the verified Normal page when Form reloads.
+  assert.equal(await load("https://one.test/home", "e-home"), true);
+  assert.equal(
+    await load("https://one.test/receipt", "e-form", {
+      method: "POST",
+      transitionType: "form_submit",
+    }),
+    false,
+  );
+  assert.equal(await load("https://one.test/next", "e-next"), true);
+  assert.equal(
+    await load("https://one.test/receipt", "e-form", {
+      transitionType: "reload",
+    }),
+    false,
+  );
+  // Conversely, bfcache Back to Home leaves committed on Form, yet reloading Home syncs.
+  assert.equal(
+    await load("https://one.test/home", "e-home", {
+      transitionType: "reload",
+    }),
+    true,
+  );
+});
+
+test("late callbacks on reload or Back respect single-document claim without transferring candidates", async () => {
+  const { start, response, error, commit, ask } = background();
+  // Establish one verified visit.
+  start(nav);
+  response(nav);
+  commit({ ...nav, documentId: "doc-1", transitionType: "link" });
+  assert.equal(
+    await ask({ type: "method", entry: "e-1" }, { ...sender, documentId: "doc-1" }),
+    true,
+  );
+
+  // Late commit and late GET on reload wait past doc-1's claimed request.
+  const reloadProof = ask(
+    { type: "method", entry: "e-1" },
+    { ...sender, documentId: "doc-2" },
+  );
+  commit({ ...nav, documentId: "doc-2", transitionType: "reload" });
+  const reloadReq = { ...nav, requestId: "req-reload" };
+  start(reloadReq);
+  response(reloadReq);
+  assert.equal(await reloadProof, true);
+
+  // A second document cannot claim doc-2's already-claimed request without its own GET.
+  commit({ ...nav, documentId: "doc-3", transitionType: "reload" });
+  assert.equal(
+    await ask({ type: "method", entry: "e-1" }, { ...sender, documentId: "doc-3" }),
+    false,
+  );
+
+  // Once a matching candidate is chosen and errors, it never transfers to a later request.
+  const errReq = { ...nav, requestId: "req-err" };
+  start(errReq);
+  commit({ ...nav, documentId: "doc-4", transitionType: "reload" });
+  const stuck = ask(
+    { type: "method", entry: "e-1" },
+    { ...sender, documentId: "doc-4" },
+  );
+  error(errReq);
+  const laterReq = { ...nav, requestId: "req-later" };
+  start(laterReq);
+  response(laterReq);
+  assert.equal(await stuck, false);
+
+  // Late Back waits past an earlier unrelated response before claiming its own GET.
+  const backUrl = "https://one.test/other";
+  const backProof = ask(
+    { type: "method", entry: "e-1" },
+    { ...sender, documentId: "doc-5", url: backUrl },
+  );
+  commit({
+    ...nav,
+    url: backUrl,
+    documentId: "doc-5",
+    transitionQualifiers: ["forward_back"],
+  });
+  const backReq = { ...nav, url: backUrl, requestId: "req-back" };
+  start(backReq);
+  response(backReq);
+  assert.equal(await backProof, true);
+});
+
+test("absent history entry data allows fresh normal links while keeping reload and Back local", async () => {
+  const { start, response, commit, ask } = background();
+  let seq = 0;
+  async function load(message, options = {}) {
+    const requestId = "absent-" + ++seq;
+    const documentId = "doc-absent-" + seq;
+    start({ ...nav, requestId });
+    response({ ...nav, requestId });
+    commit({
+      ...nav,
+      documentId,
+      transitionType: options.transitionType ?? "link",
+      transitionQualifiers: options.transitionQualifiers,
+    });
+    return { ok: await ask(message, { ...sender, documentId }), documentId };
+  }
+
+  for (const message of ["method", { type: "method", entry: null }, { type: "method", entry: "" }]) {
+    assert.equal((await load(message)).ok, true);
+    assert.equal((await load(message, { transitionType: "reload" })).ok, false);
+    assert.equal(
+      (await load(message, { transitionQualifiers: ["forward_back"] })).ok,
+      false,
+    );
+  }
+  // Even after a verified visit with a real entry ID, reload/Back without entry data stays local.
+  assert.equal((await load({ type: "method", entry: "e-real" })).ok, true);
+  assert.equal(
+    (await load({ type: "method", entry: null }, { transitionType: "reload" })).ok,
+    false,
+  );
+  assert.equal(
+    (await load({ type: "method", entry: null }, { transitionQualifiers: ["forward_back"] })).ok,
+    false,
+  );
+  // Once document.js verifies a reload with its entry ID, icon.js's bare "method" still succeeds.
+  const verifiedReload = await load(
+    { type: "method", entry: "e-real" },
+    { transitionType: "reload" },
+  );
+  assert.equal(verifiedReload.ok, true);
+  assert.equal(
+    await ask("method", { ...sender, documentId: verifiedReload.documentId }),
+    true,
+  );
+});
+
+test("bounded per-tab visit state evicts old entries and cleans up on tab close", async () => {
+  const { start, response, commit, ask, close } = background();
+  let seq = 0;
+  async function load(tabId, entry, options = {}) {
+    const requestId = "bound-" + ++seq;
+    const documentId = "doc-bound-" + seq;
+    const method = options.method ?? "GET";
+    start({ ...nav, tabId, requestId, method });
+    response({ ...nav, tabId, requestId, method });
+    commit({
+      ...nav,
+      tabId,
+      documentId,
+      transitionType: options.transitionType ?? "link",
+      transitionQualifiers: options.transitionQualifiers,
+    });
+    return ask(
+      { type: "method", entry },
+      { ...sender, tab: { id: tabId }, documentId },
+    );
+  }
+
+  // Record 70 verified entries in tab 7 (limit is 64).
+  for (let i = 0; i < 70; ++i) {
+    assert.equal(await load(7, "v-" + i), true);
+  }
+  // Oldest evicted verified entry fails closed on Back and reload; recent ones still sync.
+  assert.equal(
+    await load(7, "v-0", { transitionQualifiers: ["forward_back"] }),
+    false,
+  );
+  assert.equal(await load(7, "v-0", { transitionType: "reload" }), false);
+  assert.equal(
+    await load(7, "v-69", { transitionQualifiers: ["forward_back"] }),
+    true,
+  );
+  assert.equal(await load(7, "v-69", { transitionType: "reload" }), true);
+
+  // Record 70 local entries in tab 7; oldest local entry still fails closed on Back and reload.
+  for (let i = 0; i < 70; ++i) {
+    assert.equal(
+      await load(7, "l-" + i, {
+        transitionType: "form_submit",
+        transitionQualifiers: ["server_redirect"],
+      }),
+      false,
+    );
+  }
+  assert.equal(
+    await load(7, "l-0", { transitionQualifiers: ["forward_back"] }),
+    false,
+  );
+  assert.equal(await load(7, "l-0", { transitionType: "reload" }), false);
+
+  // A non-HTTP commit clears committed without breaking verified history on Back.
+  commit({ ...nav, tabId: 7, url: "about:blank", documentId: "doc-blank" });
+  assert.equal(
+    await load(7, "v-69", { transitionQualifiers: ["forward_back"] }),
+    true,
+  );
+
+  // Tab 8 has independent state; closing tab 7 clears only tab 7.
+  assert.equal(await load(8, "tab8-v"), true);
+  close(7);
+  assert.equal(await load(7, "v-69", { transitionType: "reload" }), false);
+  assert.equal(
+    await load(7, "v-69", { transitionQualifiers: ["forward_back"] }),
+    false,
+  );
+  assert.equal(await load(8, "tab8-v", { transitionType: "reload" }), true);
+});
+
+test("address rewrites preserve visit proof only for verified unedited documents", async () => {
+  const bg = background();
+  let seq = 0;
+
+  function mountDocument({ documentId, url, entryId, beforeResolve }) {
+    const nativeEvents = [];
+    const winEvents = {};
+    const navEvents = {};
+    const current = { id: entryId };
+    const navigation = {
+      get currentEntry() {
+        return current;
+      },
+      addEventListener(name, fn) {
+        navEvents[name] = fn;
+      },
+    };
+    const win = {
+      navigation,
+      addEventListener(name, fn) {
+        winEvents[name] = fn;
+      },
+    };
+    win.top = win;
+    let currentUrl = url;
+    const browser = {
+      runtime: {
+        sendNativeMessage: async (target, event) =>
+          nativeEvents.push([target, event]),
+        sendMessage: async (message) => {
+          const reply = bg.ask(message, {
+            ...sender,
+            documentId,
+            url: currentUrl,
+          });
+          if (beforeResolve && message?.type === "method") {
+            beforeResolve({
+              rewrite(nextUrl, nextId) {
+                currentUrl = nextUrl;
+                current.id = nextId;
+              },
+            });
+          }
+          return reply;
+        },
+      },
+    };
+    vm.runInNewContext(source("document.js"), { browser, window: win });
+    return {
+      nativeEvents,
+      winEvents,
+      rewrite(nextUrl, nextId) {
+        currentUrl = nextUrl;
+        current.id = nextId;
+        navEvents.currententrychange?.();
+      },
+    };
+  }
+
+  async function flush() {
+    for (let i = 0; i < 6; ++i) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  function commitLoad({
+    url,
+    transitionType = "link",
+    transitionQualifiers,
+    method = "GET",
+  }) {
+    const requestId = "rw-" + ++seq;
+    const documentId = "doc-rw-" + seq;
+    bg.start({ ...nav, requestId, url, method });
+    bg.response({ ...nav, requestId, url, method });
+    bg.commit({
+      ...nav,
+      url,
+      documentId,
+      transitionType,
+      transitionQualifiers,
+    });
+    return documentId;
+  }
+
+  // Verified normal GET -> pushState rewrite -> reload and Back both sync.
+  const startDoc = commitLoad({ url: "https://one.test/start" });
+  const page = mountDocument({
+    documentId: startDoc,
+    url: "https://one.test/start",
+    entryId: "e-start",
+  });
+  await flush();
+  assert.deepEqual(page.nativeEvents, [["mellow_navigation", "get"]]);
+  page.rewrite("https://one.test/step-2", "e-step-2");
+  await flush();
+
+  // After a trusted edit, further rewrites are not registered for reload or Back.
+  page.winEvents.input({ isTrusted: true });
+  page.rewrite("https://one.test/draft", "e-draft");
+  await flush();
+  assert.deepEqual(page.nativeEvents, [
+    ["mellow_navigation", "get"],
+    ["mellow_navigation", "edited"],
+  ]);
+
+  // Cross-origin, stale-document, and overlong entry registrations are ignored.
+  bg.ask(
+    { type: "entry", entry: "e-evil-origin" },
+    { ...sender, documentId: startDoc, url: "https://two.test/step-2" },
+  );
+  bg.ask(
+    { type: "entry", entry: "e-stale" },
+    { ...sender, documentId: "doc-stale", url: "https://one.test/step-2" },
+  );
+  bg.ask(
+    { type: "entry", entry: "x".repeat(200) },
+    { ...sender, documentId: startDoc, url: "https://one.test/step-2" },
+  );
+
+  const reloadStep2 = commitLoad({
+    url: "https://one.test/step-2",
+    transitionType: "reload",
+  });
+  assert.equal(
+    await bg.ask(
+      { type: "method", entry: "e-step-2" },
+      { ...sender, documentId: reloadStep2, url: "https://one.test/step-2" },
+    ),
+    true,
+  );
+  const backStep2 = commitLoad({
+    url: "https://one.test/step-2",
+    transitionQualifiers: ["forward_back"],
+  });
+  assert.equal(
+    await bg.ask(
+      { type: "method", entry: "e-step-2" },
+      { ...sender, documentId: backStep2, url: "https://one.test/step-2" },
+    ),
+    true,
+  );
+  for (const denied of ["e-draft", "e-evil-origin", "e-stale", "x".repeat(200)]) {
+    const docId = commitLoad({
+      url: "https://one.test/draft",
+      transitionType: "reload",
+    });
+    assert.equal(
+      await bg.ask(
+        { type: "method", entry: denied },
+        { ...sender, documentId: docId, url: "https://one.test/draft" },
+      ),
+      false,
+    );
+  }
+
+  // replaceState before the method reply resolves still registers the rewritten entry.
+  const cleanDoc = commitLoad({ url: "https://one.test/clean?utm=1" });
+  mountDocument({
+    documentId: cleanDoc,
+    url: "https://one.test/clean?utm=1",
+    entryId: "e-utm",
+    beforeResolve: ({ rewrite }) =>
+      rewrite("https://one.test/clean", "e-clean"),
+  });
+  await flush();
+  const reloadClean = commitLoad({
+    url: "https://one.test/clean",
+    transitionType: "reload",
+  });
+  assert.equal(
+    await bg.ask(
+      { type: "method", entry: "e-clean" },
+      { ...sender, documentId: reloadClean, url: "https://one.test/clean" },
+    ),
+    true,
+  );
+
+  // Form receipt -> pushState("/review") -> reload and next -> Back both stay local.
+  const formDoc = commitLoad({
+    url: "https://one.test/receipt",
+    transitionType: "form_submit",
+    transitionQualifiers: ["server_redirect"],
+  });
+  const receiptPage = mountDocument({
+    documentId: formDoc,
+    url: "https://one.test/receipt",
+    entryId: "e-receipt",
+  });
+  await flush();
+  assert.deepEqual(receiptPage.nativeEvents, []);
+  receiptPage.rewrite("https://one.test/review", "e-review");
+  await flush();
+  // Even a synthetic entry message from an unverified document is rejected.
+  bg.ask(
+    { type: "entry", entry: "e-review" },
+    { ...sender, documentId: formDoc, url: "https://one.test/review" },
+  );
+  const reloadReview = commitLoad({
+    url: "https://one.test/review",
+    transitionType: "reload",
+  });
+  assert.equal(
+    await bg.ask(
+      { type: "method", entry: "e-review" },
+      { ...sender, documentId: reloadReview, url: "https://one.test/review" },
+    ),
+    false,
+  );
+  const nextDoc = commitLoad({ url: "https://one.test/next" });
+  assert.equal(
+    await bg.ask(
+      { type: "method", entry: "e-next" },
+      { ...sender, documentId: nextDoc, url: "https://one.test/next" },
+    ),
+    true,
+  );
+  const backReview = commitLoad({
+    url: "https://one.test/review",
+    transitionQualifiers: ["forward_back"],
+  });
+  assert.equal(
+    await bg.ask(
+      { type: "method", entry: "e-review" },
+      { ...sender, documentId: backReview, url: "https://one.test/review" },
+    ),
+    false,
+  );
+});
+
 test("the content script only reports a method or a trusted edit", async () => {
   const sent = [];
+  const messages = [];
   const events = {};
   const window = {
     addEventListener(key, fn) {
@@ -282,7 +915,10 @@ test("the content script only reports a method or a trusted edit", async () => {
   const browser = {
     runtime: {
       sendNativeMessage: async (target, event) => sent.push([target, event]),
-      sendMessage: async () => true,
+      sendMessage: async (message) => {
+        messages.push(message);
+        return true;
+      },
     },
   };
   vm.runInNewContext(source("document.js"), { browser, window });
@@ -290,10 +926,47 @@ test("the content script only reports a method or a trusted edit", async () => {
   events.input({ isTrusted: false, value: "sensitive" });
   events.input({ isTrusted: true, value: "sensitive" });
   events.change({ isTrusted: true });
+  events.pageshow({ isTrusted: false, persisted: true });
+  events.pageshow({ isTrusted: true, persisted: false });
+  events.pageshow({ isTrusted: true, persisted: true });
+  assert.deepEqual(
+    messages.map((message) => ({ ...message })),
+    [{ type: "method", entry: null }],
+  );
   assert.deepEqual(sent, [
     ["mellow_navigation", "get"],
     ["mellow_navigation", "edited"],
+    ["mellow_navigation", "get"],
   ]);
+
+  // A throwing navigation.currentEntry getter still falls back to entry: null safely.
+  const brokenSent = [];
+  const brokenMessages = [];
+  const brokenWindow = {
+    navigation: {
+      get currentEntry() {
+        throw new Error("unavailable");
+      },
+    },
+    addEventListener() {},
+  };
+  brokenWindow.top = brokenWindow;
+  vm.runInNewContext(source("document.js"), {
+    browser: {
+      runtime: {
+        sendNativeMessage: async (target, event) =>
+          brokenSent.push([target, event]),
+        sendMessage: async (message) => {
+          brokenMessages.push({ ...message });
+          return true;
+        },
+      },
+    },
+    window: brokenWindow,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(brokenMessages, [{ type: "method", entry: null }]);
+  assert.deepEqual(brokenSent, [["mellow_navigation", "get"]]);
 });
 async function iconTrial(options = {}) {
   const events = [];
