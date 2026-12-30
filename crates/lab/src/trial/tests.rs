@@ -218,7 +218,11 @@ async fn the_preview_only_serves_its_public_files_to_the_tailnet_owner() {
                 .unwrap()
                 .contains("form-action 'none'")
         );
-        if path == "/zen-sessions.jsonlz4" {
+        if path == "/" {
+            let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+            let html = std::str::from_utf8(&bytes).unwrap();
+            assert!(html.contains("Sync → Check sync timing → Start 2-minute check"));
+        } else if path == "/zen-sessions.jsonlz4" {
             let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
             assert!(bytes.starts_with(b"mozLz40\0"));
             let home = mellow_model::Model::default();
