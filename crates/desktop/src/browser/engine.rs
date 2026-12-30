@@ -68,7 +68,7 @@ impl Browser {
         if !page.document.detached()
             && !page.crashed()
             && let Some(row) = self.row(&id)
-            && page.engine != page.engine_for(&row.requested)
+            && page.pending_engine(&row.requested).is_some()
         {
             let change = match action {
                 Web::Load(url) => EngineChange::Go(url),

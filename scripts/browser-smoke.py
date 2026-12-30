@@ -1107,6 +1107,11 @@ def exercise(root, mixed):
             )
 
             left.focus()
+            # Remove the failed override first, then change the default.
+            # The next deliberate load should try this new preference.
+            key("e")
+            checked("wtype", "-s", "100", "-k", "Return", "-s", "240")
+            default_engine(True)
             attempted.unlink()
             key("l", value=base + "/lake?west")
             checked("wtype", "-s", "80", "-k", "Down", "-s", "80", "-k", "Return")
@@ -1117,6 +1122,7 @@ def exercise(root, mixed):
             print(
                 "An unavailable renderer keeps the draft open without publishing a new address."
             )
+            default_engine(False)
         left.focus()
         key("t", value="> recovered")
         left.pixel(GREEN)
@@ -1140,6 +1146,36 @@ def exercise(root, mixed):
         assert left.get()["name"] == EMPTY
         assert visits == before + Counter({"/lake": 1}), visits
         print("Reopening an address leaves the draft editable in the original Space.")
+        if mixed:
+            key("t", value=base + "/lake")
+            left.pixel(BLUE)
+            attempted.unlink()
+            choose_engine(True)
+            wait("failed switch on a clean page", attempted.exists)
+            time.sleep(0.45)
+            left.pixel(BLUE)
+            attempted.unlink()
+            before = visits.copy()
+            key("r")
+            wait("reload in the running engine", lambda: visits["/lake"] == before["/lake"] + 1)
+            key("l", value=base + "/lake?west")
+            left.title("West shore · Mellow Next")
+            left.pixel(BLUE)
+            assert not attempted.exists()
+            assert visits == before + Counter({"/lake": 1, "/lake?west": 1}), visits
+            # Let Esc cancel a real pending launch, before it returns an error.
+            unavailable.write_text(
+                "#!/bin/sh\n: > " + shlex.quote(str(attempted)) + "\nexec sleep 8\n"
+            )
+            choose_engine(True)
+            wait("explicit retry after a failed switch", attempted.exists)
+            checked("wtype", "-s", "100", "-k", "Escape", "-s", "130")
+            attempted.unlink()
+            before = visits.copy()
+            key("r")
+            wait("reload after cancelling", lambda: visits["/lake?west"] == before["/lake?west"] + 1)
+            assert not attempted.exists()
+            left.pixel(BLUE)
         for window in (right, left):
             window.focus()
             key("q")

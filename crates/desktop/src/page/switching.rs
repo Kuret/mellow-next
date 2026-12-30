@@ -70,6 +70,26 @@ impl FirstPaint {
     }
 }
 
+/// The engine of a candidate that failed or that the user stopped. Reload
+/// and a typed address then keep working in the current engine, and the
+/// synced preference stays as it is. A preference that resolves to another
+/// engine, or choosing an engine again, clears it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Declined(Option<&'static str>);
+
+impl Declined {
+    /// The engine a deliberate load should move the page to first.
+    fn pending(self, target: &'static str, current: &'static str) -> Option<&'static str> {
+        (target != current && self.0 != Some(target)).then_some(target)
+    }
+
+    fn follow(&mut self, target: &'static str) {
+        if self.0 != Some(target) {
+            self.0 = None;
+        }
+    }
+}
+
 impl Switch {
     pub(super) fn resize(&mut self, visible: bool, bounds: Bounds<Pixels>, scale: Option<f32>) {
         if !visible {
@@ -124,10 +144,42 @@ impl Page {
             installed.resolve_live(requested, self.engine)
         }
     }
+    /// The engine Reload or a typed address should move this page to first.
+    pub fn pending_engine(&self, requested: &str) -> Option<&'static str> {
+        self.declined
+            .pending(self.engine_for(requested), self.engine)
+    }
     pub fn cancel_switch(&mut self, cx: &mut App) {
         if let Some(mut pending) = self.replacement.take() {
             pending.next.retire(cx);
         }
+    }
+    /// The user stopped the candidate. A later load won't start it again.
+    pub fn decline_switch(&mut self, cx: &mut App) {
+        if let Some(engine) = self.switching() {
+            self.declined = Declined(Some(engine));
+        }
+        self.cancel_switch(cx);
+    }
+    /// Inspect the row only for pages with a pending or declined switch.
+    /// A row missing from this Space can still own a live page in another.
+    pub fn follow_preference<'a>(
+        &mut self,
+        requested: impl FnOnce() -> Option<&'a str>,
+        cx: &mut App,
+    ) {
+        if self.replacement.is_none() && self.declined.0.is_none() {
+            return;
+        }
+        let Some(name) = requested() else {
+            self.cancel_switch(cx);
+            return;
+        };
+        let target = self.engine_for(name);
+        if self.switching().is_some_and(|engine| engine != target) {
+            self.cancel_switch(cx);
+        }
+        self.declined.follow(target);
     }
     pub(super) fn keep_current(&mut self) {
         if let Some(pending) = self.replacement.as_mut() {
@@ -152,6 +204,8 @@ impl Page {
         {
             return;
         }
+        // Only an engine choice or a load for another target gets here.
+        self.declined = Declined::default();
         let mut next = Page::open(row, self.bounds, scale, core, storage);
         // A candidate can paint off-screen but should never play over
         // the page that still owns this pane.
@@ -191,6 +245,7 @@ impl Page {
                 return changed;
             }
             Err(()) => {
+                self.declined = Declined(Some(pending.next.engine));
                 out.push(Signal::SwitchFailed(pending.next.engine));
                 pending.next.retire(cx);
             }
@@ -237,6 +292,35 @@ mod tests {
             size,
             pixels: vec![0; 240 * 150 * 4],
         }))
+    }
+    #[test]
+    fn a_declined_engine_is_left_alone_by_reload_and_typed_addresses() {
+        let mut declined = Declined::default();
+        // A preference that arrived for a live page applies on the next load.
+        assert_eq!(declined.pending("Chromium", "Gecko"), Some("Chromium"));
+        assert_eq!(declined.pending("Gecko", "Gecko"), None);
+        declined = Declined(Some("Chromium"));
+        assert_eq!(declined.pending("Chromium", "Gecko"), None);
+        // Unrelated sidebar changes keep it. Another target is not held back.
+        declined.follow("Chromium");
+        assert_eq!(declined.pending("Chromium", "Gecko"), None);
+        assert_eq!(declined.pending("WebKit", "Gecko"), Some("WebKit"));
+        // Once a different preference took effect, coming back may try again.
+        declined.follow("Gecko");
+        assert_eq!(declined, Declined::default());
+        assert_eq!(declined.pending("Chromium", "Gecko"), Some("Chromium"));
+    }
+    #[test]
+    fn an_engine_for_other_devices_replaces_a_declined_one_without_a_switch() {
+        let windows = Adapters(3);
+        let mut declined = Declined(Some("Chromium"));
+        let kept = windows.resolve_live("WebKit", "Gecko");
+        declined.follow(kept);
+        assert_eq!(declined.pending(kept, "Gecko"), None);
+        // WebKit was a different preference, so Chromium may be tried again.
+        let again = windows.resolve_live("Chromium", "Gecko");
+        declined.follow(again);
+        assert_eq!(declined.pending(again, "Gecko"), Some("Chromium"));
     }
     #[test]
     fn native_replacement_requires_a_fresh_render_without_a_bitmap_surface() {

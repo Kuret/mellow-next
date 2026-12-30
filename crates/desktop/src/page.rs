@@ -123,6 +123,7 @@ pub struct Page {
     health: health::Health,
     started: Instant,
     replacement: Option<switching::Switch>,
+    declined: switching::Declined,
 }
 
 /// Tied to one live document, including same-URL reloads. A menu owns
@@ -552,6 +553,7 @@ impl Page {
             context: Arc::new(()),
             health: health::Health::default(),
             replacement: None,
+            declined: Default::default(),
             engine,
             version: String::new(),
         }

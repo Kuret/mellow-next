@@ -371,7 +371,7 @@ impl Browser {
             } else if self.selection.clear() {
                 // Leave the active tab and its page focus alone.
             } else if let Some(page) = self.page_mut().filter(|p| p.switching().is_some()) {
-                page.cancel_switch(cx);
+                page.decline_switch(cx);
             } else if let Some(resize) = self.resize.take() {
                 if matches!(resize, Resize::Scrollbar(_)) {
                     self.tab_list.end_drag();

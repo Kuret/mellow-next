@@ -382,17 +382,17 @@ impl Browser {
         let mut previous = vec![];
         let mut follow = HashSet::new();
         for (id, page) in &mut self.pages {
-            if let Some(engine) = page.switching()
-                && self
-                    .sidebar
-                    .essentials
-                    .iter()
-                    .chain(&self.sidebar.rows)
-                    .find(|row| row.id == *id)
-                    .is_none_or(|row| page.engine_for(&row.requested) != engine)
-            {
-                page.cancel_switch(cx);
-            }
+            page.follow_preference(
+                || {
+                    self.sidebar
+                        .essentials
+                        .iter()
+                        .chain(&self.sidebar.rows)
+                        .find(|row| row.id == *id)
+                        .map(|row| row.requested.as_str())
+                },
+                cx,
+            );
             let change = page.reconcile(&self.core);
             if change == Change::Unchanged {
                 continue;
