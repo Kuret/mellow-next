@@ -127,9 +127,9 @@ impl Browser {
 
     pub(super) fn interval_header(&self) -> (String, String) {
         let when = if self.core.is_isolated() {
-            "The next time you open this isolated Space after the interval, both engines will sign you out of its sites and reset uBlock Origin."
+            "The next time you open this isolated Space after the interval, Mellow Next will sign you out of its sites in every engine and reset uBlock Origin."
         } else {
-            "The next time you open this profile after the interval, both engines will sign you out of sites in all ordinary Spaces on this device and reset uBlock Origin."
+            "The next time you open this profile after the interval, Mellow Next will sign you out of sites in every ordinary Space on this device and reset uBlock Origin."
         };
         (
             "Clear site data automatically".into(),
