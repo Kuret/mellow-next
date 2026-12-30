@@ -79,7 +79,7 @@ For the private proxy transport, the relay also accepts `mellow-relay serve DB 1
 
 ## Desktop
 
-**Linux x64** · Install a C/C++ compiler, Clang, CMake, pkg-config, fontconfig, FreeType, X11/XCB, Wayland, libxkbcommon, GBM and Pixman development files. The app needs fonts and a Vulkan or EGL driver. On Mesa 22.3, software Vulkan can leave the window blank. Install Mesa’s OpenGL and EGL drivers. To save a browser profile, unlock the Secret Service keyring first. With D-Bus, `busctl` and GNOME Keyring installed, run `scripts/test-keyring.sh`. It checks a new keyring, a restart and a missing key in an isolated session. For real engines, install GTK 3, NSS, the usual Firefox and Chromium runtime libraries, Python 3, curl, binutils, tar, gzip, xz and bzip2. Use a regular user with working browser sandboxes. Keep the engine archive in a writable location that supports hard links.
+**Linux x64** · Install a C/C++ compiler, Clang, CMake, pkg-config, GLib, fontconfig, FreeType, X11/XCB, Wayland, libxkbcommon, GBM and Pixman development files. The app needs fonts and a Vulkan or EGL driver. On Mesa 22.3, software Vulkan can leave the window blank. Install Mesa’s OpenGL and EGL drivers. To save a browser profile, unlock the Secret Service keyring first. With D-Bus, `busctl` and GNOME Keyring installed, run `scripts/test-keyring.sh`. It checks a new keyring, a restart and a missing key in an isolated session. For real engines, install GTK 3, NSS, the usual Firefox and Chromium runtime libraries, Python 3, curl, binutils, tar, gzip, xz and bzip2. Use a regular user with working browser sandboxes. Keep the engine archive in a writable location that supports hard links.
 
 ```sh
 cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
@@ -98,7 +98,7 @@ The private Linux archive targets glibc 2.36 on x86-64. A build on a newer host 
 apt-get install --no-install-recommends \
     build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
     libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-    libgbm-dev libwayland-dev libfontconfig1-dev libfreetype-dev libpixman-1-dev \
+    libgbm-dev libglib2.0-dev libwayland-dev libfontconfig1-dev libfreetype-dev libpixman-1-dev \
     libvulkan-dev libssl-dev libzstd-dev libclang-dev clang lld cmake ninja-build \
     perl nasm ca-certificates git python3
 ```
@@ -397,14 +397,18 @@ Times are in milliseconds from launch. The test records the helper version, loop
 
 With sharing on, Chromium’s helper copies each [borrowed CEF texture](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/include/cef_render_handler.h) into a private texture before returning from the paint callback. GPUI imports that copy through a [shared handle](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgiresource1-createsharedhandle). Before either engine uses shared textures, a [disposable process](../crates/host/src/pipe/texture_probe.rs) sends a test pattern between two Direct3D devices and checks the pixels. If the process crashes, returns a failure or takes more than four seconds, both engines use the ordinary pixel path for the rest of the session. If Chromium and the shell use different GPUs, the shell can read the texture back on the source adapter. Set `MELLOW_GRAPHICS_TRACE=1` and capture standard error to log imports and fallbacks.
 
-On Linux, the [window test](../scripts/windows-ui.py) runs the desktop ZIP in its own Wine prefix with DirectComposition off. It needs Sway, Xvfb, xauth, xprop, xwininfo, xdotool, Openbox and Pillow with XCB support. The first command checks the software fallback in Wine. It also checks [web link registration](https://learn.microsoft.com/en-us/windows/win32/shell/default-programs) and removal in a disposable registry. The second checks wheel scrolling at 150% in both engines. The third repeats the wheel check with system Wine and DXVK for the shell. The next two check sign-in mode and linked input in both engines. The two `--device-sites` runs check a long Windows data path, ordinary and isolated sign-ins, locking, a restart and clearing site data. The last runs the accelerated Chromium check under Proton. The GPU checks need Xwayland, a GPU render node and a Proton distribution with DXVK. Choose the render node and Proton files directory for the machine.
+On Linux, the [window test](../scripts/windows-ui.py) runs the desktop ZIP in its own Wine prefix with DirectComposition off. It needs Sway, Xvfb, xauth, xprop, xwininfo, xdotool, Openbox and Pillow with XCB support. The first command checks the software fallback in Wine. It also checks [web link registration](https://learn.microsoft.com/en-us/windows/win32/shell/default-programs) and removal in a disposable registry. `--engine-checks` runs the packaged engine checks. `--wheel` checks wheel scrolling at 150% in both engines. `--menu` opens tab and folder menus from the keyboard at 150%. Shift+F10 must leave the Rename sheet open. `--tools` opens Chromium Developer Tools four times. After three closes from the browser, it clicks the tools window and closes it with Ctrl+W. Each time, Ctrl+L must still work in the browser. Do not combine `--menu` with `--wheel`, `--login`, `--linked` or `--device-sites`. `--system-wine --wheel` and `--system-wine --menu` repeat those checks with system Wine and DXVK for the shell. `--system-wine` needs `--proton` and one of `--wheel`, `--menu`, `--linked`, `--login` or `--device-sites`. `--system-wine --login` and `--system-wine --linked` check sign-in mode and linked input in both engines. The two `--device-sites` runs check a long Windows data path, ordinary and isolated sign-ins, locking, a restart and clearing site data. The last command runs the accelerated Chromium check under Proton. The GPU checks need Xwayland, a GPU render node and a Proton distribution with DXVK. Choose the render node and Proton files directory for the machine.
 
 ```sh
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --registration
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --engine-checks --scale 1.5
 python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --wheel --scale 1.5
+python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --menu --scale 1.5
+python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --tools --scale 1.5
 MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
     target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5 --system-wine --wheel
+MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
+    target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5 --system-wine --menu
 MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
     target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5 --system-wine --login
 MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
@@ -534,6 +538,10 @@ scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignore
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --switcher
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --history
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --cached-draft
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --finder-reorder
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --address-close
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --new-tab-space
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --form-redirect
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --form-redirect --mixed
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --offline
@@ -569,7 +577,7 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --downloads
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --persistent
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --device-sites
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --device-sites
-for mode in history offline switcher organize groups fullscreen links cleanup uploads dialogs downloads tools incoming zen zen-private large isolated protected stall storage persistent; do
+for mode in history cached-draft finder-reorder address-close new-tab-space offline switcher organize groups fullscreen links cleanup uploads dialogs downloads tools incoming zen zen-private large isolated protected stall storage persistent; do
     scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --"$mode"
 done
 ```
@@ -588,7 +596,11 @@ The `--sidebar-timing` test needs Tesseract with English data. On a private rela
 
 The `--form-redirect` test submits a booking form in one of two windows. Only that window should load the receipt, change its address and reload the page. After the page changes the address again, the second window should still show the booking form. Both windows should open the next link. Run it with Chromium. Use `--mixed` for Gecko or `--webkit` for WebKitGTK.
 
-The `--history` runs follow a form through `pushState` and `replaceState`, a remote close and undo in both windows. The `--offline` runs pause sync in one window and navigate the same tab in both. They verify the previous page’s Back history, the winning address and the number of page requests before and after restoring the last offline address. They then rename the same tab in both windows, cancel the first review and apply the local name on the second attempt. Both windows must update without fetching another page. The last part creates a split independently in each window, with the tabs in opposite orders. Choosing the local layout must put the panes in the same order in both windows without reloading either page.
+The `--history` runs follow a form through `pushState` and `replaceState`, a remote close and undo in both windows. `--cached-draft` is a separate mode. After Back restores a draft, the other device closes the tab and the draft should stay in **Recovered on this device**. Do not combine `--cached-draft` with `--history`. Use `--mixed --cached-draft` for Gecko.
+
+The `--finder-reorder` check highlights a Finder result, then lets the other device rename or close that tab. Enter should open the renamed tab. After a close, Enter should open nothing. `--address-close` leaves Ctrl+L open on one split pane while the other device closes that pane. Submitting the address should open a new tab and keep the remaining pane’s draft. The test also stops a renderer and makes the local database reject a save. Completing the address and pressing Enter again should load it once. `--new-tab-space` starts a new tab in one Space, then the other device moves the tab you were viewing. The new tab should stay in the original Space. Each of these three accepts `--mixed` for Gecko. None of these three checks runs with `--webkit`.
+
+The `--offline` runs pause sync in one window and navigate the same tab in both. They verify the previous page’s Back history, the winning address and the number of page requests before and after restoring the last offline address. They then rename the same tab in both windows, cancel the first review and apply the local name on the second attempt. Both windows must update without fetching another page. The last part creates a split independently in each window, with the tabs in opposite orders. Choosing the local layout must put the panes in the same order in both windows without reloading either page.
 
 The Android checks exercise the [WebView navigation callbacks](https://developer.android.com/reference/androidx/webkit/Navigation) and controlled [Activity recreation](https://developer.android.com/guide/topics/resources/runtime-changes). The iOS app checks [WebKit’s current URL](https://developer.apple.com/documentation/webkit/wkwebview/url) against the live document before sharing a change within that document. Verify the Android and iOS behavior on real devices, including a form that changes its address after a POST.
 
@@ -602,7 +614,7 @@ The `--engine-checks` test uses Tesseract and `wl-paste` on a private display. I
 
 The `--preedit` check uses a [test input method](../crates/wayland/examples/smoke-ime.rs) on the private Sway display. It composes Japanese text in a real page, converts a phrase, cancels a composition and commits a single Latin character. The test checks that the original field keeps the text when Finder opens and ignores a late result when focus returns to the page. Use `--mixed --preedit` for Gecko.
 
-The `--reader` check needs AT-SPI 2, PyGObject with Atspi and Gio, `gdbus` and `dbus-daemon`. The [test client](../scripts/reader_test.py) starts its own accessibility bus on the private display. It reads a page in a protected Space, activates a button, moves focus by keyboard and toggles a checkbox through AT-SPI. It also checks that the page disappears from the accessibility tree when you open Finder, switch Spaces or lock the Space. Use `--mixed --reader` for Gecko and `--webkit --reader` for WebKit.
+The `--reader` check needs AT-SPI 2, PyGObject with Atspi and Gio, `gdbus` and `dbus-daemon`. The [test client](../scripts/reader_test.py) starts its own accessibility bus on the private display. It reads a page in a protected Space, activates a button, moves focus by keyboard and toggles a checkbox through AT-SPI. It also checks that the page disappears from the accessibility tree when you open Finder, switch Spaces or lock the Space. On Chromium and Gecko it then follows keyboard highlight in Finder, Settings, a folder menu and the tab menu, including Enter after the other device changes the tab menu. `--webkit --reader` and `--ladybird --reader` stop after the page checks. Use `--mixed --reader` for Gecko and `--webkit --reader` for WebKit.
 
 The `--login` checks type made-up values into a [local practice page](../scripts/typing_test.py). CSS changes the background as each field receives the expected value. Both Windows and Linux check that input pauses on reload. Linux also switches focus between two windows and changes the address from the second window. The tests never open a password manager.
 
@@ -728,11 +740,14 @@ scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --pairs 500
 scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --mix 1000 --traffic --trace "$out/mixed.jsonl"
 scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 2 --pairs 50 --engine Gecko --rtt-ms 150 --trace "$out/gecko.jsonl"
 scripts/desktop-lab.sh python3 scripts/browser-timing.py --clients 5 --resume 100 --rtt-ms 150 --trace "$out/resume.jsonl"
+scripts/hyprland-test.sh --timing "$out/wake.jsonl" --clients 5 --direct-tls --rtt-ms 150 --wake 100 --traffic
 ```
 
 With `--traffic`, rebuild `mellow-lab` first. The disposable relay counts TCP payload bytes in each direction across all clients, starting after they connect. This includes WebSocket framing, heartbeat messages, reconnects and any setup for the workload, such as creating the two folders. It excludes article loads, IP and TCP headers and the initial handshakes. The default test uses loopback without TLS. `bytes_per_trial` is the average for one edit, resume or upload trial. `child_cpu_s` includes the virtual display, input tools and screen captures.
 
 `--rtt-ms` sets the maximum simulated round trip from a client to the relay. The resume test takes one browser offline with Finder. A separate local client commits 199 edits in another Space and one visible edit. The test checks that only the offline browser is behind, then measures from Enter on **Resume sync** to the updated sidebar. Browser traces include input dispatch and screen capture time. A timeout stays in the trace and stops the run.
+
+`--wake` also hides the sidebar and suspends the offline browser process for at least three seconds. From the moment the process continues, the test times the first visible sidebar capture and the first updated capture that stays current for 100 ms. Only a `local` first capture proves the old view was visible. A `caught_up` first capture can miss a brief local view. This simulates a suspended desktop process on one machine. It doesn’t exercise system sleep or a phone’s app lifecycle.
 
 ### Trace an edit through sync
 
