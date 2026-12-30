@@ -122,6 +122,76 @@ class ChromiumLocationTest {
     }
 
     @Test
+    fun aRestoredPageShowsOnlyTheIconItReceivedWhileDisplayed() {
+        val first = Any()
+        val second = Any()
+        val own = SitePixels(1, 1, ByteArray(4))
+        val late = SitePixels(1, 1, ByteArray(4))
+        locations.completed(url, false, true, page = first)
+        locations.visible(url)
+        assertTrue(locations.takesIcon)
+        locations.rememberIcon(own)
+        locations.rememberIcon(late)
+        // The second page's icon is still in flight when the user goes back.
+        locations.completed(step, false, true, page = second)
+        assertEquals(ChromiumLocation.Commit(true, false), locations.visible(step))
+        assertTrue(locations.takesIcon)
+        locations.completed(url, false, false, page = first, traversal = true)
+        assertEquals(
+            ChromiumLocation.Commit(true, false, restored = true, icon = own),
+            locations.visible(url),
+        )
+        assertFalse(locations.takesIcon)
+        locations.rememberIcon(late)
+        locations.completed(review, true, false, page = first)
+        assertEquals(ChromiumLocation.Commit(true, true), locations.visible(review))
+        assertFalse(locations.takesIcon)
+        locations.completed(step, false, false, page = second, traversal = true)
+        assertEquals(ChromiumLocation.Commit(true, false, restored = true), locations.visible(step))
+        assertFalse(locations.takesIcon)
+        locations.rememberIcon(late)
+        locations.completed(review, false, false, page = first, traversal = true)
+        assertEquals(
+            ChromiumLocation.Commit(true, false, restored = true, icon = own),
+            locations.visible(review),
+        )
+        locations.completed("$url/next", false, true, page = Any())
+        assertEquals(ChromiumLocation.Commit(true, false), locations.visible("$url/next"))
+        assertTrue(locations.takesIcon)
+    }
+
+    @Test
+    fun cachedPagesKeepNoMoreIconsThanTheHistoryCacheCanReturn() {
+        val keys = List(HISTORY_PAGES + 2) { Any() }
+        val icons = keys.map { SitePixels(1, 1, ByteArray(4)) }
+        fun restored(index: Int): ChromiumLocation.Commit? {
+            locations.completed("$url/$index", false, false, page = keys[index], traversal = true)
+            return locations.visible("$url/$index")
+        }
+        for ((index, key) in keys.withIndex()) {
+            locations.completed("$url/$index", false, true, page = key)
+            locations.visible("$url/$index")
+            locations.rememberIcon(icons[index])
+        }
+        val large = Any()
+        locations.completed("$url/large", false, true, page = large)
+        locations.visible("$url/large")
+        locations.rememberIcon(SitePixels(65, 64, ByteArray(65 * 64 * 4)))
+        assertEquals(ChromiumLocation.Commit(true, false, restored = true), restored(0))
+        for (index in 1..keys.lastIndex) {
+            assertEquals(
+                ChromiumLocation.Commit(true, false, restored = true, icon = icons[index]),
+                restored(index),
+            )
+        }
+        locations.completed("$url/large", false, false, page = large, traversal = true)
+        assertEquals(
+            ChromiumLocation.Commit(true, false, restored = true),
+            locations.visible("$url/large"),
+        )
+    }
+
+    @Test
     fun anEvictedReceiptNeedsANewDeliberateVisit() {
         val receipt = Any()
         locations.completed(url, false, false, page = receipt)

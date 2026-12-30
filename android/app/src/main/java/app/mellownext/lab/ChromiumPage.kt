@@ -90,6 +90,8 @@ internal val MobileTab.ordinaryWebView: Boolean
     get() =
         privateContext == null && partition == null && comparison == null && sites?.testing == false
 
+internal const val HISTORY_PAGES = 2
+
 // A cached document can only keep its own sharing and edit decisions when the
 // native navigation listener identifies it. Call after registering that listener.
 @androidx.annotation.OptIn(WebSettingsCompat.ExperimentalBackForwardCacheSettings::class)
@@ -113,7 +115,7 @@ private fun enableHistoryCache(view: WebView) {
     val settings = view.settings
     try {
         WebSettingsCompat.getBackForwardCacheSettings(settings).apply {
-            maxPagesInCache = 2
+            maxPagesInCache = HISTORY_PAGES
             timeoutSeconds = 60L
             isKeepForwardEntriesEnabled = true
         }
@@ -292,6 +294,8 @@ internal class ChromiumPage(
         // committing, so a peer close can still recover the restored draft.
         if (update.restored) {
             if (update.edited) page.userInput()
+            // Nor does it send the icon again. Show the one this Page received.
+            update.icon?.let { page.receivedIcon(url, it) }
             page.named(url, view.title)
             page.finished(true)
         }
@@ -418,7 +422,11 @@ internal class ChromiumPage(
         override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
             val address = committed ?: return
             if (closed || view.url != address || icon == null || page.icon != null) return
-            SitePixels.from(icon)?.let { page.receivedIcon(address, it) }
+            // This callback names no page. A restored one shows only its own icon.
+            if (!locations.takesIcon) return
+            val raster = SitePixels.from(icon) ?: return
+            page.receivedIcon(address, raster)
+            if (page.icon != null) locations.rememberIcon(raster)
         }
 
         private fun ask(

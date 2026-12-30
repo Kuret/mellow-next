@@ -2,6 +2,8 @@ package app.mellownext.lab
 
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
 import android.webkit.*
@@ -26,6 +28,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
@@ -826,6 +829,97 @@ class ChromiumPageTest {
 
                     core.closeTab(start.id)
                     assertEquals(Change.RETIRE, tab.document.change(core))
+                    tab.destroy()
+                }
+            } finally {
+                screen.pause().stop().destroy()
+            }
+        }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun backToCachedPageShowsItsOwnIconAndNeverALateOne() =
+        withNavigationListener {
+            val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+            try {
+                Session.open(folder.newFolder().path, null).use { core ->
+                    val urlA = "https://draft.test/form"
+                    val urlB = "https://clean.test/article"
+                    val urlC = "https://clean.test/next"
+                    val urlD = "https://other.test/last"
+                    core.openUrl("", urlA)
+                    val tab =
+                        MobileTab(
+                            core.sidebar().rows.single(),
+                            Engine.Chromium,
+                            { page, action -> page.document.action(core) },
+                            { _, _ -> fail() },
+                            sites = MobileSites(core.mobileSiteId()),
+                        )
+                    val adapter =
+                        ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                    tab.driver = adapter
+                    val view = adapter.attach(screen.get()) as WebView
+                    val listener = requireNotNull(ShadowWebViewCompat.listeners[view])
+                    val chrome = checkNotNull(view.webChromeClient)
+                    tab.lifecycle(true, true)
+
+                    val own = Color.rgb(0x10, 0x20, 0x30)
+                    val other = Color.rgb(0x70, 0x60, 0x50)
+                    fun deliver(color: Int) =
+                        chrome.onReceivedIcon(
+                            view,
+                            Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {
+                                eraseColor(color)
+                            },
+                        )
+                    // A cache hit: onPageStarted and doUpdateVisitedHistory, and
+                    // no onReceivedIcon for the page that returns.
+                    fun returnTo(url: String, page: SyntheticPage) {
+                        adapter.back()
+                        val restore = syntheticNavigation(url, page, history = true, back = true)
+                        listener.onNavigationStarted(restore)
+                        listener.onNavigationCompleted(restore)
+                        view.webViewClient.onPageStarted(view, url, null)
+                        view.webViewClient.doUpdateVisitedHistory(view, url, false)
+                        assertEquals(url, tab.url)
+                        assertFalse(tab.loading)
+                    }
+
+                    val pageA = SyntheticPage(urlA)
+                    loadPage(view, listener, urlA, pageA, initiatedByPage = false)
+                    deliver(own)
+                    assertEquals(own, tab.icon?.getPixel(0, 0))
+                    val saved = core.savedIcons().single().bgra
+
+                    // The user leaves B before its icon arrives.
+                    val pageB = SyntheticPage(urlB)
+                    loadPage(view, listener, urlB, pageB, initiatedByPage = true)
+                    assertNull(tab.icon)
+                    assertTrue(core.savedIcons().isEmpty())
+
+                    returnTo(urlA, pageA)
+                    assertEquals(own, tab.icon?.getPixel(0, 0))
+                    assertArrayEquals(saved, core.savedIcons().single().bgra)
+                    deliver(other)
+                    assertEquals(own, tab.icon?.getPixel(0, 0))
+                    assertArrayEquals(saved, core.savedIcons().single().bgra)
+
+                    // C also leaves without an icon. D still receives its own.
+                    val pageC = SyntheticPage(urlC)
+                    loadPage(view, listener, urlC, pageC, initiatedByPage = true)
+                    listener.onPageDeleted(pageB.page)
+                    assertNull(tab.icon)
+                    loadPage(view, listener, urlD, SyntheticPage(urlD), initiatedByPage = true)
+                    deliver(other)
+                    assertEquals(other, tab.icon?.getPixel(0, 0))
+
+                    // Back on C, the only icon that can still arrive is D’s.
+                    returnTo(urlC, pageC)
+                    assertNull(tab.icon)
+                    deliver(other)
+                    assertNull(tab.icon)
+                    assertTrue(core.savedIcons().isEmpty())
                     tab.destroy()
                 }
             } finally {

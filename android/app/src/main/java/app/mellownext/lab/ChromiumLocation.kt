@@ -3,6 +3,11 @@ package app.mellownext.lab
 import app.mellownext.core.sameWebOrigin
 import app.mellownext.core.webAddress
 
+// The displayed Page and each one the history cache holds can keep an icon,
+// none larger than a tab accepts.
+private const val PAGE_ICONS = HISTORY_PAGES + 1
+private const val ICON_BYTES = 64 * 64 * 4
+
 /**
  * Chromium reports navigation completion before posting WebViewClient callbacks. An inline rewrite
  * can leave view.url ahead of both onPageStarted and doUpdateVisitedHistory. Keep the method proof
@@ -14,6 +19,7 @@ internal class ChromiumLocation(
 ) {
     private class Document(val root: String, val share: Boolean) {
         var edited = false
+        var icon: SitePixels? = null
     }
 
     private class Entry(val url: String, val document: Document)
@@ -23,6 +29,7 @@ internal class ChromiumLocation(
         val sameDocument: Boolean,
         val restored: Boolean = false,
         val edited: Boolean = false,
+        val icon: SitePixels? = null,
     )
 
     // AndroidX reuses the Page key when Chromium restores a cached document.
@@ -34,6 +41,36 @@ internal class ChromiumLocation(
     private var latest: Entry? = null
     private var displayed: Entry? = null
     private var restoring: Document? = null
+
+    // WebView sends no icon for a cache hit, and names no source for the ones
+    // it does send. A cached Page keeps the icon it received while displayed.
+    private val icons = ArrayDeque<Document>()
+
+    // After a restore, an icon still in flight belongs to the page just left.
+    private var returned: Document? = null
+
+    private fun forget(document: Document) {
+        if (document.icon == null) return
+        document.icon = null
+        icons.remove(document)
+    }
+
+    val takesIcon: Boolean
+        get() = returned == null || displayed?.document !== returned
+
+    fun rememberIcon(raster: SitePixels) {
+        val document = displayed?.document ?: return
+        if (
+            document === returned ||
+                document.icon != null ||
+                raster.bgra.size > ICON_BYTES ||
+                !pages.containsValue(document)
+        )
+            return
+        document.icon = raster
+        icons.addLast(document)
+        if (icons.size > PAGE_ICONS) icons.removeFirst().icon = null
+    }
 
     // A collision can only withhold a visit. Keep no private URL list.
     private fun ambiguous(key: Int) = localVisits.size >= 128 || key in localVisits
@@ -47,6 +84,8 @@ internal class ChromiumLocation(
         if (latest?.document === removed) latest = null
         if (restoring === removed) restoring = null
         if (displayed?.document === removed) displayed = null
+        if (returned === removed) returned = null
+        forget(removed)
     }
 
     fun completed(
@@ -82,8 +121,9 @@ internal class ChromiumLocation(
             }
         if (!document.share) rememberLocal(key)
         if (page != null) {
-            pages[page] = document
-            if (pages.size > 128) pages.remove(pages.keys.first())
+            val replaced = pages.put(page, document)
+            if (replaced != null && replaced !== document) forget(replaced)
+            if (pages.size > 128) pages.remove(pages.keys.first())?.let { forget(it) }
         }
         // A script may rewrite the restored address before WebView posts its first visible URL.
         if (!sameDocument) restoring = document.takeIf { traversal && it === cached }
@@ -122,11 +162,14 @@ internal class ChromiumLocation(
         displayed = incoming
         val restored = restoring === incoming.document
         restoring = null
+        if (restored) returned = incoming.document
+        else if (returned !== incoming.document) returned = null
         return Commit(
             incoming.document.share,
             prior?.document === incoming.document,
             restored,
             restored && incoming.document.edited,
+            incoming.document.icon.takeIf { restored },
         )
     }
 
