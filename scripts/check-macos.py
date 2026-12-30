@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 BINARY = "Contents/MacOS/mellow-desktop"
 # The same places where the app looks for its engines.
@@ -185,7 +186,7 @@ def main(argv=None):
     app = options.app.resolve()
     try:
         variant = parts(app)
-    except Exception:  # A missing, unreadable or damaged manifest.
+    except (OSError, ValueError, ExpatError):
         variant = None
     if variant is None or not (app / BINARY).is_file() or not os.access(app / BINARY, os.X_OK):
         parser.error(f"{options.app} isn’t a Mellow Next.app.")
