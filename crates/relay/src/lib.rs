@@ -252,6 +252,16 @@ async fn catch_up(
     .await
 }
 
+fn record_frame_receipts(frames: &mut Option<frames::Check>, receipts: &[Reply]) {
+    if let Some(check) = frames {
+        for receipt in receipts {
+            if let Reply::Receipt { seq, .. } = receipt {
+                check.committed(*seq);
+            }
+        }
+    }
+}
+
 async fn session(
     relay: &Relay,
     device: Id,
@@ -444,11 +454,7 @@ async fn session(
                 if !incoming.is_empty() {
                     let result = append(relay, device, stream, incoming).await?;
                     let receipts = checked(ws, result).await?;
-                    if let Some(check) = &mut frames
-                        && let Some(Reply::Receipt { seq, .. }) = receipts.last()
-                    {
-                        check.committed(*seq);
-                    }
+                    record_frame_receipts(&mut frames, &receipts);
                     delivery::send_ready(ws, feed.compact, receipts).await?;
                 }
                 if ping { catch_up(relay, ws, feed, &mut cursor,None,false).await?; }
@@ -553,5 +559,165 @@ mod tests {
                 .unwrap(),
             Ok(2)
         );
+    }
+
+    #[tokio::test]
+    async fn frames_batch_receipts_admit_every_author_edit_without_clearing_dedup() {
+        let root = tempfile::tempdir().unwrap();
+        let db_path = root.path().join("log.sqlite");
+        let mut db = Log::create(&db_path).unwrap();
+        let stream = db.add_stream().unwrap();
+        let (author, _) = db.enroll(stream).unwrap();
+        let (viewer_a, _) = db.enroll(stream).unwrap();
+        let (viewer_b, _) = db.enroll(stream).unwrap();
+        let (viewer_c, _) = db.enroll(stream).unwrap();
+        let (viewer_d, _) = db.enroll(stream).unwrap();
+        let (events, _) = broadcast::channel(16);
+        let relay = Relay {
+            generation: Generation::default(),
+            transport: db.transport().ok(),
+            db: Arc::new(Mutex::new(db)),
+            transfers: Arc::new(tokio::sync::Semaphore::new(4)),
+            events,
+            frames: broadcast::channel(64).0,
+            changes: tokio::sync::watch::channel(Default::default()).0,
+            trace: None,
+        };
+        let edit = |who, counter| Envelope {
+            header: Header {
+                version: VERSION,
+                stream,
+                author: who,
+                counter,
+                op: Id::new_v4(),
+            },
+            sealed: "x".repeat(60),
+        };
+        let author_run = Id::new_v4();
+        let mut author_check = None;
+        assert_eq!(
+            frames::receive(
+                &mut author_check,
+                &relay.frames,
+                mellow_wire::frames::Request::Start(author_run),
+                stream,
+                author,
+                0,
+            ),
+            Some(mellow_wire::frames::Reply::Started(author_run))
+        );
+        let report_from = |viewer, seq, cursor| {
+            let run = Id::new_v4();
+            let mut check = None;
+            frames::receive(
+                &mut check,
+                &relay.frames,
+                mellow_wire::frames::Request::Start(run),
+                stream,
+                viewer,
+                0,
+            );
+            frames::receive(
+                &mut check,
+                &relay.frames,
+                mellow_wire::frames::Request::Frame { run, seq },
+                stream,
+                viewer,
+                cursor,
+            );
+        };
+        let first = edit(author, 1);
+        let second = edit(author, 2);
+        let receipts = append(
+            &relay,
+            author,
+            stream,
+            vec![first.clone(), first.clone(), second.clone()],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        record_frame_receipts(&mut author_check, &receipts);
+        // Another device commits revision 3 in between.
+        let other = edit(viewer_b, 1);
+        append(&relay, viewer_b, stream, vec![other])
+            .await
+            .unwrap()
+            .unwrap();
+        let third = edit(author, 3);
+        let receipts = append(&relay, author, stream, vec![third])
+            .await
+            .unwrap()
+            .unwrap();
+        record_frame_receipts(&mut author_check, &receipts);
+
+        // First edit of the earlier batch still receives its late exact-revision reply.
+        report_from(viewer_a, 1, 4);
+        assert_eq!(
+            frames::Check::next(&mut author_check).await,
+            Some(mellow_wire::frames::Reply::Frame {
+                run: author_run,
+                seq: 1,
+                viewer: viewer_a,
+            })
+        );
+        // Non-author revision 3 is rejected.
+        report_from(viewer_b, 3, 4);
+        assert_eq!(frames::Check::next(&mut author_check).await, None);
+        // Second edit of the earlier batch also receives its reply.
+        report_from(viewer_c, 2, 4);
+        assert_eq!(
+            frames::Check::next(&mut author_check).await,
+            Some(mellow_wire::frames::Reply::Frame {
+                run: author_run,
+                seq: 2,
+                viewer: viewer_c,
+            })
+        );
+        // Re-sending an already committed edit in a new batch keeps dedup state for seq 1.
+        let fourth = edit(author, 4);
+        let receipts = append(&relay, author, stream, vec![first, fourth])
+            .await
+            .unwrap()
+            .unwrap();
+        record_frame_receipts(&mut author_check, &receipts);
+        report_from(viewer_a, 1, 5);
+        assert_eq!(frames::Check::next(&mut author_check).await, None);
+        report_from(viewer_d, 1, 5);
+        assert_eq!(
+            frames::Check::next(&mut author_check).await,
+            Some(mellow_wire::frames::Reply::Frame {
+                run: author_run,
+                seq: 1,
+                viewer: viewer_d,
+            })
+        );
+        report_from(viewer_d, 4, 5);
+        assert_eq!(
+            frames::Check::next(&mut author_check).await,
+            Some(mellow_wire::frames::Reply::Frame {
+                run: author_run,
+                seq: 4,
+                viewer: viewer_d,
+            })
+        );
+        report_from(viewer_d, 5, 5);
+        assert_eq!(
+            frames::Check::next(&mut author_check).await,
+            Some(mellow_wire::frames::Reply::Frame {
+                run: author_run,
+                seq: 5,
+                viewer: viewer_d,
+            })
+        );
+        frames::receive(
+            &mut author_check,
+            &relay.frames,
+            mellow_wire::frames::Request::Stop,
+            stream,
+            author,
+            5,
+        );
+        assert!(author_check.is_none());
     }
 }
