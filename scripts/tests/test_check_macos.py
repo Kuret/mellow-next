@@ -234,7 +234,7 @@ class CheckMac(unittest.TestCase):
         with patch.object(platform, "system", return_value="Linux"):
             status, output = self.run_checks()
         self.assertEqual(status, 2)
-        self.assertIn("on the Mac that built the app", output)
+        self.assertIn("Run this command on a Mac.", output)
         self.assertIsNone(self.calls())
 
     def test_plan_matches_the_builder_and_the_desktop_binary(self):

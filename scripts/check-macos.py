@@ -155,8 +155,8 @@ def check(app, found, tabs=False, limit=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Run the local checks that a Mellow Next.app from "
-        "scripts/macos-app.sh supports. "
+        description="Run the local checks supported by a Mellow Next.app built with "
+        "scripts/macos-app.sh. "
         "The checks use local pages and temporary browser data. "
         "They use no relay and leave your saved Spaces alone.",
         epilog="The exit status is 0 only if every check that ran passed.",
@@ -164,7 +164,7 @@ def main(argv=None):
     parser.add_argument(
         "app",
         type=Path,
-        help="path to the Mellow Next.app that the builder printed",
+        help="path to the Mellow Next.app printed by the builder",
     )
     parser.add_argument(
         "--webkit-tabs",
@@ -179,7 +179,7 @@ def main(argv=None):
     )
     options = parser.parse_args(argv)
     if platform.system() != "Darwin":
-        parser.error("Run this command on the Mac that built the app.")
+        parser.error("Run this command on a Mac.")
     if options.timeout is not None and (not math.isfinite(options.timeout) or options.timeout <= 0):
         parser.error("Choose a timeout above zero.")
     app = options.app.resolve()
