@@ -1854,6 +1854,13 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
     right.title(EMPTY)
     assert visits == {"/lake": 3, "/ridge": 3, "/detour": 3}, visits
     right.focus()
+    # The other device has already restored this selection. Undo here
+    # must neither insert more tabs nor cause a network request.
+    key("t", shift=True)
+    time.sleep(0.35)
+    assert right.get()["name"] == EMPTY
+    assert restored()
+    assert visits == {"/lake": 3, "/ridge": 3, "/detour": 3}, visits
     key("1")
     right.title("Lake journal · Mellow Next")
     right.pixel(color, x=380)
