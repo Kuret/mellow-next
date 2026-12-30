@@ -13,6 +13,15 @@ internal const val UBO_DIGEST = "8e2ab7a53250b3543318fe5bf98c5017333296b5d24d607
 internal const val SIGNED_PACKAGE =
     "https://addons.mozilla.org/firefox/downloads/file/5456990/ublock_origin-1.78.2.xpi"
 
+// Use the current-tab target from the signed extension's own popup.
+internal const val UBO_LOGGER = "logger-ui.html#_"
+
+internal fun loggerUrl(extensionBase: String?): String? {
+    val root = extensionBase?.removeSuffix("/") ?: return null
+    if (!root.matches(Regex("moz-extension://[a-zA-Z0-9-]+"))) return null
+    return "$root/$UBO_LOGGER"
+}
+
 internal fun checkedCopy(
     input: InputStream,
     output: OutputStream,

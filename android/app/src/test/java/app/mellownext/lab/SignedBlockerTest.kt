@@ -2,6 +2,7 @@ package app.mellownext.lab
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.zip.ZipFile
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -23,10 +24,28 @@ class SignedBlockerTest {
     }
 
     @Test
+    fun loggerUsesOnlyTheExtensionsCurrentTabPage() {
+        val origin = "moz-extension://8d5ea6dc-7821-48f8-ac15-597bcbf65c87"
+        assertEquals("$origin/logger-ui.html#_", loggerUrl(origin))
+        assertEquals(loggerUrl(origin), loggerUrl("$origin/"))
+        assertNull(loggerUrl(null))
+        assertNull(loggerUrl("https://example.test/"))
+        assertNull(loggerUrl("$origin@elsewhere/"))
+        assertNull(loggerUrl("$origin/popup-fenix.html"))
+        assertNull(loggerUrl("$origin?tab=1"))
+    }
+
+    @Test
     fun verifyDownloadedFirefoxPackageWhenAvailable() {
         val cached = System.getenv("MELLOW_UBO_CHECK") ?: return
         val output = ByteArrayOutputStream()
         File(cached).inputStream().use { checkedCopy(it, output, UBO_DIGEST) }
         assertTrue(output.size() > 1000000)
+        ZipFile(cached).use { zip ->
+            assertNotNull(zip.getEntry(UBO_LOGGER.substringBefore('#')))
+            val popup =
+                zip.getInputStream(zip.getEntry("popup-fenix.html")).reader().use { it.readText() }
+            assertTrue(popup.contains("href=\"$UBO_LOGGER\""))
+        }
     }
 }

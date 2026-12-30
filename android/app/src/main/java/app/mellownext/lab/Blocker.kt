@@ -351,13 +351,22 @@ internal class Blocker(val runtime: GeckoRuntime, private val cacheDir: File) :
             link?.startsWith(base.trimEnd('/') + "/") == true
     }
 
+    fun logger(page: MobileTab) {
+        val url = loggerUrl(extension?.metaData?.baseUrl) ?: return
+        if (!running || tabs.select(page) == null) return
+        openPanel(url)
+    }
+
     fun options(page: MobileTab) {
         if (running && tabs.select(page) != null) extension?.let(::onOpenOptionsPage)
     }
 
     override fun onOpenOptionsPage(extension: WebExtension) {
         if (!extension.trusted()) return
-        val url = extension.metaData.optionsPageUrl ?: return
+        extension.metaData.optionsPageUrl?.let(::openPanel)
+    }
+
+    private fun openPanel(url: String) {
         if (ownPage(url) && createPopup(true) != null) popup?.loadUri(url)
     }
 

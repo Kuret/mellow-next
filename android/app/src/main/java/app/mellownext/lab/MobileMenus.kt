@@ -1196,6 +1196,10 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
                     state.revealing = false
                     if (state.current === tab) blocker.show(tab)
                 }
+                Option(R.drawable.ic_search, "uBlock Origin logger") {
+                    state.dismiss()
+                    if (state.current === tab) blocker.logger(tab)
+                }
                 Option(R.drawable.ic_settings, "uBlock Origin settings") {
                     state.dismiss()
                     if (state.current === tab) blocker.options(tab)
