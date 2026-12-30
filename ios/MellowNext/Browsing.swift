@@ -609,6 +609,8 @@ final class Browsing {
     let id = selections[side.spaceId] ?? ""
     selected = (side.item(id)?.folder == false || recovered.contains(id)) ? id : ""
     layout = session.layout(tab: selected)
+    // An Essential can become visible here without going through select.
+    active?.document?.viewedIn(session: session, space: side.spaceId)
     persist()
   }
 

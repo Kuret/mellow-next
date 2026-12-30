@@ -458,6 +458,7 @@ func exerciseBrowser() async throws {
   try await exerciseProtectedSiteStorage()
   try await exerciseRestoredDrafts()
   try await exerciseProtectedWindow()
+  try await exerciseRestoredEssential()
   try await exerciseColdStart()
   print("Swift browser state checks passed")
 }
@@ -1785,6 +1786,37 @@ private struct ColdStart {
     precondition(ordinary.pages.isEmpty && ordinary.recovered.isEmpty && ordinary.message == nil)
     return ordinary
   }
+}
+
+@MainActor
+private func exerciseRestoredEssential() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let home = browser.side.spaceId
+  let work = try session.createSpace(title: "Work")
+  let id = try session.openUrl(space: home, url: "https://lake.test/form").id
+  try session.relocate(item: id, placement: .essentials, anchor: "")
+  browser.refresh()
+  browser.select(id)
+  let page = browser.active!
+  browser.choose(work)
+  browser.select(id)
+  browser.choose(home)
+  precondition(browser.active === page)
+  page.input()
+  await browser.drain()
+  try session.closeTab(tab: id)
+  browser.refresh()
+  precondition(browser.active === page && page.edited && !page.closed)
+  precondition(browser.recovered(in: home) == [browser.selected])
+  precondition(browser.recovered(in: work).isEmpty)
+  browser.choose(work)
+  precondition(browser.active == nil)
+  browser.choose(home)
+  precondition(browser.active === page)
 }
 
 @MainActor
