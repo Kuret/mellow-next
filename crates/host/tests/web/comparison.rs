@@ -221,13 +221,34 @@ async fn mobile_linked_input() -> Result<()> {
         [[0x4d, 0x55, 0x23, 0xff], [0x8a, 0x46, 0x63, 0xff]],
     )?;
     pair.title("Linked 0 top")?;
-    for (leader, taps, before, dy, after) in
-        [(0, 1, "top", 600, "bottom"), (1, 2, "bottom", -600, "top")]
-    {
+    for (leader, taps, before, swipe_y, dy, after) in [
+        (0, 1, "top", 0.92, 600, "bottom"),
+        (1, 2, "bottom", 0.47, -600, "top"),
+    ] {
         pair.change_leader(leader);
         pair.apply(0.25, 0.2, Action::Press)?;
         pair.apply(0.25, 0.2, Action::Release)?;
         pair.title(&format!("Linked {taps} {before}"))?;
+        let mut nodes = [[0u32; 2]; 2];
+        for (i, node) in nodes.iter_mut().enumerate() {
+            let probe = Probe {
+                id: std::num::NonZeroU32::MAX,
+                purpose: Purpose::Hover,
+                at: Point::from_ratio(0.5, swipe_y).unwrap(),
+                expected: None,
+            };
+            pair.tabs[i].host.web(A::Compare(probe));
+            *node = pair
+                .wait_reply(i, probe)?
+                .hit()
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?
+                .target
+                .node;
+        }
+        ensure!(
+            nodes[0] != nodes[1],
+            "Expected the panes to hit different rows with the list at the {before} (y={swipe_y})"
+        );
         pair.scroll(dy)?;
         pair.title(&format!("Linked {taps} {after}"))?;
         pair.send(Point::from_ratio(0.75, 0.2).unwrap(), Action::Press)?;
