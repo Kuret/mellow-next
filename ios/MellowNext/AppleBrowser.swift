@@ -1,14 +1,7 @@
 import Network
 import SwiftUI
 
-@MainActor @Observable
-private final class AppleProfile {
-  var browser: Browsing?
-  var busy = false
-  var error: String?
-  var tests = false
-  private var incoming: String?
-
+extension AppleProfile {
   nonisolated static func open(_ source: URL?, current: Session?) throws -> Session {
     var directory = URL.applicationSupportDirectory.appending(path: "Browser")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -35,57 +28,6 @@ private final class AppleProfile {
     guard !data.isEmpty, data.count < 16384 else { throw CocoaError(.fileReadCorruptFile) }
     return try current.pairProfile(data: data)
   }
-
-  func load(_ source: URL? = nil) {
-    guard !busy, source != nil || browser == nil else { return }
-    busy = true
-    if browser == nil {
-      FileDownload.cleanup()
-      UploadCopies.cleanup()
-    }
-    browser?.sheet = nil
-    let current = browser?.session
-    Task {
-      defer { busy = false }
-      do {
-        if let browser, !(await browser.readyToSwitch()) {
-          error = "Finish downloads, save your edits and close recovery copies before connecting."
-          return
-        }
-        let session = try await Task.detached(priority: .userInitiated) {
-          try AppleProfile.open(source, current: current)
-        }.value
-        install(session)
-      } catch {
-        self.error =
-          source == nil
-          ? "Couldn’t open this browser profile." : "Couldn’t import the selected device profile."
-      }
-    }
-  }
-
-  func install(_ session: Session) {
-    guard browser?.hasLocalEdits != true else {
-      error = "Save your edits and restart to finish switching profiles."
-      return
-    }
-    browser?.dispose()
-    let next = Browsing(session: session)
-    browser = next
-    if let incoming {
-      self.incoming = nil
-      next.incoming(incoming)
-    }
-  }
-
-  func preview(_ url: URL) {
-    guard let link = webAddress(url: url.absoluteString) else { return }
-    if let browser {
-      (browser.access?.isolated ?? browser).incoming(link.url)
-    } else {
-      incoming = link.url
-    }
-  }
 }
 
 private struct LabWindow: View {
@@ -103,7 +45,7 @@ private struct LabWindow: View {
 }
 
 struct AppleBrowser: View {
-  @State private var profile = AppleProfile()
+  @State private var profile = AppleProfile { try AppleProfile.open($0, current: $1) }
   @Environment(\.colorScheme) private var scheme
   @Environment(\.scenePhase) private var phase
 
@@ -254,6 +196,7 @@ struct AppleBrowser: View {
       while !Task.isCancelled {
         profile.browser?.access?.poll()
         profile.browser?.refresh()
+        profile.openIncoming()
         do { try await Task.sleep(for: .milliseconds(16)) } catch { break }
       }
     }

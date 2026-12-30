@@ -129,6 +129,35 @@ final class DeviceSetup {
     }
     return .update
   }
+
+  /// Runs one step for the Sync sheet and returns a problem to show there.
+  func advance(
+    _ code: String, in browser: Browsing, cancel: Bool = false, changeServer: Bool = false,
+    active: @MainActor () -> Bool, connected: @MainActor (Session) -> Void
+  ) async -> String? {
+    let changing = page?.step == .serverReview
+    var problem: String?
+    await browser.holdLinks {
+      if !cancel, !browser.side.paired, !(await browser.readyToSwitch()) {
+        problem = "Finish downloads, save your edits and close recovery copies before connecting."
+        return
+      }
+      guard active(), browser.sheet == .sync else { return }
+      switch await submit(code, cancel: cancel, changeServer: changeServer) {
+      case .update: break
+      case .dismissed:
+        if browser.sheet == .sync { browser.sheet = nil }
+      case .connected(let next):
+        browser.sheet = nil
+        if let next {
+          connected(next)
+        } else {
+          browser.message = changing ? "Server key updated." : "Device connected."
+        }
+      }
+    }
+    return problem
+  }
 }
 @MainActor @Observable
 final class LinkedDevices {

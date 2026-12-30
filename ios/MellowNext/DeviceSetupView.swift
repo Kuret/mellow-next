@@ -71,29 +71,15 @@ struct DeviceSetupView: View {
       return
     }
     let code = value
-    let changing = flow.page?.step == .serverReview
     value.removeAll()
     notice = nil
     submitting = true
     Task {
       defer { submitting = false }
-      if !cancel, !browser.side.paired, !(await browser.readyToSwitch()) {
-        notice = "Finish downloads, save your edits and close recovery copies before connecting."
-        return
-      }
-      guard phase == .active, browser.sheet == .sync else { return }
-      switch await flow.submit(code, cancel: cancel, changeServer: server) {
-      case .update: break
-      case .dismissed:
-        if browser.sheet == .sync { browser.sheet = nil }
-      case .connected(let next):
-        browser.sheet = nil
-        if let next {
-          connected(next)
-        } else {
-          browser.message = changing ? "Server key updated." : "Device connected."
-        }
-      }
+      let problem = await flow.advance(
+        code, in: browser, cancel: cancel, changeServer: server,
+        active: { phase == .active }, connected: { connected($0) })
+      if let problem { notice = problem }
     }
   }
 

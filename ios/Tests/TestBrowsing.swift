@@ -460,6 +460,7 @@ func exerciseBrowser() async throws {
   try await exerciseProtectedWindow()
   try await exerciseRestoredEssential()
   try await exerciseColdStart()
+  try await exerciseArrivals()
   print("Swift browser state checks passed")
 }
 
@@ -2297,6 +2298,157 @@ private func exerciseZenOpenTabs() async throws {
   precondition(work.side.rows.filter { !$0.folder }.map { $0.url } == ["https://work.test/"])
   let kept = try (Data(contentsOf: side), Data(contentsOf: extra))
   precondition(kept.0.count > sidebar().count && kept.1.count > sessionFile().count)
+}
+
+/// Uses a real local profile, but the test decides when the other one opens.
+private final class SlowSession: Session, @unchecked Sendable {
+  private let lock = NSLock()
+  private let gate = DispatchSemaphore(value: 0)
+  private var running = false
+  private var next: Session?
+
+  var started: Bool { lock.withLock { running } }
+
+  func finish(_ session: Session?) {
+    lock.withLock { next = session }
+    gate.signal()
+  }
+
+  func wait() throws -> Session {
+    lock.withLock { running = true }
+    gate.wait()
+    guard let session = lock.withLock({ next }) else { throw LabError.LinkOffline(message: "") }
+    return session
+  }
+
+  override func switchProfile() throws -> Session { try wait() }
+
+  override func changeLink(id: String, command: LinkCommand, value: String) throws -> Session? {
+    try wait()
+  }
+}
+
+/// Address arrival during each way to replace a profile. The address opens
+/// once, in whichever profile remains.
+@MainActor
+private func exerciseArrivals() async throws {
+  enum Route: CaseIterable { case load, change, link }
+
+  func until(_ ready: () -> Bool) async throws {
+    for _ in 0..<2000 {
+      if ready() { return }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    fatalError("Timed out while changing profiles")
+  }
+
+  for route in Route.allCases {
+    for succeeds in [true, false] {
+      let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      func open(_ name: String) throws -> Session {
+        try Session.openBrowser(
+          directory: directory.appendingPathComponent(name).path, storage: TestDeviceStorage())
+      }
+      let source = SlowSession(unsafeFromHandle: try open("first").uniffiCloneHandle())
+      let other = try open("second")
+      let profile = AppleProfile { file, _ in
+        if file == nil { return source }
+        return try source.wait()
+      }
+
+      // A cold start holds its link until the first window exists.
+      profile.load()
+      profile.preview(URL(string: "https://shown.test/")!)
+      precondition(profile.browser == nil)
+      try await until { !profile.busy }
+      profile.openIncoming()
+      let old = profile.browser!
+      let shown = old.preview!
+      precondition(shown.url == "https://shown.test/")
+      old.commit(shown, url: "https://shown.test/receipt", share: false)
+      old.dismissPreview(foreground: true)
+
+      old.sheet = .sync
+      let setup = DeviceSetup(session: source)
+      var work: Task<Void, Never>?
+      switch route {
+      case .load: profile.load(directory)
+      case .change: work = Task { await old.changeProfile { profile.install($0) } }
+      case .link:
+        work = Task {
+          let problem = await setup.advance(
+            "code", in: old, active: { true }, connected: { profile.install($0) })
+          precondition(problem == nil)
+        }
+      }
+      try await until { source.started }
+      profile.preview(URL(string: "https://arrival.test/form?step=1")!)
+      profile.openIncoming()
+      precondition(profile.browser === old && old.preview == nil)
+      precondition(old.sheet == (route == .load ? nil : .sync))
+      if succeeds {
+        // Leaving the app closes the sheet, but the change continues.
+        old.sheet = nil
+        profile.openIncoming()
+        precondition(old.preview == nil)
+      }
+      source.finish(succeeds ? other : nil)
+      await work?.value
+      try await until { !profile.busy }
+
+      let winner = profile.browser!
+      precondition(succeeds ? winner.session === other : winner === old)
+      if route == .link && !succeeds {
+        // The sheet still shows the error. The link follows once it closes.
+        precondition(setup.failure != nil && old.sheet == .sync)
+        profile.openIncoming()
+        precondition(old.preview == nil)
+        old.sheet = nil
+      }
+      profile.openIncoming()
+      let page = winner.preview!
+      precondition(page.url == "https://arrival.test/form?step=1" && !page.closed)
+      precondition(winner.sheet == nil && winner.offered == nil && shown.closed)
+      profile.openIncoming()
+      precondition(winner.preview === page)
+      winner.dismissPreview(foreground: true)
+      profile.openIncoming()
+      precondition(winner.preview == nil)
+      precondition(source.sidebar().rows.isEmpty && other.sidebar().rows.isEmpty)
+
+      // The visible Space has its own Sync sheet.
+      if route == .load && succeeds {
+        let access = winner.access!
+        access.open(nil, title: "Trails", from: winner)
+        await winner.drain()
+        let trails = access.isolated!
+        trails.sheet = .sync
+        profile.preview(URL(string: "https://arrival.test/isolated")!)
+        profile.openIncoming()
+        precondition(trails.sheet == .sync && trails.preview == nil && winner.preview == nil)
+        trails.sheet = nil
+        profile.openIncoming()
+        precondition(trails.preview?.url == "https://arrival.test/isolated" && winner.preview == nil)
+        access.lock(trails)
+      }
+
+      // An address that did open stays behind with its window.
+      if !succeeds {
+        profile.preview(URL(string: "https://opened.test/")!)
+        precondition(winner.preview == nil)
+        profile.openIncoming()
+        let opened = winner.preview!
+        profile.install(other)
+        profile.openIncoming()
+        precondition(opened.closed && profile.browser !== winner)
+        precondition(profile.browser!.preview == nil && profile.browser!.offered == nil)
+      }
+      profile.browser?.dispose()
+    }
+  }
 }
 
 @MainActor

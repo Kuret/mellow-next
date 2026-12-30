@@ -319,6 +319,9 @@ final class Browsing {
   @ObservationIgnored private var counter: UInt64 = 0
   @ObservationIgnored private var selections: [String: String] = [:]
   @ObservationIgnored private var live = true
+  // The sheet can close in the background before its request finishes.
+  @ObservationIgnored private var profileChanges = 0
+  var changingProfile: Bool { profileChanges > 0 }
 
   init(session: Session) {
     self.session = session
@@ -464,6 +467,26 @@ final class Browsing {
     return try await Task.detached(priority: .userInitiated) {
       try source.switchProfile()
     }.value
+  }
+
+  /// Covers the whole change, including replacement of this window.
+  func holdLinks(_ change: @MainActor () async -> Void) async {
+    profileChanges += 1
+    defer { profileChanges -= 1 }
+    await change()
+  }
+
+  func changeProfile(_ connected: @MainActor (Session) -> Void) async {
+    await holdLinks {
+      do {
+        let session = try await switchProfile()
+        sheet = nil
+        connected(session)
+      } catch {
+        sheet = nil
+        message = "Couldn’t open the other profile. Try again."
+      }
+    }
   }
 
   func previousPage(_ id: String) -> String? {

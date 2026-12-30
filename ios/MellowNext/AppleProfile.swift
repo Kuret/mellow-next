@@ -1,0 +1,74 @@
+import Foundation
+import Observation
+
+/// Owns the ordinary window and replaces it when another profile opens.
+@MainActor @Observable
+final class AppleProfile {
+  var browser: Browsing?
+  var busy = false
+  var error: String?
+  var tests = false
+  @ObservationIgnored private let opener: @Sendable (URL?, Session?) throws -> Session
+  // The newest address that no window has opened. It is never read back
+  // from a Preview, so nothing from a previous profile can end up here.
+  @ObservationIgnored private var incoming: String?
+
+  init(opener: @escaping @Sendable (URL?, Session?) throws -> Session) {
+    self.opener = opener
+  }
+
+  func load(_ source: URL? = nil) {
+    guard !busy, source != nil || browser == nil else { return }
+    busy = true
+    if browser == nil {
+      FileDownload.cleanup()
+      UploadCopies.cleanup()
+    }
+    browser?.sheet = nil
+    let current = browser?.session
+    let opener = self.opener
+    Task {
+      defer { busy = false }
+      do {
+        if let browser, !(await browser.readyToSwitch()) {
+          error = "Finish downloads, save your edits and close recovery copies before connecting."
+          return
+        }
+        let session = try await Task.detached(priority: .userInitiated) {
+          try opener(source, current)
+        }.value
+        install(session)
+      } catch {
+        self.error =
+          source == nil
+          ? "Couldn’t open this browser profile." : "Couldn’t import the selected device profile."
+      }
+    }
+  }
+
+  func install(_ session: Session) {
+    guard browser?.hasLocalEdits != true else {
+      error = "Save your edits and restart to finish switching profiles."
+      return
+    }
+    browser?.dispose()
+    browser = Browsing(session: session)
+  }
+
+  func preview(_ url: URL) {
+    guard let link = webAddress(url: url.absoluteString) else { return }
+    incoming = link.url
+  }
+
+  /// A Preview would close the Sync sheet and then stop the switch or end
+  /// with the old window. The active scene calls this again until a window
+  /// can take the address. Leaving the app would close an unseen Preview.
+  func openIncoming() {
+    guard let url = incoming, !busy, let browser, !browser.changingProfile, browser.sheet != .sync
+    else { return }
+    let window = browser.access?.isolated ?? browser
+    guard !window.side.locked, !window.changingProfile, window.sheet != .sync else { return }
+    incoming = nil
+    window.incoming(url)
+  }
+}

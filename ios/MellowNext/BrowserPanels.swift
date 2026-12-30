@@ -598,14 +598,7 @@ struct BrowserPanels: View {
     switching = true
     Task {
       defer { switching = false }
-      do {
-        let session = try await browser.switchProfile()
-        browser.sheet = nil
-        connected(session)
-      } catch {
-        browser.sheet = nil
-        browser.message = "Couldn’t open the other profile. Try again."
-      }
+      await browser.changeProfile { connected($0) }
     }
   }
 

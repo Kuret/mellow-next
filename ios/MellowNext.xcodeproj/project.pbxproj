@@ -31,6 +31,7 @@
 		6BCFB27F304F609BD3B8A650 /* TabPosition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DE1AAA2121CDEDA3173A520 /* TabPosition.swift */; };
 		6C6FB339A21874949D8FC749 /* EngineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9C6C903BED3C91C29A2DB11 /* EngineView.swift */; };
 		71A623406687E49BB1679BDB /* AppleBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA6F1209074308187210A50C /* AppleBrowser.swift */; };
+		5C93E0F47A1B4D2896AF3E70 /* AppleProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7D24E61A09C4F3385E1C6FA /* AppleProfile.swift */; };
 		7E30D1740A4D3856CB4233B4 /* SiteCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 542013C742C8B51CCA896141 /* SiteCapture.swift */; };
 		81E864A2F88FE8FA97763E53 /* MellowNextApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15AFC3B6D4AE990595D4196F /* MellowNextApp.swift */; };
 		82052E1E3BB067055EB31812 /* IncomingLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73455927C810F837ED2FC9DE /* IncomingLink.swift */; };
@@ -107,6 +108,7 @@
 		ED2204CA0C6C1A43D7C9749A /* SiteIcons.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteIcons.swift; sourceTree = "<group>"; };
 		F600BF657134669335E3A392 /* SiteQuestion.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteQuestion.swift; sourceTree = "<group>"; };
 		FA6F1209074308187210A50C /* AppleBrowser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppleBrowser.swift; sourceTree = "<group>"; };
+		B7D24E61A09C4F3385E1C6FA /* AppleProfile.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppleProfile.swift; sourceTree = "<group>"; };
 		FE6E47C133173A16746BC263 /* SiteDataCheck.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteDataCheck.swift; sourceTree = "<group>"; };
 		14A174A259805BA1FA30E163 /* SiteCheckStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteCheckStore.swift; sourceTree = "<group>"; };
 		FF19DC2BE381F7DC305F262E /* WebSurface.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebSurface.swift; sourceTree = "<group>"; };
@@ -176,6 +178,7 @@
 				03A6646CB05F02F4CC701F95 /* BrowserPanels.swift */,
 				BF9ED4281FA475E81D0E23D6 /* BrowserWindow.swift */,
 				FA6F1209074308187210A50C /* AppleBrowser.swift */,
+				B7D24E61A09C4F3385E1C6FA /* AppleProfile.swift */,
 				9383CE8D4C245648D16F6761 /* NOTICE.txt */,
 				D6FA6605D31AD44616330B7F /* MPL-2.0.txt */,
 				DB0FBCA6E8B83701AA1A53AE /* easylist.txt.gz */,
@@ -325,6 +328,7 @@
 				0CA0A193B739A7EF378438B0 /* BrowserPanels.swift in Sources */,
 				9A53A8E2EC982627FE057E05 /* BrowserWindow.swift in Sources */,
 				71A623406687E49BB1679BDB /* AppleBrowser.swift in Sources */,
+				5C93E0F47A1B4D2896AF3E70 /* AppleProfile.swift in Sources */,
 				0D534EC456783047235A7C5B /* ZenPanel.swift in Sources */,
 				D511069B78F825626F9185B9 /* ZenTransfer.swift in Sources */,
 				D06D20018E7E7DFD7BA02C12 /* SpaceAccess.swift in Sources */,
