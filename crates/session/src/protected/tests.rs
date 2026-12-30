@@ -561,3 +561,199 @@ fn a_child_cannot_hold_an_unlocked_sibling_after_the_owner_exits() {
     assert!(one.siblings.upgrade().is_none() && two.siblings.upgrade().is_none());
     assert!(one.sidebar().locked && two.sidebar().locked);
 }
+
+#[test]
+fn pending_local_edits_show_syncing_until_relay_confirms_across_space_kinds() {
+    use axum::{
+        Router,
+        extract::ws::{Message, WebSocketUpgrade},
+        routing::get,
+    };
+    use mellow_sync::{Binding, Profile};
+    use mellow_wire::{Entry, Id, Reply, Request, Stream};
+    use std::{
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+        time::Duration,
+    };
+    use tokio::{net::TcpListener, runtime::Builder, sync::oneshot};
+
+    let dir = tempdir().unwrap();
+    let service = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let listener = service.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let endpoint = format!("ws://{}/v1/live", listener.local_addr().unwrap());
+    let hold = Arc::new(AtomicBool::new(false));
+    let hold_server = hold.clone();
+    let (withheld_tx, withheld) = mpsc::channel::<(Stream, oneshot::Sender<()>)>();
+    let route = get(move |upgrade: WebSocketUpgrade| {
+        let hold = hold_server.clone();
+        let withheld = withheld_tx.clone();
+        async move {
+            upgrade.on_upgrade(move |mut ws| async move {
+                let wire =
+                    |reply: Reply| Message::Text(serde_json::to_string(&reply).unwrap().into());
+                let Some(Ok(Message::Text(first))) = ws.recv().await else {
+                    return;
+                };
+                let stream = match serde_json::from_str::<Request>(&first) {
+                    Ok(Request::Follow { stream, .. })
+                    | Ok(Request::FollowSpace { stream, .. })
+                    | Ok(Request::FollowLinked { stream, .. }) => stream,
+                    _ => return,
+                };
+                let watermark = |head| Reply::Watermark {
+                    stream,
+                    head,
+                    checkpoint: None,
+                    frames: None,
+                    frame_counts: None,
+                    compact: None,
+                };
+                if ws.send(wire(watermark(0))).await.is_err() {
+                    return;
+                }
+                let mut seq = 0u64;
+                let mut heartbeat = tokio::time::interval(Duration::from_secs(3));
+                heartbeat.tick().await;
+                loop {
+                    tokio::select! {
+                        _ = heartbeat.tick() => {
+                            if ws.send(wire(watermark(seq))).await.is_err() {
+                                break;
+                            }
+                        }
+                        frame = ws.recv() => {
+                            let Some(Ok(frame)) = frame else {
+                                break;
+                            };
+                            let Message::Text(raw) = frame else {
+                                continue;
+                            };
+                            match serde_json::from_str::<Request>(&raw) {
+                                Ok(Request::Push(envelope)) => {
+                                    if hold.load(Ordering::Acquire) {
+                                        let (tx, rx) = oneshot::channel();
+                                        if withheld.send((stream, tx)).is_err()
+                                            || rx.await.is_err()
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    seq += 1;
+                                    let receipt = Reply::Receipt {
+                                        op: envelope.header.op,
+                                        seq,
+                                    };
+                                    let entry = Reply::Entry(Entry { seq, envelope });
+                                    if ws.send(wire(receipt)).await.is_err()
+                                        || ws.send(wire(entry)).await.is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                                Ok(Request::Ping) => {
+                                    if ws.send(wire(watermark(seq))).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                }
+            })
+        }
+    });
+    let server = service.spawn(async move {
+        axum::serve(listener, Router::new().route("/v1/live", route))
+            .await
+            .unwrap()
+    });
+
+    let stream = Stream {
+        server: Id::new_v4(),
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+    };
+    let profile = Profile {
+        endpoint,
+        binding: Binding {
+            device: Id::new_v4(),
+            stream,
+        },
+        key: Key::generate().encode(),
+        token: Key::generate().encode(),
+    };
+    let root = Session::import_profile(
+        dir.path().join("laptop").to_str().unwrap().into(),
+        serde_json::to_vec(&profile).unwrap(),
+    )
+    .unwrap();
+    wait_for("the ordinary Space to connect", || {
+        let side = root.sidebar();
+        side.paired && side.connected && side.status == "Live" && side.pending == 0
+    });
+    let isolated = root.create_isolated("Field".into()).unwrap();
+    let protected = new_space(&root);
+    wait_for("all three Spaces to be live", || {
+        [&root, &isolated, &protected].iter().all(|s| {
+            let side = s.sidebar();
+            side.paired && side.connected && side.status == "Live" && side.pending == 0
+        })
+    });
+
+    hold.store(true, Ordering::Release);
+    for (label, space, url) in [
+        ("ordinary", &root, "https://ordinary.test/pending"),
+        ("isolated", &isolated, "https://isolated.test/pending"),
+        ("protected", &protected, "https://protected.test/pending"),
+    ] {
+        let before = space.sidebar();
+        assert!(
+            before.paired && before.connected && !before.locked,
+            "{label}"
+        );
+        assert_eq!(before.status, "Live", "{label}");
+        assert_eq!(before.pending, 0, "{label}");
+
+        let opened = space.open_url(String::new(), url.into()).unwrap();
+        let (pushed_stream, release) = withheld.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert_eq!(pushed_stream, space.files.binding.stream, "{label}");
+
+        let syncing = space.sidebar();
+        assert!(
+            syncing.paired && syncing.connected && !syncing.locked,
+            "{label}"
+        );
+        assert_eq!(syncing.status, "Syncing", "{label}");
+        assert_eq!(syncing.pending, 1, "{label}");
+        assert_eq!(syncing.sequence, before.sequence, "{label}");
+        assert!(
+            syncing.rows.iter().any(|row| row.id == opened.id),
+            "{label}"
+        );
+
+        release.send(()).unwrap();
+        wait_for("relay confirmation", || {
+            let side = space.sidebar();
+            side.status == "Live" && side.pending == 0
+        });
+
+        let live = space.sidebar();
+        assert!(live.paired && live.connected && !live.locked, "{label}");
+        assert_eq!(live.status, "Live", "{label}");
+        assert_eq!(live.pending, 0, "{label}");
+        assert_eq!(live.sequence, before.sequence + 1, "{label}");
+        assert!(live.rows.iter().any(|row| row.id == opened.id), "{label}");
+    }
+
+    drop((protected, isolated, root));
+    server.abort();
+}
