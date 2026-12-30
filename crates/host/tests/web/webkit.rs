@@ -840,10 +840,9 @@ fn webkit_mobile_icon() -> Result<()> {
     let a = Site::new(String::new())?;
     private(&format!("{}/icon-reader", a.origin))?.title("Raster")
 }
-// Exercise the exact inline document and native guide's scroll routine in
-// a real WebKit process. This cannot check AppKit focus or view attachment.
+// Test the comparison's proportional correction in a real WebKit process.
+// The separate guide driver must also see every trusted wheel on the list.
 pub(super) fn guide_scroll_check() -> Vec<u8> {
-    let scroll = include_str!("../../../desktop/src/page/comparison/native-scroll.js");
     let html = mellow_probe::guide::inline_document().unwrap();
     let script = r#"
         window.addEventListener('error', () => document.title = 'Guide script failed')
@@ -857,18 +856,25 @@ pub(super) fn guide_scroll_check() -> Vec<u8> {
             const box = list.getBoundingClientRect()
             const x = Math.round((box.x + 35) / innerWidth * 65535)
             const y = Math.round((box.y + 24) / innerHeight * 65535)
-            const drive = dy => nativeScroll(document, x, y, 0, dy)
+            function align(x, y, purpose, offset) {
+                const probe = { id: 1, purpose, at: {x,y}, expected: null }
+                const target = mellowTarget(document, probe)?.result?.Ok?.target
+                if (!target) return false
+                probe.expected = {...target, offset}
+                return !!mellowTarget(document, probe)?.result?.Ok
+            }
+            const drive = offset => align(x, y, 'AlignY', offset)
             // CSSOM rounds the two integer extents separately at fractional scale.
-            if (!drive(800) || list.scrollTop <= 0 ||
+            if (!drive(32767) || list.scrollTop <= 0 ||
                 Math.abs(list.scrollTop + list.clientHeight - list.scrollHeight) > 1 || scrollY)
                 return document.title = 'List did not scroll down'
             const query = { id: 1, purpose: 'AlignY', at: {x, y}, expected: null }
             const result = mellowTarget(document, query)
             if (result?.result?.Ok?.target?.offset !== 32767)
                 return document.title = 'List end did not match'
-            if (!drive(-800) || list.scrollTop || scrollY)
+            if (!drive(0) || list.scrollTop || scrollY)
                 return document.title = 'List did not scroll up'
-            if (!nativeScroll(document, 60, 60, 0, 100) || !scrollY || list.scrollTop)
+            if (!align(60, 60, 'AlignY', 8000) || !scrollY || list.scrollTop)
                 return document.title = 'Page did not scroll'
             // A horizontal scroller inside an independent vertical div.
             const outer = document.createElement('div')
@@ -879,9 +885,12 @@ pub(super) fn guide_scroll_check() -> Vec<u8> {
             outer.append(inner)
             document.body.append(outer)
             const pageTop = scrollY
-            if (!nativeScroll(document, 1400, 1400, 65, 0) || Math.abs(inner.scrollLeft - 65) > 1 || outer.scrollTop)
+            const right = (inner.scrollWidth - inner.clientWidth) / 2
+            const down = (outer.scrollHeight - outer.clientHeight) / 2
+            if (!align(1400, 1400, 'AlignX', 16384) || Math.abs(inner.scrollLeft - right) > 1 || outer.scrollTop)
                 return document.title = 'Wrong horizontal scroller'
-            if (!nativeScroll(document, 1400, 1400, 0, 60) || Math.abs(outer.scrollTop - 60) > 1 || inner.scrollTop || scrollY !== pageTop)
+            if (!align(1400, 1400, 'AlignY', 16384) || Math.abs(outer.scrollTop - down) > 1 ||
+                Math.abs(inner.scrollLeft - right) > 1 || inner.scrollTop || scrollY !== pageTop)
                 return document.title = `Wrong vertical scroller ${inner.scrollTop} ${outer.scrollTop} ${scrollY - pageTop}`
             document.title = 'Guide scroll passed'
         })
@@ -889,14 +898,14 @@ pub(super) fn guide_scroll_check() -> Vec<u8> {
     let target = mellow_host::compare::TARGET_SCRIPT;
     html.replace(
         "</html>",
-        &format!("<script>{scroll}\n{target}\n{script}</script></html>"),
+        &format!("<script>{target}\n{script}</script></html>"),
     )
     .into_bytes()
 }
 
 #[test]
 #[ignore = "Requires WebKitGTK and the Mellow helper"]
-fn webkit_native_guide_scroll() -> Result<()> {
+fn webkit_guide_scroll_alignment() -> Result<()> {
     let site = Site::new(String::new())?;
     let url = format!("{}/case/guide", site.origin);
     for scale in [1., 1.25, 2.] {
