@@ -402,6 +402,7 @@ func exerciseBrowser() async throws {
   browser.dispose()
   try exerciseEngineDefaults()
   try await exerciseFollowPeer()
+  try await exerciseRecoveredFullScreen()
   try await exerciseTabPositions()
   try await exerciseInPageHistory()
   try await exerciseSiteIcons()
@@ -491,6 +492,91 @@ private func exerciseFollowPeer() async throws {
   await browser.drain()
   precondition(browser.row?.url == next && browser.selected != tab.id)
   precondition(session.savedTabs(space: browser.side.spaceId).first?.url == start)
+}
+
+// Stands in for a mounted WKWebView. A request counts every call that
+// would make WebKit load a document again.
+@MainActor
+private final class TestDriver: PageDriver {
+  private(set) var showing = false
+  private(set) var requests = 0
+  private(set) var fullScreenExits = 0
+  private(set) var destroyed = false
+
+  func load(_ address: String) { requests += 1 }
+  func back() { requests += 1 }
+  func forward() { requests += 1 }
+  func reload() { requests += 1 }
+  func stop() {}
+  func find(_ text: String, reverse: Bool) {}
+  func active(_ visible: Bool) { showing = visible }
+  func leaveFullScreen() { fullScreenExits += 1 }
+  func updatePlayback() {}
+  func destroy() {
+    showing = false
+    destroyed = true
+  }
+}
+
+@MainActor
+private func mount(_ page: BrowserPage) -> TestDriver {
+  let driver = TestDriver()
+  page.driver = driver
+  driver.active(true)
+  return driver
+}
+
+@MainActor
+private func exerciseRecoveredFullScreen() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let notice = "Your edits are in Recovered on this device."
+
+  func open(_ address: String) async -> (BrowserPage, TestDriver) {
+    browser.message = nil
+    browser.submit(address)
+    await browser.drain()
+    let page = browser.active!
+    browser.commit(page, url: address, share: true)
+    browser.finished(page, title: "Video", success: true)
+    await browser.drain()
+    return (page, mount(page))
+  }
+
+  // A remote close leaves the draft in the selected pane.
+  let (closed, closedVideo) = await open("https://lake.test/closed")
+  closed.input()
+  try session.closeTab(tab: closed.tab)
+  browser.refresh()
+  precondition(browser.active === closed && browser.recovered == [browser.selected])
+  precondition(closed.local && closed.edited && !closed.closed && browser.message == notice)
+  precondition(closedVideo.fullScreenExits == 1 && closedVideo.showing)
+  precondition(closedVideo.requests == 0 && !closedVideo.destroyed)
+
+  // A remote navigation gives the pane to the new address.
+  let (moved, movedVideo) = await open("https://lake.test/moved")
+  moved.input()
+  var visit = session.currentVisit(tab: moved.tab)!
+  _ = try session.navigate(
+    tab: visit.id, expected: visit.navigationId, url: "https://lake.test/next")
+  browser.refresh()
+  precondition(browser.selected == visit.id && browser.active !== moved)
+  precondition(browser.active?.url == "https://lake.test/next" && browser.message == notice)
+  precondition(moved.local && moved.edited && !moved.closed && browser.recovered.count == 2)
+  precondition(movedVideo.fullScreenExits == 1 && movedVideo.requests == 0)
+
+  // Without a draft, the same navigation replaces the page quietly.
+  let (clean, cleanVideo) = await open("https://lake.test/clean")
+  visit = session.currentVisit(tab: clean.tab)!
+  _ = try session.navigate(
+    tab: visit.id, expected: visit.navigationId, url: "https://lake.test/last")
+  browser.refresh()
+  precondition(clean.closed && cleanVideo.destroyed && cleanVideo.fullScreenExits == 0)
+  precondition(browser.active?.url == "https://lake.test/last" && browser.message == nil)
+  precondition(browser.recovered.count == 2 && closedVideo.fullScreenExits == 1)
 }
 
 @MainActor

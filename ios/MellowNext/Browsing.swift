@@ -52,6 +52,7 @@ protocol PageDriver: AnyObject {
   func stop()
   func find(_ text: String, reverse: Bool)
   func active(_ visible: Bool)
+  func leaveFullScreen()
   func updatePlayback()
   func destroy()
 }
@@ -442,6 +443,9 @@ final class Browsing {
         cancelRequests(from: page)
         capture.leave(page)
         if download?.owner == page.key { dismissDownload() }
+        // A recovery copy can stay in the selected pane. Native full screen
+        // would keep covering the window and the notice about this change.
+        page.driver?.leaveFullScreen()
         pages[id] = nil
         let key = page.key.uuidString
         page.local = true

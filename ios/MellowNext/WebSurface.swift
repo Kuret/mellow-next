@@ -339,6 +339,10 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     }
   }
 
+  func leaveFullScreen() {
+    view.closeAllMediaPresentations(completionHandler: nil)
+  }
+
   func updatePlayback() {
     view.setAllMediaPlaybackSuspended(
       !showing || page?.mediaSuspended == true, completionHandler: nil)
