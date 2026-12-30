@@ -25,7 +25,10 @@ import kotlinx.coroutines.delay
 
 private fun MobileComparison.notice() =
     when (reason) {
-        ComparisonPause.PAGE -> "The engines opened different pages or one page didn’t load."
+        ComparisonPause.PAGE ->
+            if (problem?.let { pages.getOrNull(it) }?.let(::canRetry) == true)
+                "Retry opens the starting page in a fresh session. Input stays separate."
+            else "The engines opened different pages or one page didn’t load."
         ComparisonPause.FOCUS -> "The engines focused different controls."
         ComparisonPause.LAYOUT -> "The layout changed during an action."
         ComparisonPause.CONTROL -> "The controls at that point don’t match."
@@ -201,6 +204,8 @@ internal fun ComparisonScreen(
                         i,
                         actions,
                         working,
+                        if (stores == null) null
+                        else { page -> state.retryComparisonPage(pair, page, stores) },
                         Modifier.weight(1f).fillMaxHeight(),
                     )
                 }
@@ -211,6 +216,8 @@ internal fun ComparisonScreen(
                         i,
                         actions,
                         working,
+                        if (stores == null) null
+                        else { page -> state.retryComparisonPage(pair, page, stores) },
                         Modifier.weight(1f).fillMaxWidth(),
                     )
                 }
@@ -262,6 +269,7 @@ private fun ComparisonPane(
     i: Int,
     actions: MobileActions,
     working: Boolean,
+    retry: ((MobileTab) -> Unit)?,
     modifier: Modifier,
 ) {
     val p = LocalShades.current
@@ -376,7 +384,16 @@ private fun ComparisonPane(
             val failure = page.failure
             when {
                 failure != null ->
-                    Text(failure, Modifier.padding(16.dp), fontSize = 14.sp, color = p.error)
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()).padding(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(failure, fontSize = 14.sp, color = p.error)
+                        if (retry != null && pair.canRetry(page))
+                            TextButton(enabled = working, onClick = { retry(page) }) {
+                                Text("Retry ${page.engine}")
+                            }
+                    }
                 driver == null ->
                     LaunchedEffect(page, working) {
                         if (!working || !page.alive) return@LaunchedEffect
@@ -384,8 +401,10 @@ private fun ComparisonPane(
                             page.driver = actions.factory(page)
                         } catch (_: Exception) {
                             page.failure = "The rendering engine couldn’t start."
+                            page.finished(false)
                         } catch (_: LinkageError) {
                             page.failure = "This rendering engine is unavailable."
+                            page.finished(false)
                         }
                     }
                 else ->

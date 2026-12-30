@@ -25,7 +25,7 @@ internal interface ComparisonOutput {
 internal class MobileComparison(
     val row: Row,
     lead: Engine,
-    private val sites: MobileSites,
+    sites: MobileSites,
     private val retire: (MobileSites) -> Unit,
     private val time: () -> Long = SystemClock::uptimeMillis,
 ) {
@@ -71,16 +71,47 @@ internal class MobileComparison(
         get() = reason == ComparisonPause.PAUSED
 
     val engines = listOf(Engine.Chromium, Engine.Gecko)
-    val pages = engines.mapIndexed { i, engine ->
+    private val currentPages = mutableStateListOf(page(0, sites), page(1, sites))
+    val pages: List<MobileTab>
+        get() = currentPages
+
+    private fun page(i: Int, sites: MobileSites) =
         MobileTab(
                 row,
-                engine,
+                engines[i],
                 { _, _ -> },
                 { _, _ -> },
                 sites,
                 comparison = ComparisonChannel({ invalidate(i, false) }, { interrupt(i, it) }),
             )
             .apply { mute(true) }
+
+    fun canRetry(stopped: MobileTab): Boolean =
+        !closed &&
+            !confirming &&
+            inspection == null &&
+            pages.any { it === stopped } &&
+            stopped.alive &&
+            stopped.failure != null &&
+            (stopped.comparison?.closed == true || (stopped.driver == null && !stopped.hasCommit))
+
+    // Never replace a live page for a network, certificate or layout error.
+    // Start from the original GET, independently of any redirect in either pane.
+    fun retry(stopped: MobileTab, fresh: MobileSites): Boolean {
+        if (!canRetry(stopped) || !fresh.testing || pages.any { it.sites?.key == fresh.key })
+            return false
+        val i = pages.indexOf(stopped)
+        val old = requireNotNull(stopped.sites)
+        val replacement = page(i, fresh)
+        if (reason == null || (reason == ComparisonPause.PAGE && problem == i)) useSeparately()
+        else reset()
+        outputs[i]?.let { detach(i, it) }
+        stopped.destroy()
+        currentPages[i] = replacement
+        // At first both engines share one cleanup record, but never a
+        // cookie jar. A later retry can leave a record with no users.
+        if (pages.none { it.sites === old }) retire(old)
+        return true
     }
 
     private fun channel(pane: Int) = requireNotNull(pages[pane].comparison)
@@ -353,6 +384,6 @@ internal class MobileComparison(
         outputs.fill(null)
         pages.forEach { it.destroy() }
         input.close()
-        retire(sites)
+        pages.map { requireNotNull(it.sites) }.distinct().forEach(retire)
     }
 }

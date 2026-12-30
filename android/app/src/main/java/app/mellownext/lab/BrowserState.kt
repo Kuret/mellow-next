@@ -1209,6 +1209,35 @@ internal class BrowserState(
         }
     }
 
+    fun retryComparisonPage(pair: MobileComparison, page: MobileTab, stores: ComparisonStores) {
+        fun permitted() =
+            active &&
+                foreground &&
+                comparing === pair &&
+                !side.locked &&
+                !separate &&
+                canUseChromium &&
+                pair.canRetry(page)
+        queue {
+            if (!permitted()) return@queue
+            val fresh =
+                try {
+                    stores.open()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (permitted()) page.failure = "Couldn’t open a fresh comparison profile."
+                    return@queue
+                }
+            var retained = false
+            try {
+                if (permitted()) retained = pair.retry(page, fresh)
+            } finally {
+                if (!retained) stores.retire(fresh)
+            }
+        }
+    }
+
     fun restartComparison(pair: MobileComparison, stores: ComparisonStores) {
         fun permitted() =
             active &&

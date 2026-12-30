@@ -206,13 +206,54 @@ class ComparisonScreenTest {
                 assertEquals(0, fresh.leader)
                 assertEquals(1, erased.size)
                 assertTrue(fresh.pages.all { it.sites !== erased.first() && it.url == start.url })
-                compose.runOnIdle { fresh.pages[0].userInput() }
+                val dead = if (screen == "compare-fold") 0 else 1
+                val stopped = fresh.pages[dead]
+                val survivor = fresh.pages[1 - dead]
+                compose.runOnIdle {
+                    survivor.userInput()
+                    stopped.committed("https://lake.example/redirected", true)
+                    stopped.failure = "${stopped.engine} stopped."
+                    stopped.finished(false)
+                    stopped.comparison!!.close()
+                    stopped.driver!!.close()
+                }
+                compose
+                    .onNodeWithText("Input stays separate.", substring = true)
+                    .assertIsDisplayed()
+                compose.onNodeWithText("Retry ${stopped.engine}").assertIsDisplayed()
+                compose.onRoot().saveScreen("$screen-retry")
+                compose.onNodeWithText("Retry ${stopped.engine}").performClick()
+                compose.runOnIdle { runBlocking { state.drain() } }
+                compose.onNodeWithText("Independent").assertIsDisplayed()
+                compose.runOnIdle {
+                    assertSame(fresh, state.comparing)
+                    assertSame(survivor, fresh.pages[1 - dead])
+                    assertTrue(survivor.edited)
+                    assertFalse(mounts.getValue(survivor).closed)
+                    assertFalse(stopped.alive)
+                    assertTrue(mounts.getValue(stopped).closed)
+                    val replacement = fresh.pages[dead]
+                    assertTrue(replacement.muted)
+                    assertFalse(replacement.edited)
+                    assertEquals(start.url, replacement.url)
+                    assertNotEquals(stopped.sites!!.key, replacement.sites!!.key)
+                    assertTrue(fresh.ready)
+                    // The initial cleanup record still owns the other pane.
+                    assertEquals(1, erased.size)
+                    state.retryComparisonPage(fresh, stopped, stores)
+                    runBlocking { state.drain() }
+                    assertSame(replacement, fresh.pages[dead])
+                    assertEquals(1, erased.size)
+                }
+                option("Link", "Independent")
+                compose.onNodeWithText("Linked input").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Close comparison").performClick()
                 compose.onNodeWithText("Discard").performClick()
                 compose.runOnIdle {
                     assertNull(state.comparing)
                     assertTrue(pair.pages.all { !it.alive && mounts.getValue(it).closed })
-                    assertEquals(2, erased.size)
+                    assertEquals(3, erased.size)
+                    assertTrue(fresh.pages.all { it.sites in erased })
                     assertSame(original, state.current)
                     assertFalse(mounts.getValue(original).closed)
                     assertTrue(original.visible)

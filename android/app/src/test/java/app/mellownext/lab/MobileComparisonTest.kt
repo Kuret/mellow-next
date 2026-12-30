@@ -299,6 +299,55 @@ class MobileComparisonTest {
     private var now = 100L
     private val receivers = List(2) { Receiver() }
 
+    @Test
+    fun retryOnlyReplacesADeadRendererAndRetiresOnlyUnusedStores() {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val start = core.openUrl("", "https://example.test/")
+            val row = core.sidebar().rows.single()
+            fun profile() = MobileSites(UUID.randomUUID().toString(), testing = true)
+            val first = profile()
+            val erased = mutableListOf<MobileSites>()
+            val pair = MobileComparison(row, Engine.Gecko, first, { erased.add(it) }, { now })
+            fun stop(page: MobileTab) {
+                page.started()
+                page.committed("https://example.test/local", true)
+                page.finished(true)
+                page.failure = "Load failed"
+                page.finished(false)
+                // Navigation failures alone do not mean the driver has died.
+                assertFalse(pair.canRetry(page))
+                page.comparison!!.close()
+                assertTrue(pair.canRetry(page))
+            }
+            val left = pair.pages[0]
+            val right = pair.pages[1]
+            pair.interrupt(1, ComparisonPause.SENSITIVE)
+            stop(left)
+            assertFalse(pair.retry(left, first))
+            assertFalse(pair.retry(left, MobileSites(UUID.randomUUID().toString())))
+            val second = profile()
+            assertTrue(pair.retry(left, second))
+            assertFalse(pair.retry(left, profile()))
+            assertTrue(erased.isEmpty())
+            assertSame(right, pair.pages[1])
+            assertEquals(ComparisonPause.SENSITIVE, pair.reason)
+            val third = profile()
+            stop(right)
+            assertTrue(pair.retry(right, third))
+            assertEquals(listOf(first), erased)
+            assertEquals(ComparisonPause.SENSITIVE, pair.reason)
+            val fourth = profile()
+            stop(pair.pages[1])
+            assertTrue(pair.retry(pair.pages[1], fourth))
+            assertEquals(listOf(first, third), erased)
+            assertTrue(pair.pages.all { it.alive && it.url == start.url && it.muted })
+            assertEquals(start, core.currentVisit(start.id))
+            pair.close()
+            pair.close()
+            assertEquals(listOf(first, third, second, fourth), erased)
+        }
+    }
+
     private fun exercise(block: (MobileComparison) -> Unit) {
         Session.open(folder.newFolder().path, null).use { core ->
             val start = core.openUrl("", "https://example.test/")

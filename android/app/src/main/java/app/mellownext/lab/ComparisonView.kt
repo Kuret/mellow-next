@@ -20,6 +20,7 @@ internal class ComparisonView(
     private val pane: Int,
     private val driver: NativePage,
 ) : FrameLayout(context), ComparisonOutput {
+    private val page = pair.pages[pane]
     private val child = driver.attach(context)
     private var start: Long? = null
     private var startX = 0f
@@ -29,7 +30,8 @@ internal class ComparisonView(
     private var picking: Any? = null
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val blocked
-        get() = pair.closed || pair.confirming || pair.inspection != null
+        get() =
+            pair.closed || pair.pages[pane] !== page || pair.confirming || pair.inspection != null
 
     override fun region(window: Window) =
         if (child.parent === this && child.width == width && child.height == height)
@@ -66,7 +68,8 @@ internal class ComparisonView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (oldw > 0 && oldh > 0 && (w != oldw || h != oldh)) pair.invalidate(pane, true)
+        if (pair.pages[pane] === page && oldw > 0 && oldh > 0 && (w != oldw || h != oldh))
+            pair.invalidate(pane, true)
     }
 
     private fun MotionEvent.submit(act: Act, dx: Short = 0, dy: Short = 0) {
@@ -252,7 +255,7 @@ internal class ComparisonView(
     }
 
     override fun deliver(step: ComparisonStep): Boolean {
-        if (pair.closed || child.parent !== this || width <= 0 || height <= 0 || step.pane != pane)
+        if (blocked || child.parent !== this || width <= 0 || height <= 0 || step.pane != pane)
             return false
         val x = (step.x * width).toFloat().coerceIn(0f, width - 1f)
         val y = (step.y * height).toFloat().coerceIn(0f, height - 1f)

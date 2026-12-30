@@ -32,7 +32,9 @@ internal class ComparisonChannel(
     var viewport by mutableStateOf<IntSize?>(null)
         private set
 
-    private var closed = false
+    var closed by mutableStateOf(false)
+        private set
+
     var ready by mutableStateOf(false)
         private set
 
