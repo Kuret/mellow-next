@@ -436,8 +436,7 @@ private fun Footer(state: BrowserState, spaces: List<SpaceChoice>, index: Int) {
             itemsIndexed(spaces, key = { _, space -> space.kind.name + space.id }) { i, space ->
                 val active = index == i
                 Box(
-                    Modifier.width(42.dp)
-                        .height(48.dp)
+                    Modifier.size(48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .semantics { selected = active }
                         .clickable(role = Role.Button) { state.chooseVisible(space) },
