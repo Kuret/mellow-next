@@ -74,6 +74,10 @@ fn write_profiles(dir: &Path, profiles: &[Profile]) -> Result<()> {
 #[tokio::main(worker_threads = 8)]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--version"] {
+        println!("mellow-lab {}", mellow_version::LABEL);
+        return Ok(());
+    }
     match args.as_slice() {
         #[cfg(target_os = "linux")]
         [cmd, root] if cmd == "trial" => trial::run(Path::new(root)).await,

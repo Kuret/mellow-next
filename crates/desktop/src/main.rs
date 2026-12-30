@@ -118,6 +118,10 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
 }
 
 fn main() -> std::process::ExitCode {
+    if std::env::args_os().skip(1).eq(["--version"]) {
+        println!("Mellow Next {}", mellow_session::build_label());
+        return std::process::ExitCode::SUCCESS;
+    }
     // The portable comparison has no browser CLI, even if launched directly.
     #[cfg(all(
         any(feature = "ladybird-site", feature = "ladybird-guide"),

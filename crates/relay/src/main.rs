@@ -27,6 +27,10 @@ fn proxy_relay(path: &Path) -> Result<Log> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--version"] {
+        println!("mellow-relay {}", mellow_version::LABEL);
+        return Ok(());
+    }
     #[cfg(target_os = "linux")]
     let (args, daily) = daily::options(&args)?;
     #[cfg(not(target_os = "linux"))]
