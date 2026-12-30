@@ -66,6 +66,19 @@ python3 -B scripts/test-browser-update.py \
 
 Without `--package`, the test builds a small archive that includes the signed copy of uBlock Origin shipped with the desktop browser. It downloads the [pinned extension](../helpers/gecko/build.py) if the build cache is empty. The test confirms that opening the menu sends no request and that each action needs approval. It pauses a transfer, cancels it, starts again and compares the saved file with the original. It then asks the desktop to recheck the same build.
 
+### Check a stable Linux release
+
+Use the [Linux desktop build tools](BUILD.md#desktop) and the [private display tools](BUILD.md#reproduce-the-checks). Leave `MELLOW_TRIAL` and the four release variables unset. To check the portable build, set `MELLOW_LINUX_COMPAT_ROOT` to the unpacked root described in [Build for Debian 12](BUILD.md#build-for-debian-12). Run the test separately from packaging.
+
+```sh
+cargo build --locked --release -p mellow-update
+python3 -B scripts/test-linux-stable.py --screenshots "$PWD/target/linux-release-checks"
+```
+
+The [test](../scripts/test-linux-stable.py) makes two builds with temporary release keys and a local HTTPS mirror. Build 1 checks for updates, cancels the first download and verifies the second. It compares the saved archive with the original, extracts it and starts build 2 in a fresh profile. That copy checks the same mirror without downloading the package again. The test restores the normal desktop build on exit.
+
+The portable build runs offline. It gets read-only access to the public update root, release URL, channel and build number. The directory containing the root stays outside the build environment.
+
 ### Check the Android menu
 
 Use the [Android build tools](BUILD.md#mobile) with `apksigner`, `aapt2` and `zipalign` on your path. Run this separately from other Android builds. Keep the four release variables and `MELLOW_TRIAL` unset.
