@@ -527,6 +527,20 @@ struct BindingSmoke {
     try await check.run(.regular) { id in
       precondition(removed.insert(id).inserted && observed.contains(id))
     } load: { visit in
+      if visit.number == 1 {
+        let expected = FilterReport(scripts: .blocked, worker: .unavailable, cosmetic: false)
+        let report = try await visit.checkFilters { page, id in
+          precondition(visit.browser.active === page && page.url.hasSuffix("/filter"))
+          precondition(visit.origin.filterReport(id: id)?.scripts == .waiting)
+          return expected
+        }
+        precondition(report == expected && visit.browser.active === visit.page)
+        do {
+          _ = try await visit.checkFilters { _, _ in throw SiteCheckError.timeout }
+          preconditionFailure("An interrupted filter check must report its failure")
+        } catch SiteCheckError.timeout {}
+        precondition(visit.browser.active === visit.page && !visit.page.closed)
+      }
       let store = visit.browser.dataStore!
       precondition(pages.insert(visit.probe.id).inserted && visit.number == pages.count)
       precondition(observed.insert(store).inserted != visit.restored)

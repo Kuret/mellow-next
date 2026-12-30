@@ -12,6 +12,32 @@
     let restored: Bool
     let sessionAtOpen: Bool?
 
+    /// Exercise the first real load in this data store, before the site data
+    /// fixture is displayed. The extra tab never becomes a storage sample.
+    func checkFilters(
+      load: (BrowserPage, String) async throws -> FilterReport
+    ) async throws -> FilterReport {
+      guard number == 1, sessionAtOpen == nil, !browser.separate, browser.active === page else {
+        throw SiteCheckError.tab
+      }
+      let test = try origin.filterPage()
+      browser.submit(test.url)
+      await browser.drain()
+      guard let target = browser.active, target !== page, !target.closed, target.url == test.url
+      else { throw SiteCheckError.tab }
+      let result: Result<FilterReport, Error>
+      do {
+        result = .success(try await load(target, test.id))
+      } catch {
+        result = .failure(error)
+      }
+      browser.select(page.tab)
+      browser.close(target.tab, confirmed: true)
+      await browser.drain()
+      guard browser.active === page, !page.closed, target.closed else { throw SiteCheckError.tab }
+      return try result.get()
+    }
+
     var receivedIcon: Bool {
       guard let row = browser.side.item(page.tab), let icon = browser.icons.lookup(row),
         icon.width == 24, icon.height == 24, icon.bgra.count == 24 * 24 * 4
@@ -300,7 +326,8 @@
 
   @MainActor
   struct SiteDataCheckView: View {
-    @State private var active: SiteVisit?
+    @State private var active: (page: BrowserPage, browser: Browsing)?
+    @State private var filters: Result<FilterReport, Error>?
     @State private var visit = 0
     @State private var icons = 0
     @State private var total = 16
@@ -339,6 +366,16 @@
                 } else if let result {
                   Label(result, systemImage: "checkmark.circle")
                     .foregroundStyle(.green)
+                }
+                if let filters {
+                  switch filters {
+                  case .success(let report):
+                    LabeledContent("Page requests", value: outcome(report.scripts))
+                    LabeledContent("Service worker requests", value: outcome(report.worker))
+                  case .failure(let error):
+                    Text("Blocking check failed. \(explanation(error))")
+                      .foregroundStyle(.orange)
+                  }
                 }
                 options
               }
@@ -409,14 +446,19 @@
       visit = 0
       icons = 0
       result = nil
+      filters = nil
       failure = nil
       status = action == .discard ? "Removing test data…" : "Preparing the local site…"
       do {
         try await store.run(action) { id in
           try await Browsing.removeWebKitStore(id)
         } load: { sample in
+          if action == .regular, sample.number == 1 {
+            await checkFilters(sample)
+            try Task.checkCancellation()
+          }
           visit = sample.number
-          active = sample
+          active = (sample.page, sample.browser)
           defer { active = nil }
           let expected = sample.restored ? "Saved site data" : "No saved site data"
           status = "Visit \(visit) of \(total) · \(expected)"
@@ -448,6 +490,40 @@
         failure = explanation(error)
       }
       phase = try? store.phase()
+    }
+
+    private func outcome(_ value: FilterOutcome) -> String {
+      switch value {
+      case .blocked: return "Blocked"
+      case .allowed: return "Allowed"
+      case .partial: return "Partly blocked"
+      case .waiting: return "Incomplete"
+      case .unavailable: return "Unavailable"
+      case .invalid: return "Inconclusive"
+      }
+    }
+
+    private func checkFilters(_ sample: SiteVisit) async {
+      status = "Checking ad and tracker blocking…"
+      do {
+        let report = try await sample.checkFilters { page, id in
+          active = (page, sample.browser)
+          defer { active = nil }
+          let deadline = ContinuousClock.now.advanced(by: .seconds(45))
+          while ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            guard page.failure == nil, !page.closed,
+              let value = sample.origin.filterReport(id: id)
+            else { throw SiteCheckError.page }
+            if value.scripts != .waiting { return value }
+            try await Task.sleep(for: .milliseconds(50))
+          }
+          throw SiteCheckError.timeout
+        }
+        filters = .success(report)
+      } catch {
+        filters = .failure(error)
+      }
     }
 
     private func verify(_ sample: SiteVisit, requests: UInt32) async throws {
