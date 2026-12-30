@@ -85,6 +85,30 @@ fn progress(file: &Download) -> String {
     }
 }
 
+const GONE: &str = "This download is no longer available.";
+
+/// What a folder from the native picker still applies to. The picker stays
+/// open while sync, the page and the lock carry on underneath it.
+#[derive(Debug, PartialEq)]
+enum Chosen {
+    Accept,
+    /// The tab closed or moved elsewhere, or the offer expired.
+    Gone,
+    Ignore,
+}
+
+/// `offer` is the live download with this ticket and whether it still waits
+/// for a destination. `kept` means its bytes are being saved or are listed.
+/// A confirmed destination is final. Nothing is said about files once the
+/// session that offered them is locked or replaced.
+fn chosen(offer: Option<bool>, kept: bool, quiet: bool) -> Chosen {
+    match offer {
+        Some(true) => Chosen::Accept,
+        None if !kept && !quiet => Chosen::Gone,
+        _ => Chosen::Ignore,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum Action {
     Save(u64),
@@ -256,13 +280,36 @@ impl Browser {
         ("Downloads".into(), detail.into())
     }
 
-    fn accept_file(&mut self, ticket: u64, folder: Option<PathBuf>) {
-        if self.preview.is_some()
+    fn files_held(&self) -> bool {
+        self.preview.is_some()
             || self.sidebar.locked
             || self.core.is_protected()
             || self.gate.is_some()
             || self.importing
-        {
+    }
+
+    fn chosen_for(&self, ticket: u64, generation: u64) -> Chosen {
+        if self.files_held() {
+            return Chosen::Ignore;
+        }
+        let offer = self
+            .downloads()
+            .find(|file| file.ticket == ticket)
+            .map(Download::offered);
+        let kept = self
+            .files
+            .saving
+            .iter()
+            .map(|job| job.file.ticket)
+            .chain(self.files.recent.iter().map(|file| file.ticket))
+            .any(|known| known == ticket);
+        // A lock, profile or partition change and a history clear each
+        // start a new generation.
+        chosen(offer, kept, generation != self.icon_generation)
+    }
+
+    fn accept_file(&mut self, ticket: u64, folder: Option<PathBuf>) {
+        if self.files_held() {
             return;
         }
         if let Some(page) = self
@@ -271,7 +318,7 @@ impl Browser {
             .find(|p| p.download.as_ref().is_some_and(|d| d.ticket == ticket))
             && !page.accept_download(ticket, folder)
         {
-            self.tell("This download is no longer available.");
+            self.tell(GONE);
         }
     }
 
@@ -294,23 +341,27 @@ impl Browser {
                     multiple: false,
                     prompt: Some("Save here".into()),
                 });
+                let generation = self.icon_generation;
                 cx.spawn(async move |entity, cx| {
                     let selected = choose.await;
                     let _ = entity.update(cx, |this, cx| {
-                        if !this
-                            .downloads()
-                            .any(|file| file.ticket == ticket && file.offered())
-                        {
-                            return;
-                        }
-                        match selected {
-                            Ok(Ok(Some(mut items))) => {
-                                if let Some(path) = items.pop() {
-                                    this.accept_file(ticket, Some(path));
+                        match this.chosen_for(ticket, generation) {
+                            Chosen::Accept => match selected {
+                                Ok(Ok(Some(mut items))) => {
+                                    if let Some(path) = items.pop() {
+                                        this.accept_file(ticket, Some(path));
+                                    }
                                 }
+                                Ok(Ok(None)) => {}
+                                _ => this.tell("Couldn’t open the folder picker."),
+                            },
+                            // Only a folder that was really chosen went nowhere.
+                            Chosen::Gone
+                                if matches!(&selected, Ok(Ok(Some(items))) if !items.is_empty()) =>
+                            {
+                                this.tell(GONE)
                             }
-                            Ok(Ok(None)) => {}
-                            _ => this.tell("Couldn’t open the folder picker."),
+                            _ => return,
                         }
                         cx.notify();
                     });
@@ -520,6 +571,31 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
+    use super::{Chosen, chosen};
+
+    #[test]
+    fn a_folder_chosen_after_the_offer_vanished_is_reported_not_saved() {
+        // Still waiting for a destination: the only state that may save.
+        assert_eq!(chosen(Some(true), false, false), Chosen::Accept);
+        // Another device closed or moved the tab, or the offer expired.
+        assert_eq!(chosen(None, false, false), Chosen::Gone);
+    }
+
+    #[test]
+    fn a_late_folder_never_replaces_a_confirmed_destination() {
+        // Downloading, saving or finished: confirmed while the picker was open.
+        for (offer, kept) in [(Some(false), false), (None, true), (Some(false), true)] {
+            assert_eq!(chosen(offer, kept, false), Chosen::Ignore);
+        }
+    }
+
+    #[test]
+    fn a_late_folder_says_nothing_after_a_lock_or_profile_change() {
+        for (offer, kept) in [(None, false), (None, true), (Some(false), false)] {
+            assert_eq!(chosen(offer, kept, true), Chosen::Ignore);
+        }
+    }
+
     #[test]
     fn download_sizes_show_byte_counts_without_rounding_down_small_files() {
         for (count, label) in [
