@@ -127,7 +127,7 @@ struct SiteBadge: View {
     let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     let hue = name.utf8.reduce(35) { ($0 * 31 + Int($1)) % 360 }
     let base = Color(hue: Double(hue) / 360, saturation: 0.43, brightness: 0.66)
-    ZStack {
+    return ZStack {
       RoundedRectangle(cornerRadius: size * 0.31, style: .continuous).fill(base)
       Text(String(name.prefix(1)).uppercased()).font(
         .system(size: size * 0.60, weight: .semibold, design: .rounded)
