@@ -1196,6 +1196,7 @@ impl Page {
                     }
                 }
                 WebEvent::Failure { code, .. } => {
+                    self.document.loaded(core, false);
                     self.leave_fullscreen();
                     self.context = Arc::new(());
                     self.decline_capture();

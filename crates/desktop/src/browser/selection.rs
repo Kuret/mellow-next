@@ -277,6 +277,9 @@ impl Browser {
         if review.space != self.sidebar.space_id {
             return;
         }
+        for pick in &review.picks {
+            self.finish_visit(&pick.id);
+        }
         match self.core.close_selected(review) {
             Ok(()) => {
                 self.selection.clear();

@@ -1028,6 +1028,17 @@ impl Browser {
         self.dismiss();
         self.saved();
     }
+    // Closing a visible tab may beat the last network request. Finish the
+    // already committed visit before closing removes its tab revision.
+    fn finish_visit(&mut self, id: &str) {
+        if !self.core.is_isolated()
+            && let Some(page) = self.pages.get_mut(id)
+            && page.failure.is_none()
+        {
+            page.document.loaded(&self.core, true);
+        }
+    }
+
     fn close(&mut self, id: &str, cx: &mut Cx) {
         if id == preview::KEY {
             self.end_preview(cx);
@@ -1055,6 +1066,7 @@ impl Browser {
                     .perform(Edit::Close, id.into(), String::new())
                     .map(|_| ())
             } else {
+                self.finish_visit(id);
                 self.core.close_tab(id.into())
             };
             if let Err(e) = result {
