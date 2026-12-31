@@ -26,9 +26,9 @@ prepare() {
     fail "Select Xcode with the iOS 18.4 SDK or newer. Found $sdk."
   free=$(df -Pk . | awk 'NR == 2 { print int($4 / 1048576) }')
   echo "iOS SDK $sdk, $free GiB free"
-  [[ $free -ge ${MELLOW_MIN_FREE_GB:-8} ]] || fail "Not enough free disk space."
+  [[ $free -ge ${MELLOW_MIN_FREE_GB:-8} ]] || fail "Need at least ${MELLOW_MIN_FREE_GB:-8} GiB free."
   channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
-  [[ -n $channel ]] || fail "No Rust version in rust-toolchain.toml."
+  [[ -n $channel ]] || fail "No channel in rust-toolchain.toml."
   rustup toolchain install "$channel" --profile minimal --component rustfmt \
     --component clippy --target "$triple" --no-self-update
 }
@@ -91,7 +91,7 @@ sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
 # A substitution inside read would hide a failed lookup.
 device=$(pick)
 read -r udid name <<<"$device"
-echo "Simulator: $name ($udid)"
+echo "Simulator $name ($udid)"
 mkdir -p "$out"
 
 case "$action" in

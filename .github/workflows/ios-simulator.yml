@@ -9,11 +9,11 @@ permissions:
 
 concurrency:
   group: ios-simulator-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   site-checks:
-    name: MellowSiteChecks on one iPhone
+    name: MellowSiteChecks on one iPhone simulator
     if: github.event.repository.private == false
     # The standard ARM64 runner. The large and xlarge labels are always billed.
     runs-on: macos-26
