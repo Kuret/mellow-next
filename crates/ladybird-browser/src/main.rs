@@ -3,6 +3,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod browser;
+mod find;
 mod input;
 mod ipc;
 mod pixels;

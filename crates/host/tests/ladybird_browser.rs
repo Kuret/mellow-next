@@ -382,6 +382,48 @@ fn tab(data: &mut SiteData, url: &str, expected: &str) -> Result<Box<dyn Host>> 
 
 #[test]
 #[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn find_counts_visible_matches_and_wraps_in_both_directions() -> Result<()> {
+    let site = serve(
+        r#"<!doctype html><title>state-ready</title><p>Blue sky <em>trees</em> and BLUE water</p>
+        <p hidden>Blue hidden</p><div style="margin-top:110vh">blue orange</div>
+        <script>
+        window.find = () => document.title = 'query in page';
+        const long = document.createElement('p');
+        long.textContent = 'a '.repeat(23940) + 'x'.repeat(500);
+        document.body.append(long);
+        </script>"#,
+    )?;
+    let mut profile = SiteData::default();
+    let host = tab(&mut profile, &site.url, "state-ready")?;
+    for (text, forward, next, expected) in [
+        ("bLuE", true, false, (1, 3)),
+        ("bLuE", true, true, (2, 3)),
+        ("bLuE", true, true, (3, 3)),
+        ("bLuE", true, true, (1, 3)),
+        ("bLuE", false, true, (3, 3)),
+        (&"x".repeat(500), true, false, (1, 1)),
+        ("never here", false, false, (0, 0)),
+        ("", true, false, (0, 0)),
+    ] {
+        host.web(WebAction::Find {
+            text: text.into(),
+            forward,
+            next,
+        });
+        until(&*host, |event| {
+            assert!(!titled(event, "query in page"));
+            if let WebEvent::Matches { index, total } = event {
+                assert_eq!((*index, *total), expected);
+                return true;
+            }
+            false
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
 fn cut_only_a_visible_selection_and_never_report_a_password() -> Result<()> {
     let site = serve(
         r#"<!doctype html><title>state-ready</title><style>*{margin:0}

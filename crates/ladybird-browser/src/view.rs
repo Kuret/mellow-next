@@ -36,6 +36,7 @@ pub struct View {
     zoom: u16,
     state: State,
     selection: String,
+    find: crate::find::Find,
     destination: String,
     frozen: bool,
     last: Option<Vec<u8>>,
@@ -65,6 +66,7 @@ impl View {
             zoom: 100,
             state: State::default(),
             selection: String::new(),
+            find: crate::find::Find::default(),
             destination: url.clone(),
             frozen: false,
             last: None,
@@ -269,6 +271,15 @@ impl View {
                 self.loading(false)?;
             }
             Control::Web(W::Zoom(zoom)) => self.resize(browser, self.size, zoom)?,
+            Control::Web(W::Find {
+                text,
+                forward,
+                next,
+            }) if self.id.is_some() => {
+                let (index, total) = self.find.run(&mut window, &text, forward, next)?;
+                self.select(browser)?;
+                self.event(E::Matches { index, total })?;
+            }
             Control::Web(W::Edit(edit @ (Edit::Copy | Edit::Cut))) if self.id.is_some() => {
                 // The shell owns the clipboard and copies its last selection
                 // synchronously. Never delete text a page selected since then.
