@@ -113,7 +113,7 @@ impl DeviceLink {
             ),
             BeforeBackup => (
                 "Create a recovery code?",
-                "This one-time code can restore your synced tabs if you lose every device. Anyone with the code and access to your relay can use it. Protected Spaces still need their own passwords.",
+                "If you lose every device, this one-time code can restore your synced tabs and visits in ordinary Spaces. Anyone with the code and access to your relay can use it. Protected Spaces still need their own passwords.",
                 "Create recovery code",
             ),
             BackupCode => (
@@ -123,17 +123,17 @@ impl DeviceLink {
             ),
             Restore => (
                 "Recover personal sync?",
-                "Check your relay address. This will use the code once and restore synced tabs, including isolated Spaces. Protected Spaces still need their passwords. Local tabs stay separate.",
+                "Check your relay address. This one-time code restores synced tabs, including tabs in isolated Spaces, and visits in ordinary Spaces. Protected Spaces still need their passwords. Local tabs stay separate.",
                 "Use recovery code",
             ),
             First => (
                 "Start personal sync",
-                "Check that this is your relay. This device will create the vault key and start a new synced profile. Your local tabs stay separate.",
+                "Check that this is your relay. This device will create the vault key. The new profile syncs tabs. It also syncs new visits in ordinary Spaces. Your local tabs stay separate.",
                 "Start sync",
             ),
             Review => (
                 "Check your relay",
-                "Only continue if you recognize this address. Linked devices share tab addresses, names and layout. Your local tabs stay separate.",
+                "Only continue if you recognize this address. Linked devices share tab addresses, names and layouts. They also share new visits in ordinary Spaces. Your local tabs stay separate.",
                 "Request access",
             ),
             Verify => (
@@ -158,7 +158,7 @@ impl DeviceLink {
             ),
             Approve => (
                 "Approve this device",
-                "Enter the eight digits shown on your new device. Approve only a request you just started.",
+                "Enter the eight digits shown on your new device. Approve only a request you just started. The new device will receive your synced tabs and visits in ordinary Spaces.",
                 "Approve",
             ),
             Sent => (
@@ -178,13 +178,13 @@ impl DeviceLink {
         let direct = mellow_wire::link::Transport::direct_label(&endpoint);
         let detail = match step {
             First if direct.is_some() => {
-                "Match the address and server ID with those shown on your relay. This device will create the vault key and start a new synced profile. Your local tabs stay separate."
+                "Match the address and server ID with those shown on your relay. This device will create the vault key. The new profile syncs tabs. It also syncs new visits in ordinary Spaces. Your local tabs stay separate."
             }
             Review if direct.is_some() => {
-                "Check the address and server ID on your linked device. Linked devices share tab addresses, names and layout. Your local tabs stay separate."
+                "Check the address and server ID on your linked device. Linked devices share tab addresses, names and layouts. They also share new visits in ordinary Spaces. Your local tabs stay separate."
             }
             Restore if direct.is_some() => {
-                "Check the address and server ID on your relay. The recovery code works once. Protected Spaces still need their passwords. Local tabs stay separate."
+                "Check the address and server ID on your relay. This one-time code restores synced tabs, including tabs in isolated Spaces, and visits in ordinary Spaces. Protected Spaces still need their passwords. Local tabs stay separate."
             }
             _ => detail,
         };

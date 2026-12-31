@@ -42,6 +42,15 @@ fn choose(core: &Session, cmd: LinkCommand, value: &str) -> Result<Option<Arc<Se
 fn step(core: &Session, expected: LinkStep) -> DeviceLink {
     let page = core.device_link().unwrap();
     assert_eq!(page.step, expected);
+    match expected {
+        LinkStep::First | LinkStep::Review => {
+            assert!(page.detail.contains("visits in ordinary Spaces"));
+        }
+        LinkStep::BeforeBackup | LinkStep::Restore | LinkStep::Approve => {
+            assert!(page.detail.contains("visits"));
+        }
+        _ => {}
+    }
     page
 }
 
