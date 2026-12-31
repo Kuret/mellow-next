@@ -660,18 +660,24 @@ mod tests {
 
     #[test]
     fn grouping_undo_preserves_names_folders_and_engine_overrides_across_sync() {
-        restore_on_linked_device(false);
-        restore_on_linked_device(true);
+        restore_on_linked_device(false, "Gecko");
+        restore_on_linked_device(true, "Gecko");
     }
 
-    fn restore_on_linked_device(remote: bool) {
+    #[test]
+    fn a_reopened_split_keeps_the_windows_engine_on_either_peer() {
+        restore_on_linked_device(false, "Ladybird");
+        restore_on_linked_device(true, "Chromium + uBO");
+    }
+
+    fn restore_on_linked_device(remote: bool, engine: &str) {
         let dir = tempfile::tempdir().unwrap();
         let (_runtime, task, a, b) = peers::paired(dir.path());
         let rows = setup(&a, 4);
         let old = &rows[1].id;
         a.perform(Action::Rename, old.clone(), "Named".into())
             .unwrap();
-        a.perform(Action::TabEngine, old.clone(), "Gecko".into())
+        a.perform(Action::TabEngine, old.clone(), engine.into())
             .unwrap();
         let parent = a
             .folder_with_tabs(
@@ -685,8 +691,15 @@ mod tests {
             .unwrap();
         let before = a.sidebar().rows;
         let selection = review(&a, &before, &[0, 2, 3, 4]);
-        peers::wait_for("all four tabs", || {
-            b.sidebar().rows.len() == 5 && b.sidebar().rows[2].parent_id == parent
+        // A peer records its last visible layout. The folder and split are
+        // distinct edits, and the split can otherwise arrive with the closes.
+        peers::wait_for("the folder and split on the other peer", || {
+            let rows = b.sidebar().rows;
+            rows.len() == 5
+                && rows[2].parent_id == parent
+                && rows[2].split
+                && rows[4].split
+                && rows[2].tab_engine == engine
         });
         a.close_selected(selection).unwrap();
         peers::wait_for("the folder alone", || b.sidebar().rows.len() == 1);
@@ -695,15 +708,24 @@ mod tests {
         undo.reopen(String::new()).unwrap();
         assert_eq!(undo.sidebar().rows.len(), 5);
         assert!(undo.saved_tabs(String::new()).is_empty());
-        peers::wait_for("the restored split", || {
-            let rows = watch.sidebar().rows;
-            rows.len() == 5 && rows[2].split && rows[4].split
+        // The layout is a separate edit after the four reopen commands.
+        // Distinguish an undelivered edit from a mismatched restored model.
+        peers::wait_for("the group undo to reach both peers", || {
+            let sent = undo.sidebar();
+            let seen = watch.sidebar();
+            sent.pending == 0 && seen.pending == 0 && sent.sequence == seen.sequence
         });
+        for peer in [undo, watch] {
+            let rows = peer.sidebar().rows;
+            assert_eq!(rows.len(), 5);
+            assert!(rows[2].split && rows[4].split, "{rows:?}");
+            assert_eq!(rows[2].tab_engine, engine);
+        }
         assert!(watch.saved_tabs(String::new()).is_empty());
         assert!(watch.reopen(String::new()).is_err());
         let restored = b.sidebar().rows;
         assert_eq!(restored[2].title, "Named");
-        assert_eq!(restored[2].tab_engine, "Gecko");
+        assert_eq!(restored[2].tab_engine, engine);
         assert_eq!(restored[2].parent_id, parent);
         assert_ne!(restored[2].id, *old);
         let remote = b.layout(restored[2].id.clone()).unwrap();

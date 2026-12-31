@@ -34,6 +34,40 @@ fn saved(peer: &Replica) -> Vec<ClosedTab> {
 }
 
 #[test]
+fn peer_undo_uses_the_layout_visible_before_the_close_batch() {
+    let ids = [Id::new_v4(), Id::new_v4()];
+    let mut tree = Pane::Tab {
+        tab: ids[0],
+        pane: Id::new_v4(),
+    };
+    assert!(tree.split(ids[0], ids[1], Axis::Horizontal, Id::new_v4(), Id::new_v4()));
+    for seen in [false, true] {
+        let (mut phone, mut desk, _) = setup(&ids);
+        phone
+            .local(Command::Grid {
+                id: Id::new_v4(),
+                space: HOME,
+                prior: None,
+                tree: Some(tree.clone()),
+            })
+            .unwrap();
+        phone.close_reviewed(&ids, |_| Ok(())).unwrap();
+        let batch = entries(&phone);
+        if seen {
+            desk.receive_batch(&batch[..1]).unwrap();
+            desk.receive_batch(&batch[1..]).unwrap();
+        } else {
+            desk.receive_batch(&batch).unwrap();
+        }
+        let stack = saved(&desk);
+        assert_eq!(stack.len(), 2);
+        assert!(stack[0].group.is_some() && stack[0].group == stack[1].group);
+        let split = stack.iter().find_map(|tab| tab.split.as_ref());
+        assert_eq!(split, seen.then_some(&tree));
+    }
+}
+
+#[test]
 fn a_linked_undo_is_whole_after_separate_receipts_and_a_lock() {
     let ids: [Id; 44] = std::array::from_fn(|_| Id::new_v4());
     let (mut phone, mut desk, secret) = setup(&ids);
