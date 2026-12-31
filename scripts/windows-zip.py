@@ -120,6 +120,15 @@ def verify_shaders(desktop, folder):
             raise ValueError(f"The desktop binary is missing a matching compiled shader for {name}.")
 
 
+def verify_ladybird(desktop, helper):
+    if (
+        b"MELLOW_LADYBIRD_BROWSER" not in desktop
+        or b"ladybird-browser-1" not in desktop
+        or b"ladybird-browser-1" not in helper
+    ):
+        raise ValueError("Rebuild Mellow Next with Ladybird Preview enabled.")
+
+
 def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, ladybird=False):
     # Allowlist the inputs. Lab data, profiles and build caches stay out of the archive.
     if trial:
@@ -131,13 +140,7 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, lady
             raise ValueError("Ladybird Preview is only available in a personal Windows build.")
         name = "mellow-ladybird-browser.exe"
         files[name] = binaries / name
-        desktop = files["mellow-desktop.exe"].read_bytes()
-        if (
-            b"MELLOW_LADYBIRD_BROWSER" not in desktop
-            or b"ladybird-browser-1" not in desktop
-            or b"ladybird-browser-1" not in files[name].read_bytes()
-        ):
-            raise ValueError("Rebuild Mellow Next with Ladybird Preview enabled.")
+        verify_ladybird(files["mellow-desktop.exe"].read_bytes(), files[name].read_bytes())
     files.update(credits())
     files.update({f"cef/{name}": bundle / name for name in RUNTIME})
     files.update(

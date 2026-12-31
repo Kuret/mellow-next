@@ -1,0 +1,97 @@
+import io
+import runpy
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+SCRIPT = Path(__file__).resolve().parents[1] / "prepare-personal.sh"
+WINDOWS = SCRIPT.with_name("windows-zip.py")
+# Run only the package checks, without the Android tools or a trial folder.
+CHECKS = SCRIPT.read_text().split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+TRIAL = b"https://trial.invalid"
+DESKTOP = b"MELLOW_LADYBIRD_BROWSER ladybird-browser-1"
+PAIR = {
+    "Try-Ladybird.cmd": runpy.run_path(str(WINDOWS))["LADYBIRD"],
+    "mellow-ladybird-browser.exe": b"ladybird-browser-1",
+}
+
+
+class PreparePersonal(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.stage = root / "stage"
+        self.stage.mkdir()
+        self.trial = root / "target"
+        self.trial.write_bytes(TRIAL)
+        relay = ["mellow-relay", "mellow-rescue", "mellow-sync", "PERSONAL-SYNC.md"]
+        browser = ["Mellow-Next", "mellow-desktop", "cef/mellowcef", "gecko/firefox", "ublock.xpi"]
+        for app, names in (("Mellow-Next", relay + browser), ("Mellow-Next-Relay", relay)):
+            with tarfile.open(self.stage / (app + "-Linux-x64.tar.gz"), "w:gz") as package:
+                for name in names:
+                    item = tarfile.TarInfo(f"{app}/{name}")
+                    package.addfile(item, io.BytesIO())
+
+    def check(self, extra, desktop=b"vanilla"):
+        files = {
+            "mellow-desktop.exe": desktop,
+            "Demo.cmd": b"demo",
+            "cef/mellowcef.dll": b"cef",
+            "gecko/firefox.exe": b"gecko",
+            **extra,
+        }
+        with ZipFile(self.stage / "Mellow-Next-Personal-Windows.zip", "w") as package:
+            for name, data in files.items():
+                package.writestr(name, data)
+        return subprocess.run(
+            [sys.executable, "-I", "-c", CHECKS, str(self.stage), str(self.trial), str(WINDOWS)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def rejects(self, message, extra, desktop=DESKTOP):
+        result = self.check(extra, desktop)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(message, result.stderr)
+
+    def test_accepts_vanilla_and_ladybird_packages(self):
+        for extra, desktop in (({}, b"vanilla"), ({}, DESKTOP), (PAIR, DESKTOP)):
+            with self.subTest(extra=list(extra), desktop=desktop):
+                result = self.check(extra, desktop)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_ladybird_preview_needs_both_files(self):
+        for name, data in PAIR.items():
+            with self.subTest(name=name):
+                self.rejects("missing files", {name: data})
+
+    def test_ladybird_preview_needs_matching_programs(self):
+        for desktop in (b"vanilla", b"MELLOW_LADYBIRD_BROWSER", b"ladybird-browser-1"):
+            with self.subTest(desktop=desktop):
+                self.rejects("Rebuild", PAIR, desktop)
+        self.rejects("Rebuild", {**PAIR, "mellow-ladybird-browser.exe": b"other"})
+
+    def test_rejects_mismatched_launchers_or_case_aliases(self):
+        self.rejects("intact", {**PAIR, "Try-Ladybird.cmd": b"start"})
+        self.rejects("intact", {**PAIR, "try-ladybird.cmd": b"start"})
+        self.rejects("missing files", {"try-ladybird.cmd": b"start"})
+
+    def test_rejects_a_helper_with_the_trial_address(self):
+        helper = PAIR["mellow-ladybird-browser.exe"] + TRIAL
+        self.rejects("without a trial address", {**PAIR, "mellow-ladybird-browser.exe": helper})
+
+    def test_leaves_the_official_driver_out(self):
+        for name in ("ladybird-driver.exe", "bin/Ladybird-Driver.exe"):
+            for pair in ({}, PAIR):
+                with self.subTest(name=name, preview=bool(pair)):
+                    self.rejects("unexpected files", {**pair, name: b"driver"})
+
+
+if __name__ == "__main__":
+    unittest.main()

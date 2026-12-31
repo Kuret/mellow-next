@@ -53,9 +53,10 @@ if [[ -n $checks ]]; then
     rm "$stage/manifest"
 fi
 rm "$stage/badging"
-python3 - "$stage" "$root/target" <<'PY'
+python3 - "$stage" "$root/target" "$(dirname "$0")/windows-zip.py" <<'PY'
 from pathlib import Path
 import re
+import runpy
 import sys
 import tarfile
 import zipfile
@@ -69,6 +70,7 @@ if not trial:
 def check(names, required):
     if not set(required) <= names or any(
         item.endswith((".sqlite", ".mellow.json", "setup-code.txt", "recovery-code.txt"))
+        or item.lower().endswith("ladybird-driver.exe")
         or item.startswith("/") or ".." in item.split("/")
         for item in names
     ):
@@ -81,10 +83,27 @@ def standalone(data):
 
 
 with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
-    check(set(package.namelist()), ["mellow-desktop.exe", "Demo.cmd", "cef/mellowcef.dll", "gecko/firefox.exe"])
-    if "Mellow-Next.exe" in package.namelist() or package.testzip():
+    names = set(package.namelist())
+    check(names, ["mellow-desktop.exe", "Demo.cmd", "cef/mellowcef.dll", "gecko/firefox.exe"])
+    folded = {name.casefold() for name in names}
+    if "mellow-next.exe" in folded or len(folded) != len(package.infolist()) or package.testzip():
         sys.exit("Choose an intact personal Windows ZIP.")
-    standalone(package.read("mellow-desktop.exe"))
+    desktop = package.read("mellow-desktop.exe")
+    standalone(desktop)
+    pair = {"Try-Ladybird.cmd", "mellow-ladybird-browser.exe"}
+    if any(name.casefold() in folded for name in pair):
+        check(names, pair)
+        windows = runpy.run_path(sys.argv[3])
+        if package.read("Try-Ladybird.cmd") != windows["LADYBIRD"]:
+            sys.exit("Choose an intact personal Windows ZIP.")
+        helper = package.read("mellow-ladybird-browser.exe")
+        try:
+            windows["verify_ladybird"](desktop, helper)
+        except ValueError as error:
+            sys.exit(str(error))
+        standalone(helper)
+        del helper
+    del desktop
 
 for apk in folder.glob("*.apk"):
     with zipfile.ZipFile(apk) as package:
