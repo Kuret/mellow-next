@@ -92,6 +92,7 @@ pub struct Tab {
     #[serde(default)]
     pub renamed: bool,
     pub url: Field<String>,
+    #[serde(with = "engine::wire::field")]
     pub engine: Field<Option<Engine>>,
 }
 
@@ -139,6 +140,7 @@ impl Node {
 pub struct Space {
     #[serde(default = "home_name")]
     pub name: Field<String>,
+    #[serde(with = "engine::wire::field")]
     pub engine: Field<Option<Engine>>,
     pub roots: Vec<Id>,
     pub recovered: Vec<Id>,
@@ -241,6 +243,7 @@ pub enum Command {
         title: String,
         url: String,
         renamed: bool,
+        #[serde(flatten, with = "engine::wire::choice")]
         engine: Option<Engine>,
     },
     Folder {
@@ -276,6 +279,7 @@ pub enum Command {
     Engine {
         target: Target,
         prior: Revision,
+        #[serde(flatten, with = "engine::wire::requested")]
         requested: Option<Engine>,
     },
     Compare(Comparison),
@@ -311,6 +315,7 @@ pub enum Conflict {
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Model {
+    #[serde(with = "engine::wire::field")]
     pub global: Field<Option<Engine>>,
     #[serde(default)]
     pub essentials: Vec<Id>,

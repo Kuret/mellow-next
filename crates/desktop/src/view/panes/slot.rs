@@ -13,11 +13,7 @@ use std::{
 };
 
 pub(super) fn name(engine: Engine) -> &'static str {
-    match engine {
-        Engine::Chromium => "Chromium",
-        Engine::Gecko => "Gecko",
-        Engine::WebKit => "WebKit",
-    }
+    engine.name()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,12 +57,7 @@ impl Choice {
         env::var_os(path).map(PathBuf::from).filter(|p| p.is_file())
     }
     pub fn for_tab(row: &Row) -> Option<Self> {
-        let requested = match row.requested.as_str() {
-            "Gecko" => Some(Engine::Gecko),
-            "WebKit" => Some(Engine::WebKit),
-            "Chromium" => Some(Engine::Chromium),
-            _ => None,
-        };
+        let requested = Engine::named(&row.requested);
         let available: Vec<_> = [Engine::Chromium, Engine::Gecko]
             .into_iter()
             .map(|e| Self::new(e, false))

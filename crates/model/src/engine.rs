@@ -5,7 +5,35 @@ pub enum Engine {
     Gecko,
     Chromium,
     WebKit,
+    Ladybird,
+    ChromiumUblock,
 }
+
+impl Engine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Gecko => "Gecko",
+            Self::Chromium => "Chromium",
+            Self::WebKit => "WebKit",
+            Self::Ladybird => "Ladybird",
+            Self::ChromiumUblock => "Chromium + uBO",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        [
+            Self::Gecko,
+            Self::Chromium,
+            Self::WebKit,
+            Self::Ladybird,
+            Self::ChromiumUblock,
+        ]
+        .into_iter()
+        .find(|engine| engine.name() == name)
+    }
+}
+
+pub mod wire;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Blocking {

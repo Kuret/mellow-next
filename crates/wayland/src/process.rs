@@ -60,7 +60,7 @@ impl Browser {
                     ])
                     .arg(format!("--url={url}"));
             }
-            Engine::WebKit => unreachable!(),
+            Engine::WebKit | Engine::Ladybird | Engine::ChromiumUblock => unreachable!(),
         }
         Ok(Self(command.spawn()?))
     }

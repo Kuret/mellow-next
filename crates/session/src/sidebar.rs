@@ -55,13 +55,7 @@ pub struct Sidebar {
 }
 
 pub fn name(engine: Option<Engine>) -> String {
-    match engine {
-        Some(Engine::Gecko) => "Gecko",
-        Some(Engine::Chromium) => "Chromium",
-        Some(Engine::WebKit) => "WebKit",
-        None => "Inherit",
-    }
-    .into()
+    engine.map_or("Inherit", Engine::name).into()
 }
 
 fn flatten(
@@ -272,7 +266,7 @@ fn next(current: Option<Engine>) -> Option<Engine> {
         None => Some(Engine::Chromium),
         Some(Engine::Chromium) => Some(Engine::Gecko),
         Some(Engine::Gecko) => Some(Engine::WebKit),
-        Some(Engine::WebKit) => None,
+        Some(Engine::WebKit | Engine::Ladybird | Engine::ChromiumUblock) => None,
     }
 }
 
@@ -338,11 +332,8 @@ pub fn build(
                     prior: field.revision,
                     requested: match value.as_str() {
                         "" => next(field.value),
-                        "Gecko" => Some(Engine::Gecko),
-                        "Chromium" => Some(Engine::Chromium),
-                        "WebKit" => Some(Engine::WebKit),
                         "Inherit" => None,
-                        _ => return Err(LabError::Tab),
+                        name => Some(Engine::named(name).ok_or(LabError::Tab)?),
                     },
                 },
             ));
@@ -374,12 +365,9 @@ pub fn build(
                 target: Target::Tab(id),
                 prior: field.revision,
                 requested: match value.as_str() {
-                    "Gecko" => Some(Engine::Gecko),
-                    "Chromium" => Some(Engine::Chromium),
-                    "WebKit" => Some(Engine::WebKit),
                     "Inherit" => None,
                     "" => next(field.value),
-                    _ => return Err(LabError::Tab),
+                    name => Some(Engine::named(name).ok_or(LabError::Tab)?),
                 },
             }
         }

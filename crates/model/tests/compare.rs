@@ -81,6 +81,48 @@ fn reject(mut m: Model, pair: Comparison) {
 }
 
 #[test]
+fn new_engine_edits_keep_a_legacy_choice_even_in_a_join_checkpoint() {
+    use serde_json::{from_value, to_value};
+    for engine in [Engine::Ladybird, Engine::ChromiumUblock] {
+        let (mut model, mut pair) = initial();
+        pair.engine = engine;
+        let tab = pair.copy;
+        let comparison = Command::Compare(pair);
+        let json = to_value(&comparison).unwrap();
+        assert_eq!(json["Compare"]["engine"], "Chromium");
+        assert_eq!(from_value::<Command>(json).unwrap(), comparison);
+        model.apply(Id::new_v4(), &comparison).unwrap();
+        let change = Command::Engine {
+            target: Target::Global,
+            prior: HOME,
+            requested: Some(engine),
+        };
+        let mut json = to_value(&change).unwrap();
+        assert_eq!(json["Engine"]["requested"], "Chromium");
+        assert_eq!(from_value::<Command>(json.clone()).unwrap(), change);
+        json["Engine"]["adapter"] = "UnknownFutureChoice".into();
+        assert!(matches!(
+            from_value::<Command>(json).unwrap(),
+            Command::Engine {
+                requested: Some(Engine::Chromium),
+                ..
+            }
+        ));
+        model.apply(Id::new_v4(), &change).unwrap();
+        let checkpoint = to_value(&model).unwrap();
+        assert_eq!(checkpoint["global"]["value"], "Chromium");
+        assert_eq!(
+            checkpoint["nodes"][tab.to_string()]["item"]["Tab"]["engine"]["value"],
+            "Chromium"
+        );
+        let joined = from_value::<Model>(checkpoint).unwrap();
+        assert_eq!(joined, model);
+        assert_eq!(joined.requested(tab), Some(engine));
+        model.validate().unwrap();
+    }
+}
+
+#[test]
 fn a_rejected_comparison_never_leaves_a_duplicate_tab() {
     let (m, pair) = initial();
     for change in [

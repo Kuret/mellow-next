@@ -363,8 +363,10 @@ impl Session {
             Some(Engine::Gecko) => 1,
             Some(Engine::Chromium) => 2,
             Some(Engine::WebKit) => 3,
+            Some(Engine::Ladybird) => 4,
+            Some(Engine::ChromiumUblock) => 5,
         };
-        (change << 2) | engine
+        (change << 3) | engine
     }
 
     pub fn sidebar(&self) -> Sidebar {

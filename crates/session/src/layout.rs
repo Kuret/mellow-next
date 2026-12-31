@@ -178,12 +178,7 @@ impl Session {
     ) -> Result<Visit, LabError> {
         let source = tab.parse().map_err(|_| LabError::Tab)?;
         let navigation = expected.parse().map_err(|_| LabError::Changed)?;
-        let engine = match engine.as_str() {
-            "Gecko" => Engine::Gecko,
-            "Chromium" => Engine::Chromium,
-            "WebKit" => Engine::WebKit,
-            _ => return Err(LabError::Tab),
-        };
+        let engine = Engine::named(&engine).ok_or(LabError::Tab)?;
         let snap = self.visible_snapshot();
         let m = snap.model.as_ref().ok_or(LabError::Locked)?;
         let tab = m.tab(source).ok_or(LabError::Tab)?;
@@ -382,6 +377,29 @@ impl Session {
 mod tests {
     use super::*;
     use crate::{Action, DropTarget};
+    #[test]
+    fn desktop_choices_survive_comparison_reopen_and_restart() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Session::desktop(d.path(), None).unwrap();
+        let a = s.open_url("".into(), "https://lake.test/".into()).unwrap();
+        s.perform(Action::GlobalEngine, "".into(), "Chromium + uBO".into())
+            .unwrap();
+        assert_eq!(s.sidebar().rows[0].requested, "Chromium + uBO");
+        let b = s
+            .compare_tab(a.id, a.navigation_id, "Ladybird".into(), false)
+            .unwrap();
+        assert_eq!(
+            s.engine_for_visit(b.id.clone(), b.navigation_id).as_deref(),
+            Some("Ladybird")
+        );
+        s.perform(Action::Close, b.id, "".into()).unwrap();
+        drop(s);
+        let s = Session::desktop(d.path(), None).unwrap();
+        s.reopen("".into()).unwrap();
+        assert_eq!(s.sidebar().rows[1].tab_engine, "Ladybird");
+        assert_eq!(s.sidebar().rows[0].requested, "Chromium + uBO");
+    }
+
     #[test]
     fn comparing_a_live_tab_keeps_its_identity_and_never_uses_a_stale_url() {
         let d = tempfile::tempdir().unwrap();

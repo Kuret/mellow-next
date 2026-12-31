@@ -23,6 +23,7 @@ pub struct ClosedTab {
     pub title: String,
     pub url: String,
     pub renamed: bool,
+    #[serde(flatten, with = "mellow_model::wire::choice")]
     pub engine: Option<Engine>,
     pub at: Placement,
     #[serde(default)]

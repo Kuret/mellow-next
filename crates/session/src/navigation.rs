@@ -180,10 +180,7 @@ impl Session {
         let dest = page(&link).ok_or(LabError::Address)?;
         let engine = match engine.as_str() {
             "Inherit" => None,
-            "Gecko" => Some(Engine::Gecko),
-            "Chromium" => Some(Engine::Chromium),
-            "WebKit" => Some(Engine::WebKit),
-            _ => return Err(LabError::Tab),
+            name => Some(Engine::named(name).ok_or(LabError::Tab)?),
         };
         let id = Id::new_v4();
         let mut error = LabError::Changed;

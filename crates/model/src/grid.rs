@@ -200,6 +200,7 @@ pub struct Comparison {
     pub navigation: Revision,
     pub space: Id,
     pub copy: Id,
+    #[serde(flatten, with = "crate::engine::wire::comparison")]
     pub engine: crate::Engine,
     pub grid: Id,
     pub prior: Option<Revision>,
