@@ -60,7 +60,7 @@ jobs:
             -p mellow-address -p mellow-blocking -p mellow-compare -p mellow-model \
             -p mellow-wire -p mellow-relay -p mellow-sync -p mellow-session \
             -p mellow-lab -p mellow-probe -p mellow-zen -- --test-threads=3
-          cargo test --locked -p mellow-sync --features restore --test devices -- --test-threads=3
+          cargo test --locked -p mellow-sync --features restore --test devices --test network -- --test-threads=3
 
   windows:
     name: Windows desktop
@@ -100,7 +100,7 @@ jobs:
     name: Mac desktop
     needs: select
     if: needs.select.outputs.macos == 'true'
-    # Keep Intel desktop coverage separate from the ARM64 Simulator pool.
+    # The standard Intel pool also covers Intel-only desktop code.
     runs-on: macos-26-intel
     timeout-minutes: 60
     concurrency:
