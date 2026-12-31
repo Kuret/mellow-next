@@ -88,6 +88,8 @@ On a phone or tablet, use **Move to… → Choose position…** to search for a 
 
 Essentials follow you across ordinary Spaces. A split belongs to one Space, so moving a pane to Essentials removes it from the split. Choose a tab in the split to focus it locally. To put unrelated pages side by side, use **Split with…** and choose another tab. A divider change syncs on release.
 
+If a move would break a split created after you opened the menu or started dragging, Mellow Next leaves the tabs in place. Check the new layout before trying again. Moving a tab out of a split you can already see still removes it from the split.
+
 ### Select and move several tabs
 
 - On desktop, hold **Ctrl** (**Command** on macOS) and click tabs to add them to the selection or remove them. Use **Shift** to select a range. Right-click a selected tab for the selection menu. **Escape** clears the selection.
@@ -123,6 +125,10 @@ A new tab from another device appears in the sidebar. Select it to load the page
 If another device moves the page you’re reading to another ordinary Space, this device switches to that Space. The page stays open with your scroll position and any draft. Moving a background tab leaves your view alone.
 
 If you’re typing in **New tab**, the tab opens in the Space where you started. If the Space has been removed, the text stays in the editor. If you’re editing an existing tab’s address and a peer closes it, submitting the address opens a new tab. It leaves the other pane of a split alone.
+
+On desktop, **Saving…** keeps the editor open while Mellow Next saves a new tab or a name in an ordinary Space. If the save fails, you can edit the text and try again. A new tab doesn’t load its page until the save succeeds.
+
+If another device renames a tab, folder or Space while you’re editing its name, Mellow Next keeps the new name. On desktop, press **Enter** to see **Current name** below your draft. Press **Enter** again to use your draft. On a phone or tablet, reopen **Rename** or **Rename Space** to start with the current name.
 
 If the page opens but Mellow Next can’t save its new address, the sidebar keeps the previous address. Copy the new address from the address field before you close the page. If another device closes the tab first, the open page stays in **Recovered** on this device.
 
