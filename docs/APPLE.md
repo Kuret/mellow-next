@@ -1,15 +1,23 @@
 # Test Mellow Next on Apple devices
 
-The personal downloads include a self-contained Xcode project for iPhone and iPad and a source archive for the Mac. Both use the personal relay. Keep this preview separate from your usual browser. Use test pages and a disposable password. These Apple builds have not been run on a Mac, iPhone or iPad yet.
+The personal downloads include a self-contained Xcode project for iPhone and iPad, and a source archive for the Mac. Both use the personal relay. Keep this preview separate from your usual browser. Use test pages and a disposable password. You can try both apps on a Mac without joining the paid Apple Developer Program.
 
 ## iPhone or iPad
 
 1. On a Mac, extract `Mellow-Next-iOS.zip`. Keep `Core`, `Resources` and `MellowNext` next to `MellowNext.xcodeproj`.
-2. Open that project in Xcode 16.3 or later with the iOS 18.4 SDK or newer. Choose the **MellowNext** scheme and an iOS 17 or newer simulator. Press **⌘R**.
-3. For a physical [iPhone or iPad](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices), select the **MellowNext** target, open **Signing & Capabilities** and choose your team. Use a unique bundle identifier in both the **Debug** and **Release** configurations. Do not add a `.checks` suffix to those identifiers. Select your connected device and press **⌘R**.
+2. Open that project in Xcode 16.3 or later. Use the iOS 18.4 SDK or newer. Choose the **MellowNext** scheme and an iPhone or iPad Simulator running iOS 17 or newer. Leave the team blank and keep **Automatically manage signing** on. Press **⌘R**. The Simulator needs the full Xcode app and an installed iOS runtime.
+3. For a physical [iPhone or iPad](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices), select the **MellowNext** target, open **Signing & Capabilities** and choose your team. A [free Apple Account](https://developer.apple.com/help/account/basics/about-your-developer-account/) works for personal testing. Sign in to Xcode and choose your **Personal Team**. The provisioning profile expires after seven days. Rebuild and reinstall the app to keep testing. Use a unique bundle identifier in both the **Debug** and **Release** configurations. Do not add a `.checks` suffix to those identifiers. Select your connected device and press **⌘R**.
 4. Start with a local tab. Check the sidebar and open a test page in WebKit. When your relay is ready, choose **Sync → Link this device**.
 
 The Xcode kit includes the Swift bindings and compiled Rust libraries for ARM64 devices and for Apple Silicon and Intel simulators. It has no build scripts and needs no Rust installation. Xcode compiles the interface and signs the app on your Mac.
+
+### Run the Simulator tests
+
+Choose the **MellowSiteChecks** scheme and an iPhone Simulator, then press **⌘U**. This runs the UI tests in the separate **Mellow Checks** app. You don’t need a relay or an Apple signing team. Finish any manual checks on that Simulator before pressing **⌘U**.
+
+One test opens the browser with two local pages, clears an address in **New tab** and splits the selected tab with the other tab. On a narrow screen it switches panes. On a wide screen it checks that both pages are visible. The WebKit test runs 20 visits, saves site data in five Spaces, restarts the app and checks all five again. It checks icons, form privacy and page blocking. An unavailable service worker is recorded separately.
+
+Stay on the **MellowSiteChecks** scheme and press **⌘R** for the [manual checks](#check-site-data-on-iphone-or-ipad). The automated run keeps a separate restart receipt. Use real hardware to check camera access, locking, background behavior and sync timing.
 
 ### Check interrupted navigation
 
@@ -45,7 +53,7 @@ The test uses temporary browser data and no relay. Wait for the result on screen
 
 1. Extract `Mellow-Next-Apple-source.zip`. Open Terminal in the extracted `Mellow-Next` folder. Use macOS 14 or newer with Xcode, the command line tools, CMake, Ninja, Python 3.9 or newer and Rustup.
 2. Run `scripts/desktop-lab.sh scripts/macos-app.sh` for Chromium. To include Gecko and uBlock Origin, first install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11 or newer, Node.js, rsync and 7-Zip, then run `MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh`. The first build downloads the engine components and can use several gigabytes of disk space.
-3. The builder prints `Local Mac test build at` and the full path to **Mellow Next.app**. Open that app. `mellow-lab` and `mellow-relay` are in `Contents/MacOS` in the same bundle. The app uses a local ad hoc signature. Use **⌘E** to select an engine in a two-engine build. Native Mac testing is still pending.
+3. The builder prints `Local Mac test build at` and the full path to **Mellow Next.app**. Open that app. `mellow-lab` and `mellow-relay` are in `Mellow Next.app/Contents/MacOS`. The app uses a local ad hoc signature for testing on the Mac that built it. Use **⌘E** to select an engine when several are available.
 
 In a Chromium tab, open **Developer Tools**. Click in the inspector, type in the search field, resize the window and close it. Check that the page still takes input and that **⌘L** works.
 
@@ -57,7 +65,7 @@ From the same Terminal window, run the checks while signed in to the Mac desktop
 python3 scripts/check-macos.py "/path/to/Mellow Next.app"
 ```
 
-The command runs the checks available in this build. With both Chromium and Gecko, it includes the [renderer check](BUILD.md#check-renderer-restrictions). A WebKit build adds the site data check and a comparison at 100% zoom with each available engine. If the build includes WebKit tabs, the command also runs the WebKit tabs check. Test windows may open. The checks use temporary browser data and local pages. They don’t need a relay.
+The command runs the checks available in this build. With both Chromium and Gecko, it includes the [renderer check](BUILD.md#check-renderer-restrictions). A WebKit build adds the site data check and a comparison at 100% zoom with each available engine. With both Chromium and Gecko present, it also compares all three engines together. If the build includes WebKit tabs, the command also runs the WebKit tabs check. Keep the test window in front while the comparison runs. The checks use temporary browser data and local pages. They don’t need a relay.
 
 Copy the printed version, the summary and the first error from any failed check. **SKIP** means the build lacks a required engine or WebKit tabs aren’t enabled. The command reports a failure if any check fails or times out. To rerun one WebKit check, use the commands below.
 
@@ -104,7 +112,7 @@ app="/path/to/Mellow Next.app"
 
 The app checks both corner colors and the size of every captured frame before the first hover. Each list must receive one trusted wheel event for each scroll step, even if Mellow later adjusts the scroll position. A successful run then prints one line per engine after it leads a hover, a click and scrolling in both directions. The window closes automatically. The check uses a local page, a temporary profile and no relay.
 
-To test your own page, open it in an ordinary Space. Press **⌘E** and choose **Compare with linked input…**. [Check the limits](BROWSER.md#compare-with-linked-input) first. Use a test site you control. Press **⌘D** to [**Compare pixels**](BROWSER.md#compare-pixels). Try a Retina display and a 1× display. Move the window while WebKit is capturing a frame. Check that a late snapshot does not replace a newer frame. Native Mac testing is still pending.
+To test your own page, open it in an ordinary Space. Press **⌘E** and choose **Compare with linked input…**. [Check the limits](BROWSER.md#compare-with-linked-input) first. Use a test site you control. Press **⌘D** to [**Compare pixels**](BROWSER.md#compare-pixels). Try a Retina display and a 1× display. Move the window while WebKit is capturing a frame. Check that a late snapshot doesn’t replace a newer frame. The automated comparison has run on Apple Silicon. Moving a window between displays still needs a manual check.
 
 ## Check the connection
 

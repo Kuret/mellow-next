@@ -460,7 +460,7 @@ codesign --verify --deep --strict "$app"
 "$app/Contents/MacOS/mellow-lab" demo 2
 ```
 
-The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2/mac/en-US/) provides the Intel and Apple Silicon binaries. The [builder](../helpers/gecko/build.py) verifies the image against its pinned [SHA-512 digest](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA512SUMS) and stages a private renderer without the Firefox updater. Only Mellow Next registers for web links. The [inside-out signing order](https://developer.apple.com/library/archive/technotes/tn2206/_index.html) uses local ad hoc signatures. Native signing, sandbox behavior and rendering still need a Mac.
+The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2/mac/en-US/) provides the Intel and Apple Silicon binaries. The [builder](../helpers/gecko/build.py) verifies the image against its pinned [SHA-512 digest](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA512SUMS) and stages a private renderer without the Firefox updater. Only Mellow Next registers for web links. The [inside-out signing order](https://developer.apple.com/library/archive/technotes/tn2206/_index.html) uses local ad hoc signatures. On an Apple Silicon Mac, the locally signed app passed the renderer checks and drew Chromium, Gecko and WebKit side by side. Distribution signing and notarization still need separate checks.
 
 ### Mac WebKit tabs
 
@@ -527,7 +527,7 @@ The [linked input test](../android/app/src/deviceCheck/kotlin/app/mellownext/lab
 
 ### Apple builds
 
-**iOS and iPadOS** · Use Xcode 16.3 or later on a Mac with the iOS 18.4 SDK or newer. Run `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`. For an Intel simulator add `x86_64-apple-ios`. Open `ios/MellowNext.xcodeproj`, select the MellowNext scheme, pick one device or simulator architecture and build for iOS 17 or later. For a physical device choose your signing team and a unique bundle identifier. The first build generates Swift bindings, a module map and the Rust static library.
+**iOS and iPadOS** · Use Xcode 16.3 or later on a Mac with the iOS 18.4 SDK or newer. Run `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`. For an Intel Simulator, add `x86_64-apple-ios`. Open `ios/MellowNext.xcodeproj`, select the **MellowNext** scheme, choose an iPhone, iPad or Simulator destination and build for iOS 17 or later. For a physical device choose your signing team and a unique bundle identifier. A [Personal Team](APPLE.md#iphone-or-ipad) works for short tests. For the Simulator, leave the team blank. Run `scripts/test-ios-simulator.sh` on an Apple Silicon Mac with an installed iPhone Simulator to build and run both [UI tests](APPLE.md#run-the-simulator-tests). The first build generates Swift bindings, a module map and the Rust static library.
 
 **Prepare the Apple downloads** · The [Xcode kit](APPLE.md) uses the same Swift sources as the development project. Install all three Rust iOS targets, the native compilers for those targets, Python 3.10+ and Ruby with the `xcodeproj` gem. Run `scripts/apple-kit.py` from a Git checkout. On macOS, install the command line tools. On Linux, provide Darwin headers for Clang and install LLVM’s `llvm-objdump`, `llvm-lipo` and `llvm-nm`.
 
