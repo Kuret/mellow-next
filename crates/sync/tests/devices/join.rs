@@ -11,7 +11,7 @@ use std::time::Instant;
 const AT: u64 = 10_000;
 const TAIL: u64 = 37;
 
-fn edits(client: &Client) {
+async fn upload_edits(client: &Client, through: u64) {
     let root = Placement::end(HOME);
     let outer = Id::new_v4();
     let inner = Id::new_v4();
@@ -85,6 +85,13 @@ fn edits(client: &Client) {
             Ok(())
         })
         .unwrap();
+
+    // This is setup, before the timed join. Require progress on a busy disk
+    // within the usual timeout for each thousand edits, then an empty outbox.
+    for count in (1_000..AT).step_by(1_000) {
+        until(client, |s| s.applied >= through - AT + count).await;
+    }
+    until(client, |s| s.applied == through && s.pending == 0).await;
 }
 
 async fn admitted(owner: &Peer) -> Joining {
@@ -142,8 +149,7 @@ async fn direct_tls_first_sync() {
     let (dir, owner, revision) = direct().await;
     let path = dir.path().join("relay.sqlite");
     let stream = owner.profile.binding.stream;
-    edits(&owner.client);
-    until(&owner.client, |s| s.applied == AT && s.pending == 0).await;
+    upload_edits(&owner.client, AT).await;
     let (_, body) = stored(&dir, stream, AT, revision).await;
     for _ in 0..TAIL {
         owner.client.edit(page()).unwrap();
@@ -187,9 +193,8 @@ async fn direct_tls_returning_authors() {
         device.client.set_online(false);
         until(&device.client, |s| s.connection == Connection::Offline).await;
     }
-    edits(&owner.client);
     let at = AT + 2;
-    until(&owner.client, |s| s.applied == at && s.pending == 0).await;
+    upload_edits(&owner.client, at).await;
     let (_, body) = stored(&dir, stream, at, revision).await;
     for _ in 0..TAIL {
         owner.client.edit(page()).unwrap();
