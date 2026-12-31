@@ -742,3 +742,46 @@ fn protected_spaces_refuse_ladybird() -> Result<()> {
     ensure!(!profile.in_use());
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+async fn indexed_db_is_shared_within_one_session_only() -> Result<()> {
+    let site = mellow_probe::Probe::start().await?;
+    let helper = PathBuf::from(std::env::var("MELLOW_LADYBIRD_BROWSER")?);
+    let dir = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let mut profile = SiteData::saved(store.clone());
+    for (index, expected) in [(1, (1, 0, 0, 0)), (2, (0, 1, 1, 0)), (3, (0, 0, 0, 1))] {
+        if index == 3 {
+            drop(profile.retire());
+            profile = SiteData::saved(store.clone());
+        }
+        let (id, url) = site.saved_storage(0);
+        let host = profile.ladybird(helper.clone(), url, Size::new(480, 320))?;
+        let end = Instant::now() + Duration::from_secs(50);
+        loop {
+            ensure!(host.error().is_none(), "{:?}", host.error());
+            ensure!(Instant::now() < end, "timed out at visit {index}");
+            let c = site.counters(id).unwrap();
+            if c.ready > 0 {
+                assert_eq!((c.ready, c.stored, c.leaks, c.reused_tab), (1, 1, 0, 0));
+                assert_eq!(
+                    (
+                        c.fresh,
+                        c.restored,
+                        c.reused_session,
+                        c.local_and_cookie_only
+                    ),
+                    expected,
+                    "visit {index}: {}",
+                    c.storage_details()
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    drop(profile);
+    store.erase()?;
+    Ok(())
+}

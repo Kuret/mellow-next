@@ -47,6 +47,10 @@ pub struct Counters {
     pub worker_done: u32,
     pub worker_result: u32,
     pub worker_error: u32,
+    /// Persistent marker confirmed by both the page and the server, with
+    /// local storage but no IndexedDB record or session cookie.
+    #[serde(skip)]
+    pub local_and_cookie_only: u32,
     #[serde(skip)]
     pub storage_read: Option<StorageRead>,
 }
@@ -459,6 +463,17 @@ async fn audit(
         }
         "fresh" if marker().next().is_none() => |c| c.fresh += 1,
         "fresh" => |_| {},
+        "partial-110" => {
+            let expected = v.marker(id)?;
+            if expected.starts_with("saved-")
+                && marker().eq([&expected])
+                && session().next().is_none()
+            {
+                |c| c.local_and_cookie_only += 1
+            } else {
+                |_| {}
+            }
+        }
         name if name.starts_with("partial-") => |_| {},
         name if name.starts_with("restored-") => {
             let expected = v.marker(id)?;
@@ -618,6 +633,35 @@ mod tests {
             counts.storage_details(),
             "localStorage=true documentCookie=false indexedDB=true httpCookie=false httpSession=true"
         );
+    }
+
+    #[tokio::test]
+    async fn a_partial_restart_needs_the_expected_cookie_and_no_session() {
+        let run = Probe::start().await.unwrap();
+        let router = routes(run.visits.clone());
+        for (cookie, count) in [
+            ("probe=saved-1", 1),
+            ("", 0),
+            ("visit=saved-1; probe=saved-1", 0),
+            ("probe=saved-2", 0),
+            ("probe=saved-1; probe=saved-1", 0),
+        ] {
+            let (id, _) = run.saved_storage(1);
+            let req = Request::builder()
+                .uri(format!("/audit/{id}/partial-110"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(
+                router.clone().oneshot(req).await.unwrap().status(),
+                StatusCode::OK
+            );
+            let c = run.counters(id).unwrap();
+            assert_eq!(
+                (c.restored, c.fresh, c.local_and_cookie_only),
+                (0, 0, count)
+            );
+        }
     }
 
     #[tokio::test]
