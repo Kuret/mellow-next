@@ -4448,7 +4448,7 @@ def exercise_open_rename(reader, left, right, root, old):
     assert len(journal_ops(peer, own=True) - peer_before) == 1
     print(
         "A rename editor kept its draft when the peer renamed the tab. Its first "
-        "Enter saved nothing, and a second one restored the name."
+        "Enter saved nothing, and a second Enter restored the original name."
     )
 
 

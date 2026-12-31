@@ -32,7 +32,7 @@ def peer(root, number, command):
             yield request
             request("done")
             if child.wait(timeout=10) != 0:
-                raise RuntimeError("The binding stopped unexpectedly.", number)
+                raise RuntimeError("The binding exited with an error.", number)
         finally:
             if child.poll() is None:
                 child.kill()
