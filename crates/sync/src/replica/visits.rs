@@ -1,5 +1,7 @@
 //! The ordinary journal and history share the profile writer, encryption
 //! boundary and lock lifetime. Neither timeline is part of the other.
+#[cfg(test)]
+mod load;
 mod stream;
 use super::{Id, LocalRecords, OptionalExtension, Replica, Revision, Seq, params};
 use crate::{VisitQuery, VisitRecord, visits::searchable};
