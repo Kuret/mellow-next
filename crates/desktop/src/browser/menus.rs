@@ -24,7 +24,11 @@ fn split_items(items: &mut Vec<Entry>, id: &str, split: Layout) {
         } else {
             "Swap panes"
         },
-        Op::Edit(Edit::Swap, id.into(), String::new()),
+        Op::SwapPane {
+            grid: split.grid_id.clone(),
+            expected: split.revision.clone(),
+            tab: id.into(),
+        },
     ));
     if nested {
         items.push(Item::new(
@@ -1904,6 +1908,40 @@ mod tests {
     }
 
     #[test]
+    fn enter_does_not_swap_with_a_new_neighbor_after_a_grid_edit() {
+        let home = tempfile::tempdir().unwrap();
+        let core = Session::desktop(home.path(), None).unwrap();
+        let tab = |url: &str| core.open_url(String::new(), url.into()).unwrap().id;
+        let a = tab("https://example.test/a");
+        let b = tab("https://example.test/b");
+        let c = tab("https://example.test/c");
+        core.split_tabs(a.clone(), b.clone(), false).unwrap();
+        core.split_tabs(b.clone(), c.clone(), true).unwrap();
+
+        let shown = core.layout(a.clone()).unwrap();
+        let mut before = Vec::new();
+        split_items(&mut before, &a, shown.clone());
+        let mut pointer = Choice::default();
+        pointer.pick(&before, 0);
+        assert!(matches!(
+            pointer.op(&before),
+            Op::SwapPane { grid, expected, tab }
+                if grid == shown.grid_id && expected == shown.revision && tab == a
+        ));
+
+        // A peer swaps B and C. The menu for A still says “Swap with next pane”.
+        core.swap_pane(shown.grid_id, shown.revision, b).unwrap();
+        let changed = core.layout(a.clone()).unwrap();
+        assert_eq!(changed.panes[1].tab, c);
+        let mut after = Vec::new();
+        split_items(&mut after, &a, changed);
+        assert_eq!(before[0].label, after[0].label);
+        assert_eq!(pointer.find(&after), None);
+        pointer.pick(&after, 0);
+        assert_eq!(pointer.find(&after), Some(0));
+    }
+
+    #[test]
     fn only_a_larger_split_needs_two_removal_choices() {
         let home = tempfile::tempdir().unwrap();
         let core = Session::desktop(home.path(), None).unwrap();
@@ -1919,6 +1957,7 @@ mod tests {
         };
         let pair = entries();
         assert_eq!(pair.len(), 2);
+        assert!(matches!(&pair[0].op, Op::SwapPane { tab, .. } if tab == &b));
         assert!(matches!(pair[1].op, Op::Unsplit { only: None, .. }));
         core.split_tabs(b.clone(), c, true).unwrap();
         let multi = entries();

@@ -107,6 +107,11 @@ pub(super) enum Op {
     KeepProtected(String, mellow_session::ProtectedEntry),
     Keep(Arc<keep::Offer>, String),
     Dock(Arc<drag::PaneDrop>),
+    SwapPane {
+        grid: String,
+        expected: String,
+        tab: String,
+    },
     Unsplit {
         grid: String,
         expected: String,
@@ -666,6 +671,16 @@ impl Browser {
                 self.update_side(cx);
             }
             Op::Dock(drop) => self.dock_tabs(&drop, cx),
+            Op::SwapPane {
+                grid,
+                expected,
+                tab,
+            } => {
+                if let Err(error) = self.core.swap_pane(grid, expected, tab) {
+                    self.tell(error.to_string());
+                }
+                self.update_side(cx);
+            }
             Op::Unsplit {
                 grid,
                 expected,
