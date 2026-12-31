@@ -170,6 +170,9 @@ internal class BrowserState(
         private set
 
     private var revision = core.revision()
+    var historyRevision by mutableStateOf(core.historyRevision())
+        private set
+
     var side by mutableStateOf(core.readSidebar(initial.spaceId))
         private set
 
@@ -579,6 +582,8 @@ internal class BrowserState(
 
     fun observe() {
         if (!active || detached()) return
+        val history = core.historyRevision()
+        if (history != historyRevision) historyRevision = history
         val now = core.revision()
         if (now == revision) return
         revision = now

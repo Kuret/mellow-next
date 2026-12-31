@@ -468,7 +468,13 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             state.show(Card.SwitchProfile)
                         }
                     Note(
-                        "Tab addresses, names and layout sync. Page history and sign-ins stay on this device."
+                        when {
+                            !side.paired -> "Tabs, visits and sign-ins stay on this device."
+                            state.separate ->
+                                "Tab addresses, names and layout sync. Visits and sign-ins stay on this device."
+                            else ->
+                                "Tab addresses, names and layout sync. New visits in ordinary Spaces also sync. Earlier visits and sign-ins stay on this device."
+                        }
                     )
                 }
                 Card.Selected -> sheet.batch?.let { SelectedActions(state, it) }
@@ -805,7 +811,14 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 }
                 Card.Clear -> {
                     Note(
-                        "This clears recent visits, closed tabs, offline addresses and saved site icons on this device. Open tabs and site data stay intact."
+                        when {
+                            state.separate ->
+                                "This clears visits, closed tabs, offline addresses and saved site icons in this Space on this device. Open tabs and site data stay."
+                            side.paired ->
+                                "Visits in ordinary Spaces will be cleared on linked devices when they sync. This also clears earlier visits, closed tabs, offline addresses and saved site icons on this device. Open tabs and site data stay. Encrypted copies on the sync server and in backups may remain."
+                            else ->
+                                "This clears visits, closed tabs, offline addresses and saved site icons on this device. Open tabs and site data stay."
+                        }
                     )
                     Option(R.drawable.ic_trash_2, "Clear history", danger = true) {
                         state.clearHistory()
@@ -883,6 +896,14 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     Option(R.drawable.ic_history, "Remember visits", status(prefs.rememberHistory)) {
         state.preferences { it.copy(rememberHistory = !it.rememberHistory) }
     }
+    Note(
+        when {
+            state.separate -> "Visits in this Space stay on this device."
+            state.side.paired ->
+                "New visits recorded in ordinary Spaces on this device sync to your linked devices. Earlier visits stay on this device."
+            else -> "Visits stay on this device."
+        }
+    )
     if (state.canChoosePersistence)
         Option(
             R.drawable.ic_lock,

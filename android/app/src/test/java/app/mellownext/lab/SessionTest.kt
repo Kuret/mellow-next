@@ -66,8 +66,9 @@ class SessionTest {
                     a.describe(first.id, first.navigationId, "Documentation")
                     a.rememberVisit(first.id, first.navigationId)
                     b.through(5u)
-                    assertTrue(b.recent().isEmpty())
-                    assertEquals(1, a.recent().size)
+                    b.awaitState { b.historyPage("Documentation", "", 2u).entries.size == 1 }
+                    assertEquals(a.recent(), b.recent())
+                    assertEquals(page.url, b.recent().single().url)
                     b.setOnline(false)
                     b.awaitState { it.status == "Offline" }
                     val layout = requireNotNull(b.layout(first.id))
@@ -118,7 +119,8 @@ class SessionTest {
                     assertEquals(next.url, matching.last().url)
                     assertEquals(a.layout(next.id), b.layout(compare.id))
                     assertEquals(compare, b.currentVisit(compare.id))
-                    assertTrue(b.recent().isEmpty())
+                    // Editing, reopening and comparing rows never invent page loads.
+                    assertEquals(page.url, b.historyPage("", "", 10u).entries.single().url)
                 }
             }
         } finally {

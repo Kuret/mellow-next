@@ -26,11 +26,29 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.mellownext.core.HistoryVisit
 import app.mellownext.core.Recent
 import app.mellownext.core.SavedTab
 import app.mellownext.core.address
+import java.time.Instant
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val FINDER_SUGGESTION_LIMIT = 12
+private const val FINDER_TAB_LIMIT = 8u
+private const val HISTORY_SUGGESTION_LIMIT = 20u
+private const val HISTORY_PAGE_SIZE = 50u
+private const val HISTORY_MORE_KEY = "history:more"
+private const val MAX_VISIT_MS = 253402300799999L
+
+private val visitTimeFormat = DateTimeFormatter.ofPattern("HH:mm")
+private val visitDayFormat = DateTimeFormatter.ofPattern("d MMM, HH:mm")
+private val visitFullFormat = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm")
+private val whitespace = Regex("\\s+")
 
 internal val entryCards =
     setOf(
@@ -52,8 +70,68 @@ internal data class Suggestion(
     @DrawableRes val icon: Int = R.drawable.ic_search,
     val host: String = "",
     val key: String,
+    val meta: String = "",
     val click: () -> Unit,
 )
+
+internal fun formatVisitTime(visitedMs: Long, now: ZonedDateTime = ZonedDateTime.now()): String {
+    if (visitedMs !in 1L..MAX_VISIT_MS) return ""
+    val stamp = Instant.ofEpochMilli(visitedMs).atZone(now.zone)
+    val date = stamp.toLocalDate()
+    val today = now.toLocalDate()
+    return when {
+        date == today -> "Today, " + stamp.format(visitTimeFormat)
+        date == today.minusDays(1) -> "Yesterday, " + stamp.format(visitTimeFormat)
+        date.year == today.year -> stamp.format(visitDayFormat)
+        else -> stamp.format(visitFullFormat)
+    }
+}
+
+private fun matchesTokens(query: String, title: String, url: String, host: String): Boolean {
+    if (query.isEmpty()) return true
+    val tokens = query.split(whitespace)
+    return tokens.all { token ->
+        token.isEmpty() ||
+            title.contains(token, true) ||
+            url.contains(token, true) ||
+            host.contains(token, true)
+    }
+}
+
+internal fun BrowserState.historyChoices(
+    visits: List<HistoryVisit>,
+    hasMore: Boolean,
+    loadingMore: Boolean,
+    now: ZonedDateTime = ZonedDateTime.now(),
+    loadMore: () -> Unit,
+): List<Suggestion> = buildList {
+    if (side.locked) return@buildList
+    for (entry in visits) {
+        add(
+            Suggestion(
+                label = entry.title.ifBlank { entry.host.ifBlank { entry.url } },
+                detail = entry.host,
+                icon = R.drawable.ic_history,
+                key = "visit:${entry.id}",
+                meta = formatVisitTime(entry.visitedMs, now),
+            ) {
+                open(entry.url)
+            }
+        )
+    }
+    if (hasMore) {
+        add(
+            Suggestion(
+                label = if (loadingMore) "Loading older visits…" else "Older visits",
+                detail = if (loadingMore) "" else "Load more from history",
+                icon = R.drawable.ic_chevron_down,
+                key = HISTORY_MORE_KEY,
+            ) {
+                if (!loadingMore) loadMore()
+            }
+        )
+    }
+}
 
 internal fun BrowserState.suggestions(
     sheet: Sheet,
@@ -61,6 +139,7 @@ internal fun BrowserState.suggestions(
     recent: List<Recent>,
     actions: MobileActions = MobileActions(),
 ): List<Suggestion> = buildList {
+    if (side.locked) return@buildList
     val query = raw.trim()
     fun visit(address: String) =
         when (sheet.card) {
@@ -188,7 +267,7 @@ internal fun BrowserState.suggestions(
     }
     val seen = mutableSetOf<String>()
     if (sheet.card != Card.History) {
-        val found = core.findTabs(sheet.space ?: side.spaceId, query, 8u)
+        val found = core.findTabs(sheet.space ?: side.spaceId, query, FINDER_TAB_LIMIT)
         for (hit in found) {
             if (hit.id == sheet.id && sheet.card == Card.Address) continue
             seen += hit.url
@@ -205,16 +284,11 @@ internal fun BrowserState.suggestions(
         }
     }
     for (entry in recent) {
-        if (
-            !seen.add(entry.url) ||
-                (query.isNotBlank() &&
-                    !entry.title.contains(query, true) &&
-                    !entry.url.contains(query, true))
-        )
-            continue
+        if (sheet.card != Card.History && size >= FINDER_SUGGESTION_LIMIT) break
+        if (!seen.add(entry.url)) continue
         add(
             Suggestion(
-                entry.title,
+                entry.title.ifBlank { entry.host.ifBlank { entry.url } },
                 entry.host,
                 R.drawable.ic_history,
                 key = "recent:${entry.url}",
@@ -222,7 +296,6 @@ internal fun BrowserState.suggestions(
                 visit(entry.url)
             }
         )
-        if (sheet.card != Card.History && size >= 12) break
     }
 }
 
@@ -256,6 +329,29 @@ private enum class HistoryGroup(val label: String) {
     Offline("Offline"),
 }
 
+private data class LoadedSuggestions(
+    val state: BrowserState? = null,
+    val space: String = "",
+    val query: String = "",
+    val entries: List<Recent> = emptyList(),
+)
+
+private data class LoadedHistory(
+    val state: BrowserState? = null,
+    val space: String = "",
+    val query: String = "",
+    val entries: List<HistoryVisit> = emptyList(),
+    val next: String = "",
+    val loaded: Boolean = false,
+    val loadingMore: Boolean = false,
+)
+
+private data class LoadedSaved(
+    val state: BrowserState? = null,
+    val space: String = "",
+    val entries: List<SavedTab> = emptyList(),
+)
+
 @Composable
 private fun HistoryBar(
     state: BrowserState,
@@ -275,7 +371,8 @@ private fun HistoryBar(
         ) {
             if (entries.isEmpty())
                 Text(
-                    "On this device",
+                    if (!state.separate && state.side.paired) "Synced across devices"
+                    else "On this device",
                     fontSize = 13.sp,
                     color = p.quiet,
                     modifier = Modifier.padding(horizontal = 6.dp),
@@ -331,8 +428,13 @@ internal fun MobileFinder(
         }
     val input = remember(sheet) { TextFieldState(initial, TextRange(0, initial.length)) }
     val query = input.text.toString()
+    val trimmed = query.trim()
     val requester = remember { FocusRequester() }
     val space = state.side.spaceId
+    val locked = state.side.locked
+    val historyRev = state.historyRevision
+    val suggestionKind = kind == Card.New || kind == Card.Address
+    val suggestionSpace = sheet.space ?: space
     var group by remember(sheet, space) { mutableStateOf(HistoryGroup.Visits) }
     val arrange =
         remember(sheet, state) {
@@ -342,31 +444,202 @@ internal fun MobileFinder(
             else null
         }
     if (find) LaunchedEffect(query) { state.current?.driver?.find(query, false) }
-    val recent by
-        produceState<List<Recent>>(emptyList(), state, kind) {
-            if (kind in listOf(Card.New, Card.Address, Card.History))
-                value = withContext(Dispatchers.IO) { state.core.recent() }
+    val scope = rememberCoroutineScope()
+    val historyIo = remember(state) { Dispatchers.IO.limitedParallelism(1) }
+    val currentHistoryRev by rememberUpdatedState(historyRev)
+    var loadedSuggestions by remember(state, sheet) { mutableStateOf(LoadedSuggestions()) }
+    LaunchedEffect(state, sheet, suggestionSpace, locked, trimmed, historyRev) {
+        if (!suggestionKind || locked || trimmed.startsWith('>')) {
+            loadedSuggestions = LoadedSuggestions()
+            return@LaunchedEffect
         }
-    val saved by
-        produceState<List<SavedTab>>(emptyList(), state, kind, space, state.side.sequence) {
-            if (kind == Card.History)
-                value = withContext(Dispatchers.IO) { state.core.savedTabs(space) }
+        val entries =
+            withContext(historyIo) {
+                state.core.historySuggestions(trimmed, HISTORY_SUGGESTION_LIMIT)
+            }
+        if (!state.side.locked) {
+            loadedSuggestions = LoadedSuggestions(state, suggestionSpace, trimmed, entries)
         }
+    }
+    val recent =
+        if (
+            suggestionKind &&
+                !locked &&
+                !trimmed.startsWith('>') &&
+                loadedSuggestions.state === state &&
+                loadedSuggestions.space == suggestionSpace &&
+                loadedSuggestions.query == trimmed
+        )
+            loadedSuggestions.entries
+        else emptyList()
+    var loadedHistory by remember(state, sheet) { mutableStateOf(LoadedHistory()) }
+    var hasVisits by remember(state, sheet, space, locked, historyRev) { mutableStateOf(false) }
+    var moreJob by remember(state, sheet) { mutableStateOf<Job?>(null) }
+    DisposableEffect(state, sheet, space, locked, trimmed, historyRev, group) {
+        onDispose {
+            moreJob?.cancel()
+            moreJob = null
+        }
+    }
+    LaunchedEffect(state, sheet, space, locked, trimmed, historyRev) {
+        moreJob?.cancel()
+        moreJob = null
+        if (kind != Card.History || locked) {
+            loadedHistory = LoadedHistory()
+            return@LaunchedEffect
+        }
+        val sameContext =
+            loadedHistory.state === state &&
+                loadedHistory.space == space &&
+                loadedHistory.query == trimmed
+        if (!sameContext) {
+            loadedHistory = LoadedHistory(state = state, space = space, query = trimmed)
+        }
+        val knownVisits = hasVisits
+        val (page, anyVisits) =
+            withContext(historyIo) {
+                val found = state.core.historyPage(trimmed, "", HISTORY_PAGE_SIZE)
+                val any =
+                    when {
+                        found.entries.isNotEmpty() -> true
+                        trimmed.isEmpty() -> false
+                        knownVisits -> true
+                        else -> state.core.historyPage("", "", 1u).entries.isNotEmpty()
+                    }
+                found to any
+            }
+        if (!state.side.locked) {
+            loadedHistory =
+                LoadedHistory(
+                    state = state,
+                    space = space,
+                    query = trimmed,
+                    entries = page.entries,
+                    next = page.next,
+                    loaded = true,
+                    loadingMore = false,
+                )
+            hasVisits = anyVisits
+        }
+    }
+    val activeHistory =
+        if (
+            kind == Card.History &&
+                !locked &&
+                loadedHistory.state === state &&
+                loadedHistory.space == space &&
+                loadedHistory.query == trimmed
+        )
+            loadedHistory
+        else LoadedHistory(state = state, space = space, query = trimmed, loaded = locked)
+    var loadedSaved by remember(state, sheet) { mutableStateOf(LoadedSaved()) }
+    LaunchedEffect(state, sheet, space, locked, state.side.sequence, historyRev) {
+        if (kind != Card.History || locked) {
+            loadedSaved = LoadedSaved()
+            return@LaunchedEffect
+        }
+        val entries = withContext(Dispatchers.IO) { state.core.savedTabs(space) }
+        if (!state.side.locked) {
+            loadedSaved = LoadedSaved(state, space, entries)
+        }
+    }
+    val saved =
+        if (
+            kind == Card.History &&
+                !locked &&
+                loadedSaved.state === state &&
+                loadedSaved.space == space
+        )
+            loadedSaved.entries
+        else emptyList()
+    LaunchedEffect(saved, group) {
+        if (
+            (group == HistoryGroup.Closed && saved.none { !it.offline }) ||
+                (group == HistoryGroup.Offline && saved.none { it.offline })
+        ) {
+            group = HistoryGroup.Visits
+        }
+    }
+    var chosenKey by
+        remember(sheet, suggestionSpace, query, group, arrange?.placement) {
+            mutableStateOf<String?>(null)
+        }
+    var keyboardNav by
+        remember(sheet, suggestionSpace, query, group, arrange?.placement) {
+            mutableStateOf(false)
+        }
+    fun loadMore() {
+        if (kind != Card.History || state.side.locked) return
+        val current = loadedHistory
+        if (
+            current.state !== state ||
+                current.space != space ||
+                current.query != trimmed ||
+                !current.loaded ||
+                current.loadingMore ||
+                current.next.isEmpty()
+        )
+            return
+        val expectedRev = currentHistoryRev
+        loadedHistory = current.copy(loadingMore = true)
+        moreJob?.cancel()
+        moreJob = scope.launch {
+            val page =
+                withContext(historyIo) {
+                    state.core.historyPage(current.query, current.next, HISTORY_PAGE_SIZE)
+                }
+            if (
+                !state.side.locked &&
+                    currentHistoryRev == expectedRev &&
+                    loadedHistory.state === current.state &&
+                    loadedHistory.space == current.space &&
+                    loadedHistory.query == current.query
+            ) {
+                val seenIds = loadedHistory.entries.mapTo(mutableSetOf()) { it.id }
+                val added = page.entries.filter { seenIds.add(it.id) }
+                loadedHistory =
+                    loadedHistory.copy(
+                        entries = loadedHistory.entries + added,
+                        next = if (added.isEmpty()) "" else page.next,
+                        loadingMore = false,
+                    )
+                if (chosenKey == HISTORY_MORE_KEY && added.isNotEmpty()) {
+                    chosenKey = "visit:${added.first().id}"
+                }
+            }
+        }
+    }
     val choices =
-        remember(sheet, state.side, query, recent, actions, saved, group, arrange?.placement) {
-            if (kind == Card.Position) arrange?.choices(state, state.side, query).orEmpty()
-            else if (kind != Card.History || group == HistoryGroup.Visits)
-                state.suggestions(sheet, query, recent, actions)
+        remember(
+            sheet,
+            state.side,
+            query,
+            recent,
+            activeHistory,
+            actions,
+            saved,
+            group,
+            arrange?.placement,
+        ) {
+            if (locked) emptyList()
+            else if (kind == Card.Position) arrange?.choices(state, state.side, query).orEmpty()
+            else if (kind == Card.History && group == HistoryGroup.Visits)
+                state.historyChoices(
+                    activeHistory.entries,
+                    activeHistory.next.isNotEmpty(),
+                    activeHistory.loadingMore,
+                    loadMore = ::loadMore,
+                )
+            else if (kind != Card.History) state.suggestions(sheet, query, recent, actions)
             else
                 saved
                     .filter {
                         it.offline == (group == HistoryGroup.Offline) &&
-                            (it.url.contains(query.trim(), true) ||
-                                it.title.contains(query.trim(), true))
+                            matchesTokens(trimmed, it.title, it.url, it.host)
                     }
                     .map { tab ->
                         Suggestion(
-                            tab.title,
+                            tab.title.ifBlank { tab.host.ifBlank { tab.url } },
                             tab.url,
                             R.drawable.ic_undo_2,
                             key = "saved:${tab.token}",
@@ -376,8 +649,6 @@ internal fun MobileFinder(
                     }
         }
     val keys = remember(choices) { choices.map { it.key } }
-    var chosenKey by
-        remember(sheet, query, group, arrange?.placement) { mutableStateOf(keys.firstOrNull()) }
     SideEffect {
         if (chosenKey == null && keys.isNotEmpty()) chosenKey = keys.first()
     }
@@ -441,6 +712,7 @@ internal fun MobileFinder(
                                             else -> choices.lastIndex
                                         }
                                     chosenKey = keys[next]
+                                    keyboardNav = true
                                 }
                                 Key.Enter,
                                 Key.NumPadEnter -> submit()
@@ -497,27 +769,30 @@ internal fun MobileFinder(
                 modifier = Modifier.padding(12.dp),
             )
         if (arrange != null) PlacementBar(arrange)
-        if (choices.isNotEmpty() || kind == Card.History)
+        if (choices.isNotEmpty() || (kind == Card.History && !locked))
             HorizontalDivider(Modifier.padding(horizontal = 7.dp), color = p.line)
-        if (kind == Card.History) {
+        if (kind == Card.History && !locked) {
             EditReviewOptions(state)
             HistoryBar(
                 state,
                 saved,
                 group,
                 { group = it },
-                recent.isNotEmpty() || saved.isNotEmpty(),
+                hasVisits || activeHistory.entries.isNotEmpty() || saved.isNotEmpty(),
             )
         }
         if (
-            choices.isEmpty() &&
+            !locked &&
+                choices.isEmpty() &&
                 (kind == Card.History || kind == Card.Position || input.text.isNotBlank())
         ) {
             Text(
                 when {
                     kind == Card.Position && arrange != null ->
                         arrange.emptyMessage(state.side, query)
-                    kind == Card.History && input.text.isEmpty() -> "No recent visits"
+                    kind == Card.History && group == HistoryGroup.Visits && !activeHistory.loaded ->
+                        if (trimmed.isEmpty()) "Loading history…" else "Searching…"
+                    kind == Card.History && trimmed.isEmpty() -> "No visits"
                     else -> "No matches"
                 },
                 Modifier.padding(14.dp),
@@ -531,7 +806,7 @@ internal fun MobileFinder(
         ) {
             items(choices.size, key = { keys[it] }) { index ->
                 val option = choices[index]
-                val chosen = pointer == index && input.text.isNotEmpty()
+                val chosen = pointer == index && (input.text.isNotEmpty() || keyboardNav)
                 Row(
                     Modifier.fillMaxWidth()
                         .heightIn(min = 58.dp)
@@ -556,14 +831,36 @@ internal fun MobileFinder(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (option.detail.isNotBlank())
-                            Text(
-                                option.detail,
-                                color = p.quiet,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        if (option.detail.isNotBlank() || option.meta.isNotBlank()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (option.detail.isNotBlank())
+                                    Text(
+                                        option.detail,
+                                        Modifier.weight(1f, fill = false),
+                                        color = p.quiet,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                if (option.detail.isNotBlank() && option.meta.isNotBlank())
+                                    Text(
+                                        "·",
+                                        Modifier.clearAndSetSemantics {},
+                                        color = p.quiet,
+                                        fontSize = 12.sp,
+                                    )
+                                if (option.meta.isNotBlank())
+                                    Text(
+                                        option.meta,
+                                        color = p.quiet,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                    )
+                            }
+                        }
                     }
                     if (chosen)
                         Glyph(R.drawable.ic_corner_down_left, size = 16.dp, color = p.accent)

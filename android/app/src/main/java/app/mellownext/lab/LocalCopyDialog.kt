@@ -159,7 +159,7 @@ internal fun LocalCopyDialog(state: BrowserState) {
                                 InfoLine(R.drawable.ic_arrow_right, review.group.target())
                                 InfoLine(
                                     R.drawable.ic_cloud,
-                                    "Linked devices will receive the names and full addresses below. Check the links for private information. Sign-ins and history stay local.",
+                                    "Linked devices will receive the names and full addresses below. Check the links for private information. Sign-ins and history stay on this device.",
                                 )
                                 if (review.group.skipped > 0u)
                                     InfoLine(
