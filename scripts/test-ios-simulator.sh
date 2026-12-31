@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Mellow Checks and run its UI tests on one installed iPhone simulator.
+# Build Mellow Checks and run its UI tests on one installed iPhone Simulator.
 # Keep this compatible with the system's Bash 3.2.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -71,19 +71,19 @@ xcode() {
 }
 
 run_tests() {
-  # Let xcodebuild manage the simulator for its test run.
+  # Let xcodebuild manage the Simulator for its test run.
   local results
   results=$(mktemp -d "$out/run.XXXXXXXX")
   # SiteChecks alone may wait 27 minutes for its three reports.
-  xcode test-without-building -resultBundlePath "$results/Tests.xcresult" \
+  xcode test-without-building "$@" -resultBundlePath "$results/Tests.xcresult" \
     -parallel-testing-enabled NO -test-timeouts-enabled YES \
     -default-test-execution-time-allowance 1800 -maximum-test-execution-time-allowance 1800
 }
 
 action=${1:-all}
 case "$action" in
-  prepare | build | test | all) ;;
-  *) fail "Usage: $0 [prepare|build|test|all]" ;;
+  prepare | build | test | repeat-sites | all) ;;
+  *) fail "Usage: $0 [prepare|build|test|repeat-sites|all]" ;;
 esac
 [[ $(uname -s) == Darwin ]] || fail "Run this script on a Mac."
 arch=$(uname -m)
@@ -103,6 +103,10 @@ case "$action" in
   prepare) prepare ;;
   build) xcode build-for-testing ;;
   test) run_tests ;;
+  repeat-sites)
+    run_tests -only-testing:MellowSimulatorTests/SiteChecks \
+      -run-tests-until-failure -test-iterations 5
+    ;;
   all)
     prepare
     xcode build-for-testing

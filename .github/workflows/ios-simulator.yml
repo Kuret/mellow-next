@@ -9,6 +9,10 @@ on:
         type: choice
         options: [Apple Silicon, Intel]
         default: Apple Silicon
+      repeat_sites:
+        description: Repeat the WebKit test five times
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,7 +23,7 @@ concurrency:
 
 jobs:
   site-checks:
-    name: MellowSiteChecks on one iPhone simulator
+    name: MellowSiteChecks on one iPhone Simulator
     if: github.event.repository.private == false
     # Keep both choices on standard hosted runners.
     runs-on: ${{ inputs.architecture == 'Intel' && 'macos-26-intel' || 'macos-26' }}
@@ -39,3 +43,7 @@ jobs:
       - name: Test
         timeout-minutes: 40
         run: scripts/test-ios-simulator.sh test
+      - name: Repeat the WebKit test
+        if: inputs.repeat_sites
+        timeout-minutes: 30
+        run: scripts/test-ios-simulator.sh repeat-sites
