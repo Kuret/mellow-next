@@ -72,8 +72,17 @@ impl Browser {
             }
             _ => String::new(),
         };
+        let mut split = None;
+        if let Sheet::Split(id, _) = &kind {
+            split = selection::SplitFrom::seen(&self.core, &self.sidebar, id);
+            if split.is_none() {
+                self.tell(mellow_session::LabError::Changed.to_string());
+                return;
+            }
+        }
         self.dismiss();
         self.field.rename = rename;
+        self.field.split = split;
         if matches!(kind, Sheet::New) && self.preview.is_none() {
             self.field.new_tab_space = Some(self.sidebar.space_id.clone());
         }
@@ -116,7 +125,7 @@ impl Browser {
                     Entry::new(
                         if *stacked { "rows-2" } else { "columns-2" },
                         &r.title,
-                        Op::Split(first.clone(), r.id.clone(), *stacked),
+                        Op::Split(first.clone(), mellow_session::TabPick::from(r), *stacked),
                     )
                     .note(&r.host)
                 })

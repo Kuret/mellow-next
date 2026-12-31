@@ -169,7 +169,7 @@ pub(super) enum Op {
     Minimize,
     ZoomWindow,
     Exit,
-    Split(String, String, bool),
+    Split(String, mellow_session::TabPick, bool),
     FindNext(bool),
     Inspect(Option<(u32, u32)>),
     Media(capture::Action),
@@ -509,7 +509,7 @@ impl Browser {
             self.editing,
             Some(Sheet::Go | Sheet::New | Sheet::Split(..))
         ) && !self.field.saving
-            && !matches!(op, Op::Submit | Op::Disabled)
+            && !matches!(op, Op::Submit | Op::Disabled | Op::Split(..))
         {
             self.dismiss();
         }
@@ -890,8 +890,14 @@ impl Browser {
                 }
             }
             Op::Split(a, b, vertical) => {
+                // The list is live, but the tab it splits is the one chosen
+                // when the sheet opened, in the layout shown then.
+                let from = self.field.split.take().filter(|from| from.is(&a));
                 self.dismiss();
-                match self.core.split_tabs(a.clone(), b, vertical) {
+                let done = from
+                    .ok_or(mellow_session::LabError::Changed)
+                    .and_then(|from| from.finish(&self.core, &self.sidebar, b, vertical));
+                match done {
                     Ok(()) => {
                         self.update_side(cx);
                         self.select(a, cx);

@@ -9,6 +9,8 @@ pub(super) struct Field {
     /// A peer can move the selected page to another Space while New tab is open.
     pub new_tab_space: Option<String>,
     pub rename: Option<Arc<mellow_session::RenameTicket>>,
+    /// The tab position and layout “Split with…” opened on.
+    pub split: Option<selection::SplitFrom>,
     pub current_name: Option<String>,
     /// A submitted name is waiting for the session writer. The text stays
     /// here until the save succeeds. Closing the editor clears this.
@@ -27,6 +29,7 @@ impl Default for Field {
             tab: String::new(),
             new_tab_space: None,
             rename: None,
+            split: None,
             current_name: None,
             saving: false,
             dragging: false,

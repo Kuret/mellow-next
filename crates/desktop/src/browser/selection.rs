@@ -1,5 +1,5 @@
 use super::*;
-use mellow_session::TabPick;
+use mellow_session::{LabError, SplitEdge, TabPick};
 
 #[derive(Default)]
 pub(super) struct Selection {
@@ -64,6 +64,65 @@ impl Batch {
     }
     pub fn here(&self, browser: &Browser) -> bool {
         browser.core.partition_id() == self.partition && browser.sidebar.space_id == self.space
+    }
+}
+
+/// What “Split with…” saw when it opened. A peer can move the tab, change
+/// its split or switch the Space before a partner is chosen.
+#[derive(Clone, Debug)]
+pub(super) struct SplitFrom {
+    partition: Option<String>,
+    space: String,
+    tab: TabPick,
+    layout: Option<String>,
+}
+
+impl SplitFrom {
+    pub fn seen(core: &Session, side: &Sidebar, id: &str) -> Option<Self> {
+        let row = side.rows.iter().find(|r| !r.folder && r.id == id)?;
+        let layout = if row.split {
+            let shown = core
+                .layout(id.into())
+                .filter(|l| l.grid_id == row.grid_id)?;
+            Some(shown.revision)
+        } else {
+            None
+        };
+        Some(Self {
+            partition: core.partition_id(),
+            space: side.space_id.clone(),
+            tab: TabPick::from(row),
+            layout,
+        })
+    }
+
+    pub fn is(&self, id: &str) -> bool {
+        self.tab.id == id
+    }
+
+    /// The session rejects a moved tab or an edited grid. The partner is
+    /// taken from the rows on screen when it was chosen.
+    pub fn finish(
+        &self,
+        core: &Session,
+        side: &Sidebar,
+        partner: TabPick,
+        stacked: bool,
+    ) -> Result<(), LabError> {
+        if core.partition_id() != self.partition || side.space_id != self.space {
+            return Err(LabError::Changed);
+        }
+        core.split_at(
+            self.space.clone(),
+            vec![partner],
+            self.tab.clone(),
+            self.layout.clone(),
+            if stacked {
+                SplitEdge::Bottom
+            } else {
+                SplitEdge::Right
+            },
+        )
     }
 }
 
@@ -313,7 +372,58 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{HashSet, Selection};
+    use super::{DropTarget, HashSet, LabError, Selection, Session, SplitFrom, TabPick};
+
+    #[test]
+    fn a_split_choice_finishes_only_in_the_layout_and_space_it_opened_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let home = core.sidebar().space_id;
+        let work = core.create_space("Work".into()).unwrap();
+        let tab = |space: &str, slug: &str| {
+            core.open_url(space.into(), format!("https://example.test/{slug}"))
+                .unwrap()
+                .id
+        };
+        let [a, b, c, e, f] = ["a", "b", "c", "e", "f"].map(|slug| tab(&home, slug));
+        let d = tab(&work, "d");
+        let here = || core.workspace(home.clone());
+        let open = |id: &str| SplitFrom::seen(&core, &here(), id).unwrap();
+        let partner =
+            |id: &str| TabPick::from(here().rows.iter().find(|row| row.id == id).unwrap());
+        let panes = |id: &str| core.layout(id.into()).map_or(0, |l| l.panes.len());
+        let changed = |from: &SplitFrom, side, other: &str| {
+            matches!(
+                from.finish(&core, &side, partner(other), false),
+                Err(LabError::Changed)
+            )
+        };
+
+        // A peer splits the tab while the sheet is open. The partner must not
+        // become a third pane of a layout the sheet never showed.
+        let from = open(&a);
+        core.split_tabs(a.clone(), c.clone(), false).unwrap();
+        assert!(changed(&from, here(), &b));
+        assert_eq!(panes(&a), 2);
+
+        // Opened on that split, the choice adds a pane once.
+        let from = open(&a);
+        from.finish(&core, &here(), partner(&b), true).unwrap();
+        assert_eq!(panes(&a), 3);
+        assert!(changed(&from, here(), &e));
+        assert_eq!(panes(&a), 3);
+
+        // A peer moves the tab to another Space. Neither Space gets a split.
+        let from = open(&e);
+        core.relocate(e.clone(), DropTarget::Space, work.clone())
+            .unwrap();
+        assert!(changed(&from, here(), &f));
+        assert!(changed(&from, core.workspace(work.clone()), &f));
+        assert_eq!(panes(&e) + panes(&f) + panes(&d), 0);
+        // The ids alone would have followed it there.
+        core.split_tabs(e.clone(), d, false).unwrap();
+        assert_eq!(panes(&e), 2);
+    }
     #[test]
     fn selection_extends_from_the_anchor_in_either_direction() {
         let order = &["a", "b", "d", "f", "g"];

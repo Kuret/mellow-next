@@ -6,6 +6,7 @@ use super::{Entry, Op, Panel};
 enum Key {
     Submit,
     Tab(String),
+    Partner(String, String),
     Address(String),
     Space(String),
     Command(String, String),
@@ -16,7 +17,8 @@ impl Key {
         match &entry.op {
             Op::Submit => Self::Submit,
             // Titles, folders and Spaces can change without changing the tab.
-            Op::Switch(_, id) | Op::Select(id) | Op::Split(_, id, _) => Self::Tab(id.clone()),
+            Op::Switch(_, id) | Op::Select(id) => Self::Tab(id.clone()),
+            Op::Split(_, pick, _) => Self::Partner(pick.id.clone(), pick.position_id.clone()),
             Op::Visit(url, _) => Self::Address(url.clone()),
             Op::Isolated(id) => Self::Space(id.clone()),
             Op::Protected(Some(space)) => Self::Space(space.id.clone()),
@@ -221,7 +223,13 @@ mod tests {
 
     #[test]
     fn history_split_and_recovered_results_keep_their_own_identity() {
-        let split = |id: &str| Entry::new("", "Docs", Op::Split("first".into(), id.into(), true));
+        let split = |id: &str| {
+            let row = mellow_session::Row {
+                id: id.into(),
+                ..Default::default()
+            };
+            Entry::new("", "Docs", Op::Split("first".into(), (&row).into(), true))
+        };
         let page = |id: &str| Entry::new("", "Recovered · Docs", Op::Select(id.into()));
         let space = |id: &str, label: &str| {
             let entry = mellow_session::ProtectedEntry {
