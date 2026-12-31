@@ -9,6 +9,15 @@ use std::io::{Read, Write};
 /// exact marker in the release binaries before it distributes them.
 pub const WEB_PROTOCOL: &str = "MellowNext-Web-v25";
 
+/// One view per comparison pane, or a multiplexed Space process.
+pub fn ladybird_protocol(profile: bool) -> String {
+    if profile {
+        format!("{WEB_PROTOCOL}-ladybird-session-2")
+    } else {
+        format!("{WEB_PROTOCOL}-ladybird-view-2")
+    }
+}
+
 /// Keep GTK input, profile, inspector and screen reader support in sync
 /// with the optional WebKit helper.
 #[cfg(target_os = "linux")]

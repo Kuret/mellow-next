@@ -1294,7 +1294,7 @@ fn supervise(
         Backend::LadybirdGuide => unreachable!(),
         #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
         Backend::LadybirdBrowser => {
-            let mut process = ladybird_command(binary, dir.path(), "ladybird-session-2");
+            let mut process = ladybird_command(binary, dir.path(), true);
             if let Some(lease) = &lease {
                 process.env("MELLOW_SITES", lease.path());
             }

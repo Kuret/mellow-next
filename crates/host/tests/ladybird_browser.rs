@@ -56,7 +56,7 @@ fn the_helper_gets_a_disposable_home_then_resize_and_load() -> Result<()> {
     }
     let text = std::fs::read_to_string(log)?;
     let lines: Vec<_> = text.lines().collect();
-    ensure!(lines[0] == "ladybird-view-2");
+    ensure!(lines[0] == mellow_surface::ladybird_protocol(false));
     ensure!(lines[2].contains("Resize"), "{text}");
     ensure!(
         lines[3] == r#"{"Web":{"Load":"https://example.test/"}}"#,

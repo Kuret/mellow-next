@@ -1,4 +1,5 @@
 import io
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -12,7 +13,8 @@ WINDOWS = SCRIPT.with_name("windows-zip.py")
 # Run only the package checks, without the Android tools or a trial folder.
 CHECKS = SCRIPT.read_text().split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
 TRIAL = b"https://trial.invalid"
-DESKTOP = b"ladybird-session-2 ladybird-view-2"
+WEB = runpy.run_path(str(WINDOWS))["WEB"]
+DESKTOP = WEB + b"-ladybird-session-2 " + WEB + b"-ladybird-view-2"
 PAIR = {
     "ladybird/bin/ladybird.exe": b"browser",
     "mellow-ladybird-browser.exe": DESKTOP,

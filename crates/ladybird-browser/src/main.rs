@@ -24,9 +24,9 @@ use view::View;
 
 fn run() -> Result<()> {
     ensure!(env::args_os().len() == 1);
-    let profile = match env::var("MELLOW_MODE").as_deref() {
-        Ok("ladybird-view-2") => false,
-        Ok("ladybird-session-2") => true,
+    let profile = match env::var("MELLOW_MODE") {
+        Ok(mode) if mode == mellow_surface::ladybird_protocol(false) => false,
+        Ok(mode) if mode == mellow_surface::ladybird_protocol(true) => true,
         _ => anyhow::bail!("launch"),
     };
     let single = ViewId::MIN;

@@ -142,14 +142,15 @@ class WindowsZip(unittest.TestCase):
         args = self.root, self.root, self.root, self.output
         with self.assertRaisesRegex(ValueError, "personal Windows"):
             windows["package"](*args, trial=True, ladybird=self.root)
-        helper.write_bytes(b"ladybird-session-2 ladybird-view-2")
+        modes = windows["WEB"] + b"-ladybird-session-2 " + windows["WEB"] + b"-ladybird-view-2"
+        helper.write_bytes(modes)
         with self.assertRaisesRegex(ValueError, "Rebuild"):
             windows["package"](*args, ladybird=self.root)
         desktop.write_bytes(windows["WEB"] + helper.read_bytes())
-        helper.write_bytes(b"ladybird-view-2")
+        helper.write_bytes(windows["WEB"] + b"-ladybird-view-2")
         with self.assertRaisesRegex(ValueError, "Rebuild"):
             windows["package"](*args, ladybird=self.root)
-        helper.write_bytes(b"ladybird-session-2 ladybird-view-2")
+        helper.write_bytes(modes)
         with self.assertRaisesRegex(ValueError, "Missing"):
             windows["package"](*args, ladybird=self.root)
         (self.root / "bin").mkdir()

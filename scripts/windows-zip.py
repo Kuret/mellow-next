@@ -109,7 +109,8 @@ def verify_shaders(desktop, folder):
 
 
 def verify_ladybird(desktop, helper):
-    for marker in (b"ladybird-session-2", b"ladybird-view-2"):
+    # Rust formats the mode at launch and stores these fragments separately.
+    for marker in (WEB, b"-ladybird-session-2", b"-ladybird-view-2"):
         if marker not in desktop or marker not in helper:
             raise ValueError("Rebuild Mellow Next with Ladybird enabled.")
 
