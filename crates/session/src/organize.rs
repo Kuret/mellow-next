@@ -1,6 +1,6 @@
 mod group;
 mod rename;
-use crate::{LabError, Session, navigation::space_id};
+use crate::{Action, LabError, Session, navigation::space_id};
 pub use group::TabPick;
 pub(crate) use group::ordered_tabs;
 use mellow_address::unsafe_text;
@@ -136,6 +136,36 @@ impl Session {
             })
             .map_err(|_| LabError::Save)?;
         Ok(())
+    }
+
+    // Resolve siblings under the writer lock, only at the position the menu showed.
+    pub fn move_relative(
+        &self,
+        action: Action,
+        item: String,
+        position: String,
+        source_space: String,
+    ) -> Result<(), LabError> {
+        self.require_unlocked()?;
+        if !matches!(action, Action::MoveUp | Action::MoveDown | Action::Outdent) {
+            return Err(LabError::Select);
+        }
+        let from = space_id(&source_space)?;
+        let id: Id = item.parse().map_err(|_| LabError::Changed)?;
+        let expected: Id = position.parse().map_err(|_| LabError::Changed)?;
+        self.client
+            .edit_batch(|model, push| {
+                if !in_source(model, from, id)
+                    || model.nodes.get(&id).map(|node| node.parent.revision) != Some(expected)
+                {
+                    return Err(LabError::Changed.into());
+                }
+                let (_, command) = crate::sidebar::build(model, action, &item, String::new())?;
+                push(command);
+                Ok(())
+            })
+            .map(|_| ())
+            .map_err(|error| error.downcast().unwrap_or(LabError::Save))
     }
 
     /// Convert a user gesture into one placement with stable neighbor IDs.
@@ -687,6 +717,38 @@ mod tests {
         s.open_url(String::new(), format!("https://{name}.test/"))
             .unwrap()
             .id
+    }
+
+    #[test]
+    fn reorder_does_not_follow_the_parent_folder_into_another_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let home = s.sidebar().space_id;
+        let work = s.create_space("Work".into()).unwrap();
+        let folder = s
+            .perform(Action::NewFolder, home.clone(), "Folder".into())
+            .unwrap();
+        let tab = open(&s, "maps");
+        s.relocate(tab.clone(), DropTarget::Inside, folder.clone())
+            .unwrap();
+        let position = row(&s, &tab).position_id;
+        s.relocate(folder, DropTarget::Space, work.clone()).unwrap();
+        let pending = s.sidebar().pending;
+        assert!(matches!(
+            s.move_relative(Action::Outdent, tab.clone(), position.clone(), home),
+            Err(LabError::Changed)
+        ));
+        assert_eq!(s.sidebar().pending, pending);
+        s.move_relative(Action::Outdent, tab.clone(), position, work.clone())
+            .unwrap();
+        let rows = s.workspace(work).rows;
+        assert!(
+            rows.iter()
+                .find(|r| r.id == tab)
+                .unwrap()
+                .parent_id
+                .is_empty()
+        );
     }
 
     #[test]

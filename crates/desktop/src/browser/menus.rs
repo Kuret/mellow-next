@@ -56,6 +56,26 @@ fn split_items(items: &mut Vec<Entry>, id: &str, split: Layout) {
     ));
 }
 
+fn relative_moves(items: &mut Vec<Entry>, row: &Row, space: &str) {
+    let op = |action| {
+        Op::Relative(
+            action,
+            row.id.clone(),
+            row.position_id.clone(),
+            space.into(),
+        )
+    };
+    items.push(Item::new("arrow-up", "Move up", op(Edit::MoveUp)).gap());
+    items.push(Item::new("arrow-down", "Move down", op(Edit::MoveDown)));
+    if row.depth > 0 {
+        items.push(Item::new(
+            "corner-left-up",
+            "Move out of folder",
+            op(Edit::Outdent),
+        ));
+    }
+}
+
 // The sidebar contains the full tree in display order, even below
 // collapsed folders. Stop skipping at the next sibling or ancestor.
 fn move_folders<'a>(rows: &'a [Row], source: &'a str) -> impl Iterator<Item = &'a Row> {
@@ -647,25 +667,8 @@ impl Browser {
                         Op::Move(id.clone(), DropTarget::Inside, folder.id.clone()),
                     ));
                 }
-                v.push(
-                    Item::new(
-                        "arrow-up",
-                        "Move up",
-                        Op::Edit(Edit::MoveUp, id.clone(), String::new()),
-                    )
-                    .gap(),
-                );
-                v.push(Item::new(
-                    "arrow-down",
-                    "Move down",
-                    Op::Edit(Edit::MoveDown, id.clone(), String::new()),
-                ));
-                if self.row(id).is_some_and(|r| r.depth > 0) {
-                    v.push(Item::new(
-                        "corner-left-up",
-                        "Move out of folder",
-                        Op::Edit(Edit::Outdent, id.clone(), String::new()),
-                    ));
+                if let Some(row) = self.row(id) {
+                    relative_moves(&mut v, row, &s.space_id);
                 }
             }
             Engine(action, id) => {
@@ -1854,7 +1857,7 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::choice::Choice;
-    use super::{DropTarget, Entry, Op, Session, Sheet, move_folders, split_items};
+    use super::{DropTarget, Entry, Op, Session, Sheet, move_folders, relative_moves, split_items};
 
     #[test]
     fn enter_never_runs_the_row_that_took_the_place_of_the_highlighted_one() {
@@ -1975,6 +1978,60 @@ mod tests {
         core.detach_pane(grid, expected, tab).unwrap();
         assert!(core.layout(b).is_none());
         assert_eq!(core.layout(a).unwrap().panes.len(), 2);
+    }
+
+    #[test]
+    fn relative_moves_do_not_follow_a_tab_into_another_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let core = Session::desktop(home.path(), None).unwrap();
+        let folder = |name: &str| {
+            core.folder_with_tabs(String::new(), String::new(), name.into(), vec![])
+                .unwrap()
+        };
+        let first = folder("First");
+        let second = folder("Second");
+        let tab = core
+            .open_url(String::new(), "https://example.test/".into())
+            .unwrap()
+            .id;
+        let entries = || {
+            let side = core.sidebar();
+            let mut items = Vec::new();
+            relative_moves(
+                &mut items,
+                side.rows.iter().find(|r| r.id == tab).unwrap(),
+                &side.space_id,
+            );
+            items
+        };
+        core.relocate(tab.clone(), DropTarget::Inside, first)
+            .unwrap();
+        let before = entries();
+        core.relocate(tab.clone(), DropTarget::Inside, second)
+            .unwrap();
+        let after = entries();
+        assert_eq!(before.len(), 3);
+        assert_eq!(after.len(), 3);
+        for (index, item) in before.iter().enumerate() {
+            let mut pointer = Choice::default();
+            pointer.pick(&before, index);
+            assert_eq!(pointer.find(&after), None);
+
+            // A click can still arrive from the previous frame.
+            let Op::Relative(action, id, position, space) = &item.op else {
+                unreachable!()
+            };
+            assert!(matches!(
+                core.move_relative(*action, id.clone(), position.clone(), space.clone()),
+                Err(mellow_session::LabError::Changed)
+            ));
+        }
+        let Op::Relative(action, id, position, space) = &after[2].op else {
+            unreachable!()
+        };
+        core.move_relative(*action, id.clone(), position.clone(), space.clone())
+            .unwrap();
+        assert_eq!(entries().len(), 2);
     }
 
     #[test]

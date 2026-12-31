@@ -123,6 +123,7 @@ pub(super) enum Op {
     PlaceSelected(Arc<selection::Batch>, DropTarget, String),
     SplitSelected(Arc<selection::Batch>, bool),
     Move(String, DropTarget, String),
+    Relative(Edit, String, String, String),
     Place {
         seen: drag::Pickup,
         placement: DropTarget,
@@ -727,6 +728,12 @@ impl Browser {
                     }
                     Ok(()) => {}
                     Err(e) => self.tell(e.to_string()),
+                }
+                self.update_side(cx);
+            }
+            Op::Relative(action, id, position, space) => {
+                if let Err(e) = self.core.move_relative(action, id, position, space) {
+                    self.tell(e.to_string());
                 }
                 self.update_side(cx);
             }
