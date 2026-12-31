@@ -36,6 +36,29 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         }
     }
 
+    class CloseSelection(review: CloseReview) : WindowEdit(review.space) {
+        private val confirmed =
+            review.copy(
+                picks = review.picks.map { TabPick(it.id, it.positionId) },
+                navigations = review.navigations.toList(),
+                title = "",
+                detail = "",
+            )
+
+        override fun write(core: Session): String {
+            core.closeSelected(confirmed)
+            return ""
+        }
+    }
+
+    // History names an exact entry. Reopen latest resolves against the stack
+    // at execution and belongs to the foreground window's writer.
+    class Restore(private val source: String, private val token: String?) :
+        WindowEdit(source, handoff = token != null) {
+        override fun write(core: Session): String =
+            (if (token == null) core.reopen(source) else core.restoreTab(source, token)).id
+    }
+
     class Rename(private val id: String, private val title: String) : WindowEdit() {
         override fun write(core: Session) = core.perform(Action.RENAME, id, title)
     }
@@ -50,6 +73,33 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
 
         override fun write(core: Session) =
             core.folderWithTabs(source, parent, title, picks.map { TabPick(it.first, it.second) })
+    }
+
+    class PlaceRow(
+        private val source: String,
+        private val id: String,
+        private val positionId: String,
+        private val placement: DropTarget,
+        private val anchor: String,
+    ) : WindowEdit(source) {
+        override fun write(core: Session): String {
+            core.placeRow(id, positionId, source, placement, anchor)
+            return id
+        }
+    }
+
+    class PlaceTabs(
+        private val source: String,
+        tabs: List<TabPick>,
+        private val placement: DropTarget,
+        private val anchor: String,
+    ) : WindowEdit(source) {
+        private val picks = tabs.map { it.id to it.positionId }
+
+        override fun write(core: Session): String {
+            core.placeTabs(source, picks.map { TabPick(it.first, it.second) }, placement, anchor)
+            return picks.first().first
+        }
     }
 
     class NewSpace(private val title: String) : WindowEdit() {

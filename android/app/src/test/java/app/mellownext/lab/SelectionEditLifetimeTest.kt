@@ -1,0 +1,196 @@
+package app.mellownext.lab
+
+import app.mellownext.core.CloseReview
+import app.mellownext.core.DropTarget
+import app.mellownext.core.LabException
+import app.mellownext.core.Row
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(BrowserTestRunner::class)
+@Config(application = StorageTestApplication::class, sdk = [35])
+class SelectionEditLifetimeTest {
+    private fun window(test: suspend BrowserState.(finish: suspend () -> Unit) -> Unit) =
+        runBlocking {
+            val profiles = (RuntimeEnvironment.getApplication() as LabApplication).profiles
+            val state = BrowserState(profiles.open(), profiles = false)
+            state.profileEdits = profiles.edits
+            var finished = false
+            try {
+                state.test {
+                    // Tests control the writer by draining explicitly. Anything queued
+                    // after the last drain is still waiting when this window finishes.
+                    state.finishEdits()
+                    state.close()
+                    finished = true
+                    withTimeout(5_000) { profiles.edits.awaitFinished() }
+                }
+            } finally {
+                if (!finished) state.close()
+            }
+        }
+
+    private fun BrowserState.openTabs(vararg names: String): List<Row> {
+        val ids = names.map { core.openUrl(side.spaceId, "https://$it.test/").id }
+        observe()
+        return ids.map { checkNotNull(side.item(it)) }
+    }
+
+    private suspend fun BrowserState.review(vararg rows: Row): CloseReview {
+        rows.forEach { toggleMark(it.id) }
+        showSelection()
+        reviewSelection(checkNotNull(sheet?.batch))
+        drain()
+        assertEquals(Card.ConfirmClose, sheet?.card)
+        return checkNotNull(sheet?.close)
+    }
+
+    @Test
+    fun finishingMovesThePickedTabsIntoTheFolderInSidebarOrder() = window { finish ->
+        val space = side.spaceId
+        val (left, middle, right) = openTabs("left", "middle", "right")
+        val folder = core.folderWithTabs(space, "", "Reading", emptyList())
+        core.splitTabs(left.id, right.id, true)
+        val grid = checkNotNull(core.layout(left.id)).gridId
+        observe()
+        val picks = mutableListOf(right.pick(), left.pick())
+        place(TabBatch(space, picks), DropTarget.INSIDE, folder)
+        picks.clear()
+        finish()
+
+        val rows = core.workspace(space).rows
+        assertEquals(listOf(left.id, right.id), rows.filter { it.parentId == folder }.map { it.id })
+        assertEquals("", rows.single { it.id == middle.id }.parentId)
+        assertEquals(grid, core.layout(right.id)?.gridId)
+        assertTrue(tabs.isEmpty())
+    }
+
+    @Test
+    fun aQueuedRowMoveInvalidatesTheEntireLaterBatch() = window { finish ->
+        val space = side.spaceId
+        val other = core.createSpace("Travel")
+        val (left, right) = openTabs("left", "right")
+        place(left, space, DropTarget.SPACE, other)
+        place(TabBatch(space, listOf(left.pick(), right.pick())), DropTarget.ESSENTIALS, "")
+        finish()
+
+        assertEquals(listOf(left.id), core.workspace(other).rows.map { it.id })
+        assertEquals(listOf(right.id), core.workspace(space).rows.map { it.id })
+        assertTrue(core.sidebar().essentials.isEmpty())
+        assertTrue(tabs.isEmpty())
+    }
+
+    @Test
+    fun finishingAppliesTheReviewedCloseAndTheExactHistoryRestore() = window { finish ->
+        val space = side.spaceId
+        val (left, right, history, kept) = openTabs("left", "right", "history", "kept")
+        core.closeTab(history.id)
+        core.splitTabs(left.id, right.id, true)
+        observe()
+        select(kept.id)
+        val token = core.savedTabs(space).single().token
+        val approved = review(left, right)
+
+        closeSelection(approved)
+        restore()
+        restore(token)
+        finish()
+
+        val restored = core.workspace(space).rows
+        assertEquals(listOf(history.url, kept.url), restored.map { it.url })
+        assertNotEquals(history.id, restored.first().id)
+        assertEquals(kept.id, core.preferences().selectedTab)
+        assertTrue(tabs.isEmpty())
+        assertEquals("", selected)
+        assertNull(layout)
+
+        // The unbound undo stayed in the old window. The reviewed close
+        // produced one undo entry for the split and consumed neither pane.
+        assertEquals(setOf(left.url, right.url), core.savedTabs(space).map { it.url }.toSet())
+        val reopened = core.reopen(space)
+        val layout = checkNotNull(core.layout(reopened.id))
+        assertTrue(layout.dividers.single().vertical)
+        assertEquals(
+            // Each undo places its tabs before the same surviving neighbor.
+            listOf(history.url, left.url, right.url, kept.url),
+            core.workspace(space).rows.map { it.url },
+        )
+        assertThrows(LabException.NoClosed::class.java) { core.reopen(space) }
+    }
+
+    private fun staleClose(change: BrowserState.(Row, Row) -> Unit) = window { finish ->
+        val space = side.spaceId
+        val (left, right) = openTabs("left", "right")
+        closeSelection(review(left, right))
+        change(left, right)
+        finish()
+
+        assertEquals(setOf(left.id, right.id), core.workspace(space).rows.map { it.id }.toSet())
+        assertTrue(core.savedTabs(space).isEmpty())
+    }
+
+    @Test
+    fun navigationAfterConfirmationInvalidatesTheEntireQueuedClose() = staleClose { left, _ ->
+        core.navigate(left.id, left.navigationId, "https://changed.test/")
+    }
+
+    @Test
+    fun movingATabAfterConfirmationInvalidatesTheEntireQueuedClose() = staleClose { left, right ->
+        core.placeRow(left.id, left.positionId, side.spaceId, DropTarget.AFTER, right.id)
+    }
+
+    @Test
+    fun aConsumedHistoryTokenCannotRestoreAnotherClosedTabAfterFinish() = window { finish ->
+        val space = side.spaceId
+        val (other, chosen) = openTabs("other", "chosen")
+        core.closeTab(other.id)
+        core.closeTab(chosen.id)
+        observe()
+        val token = core.savedTabs(space).single { it.url == chosen.url }.token
+        restore(token)
+        val newer = core.restoreTab(space, token)
+        finish()
+
+        assertEquals(listOf(newer.id), core.workspace(space).rows.map { it.id })
+        assertEquals(other.url, core.savedTabs(space).single().url)
+        assertTrue(tabs.isEmpty())
+    }
+
+    @Test
+    fun aQuickUndoFocusesTheTabEvenWhenItsCloseIsStillQueued() = window {
+        val (left, right) = openTabs("left", "right")
+        select(left.id)
+        drain()
+        closeTab(left.id)
+        restore()
+        drain()
+
+        val restored = side.rows.single { it.url == left.url }
+        assertNotEquals(left.id, restored.id)
+        assertEquals(restored.id, selected)
+        assertEquals(restored.url, current?.url)
+        assertNotNull(side.item(right.id))
+    }
+
+    @Test
+    fun aLiveRestoreKeepsTheSheetOpenedWhileItsWriteWaited() = window {
+        val space = side.spaceId
+        val (closed) = openTabs("closed")
+        core.closeTab(closed.id)
+        observe()
+        restore(core.savedTabs(space).single().token)
+        show(Card.New)
+        val newer = checkNotNull(sheet)
+        drain()
+
+        assertSame(newer, sheet)
+        assertEquals(closed.url, side.rows.single().url)
+        assertEquals("", selected)
+        assertTrue(tabs.isEmpty())
+    }
+}

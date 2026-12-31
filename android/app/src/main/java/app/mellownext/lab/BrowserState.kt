@@ -174,6 +174,7 @@ internal class BrowserState(
         private set
 
     private var sheetChanges = 0L
+    private var paneChanges = 0L
     private var shownSheet by mutableStateOf<Sheet?>(null)
     var sheet: Sheet?
         get() = shownSheet
@@ -1053,6 +1054,7 @@ internal class BrowserState(
 
     fun focus(id: String) {
         if (id == selected || id !in panes || id !in tabs) return
+        paneChanges++
         current?.exitFullscreen()
         abortSwitch()
         selected = id
@@ -1297,13 +1299,22 @@ internal class BrowserState(
     fun restore(token: String? = null) {
         val space = side.spaceId
         dismiss()
-        queue {
-            val visit =
-                withContext(io) {
-                    if (token == null) core.reopen(space) else core.restoreTab(space, token)
-                }
-            update()
-            if (side.spaceId == space) select(visit.id)
+        val changes = spaceChanges
+        val sheets = sheetChanges
+        // A close just ahead of Undo can change selected as it finishes.
+        // Only a later gesture should prevent the restored tab taking focus.
+        val focused = paneChanges
+        accept(WindowEdit.Restore(space, token)) { id ->
+            observe()
+            if (
+                foreground &&
+                    !side.locked &&
+                    side.spaceId == space &&
+                    spaceChanges == changes &&
+                    sheetChanges == sheets &&
+                    paneChanges == focused
+            )
+                select(id)
         }
     }
 
@@ -1322,15 +1333,11 @@ internal class BrowserState(
     fun closeSelection(review: CloseReview) {
         if (sheet?.close != review || side.locked || review.space != side.spaceId) return
         dismiss()
-        queue {
-            if (side.locked || review.space != side.spaceId) return@queue
-            withContext(io) { core.closeSelected(review) }
-            // Reconcile before dropping the selected ID so a draft stays on screen.
+        val space = review.space
+        accept(WindowEdit.CloseSelection(review)) {
+            // Reconciliation keeps drafts and prunes the closed tabs from the selection.
             observe()
-            if (!side.locked && review.space == side.spaceId) {
-                selection.clear()
-                save()
-            }
+            if (!side.locked && space == side.spaceId) save()
         }
     }
 
@@ -1404,15 +1411,11 @@ internal class BrowserState(
     }
 
     fun place(batch: TabBatch, placement: DropTarget, anchor: String) {
-        editTabs(batch.space, { placeTabs(batch.space, batch.tabs, placement, anchor) }) {
-            revealRow(batch.tabs.first().id)
-        }
+        acceptPlacement(WindowEdit.PlaceTabs(batch.space, batch.tabs, placement, anchor))
     }
 
     fun place(item: Row, space: String, placement: DropTarget, anchor: String) {
-        editTabs(space, { placeRow(item.id, item.positionId, space, placement, anchor) }) {
-            revealRow(item.id)
-        }
+        acceptPlacement(WindowEdit.PlaceRow(space, item.id, item.positionId, placement, anchor))
     }
 
     fun mutate(block: Session.() -> Unit) {
