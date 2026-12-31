@@ -147,11 +147,11 @@ private struct TabCommands: View {
       browser.sheet = .move(TabPickup(item, in: side))
     }
     Menu("Reorder", systemImage: "arrow.up.arrow.down") {
-      Button("Move up", systemImage: "arrow.up") { browser.edit(.moveUp, item.id) }
-      Button("Move down", systemImage: "arrow.down") { browser.edit(.moveDown, item.id) }
+      Button("Move up", systemImage: "arrow.up") { browser.moveRelative(.moveUp, item, in: side.spaceId) }
+      Button("Move down", systemImage: "arrow.down") { browser.moveRelative(.moveDown, item, in: side.spaceId) }
       if item.depth > 0 {
         Button("Move out of folder", systemImage: "arrow.turn.up.left") {
-          browser.edit(.outdent, item.id)
+          browser.moveRelative(.outdent, item, in: side.spaceId)
         }
       }
     }

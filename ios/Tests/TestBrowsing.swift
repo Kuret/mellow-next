@@ -440,6 +440,7 @@ func exerciseBrowser() async throws {
   try await exerciseSplitFocus()
   try await exerciseAddressTarget()
   try await exerciseQueuedRename()
+  try await exerciseQueuedRelativeMove()
   try await exerciseNewTabSpace()
   try await exerciseTabPositions()
   try await exerciseSeenSplits()
@@ -1421,6 +1422,52 @@ private func exerciseQueuedRename() async throws {
   precondition(session.workspace(space: space).spaceName == "Original Space")
   precondition(browser.side.spaceId == other && browser.side.spaceName == "Other")
   precondition(browser.selected == otherTab && browser.active === active && browser.message == nil)
+}
+
+@MainActor
+private func exerciseQueuedRelativeMove() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
+  let space = session.sidebar().spaceId
+  let first = try session.perform(action: .newFolder, selected: space, value: "Trail")
+  let second = try session.perform(action: .newFolder, selected: space, value: "Maps")
+  let tab = try session.openUrl(space: space, url: "https://lake.test/").id
+  let other = try session.openUrl(space: space, url: "https://ridge.test/").id
+  try session.relocate(item: tab, placement: .inside, anchor: first)
+
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  browser.select(tab)
+  await browser.drain()
+  let draft = browser.active!
+  draft.input()
+  browser.mark(browser.side.item(other)!)
+
+  let displayed = browser.side.item(tab)!
+  precondition(displayed.parentId == first)
+  browser.moveRelative(.outdent, displayed, in: space)
+  try session.relocate(item: tab, placement: .inside, anchor: second)
+  let changed = session.workspace(space: space).item(tab)!
+  precondition(changed.parentId == second && changed.positionId != displayed.positionId)
+  await browser.drain()
+
+  precondition(browser.message != nil)
+  precondition(session.workspace(space: space).item(tab)?.positionId == changed.positionId)
+  let fresh = browser.side.item(tab)!
+  precondition(fresh.parentId == second && fresh.positionId == changed.positionId)
+  precondition(browser.selected == tab && browser.active === draft && draft.edited)
+  precondition(browser.marked == [other])
+
+  browser.message = nil
+  browser.moveRelative(.outdent, fresh, in: space)
+  await browser.drain()
+
+  let moved = session.workspace(space: space).item(tab)!
+  precondition(moved.parentId.isEmpty && moved.positionId != fresh.positionId)
+  precondition(browser.message == nil && browser.side.item(tab)?.positionId == moved.positionId)
+  precondition(browser.selected == tab && browser.active === draft && draft.edited)
+  precondition(browser.marked == [other])
 }
 
 // A New tab editor keeps the Space it opened in. A peer can move the page

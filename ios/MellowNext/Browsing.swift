@@ -626,6 +626,12 @@ final class Browsing {
     }
   }
 
+  func moveRelative(_ action: Action, _ row: Row, in space: String) {
+    let item = row.id
+    let position = row.positionId
+    write { try $0.moveRelative(action: action, item: item, position: position, sourceSpace: space) }
+  }
+
   func openRename(space: Bool, target: String) {
     guard let ticket = renameTicket(space: space, target: target) else { return }
     // The last rendered sidebar can predate an edit already in the session.
