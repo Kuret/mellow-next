@@ -4903,7 +4903,7 @@ def exercise_address_close(root, mixed):
             # Both Copy commands use only this test's private display.
             def copied_address():
                 return sp.run(
-                    ["wl-paste", "--no-newline"], capture_output=True, timeout=4,
+                    ["wl-paste", "--no-newline"], capture_output=True, timeout=4, check=False,
                 ).stdout
 
             key("l")
