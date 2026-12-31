@@ -544,6 +544,19 @@ In [two runs on Hyprland](BUILD.md#time-sync-through-a-renderer-restart), five w
 
 The panel clock starts at the kill signal. The reload clock starts just before the shortcut. The test site recorded the request. The panel and page times are upper bounds from the first matching capture. The widest gap between a miss and a match was 64 ms. Gecko started with a fresh uBlock Origin installation. A returning user with saved site data can see different startup times.
 
+The longer runs used build `718be1be5b13` from the private downloads page. Each run covered 10,000 edits and 1,000 forced helper restarts. Two or five windows took turns sending edits on one Linux machine. The tests used the same simulated 100–150 ms round trip as the shorter runs. Several runs overlapped.
+
+| Engine | Windows | Sidebar p95 | Slowest sidebar | Crash panel p95 | Reload to request p95 | Reload to page p95 | Reloads of at least 1 s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Chromium | 2 | 171.30 ms | 204.69 ms | 151.71 ms | 497.95 ms | 566.27 ms | 0 |
+| Chromium | 5 | 197.76 ms | 224.73 ms | 179.77 ms | 499.16 ms | 568.16 ms | 0 |
+| Gecko | 2 | 177.97 ms | 219.18 ms | 200.93 ms | 2,830.34 ms | 2,985.29 ms | 1,000 |
+| Gecko | 5 | 200.13 ms | 241.36 ms | 199.39 ms | 2,768.58 ms | 2,929.37 ms | 1,000 |
+
+Every edit appeared on all the other sidebars within one second. Each reload used a distinct page color. The last column counts reloads for which the first capture showing that color took at least one second. The widest gap between a miss and a match was under 77 ms for the reloaded page and under 85 ms for the crash panel. We checked the sender, action order and every window’s timing in the saved traces. A capture does not show when a physical display refreshed.
+
+Two earlier Chromium runs used a desktop build made before packaging. Each covered 10,000 edits and 1,000 forced helper restarts. The slowest receiving sidebar took 248.46 ms with two windows and 302.29 ms with five. In the five-window run, the slowest reload took 4.54 s. The test site received that request 4.44 s after the shortcut. These runs overlapped other tests and builds.
+
 In a separate [Linux test with saved profiles](../crates/host/tests/web/saved_start.rs), the median time from launching Gecko to receiving the first page frame was 2.00 seconds after a brief first visit and 1.13 seconds after a 75-second first visit. The test reopened each of eight profiles three times. All visits loaded the ordinary script, blocked the ad script and hid the ad slot. The test measured frames at the host, before display. It did not identify which cache made the difference.
 
 #### From a gesture to a visible edit
