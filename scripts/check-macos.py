@@ -151,8 +151,11 @@ def check(app, found, tabs=False, limit=None):
     included = [name for name, present in found.items() if present]
     print(f"{label} · {platform.platform()}")
     print("This build includes " + (", ".join(included) or "no engines") + ".")
+    checks = plan(found, tabs)
+    if any(args[0] == COMPARISON and not skip for _, args, _, skip in checks):
+        print("Keep the Mac unlocked and the comparison window in front.")
     results = []
-    for name, args, default, skip in plan(found, tabs):
+    for name, args, default, skip in checks:
         if skip:
             results.append(("SKIP", name, skip))
             continue

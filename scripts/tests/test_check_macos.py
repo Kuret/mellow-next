@@ -127,6 +127,7 @@ class CheckMac(unittest.TestCase):
         self.assertEqual(self.calls(), [RENDERERS, TABS, SITES, CHROMIUM, GECKO, THREE])
         self.assertIn("Mellow Next 1.2.3 · 0123456789ab", output)
         self.assertIn("This build includes Chromium, Gecko, WebKit.", output)
+        self.assertIn("Keep the Mac unlocked", output)
         self.assertIn(f"Report for {CHROMIUM}", output)
         self.assertTrue(output.endswith("6 passed, 0 failed, 0 skipped\n"), output)
         homes = set()
@@ -144,6 +145,7 @@ class CheckMac(unittest.TestCase):
         status, output = self.run_checks()
         self.assertEqual(status, 0, output)
         self.assertEqual(self.calls(), [ENGINES])
+        self.assertNotIn("Keep the Mac unlocked", output)
         for skipped in [
             "Renderer restrictions: this build doesn’t include Gecko",
             "WebKit tabs: this build doesn’t include WebKit",

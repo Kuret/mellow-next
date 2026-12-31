@@ -65,7 +65,7 @@ From the same Terminal window, run the checks while signed in to the Mac desktop
 python3 scripts/check-macos.py "/path/to/Mellow Next.app"
 ```
 
-The command runs the checks available in this build. With both Chromium and Gecko, it includes the [renderer check](BUILD.md#check-renderer-restrictions). A WebKit build adds the site data check and a comparison at 100% zoom with each available engine. With both Chromium and Gecko present, it also compares all three engines together. If the build includes WebKit tabs, the command also runs the WebKit tabs check. Keep the test window in front while the comparison runs. The checks use temporary browser data and local pages. They don’t need a relay.
+The command runs the checks available in this build. With both Chromium and Gecko, it includes the [renderer restrictions check](BUILD.md#check-renderer-restrictions). A WebKit build adds the site data check and a comparison at 100% zoom with each available engine. With both Chromium and Gecko, it also compares all three engines together. If the build includes WebKit tabs, the command also runs the WebKit tabs check. If a comparison runs, keep the Mac unlocked and the comparison window in front. WebKit can miss hover events when the Mac is locked. The checks use temporary browser data and local pages. They don’t need a relay.
 
 Copy the printed version, the summary and the first error from any failed check. **SKIP** means the build lacks a required engine or WebKit tabs aren’t enabled. The command reports a failure if any check fails or times out. To rerun one WebKit check, use the commands below.
 
