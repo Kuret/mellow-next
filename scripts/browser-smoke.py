@@ -8044,7 +8044,7 @@ def exercise_session_lock(root, mixed):
                     leave()
                     while renderer_children(first, binary) != earlier:
                         assert time.monotonic() < deadline, (
-                            "A parked protected page outlived the lock "
+                            "A background protected page outlived the lock "
                             "while New tab was saving."
                         )
                         time.sleep(0.05)
@@ -8064,7 +8064,7 @@ def exercise_session_lock(root, mixed):
 
             parked_closes(session.lock)
             parked_closes(right.focus)
-            print("A waiting New tab did not keep a parked protected Space open.")
+            print("A waiting New tab did not keep a background protected Space open.")
 
 
 def exercise_protected(root, mixed):

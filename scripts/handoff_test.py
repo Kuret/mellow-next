@@ -62,7 +62,7 @@ def unsent(root, before):
         raise AssertionError("Unexpected offline edit", rows[-1], mine)
     for store in [root / "wine/drive_c/Profile1", *(root / f"store-{n}" for n in range(2, 5))]:
         if any(other == op for _, other, _, _ in journal(store)):
-            raise AssertionError("The offline edit left Swift", store.name, op)
+            raise AssertionError("The offline edit reached another client", store.name, op)
     return rows[-1]
 
 

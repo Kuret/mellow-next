@@ -144,7 +144,7 @@ class JournalAgreement(unittest.TestCase):
             with self.subTest("already on another client", client=client):
                 before = self.disconnect(13)
                 self.change(client, "INSERT INTO journal VALUES ('op-14', 14, NULL, NULL)")
-                self.rejects_offline("The offline edit left Swift", before)
+                self.rejects_offline("The offline edit reached another client", before)
 
     def test_rejects_another_operation_or_place_after_reconnect(self):
         edit = (None, "op-14", 1, None)
