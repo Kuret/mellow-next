@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -127,6 +128,42 @@ def extract_linux(destination, archive):
                 subprocess.run(["wineserver", "-w"], env=env, timeout=15, check=True)
 
 
+def check_window(env, browser, helper):
+    # Cargo can put test binaries in a hashed build directory. Ask for
+    # the actual executable and run it in a copy of the package layout.
+    output = subprocess.check_output(
+        [
+            "cargo", "test", "--locked", "-p", "mellow-desktop", "--bin", "mellow-desktop",
+            "--features", "windows-ladybird,windows-ubo", "--no-run",
+            "--message-format=json-render-diagnostics",
+        ],
+        cwd=ROOT, env=env,
+    )
+    (test,) = (
+        Path(entry["executable"])
+        for line in output.splitlines()
+        if (entry := json.loads(line)).get("executable")
+        and entry["target"]["name"] == "mellow-desktop"
+        and entry["profile"]["test"]
+    )
+    name = "browser::installed_ladybird::menu_opens_a_regular_ladybird_tab"
+    with tempfile.TemporaryDirectory() as work:
+        folder = Path(work)
+        program = shutil.copyfile(test, folder / "mellow-desktop.exe")
+        shutil.copyfile(helper, folder / helper.name)
+        stage(browser.parent.parent, folder / "ladybird")
+        env.pop("MELLOW_LADYBIRD_RUNTIME", None)
+        env.pop("MELLOW_LADYBIRD_BROWSER", None)
+        result = subprocess.run(
+            [program, "--exact", name, "--ignored", "--nocapture", "--test-threads=1"],
+            cwd=ROOT, env=env, stdout=subprocess.PIPE,
+        )
+        sys.stdout.buffer.write(result.stdout)
+        result.check_returncode()
+        if b"test result: ok. 1 passed" not in result.stdout:
+            raise RuntimeError("The Ladybird window check did not run.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -162,26 +199,16 @@ def main():
     log = ["--features", "fixture-log"] if args.github_runner else []
     cargo("build", "--locked", "-p", "mellow-ladybird-browser", *log)
     helper = target / "debug" / "mellow-ladybird-browser.exe"
+    if args.window:
+        check_window(env, browser, helper)
+        return
     if args.github_runner:
         # Exercise exactly the subset and relative lookup used by the ZIP.
-        if args.window:
-            # Cargo runs the desktop test binary out of debug/deps.
-            helper = Path(shutil.copyfile(helper, helper.parent / "deps" / helper.name))
         stage(browser.parent.parent, helper.parent / "ladybird")
         env.pop("MELLOW_LADYBIRD_RUNTIME", None)
         env.pop("MELLOW_LADYBIRD_BROWSER", None)
     else:
         env["MELLOW_LADYBIRD_RUNTIME"] = str(browser)
-    if args.window:
-        if not args.github_runner:
-            env["MELLOW_LADYBIRD_BROWSER"] = str(helper)
-        cargo(
-            "test", "--locked", "-p", "mellow-desktop", "--bin", "mellow-desktop",
-            "--features", "windows-ladybird,windows-ubo", "--",
-            "--exact", "browser::installed_ladybird::menu_opens_a_regular_ladybird_tab",
-            "--ignored", "--nocapture", "--test-threads=1",
-        )
-        return
     env["MELLOW_LADYBIRD_BROWSER"] = str(helper)
     cargo(
         "test",

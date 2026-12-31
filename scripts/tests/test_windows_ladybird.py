@@ -1,7 +1,9 @@
 import hashlib
 import io
+import json
 import os
 import runpy
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +20,8 @@ class WindowsLadybird(unittest.TestCase):
             patch.dict(alpha["RUNTIME"], {"bin/ladybird.exe": hashlib.sha256(data).hexdigest()}, clear=True),
             patch.dict(os.environ, MELLOW_LADYBIRD_BROWSER="untrusted", MELLOW_LADYBIRD_RUNTIME="untrusted"),
             patch("sys.argv", ["windows-ladybird.py", "--github-runner", "--window"]),
+            patch("subprocess.check_output") as build,
+            patch("sys.stdout"),
             patch("subprocess.run") as run,
         ):
             root = Path(work)
@@ -25,19 +29,40 @@ class WindowsLadybird(unittest.TestCase):
             browser.parent.mkdir(parents=True)
             browser.write_bytes(data)
             debug = root / "target/debug"
-            deps = debug / "deps"
-            deps.mkdir(parents=True)
+            program = debug / "build/mellow-desktop/123/out/mellow_desktop-123.exe"
+            program.parent.mkdir(parents=True)
+            program.write_bytes(b"desktop test")
+            build.return_value = b'{"reason":"compiler-artifact","executable":null}\n' + json.dumps({
+                "target": {"name": "mellow-desktop"},
+                "profile": {"test": True},
+                "executable": str(program),
+            }).encode()
             helper = debug / "mellow-ladybird-browser.exe"
             helper.write_bytes(b"helper")
+
+            def execute(args, **kwargs):
+                if args[0] == "cargo":
+                    return
+                app = Path(args[0])
+                self.assertEqual(app.read_bytes(), b"desktop test")
+                self.assertEqual((app.parent / helper.name).read_bytes(), b"helper")
+                self.assertEqual((app.parent / "ladybird/bin/ladybird.exe").read_bytes(), data)
+                return subprocess.CompletedProcess(args, 0, stdout=b"test result: ok. 1 passed")
+
+            run.side_effect = execute
             with patch.dict(alpha["main"].__globals__, ROOT=root, install=lambda: browser):
                 alpha["main"]()
-            self.assertEqual((deps / helper.name).read_bytes(), b"helper")
-            self.assertEqual((deps / "ladybird/bin/ladybird.exe").read_bytes(), data)
+            self.assertIn("--no-run", build.call_args.args[0])
+            self.assertIn("mellow-desktop", build.call_args.args[0])
             call = run.call_args
-            self.assertIn("mellow-desktop", call.args[0])
+            self.assertFalse(Path(call.args[0][0]).exists())
             self.assertIn("browser::installed_ladybird::menu_opens_a_regular_ladybird_tab", call.args[0])
             self.assertNotIn("MELLOW_LADYBIRD_BROWSER", call.kwargs["env"])
             self.assertNotIn("MELLOW_LADYBIRD_RUNTIME", call.kwargs["env"])
+            run.side_effect = None
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=b"test result: ok. 0 passed")
+            with self.assertRaisesRegex(RuntimeError, "did not run"):
+                alpha["check_window"]({}, browser, helper)
 
     def test_stage_only_the_files_used_by_the_packaged_browser(self):
         files = alpha["RUNTIME"]
