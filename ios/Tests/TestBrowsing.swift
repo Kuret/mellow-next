@@ -443,6 +443,7 @@ func exerciseBrowser() async throws {
   try await exerciseNewTabSpace()
   try await exerciseTabPositions()
   try await exerciseSeenSplits()
+  try await exerciseSeenFolderSplits()
   try await exerciseInPageHistory()
   try await exerciseSiteIcons()
   try await exercisePageLinks()
@@ -610,7 +611,7 @@ func exerciseReconnectSplit(directory: String, profile: String) async throws {
       if side.pending == 0 && side.conflicts == 0 && matches(side) { return side }
       Thread.sleep(forTimeInterval: 0.01)
     } while ProcessInfo.processInfo.systemUptime < deadline
-    preconditionFailure("Timed out during split reconnect (\(step)).")
+    preconditionFailure("Timed out during the split reconnect (\(step)).")
   }
 
   let first = refreshed("first tab") {
@@ -4212,7 +4213,7 @@ private func exerciseUploadReview() async throws {
 }
 @MainActor
 private func openMove(_ id: String, in window: Browsing) {
-  window.sheet = .move(TabPickup(window.side.item(id)!, in: window.side.spaceId))
+  window.sheet = .move(TabPickup(window.side.item(id)!, in: window.side))
 }
 
 /// A split made after pickup survives a move that would take a tab out of it.
@@ -4235,11 +4236,11 @@ private func exerciseSeenSplits() async throws {
   browser.refresh()
 
   let trips = session.workspace(space: work).item(folder)!
-  let early = TabPickup(browser.side.item(a)!, in: home)
+  let early = TabPickup(browser.side.item(a)!, in: browser.side)
   browser.mark(browser.side.item(a)!)
   let marked = browser.selectionPickup!
   browser.resetSelection()
-  precondition(early.originalGrid.isEmpty && marked.picks.count == 1)
+  precondition(early.originalGrids.isEmpty && marked.picks.count == 1)
   // Split in the core to stand in for another device. The position stays the
   // same, so only the split identity can reject these moves.
   try session.splitTabs(first: a, second: b, stacked: false)
@@ -4272,8 +4273,8 @@ private func exerciseSeenSplits() async throws {
   precondition(session.layout(tab: a)?.gridId == grid.gridId)
 
   // A later swap keeps the split's identity. The user can still take the tab out.
-  let seen = TabPickup(browser.side.item(a)!, in: home)
-  precondition(seen.originalGrid == grid.gridId)
+  let seen = TabPickup(browser.side.item(a)!, in: browser.side)
+  precondition(seen.originalGrids == [grid.gridId] && seen.pick == browser.side.item(a)!.pick)
   let current = session.layout(tab: a)!
   browser.swapPane(current, tab: a)
   await browser.drain()
@@ -4283,6 +4284,80 @@ private func exerciseSeenSplits() async throws {
   precondition(browser.message == nil && session.layout(tab: b) == nil)
   precondition(session.workspace(space: work).item(a)?.parentId == folder)
   precondition(browser.side.item(b) != nil)
+}
+
+/// A folder carries the splits of every tab below it, folded or not.
+/// A split made after pickup keeps the folder in its Space until the user picks it up again.
+@MainActor
+private func exerciseSeenFolderSplits() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let home = browser.side.spaceId
+  let work = try session.createSpace(title: "Work")
+  let trips = try session.perform(action: .newFolder, selected: work, value: "Trips")
+  let pack = try session.perform(action: .newFolder, selected: home, value: "Pack")
+  let inner = try session.perform(action: .newFolder, selected: home, value: "Maps")
+  try session.relocate(item: inner, placement: .inside, anchor: pack)
+  var tabs: [String] = []
+  for (name, parent) in [("a", pack), ("b", pack), ("c", inner), ("d", "")] {
+    let id = try session.openUrl(space: home, url: "https://lake.test/\(name)").id
+    if !parent.isEmpty { try session.relocate(item: id, placement: .inside, anchor: parent) }
+    tabs.append(id)
+  }
+  let (a, b, c, d) = (tabs[0], tabs[1], tabs[2], tabs[3])
+  browser.folded = [pack, inner]
+  browser.refresh()
+
+  let target = session.workspace(space: work).item(trips)!
+  let early = TabPickup(browser.side.item(pack)!, in: browser.side)
+  precondition(early.folder && early.originalGrids.isEmpty && early.tabs.isEmpty)
+  // Split in the core to stand in for another device. One split stays inside
+  // the folder and one reaches a tab outside it. Leaving the Space ends both.
+  try session.splitTabs(first: a, second: b, stacked: false)
+  try session.splitTabs(first: c, second: d, stacked: true)
+  let within = session.layout(tab: a)!
+  let across = session.layout(tab: c)!
+  precondition(session.workspace(space: home).item(pack)?.positionId == early.originalPosition)
+  let moves: [@MainActor () -> Void] = [
+    { browser.move(early, .space, work) },
+    { browser.move(early, to: target, in: work) },
+  ]
+  for move in moves {
+    browser.message = nil
+    move()
+    await browser.drain()
+    precondition(browser.message != nil)
+    for seen in [within, across] {
+      let now = session.layout(tab: seen.panes[0].tab)
+      precondition(now?.gridId == seen.gridId && now?.revision == seen.revision)
+    }
+    precondition(browser.side.item(pack)?.positionId == early.originalPosition)
+    precondition(browser.side.item(c)?.parentId == inner)
+    precondition(session.workspace(space: work).rows.map(\.id) == [trips])
+  }
+
+  // The folded rows still give one ID per split.
+  precondition(browser.folded == [pack, inner])
+  let fresh = TabPickup(browser.side.item(pack)!, in: browser.side)
+  precondition(fresh.originalPosition == early.originalPosition)
+  precondition(fresh.originalGrids.count == 2)
+  precondition(Set(fresh.originalGrids) == [within.gridId, across.gridId])
+  precondition(fresh.pick.gridIds == fresh.originalGrids)
+  precondition(fresh.excludes(in: browser.side) == [pack, inner, a, b, c])
+  var drag = TabDragSession()
+  let data = drag.begin(browser.side.item(pack)!, in: browser.side)
+  precondition(drag.claim(data, for: drag.pickup!.token)?.originalGrids == fresh.originalGrids)
+
+  browser.message = nil
+  browser.move(fresh, to: target, in: work)
+  await browser.drain()
+  let moved = session.workspace(space: work)
+  precondition(browser.message == nil && browser.side.item(pack) == nil)
+  precondition(moved.item(pack)?.parentId == trips && moved.item(c)?.parentId == inner)
+  precondition(session.layout(tab: d) == nil && browser.side.item(d) != nil)
 }
 
 @MainActor
@@ -4298,16 +4373,16 @@ private func exerciseTabPositions() async throws {
   let second = try session.openUrl(space: space, url: "https://ridge.test/wiki")
   browser.refresh()
   let row = browser.side.item(link.id)!
-  let pickup = TabPickup(row, in: space)
-  precondition(pickup.token != TabPickup(row, in: space).token)
+  let pickup = TabPickup(row, in: browser.side)
+  precondition(pickup.token != TabPickup(row, in: browser.side).token)
   precondition(
     pickup.choices(in: browser.side, for: .inside, matching: "trail").map(\.id) == [folder])
   precondition(
     pickup.choices(in: browser.side, for: .after, matching: "Wiki").map(\.id) == [second.id])
   var drag = TabDragSession()
-  let first = drag.begin(row, in: space)
+  let first = drag.begin(row, in: browser.side)
   let expired = drag.pickup!.token
-  let data = drag.begin(row, in: space)
+  let data = drag.begin(row, in: browser.side)
   let ticket = drag.pickup!.token
   precondition(String(data: data, encoding: .utf8) == ticket.uuidString)
   precondition(drag.claim(first, for: expired) == nil)
@@ -4330,14 +4405,14 @@ private func exerciseTabPositions() async throws {
   await browser.drain()
   precondition(browser.side.item(link.id)?.parentId == folder && !browser.folded.contains(folder))
   precondition(!pickup.current(in: browser.side))
-  let subtree = TabPickup(parent, in: space)
+  let subtree = TabPickup(parent, in: browser.side)
   precondition(
     subtree.choices(in: browser.side, for: .before, matching: "").map(\.id) == [second.id])
   browser.place(subtree, .after, link.id)
   browser.place(pickup, .after, second.id)
   await browser.drain()
   precondition(browser.side.item(link.id)?.parentId == folder)
-  let renewed = TabPickup(browser.side.item(link.id)!, in: space)
+  let renewed = TabPickup(browser.side.item(link.id)!, in: browser.side)
   browser.place(renewed, .after, second.id)
   await browser.drain()
   precondition(browser.side.rows.map(\.id) == [folder, second.id, link.id])

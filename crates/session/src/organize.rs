@@ -169,22 +169,18 @@ impl Session {
         )
     }
 
-    /// Like `place_row`, but a tab does not leave a split the user never saw.
-    /// `grid_id` comes from the same row as `position_id`. Changes within that
-    /// split are harmless, and so is any move that keeps the split together.
+    /// A move may remove a pane only from a split shown at pickup.
     pub fn place_seen_row(
         &self,
-        item: String,
-        position_id: String,
-        grid_id: String,
+        source: TabPick,
         source_space: String,
         placement: DropTarget,
         anchor: String,
     ) -> Result<(), LabError> {
-        let expected = position_id.parse().map_err(|_| LabError::Changed)?;
-        let seen = SeenSplit::parse(&grid_id)?;
+        let expected = source.position_id.parse().map_err(|_| LabError::Changed)?;
+        let seen = SeenSplits::parse(&source.grid_ids)?;
         self.place(
-            item,
+            source.id,
             placement,
             anchor,
             Some((expected, space_id(&source_space)?)),
@@ -208,7 +204,7 @@ impl Session {
         let target = folder.id.parse().map_err(|_| LabError::Changed)?;
         let prior = source.position_id.parse().map_err(|_| LabError::Changed)?;
         let expected: Id = folder.position_id.parse().map_err(|_| LabError::Changed)?;
-        let seen = SeenSplit::parse(&source.grid_id)?;
+        let seen = SeenSplits::parse(&source.grid_ids)?;
         let at = Placement {
             parent: Parent::Folder(target),
             ..Placement::end(to)
@@ -242,29 +238,29 @@ impl Session {
     }
 }
 
-/// The split a row showed when the user picked it up, if any.
-struct SeenSplit(Option<Id>);
+struct SeenSplits(BTreeSet<Id>);
 
-impl SeenSplit {
-    fn parse(value: &str) -> Result<Self, LabError> {
-        if value.is_empty() {
-            return Ok(Self(None));
-        }
-        let grid = value.parse().map_err(|_| LabError::Changed)?;
-        Ok(Self(Some(grid)))
+impl SeenSplits {
+    fn parse(values: &[String]) -> Result<Self, LabError> {
+        values
+            .iter()
+            .map(|value| value.parse().map_err(|_| LabError::Changed))
+            .collect::<Result<_, _>>()
+            .map(Self)
     }
 
-    /// Compare the split's identity, not its revision. A resize or a swap on
-    /// another device should not cancel a move out of a split the user saw.
+    /// Resizing a split should not cancel a move the user chose from that split.
     fn allows(&self, model: &Model, id: Id, prior: Id, at: Placement) -> bool {
-        let unseen = model
-            .grids
-            .iter()
-            .any(|(grid, g)| Some(*grid) != self.0 && g.tree.contains(id));
-        !unseen
-            || !model
-                .preview_move(id, prior, at)
-                .is_ok_and(|preview| !preview.affected_splits.is_empty())
+        if model.grids.is_empty() {
+            return true;
+        }
+        // Keep ordinary validation errors (such as a cycle) on the normal edit path.
+        !model.preview_move(id, prior, at).is_ok_and(|preview| {
+            preview
+                .affected_splits
+                .iter()
+                .any(|grid| !self.0.contains(grid))
+        })
     }
 }
 
@@ -275,7 +271,7 @@ impl Session {
         placement: DropTarget,
         anchor: String,
         origin: Option<(Id, Id)>,
-        seen: Option<SeenSplit>,
+        seen: Option<SeenSplits>,
     ) -> Result<(), LabError> {
         let snap = self.visible_snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
@@ -679,14 +675,7 @@ mod tests {
     }
 
     fn place_seen(s: &Session, row: &Row, to: DropTarget, anchor: &str) -> Result<(), LabError> {
-        s.place_seen_row(
-            row.id.clone(),
-            row.position_id.clone(),
-            row.grid_id.clone(),
-            String::new(),
-            to,
-            anchor.into(),
-        )
+        s.place_seen_row(TabPick::from(row), String::new(), to, anchor.into())
     }
 
     fn row(s: &Session, id: &str) -> Row {
@@ -698,6 +687,62 @@ mod tests {
         s.open_url(String::new(), format!("https://{name}.test/"))
             .unwrap()
             .id
+    }
+
+    #[test]
+    fn a_seen_folder_does_not_take_a_tab_out_of_a_split_created_after_pickup() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let home = s.sidebar().space_id;
+        let work = s.create_space("Work".into()).unwrap();
+        let folder = s
+            .perform(Action::NewFolder, home.clone(), "Folder".into())
+            .unwrap();
+        let trips = s
+            .perform(Action::NewFolder, work.clone(), "Trips".into())
+            .unwrap();
+        let [a, b] = ["a", "b"].map(|name| open(&s, name));
+        s.relocate(a.clone(), DropTarget::Inside, folder.clone())
+            .unwrap();
+
+        let seen = row(&s, &folder);
+        assert!(seen.grid_id.is_empty());
+        s.split_tabs(a.clone(), b.clone(), false).unwrap();
+        // The split does not touch the folder's position, so that check passes.
+        assert_eq!(row(&s, &folder).position_id, seen.position_id);
+        let grid = s.layout(a.clone()).unwrap();
+        let before = s.client.snapshot();
+
+        // "Move to this Space" from the folder's menu.
+        assert!(matches!(
+            place_seen(&s, &seen, DropTarget::Space, &work),
+            Err(LabError::Changed)
+        ));
+        // A folder in the other Space from the same menu.
+        let side = s.workspace(work.clone());
+        let target = TabPick::from(side.rows.iter().find(|r| r.id == trips).unwrap());
+        assert!(matches!(
+            s.place_seen_in_folder(
+                TabPick::from(&seen),
+                home.clone(),
+                work.clone(),
+                target.clone()
+            ),
+            Err(LabError::Changed)
+        ));
+
+        let after = s.client.snapshot();
+        assert_eq!(after.model, before.model);
+        assert_eq!(after.pending, before.pending);
+        assert_eq!(s.layout(a.clone()).unwrap().revision, grid.revision);
+
+        let side = s.sidebar();
+        let refreshed = TabPick::in_sidebar(&row(&s, &folder), &side);
+        assert_eq!(refreshed.grid_ids, [grid.grid_id]);
+        s.place_seen_in_folder(refreshed, home, work.clone(), target)
+            .unwrap();
+        assert!(s.layout(a.clone()).is_none());
+        assert!(s.workspace(work).rows.iter().any(|r| r.id == a));
     }
 
     #[test]

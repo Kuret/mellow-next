@@ -79,9 +79,9 @@ class SelectionEditLifetimeTest {
         core.relocate(removed.id, DropTarget.ESSENTIALS, "")
         observe()
 
-        move(checkNotNull(side.item(left.id)), space, DropTarget.SPACE, other)
-        move(checkNotNull(side.item(added.id)), space, DropTarget.ESSENTIALS)
-        move(checkNotNull(side.item(removed.id)), space, DropTarget.SPACE, space)
+        move(side.pick(checkNotNull(side.item(left.id))), space, DropTarget.SPACE, other)
+        move(side.pick(checkNotNull(side.item(added.id))), space, DropTarget.ESSENTIALS)
+        move(side.pick(checkNotNull(side.item(removed.id))), space, DropTarget.SPACE, space)
         assertNotNull(core.layout(left.id))
         finish()
 
@@ -98,7 +98,7 @@ class SelectionEditLifetimeTest {
         val destination = core.createSpace("Travel")
         val (moved, companion) = openTabs("moved", "companion")
         assertNull(core.layout(moved.id))
-        move(moved, source, DropTarget.SPACE, destination)
+        move(moved.pick(), source, DropTarget.SPACE, destination)
         assertTrue(core.workspace(destination).rows.isEmpty())
 
         // Apply the layout edit directly to model a peer edit that has already arrived.
@@ -115,6 +115,55 @@ class SelectionEditLifetimeTest {
     }
 
     @Test
+    fun finishingKeepsANestedSplitAddedAfterCollapsedFolderPickup() = window { finish ->
+        val source = side.spaceId
+        val destination = core.createSpace("Travel")
+        val outer = core.folderWithTabs(source, "", "Projects", emptyList())
+        val inner = core.folderWithTabs(source, outer, "Notes", emptyList())
+        val (seenA, seenB, nested, companion) = openTabs("seen-a", "seen-b", "nested", "companion")
+        core.relocate(seenA.id, DropTarget.INSIDE, outer)
+        core.relocate(seenB.id, DropTarget.INSIDE, inner)
+        core.relocate(nested.id, DropTarget.INSIDE, inner)
+        core.splitTabs(seenA.id, seenB.id, false)
+        val existing = checkNotNull(core.layout(seenA.id))
+        observe()
+        collapse(outer)
+        collapse(inner)
+
+        show(Card.Tab, outer)
+        show(Card.Move, outer)
+        val pickup = checkNotNull(sheet?.pickup)
+        val outerRow = checkNotNull(side.item(outer))
+        assertEquals(outer, pickup.pick.id)
+        assertEquals(outerRow.positionId, pickup.pick.positionId)
+        assertEquals(listOf(existing.gridId), pickup.pick.gridIds)
+
+        move(pickup.pick, pickup.space, DropTarget.SPACE, destination)
+        assertTrue(core.workspace(destination).rows.isEmpty())
+
+        // Apply the layout edit directly to model a peer edit that has already arrived.
+        core.splitTabs(nested.id, companion.id, false)
+        val added = checkNotNull(core.layout(nested.id))
+        pickup.pick.gridIds = listOf(existing.gridId, added.gridId)
+        assertEquals(
+            outerRow.positionId,
+            core.workspace(source).rows.single { it.id == outer }.positionId,
+        )
+        finish()
+
+        assertEquals(added, core.layout(nested.id))
+        assertEquals(added.gridId, core.layout(companion.id)?.gridId)
+        assertEquals(existing, core.layout(seenA.id))
+        assertEquals(existing.gridId, core.layout(seenB.id)?.gridId)
+        assertTrue(core.workspace(destination).rows.isEmpty())
+        val rows = core.workspace(source).rows
+        assertEquals("", rows.single { it.id == outer }.parentId)
+        assertEquals(outer, rows.single { it.id == inner }.parentId)
+        assertEquals(inner, rows.single { it.id == nested.id }.parentId)
+        assertTrue(tabs.isEmpty())
+    }
+
+    @Test
     fun finishingRejectsMenuMovesIfTheirSourcesMoved() = window { finish ->
         val space = side.spaceId
         val other = core.createSpace("Travel")
@@ -123,9 +172,9 @@ class SelectionEditLifetimeTest {
         core.relocate(removed.id, DropTarget.ESSENTIALS, "")
         observe()
 
-        move(away, space, DropTarget.SPACE, other)
-        move(added, space, DropTarget.ESSENTIALS)
-        move(checkNotNull(side.item(removed.id)), space, DropTarget.SPACE, space)
+        move(away.pick(), space, DropTarget.SPACE, other)
+        move(added.pick(), space, DropTarget.ESSENTIALS)
+        move(checkNotNull(side.item(removed.id)).pick(), space, DropTarget.SPACE, space)
         core.relocate(away.id, DropTarget.INSIDE, folder)
         core.relocate(added.id, DropTarget.INSIDE, folder)
         core.relocate(removed.id, DropTarget.SPACE, other)
@@ -142,11 +191,11 @@ class SelectionEditLifetimeTest {
         val space = side.spaceId
         val other = core.createSpace("Travel")
         val (tab) = openTabs("tab")
-        move(tab, other, DropTarget.ESSENTIALS)
+        move(tab.pick(), other, DropTarget.ESSENTIALS)
         drain()
         assertEquals(listOf(tab.id), core.workspace(space).rows.map { it.id })
 
-        move(tab, space, DropTarget.SPACE, other)
+        move(tab.pick(), space, DropTarget.SPACE, other)
         core.lock()
         finish()
         core.unlock()
@@ -163,7 +212,7 @@ class SelectionEditLifetimeTest {
         select(kept.id)
         drain()
         toggleMark(kept.id)
-        move(moved, space, DropTarget.ESSENTIALS)
+        move(moved.pick(), space, DropTarget.ESSENTIALS)
         drain()
 
         assertEquals(listOf(moved.id), side.essentials.map { it.id })
@@ -173,7 +222,7 @@ class SelectionEditLifetimeTest {
         // Moving the selected page takes the sidebar along, as before.
         val other = core.createSpace("Travel")
         observe()
-        move(checkNotNull(side.item(kept.id)), space, DropTarget.SPACE, other)
+        move(checkNotNull(side.item(kept.id)).pick(), space, DropTarget.SPACE, other)
         drain()
         assertEquals(other, side.spaceId)
         assertEquals(kept.id, selected)
@@ -184,7 +233,7 @@ class SelectionEditLifetimeTest {
         val space = side.spaceId
         val other = core.createSpace("Travel")
         val (left, right) = openTabs("left", "right")
-        place(left, space, DropTarget.SPACE, other)
+        place(left.pick(), space, DropTarget.SPACE, other)
         place(TabBatch(space, listOf(left.pick(), right.pick())), DropTarget.ESSENTIALS, "")
         finish()
 
@@ -206,14 +255,14 @@ class SelectionEditLifetimeTest {
         showSelection()
         val batch = checkNotNull(sheet?.batch)
         assertEquals(listOf(left.id, right.id), batch.tabs.map { it.id })
-        assertEquals(listOf("", ""), batch.tabs.map { it.gridId })
+        assertEquals(listOf(emptyList<String>(), emptyList()), batch.tabs.map { it.gridIds })
 
         place(batch, DropTarget.ESSENTIALS, "")
         assertTrue(core.sidebar().essentials.isEmpty())
 
         core.splitTabs(left.id, companion.id, false)
         val layout = checkNotNull(core.layout(left.id))
-        batch.tabs.first().gridId = layout.gridId
+        batch.tabs.first().gridIds = listOf(layout.gridId)
         val rows = core.workspace(space).rows
         assertEquals(left.positionId, rows.single { it.id == left.id }.positionId)
         assertEquals(right.positionId, rows.single { it.id == right.id }.positionId)

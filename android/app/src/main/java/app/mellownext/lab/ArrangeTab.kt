@@ -12,9 +12,11 @@ import androidx.compose.ui.unit.sp
 import app.mellownext.core.DropTarget
 import app.mellownext.core.Row as Item
 import app.mellownext.core.Sidebar
+import app.mellownext.core.TabPick
 
 internal class ArrangeTab(
     val source: Item,
+    val pick: TabPick,
     val space: String,
     val batch: TabBatch? = null,
     initial: DropTarget? = null,
@@ -68,7 +70,7 @@ internal class ArrangeTab(
                         host = row.host,
                         key = "position:${row.id}",
                     ) {
-                        if (batch == null) state.place(source, space, mode, row.id)
+                        if (batch == null) state.place(pick, space, mode, row.id)
                         else state.place(batch, mode, row.id)
                     }
                 )

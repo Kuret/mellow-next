@@ -173,16 +173,18 @@ internal fun Modifier.dragList(drag: TabDrag, state: BrowserState): Modifier {
                 val id = drag.hit(down.position) ?: return@awaitEachGesture
                 val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
                 if (drag.hit(held.position) != id || state.sheet != null) return@awaitEachGesture
-                val row = state.side.item(id) ?: return@awaitEachGesture
+                val side = state.side
+                if (side.spaceId != drag.space || side.locked) return@awaitEachGesture
+                val row = side.item(id) ?: return@awaitEachGesture
+                val pick = side.pick(row)
                 feedback.performHapticFeedback(HapticFeedbackType.LongPress)
                 drag.picked = row
-                drag.batch =
-                    if (id in state.selection.ids) state.selection.snapshot(state.side) else null
+                drag.batch = if (id in state.selection.ids) state.selection.snapshot(side) else null
                 drag.pointer = held.position
                 if (!row.folder)
                     state.paneDrag.start(
                         state,
-                        drag.batch ?: TabBatch(drag.space, listOf(row.pick())),
+                        drag.batch ?: TabBatch(drag.space, listOf(pick)),
                     )
                 try {
                     while (true) {
@@ -223,7 +225,7 @@ internal fun Modifier.dragList(drag: TabDrag, state: BrowserState): Modifier {
                                         val group = drag.batch
                                         if (group != null)
                                             state.place(group, it.placement, it.anchor)
-                                        else state.place(row, drag.space, it.placement, it.anchor)
+                                        else state.place(pick, drag.space, it.placement, it.anchor)
                                     }
                             } else if (state.side.item(id) != null) state.show(Card.Tab, id)
                             break

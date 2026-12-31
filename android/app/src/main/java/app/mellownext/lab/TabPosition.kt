@@ -20,9 +20,10 @@ internal fun Sidebar.descendants(item: Row): Set<String> {
     if (!item.folder) return emptySet()
     val start = rows.indexOfFirst { it.id == item.id }
     if (start < 0) return emptySet()
+    val depth = rows[start].depth
     val children = mutableSetOf<String>()
     for (i in start + 1 until rows.size) {
-        if (rows[i].depth <= item.depth) break
+        if (rows[i].depth <= depth) break
         children += rows[i].id
     }
     return children

@@ -93,7 +93,7 @@ private struct SelectedCommands: View {
 private struct TabCommands: View {
   let browser: Browsing
   let item: Row
-  let space: String
+  let side: Sidebar
   let essential: Bool
   var body: some View {
     if browser.marked.contains(item.id), let group = browser.selectionPickup {
@@ -118,7 +118,8 @@ private struct TabCommands: View {
         essential ? "Remove from Essentials" : "Add to Essentials", systemImage: "square.grid.2x2"
       ) {
         browser.move(
-          TabPickup(item, in: space), essential ? .space : .essentials, essential ? space : "")
+          TabPickup(item, in: side), essential ? .space : .essentials,
+          essential ? side.spaceId : "")
       }
       EngineChoice(browser: browser, action: .tabEngine, target: item.id, value: item.tabEngine)
       TabMediaControl(browser: browser, id: item.id)
@@ -143,7 +144,7 @@ private struct TabCommands: View {
       }
     }
     Button("Move to…", systemImage: "folder") {
-      browser.sheet = .move(TabPickup(item, in: space))
+      browser.sheet = .move(TabPickup(item, in: side))
     }
     Menu("Reorder", systemImage: "arrow.up.arrow.down") {
       Button("Move up", systemImage: "arrow.up") { browser.edit(.moveUp, item.id) }
@@ -242,7 +243,7 @@ private struct SpaceList: View {
     .accessibilityValue(state(item))
     .accessibilityAddTraits(selected ? .isSelected : [])
     .contextMenu {
-      TabCommands(browser: browser, item: item, space: side.spaceId, essential: false)
+      TabCommands(browser: browser, item: item, side: side, essential: false)
     }
     .modifier(TabDrag(browser: browser, item: item, space: side.spaceId, tile: false))
   }
@@ -275,7 +276,7 @@ private struct SpaceList: View {
                 .accessibilityValue(state(item))
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .contextMenu {
-                  TabCommands(browser: browser, item: item, space: side.spaceId, essential: true)
+                  TabCommands(browser: browser, item: item, side: side, essential: true)
                 }
                 .modifier(
                   TabDrag(

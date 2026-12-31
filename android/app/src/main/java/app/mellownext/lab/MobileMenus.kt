@@ -480,7 +480,14 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             state.closeSelection(review)
                         }
                     }
-                Card.Tab -> TabActions(state, id)
+                Card.Tab ->
+                    TabActions(
+                        state,
+                        id,
+                        remember(sheet) {
+                            sheet.pickup?.takeIf { it.pick.id == id } ?: state.rowPickup(id)
+                        },
+                    )
                 Card.Space -> {
                     val visible = state.visibleSpaces()
                     visible.forEachIndexed { i, space ->
@@ -537,12 +544,16 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     }
                 }
                 Card.Move -> {
+                    val pickup =
+                        remember(sheet) {
+                            sheet.pickup?.takeIf { it.pick.id == id } ?: state.rowPickup(id)
+                        }
                     Option(R.drawable.ic_arrow_down, "Choose position…") {
                         state.show(Card.Position, id)
                     }
-                    if (item != null) {
+                    if (item != null && pickup != null) {
                         Option(R.drawable.ic_corner_left_up, "Top level of ${side.spaceName}") {
-                            state.move(item, side.spaceId, DropTarget.SPACE, side.spaceId)
+                            state.move(pickup.pick, pickup.space, DropTarget.SPACE, side.spaceId)
                         }
                         val folders =
                             remember(item, side.rows) {
@@ -553,15 +564,20 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         if (folders.size <= 10)
                             for (row in folders) {
                                 Option(R.drawable.ic_folder, row.title) {
-                                    state.place(item, side.spaceId, DropTarget.INSIDE, row.id)
+                                    state.place(
+                                        pickup.pick,
+                                        pickup.space,
+                                        DropTarget.INSIDE,
+                                        row.id,
+                                    )
                                 }
                             }
                     }
                     Divider()
                     side.spaces.forEachIndexed { index, space ->
-                        if (item != null && space.id != side.spaceId)
+                        if (item != null && pickup != null && space.id != side.spaceId)
                             Option(marker(index), space.name) {
-                                state.move(item, side.spaceId, DropTarget.SPACE, space.id)
+                                state.move(pickup.pick, pickup.space, DropTarget.SPACE, space.id)
                             }
                     }
                     if (item?.folder == false) {
@@ -913,7 +929,7 @@ private fun SpaceControls(state: BrowserState, actions: MobileActions) {
 }
 
 @Composable
-private fun TabActions(state: BrowserState, id: String) {
+private fun TabActions(state: BrowserState, id: String, pickup: RowPickup?) {
     val side = state.side
     val item = side.item(id)
     val context = LocalContext.current
@@ -966,8 +982,10 @@ private fun TabActions(state: BrowserState, id: String) {
                 R.drawable.ic_layout_grid,
                 if (tile) "Remove from Essentials" else "Add to Essentials",
             ) {
-                if (tile) state.move(item, side.spaceId, DropTarget.SPACE, side.spaceId)
-                else state.move(item, side.spaceId, DropTarget.ESSENTIALS)
+                val pick = pickup?.pick ?: side.pick(item)
+                val source = pickup?.space ?: side.spaceId
+                if (tile) state.move(pick, source, DropTarget.SPACE, side.spaceId)
+                else state.move(pick, source, DropTarget.ESSENTIALS)
             }
         }
         if (item.folder)

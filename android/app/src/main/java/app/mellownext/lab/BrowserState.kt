@@ -65,6 +65,8 @@ internal class RenameDraft(private var ticket: RenameTicket?) {
 
 internal data class SplitSource(val space: String, val tab: TabPick, val revision: String?)
 
+internal data class RowPickup(val space: String, val row: Row, val pick: TabPick)
+
 internal data class Sheet(
     val card: Card,
     val id: String = "",
@@ -80,6 +82,7 @@ internal data class Sheet(
     val space: String? = null,
     val rename: RenameDraft? = null,
     val split: SplitSource? = null,
+    val pickup: RowPickup? = null,
 )
 
 internal data class EngineRequest(
@@ -758,7 +761,15 @@ internal class BrowserState(
             else if (kind == Card.Rename || kind == Card.RenameSpace) showRename(kind, id)
             else if (kind == Card.Split)
                 sheet = splitSource(id)?.let { Sheet(kind, id, split = it) }
-            else sheet = Sheet(kind, id, hint, space = newTabSpace(kind))
+            else
+                sheet =
+                    Sheet(
+                        kind,
+                        id,
+                        hint,
+                        space = newTabSpace(kind),
+                        pickup = rowPickup(kind, id),
+                    )
         }
     }
 
@@ -766,6 +777,23 @@ internal class BrowserState(
     private fun newTabSpace(kind: Card): String? {
         if (kind != Card.New || separate) return null
         return sheet?.takeIf { it.card == Card.New }?.space ?: side.spaceId
+    }
+
+    private fun rowPickup(kind: Card, id: String): RowPickup? {
+        if (kind !in listOf(Card.Tab, Card.Move, Card.Position)) return null
+        val existing =
+            sheet?.pickup?.takeIf {
+                it.pick.id == id &&
+                    ((kind == Card.Move && sheet?.card == Card.Tab) ||
+                        (kind == Card.Position && sheet?.card == Card.Move))
+            }
+        return existing ?: rowPickup(id)
+    }
+
+    internal fun rowPickup(id: String): RowPickup? {
+        if (side.locked) return null
+        val row = side.item(id) ?: return null
+        return RowPickup(side.spaceId, row, side.pick(row))
     }
 
     fun dismiss() {
@@ -1428,16 +1456,14 @@ internal class BrowserState(
         acceptPlacement(WindowEdit.PlaceTabs(batch.space, batch.tabs, placement, anchor))
     }
 
-    fun place(item: Row, space: String, placement: DropTarget, anchor: String) {
-        acceptPlacement(
-            WindowEdit.PlaceRow(space, item.id, item.positionId, item.gridId, placement, anchor)
-        )
+    fun place(item: TabPick, space: String, placement: DropTarget, anchor: String) {
+        acceptPlacement(WindowEdit.PlaceRow(space, item, placement, anchor))
     }
 
     // Menu moves keep the marked tabs and folded folders. observe() follows the selected page.
-    fun move(item: Row, space: String, placement: DropTarget, anchor: String = "") {
+    fun move(item: TabPick, space: String, placement: DropTarget, anchor: String = "") {
         dismiss()
-        accept(WindowEdit.PlaceRow(space, item.id, item.positionId, item.gridId, placement, anchor))
+        accept(WindowEdit.PlaceRow(space, item, placement, anchor))
     }
 
     fun mutate(block: Session.() -> Unit) {

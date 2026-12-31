@@ -1088,9 +1088,9 @@ impl Browser {
         let entries = self.items(&panel);
         self.pointer.pick(&entries, 0);
         self.lifted = match &panel {
-            Panel::Tab(id) | Panel::Move(id) => self
-                .row(id)
-                .map(|row| drag::Pickup::of(row, &self.sidebar.space_id)),
+            Panel::Tab(id) | Panel::Move(id) => {
+                self.row(id).map(|row| drag::Pickup::of(row, &self.sidebar))
+            }
             _ => None,
         };
         self.menu = Some((panel, at));

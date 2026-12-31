@@ -6,7 +6,22 @@ import app.mellownext.core.Row
 import app.mellownext.core.Sidebar
 import app.mellownext.core.TabPick
 
-internal fun Row.pick() = TabPick(id, positionId, gridId)
+internal fun Row.pick() =
+    TabPick(id, positionId, if (gridId.isEmpty()) emptyList() else listOf(gridId))
+
+internal fun Sidebar.pick(item: Row): TabPick {
+    if (!item.folder) return item.pick()
+    val start = rows.indexOfFirst { it.id == item.id }
+    if (start < 0) return TabPick(item.id, item.positionId, emptyList())
+    val depth = rows[start].depth
+    val grids = linkedSetOf<String>()
+    for (i in start + 1 until rows.size) {
+        val row = rows[i]
+        if (row.depth <= depth) break
+        if (row.gridId.isNotEmpty()) grids += row.gridId
+    }
+    return TabPick(item.id, item.positionId, grids.toList())
+}
 
 internal data class TabBatch(val space: String, val tabs: List<TabPick>) {
     val ids = tabs.mapTo(mutableSetOf()) { it.id }

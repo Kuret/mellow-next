@@ -5,6 +5,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
 import kotlinx.coroutines.selects.select
 
+private fun TabPick.snapshot() = copy(gridIds = gridIds.toList())
+
 /** Command data for the window's writer. No renderer or completion callback. */
 internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean = true) {
     abstract fun write(core: Session): String
@@ -39,7 +41,7 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
     class CloseSelection(review: CloseReview) : WindowEdit(review.space) {
         private val confirmed =
             review.copy(
-                picks = review.picks.map { it.copy() },
+                picks = review.picks.map { it.snapshot() },
                 navigations = review.navigations.toList(),
                 title = "",
                 detail = "",
@@ -132,7 +134,7 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         private val title: String,
         tabs: List<TabPick>,
     ) : WindowEdit(source) {
-        private val picks = tabs.map { it.copy() }
+        private val picks = tabs.map { it.snapshot() }
 
         override fun write(core: Session) = core.folderWithTabs(source, parent, title, picks)
     }
@@ -142,7 +144,7 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         tabs: List<TabPick>,
         private val stacked: Boolean,
     ) : WindowEdit(source) {
-        private val picks = tabs.map { it.copy() }
+        private val picks = tabs.map { it.snapshot() }
 
         override fun write(core: Session): String = core.splitSelected(source, picks, stacked)
     }
@@ -154,8 +156,8 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         private val revision: String?,
         private val edge: SplitEdge,
     ) : WindowEdit(source) {
-        private val picks = tabs.map { it.copy() }
-        private val pane = target.copy()
+        private val picks = tabs.map { it.snapshot() }
+        private val pane = target.snapshot()
 
         override fun write(core: Session): String {
             core.splitAt(
@@ -171,15 +173,15 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
 
     class PlaceRow(
         private val source: String,
-        private val id: String,
-        private val positionId: String,
-        private val gridId: String,
+        item: TabPick,
         private val placement: DropTarget,
         private val anchor: String,
     ) : WindowEdit(source) {
+        private val pick = item.snapshot()
+
         override fun write(core: Session): String {
-            core.placeSeenRow(id, positionId, gridId, source, placement, anchor)
-            return id
+            core.placeSeenRow(pick, source, placement, anchor)
+            return pick.id
         }
     }
 
@@ -189,7 +191,7 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         private val placement: DropTarget,
         private val anchor: String,
     ) : WindowEdit(source) {
-        private val picks = tabs.map { it.copy() }
+        private val picks = tabs.map { it.snapshot() }
 
         override fun write(core: Session): String {
             core.placeTabs(source, picks, placement, anchor)

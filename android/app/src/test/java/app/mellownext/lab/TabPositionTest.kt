@@ -79,7 +79,7 @@ class TabPositionTest {
             try {
                 state.revealing = true
                 state.collapse(parent)
-                val picked = state.side.item(tab.id)!!
+                val picked = state.side.pick(state.side.item(tab.id)!!)
                 state.place(picked, start, DropTarget.INSIDE, parent)
                 assertEquals("", state.side.item(tab.id)?.parentId)
                 runBlocking { state.drain() }
@@ -92,6 +92,56 @@ class TabPositionTest {
                     state.tabs.isEmpty() && state.side.essentials.isEmpty() && state.revealing
                 )
                 assertEquals(parent, state.side.item(tab.id)?.parentId)
+            } finally {
+                state.close()
+            }
+        }
+    }
+
+    @Test
+    fun folderPickCapturesUniqueDescendantGridsEvenWhenCollapsedAndAcrossMenus() {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val start = core.sidebar().spaceId
+            val outer = core.folderWithTabs(start, "", "Projects", emptyList())
+            val inner = core.folderWithTabs(start, outer, "Notes", emptyList())
+            val seenA = core.openUrl(start, "https://seen-a.test/")
+            val seenB = core.openUrl(start, "https://seen-b.test/")
+            val nested = core.openUrl(start, "https://nested.test/")
+            val companion = core.openUrl(start, "https://companion.test/")
+            core.relocate(seenA.id, DropTarget.INSIDE, outer)
+            core.relocate(seenB.id, DropTarget.INSIDE, inner)
+            core.relocate(nested.id, DropTarget.INSIDE, inner)
+            core.splitTabs(seenA.id, seenB.id, false)
+            val existing = checkNotNull(core.layout(seenA.id)).gridId
+            val state = BrowserState(core)
+            try {
+                state.collapse(outer)
+                state.collapse(inner)
+                assertEquals(listOf(existing), state.side.pick(state.side.item(seenA.id)!!).gridIds)
+                assertEquals(
+                    emptyList<String>(),
+                    state.side.pick(state.side.item(nested.id)!!).gridIds,
+                )
+
+                state.show(Card.Tab, outer)
+                val initial = checkNotNull(state.sheet?.pickup)
+                assertEquals(listOf(existing), initial.pick.gridIds)
+
+                core.splitTabs(nested.id, companion.id, false)
+                val added = checkNotNull(core.layout(nested.id)).gridId
+                state.observe()
+
+                state.show(Card.Move, outer)
+                assertEquals(initial, state.sheet?.pickup)
+                state.show(Card.Position, outer)
+                assertEquals(initial, state.sheet?.pickup)
+
+                state.dismiss()
+                state.show(Card.Move, outer)
+                assertEquals(
+                    listOf(existing, added),
+                    checkNotNull(state.sheet?.pickup).pick.gridIds,
+                )
             } finally {
                 state.close()
             }

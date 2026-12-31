@@ -982,8 +982,10 @@ final class Browsing {
   func reviewClose(_ pickup: TabPickup) {
     guard pickup.picks.count > 1, pickup.current(in: side), sheet == nil else { return }
     write({ try $0.reviewClose(space: pickup.space, picks: pickup.picks) }) { [weak self] review in
+      // A changed split does not change which tabs are selected.
       guard let self, sheet == nil, pickup.current(in: side),
-        selectionPickup?.picks == pickup.picks
+        selectionPickup?.picks.elementsEqual(
+          pickup.picks, by: { $0.id == $1.id && $0.positionId == $1.positionId }) == true
       else { return }
       sheet = .confirmClose(review)
     }

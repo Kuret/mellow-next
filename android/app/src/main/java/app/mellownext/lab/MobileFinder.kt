@@ -337,9 +337,8 @@ internal fun MobileFinder(
     val arrange =
         remember(sheet, state) {
             if (kind == Card.Position)
-                state.side.item(sheet.id)?.let {
-                    ArrangeTab(it, space, sheet.batch, sheet.placement)
-                }
+                (sheet.pickup?.takeIf { it.pick.id == sheet.id } ?: state.rowPickup(sheet.id))
+                    ?.let { ArrangeTab(it.row, it.pick, it.space, sheet.batch, sheet.placement) }
             else null
         }
     if (find) LaunchedEffect(query) { state.current?.driver?.find(query, false) }

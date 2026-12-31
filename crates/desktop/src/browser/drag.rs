@@ -1,28 +1,31 @@
 use super::*;
 use mellow_session::{LabError, SplitEdge, TabPick, split_edge};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 /// What a row showed when a drag picked it up or its menu opened.
 #[derive(Clone, Debug)]
 pub(super) struct Pickup {
-    id: String,
-    position: String,
-    grid: String,
+    pick: TabPick,
     space: String,
 }
 
 impl Pickup {
-    pub fn of(row: &Row, space: &str) -> Self {
+    pub fn of(row: &Row, side: &Sidebar) -> Self {
         Self {
-            id: row.id.clone(),
-            position: row.position_id.clone(),
-            grid: row.grid_id.clone(),
-            space: space.into(),
+            pick: if row.folder {
+                TabPick::in_sidebar(row, side)
+            } else {
+                TabPick::from(row)
+            },
+            space: side.space_id.clone(),
         }
     }
 
     pub fn is(&self, id: &str) -> bool {
-        self.id == id
+        self.pick.id == id
     }
 
     pub fn in_space(&self, space: &str) -> bool {
@@ -38,9 +41,7 @@ impl Pickup {
         anchor: &str,
     ) -> Result<(), LabError> {
         core.place_seen_row(
-            self.id.clone(),
-            self.position.clone(),
-            self.grid.clone(),
+            self.pick.clone(),
             self.space.clone(),
             placement,
             anchor.into(),
@@ -50,12 +51,9 @@ impl Pickup {
 
 #[derive(Clone)]
 struct Drag {
-    id: String,
-    position: String,
-    grid: String,
+    seen: RefCell<Pickup>,
     batch: Option<Arc<selection::Batch>>,
     source: std::sync::Weak<Session>,
-    space: String,
     title: String,
     folder: bool,
     can_dock: bool,
@@ -64,11 +62,25 @@ struct Drag {
 }
 impl Drag {
     fn here(&self, browser: &Browser) -> bool {
-        self.space == browser.sidebar.space_id && self.source.ptr_eq(&Arc::downgrade(&browser.core))
+        self.seen.borrow().in_space(&browser.sidebar.space_id)
+            && self.source.ptr_eq(&Arc::downgrade(&browser.core))
+    }
+
+    // GPUI builds the drag value while painting. Only scan descendants at pickup.
+    fn capture_folder(&self, browser: &Browser) {
+        if !self.here(browser) {
+            return;
+        }
+        let mut seen = self.seen.borrow_mut();
+        if let Some(row) = browser.row(&seen.pick.id)
+            && row.position_id == seen.pick.position_id
+        {
+            *seen = Pickup::of(row, &browser.sidebar);
+        }
     }
 
     fn includes(&self, id: &str) -> bool {
-        self.id == id || self.batch.as_ref().is_some_and(|set| set.contains(id))
+        self.seen.borrow().is(id) || self.batch.as_ref().is_some_and(|set| set.contains(id))
     }
 
     fn place(&self, placement: DropTarget, anchor: &str) -> Op {
@@ -76,12 +88,7 @@ impl Drag {
             return Op::PlaceSelected(set.clone(), placement, anchor.into());
         }
         Op::Place {
-            seen: Pickup {
-                id: self.id.clone(),
-                position: self.position.clone(),
-                grid: self.grid.clone(),
-                space: self.space.clone(),
-            },
+            seen: self.seen.borrow().clone(),
             placement,
             anchor: anchor.to_owned(),
         }
@@ -159,6 +166,7 @@ impl Browser {
                         .any(|r| self.selection.contains(&r.id) && !compatible(r))));
         let theme = self.theme;
         let bounds = Rc::new(Cell::new(Rect::default()));
+        let browser = cx.weak_entity();
         let painted = bounds.clone();
         let shared = bounds.clone();
         element
@@ -175,10 +183,10 @@ impl Browser {
             )
             .on_drag(
                 Drag {
-                    id: id.clone(),
-                    position: row.position_id.clone(),
-                    grid: row.grid_id.clone(),
-                    space: self.sidebar.space_id.clone(),
+                    seen: RefCell::new(Pickup {
+                        pick: TabPick::from(row),
+                        space: self.sidebar.space_id.clone(),
+                    }),
                     title: batch
                         .as_ref()
                         .map(|set| format!("{} tabs", set.picks.len()))
@@ -190,7 +198,14 @@ impl Browser {
                     layout: self.layout.as_ref().map(|l| l.revision.clone()),
                     theme,
                 },
-                |d, pt, _, cx| cx.new(|_| Ghost(d.clone(), pt)),
+                move |d, pt, _, cx| {
+                    if d.folder
+                        && let Some(entity) = browser.upgrade()
+                    {
+                        d.capture_folder(entity.read(cx));
+                    }
+                    cx.new(|_| Ghost(d.clone(), pt))
+                },
             )
             .drag_over::<Drag>(move |style, d, w, _| {
                 if d.includes(&other) || tile && d.folder {
@@ -259,19 +274,13 @@ impl Drag {
     fn can_split(&self, target: &str, revision: Option<&str>) -> bool {
         self.can_dock
             && self.layout.as_deref() == revision
-            && (self.id != target || self.batch.is_some())
+            && (!self.seen.borrow().is(target) || self.batch.is_some())
     }
     fn picks(&self) -> Vec<TabPick> {
         self.batch
             .as_ref()
             .map(|set| set.picks.clone())
-            .unwrap_or_else(|| {
-                vec![TabPick {
-                    id: self.id.clone(),
-                    position_id: self.position.clone(),
-                    grid_id: self.grid.clone(),
-                }]
-            })
+            .unwrap_or_else(|| vec![self.seen.borrow().pick.clone()])
     }
 }
 
@@ -379,7 +388,7 @@ mod tests {
         let pick = |id: &str| {
             let side = core.sidebar();
             let row = side.rows.iter().find(|row| row.id == id).unwrap();
-            Pickup::of(row, &side.space_id)
+            Pickup::of(row, &side)
         };
 
         // The menu opened, or the drag began, before another device split the tab.
@@ -411,6 +420,41 @@ mod tests {
         assert_eq!(moved.len(), 2);
         assert!(moved.iter().any(|row| row.id == a));
         assert!(moved.iter().any(|row| row.id == c));
+    }
+
+    #[test]
+    fn a_folder_pickup_only_leaves_splits_seen_in_its_subtree() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let work = core.create_space("Work".into()).unwrap();
+        let outer = core
+            .folder_with_tabs(String::new(), String::new(), "Outer".into(), vec![])
+            .unwrap();
+        let inner = core
+            .folder_with_tabs(String::new(), outer.clone(), "Inner".into(), vec![])
+            .unwrap();
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| {
+            core.open_url(String::new(), format!("https://{name}.test/"))
+                .unwrap()
+                .id
+        });
+        core.relocate(a.clone(), DropTarget::Inside, outer.clone())
+            .unwrap();
+        core.relocate(c.clone(), DropTarget::Inside, inner).unwrap();
+        let pick = || {
+            let side = core.sidebar();
+            let row = side.rows.iter().find(|row| row.id == outer).unwrap();
+            Pickup::of(row, &side)
+        };
+        core.split_tabs(a, b, false).unwrap();
+        let early = pick();
+        core.split_tabs(c, d, false).unwrap();
+        assert!(matches!(
+            early.place(&core, DropTarget::Space, &work),
+            Err(LabError::Changed)
+        ));
+        pick().place(&core, DropTarget::Space, &work).unwrap();
+        assert_eq!(core.workspace(work).rows.len(), 4);
     }
 
     #[test]

@@ -5,20 +5,20 @@ import Foundation
 struct TabPickup: Hashable, Sendable {
   let source: String
   let originalPosition: String
-  let originalGrid: String
+  let originalGrids: [String]
   let space: String
   let folder: Bool
   let token = UUID()
   let picks: [TabPick]
   let revision: String?
 
-  init(_ row: Row, in space: String, picks: [TabPick] = [], revision: String? = nil) {
+  init(_ row: Row, in side: Sidebar, picks: [TabPick] = [], revision: String? = nil) {
     self.picks = picks
     self.revision = revision
     source = row.id
     originalPosition = row.positionId
-    originalGrid = row.gridId
-    self.space = space
+    originalGrids = side.grids(under: row)
+    space = side.spaceId
     folder = row.folder
   }
 
@@ -32,29 +32,25 @@ struct TabPickup: Hashable, Sendable {
     return rows.elementsEqual(picks) { $0.id == $1.id && $0.positionId == $1.positionId }
   }
 
-  var tabs: [TabPick] {
-    if folder { return [] }
-    return picks.isEmpty ? [TabPick(id: source, positionId: originalPosition, gridId: originalGrid)] : picks
+  var pick: TabPick {
+    TabPick(id: source, positionId: originalPosition, gridIds: originalGrids)
   }
 
-  // The core compares the position and split from pickup with the current ones.
+  var tabs: [TabPick] {
+    if folder { return [] }
+    return picks.isEmpty ? [pick] : picks
+  }
+
+  // The core compares the position and splits from pickup with the current ones.
   func place(in core: Session, _ placement: DropTarget, _ anchor: String) throws {
     try core.placeSeenRow(
-      item: source, positionId: originalPosition, gridId: originalGrid, sourceSpace: space,
-      placement: placement, anchor: anchor)
+      source: pick, sourceSpace: space, placement: placement, anchor: anchor)
   }
 
   func excludes(in side: Sidebar) -> Set<String> {
     var excluded = Set(picks.map { $0.id })
     excluded.insert(source)
-    guard folder, let index = side.rows.firstIndex(where: { $0.id == source }) else {
-      return excluded
-    }
-    let depth = side.rows[index].depth
-    for row in side.rows[(index + 1)...] {
-      if row.depth <= depth { break }
-      excluded.insert(row.id)
-    }
+    if folder { excluded.formUnion(side.descendants(of: source).map(\.id)) }
     return excluded
   }
 
@@ -87,8 +83,8 @@ struct TabPickup: Hashable, Sendable {
 struct TabDragSession {
   private(set) var pickup: TabPickup?
 
-  mutating func begin(_ row: Row, in space: String) -> Data {
-    begin(TabPickup(row, in: space))
+  mutating func begin(_ row: Row, in side: Sidebar) -> Data {
+    begin(TabPickup(row, in: side))
   }
 
   mutating func begin(_ source: TabPickup) -> Data {
@@ -105,7 +101,25 @@ struct TabDragSession {
 }
 
 extension Row {
-  var pick: TabPick { TabPick(id: id, positionId: positionId, gridId: gridId) }
+  var pick: TabPick {
+    TabPick(id: id, positionId: positionId, gridIds: gridId.isEmpty ? [] : [gridId])
+  }
+}
+
+extension Sidebar {
+  // Folded folders keep their rows here, so their tabs count too.
+  func descendants(of folder: String) -> ArraySlice<Row> {
+    guard let index = rows.firstIndex(where: { $0.id == folder && $0.folder }) else { return [] }
+    let depth = rows[index].depth
+    return rows[(index + 1)...].prefix { $0.depth > depth }
+  }
+
+  /// The splits a row showed at pickup: its own, or those of every tab in a folder.
+  func grids(under row: Row) -> [String] {
+    var seen = Set<String>()
+    let shown = row.folder ? descendants(of: row.id).map(\.gridId) : [row.gridId]
+    return shown.filter { !$0.isEmpty && seen.insert($0).inserted }
+  }
 }
 
 extension Browsing {
@@ -131,7 +145,7 @@ extension Browsing {
       !row.folder && marked.contains(row.id)
       ? (side.essentials + side.rows).filter { marked.contains($0.id) && !$0.folder }.map(\.pick)
       : []
-    return TabPickup(row, in: side.spaceId, picks: group, revision: layout?.revision)
+    return TabPickup(row, in: side, picks: group, revision: layout?.revision)
   }
 
   var selectionPickup: TabPickup? {
@@ -229,8 +243,7 @@ extension Browsing {
     sheet = nil
     write { core in
       try core.placeSeenInFolder(
-        source: TabPick(id: pickup.source, positionId: pickup.originalPosition, gridId: pickup.originalGrid),
-        sourceSpace: pickup.space, destinationSpace: space, folder: folder.pick)
+        source: pickup.pick, sourceSpace: pickup.space, destinationSpace: space, folder: folder.pick)
     }
   }
 

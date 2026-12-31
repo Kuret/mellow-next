@@ -1,4 +1,4 @@
-use super::{DropTarget, SeenSplit, destination, in_source, name};
+use super::{DropTarget, SeenSplits, destination, in_source, name};
 use crate::{LabError, Row, Session, navigation::space_id};
 use mellow_model::{Command, Id, Item, Model, Parent, Placement};
 use std::collections::BTreeSet;
@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 pub struct TabPick {
     pub id: String,
     pub position_id: String,
-    /// Empty when the tab had no split at pickup. A divider edit keeps the ID.
-    pub grid_id: String,
+    /// A tab's split or all splits under a picked folder, including folded rows.
+    pub grid_ids: Vec<String>,
 }
 
 impl From<&Row> for TabPick {
@@ -17,8 +17,32 @@ impl From<&Row> for TabPick {
         Self {
             id: row.id.clone(),
             position_id: row.position_id.clone(),
-            grid_id: row.grid_id.clone(),
+            grid_ids: if !row.grid_id.is_empty() {
+                vec![row.grid_id.clone()]
+            } else {
+                Vec::new()
+            },
         }
+    }
+}
+
+impl TabPick {
+    /// Capture the sidebar the user picked from, without a second model read.
+    pub fn in_sidebar(row: &Row, side: &crate::Sidebar) -> Self {
+        let mut pick = Self::from(row);
+        if row.folder
+            && let Some(index) = side.rows.iter().position(|r| r.id == row.id)
+        {
+            pick.grid_ids = side.rows[index + 1..]
+                .iter()
+                .take_while(|r| r.depth > row.depth)
+                .filter(|r| !r.grid_id.is_empty())
+                .map(|r| r.grid_id.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+        }
+        pick
     }
 }
 
@@ -113,7 +137,7 @@ impl Session {
             .iter()
             .map(|pick| {
                 let id = pick.id.parse().map_err(|_| LabError::Tab)?;
-                Ok((id, SeenSplit::parse(&pick.grid_id)?))
+                Ok((id, SeenSplits::parse(&pick.grid_ids)?))
             })
             .collect::<Result<Vec<_>, LabError>>()?;
         self.client
@@ -305,7 +329,7 @@ mod tests {
 
         let seen = mover.sidebar();
         let picks = picked(&seen, &[1, 0]);
-        assert!(picks.iter().all(|pick| pick.grid_id.is_empty()));
+        assert!(picks.iter().all(|pick| pick.grid_ids.is_empty()));
 
         peer.split_tabs(id(1), id(2), false).unwrap();
         wait_for("the new split on the moving peer", || {
