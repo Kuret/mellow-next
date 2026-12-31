@@ -30,7 +30,12 @@
       const list = lists[selected]
       if (!list || !list.clientHeight || lists[1 - selected].clientHeight) return
       const end = list.scrollHeight - list.clientHeight
-      const progress = end > 0 ? Math.round(1000 * list.scrollTop / end) : -1
+      // The two heights round to CSS pixels. At 200% zoom the last
+      // scroll offset can be one pixel past their difference on macOS.
+      const top = list.scrollTop
+      const progress = end > 0 && top >= -1 && top <= end + 1
+        ? Math.round(1000 * Math.min(end, Math.max(0, top)) / end)
+        : -1
       const hover = buttons.findIndex(button => button.matches(":hover")) + 1
       const center = element => {
         const box = element.getBoundingClientRect()
