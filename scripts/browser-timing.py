@@ -749,6 +749,8 @@ def mixed_trials(
     checked(
         "wtype",
         "-k",
+        "Down",  # New subfolder, after Collapse folder.
+        "-k",
         "Return",
         "-s",
         "135",
