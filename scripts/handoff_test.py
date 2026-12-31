@@ -120,7 +120,23 @@ def shows_fallback(words):
     return "runninginchromium" in line and "requestedengineisgecko" in line
 
 
-def exercise(root, article, focus, title, key, finder, trace, panel, *, rotated=False):
+def wait_for_tab(sidebar, index, label):
+    # The journal can commit before the next GPUI frame. Confirm the tab
+    # is actually on screen before sending a single selection shortcut.
+    last = ""
+
+    def visible():
+        nonlocal last
+        last = sidebar(index)
+        return label.casefold() in last.casefold().split()
+
+    try:
+        wait_for(visible, seconds=15)
+    except TimeoutError:
+        raise AssertionError("The sidebar did not show the expected tab.", index, label, last)
+
+
+def exercise(root, article, focus, window_name, key, finder, trace, panel, sidebar, *, rotated=False):
     base, loads = article
     java = [
         "java",
@@ -135,9 +151,11 @@ def exercise(root, article, focus, title, key, finder, trace, panel, *, rotated=
     def shown(index, label):
         expected = label + " · Mellow Next" if label else "Mellow Next"
         try:
-            wait_for(lambda: title(index, expected), seconds=15)
+            wait_for(lambda: window_name(index) == expected, seconds=15)
         except TimeoutError:
-            raise AssertionError("Unexpected window title", index, expected)
+            raise AssertionError(
+                "Unexpected window title", index, expected, window_name(index), sidebar(index)
+            )
 
     def press(*keys):
         for name in keys:
@@ -150,13 +168,16 @@ def exercise(root, article, focus, title, key, finder, trace, panel, *, rotated=
         phone(f"open {ledger} Ledger")
         watch(f"check home Ledger {ledger}")
         agree(root, 3)
+        for index in range(3):
+            wait_for_tab(sidebar, index, "Ledger")
+            shown(index, "")
         assert not loads, loads
         for index in range(3):
-            shown(index, "")
             focus(index)
             press("ctrl+1")
             shown(index, "Ledger")
         wait_for(lambda: len(loads) >= 3, seconds=30)
+        assert [n for n, _ in loads] == [1, 1, 1], loads
         readings = []
         rounds = [(2, False)] if rotated else [(2, False), (3, True)]
         for number, offline in rounds:
@@ -178,6 +199,7 @@ def exercise(root, article, focus, title, key, finder, trace, panel, *, rotated=
                 watch(f"check home Voyage {url}")
             agree(root, 10 if offline else 5, swift_offline=offline, rotated=rotated)
             for index in range(3):
+                wait_for_tab(sidebar, index, "Voyage")
                 shown(index, "Ledger")
             assert not any(n == number for n, _ in loads), loads
 
@@ -244,13 +266,13 @@ def exercise(root, article, focus, title, key, finder, trace, panel, *, rotated=
         if rotated:
             return readings
         readings.append(
-            engines(base, loads, phone, focus, press, shown, lambda: agree(root, 17), panel)
+            engines(base, loads, phone, focus, press, shown, lambda: agree(root, 17), panel, sidebar)
         )
         print(json.dumps(readings[-1]), file=trace, flush=True)
         return readings
 
 
-def engines(base, loads, phone, focus, press, shown, settled, panel):
+def engines(base, loads, phone, focus, press, shown, settled, panel, sidebar):
     # Only the phone writes: an open, its rename and one Gecko preference.
     # Every replica holds the preference before any desktop starts a page,
     # and each desktop loads alone, so the order of the user agents names
@@ -263,6 +285,8 @@ def engines(base, loads, phone, focus, press, shown, settled, panel):
     def seen():
         return [engine for n, engine in loads if n == 4]
 
+    for index in range(3):
+        wait_for_tab(sidebar, index, "Compass")
     assert not seen(), loads
     for index in range(3):
         focus(index)

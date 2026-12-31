@@ -179,6 +179,19 @@ def has_input_focus(screen, active, key_id):
     return focus.returncode == 0 and focus.stdout.strip() == key_id.encode("ascii")
 
 
+def tab_labels(connection, key_id):
+    """Read the first two sidebar rows without focusing the window."""
+    screen = connection.screen().root
+    window = connection.create_resource_object("window", int(key_id))
+    at = screen.translate_coords(window, 0, 0)
+    width, height = 168, 2 * STEP
+    shot = screen.get_image(
+        at.x + 31, at.y + timing["START"] - 6, width, height, X.ZPixmap, 0xFFFFFFFF
+    )
+    frame = Image.frombytes("RGB", (width, height), shot.data, "raw", "BGRX")
+    return recognize(frame, 4, 6)
+
+
 def engine_panel(connection, key_id):
     """Open the active tab's engine menu, read its heading and close it unchanged."""
     # A menu opened from the keyboard appears at the pointer. Keep it over
@@ -304,11 +317,11 @@ def trial(root, args, trace, traffic):
                     checked("xprop", "-root", "_NET_CLIENT_LIST", "_NET_ACTIVE_WINDOW"),
                 )
 
+            def window_name(n):
+                return checked("xdotool", "getwindowname", windows[n]).decode().strip()
+
             def title(n, text):
-                return (
-                    checked("xdotool", "getwindowname", windows[n]).decode().strip()
-                    == text
-                )
+                return window_name(n) == text
 
             time.sleep(0.75 + (args.rtt_ms or 0) * 0.004)
             if args.handoff:
@@ -317,8 +330,11 @@ def trial(root, args, trace, traffic):
                 def panel(n):
                     return engine_panel(connection, windows[n])
 
+                def sidebar(n):
+                    return tab_labels(connection, windows[n])
+
                 return exercise(
-                    root, article, focus, title, key, finder, trace, panel,
+                    root, article, focus, window_name, key, finder, trace, panel, sidebar,
                     rotated=args.handoff == "rotated",
                 )
             if args.engine == "Gecko":

@@ -875,7 +875,7 @@ scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --handoff --client
 scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --handoff-rotated --direct-tls --rtt-ms 150 --trace "$out/rotated.jsonl"
 ```
 
-Install Tesseract with English data for the engine menu check. In the `--handoff` run, the window without Gecko must show that it is running Chromium and that the requested engine is Gecko. Use `--handoff-rotated` for one online round in which Swift opens the tab, Windows moves it, one Linux window renames it and the other closes it. Kotlin checks the tab after each step.
+Install Tesseract with English data for both runs. Before selecting a tab that just arrived from another client, the test reads its name in each desktop sidebar and checks that the chosen window has keyboard focus. In the `--handoff` run, the window without Gecko must show that it is running Chromium and that the requested engine is Gecko. Use `--handoff-rotated` for one online round in which Swift opens the tab, Windows moves it, one Linux window renames it and the other closes it. Kotlin checks the tab after each step.
 
 Use Windows and Linux builds with Gecko and Chromium. The [test](../scripts/handoff_test.py) withholds Gecko from the second Linux window for the fallback check. It compares all five journals, checks which client made each edit and follows a pending Swift rename through reconnect. Use the [hardware run](HARDWARE.md#first-run-on-real-devices) to check native controls and visible timing.
 

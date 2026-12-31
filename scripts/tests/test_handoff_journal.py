@@ -249,6 +249,26 @@ class JournalAgreement(unittest.TestCase):
                 self.rejects("Journal lengths", 10, swift_offline=True)
 
 
+class HandoffSidebar(unittest.TestCase):
+    def test_waits_until_the_desktop_shows_the_new_row(self):
+        frames = iter(["", "Ledger", "Ledger\nVoyage"])
+        seen = []
+
+        def sidebar(index):
+            seen.append(index)
+            return next(frames)
+
+        with patch.object(handoff_test.time, "sleep"):
+            handoff_test.wait_for_tab(sidebar, 2, "Voyage")
+        self.assertEqual(seen, [2, 2, 2])
+
+    def test_rejects_a_different_tab_with_a_similar_label(self):
+        with patch.object(handoff_test, "wait_for", once), self.assertRaisesRegex(
+            AssertionError, "Ledgerbook"
+        ):
+            handoff_test.wait_for_tab(lambda _: "Ledgerbook", 0, "Ledger")
+
+
 class EngineFallback(unittest.TestCase):
     SHOWN = (
         "Rendering engine\nRunning in Chromium 158.0.8127.108. Requested\n"
@@ -267,9 +287,10 @@ class EngineFallback(unittest.TestCase):
             patch.object(handoff_test.time, "sleep"),
         ):
             row = handoff_test.engines(
-                "http://test", loads, calls.append, lambda _: None, press,
+                "http://test", loads, calls.append, calls.append, press,
                 lambda *_: None, lambda: calls.append("settled"),
                 lambda n: calls.append(f"panel {n}") or panel,
+                lambda n: calls.append(f"sidebar {n}") or "Logbook\nCompass",
             )
         return row, calls
 
@@ -277,6 +298,10 @@ class EngineFallback(unittest.TestCase):
         row, calls = self.run_engines(self.SHOWN)
         self.assertEqual(row["fallback_requested"], "Gecko")
         self.assertEqual(calls.count("panel 2"), 1)
+        self.assertEqual(
+            calls[calls.index("settled") + 1 : calls.index(0)],
+            ["sidebar 0", "sidebar 1", "sidebar 2"],
+        )
         self.assertIn("settled", calls[calls.index("panel 2") :])
 
     def test_rejects_chromium_without_a_visible_gecko_request(self):
