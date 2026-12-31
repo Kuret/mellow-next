@@ -48,9 +48,10 @@ ASLEEP_S = 3  # The browser treats a gap of over two seconds as a wake.
 
 
 @contextmanager
-def site(*, mixed=False, arrived=None):
+def site(*, mixed=False, arrived=None, recoveries=None):
     loads = []
     arrived = [] if arrived is None else arrived
+    recoveries = {} if recoveries is None else recoveries
 
     class Article(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -66,10 +67,13 @@ def site(*, mixed=False, arrived=None):
                 if "Chrome/" in user_agent
                 else "Unknown"
             )
-            arrived.append(time.monotonic_ns())
+            at = time.monotonic_ns()
+            arrived.append(at)
             loads.append((number, actual))
+            recovery = recoveries.get(self.path)
+            color = recovery.serve(at, actual) if recovery else "4476ab"
             label = f"{number % 100:02d}" if mixed else str(number)
-            body = f"<!doctype html><title>Trail {label}</title><body bgcolor='#4476ab'>Trail {number}".encode()
+            body = f"<!doctype html><title>Trail {label}</title><body bgcolor='#{color}'>Trail {number}".encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Cache-Control", "no-store")
@@ -103,7 +107,7 @@ def ink(rgb, stride, x, y, columns=100):
     return mask
 
 
-def capture(count, first=0, rows=2, columns=100):
+def capture(count, first=0, rows=2, columns=100, watch=None):
     # All windows are sampled together, on the same display and clock.
     width = count * WIDTH
     height = (rows - 1) * STEP + ROWS
@@ -119,6 +123,9 @@ def capture(count, first=0, rows=2, columns=100):
         width * height * 3,
     ):
         raise RuntimeError("Unexpected capture format or scale.")
+    if watch is not None:
+        # Reuse this frame. An extra capture would slow down the edit.
+        watch(begin, captured, rgb, width * 3)
     samples = [
         tuple(ink(rgb, width * 3, x, row * STEP, columns) for row in range(rows))
         for x in range(0, width, WIDTH)
@@ -765,6 +772,165 @@ def split_stopped(colors):
     return all(max(abs(x - y) for x, y in zip(c, plain, strict=True)) > 2 for c in colors)
 
 
+def recovery_color(index):
+    # Differs from the article and from every other round by more than the
+    # tolerance for a page color. There are more colors than --mix allows.
+    if not 0 <= index < 2048:
+        raise ValueError("Too many rounds for a unique recovery color.")
+    return bytes((0x80 + index % 16 * 8, index // 16 % 16 * 8, index // 256 * 8))
+
+
+class Recovery:
+    """Time the crash panel and the reloaded page of one restarted helper.
+
+    The test site gives this reload its own page color, so an old frame
+    cannot count as the recovered page. Request times come from the test
+    site. Paint times come from screen captures: the end of the first
+    capture that shows a change is an upper bound for that change. Captures
+    during an edit are the ones the edit already makes.
+    """
+
+    LEFT, TOP, WIDTH, HEIGHT = 392, 120, 401, 500
+    LINES = 2 * STEP + ROWS
+
+    def __init__(self, path, actor, index, engine, first):
+        self.path = path
+        self.actor = actor
+        self.color = recovery_color(index)
+        self.engine = engine
+        # The rows an edit capture shares with a capture of this page.
+        self.offset = START + first * STEP - self.TOP
+        self.frames = []
+        self.requests = []
+        self.settled = self.asked = self.sent = None
+        self.missed = self.painted = None
+
+    def serve(self, at, engine):
+        self.requests.append((at, engine))
+        return self.color.hex()
+
+    def fresh(self, color):
+        return max(abs(x - y) for x, y in zip(color, self.color, strict=True)) <= 2
+
+    def observe(self, begin, end, strip, colors):
+        if self.asked is None:
+            self.frames.append((begin, end, strip))
+        elif self.painted is None:
+            # Two samples in one pane must show the new color.
+            pairs = zip(colors[::2], colors[1::2], strict=True)
+            if any(self.fresh(a) and self.fresh(b) for a, b in pairs):
+                self.painted = begin, end
+            else:
+                self.missed = begin
+
+    def cut(self, rgb, stride, x, top):
+        return b"".join(
+            rgb[y * stride + x * 3 : y * stride + (x + self.WIDTH) * 3]
+            for y in range(top, top + self.LINES)
+        )
+
+    def edit_frame(self, begin, end, rgb, stride):
+        x = self.actor * WIDTH + self.LEFT
+        column = (x + self.WIDTH - 1) * 3
+        colors = tuple(rgb[y * stride + column : y * stride + column + 3] for y in (4, 44))
+        self.observe(begin, end, self.cut(rgb, stride, x, 0), colors)
+
+    def look(self):
+        x = self.actor * WIDTH + self.LEFT
+        begin = time.monotonic_ns()
+        ppm = checked("grim", "-g", f"{x},{self.TOP} {self.WIDTH}x{self.HEIGHT}", "-t", "ppm", "-")
+        end = time.monotonic_ns()
+        magic, size, maximum, rgb = ppm.split(b"\n", 3)
+        stride = self.WIDTH * 3
+        if (magic, size, maximum, len(rgb)) != (
+            b"P6", f"{self.WIDTH} {self.HEIGHT}".encode(), b"255", stride * self.HEIGHT
+        ):
+            raise RuntimeError("Unexpected page capture size.")
+        # The same column and heights as split_sample.
+        colors = tuple(rgb[(y + 1) * stride - 3 : (y + 1) * stride] for y in (45, 196, 335, 479))
+        self.observe(begin, end, self.cut(rgb, stride, 0, self.offset), colors)
+        return colors
+
+    def settle(self):
+        """Keep the crash panel as it looks just before the reload."""
+        colors = self.look()
+        if not split_stopped(colors) or any(map(self.fresh, colors)):
+            raise RuntimeError("The crash panel changed before the reload.")
+        self.settled = self.frames[-1][2]
+
+    def reload(self, recoveries, shortcut):
+        if self.settled is None:
+            raise RuntimeError("The crash panel was not captured before the reload.")
+        if self.path in recoveries:
+            raise RuntimeError("This page already has a recovery.")
+        self.asked = time.monotonic_ns()
+        recoveries[self.path] = self
+        shortcut()
+        self.sent = time.monotonic_ns()
+
+    def finish(self, seconds=5):
+        """Wait until the new color fills the page, outside any edit."""
+        until = time.monotonic() + seconds
+        while not all(map(self.fresh, colors := self.look())):
+            if time.monotonic() > until:
+                raise TimeoutError(
+                    f"Window {self.actor + 1} never showed the reloaded page.",
+                    [c.hex() for c in colors],
+                )
+            time.sleep(0.01)
+
+    def panel(self):
+        """Return the captures around the first match with the crash panel."""
+        # An empty pane has at most a 30 px icon. Only wider content, such
+        # as the message or its button, identifies the panel.
+        stride = self.WIDTH * 3
+        pixels = [
+            [line[x : x + 3] for x in range(0, stride, 3)]
+            for line in (
+                self.settled[y * stride : (y + 1) * stride] for y in range(self.LINES)
+            )
+        ]
+        inked = [x for x in range(self.WIDTH) if any(row[x] != row[-1] for row in pixels)]
+        if not inked or inked[-1] - inked[0] < 60:
+            return None, None
+        missed = None
+        for begin, end, strip in self.frames:
+            if strip == self.settled:
+                return missed, end
+            missed = begin
+        raise RuntimeError("No capture contains the settled crash panel.")
+
+    def report(self, killed):
+        if len(self.requests) != 1 or self.requests[0][1] != self.engine:
+            raise RuntimeError("Unexpected recovery request.", self.requests)
+        requested = self.requests[0][0]
+        begin, painted = self.painted
+        if not self.asked <= requested <= painted:
+            raise RuntimeError("The recovery events are out of order.")
+
+        def since(start, at):
+            return None if at is None else (at - start) // 1000
+
+        gone, shown = self.panel()
+        self.row = {
+            "kind": "recovery",
+            "engine": self.engine,
+            "path": self.path,
+            "restarted_helper_peer": self.actor + 1,
+            # The key press falls between zero and shortcut_us.
+            "shortcut_us": since(self.asked, self.sent),
+            "requested_us": since(self.asked, requested),
+            "paint_last_missed_us": since(self.asked, self.missed),
+            "paint_seen_by_us": since(self.asked, painted),
+            "paint_capture_us": since(begin, painted),
+            # From the kill, not from the reload.
+            "panel_last_missed_us": since(killed, gone),
+            "panel_seen_by_us": since(killed, shown),
+        }
+        self.frames.clear()
+        return self.row
+
+
 def split_frame(actor, preview):
     start = time.monotonic_ns()
     while True:
@@ -783,7 +949,7 @@ def split_frame(actor, preview):
 
 def mixed_trials(
     trace, rounds, templates, focus, title, pointer, articles, metadata,
-    stall=None, offset=0, stages=None, restart=None
+    stall=None, offset=0, stages=None, restart=None, recoveries=None
 ):
     count = len(templates)
     base, loads = articles
@@ -796,8 +962,10 @@ def mixed_trials(
     def enter():
         checked("wtype", "-k", "Return")
 
-    def snapshot(expected):
-        end, cost, frame = capture(count, first=2 + offset, rows=3, columns=188)
+    def snapshot(expected, watch=None):
+        end, cost, frame = capture(
+            count, first=2 + offset, rows=3, columns=188, watch=watch
+        )
         return (
             end,
             cost,
@@ -810,7 +978,7 @@ def mixed_trials(
     def confirm(*expected):
         wait_for(lambda: all(snapshot(expected)[2]))
 
-    def record(actor, kind, send, *expected, helper=None, **extra):
+    def record(actor, kind, send, *expected, helper=None, watch=None, **extra):
         results.append(
             measure_visible(
                 trace,
@@ -820,7 +988,7 @@ def mixed_trials(
                 count,
                 send,
                 dict(metadata, rows=expected, **paused, **extra),
-                lambda: snapshot(expected),
+                lambda: snapshot(expected, watch),
                 stages=stages,
                 helper=helper,
             )
@@ -832,7 +1000,7 @@ def mixed_trials(
         )
         checked("wtype", "-s", "40", *shortcut, "-s", "95", "-d", "4", text, "-s", "65")
 
-    def drag(actor, index, x, y, kind, *expected, helper=None):
+    def drag(actor, index, x, y, kind, *expected, helper=None, watch=None):
         focus(actor)
         origin = START + STEP * (2 + offset + index) + 13
         move(actor, 85, origin)
@@ -853,15 +1021,21 @@ def mixed_trials(
                 helper.crash()
             control(pointer, "release")
 
-        record(actor, kind, drop, *expected, helper=helper, **extra)
+        record(actor, kind, drop, *expected, helper=helper, watch=watch, **extra)
 
-    def relaunch(actor, helper):
+    def relaunch(actor, helper, recovery):
         wait_for(helper.check, seconds=5)
-        wait_for(lambda: split_stopped(split_sample(actor)), seconds=5)
+        wait_for(lambda: split_stopped(recovery.look()), seconds=5)
         focus(actor)
         # The split keeps Bay active, so the next close removes the other tab.
         wait_for(lambda: title(actor, "Bay · Mellow Next"), seconds=5)
-        helper.relaunch(lambda: checked("wtype", "-M", "ctrl", "-k", "r", "-m", "ctrl"))
+        recovery.settle()
+        helper.relaunch(
+            lambda: recovery.reload(
+                recoveries,
+                lambda: checked("wtype", "-M", "ctrl", "-k", "r", "-m", "ctrl"),
+            )
+        )
 
     focus(0)
     prepare("n", "Routes")
@@ -923,28 +1097,37 @@ def mixed_trials(
             drag(author, 1, 68, 175 + dy, "nest", "nested Bay", "nested Summit trail")
             drag(other, 0, 68, 257 + dy, "reorder", "nested Summit trail", "nested Bay")
             helper = restart(author) if restart else None
+            watch = None
             if helper:
                 paused = {"restarted_helper_peer": author + 1}
+                recovery = Recovery(
+                    f"/trail-{2 * i + 2}", author, i, metadata["engine"], 2 + offset
+                )
+                watch = recovery.edit_frame
             drag(
-                author, 0, 528, 675, "split", "split Summit trail", "split Bay", helper=helper
+                author, 0, 528, 675, "split", "split Summit trail", "split Bay",
+                helper=helper, watch=watch,
             )
             if helper:
-                relaunch(author, helper)
+                relaunch(author, helper, recovery)
 
             focus(other)
             move(other, 84, 211 + dy)
             for remaining in [("nested Bay",), ()]:
                 time.sleep(0.075)
                 record(
-                    other, "close", lambda: control(pointer, "middle"), *remaining, helper=helper
+                    other, "close", lambda: control(pointer, "middle"), *remaining,
+                    helper=helper, watch=watch,
                 )
                 if helper:
                     # Finish the restart outside the clock. The last close
                     # is an ordinary edit with a live page again.
                     expected_loads.append((2 * i + 2, metadata["engine"]))
                     wait_for(lambda: len(loads) >= len(expected_loads), seconds=15)
-                    split_frame(author, False)
-                    helper = None
+                    recovery.finish()
+                    trace.write(json.dumps(recovery.report(helper.killed)) + "\n")
+                    trace.flush()
+                    helper = watch = None
                     paused = {}
             wait_for(lambda n=author: title(n, "Mellow Next"))
     if loads != expected_loads:
@@ -1020,6 +1203,7 @@ def trial(
     root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None,
     stall_seconds=None, folder_tabs=0, uploads=0, direct_tls=False, failure_frame=None,
     hidden=False, record_stages=False, wakes=0, restart_renderer=False,
+    recoveries=None,
 ):
     metadata = link_parameters(rtt_ms)
     if direct_tls:
@@ -1031,8 +1215,9 @@ def trial(
         metadata["seconds_before_edit"] = stall_seconds
     pointer_binary = ROOT / "target/debug/examples/smoke-pointer"
     arrived = []
+    recoveries = {} if recoveries is None else recoveries
     with (
-        site(mixed=bool(mix), arrived=arrived) as (base, loads),
+        site(mixed=bool(mix), arrived=arrived, recoveries=recoveries) as (base, loads),
         stage_capture(root, record_stages) as stages,
         browser_display(
             root,
@@ -1191,6 +1376,7 @@ def trial(
                 trace, mix, templates, focus, title, pointer, (base, loads), metadata,
                 stall=pause if stall_seconds is not None else None,
                 restart=restart if restart_renderer else None,
+                recoveries=recoveries,
                 offset=offset,
                 stages=stages,
             )
@@ -1442,12 +1628,37 @@ def restart_stats(rows):
             {"elapsed_us": row["presented_us"][row["restarted_helper_peer"] - 1]}
             for row in during
         ]
-        result[f"during_{phase}"] = {
+        # The exit timer includes the kill before the input is delivered.
+        # Only the measurement window is known to overlap the observed exit.
+        result["with_kill" if phase == "exit" else "during_start"] = {
             "slowest_peer": describe(during, "remote_us"),
             "restarted_window": describe(own),
             "shortest_overlap_ms": min(row["overlap_us"] for row in during) / 1000,
             "without_overlap": len(timed) - len(during),
         }
+    return result
+
+
+def recovery_stats(rows):
+    """Summarize recoveries apart from the edits measured at the same time."""
+    seen = [row for row in rows if row["panel_seen_by_us"] is not None]
+    # Only the request is an event time. The paint and panel figures are
+    # upper bounds, set by when a capture finished.
+    result = {
+        "reload_to_request": describe(rows, "requested_us"),
+        "reload_to_paint_upper_bound": describe(rows, "paint_seen_by_us"),
+        # How much earlier the paint could have been than its upper bound.
+        "widest_paint_uncertainty_ms": max(
+            row["paint_seen_by_us"] - max(row["requested_us"], row["paint_last_missed_us"] or 0)
+            for row in rows
+        ) / 1000,
+        "crash_panel_unidentified": len(rows) - len(seen),
+    }
+    if seen:
+        result["kill_to_crash_panel_upper_bound"] = describe(seen, "panel_seen_by_us")
+        result["widest_panel_uncertainty_ms"] = max(
+            row["panel_seen_by_us"] - (row["panel_last_missed_us"] or 0) for row in seen
+        ) / 1000
     return result
 
 
@@ -1569,6 +1780,7 @@ def main():
             prefix=test_directory_prefix("mellow-pixels-")
         ) as directory,
     ):
+        recoveries = {}
         rows = trial(
             Path(directory),
             args.clients,
@@ -1588,6 +1800,7 @@ def main():
             record_stages=args.stages,
             wakes=args.wake or 0,
             restart_renderer=args.restart_renderer,
+            recoveries=recoveries,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
@@ -1641,6 +1854,7 @@ def main():
         summary.update(suspended_stats(rows))
     if args.restart_renderer:
         summary.update(restart_stats(rows))
+        summary["recovery"] = recovery_stats([r.row for r in recoveries.values()])
     if args.stages:
         summary["stages"] = {
             field.removesuffix("_us"): describe(rows, field)

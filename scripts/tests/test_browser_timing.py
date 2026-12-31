@@ -10,6 +10,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
+from urllib.request import Request, urlopen
 
 scripts = Path(__file__).resolve().parents[1]
 with patch.object(sys, "path", [str(scripts), *sys.path]):
@@ -354,7 +355,7 @@ class TestBrowserTiming(unittest.TestCase):
 
         rows = [{"remote_us": 1}, row("exit", 9000, 50_000), row("start", 7000, 60_000)]
         stats = timing["restart_stats"]([*rows, row("start", 0, 900_000)])
-        self.assertEqual(stats["during_exit"]["slowest_peer"]["worst_ms"], 50)
+        self.assertEqual(stats["with_kill"]["slowest_peer"]["worst_ms"], 50)
         start = stats["during_start"]
         self.assertEqual(start["slowest_peer"]["worst_ms"], 60)
         self.assertEqual(start["restarted_window"]["worst_ms"], 30)
@@ -366,6 +367,231 @@ class TestBrowserTiming(unittest.TestCase):
         blue, card = bytes.fromhex("4476ab"), b"\xf8\xf8\xf4"
         self.assertTrue(timing["split_stopped"]([card] * 4))
         self.assertFalse(timing["split_stopped"]([card, card, blue, blue]))
+
+    def recovery(self, clock=(), shots=()):
+        """Yield a Recovery whose clock and page captures are mocked."""
+        kind = timing["Recovery"]
+        times = Mock(monotonic_ns=Mock(side_effect=clock), monotonic=Mock(return_value=0))
+        ppm = [b"P6\n401 500\n255\n" + rgb for rgb in shots]
+        return (
+            kind("/trail-2", 1, 0, "Gecko", 2),
+            patch.dict(kind.__init__.__globals__, time=times, checked=Mock(side_effect=ppm)),
+        )
+
+    @staticmethod
+    def page(upper, lower=None, panel=None):
+        """One 401 by 500 page capture. A panel is ink of the given width."""
+        lines = [bytes(c) * 401 for c in [upper] * 250 + [lower or upper] * 250]
+        if panel:
+            for y in range(100, 110):
+                row = bytearray(lines[y])
+                row[300 : 300 + panel * 3] = bytes(panel * 3)
+                lines[y] = bytes(row)
+        return b"".join(lines)
+
+    @staticmethod
+    def shared(page, actor=1):
+        """The edit capture that contains the same page, for two windows."""
+        left = (actor * 940 + 392) * 3
+        width = 2 * 940 * 3
+        rows = [page[y * 1203 : (y + 1) * 1203] for y in range(78, 173)]
+        return b"".join(bytes(left) + r + bytes(width - left - 1203) for r in rows), width
+
+    def test_recovery_colors_are_distinct_from_each_other_and_the_article(self):
+        color = timing["recovery_color"]
+        colors = [color(i) for i in range(2048)]
+        self.assertEqual(len(set(colors)), 2048)
+        # Every step is 8, so two tolerances of 2 cannot overlap.
+        self.assertFalse(any(channel % 8 for c in colors for channel in c))
+        self.assertTrue(all(abs(c[2] - 0xAB) > 4 for c in colors))
+        with self.assertRaises(ValueError):
+            color(2048)
+
+    def test_only_the_exact_recovery_url_gets_its_color(self):
+        recovery, _ = self.recovery()
+        served = {}
+        arrived = []
+        agent = {"User-Agent": "Firefox/1"}
+        with timing["site"](mixed=True, arrived=arrived, recoveries=served) as (base, loads):
+            def get(path):
+                return urlopen(Request(base + path, headers=agent)).read()
+
+            self.assertIn(b"#4476ab", get("/trail-2"))
+            served["/trail-2"] = recovery
+            self.assertIn(b"#4476ab", get("/trail-1"))
+            self.assertIn(b"#4476ab", get("/trail-02"))
+            self.assertEqual(recovery.requests, [])
+            self.assertIn(recovery.color.hex().encode(), get("/trail-2"))
+        self.assertEqual(recovery.requests, [(arrived[-1], "Gecko")])
+        self.assertEqual(loads, [(n, "Gecko") for n in (2, 1, 2, 2)])
+
+    def test_recovery_reports_one_clock_and_bounds_each_paint(self):
+        blue = bytes.fromhex("4476ab")
+        card = b"\xf8\xf8\xf4"
+        panel = self.page(card, panel=110)
+        color = timing["recovery_color"](0)
+        # Look before the reload, reload, send, then one look afterwards.
+        clock = [n * 1000 for n in (300, 310, 400, 408, 700, 712)]
+        recovery, mocks = self.recovery(clock, [panel, self.page(color)])
+        served = {}
+        with mocks:
+            for begin, end, page in (
+                (110, 120, self.page(blue)),
+                (120, 130, self.page(card)),  # An empty pane is not the panel.
+                (130, 145, panel),
+                (145, 155, panel),
+            ):
+                recovery.edit_frame(begin * 1000, end * 1000, *self.shared(page))
+            recovery.settle()
+            shortcut = Mock()
+            recovery.reload(served, shortcut)
+            shortcut.assert_called_once_with()
+            self.assertIs(served["/trail-2"], recovery)
+            recovery.edit_frame(420_000, 430_000, *self.shared(panel))
+            recovery.serve(450_000, "Gecko")
+            recovery.edit_frame(460_000, 470_000, *self.shared(self.page(blue)))
+            recovery.edit_frame(480_000, 495_000, *self.shared(self.page(color, card)))
+            recovery.finish()
+            row = recovery.report(100_000)
+        self.assertEqual(row, {
+            "kind": "recovery", "engine": "Gecko", "path": "/trail-2",
+            "restarted_helper_peer": 2, "shortcut_us": 8, "requested_us": 50,
+            "paint_last_missed_us": 60, "paint_seen_by_us": 95, "paint_capture_us": 15,
+            "panel_last_missed_us": 20, "panel_seen_by_us": 45,
+        })
+
+    def test_recovery_does_not_call_an_empty_pane_a_crash_panel(self):
+        card = b"\xf8\xf8\xf4"
+        for width in (None, 30):
+            page = self.page(card, panel=width)
+            recovery, mocks = self.recovery([1000, 2000], [page])
+            with self.subTest(width=width), mocks:
+                recovery.settle()
+                self.assertEqual(recovery.panel(), (None, None))
+
+    def test_recovery_refuses_an_old_color_and_unproven_requests(self):
+        color = timing["recovery_color"](0)
+        card = b"\xf8\xf8\xf4"
+        # The new color must not be on screen before the reload.
+        recovery, mocks = self.recovery([1, 2], [self.page(color)])
+        with mocks:
+            with self.assertRaisesRegex(RuntimeError, "changed before"):
+                recovery.settle()
+            with self.assertRaisesRegex(RuntimeError, "not captured"):
+                recovery.reload({}, Mock())
+        for requests, message in (
+            ([], "request"),
+            ([(9000, "Chromium")], "request"),
+            ([(9000, "Gecko")] * 2, "request"),
+            ([(7000, "Gecko")], "order"),  # Before the shortcut.
+            ([(21_000, "Gecko")], "order"),  # After the paint.
+        ):
+            recovery, mocks = self.recovery([1, 2, 8000, 8500], [self.page(card, panel=110)])
+            with self.subTest(requests=requests), mocks:
+                recovery.settle()
+                recovery.reload({}, Mock())
+                recovery.edit_frame(10_000, 20_000, *self.shared(self.page(color)))
+                recovery.requests = requests
+                with self.assertRaisesRegex(RuntimeError, message):
+                    recovery.report(0)
+
+    def test_page_watch_reuses_the_edit_capture_after_its_end_time(self):
+        capture = timing["capture"]
+        ppm = b"P6\n1880 95\n255\n" + bytes(1880 * 95 * 3)
+        clock = Mock()
+        clock.monotonic_ns.side_effect = [1000, 9000] * 2
+        checked = Mock(return_value=ppm)
+        watch = Mock()
+        with patch.dict(capture.__globals__, time=clock, checked=checked):
+            plain = capture(2, first=2, rows=3, columns=188)
+            self.assertEqual(plain, capture(2, first=2, rows=3, columns=188, watch=watch))
+        self.assertEqual(checked.call_count, 2)
+        self.assertEqual(checked.call_args_list[0], checked.call_args_list[1])
+        self.assertEqual(clock.monotonic_ns.call_count, 4)
+        watch.assert_called_once()
+        begin, end, rgb, stride = watch.call_args.args
+        self.assertEqual((begin, end, len(rgb), stride), (1000, 9000, 1880 * 95 * 3, 5640))
+
+    def test_mixed_rounds_record_each_recovery_beside_unchanged_edits(self):
+        trials = timing["mixed_trials"]
+        card = self.page(b"\xf8\xf8\xf4", panel=110)
+        loads, served, edits = [], {}, []
+        state = {"page": card, "opened": 0}
+
+        def load():
+            number = 2 * (len(served) - 1) + 2 if state["reload"] else state["opened"]
+            loads.append((number, "Gecko"))
+            if state["reload"]:
+                recovery = served[f"/trail-{number}"]
+                recovery.serve(timing["time"].monotonic_ns(), "Gecko")
+                state["page"] = self.page(recovery.color)
+
+        def checked(*command):
+            if command[0] == "grim":
+                return b"P6\n401 500\n255\n" + state["page"]
+            if command == ("wtype", "-M", "ctrl", "-k", "r", "-m", "ctrl"):
+                state["reload"] = True
+                load()
+            return b""
+
+        def measure(trace, number, source, kind, count, send, metadata, read, **options):
+            if kind == "open":
+                state.update(page=card, reload=False, opened=state["opened"] + 1)
+                load()
+            send()
+            read()
+            edits.append((kind, options["helper"] is not None))
+            return {"kind": kind}
+
+        def capture(count, first, rows, columns, watch=None):
+            if watch is not None:
+                now = timing["time"].monotonic_ns()
+                watch(now, now, *self.shared(state["page"], watch.__self__.actor))
+            return 0, 0, [None] * count
+
+        def restart(author):
+            helper = Mock(killed=timing["time"].monotonic_ns())
+            helper.relaunch.side_effect = lambda reload: reload()
+            return helper
+
+        trace = io.StringIO()
+        clock = Mock(wraps=timing["time"], sleep=Mock())
+        with patch.dict(
+            trials.__globals__, checked=checked, measure_visible=measure, capture=capture,
+            mixed_state=Mock(return_value=True), split_frame=Mock(return_value=1),
+            control=Mock(), time=clock,
+        ):
+            results = trials(
+                trace, 3, [None] * 2, Mock(), Mock(return_value=True), None,
+                ("http://test", loads), {"engine": "Gecko"},
+                restart=restart, recoveries=served,
+            )
+        self.assertEqual(len(results), 30)
+        self.assertEqual([k for k, helper in edits if helper], ["split", "close"] * 3)
+        rows = [json.loads(line) for line in trace.getvalue().splitlines()]
+        self.assertEqual([r["path"] for r in rows], ["/trail-2", "/trail-4", "/trail-6"])
+        self.assertEqual([r["restarted_helper_peer"] for r in rows], [1, 2, 1])
+        self.assertTrue(all(r["panel_seen_by_us"] is not None for r in rows))
+        self.assertEqual(rows, [r.row for r in served.values()])
+
+    def test_recovery_stats_keep_unidentified_panels_out_of_the_timing(self):
+        def row(requested, missed, painted, panel):
+            return {
+                "requested_us": requested, "paint_last_missed_us": missed,
+                "paint_seen_by_us": painted, "panel_last_missed_us": None,
+                "panel_seen_by_us": panel,
+            }
+
+        rows = [row(300_000, 310_000, 330_000, 45_000), row(200_000, None, 250_000, None)]
+        stats = timing["recovery_stats"](rows)
+        self.assertEqual(stats["reload_to_request"]["worst_ms"], 300)
+        self.assertEqual(stats["reload_to_paint_upper_bound"]["worst_ms"], 330)
+        self.assertEqual(stats["widest_paint_uncertainty_ms"], 50)
+        self.assertEqual(stats["kill_to_crash_panel_upper_bound"]["actions"], 1)
+        self.assertEqual(stats["crash_panel_unidentified"], 1)
+        self.assertNotIn(
+            "kill_to_crash_panel_upper_bound", timing["recovery_stats"](rows[1:])
+        )
 
     def test_packet_loss_is_distinct_from_relay_delay(self):
         parameters = timing["link_parameters"]
