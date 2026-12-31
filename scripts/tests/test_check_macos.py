@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 checks = runpy.run_path(str(ROOT / "scripts/check-macos.py"))
 
 # Stands in for mellow-desktop. It records each call and its environment, leaves
-# test data behind and follows the fail and hang markers next to it.
+# test data behind and follows the fail, hang and leaders markers next to it.
 BINARY = """#!/bin/sh
 here=${0%/*}
 printf '%s\\n' "$*" >> "$here/calls"
@@ -23,9 +23,19 @@ if [ "$1" = --version ]; then
     cat "$here/version"
     exit 0
 fi
-printf '%s\\t%s\\t%s\\n' "$HOME" "$TMPDIR" "${MELLOW_GECKO-unset}" >> "$here/used"
+printf '%s\\t%s\\t%s\\t%s\\n' "$HOME" "$TMPDIR" "${MELLOW_GECKO-unset}" "$CFFIXED_USER_HOME" >> "$here/used"
 : > "$HOME/.mellow-next"
 mkdir "$TMPDIR/profile"
+if [ "$1" = --check-webkit-comparison ]; then
+    leaders=$(echo "$2" | tr , ' ')
+    if [ -e "$here/leaders" ]; then
+        leaders=$(cat "$here/leaders")
+        [ "$leaders" ] || exit 0
+    fi
+    for engine in $leaders; do
+        echo "$engine led all 2 panes through a hover, a click and scrolling in both directions."
+    done
+fi
 echo "Report for $*"
 if [ -e "$here/hang$1" ]; then
     sleep 60 &
@@ -68,6 +78,7 @@ class CheckMac(unittest.TestCase):
                 os.environ,
                 {
                     "MELLOW_GECKO": "/another/firefox",
+                    "CFFIXED_USER_HOME": str(self.owner),
                     "HOME": str(self.owner),
                     "TMPDIR": str(self.owner),
                 },
@@ -118,7 +129,8 @@ class CheckMac(unittest.TestCase):
         self.assertTrue(output.endswith("5 passed, 0 failed, 0 skipped\n"), output)
         homes = set()
         for line in (self.bin / "used").read_text().splitlines():
-            home, temp, override = line.split("\t")
+            home, temp, override, foundation_home = line.split("\t")
+            self.assertEqual(home, foundation_home)
             self.assertEqual(override, "unset")
             for folder in (home, temp):
                 self.assertEqual(Path(folder).parents[1], self.scratch)
@@ -170,6 +182,29 @@ class CheckMac(unittest.TestCase):
         self.assertIn("FAIL  WebKit site data: exit status 3 (", output)
         self.assertIn("PASS  WebKit comparison with Chromium: ", output)
         self.assertIn("2 passed, 1 failed, 3 skipped", output)
+
+    def test_comparison_needs_a_finished_turn_from_every_engine(self):
+        self.build("Chromium", "WebKit")
+        for leaders in ["", "Chromium", "WebKit", "Chromium Gecko"]:
+            with self.subTest(leaders=leaders):
+                (self.bin / "leaders").write_text(leaders)
+                status, output = self.run_checks()
+                self.assertEqual(status, 1)
+                self.assertEqual("No output." in output, not leaders)
+                self.assertIn(
+                    "FAIL  WebKit comparison with Chromium: the guide check ended early (",
+                    output,
+                )
+                self.assertIn("PASS  WebKit site data: ", output)
+                self.assertIn("2 passed, 1 failed, 3 skipped", output)
+        (self.bin / "leaders").write_text("Chromium WebKit")
+        self.assertEqual(self.run_checks()[0], 0)
+
+        # A failure keeps its own status, even after every turn.
+        (self.bin / "fail--check-webkit-comparison").touch()
+        status, output = self.run_checks()
+        self.assertEqual(status, 1)
+        self.assertIn("FAIL  WebKit comparison with Chromium: exit status 3 (", output)
 
     def test_timeout_stops_the_check_with_its_helpers(self):
         self.build("Chromium", "Gecko")
@@ -246,10 +281,14 @@ class CheckMac(unittest.TestCase):
         self.assertEqual(len(rows), 11)
         for _, args, _, _ in rows:
             self.assertIn(f'"{args[0]}"', desktop)
+        guide = (ROOT / "crates/desktop/src/page/comparison/guide.rs").read_text()
+        self.assertIn(f'"{checks["LED"]}"', guide)
         self.assertIn('eq(["--version"])', desktop)
+        sample = (ROOT / "crates/desktop/src/browser/sample.rs").read_text()
+        self.assertIn("with --check-webkit-comparison Chromium,WebKit 100.", sample)
+        # AppKit never returns from run(), so the verdict needs this hook.
         self.assertIn(
-            "with --check-webkit-comparison Chromium,WebKit 100.",
-            (ROOT / "crates/desktop/src/browser/sample.rs").read_text(),
+            '#[cfg(target_os = "macos")]\n            cx.on_app_quit(', sample
         )
         host = (ROOT / "crates/host/src/lib.rs").read_text()
         for path in checks["HELPERS"].values():

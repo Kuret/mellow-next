@@ -27,6 +27,9 @@ HELPERS = {
     "Chromium": "Contents/Helpers/mellowcef.app/Contents/MacOS/mellowcef",
     "Gecko": "Contents/Helpers/Mellow Gecko.app/Contents/MacOS/firefox",
 }
+COMPARISON = "--check-webkit-comparison"
+# The guide prints this line after each engine's turn as the leader.
+LED = "{} led all {} panes through a hover, a click and scrolling in both directions."
 TABS = "WebKit tabs aren’t enabled in this build"
 
 
@@ -64,7 +67,7 @@ def plan(found, tabs):
     for peer, order in [("Chromium", "Chromium,WebKit"), ("Gecko", "WebKit,Gecko")]:
         add(
             f"WebKit comparison with {peer}",
-            ["--check-webkit-comparison", order, "100"],
+            [COMPARISON, order, "100"],
             300,
             "WebKit",
             peer,
@@ -81,7 +84,9 @@ def run(binary, args, limit):
         (scratch / "tmp").mkdir()
         # An override could aim a check at another engine or at saved data.
         env = {k: v for k, v in os.environ.items() if not k.startswith("MELLOW_")}
-        env.update(HOME=str(home), TMPDIR=str(scratch / "tmp"))
+        # Foundation resolves the home directory independently of HOME.
+        # Keep test stores in this check's folder, including across restart.
+        env.update(HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(scratch / "tmp"))
         # A pipe would stay open for as long as any helper outlives the check.
         with open(scratch / "output", "wb") as output:
             try:
@@ -120,6 +125,15 @@ def run(binary, args, limit):
     return problem, report
 
 
+def finished(args, report):
+    """A comparison must show that every engine led. Exit status 0 isn't enough."""
+    if args[0] != COMPARISON:
+        return True
+    engines = args[1].split(",")
+    lines = report.splitlines()
+    return all(LED.format(engine, len(engines)) in lines for engine in engines)
+
+
 def check(app, found, tabs=False, limit=None):
     binary = app / BINARY
     problem, label = run(binary, ["--version"], 30)
@@ -141,6 +155,8 @@ def check(app, found, tabs=False, limit=None):
         problem, report = run(binary, args, limit or default)
         seconds = f"{time.monotonic() - start:.0f} s"
         print(report or "No output.")
+        if not problem and not finished(args, report):
+            problem = "the guide check ended early"
         if problem:
             results.append(("FAIL", name, f"{problem} ({seconds})"))
         else:

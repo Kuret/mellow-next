@@ -120,6 +120,26 @@ fn parse_options(mut args: impl Iterator<Item = String>) -> Result<Options> {
     })
 }
 
+fn report(error: &anyhow::Error) {
+    let message = format!("Could not open Mellow Next. {error:#}");
+    eprintln!("{message}");
+    #[cfg(all(target_os = "windows", not(feature = "ladybird-guide")))]
+    if !std::env::args().any(|arg| arg == "--trace") {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let text: Vec<u16> = message.encode_utf16().chain([0]).collect();
+        // SAFETY: both UTF-16 strings are NUL-terminated and remain alive
+        // until the modal startup message has returned.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                windows_sys::w!("Mellow Next"),
+                MB_ICONERROR | MB_OK,
+            )
+        };
+    }
+}
+
 fn main() -> std::process::ExitCode {
     if std::env::args_os().skip(1).eq(["--version"]) {
         println!("Mellow Next {}", mellow_session::build_label());
@@ -165,23 +185,7 @@ fn main() -> std::process::ExitCode {
         }
     }
     if let Err(error) = run() {
-        let message = format!("Could not open Mellow Next. {error:#}");
-        eprintln!("{message}");
-        #[cfg(all(target_os = "windows", not(feature = "ladybird-guide")))]
-        if !std::env::args().any(|arg| arg == "--trace") {
-            use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-            let text: Vec<u16> = message.encode_utf16().chain([0]).collect();
-            // SAFETY: both UTF-16 strings are NUL-terminated and remain alive
-            // until the modal startup message has returned.
-            unsafe {
-                MessageBoxW(
-                    std::ptr::null_mut(),
-                    text.as_ptr(),
-                    windows_sys::w!("Mellow Next"),
-                    MB_ICONERROR | MB_OK,
-                )
-            };
-        }
+        report(&error);
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS

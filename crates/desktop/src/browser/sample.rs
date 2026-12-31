@@ -89,6 +89,33 @@ pub(crate) fn run(args: Vec<String>) -> Result<()> {
     )
 }
 
+fn outcome(failure: Option<anyhow::Error>, drained: bool) -> Result<()> {
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    ensure!(drained, "A comparison helper took too long to close.");
+    Ok(())
+}
+
+fn finish(failure: &std::cell::RefCell<Option<anyhow::Error>>) -> Result<()> {
+    let drained = mellow_host::wait_for_renderers(Duration::from_secs(2));
+    outcome(failure.take(), drained)
+}
+
+#[cfg(target_os = "macos")]
+fn exit(failure: &std::cell::RefCell<Option<anyhow::Error>>, root: Option<tempfile::TempDir>) {
+    let code = match finish(failure) {
+        Ok(()) => 0,
+        Err(error) => {
+            crate::report(&error);
+            1
+        }
+    };
+    // AppKit doesn't unwind show(), so its scratch profile needs to go now.
+    drop(root);
+    std::process::exit(code);
+}
+
 fn show(
     available: Adapters,
     url: String,
@@ -112,6 +139,10 @@ fn show(
     let updates = root.path().join("updates");
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let result = failure.clone();
+    #[cfg(target_os = "macos")]
+    let ended = failure.clone();
+    #[cfg(target_os = "macos")]
+    let mut root = Some(root);
     #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
     let verify = mellow_desktop::page::comparison::GuideCheck::start(
         &url,
@@ -128,6 +159,16 @@ fn show(
     gpui_platform::application()
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
+            // AppKit ends the process with status 0 inside terminate:, so
+            // nothing after run() is reached on a Mac. GPUI first polls this
+            // future once it has closed the windows.
+            #[cfg(target_os = "macos")]
+            cx.on_app_quit(move |_| {
+                let ended = ended.clone();
+                let root = root.take();
+                async move { exit(&ended, root) }
+            })
+            .detach();
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -222,17 +263,22 @@ fn show(
             })
             .detach();
         });
-    let drained = mellow_host::wait_for_renderers(Duration::from_secs(2));
-    if let Some(error) = result.take() {
-        return Err(error);
-    }
-    ensure!(drained, "A comparison helper took too long to close.");
-    Ok(())
+    finish(&result)
 }
 
-#[cfg(all(test, target_os = "linux", feature = "ladybird-site"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_finished_check_with_closed_helpers_succeeds() {
+        assert!(outcome(None, true).is_ok());
+        assert!(outcome(None, false).is_err());
+        for drained in [true, false] {
+            let error = outcome(Some(anyhow::anyhow!("early")), drained).unwrap_err();
+            assert_eq!(error.to_string(), "early");
+        }
+    }
+    #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
     #[test]
     fn only_a_private_loopback_interface_is_accepted() {
         let local = "Inter-| Receive\n face | bytes\n  lo: 0 0\n";
