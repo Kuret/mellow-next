@@ -808,6 +808,18 @@ pub(super) fn desktop_available() -> bool {
     cfg!(any(target_os = "windows", target_os = "macos"))
 }
 
+// These app modes serve only the built-in loopback fixtures, use disposable
+// profiles and exit after the check. They must never prompt for access to
+// the user's login keychain. No profile, URL or environment override opts in.
+#[cfg(any(test, target_os = "macos"))]
+fn mac_fixture(args: &[std::ffi::OsString]) -> bool {
+    match args {
+        [flag] => flag == "--check-renderers" || flag == "--check-engines",
+        [flag, _, _] => flag == "--check-webkit-comparison",
+        _ => false,
+    }
+}
+
 fn command(
     binary: &Path,
     home: &Path,
@@ -841,6 +853,10 @@ fn command(
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     child.arg("--disable-gpu");
+    #[cfg(target_os = "macos")]
+    if mac_fixture(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
+        child.arg("--use-mock-keychain");
+    }
     #[cfg(target_os = "linux")]
     {
         if inspector
@@ -1047,6 +1063,21 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_dedicated_mac_checks_can_use_a_temporary_keychain() {
+        let fixture = |args: &[&str]| mac_fixture(&args.iter().map(Into::into).collect::<Vec<_>>());
+        assert!(fixture(&["--check-engines"]));
+        assert!(fixture(&["--check-renderers"]));
+        assert!(fixture(&[
+            "--check-webkit-comparison",
+            "Chromium,WebKit",
+            "100"
+        ]));
+        assert!(!fixture(&[]));
+        assert!(!fixture(&["--profile", "--check-engines"]));
+        assert!(!fixture(&["--check-engines", "--profile", "personal"]));
+        assert!(!fixture(&["--compare-guide", "Chromium,Ladybird", "100"]));
+    }
     #[test]
     fn only_a_live_view_wakes_its_own_window() {
         #[derive(Default)]
