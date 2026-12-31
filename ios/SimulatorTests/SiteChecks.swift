@@ -14,19 +14,23 @@ final class SiteChecks: XCTestCase {
       app.descendants(matching: .any).matching(identifier: "site-check.\(id)").firstMatch.exists
     }
 
-    func finish(_ action: String, visits: Int, timeout: TimeInterval) {
+    func finish(_ action: String, visits: Int, timeout: TimeInterval) -> Bool {
       let expected = "site-check.result.\(action)"
       let done = app.descendants(matching: .any).matching(
         NSPredicate(format: "identifier == %@ OR identifier == %@", expected, "site-check.failure")
       ).firstMatch
-      XCTAssertTrue(done.waitForExistence(timeout: timeout), app.debugDescription)
-      XCTAssertEqual(done.identifier, expected, app.debugDescription)
-      XCTAssertTrue(has("visits.\(visits)-of-\(visits)"), app.debugDescription)
+      guard done.waitForExistence(timeout: timeout), done.identifier == expected,
+        has("visits.\(visits)-of-\(visits)")
+      else {
+        XCTFail("\(expected)\n\(app.debugDescription)")
+        return false
+      }
       // The icon and content checks report their own failures. A failure
       // here must not prevent collecting the restart result.
       continueAfterFailure = true
       XCTAssertTrue(has("icons.\(visits)-of-\(visits)"), app.debugDescription)
       continueAfterFailure = false
+      return true
     }
 
     func tap(_ title: String) {
@@ -35,7 +39,7 @@ final class SiteChecks: XCTestCase {
       button.tap()
     }
 
-    finish("regular", visits: 20, timeout: 960)
+    guard finish("regular", visits: 20, timeout: 960) else { return }
     continueAfterFailure = true
     XCTAssertTrue(has("form.passed"), app.debugDescription)
     XCTAssertTrue(has("page.Blocked"), app.debugDescription)
@@ -50,7 +54,7 @@ final class SiteChecks: XCTestCase {
     continueAfterFailure = false
 
     tap("Save test data")
-    finish("save", visits: 5, timeout: 240)
+    guard finish("save", visits: 5, timeout: 240) else { return }
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(
       app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
@@ -62,6 +66,6 @@ final class SiteChecks: XCTestCase {
     app.launchEnvironment["MELLOW_SITE_CHECK_RUN"] = "reopen"
     app.launch()
     tap("Check saved data")
-    finish("verify", visits: 5, timeout: 420)
+    _ = finish("verify", visits: 5, timeout: 420)
   }
 }
