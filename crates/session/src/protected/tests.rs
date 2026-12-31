@@ -10,11 +10,15 @@ const NAME: &str = "Orchard hidden window";
 const LINK: &str = "https://private-window.test/unsaved";
 
 pub(super) fn scan(dir: &Path) {
+    scan_for(dir, &[PASSWORD, NAME, LINK, "private-window.test"]);
+}
+
+fn scan_for(dir: &Path, markers: &[&str]) {
     for entry in fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
         let path = entry.path();
         if path.is_dir() {
-            scan(&path);
+            scan_for(&path, markers);
         } else {
             let bytes = match fs::read(&path) {
                 Ok(bytes) => bytes,
@@ -30,11 +34,95 @@ pub(super) fn scan(dir: &Path) {
                 }
                 Err(e) => panic!("Cannot inspect {}: {e}", path.display()),
             };
-            for text in [PASSWORD, NAME, LINK, "private-window.test"] {
-                assert!(!bytes.windows(text.len()).any(|p| p == text.as_bytes()));
+            for text in markers {
+                assert!(
+                    !bytes.windows(text.len()).any(|p| p == text.as_bytes()),
+                    "{path:?}"
+                );
             }
         }
     }
+}
+
+#[test]
+fn protected_history_and_live_tabs_stay_sealed_in_a_managed_profile() {
+    use crate::storage::tests::MemoryStore;
+
+    const HISTORY: &str = "https://prior-visit.test/old-path";
+    const OLD: &str = "Earlier orchard visit";
+    const CURRENT: &str = "Latest orchard notes";
+    let dir = tempdir().unwrap();
+    let device = Arc::new(MemoryStore::default());
+    let open = || Session::managed(dir.path(), device.clone()).unwrap();
+    let root = open();
+    let child = root
+        .create_named_protected(
+            root.begin_protected().unwrap(),
+            NAME.into(),
+            PASSWORD.into(),
+        )
+        .unwrap();
+    let id = root.protected_spaces()[0].id.clone();
+    let tab = child.open_url(String::new(), HISTORY.into()).unwrap();
+    child
+        .perform(Action::Rename, tab.id.clone(), OLD.into())
+        .unwrap();
+    child
+        .remember_visit(tab.id.clone(), tab.navigation_id.clone())
+        .unwrap();
+    child
+        .navigate(tab.id.clone(), tab.navigation_id, LINK.into())
+        .unwrap();
+    child
+        .perform(Action::Rename, tab.id.clone(), CURRENT.into())
+        .unwrap();
+    let check = |space: &Session| {
+        let rows = space.sidebar().rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, tab.id);
+        assert_eq!(rows[0].title, CURRENT);
+        assert_eq!(rows[0].url, LINK);
+        let history = space.recent();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].title, OLD);
+        assert_eq!(history[0].url, HISTORY);
+    };
+    check(&child);
+    let inspect = || {
+        scan_for(
+            dir.path(),
+            &[
+                PASSWORD,
+                NAME,
+                OLD,
+                CURRENT,
+                "prior-visit.test",
+                "old-path",
+                "private-window.test",
+                "unsaved",
+            ],
+        );
+    };
+    // Include SQLite's live write-ahead log before closing the profile.
+    let database = child.files.database();
+    assert!(database.is_file());
+    assert!(
+        fs::metadata(database.with_extension("sqlite-wal"))
+            .unwrap()
+            .len()
+            > 0
+    );
+    inspect();
+    root.lock_protected_spaces().unwrap();
+    assert!(child.sidebar().locked && child.sidebar().rows.is_empty());
+    assert!(child.recent().is_empty() && root.recent().is_empty());
+    inspect();
+    drop((child, root));
+    inspect();
+    let root = open();
+    assert!(root.sidebar().rows.is_empty() && root.recent().is_empty());
+    assert_eq!(root.protected_spaces()[0].label, "Protected Space 1");
+    check(&unlock(&root, &id).unwrap());
 }
 
 pub(super) fn new_space(root: &Session) -> Arc<Session> {
