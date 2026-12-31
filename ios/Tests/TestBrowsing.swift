@@ -596,6 +596,69 @@ private func mount(
 }
 
 @MainActor
+func exerciseReconnectSplit(directory: String, profile: String) async throws {
+  let session = try Session.open(directory: directory, profile: profile)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  browser.wide = true
+
+  func refreshed(_ step: String, _ matches: (Sidebar) -> Bool) -> Sidebar {
+    let deadline = ProcessInfo.processInfo.systemUptime + 20
+    repeat {
+      browser.refresh()
+      let side = browser.side
+      if side.pending == 0 && side.conflicts == 0 && matches(side) { return side }
+      Thread.sleep(forTimeInterval: 0.01)
+    } while ProcessInfo.processInfo.systemUptime < deadline
+    preconditionFailure("Timed out during split reconnect (\(step)).")
+  }
+
+  let first = refreshed("first tab") {
+    $0.connected && $0.rows.count == 1 && $0.rows.first?.url == "https://ferry.test/pier"
+  }
+  let a = first.rows[0].id
+  browser.select(a)
+  let page = browser.active!
+  browser.commit(page, url: page.url, share: true)
+  browser.finished(page, title: nil, success: true)
+  await browser.drain()
+  let driver = mount(page, in: browser)
+  let document = page.captureDocument
+  let requests = driver.requests
+  precondition(browser.selected == a && browser.panes == [a] && browser.layout == nil)
+  precondition(page.canReopen && driver.showing)
+
+  func checkLoadedPane() {
+    precondition(browser.pages[a] === page && page.captureDocument == document)
+    precondition(page.canReopen && page.driver === driver && !driver.destroyed)
+    precondition(driver.showing && driver.requests == requests)
+    precondition(browser.canPresent(page, foreground: true))
+  }
+
+  session.setOnline(online: false)
+  _ = refreshed("offline") { !$0.connected && $0.status == "Offline" }
+  try BindingSmoke.meet("offline \(a)")
+
+  session.setOnline(online: true)
+  let joined = refreshed("split received") {
+    $0.connected && $0.rows.count == 2 && $0.rows.allSatisfy(\.split)
+  }
+  let b = joined.rows.first { $0.url == "https://ferry.test/cove" }!.id
+  let split = browser.layout!
+  precondition(browser.selected == a && browser.active === page && browser.panes == [a, b])
+  checkLoadedPane()
+  precondition(browser.pages[b] == nil)
+  try BindingSmoke.meet("reconnected \(joined.sequence) \(split.revision)")
+
+  browser.select(b, keepingPair: true)
+  await browser.drain()
+  precondition(browser.selected == b && browser.panes == [a, b])
+  let opened = browser.pages[b]!
+  precondition(browser.active === opened && opened.loading && !opened.committed)
+  checkLoadedPane()
+}
+
+@MainActor
 private func exerciseRecoveredFullScreen() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: directory) }

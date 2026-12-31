@@ -100,6 +100,36 @@ class SpaceInteropTest {
     }
 
     @Test(timeout = 90000)
+    fun reconnectKeepsTheLoadedPaneFocusedUntilTheNewPaneIsSelected() {
+        val swift = System.getProperty("mellow.swiftPeer")
+        assumeNotNull(swift)
+        val profile = startRelay(2, 80)
+        val writer = Session.open(folder.newFolder().path, profile(1)).retain()
+        val apple =
+            SwiftPeer(
+                start(checkNotNull(swift), "--reconnect-split", folder.newFolder().path, profile(2))
+            )
+
+        val a = writer.openUrl("", "https://ferry.test/pier").id
+        waitFor("first tab confirmed") { synced(writer) { it.rows.singleOrNull()?.id == a } }
+        apple.expect("offline $a")
+
+        val b = writer.openUrl("", "https://ferry.test/cove").id
+        writer.splitTabs(a, b, false)
+        val tabs = listOf(a, b)
+        waitFor("split confirmed") {
+            synced(writer) { view -> view.rows.size == tabs.size && view.rows.all { it.split } } &&
+                writer.layout(a)?.panes?.map { it.tab } == tabs
+        }
+        val sequence = writer.sidebar().sequence
+        val split = checkNotNull(writer.layout(a))
+        apple.proceed()
+        apple.expect("reconnected $sequence ${split.revision}")
+        apple.proceed()
+        apple.complete()
+    }
+
+    @Test(timeout = 90000)
     fun nestedSplitsReopenOnTheOtherPlatformAfterAGroupClose() {
         val (writer, viewer, apple) = peers("--undo")
         val urls = listOf("pier", "cove", "jetty").map { "https://ferry.test/$it" }

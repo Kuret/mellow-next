@@ -563,6 +563,11 @@ struct BindingSmoke {
       }
       return
     }
+    if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--reconnect-split" {
+      try await exerciseReconnectSplit(
+        directory: CommandLine.arguments[2], profile: CommandLine.arguments[3])
+      return
+    }
     if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--undo" {
       try exerciseUndo(directory: CommandLine.arguments[2], profile: CommandLine.arguments[3])
       return
