@@ -4502,16 +4502,12 @@ def exercise_ladybird_preview(root, mixed):
         left.pixel(RESTORED)
         print("Try in Ladybird loaded the page, showed its title and took a key press.")
 
+        # Wait beyond the short in-flight input guard. The adapter's edit
+        # report must still protect possible drafts when leaving the preview.
+        time.sleep(0.5)
         press("-k", "Escape")
-        # A key may still be in flight. Mellow asks before discarding it.
-        close = "Close anyway"
-        reader.wait(lambda nodes: left.get()["name"] == original or any(
-            name == close and role == reader.roles.BUTTON
-            for name, role, _ in nodes
-        ))
-        if left.get()["name"] != original:
-            reader.control(close, reader.roles.BUTTON, reader.focused)
-            press("-k", "Return")
+        reader.control("Close anyway", reader.roles.BUTTON, reader.focused)
+        press("-k", "Return")
         left.title(original)
         left.pixel(GREEN)
         wait("helper exit", lambda: not renderer_children(clients[0], helper))

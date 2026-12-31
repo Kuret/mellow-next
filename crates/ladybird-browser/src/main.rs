@@ -198,8 +198,23 @@ impl View {
                 self.navigate(web)?
             }
             Control::Web(web) => {
+                // The stock driver has no trusted document-edit callback.
+                // Protect a possible draft after accepted editing input.
+                let edit = match &web {
+                    W::Key {
+                        code,
+                        down: true,
+                        text,
+                        ..
+                    } => matches!(*code, 8 | 46) || !text.is_empty(),
+                    W::Text(s) | W::Paste(s) | W::CommitComposition(s) => !s.is_empty(),
+                    W::Edit(mellow_surface::Edit::Undo | mellow_surface::Edit::Redo) => true,
+                    _ => false,
+                };
                 if !self.input.handle(&mut self.driver, web)? {
                     event(WebEvent::Refused)?;
+                } else if edit {
+                    event(WebEvent::Edited)?;
                 }
             }
             Control::Freeze(state) => {
