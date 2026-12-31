@@ -1381,6 +1381,7 @@ internal class BrowserState(
         if (sheet?.close != review || side.locked || review.space != side.spaceId) return
         dismiss()
         val space = review.space
+        if (!separate) review.picks.forEach { tabs[it.id]?.finishVisit() }
         accept(WindowEdit.CloseSelection(review)) {
             // Reconciliation keeps drafts and prunes the closed tabs from the selection.
             observe()
@@ -1402,6 +1403,7 @@ internal class BrowserState(
         }
         if (row == null) return
         val companion = layout?.panes?.firstOrNull { it.tab != id && it.tab in tabs }?.tab
+        if (!separate) tabs[id]?.finishVisit()
         accept(WindowEdit.Close(id, row.folder)) {
             discard(id)
             if (selected == id) selected = companion.orEmpty()

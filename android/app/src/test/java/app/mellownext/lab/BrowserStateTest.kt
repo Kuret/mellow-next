@@ -101,6 +101,26 @@ class BrowserStateTest {
     }
 
     @Test
+    fun closingBeforeSubresourcesFinishKeepsOneVisitUnlessCleared() = runBrowser {
+        suspend fun visit(clear: Boolean) {
+            val tab = core.openUrl("", "https://walks.test/")
+            observe()
+            select(tab.id)
+            val page = requireNotNull(current)
+            page.committed(tab.url, true)
+            drain()
+            if (clear) core.clearHistory()
+            closeTab(tab.id)
+            drain()
+            assertNull(core.currentVisit(tab.id))
+        }
+        visit(false)
+        assertEquals("https://walks.test/", core.historyPage("", "", 10u).entries.single().url)
+        visit(true)
+        assertTrue(core.recent().isEmpty())
+    }
+
+    @Test
     fun pageLinksRespectTheSourceAndOnlyLoadOnSelection() = runBrowser {
         val tab = core.openUrl("", "https://walks.test/")
         observe()

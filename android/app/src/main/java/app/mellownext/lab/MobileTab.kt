@@ -303,6 +303,10 @@ internal class MobileTab(
         if (!localResult) send { title(it, current, label) }
     }
 
+    fun finishVisit() {
+        if (hasCommit && !localResult && failure == null) send { finish(it, true) }
+    }
+
     fun finished(success: Boolean) {
         if (!alive) return
         if (!success) {
