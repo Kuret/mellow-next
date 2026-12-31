@@ -61,10 +61,20 @@ impl Pair {
     }
 
     fn with_samples(url: &str, pixel: usize, colors: [[u8; 4]; 2]) -> Result<Self> {
+        let started = Instant::now();
         let mut tabs = [chromium(url)?, Tab::gecko(url)?];
-        for (tab, bgra) in tabs.iter_mut().zip(colors) {
-            tab.address(url, true)?;
-            tab.paint(|f| f.pixels.get(pixel * 4..pixel * 4 + 4) == Some(bgra.as_slice()))?;
+        for ((tab, bgra), engine) in tabs.iter_mut().zip(colors).zip(["Chromium", "Gecko"]) {
+            tab.address(url, true).with_context(|| {
+                // Both helpers start before the first wait. Inspect the remaining
+                // surface only on failure, so the paint check still sees it.
+                format!(
+                    "{engine} initial address after {} ms, frame ready {}",
+                    started.elapsed().as_millis(),
+                    tab.host.take_surface().is_some()
+                )
+            })?;
+            tab.paint(|f| f.pixels.get(pixel * 4..pixel * 4 + 4) == Some(bgra.as_slice()))
+                .with_context(|| format!("{engine} initial paint"))?;
             tab.host.web(A::Focus(true));
         }
         Ok(Self {
