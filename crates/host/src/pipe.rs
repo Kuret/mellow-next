@@ -160,6 +160,7 @@ impl NativeOutput {
 #[derive(Default)]
 struct Pending {
     fifo: Mutex<VecDeque<Control>>,
+    scheme: crate::scheme::Follower,
     monitor: Option<gecko::Monitor>,
 }
 impl Pending {
@@ -505,6 +506,7 @@ impl PipeHost {
         });
         let target = state.clone();
         let pending = control.clone();
+        control.scheme.start(&wake);
         wake.try_send(())?;
         let registered = lifetime::register();
         let worker = thread::Builder::new()
@@ -940,6 +942,7 @@ fn isolated(binary: &Path, home: &Path) -> Command {
         .env("HOME", home)
         .env("TMPDIR", home)
         .env("LANG", "C.UTF-8");
+    crate::scheme::configure(&mut child);
     #[cfg(target_os = "linux")]
     child
         .env("PATH", "/usr/bin:/bin")
@@ -1046,7 +1049,11 @@ fn serve(
         .spawn(move || {
             let mut out = BufWriter::new(input);
             for () in reader {
-                while let Some(command) = pending.pop() {
+                // The first two commands always set the size and address.
+                while let Some(command) = pending
+                    .pop()
+                    .or_else(|| pending.scheme.change().map(Control::ColorScheme))
+                {
                     #[cfg(target_os = "linux")]
                     if native
                         && matches!(command, Control::Input(Input::Resize(_)))

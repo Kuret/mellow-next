@@ -7,11 +7,12 @@ pub mod guide;
 #[cfg(target_os = "linux")]
 pub mod optional;
 mod pipe;
+mod scheme;
 pub use comparison::ComparisonPort;
 
 use anyhow::Result;
 pub use mellow_model::Engine;
-pub use mellow_surface::compare;
+pub use mellow_surface::{ColorScheme, compare};
 #[cfg(target_os = "windows")]
 pub use mellow_surface::direct3d;
 #[cfg(target_os = "linux")]
@@ -36,6 +37,7 @@ pub use pipe::{
     FileSelection, PreparedUpload, RendererStatus, SiteData, UploadTarget,
     cleanup_temporary_profiles, wait_for_renderers,
 };
+pub use scheme::{color_scheme, set_color_scheme};
 use std::path::PathBuf;
 
 /// Progress of the per-view handshake, without recording an address.

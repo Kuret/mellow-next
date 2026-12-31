@@ -333,6 +333,7 @@ pub(super) struct Hub {
     stop: AtomicBool,
     retired: AtomicBool,
     last_heartbeat: Mutex<Option<Instant>>,
+    scheme: crate::scheme::Follower,
     routes: Mutex<BTreeMap<ViewId, Route>>,
 }
 
@@ -613,6 +614,9 @@ impl Hub {
             && let Some(number) = graphics.lock().unwrap().take_receipt()
         {
             batch.push(ProfileCommand::Received(number));
+        }
+        if let Some(scheme) = self.scheme.change() {
+            batch.push(ProfileCommand::ColorScheme(scheme));
         }
         let mut earlier_pending = false;
         self.routes.lock().unwrap().retain(|&id, route| {
@@ -1156,6 +1160,7 @@ fn supervise(
     std::fs::create_dir(&staging)?;
     let _ = hub.staging.set(staging);
     let namespace = hub.native.then(gecko::token);
+    hub.scheme.start(&wake);
     #[cfg(target_os = "linux")]
     let mut display = if let Some(key) = &namespace {
         let _ = hub.supervisor.set(thread::current());
