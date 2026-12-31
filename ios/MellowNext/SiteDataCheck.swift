@@ -84,7 +84,7 @@
   }
 
   enum SiteCheckError: Error {
-    case space, store, tab, page, timeout, forward, cleanup, origin, busy, restart
+    case space, retained, store, tab, page, timeout, forward, cleanup, origin, busy, restart
     case mismatch(String)
   }
 
@@ -104,6 +104,7 @@
     guard let error = error as? SiteCheckError else { return "The test couldn’t finish." }
     switch error {
     case .space: return "The browser couldn’t switch Spaces."
+    case .retained: return "The previous Space was still in use five seconds after locking."
     case .store: return "The browser used an unexpected site data store."
     case .tab: return "A tab didn’t open or close as expected."
     case .page: return "WebKit couldn’t load the test page."
@@ -400,10 +401,23 @@
       return actual
     }
 
-    private func lock() throws {
+    private func lockCurrent() throws {
       guard let browser = spaces.current, browser !== ordinary else { throw SiteCheckError.space }
       spaces.lock(browser)
       guard spaces.current === ordinary else { throw SiteCheckError.space }
+    }
+
+    private func lockForReopen() async throws {
+      // The next step immediately reopens this Space. SwiftUI can still hold the
+      // previous WebSurface until it renders the removal. The core deliberately
+      // refuses to reopen a Space while its previous session is in use.
+      let inUse = { [weak session = spaces.current?.session] in session != nil }
+      try lockCurrent()
+      let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+      while inUse() {
+        guard ContinuousClock.now < deadline else { throw SiteCheckError.retained }
+        try await Task.sleep(for: .milliseconds(16))
+      }
     }
 
     private func clear(_ slot: UInt8) async throws {
@@ -440,7 +454,7 @@
       try await visit(2, restored: false)
       try await isolated(a)
       try await visit(1, restored: true)
-      try lock()
+      try await lockForReopen()
       try await isolated(a)
       try await visit(1, restored: true)
       try await clear(1)
@@ -450,7 +464,7 @@
       let secret = try await protected()
       try await visit(3, restored: false)
       try await visit(3, restored: true)
-      try lock()
+      try await lockForReopen()
       try await protected(secret)
       try await visit(3, restored: true)
       try await clear(3)
@@ -464,10 +478,10 @@
       try await visit(4, restored: true)
       try await protected(brief, parked: true)
       try await visit(4, restored: true)
-      try lock()
+      try await lockForReopen()
       try await protected(brief)
       try await visit(4, restored: false)
-      try lock()
+      try lockCurrent()
 
       try main()
       try await visit(0, restored: true)

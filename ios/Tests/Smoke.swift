@@ -1044,12 +1044,26 @@ struct BindingSmoke {
     var markers: [String] = []
     weak var brief: Browsing?
     var temporaryVisits = 0
+    var retiring: [Task<Void, Error>] = []
     let check = SiteCheckStore(
       parent: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
     try await check.run(.regular) { id in
       precondition(removed.insert(id).inserted && observed.contains(id))
     } load: { visit in
       precondition(pages.insert(visit.probe.id).inserted && visit.number == pages.count)
+      if [6, 11, 16].contains(visit.number) {
+        // SwiftUI can retain the old WebSurface across the lock until the next render.
+        retiring.append(
+          Task { @MainActor [window = visit.browser] in
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !window.session.sidebar().locked && ContinuousClock.now < deadline {
+              try await Task.sleep(for: .milliseconds(5))
+            }
+            try await Task.sleep(for: .milliseconds(80))
+            precondition(window.session.sidebar().locked)
+          }
+        )
+      }
       if let store = visit.browser.dataStore {
         precondition(observed.insert(store).inserted != visit.restored)
         precondition(!removed.contains(store))
@@ -1117,6 +1131,7 @@ struct BindingSmoke {
         precondition(!visit.accepts(evidence, requests: n))
       }
     }
+    for window in retiring { try await window.value }
     precondition(removed == observed && removed.count == 7)
     precondition(
       markers == [0, 0, 1, 1, 2, 1, 1, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 0, 0, 2].map { "store-\($0)" })
