@@ -316,7 +316,11 @@ fn returning_to_local_keeps_profiles_separate_across_restart() {
     assert!(!linked.can_switch_profile());
     assert!(linked.switch_profile().is_err());
     linked.unlock().unwrap();
+    let rename = linked
+        .prepare_ordinary_rename(false, b.id.clone(), "Queued".into())
+        .unwrap();
     let before = linked.switch_profile().unwrap();
+    assert!(rename.save().is_err());
     assert_eq!(before.mobile_site_id().unwrap(), local_sites);
     assert!(!before.has_trial());
     assert!(!before.sidebar().paired);

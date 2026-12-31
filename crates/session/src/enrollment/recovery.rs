@@ -20,6 +20,7 @@ impl Session {
         .map_err(|_| LabError::Save)?;
         // paired.mellow.json now owns the credential. Never discard an
         // installed profile if a later cleanup is interrupted.
+        self.client.invalidate_prepared_edits();
         let _ = self.clear_link();
         Ok(Some(Arc::new(session)))
     }

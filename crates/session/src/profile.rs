@@ -279,9 +279,10 @@ impl Session {
         if self.has_pending_link()? {
             return Err(LabError::LinkBusy);
         }
-        Self::import(&self.files.directory, self.files.storage.clone(), data)
-            .map(Arc::new)
-            .map_err(|_| LabError::Profile)
+        let next = Self::import(&self.files.directory, self.files.storage.clone(), data)
+            .map_err(|_| LabError::Profile)?;
+        self.client.invalidate_prepared_edits();
+        Ok(Arc::new(next))
     }
 
     /// Only builds explicitly made for a test offer network enrollment.

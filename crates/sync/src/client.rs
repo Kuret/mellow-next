@@ -182,6 +182,7 @@ impl Shared {
 pub struct Client {
     pub(crate) shared: Arc<Shared>,
     online: watch::Sender<bool>,
+    edit_scope: watch::Sender<()>,
     task: JoinHandle<()>,
 }
 
@@ -283,6 +284,7 @@ impl Client {
         Ok(Self {
             shared,
             online,
+            edit_scope: watch::channel(()).0,
             task,
         })
     }
@@ -326,6 +328,17 @@ impl Client {
             }
             Connection::Offline | Connection::Paused(_) => (),
         }
+    }
+
+    // Subscribe before reading the model. Check has_changed inside the
+    // edit_batch callback so lock and profile changes serialize with the write.
+    pub fn edit_scope(&self) -> watch::Receiver<()> {
+        self.edit_scope.subscribe()
+    }
+
+    pub fn invalidate_prepared_edits(&self) {
+        let _db = self.shared.db.lock().unwrap_or_else(|e| e.into_inner());
+        self.edit_scope.send_replace(());
     }
 
     pub fn edit(&self, command: Command) -> Result<Id> {
@@ -440,6 +453,8 @@ impl Client {
             view.conflicts = 0;
             view.changed_at = Instant::now();
         });
+        // Publish the locked view before a new subscriber can see the next scope.
+        self.edit_scope.send_replace(());
         anyhow::ensure!(!poisoned, "Storage unavailable.");
         Ok(())
     }

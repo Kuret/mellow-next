@@ -80,6 +80,7 @@ impl Session {
             return Err(LabError::Locked);
         }
         remember(dir, next.paired).map_err(|_| LabError::Save)?;
+        self.client.invalidate_prepared_edits();
         // Drop the dormant sidebar immediately even when a native view
         // still holds the old session during its transition.
         self.local_copy
