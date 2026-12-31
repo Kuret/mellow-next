@@ -240,5 +240,48 @@ class JournalAgreement(unittest.TestCase):
                 self.rejects("Journal lengths", 10, swift_offline=True)
 
 
+class EngineFallback(unittest.TestCase):
+    SHOWN = (
+        "Rendering engine\nRunning in Chromium 158.0.8127.108. Requested\n"
+        "engine is Gecko. Switching opens a new session\n"
+    )
+
+    def run_engines(self, panel):
+        loads, calls = [], []
+        order = iter(["Gecko", "Gecko", "Chromium"])
+
+        def press(*keys):
+            loads.append((4, next(order)))
+
+        with (
+            patch.object(handoff_test, "wait_for", once),
+            patch.object(handoff_test.time, "sleep"),
+        ):
+            row = handoff_test.engines(
+                "http://test", loads, calls.append, lambda _: None, press,
+                lambda *_: None, lambda: calls.append("settled"),
+                lambda n: calls.append(f"panel {n}") or panel,
+            )
+        return row, calls
+
+    def test_reads_the_third_window_before_the_final_journal_check(self):
+        row, calls = self.run_engines(self.SHOWN)
+        self.assertEqual(row["fallback_requested"], "Gecko")
+        self.assertEqual(calls.count("panel 2"), 1)
+        self.assertIn("settled", calls[calls.index("panel 2") :])
+
+    def test_rejects_chromium_without_a_visible_gecko_request(self):
+        for words in (
+            "Running in Chromium 158.0.8127.108. Switching opens a new session\nGecko Other devices",
+            "Running in Chromium. Requested engine is WebKit.",
+            "Running in Gecko 150.0.",
+            "This preference follows the tab to your other devices.",
+            "",
+        ):
+            with self.subTest(words):
+                with self.assertRaisesRegex(AssertionError, "did not show the Gecko request"):
+                    self.run_engines(words)
+
+
 if __name__ == "__main__":
     unittest.main()

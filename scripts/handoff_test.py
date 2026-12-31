@@ -109,7 +109,13 @@ def agree(root, count, *, swift_offline=False):
             raise AssertionError("Unexpected author counters", client, counters)
 
 
-def exercise(root, article, focus, title, key, finder, trace):
+def shows_fallback(words):
+    """Whether the engine menu names Chromium as running and Gecko as requested."""
+    line = "".join(words.lower().split())
+    return "runninginchromium" in line and "requestedengineisgecko" in line
+
+
+def exercise(root, article, focus, title, key, finder, trace, panel):
     base, loads = article
     java = [
         "java",
@@ -223,12 +229,14 @@ def exercise(root, article, focus, title, key, finder, trace):
             row = dict(swift_offline=offline, operations=count, page_requests=fetches)
             readings.append(row)
             print(json.dumps(row), file=trace, flush=True)
-        readings.append(engines(base, loads, phone, focus, press, shown, lambda: agree(root, 17)))
+        readings.append(
+            engines(base, loads, phone, focus, press, shown, lambda: agree(root, 17), panel)
+        )
         print(json.dumps(readings[-1]), file=trace, flush=True)
         return readings
 
 
-def engines(base, loads, phone, focus, press, shown, settled):
+def engines(base, loads, phone, focus, press, shown, settled, panel):
     # Only the phone writes: an open, its rename and one Gecko preference.
     # Every replica holds the preference before any desktop starts a page,
     # and each desktop loads alone, so the order of the user agents names
@@ -251,6 +259,19 @@ def engines(base, loads, phone, focus, press, shown, settled):
         except TimeoutError:
             raise AssertionError("No page request", index, seen())
         assert seen() == expected[: index + 1], (index, seen())
+    # Without Gecko this window would load Chromium under any preference. Its
+    # own menu must name the request too. No default is set in this test, so
+    # Gecko can only come from the tab.
+    words = []
+
+    def explained():
+        words.append(panel(2))
+        return shows_fallback(words[-1])
+
+    try:
+        wait_for(explained, seconds=15)
+    except TimeoutError:
+        raise AssertionError("The third window did not show the Gecko request", words[-1:])
     # The fallback is local. No desktop wrote an edit, and the preference
     # the phone reads back is still Gecko.
     time.sleep(1)
@@ -258,4 +279,4 @@ def engines(base, loads, phone, focus, press, shown, settled):
     phone("check-engine Compass Gecko")
     settled()
     assert seen() == expected, seen()
-    return dict(engine_preference="Gecko", page_engines=seen(), operations=17)
+    return dict(engine_preference="Gecko", page_engines=seen(), fallback_requested="Gecko", operations=17)

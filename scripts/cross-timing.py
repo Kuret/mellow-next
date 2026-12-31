@@ -156,6 +156,41 @@ def launch(root, start, env, args):
     return windows, relay
 
 
+def recognize(frame, scale, mode):
+    width, height = frame.width * scale, frame.height * scale
+    pixels = frame.resize((width, height)).tobytes()
+    return sp.run(
+        ["tesseract", "stdin", "stdout", "--psm", str(mode)],
+        input=f"P6\n{width} {height}\n255\n".encode() + pixels,
+        capture_output=True,
+        check=True,
+        timeout=6,
+    ).stdout.decode()
+
+
+def engine_panel(connection, key_id):
+    """Open the active tab's engine menu, read its heading and close it unchanged."""
+    # A menu opened from the keyboard appears at the pointer. Keep it over
+    # the plain test page, clear of the sidebar's text.
+    x, y = 300, 90
+    checked("xdotool", "mousemove", "--window", key_id, str(x), str(y))
+    time.sleep(0.15)
+    key("ctrl+e")
+    time.sleep(0.25)
+    screen = connection.screen().root
+    window = connection.create_resource_object("window", int(key_id))
+    at = screen.translate_coords(window, 0, 0)
+    width, height = 300, 170
+    shot = screen.get_image(
+        at.x + x - 10, at.y + y - 10, width, height, X.ZPixmap, 0xFFFFFFFF
+    )
+    # Only Escape: Return would write the highlighted preference.
+    key("Escape")
+    time.sleep(0.15)
+    frame = Image.frombytes("RGB", (width, height), shot.data, "raw", "BGRX")
+    return recognize(frame, 4, 6)
+
+
 def parse_replies(words, revision, count):
     # Match the entire heading. The instructions below it also mention replies.
     line = re.sub(r"\s+", "", words.lower())
@@ -179,15 +214,7 @@ def check_replies(trace, screen, positions, focus, metadata):
         if mode == 6:
             frame = frame.crop((WIDTH - 400, HEIGHT - 350, WIDTH - 10, HEIGHT - 126))
             scale = 4
-        width, height = frame.width * scale, frame.height * scale
-        pixels = frame.resize((width, height)).tobytes()
-        return sp.run(
-            ["tesseract", "stdin", "stdout", "--psm", str(mode)],
-            input=f"P6\n{width} {height}\n255\n".encode() + pixels,
-            capture_output=True,
-            check=True,
-            timeout=6,
-        ).stdout.decode()
+        return recognize(frame, scale, mode)
 
     def menu(i):
         focus(i)
@@ -277,7 +304,10 @@ def trial(root, args, trace, traffic):
             if args.handoff:
                 from handoff_test import exercise
 
-                return exercise(root, article, focus, title, key, finder, trace)
+                def panel(n):
+                    return engine_panel(connection, windows[n])
+
+                return exercise(root, article, focus, title, key, finder, trace, panel)
             if args.engine == "Gecko":
                 focus(0)
                 finder("> default engine")
