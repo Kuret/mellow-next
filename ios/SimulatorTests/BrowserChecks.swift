@@ -13,7 +13,7 @@ final class BrowserChecks: XCTestCase {
       app.launchEnvironment["MELLOW_BROWSER_CHECK"] = "1"
       app.launch()
 
-      let newTab = app.buttons["New tab"]
+      let newTab = app.buttons["sidebar.new-tab"]
       let address = app.buttons["Address and search"]
       let firstPage = app.webViews.staticTexts["Engine check"]
       let secondPage = app.webViews.buttons["Tap"]

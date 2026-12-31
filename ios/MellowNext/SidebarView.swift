@@ -552,6 +552,7 @@ struct SidebarView: View {
       .buttonStyle(.plain).accessibilityLabel("Address and search")
       .accessibilityValue((insecure ? "HTTP " : "") + (host ?? ""))
       SymbolButton("New tab", "plus") { browser.sheet = browser.newTabPanel }
+        .accessibilityIdentifier("sidebar.new-tab")
         .background(look.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
   }
