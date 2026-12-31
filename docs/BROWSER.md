@@ -99,7 +99,7 @@ If a move would break a split created after you opened the menu or started dragg
 
 To close a group, choose **Close selected tabs…** and check the count. If you use sync, the tabs close on every linked device. If a selected tab moves or changes address before you confirm, review the selection again.
 
-In the same Space, choose **Reopen closed tab** on any linked device that saw the whole group close. Mellow Next restores the tabs in that device’s sidebar order, with the addresses, names, folders and engine choices they had before the close. A split returns with its original proportions if this device saw the split before all its panes closed together. Only the device where you chose **Reopen closed tab** loads the visible panes.
+In the same Space, choose **Reopen closed tab** on any linked device that saw the whole group close. Mellow Next restores the tabs in that device’s sidebar order, with the addresses, names, folders and engine choices they had before the close. A split returns with its original proportions if that device saw the split before all its panes closed together. Only the device where you chose **Reopen closed tab** loads the visible panes.
 
 If you close just one pane, **Reopen closed tab** puts it back in the split when the remaining layout still matches. If you’ve resized the split or moved its panes, the tab reopens separately. For a two-pane split, closing another tab in between can also make the tab reopen separately.
 
