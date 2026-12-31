@@ -496,6 +496,7 @@ def site(
                   rail.addEventListener("pointerup",()=>{if(dragging)signal("drag")});
                   const list=document.getElementById("list");
                   let eventId=0;
+                  list.addEventListener("wheel",e=>{if(e.deltaY)signal("wheel")},{passive:true});
                   list.addEventListener("scroll",()=>{
                     signal("scroll");
                     const fraction = list.scrollTop / (list.scrollHeight-list.clientHeight);
@@ -2902,6 +2903,51 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
         comparison_item(lead)
         left.title("Compare engines · Mellow Next")
 
+    def back_during_scroll():
+        # Chromium leads. Every page is at the entry its one click added.
+        def count(label):
+            return [visits[f"/observe/{i}/{label}"] for i in lanes]
+
+        def wheel(steps, targets):
+            expected = [n + (i in targets) for i, n in enumerate(count("wheel"))]
+            move(402, 492)
+            sent = time.monotonic()
+            send(f"wheel {steps}")
+            wait("wheel delivery", lambda: all(a >= b for a, b in zip(count("wheel"), expected)))
+            return sent, expected
+
+        # The shell aligns the lists 240 ms after a wheel. Go back before that.
+        sent, wheels = wheel(1, lanes)
+        checked("wtype", "-M", "alt", "-k", "Left", "-m", "alt")
+        wait("Chromium went back", lambda: count("back")[0])
+        print(f"Back arrived {1000 * (time.monotonic() - sent):.0f} ms after the linked wheel.")
+        time.sleep(0.7)
+        assert count("back") == [1, 0, 0] and count("wheel") == wheels, visits
+        # The addresses differ, so this row must not link the panes yet.
+        # The next wheel belongs to Chromium alone.
+        scrolls = count("scroll")
+        click(90, 108)
+        time.sleep(0.3)
+        _, wheels = wheel(-1, [0])
+        time.sleep(0.7)
+        assert count("wheel") == wheels, visits
+        assert count("scroll")[0] > scrolls[0] and count("scroll")[1:] == scrolls[1:], visits
+        checked("wtype", "-M", "alt", "-k", "Right", "-m", "alt")
+        wait("Chromium went forward", lambda: count("forward")[0])
+        time.sleep(0.4)
+        # Linking again must neither replay a wheel nor finish an old alignment.
+        scrolls = count("scroll")
+        click(90, 108)
+        time.sleep(0.7)
+        capture("relinked")
+        assert count("wheel") == wheels and count("scroll") == scrolls, visits
+        _, wheels = wheel(1, lanes)
+        check_nested_scroll(visits, lanes)
+        assert count("wheel") == wheels, visits
+        assert count("back") == count("forward") == [1, 0, 0], visits
+        assert count("click") == count("drag") == [1, 1, 1], visits
+        print("Back during a linked scroll moved one pane. Linking again repeated no input.")
+
     try:
         # Change a real tab to WebKit before starting the private sessions.
         key("t", value=base + route)
@@ -2955,6 +3001,8 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
         for lane in lanes:
             for kind in ("click", "drag"):
                 assert visits[f"/observe/{lane}/{kind}"] == 1, visits
+        if not four:
+            back_during_scroll()
         click(435, 674)
         time.sleep(0.4)
         left.pixel("ffa242", x=435, y=661)
