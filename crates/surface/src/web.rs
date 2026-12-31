@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v25";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v26";
 
 /// One view per comparison pane, or a multiplexed Space process.
 pub fn ladybird_protocol(profile: bool) -> String {

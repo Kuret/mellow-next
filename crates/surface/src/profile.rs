@@ -1,6 +1,6 @@
 //! Local routing inside one engine partition. Handles are monotonic within
 //! the helper's lifetime and have no relationship to a synced tab ID.
-use super::{Control, Packet, Size, read_command, web_url, write_command};
+use super::{ColorScheme, Control, Packet, Size, read_command, web_url, write_command};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read, Write};
@@ -49,6 +49,8 @@ pub enum ProfileCommand {
     SettleInput(ViewId),
     #[cfg(target_os = "windows")]
     Received(std::num::NonZeroU64),
+    /// Applies to every open view and to each view opened later.
+    ColorScheme(ColorScheme),
     Shutdown,
 }
 
@@ -63,7 +65,7 @@ impl ProfileCommand {
             Self::SettleInput(_) => {}
             #[cfg(target_os = "windows")]
             Self::Received(_) => {}
-            Self::Prepare(_) | Self::Shutdown => {}
+            Self::Prepare(_) | Self::ColorScheme(_) | Self::Shutdown => {}
         }
         Ok(())
     }

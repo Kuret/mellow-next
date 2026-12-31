@@ -10,6 +10,7 @@ mod download;
 pub mod graphics;
 mod inspector;
 mod profile;
+mod scheme;
 mod upload;
 mod web;
 pub use accessibility::*;
@@ -21,6 +22,7 @@ pub use inspector::*;
 pub use mellow_address::unsafe_text;
 pub use mellow_compare as compare;
 pub use profile::*;
+pub use scheme::*;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read, Write};
 pub use upload::*;
@@ -183,6 +185,8 @@ pub enum Control {
         renderer: bool,
     },
     Freeze(bool),
+    /// The operating system switched between light and dark.
+    ColorScheme(ColorScheme),
     Close,
 }
 

@@ -266,6 +266,7 @@ impl Seat {
             ProfileCommand::Send { id, command } => (*id, command),
             ProfileCommand::Prepare(_)
             | ProfileCommand::SettleInput(_)
+            | ProfileCommand::ColorScheme(_)
             | ProfileCommand::Shutdown => return Ok(false),
         };
         let Some(&scale) = self.sizes.get(&id) else {
