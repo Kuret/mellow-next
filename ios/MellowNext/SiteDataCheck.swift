@@ -697,6 +697,17 @@
         let report = try await sample.checkFilters { page, id in
           active = (page, sample.browser)
           defer { active = nil }
+          // The first request waits for WebKit to compile the entire rule
+          // list on a cold install. Bound startup separately from the page's
+          // reporting window, which starts once WebKit commits the page.
+          let startup = ContinuousClock.now.advanced(by: .seconds(180))
+          while !page.committed {
+            try Task.checkCancellation()
+            guard page.failure == nil, !page.closed, ContinuousClock.now < startup else {
+              throw SiteCheckError.page
+            }
+            try await Task.sleep(for: .milliseconds(50))
+          }
           let deadline = ContinuousClock.now.advanced(by: .seconds(45))
           while ContinuousClock.now < deadline {
             try Task.checkCancellation()
