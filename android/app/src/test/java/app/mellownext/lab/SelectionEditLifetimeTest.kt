@@ -417,6 +417,62 @@ class SelectionEditLifetimeTest {
     }
 
     @Test
+    fun pausingBeforeAQueuedUndoRunsLeavesANewerClosureAlone() = window {
+        val space = side.spaceId
+        val (mine, newer) = openTabs("mine", "newer")
+        core.closeTab(mine.id)
+        observe()
+        restore()
+
+        // Close directly to model a peer edit that arrives before the undo runs.
+        core.closeTab(newer.id)
+        foreground = false
+        drain()
+        assertTrue(core.workspace(space).rows.isEmpty())
+        assertEquals(setOf(mine.url, newer.url), core.savedTabs(space).map { it.url }.toSet())
+
+        // Returning does not replay the undo. A fresh one takes the newer closure,
+        // which is the tab the paused undo would have reopened.
+        foreground = true
+        drain()
+        assertTrue(core.workspace(space).rows.isEmpty())
+        restore()
+        drain()
+        assertEquals(listOf(newer.url), side.rows.map { it.url })
+        assertEquals(mine.url, core.savedTabs(space).single().url)
+    }
+
+    @Test
+    fun pausingAfterCloseThenUndoSavesTheCloseAndKeepsTheTabRecoverable() = window {
+        val space = side.spaceId
+        val (left, right) = openTabs("left", "right")
+        closeTab(left.id)
+        restore()
+        foreground = false
+        drain()
+        assertEquals(listOf(right.id), core.workspace(space).rows.map { it.id })
+        assertEquals(left.url, core.savedTabs(space).single().url)
+
+        foreground = true
+        restore()
+        drain()
+        assertEquals(listOf(left.url, right.url), side.rows.map { it.url })
+        assertTrue(core.savedTabs(space).isEmpty())
+    }
+
+    @Test
+    fun aPauseThatEndsBeforeTheQueueRunsStillAllowsCloseThenUndo() = window {
+        val (left, right) = openTabs("left", "right")
+        closeTab(left.id)
+        restore()
+        foreground = false
+        foreground = true
+        drain()
+        assertEquals(listOf(left.url, right.url), side.rows.map { it.url })
+        assertNotEquals(left.id, side.rows.first().id)
+    }
+
+    @Test
     fun aLiveRestoreKeepsTheSheetOpenedWhileItsWriteWaited() = window {
         val space = side.spaceId
         val (closed) = openTabs("closed")
