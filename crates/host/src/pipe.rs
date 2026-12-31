@@ -343,16 +343,7 @@ impl Backend {
         match self {
             #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
             Self::LadybirdBrowser => {
-                let mut child = isolated(binary, home);
-                child
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .env("MELLOW_MODE", "ladybird-view-2");
-                #[cfg(any(debug_assertions, target_os = "linux"))]
-                if let Some(runtime) = std::env::var_os("MELLOW_LADYBIRD_RUNTIME") {
-                    child.env("MELLOW_LADYBIRD_RUNTIME", runtime);
-                }
-                Connection::piped(&mut child)
+                Connection::piped(&mut ladybird_command(binary, home, "ladybird-view-2"))
             }
             #[cfg(target_os = "linux")]
             Self::WebKit { .. } => bail!("WebKit requires a profile."),
@@ -426,6 +417,20 @@ impl Backend {
             ),
         }
     }
+}
+
+#[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+fn ladybird_command(binary: &Path, home: &Path, mode: &str) -> Command {
+    let mut child = isolated(binary, home);
+    child
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .env("MELLOW_MODE", mode);
+    #[cfg(any(debug_assertions, target_os = "linux"))]
+    if let Some(runtime) = std::env::var_os("MELLOW_LADYBIRD_RUNTIME") {
+        child.env("MELLOW_LADYBIRD_RUNTIME", runtime);
+    }
+    child
 }
 
 struct Connection {

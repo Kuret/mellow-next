@@ -1,8 +1,8 @@
-//! The disposable Ladybird view. The real helper check is opt-in.
+//! Disposable panes and regular Ladybird tabs with an isolated test site.
 #![cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
 
 use anyhow::{Result, ensure};
-use mellow_host::{Button, Host, Input, Size, WebAction, WebEvent, browse_ladybird};
+use mellow_host::{Button, Host, Input, SiteData, Size, WebAction, WebEvent, browse_ladybird};
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
@@ -347,4 +347,89 @@ fn form_results_stay_local_while_the_next_get_can_sync() -> Result<()> {
         &*host,
         |event| matches!(event, WebEvent::Address { share: true, url, .. } if url.ends_with("/other")),
     )
+}
+
+const STORAGE: &str = r#"<!doctype html><meta charset="utf-8"><script>
+if (location.pathname == '/save') {
+    localStorage.setItem('test-login', 'yes');
+    document.cookie = 'login=yes; Path=/; Max-Age=3600';
+    document.cookie = 'temp=yes; Path=/';
+    sessionStorage.setItem('tab', 'yes');
+}
+document.title = 'state-' + [
+    localStorage.getItem('test-login') === 'yes', document.cookie.includes('login=yes'),
+    document.cookie.includes('temp=yes'), sessionStorage.getItem('tab') === 'yes'
+].map(Number).join('');
+</script>"#;
+
+fn tab(data: &mut SiteData, url: &str, expected: &str) -> Result<Box<dyn Host>> {
+    let helper = PathBuf::from(std::env::var("MELLOW_LADYBIRD_BROWSER")?);
+    let host = data.ladybird(helper, url.to_owned(), Size::new(480, 320))?;
+    ensure!(!host.can_request_capture() && !host.can_inspect());
+    until(&*host, |event| {
+        if let WebEvent::Title { title, .. } = event
+            && title.starts_with("state-")
+        {
+            assert_eq!(title, expected);
+            return true;
+        }
+        false
+    })?;
+    Ok(host)
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn tabs_share_a_login_only_inside_their_own_space() -> Result<()> {
+    let site = serve(STORAGE)?;
+    let mut profile = SiteData::default();
+    let first = tab(&mut profile, &format!("{}save", site.url), "state-1111")?;
+    ensure!(!first.uses_saved_site_data());
+    let second = tab(&mut profile, &site.url, "state-1110")?;
+    let mut separate = SiteData::default();
+    let other = tab(&mut separate, &site.url, "state-0000")?;
+    let binary = PathBuf::from(std::env::var("MELLOW_LADYBIRD_BROWSER")?);
+    let comparison = browse_ladybird(&binary, &site.url, Size::new(480, 320))?;
+    until(&*comparison, |event| titled(event, "state-0000"))?;
+    drop((comparison, other, separate, first));
+    second.web(WebAction::Reload { fresh: false });
+    until(&*second, |e| {
+        matches!(e, WebEvent::Loading { running: false, .. })
+    })?;
+    drop((second, profile));
+    drop(tab(&mut SiteData::default(), &site.url, "state-0000")?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn saved_site_data_survives_a_restart_until_erased() -> Result<()> {
+    let site = serve(STORAGE)?;
+    let dir = tempfile::tempdir()?;
+    let owner = mellow_model::Id::new_v4();
+    let store = mellow_sites::Store::reserve(dir.path(), owner)?;
+    let mut first = SiteData::saved(store.clone());
+    let tab1 = tab(&mut first, &format!("{}save", site.url), "state-1111")?;
+    ensure!(tab1.uses_saved_site_data());
+    drop((tab1, first));
+    let mut second = SiteData::saved(store.clone());
+    let tab2 = tab(&mut second, &site.url, "state-1100")?;
+    drop((tab2, second));
+    store.erase()?;
+    let mut clean = SiteData::saved(mellow_sites::Store::reserve(dir.path(), owner)?);
+    drop(tab(&mut clean, &site.url, "state-0000")?);
+    Ok(())
+}
+
+#[test]
+fn protected_spaces_refuse_ladybird() -> Result<()> {
+    let binary = std::env::current_exe()?;
+    let mut profile = SiteData::restricted(None);
+    ensure!(
+        profile
+            .ladybird(binary, "https://example.test/".into(), Size::new(320, 240))
+            .is_err()
+    );
+    ensure!(!profile.in_use());
+    Ok(())
 }

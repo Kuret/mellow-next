@@ -16,6 +16,8 @@ pub struct SiteData {
     chromium: Option<Pool>,
     gecko: Option<Pool>,
     webkit: Option<Pool>,
+    #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+    ladybird_browser: Option<Pool>,
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
     ladybird: Option<Pool>,
     draining: Vec<Pool>,
@@ -49,6 +51,8 @@ impl SiteData {
 
     fn pools(&self) -> impl Iterator<Item = &Pool> {
         let active = self.chromium.iter().chain(&self.gecko).chain(&self.webkit);
+        #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+        let active = active.chain(&self.ladybird_browser);
         #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
         let active = active.chain(&self.ladybird);
         active.chain(&self.draining)
@@ -155,7 +159,20 @@ impl SiteData {
         )
     }
 
-    /// Only the offline storage fixture can use a Ladybird profile. No
+    #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+    pub fn ladybird(&mut self, binary: PathBuf, url: String, size: Size) -> Result<Box<dyn Host>> {
+        ensure!(
+            !self.restricted,
+            "Ladybird is unavailable in protected Spaces."
+        );
+        ensure!(
+            binary.is_absolute(),
+            "The Ladybird helper path must be absolute."
+        );
+        self.open(binary, url, size, Backend::LadybirdBrowser)
+    }
+
+    /// Only the offline storage fixture can use this lab profile. No
     /// command or saved preference in the browser can select this path.
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
     pub fn ladybird_probe(
@@ -215,7 +232,7 @@ impl SiteData {
             #[cfg(feature = "ladybird-guide")]
             Backend::LadybirdGuide => bail!("Probe pages require separate storage."),
             #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
-            Backend::LadybirdBrowser => bail!("Probe pages require separate storage."),
+            Backend::LadybirdBrowser => (&mut self.ladybird_browser, Engine::Ladybird, false),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
         };
         ensure!(
@@ -947,6 +964,7 @@ impl Pool {
         let test_files = !restricted && store.is_none() && engine == Engine::LadybirdLab;
         #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
         let restricted = restricted || engine == Engine::LadybirdLab;
+        let restricted = restricted || engine == Engine::Ladybird;
         let saved = store.is_some();
         let store = store.map(|s| (s, engine));
         let binary = binary.canonicalize()?;
@@ -1273,7 +1291,13 @@ fn supervise(
         #[cfg(feature = "ladybird-guide")]
         Backend::LadybirdGuide => unreachable!(),
         #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
-        Backend::LadybirdBrowser => unreachable!(),
+        Backend::LadybirdBrowser => {
+            let mut process = ladybird_command(binary, dir.path(), "ladybird-session-2");
+            if let Some(lease) = &lease {
+                process.env("MELLOW_SITES", lease.path());
+            }
+            Connection::piped(&mut process)?
+        }
         Backend::Probe { .. } => unreachable!(),
     };
     let target = hub.clone();

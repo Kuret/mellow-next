@@ -19,7 +19,7 @@ ladybird-tests = []
 ladybird-comparison = []
 # A distinct native helper draws just the embedded trail guide.
 ladybird-guide = []
-# A companion helper drives stock Ladybird in one disposable view.
+# A packaged Ladybird runtime supports tab profiles and linked comparison panes.
 windows-ladybird = []
 # A separate offline probe uses temporary generations of the real store.
 ladybird-profiles = ["mellow-sites/ladybird-profiles", "rustix/param"]
