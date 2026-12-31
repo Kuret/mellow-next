@@ -198,6 +198,7 @@ internal class BrowserState(
 
     var revealing by mutableStateOf(false)
     var choosingLink by mutableStateOf(false)
+    var confirmingDeviceStop by mutableStateOf(false)
     var foreground by mutableStateOf(true)
     var checkingSidebar by mutableStateOf(false)
         private set

@@ -60,6 +60,7 @@ class BrowserActivityTest {
     private fun reviewScreen(run: (BrowserState) -> Unit) {
         val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
         try {
+            screen.windowFocusChanged(true)
             val owner = screen.get().owner
             waitForCore { owner.partitions != null && !owner.busy }
             val state = checkNotNull(owner.partitions).root
@@ -1242,4 +1243,141 @@ class BrowserActivityTest {
             screen.pause().stop().destroy()
         }
     }
+
+    @Test
+    @Config(qualifiers = "w840dp-h880dp-mdpi")
+    fun foldDockedSidebarTimingRespectsOverlaysPauseAndNonSelectedOrdinaryTabs() =
+        withReviewPeers { phone, peer ->
+            val selectedTab = peer.openUrl("", "https://ferry.test/selected")
+            val backgroundTab = peer.openUrl("", "https://ferry.test/background")
+            waitForCore {
+                phone.sidebar().rows.map { it.id }.toSet() ==
+                    setOf(selectedTab.id, backgroundTab.id)
+            }
+            peer.setSidebarCheck(true)
+            waitForCore { peer.sidebarMark(peer.sidebar().sequence) != null }
+            val app = org.robolectric.RuntimeEnvironment.getApplication() as LabApplication
+            val screen = Robolectric.buildActivity(BrowserActivity::class.java).setup()
+            try {
+                val owner = screen.get().owner
+                waitForCore { owner.partitions != null && !owner.busy }
+                val state = checkNotNull(owner.partitions).root
+                val driver = RetainedSurface()
+                screen.windowFocusChanged(true)
+                compose.runOnIdle {
+                    owner.welcome = false
+                    state.message = null
+                    state.observe()
+                    state.select(selectedTab.id)
+                    requireNotNull(state.current).apply {
+                        this.driver = driver
+                        committed(selectedTab.url, true)
+                        finished(true)
+                    }
+                }
+                fun drawAll() {
+                    compose.waitForIdle()
+                    val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes().size
+                    repeat(roots) { index -> compose.onAllNodes(isRoot())[index].captureToImage() }
+                    compose.mainClock.advanceTimeBy(80)
+                }
+                fun renameBackground(title: String, waitForUi: Boolean = true) {
+                    peer.perform(Action.RENAME, backgroundTab.id, title)
+                    waitForCore {
+                        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                            .idleFor(java.time.Duration.ofMillis(20))
+                        val coreUpdated =
+                            phone.sidebar().rows.any {
+                                it.id == backgroundTab.id && it.title == title
+                            }
+                        val uiUpdated =
+                            !waitForUi ||
+                                state.side.rows.any {
+                                    it.id == backgroundTab.id && it.title == title
+                                }
+                        coreUpdated && uiUpdated
+                    }
+                    assertEquals(0uL, phone.sidebar().pending)
+                    assertFalse(backgroundTab.id in state.tabs)
+                }
+                fun replied() = peer.sidebarCheck()?.result?.contains("1 of 1 replied") == true
+                fun checkWithheld() {
+                    waitForCore { peer.sidebarCheck()?.result?.contains("0 of 1 replied") == true }
+                    val revision = phone.sidebar().sequence
+                    assertNotNull(phone.sidebarMark(revision)?.ticket)
+                }
+
+                fun waitForReveal(title: String, reveal: () -> Unit) {
+                    renameBackground(title)
+                    drawAll()
+                    checkWithheld()
+                    reveal()
+                    drawAll()
+                    waitForCore { replied() }
+                }
+
+                compose.waitForIdle()
+                assertTrue(state.wide && state.docked)
+                compose.runOnIdle { state.watchSidebar(true) }
+                waitForCore { phone.sidebarMark(state.side.sequence) != null }
+                renameBackground("Dock visible")
+                drawAll()
+                waitForCore { replied() }
+
+                // The Activity can cover the sidebar without ever pausing.
+                compose.runOnIdle {
+                    app.offered.offer(requireNotNull(webAddress("https://ridge.test/")))
+                }
+                compose.onNodeWithText("Keep in a Space").assertIsDisplayed()
+                waitForReveal("Covered by keep dialog") {
+                    compose.runOnIdle { app.offered.clear() }
+                }
+
+                compose.runOnIdle { owner.failure = "Test alert" }
+                compose.onNodeWithText("Test alert").assertIsDisplayed()
+                waitForReveal("Behind alert") {
+                    compose.runOnIdle { owner.failure = null }
+                }
+
+                screen.windowFocusChanged(false)
+                waitForReveal("Other window") {
+                    screen.windowFocusChanged(true)
+                }
+
+                // During resume the window can be shown with its content hidden for two frames.
+                val content = screen.get().findViewById<android.view.View>(android.R.id.content)
+                compose.runOnIdle { content.alpha = 0f }
+                waitForReveal("Still hidden") {
+                    compose.runOnIdle { content.alpha = 1f }
+                    compose.mainClock.advanceTimeBy(1100)
+                }
+
+                // Hiding the docked Fold sidebar switches to compact mode and withholds replies.
+                compose.onNodeWithContentDescription("Hide sidebar").performClick()
+                compose.waitForIdle()
+                assertFalse(state.docked || state.revealing)
+                waitForReveal("Fold hidden") {
+                    compose.runOnIdle { state.preferences { it.copy(compact = false) } }
+                }
+
+                // Pausing the Activity must withhold replies until foreground resumes.
+                screen.pause()
+                renameBackground("Paused rename", waitForUi = false)
+                compose.runOnIdle {
+                    state.observe()
+                    assertFalse(state.foreground)
+                }
+                compose.mainClock.advanceTimeBy(80)
+                checkWithheld()
+                screen.resume().windowFocusChanged(true)
+                compose.runOnIdle { state.observe() }
+                drawAll()
+                waitForCore { replied() }
+                assertEquals(selectedTab.id, state.selected)
+                assertFalse(backgroundTab.id in state.tabs)
+            } finally {
+                app.offered.clear()
+                screen.pause().stop().destroy()
+            }
+        }
 }

@@ -262,6 +262,10 @@ internal fun DeviceStatus(state: BrowserState, modifier: Modifier = Modifier) {
         DeviceChip(current ?: grant.devices, label, modifier, true) { stopping = true }
         if (stopping)
             key(grant) {
+                DisposableEffect(grant, state) {
+                    state.confirmingDeviceStop = true
+                    onDispose { state.confirmingDeviceStop = false }
+                }
                 DeviceDialog(
                     "Stop device access?",
                     if (active) grant.origin else null,

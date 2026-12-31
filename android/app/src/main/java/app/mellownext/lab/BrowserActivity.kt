@@ -419,6 +419,22 @@ class BrowserActivity : ComponentActivity() {
         }
     }
 
+    // Read the live owner here too. A dialog can open between drawing the
+    // sidebar and the next animation frame, before window focus changes.
+    internal fun showsSidebar(state: BrowserState): Boolean =
+        awake &&
+            !hiding &&
+            model === state &&
+            !owner.welcome &&
+            !owner.busy &&
+            owner.failure == null &&
+            owner.link == null &&
+            owner.devices == null &&
+            !access.asking &&
+            !access.reviewing &&
+            app.offered.pending == null &&
+            addon?.popup == null
+
     internal fun secureDisplay() {
         privateState = true
         addon?.dismiss()

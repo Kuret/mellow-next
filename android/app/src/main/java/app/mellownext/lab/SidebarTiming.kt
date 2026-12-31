@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import android.view.View
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
@@ -13,6 +14,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,10 +62,12 @@ private fun BrowserState.canReportSidebar(): Boolean =
         (docked || revealing) &&
         sheet == null &&
         !reviewing &&
+        !choosingLink &&
+        !confirmingDeviceStop &&
         comparing == null &&
         fullscreen == null &&
         !paneDrag.engaged &&
-        current?.reviewingDevices != true &&
+        media.request == null &&
         current?.links?.current == null &&
         current?.questions?.current == null &&
         current?.uploads?.current == null &&
@@ -73,13 +77,28 @@ private fun BrowserState.canReportSidebar(): Boolean =
 // A composed or premeasured label is not evidence that the revision drew.
 // Wait until the animation step following drawContent and reject clipped or
 // detached labels, including those still moving on or off the screen.
-private class DrawReport(private val view: View, private val send: () -> Unit) : Runnable {
+private class DrawReport(
+    private val view: View,
+    private val eligible: () -> Boolean,
+    private val send: () -> Unit,
+) : Runnable {
     var position: LayoutCoordinates? = null
     private var queued = false
 
     private fun visible(): Boolean {
         val coords = position?.takeIf { it.isAttached } ?: return false
-        if (!view.isShown || view.windowVisibility != View.VISIBLE) return false
+        if (
+            !eligible() ||
+                !view.isShown ||
+                !view.hasWindowFocus() ||
+                view.windowVisibility != View.VISIBLE
+        )
+            return false
+        var ancestor: View? = view
+        while (ancestor != null) {
+            if (ancestor.alpha != 1f) return false
+            ancestor = ancestor.parent as? View
+        }
         val rect = coords.boundsInWindow()
         return rect.width > 0 &&
             rect.height > 0 &&
@@ -123,15 +142,18 @@ internal fun SidebarTimingMark(state: BrowserState, settled: Boolean) {
             ?: return
     val ticket = mark.ticket
     val view = LocalView.current
+    val activity = LocalActivity.current as? BrowserActivity
+    fun eligible() =
+        activity?.showsSidebar(state) == true &&
+            state.canReportSidebar() &&
+            state.side.sequence == revision
     val report =
-        if (ticket != null && settled && state.canReportSidebar()) {
+        if (ticket != null && settled && LocalWindowInfo.current.isWindowFocused && eligible()) {
+            // The Android view may regain opacity without invalidating the
+            // Compose layer. Retry only while the core still offers a ticket.
             val event =
-                remember(state, ticket, revision, view) {
-                    DrawReport(view) {
-                        if (state.canReportSidebar() && state.side.sequence == revision) {
-                            state.core.sidebarDrawn(revision, ticket)
-                        }
-                    }
+                remember(state, ticket, revision, view, activity, tick) {
+                    DrawReport(view, ::eligible) { state.core.sidebarDrawn(revision, ticket) }
                 }
             DisposableEffect(event) { onDispose { event.detach() } }
             Modifier.onGloballyPositioned { event.position = it }
