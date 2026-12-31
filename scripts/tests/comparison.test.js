@@ -254,6 +254,106 @@ test("neither side can direct mirrored clicks into sensitive controls", () => {
   }
 });
 
+// A privacy service can render a modal in a different, empty shadow host
+// in each browser. The browser hit-test only returns that outer div.
+function privacyPage(id, offset = 0, shadow = true) {
+  const outer = page();
+  const inner = shadow ? page() : outer;
+  const tree = inner.doc;
+  const dialog = inner.make("div", "options", 0, {
+    role: "dialog",
+    "aria-modal": "true",
+    "aria-label": "Privacy settings",
+  });
+  const button = inner.make("button", "choice", offset);
+  button.textContent = "Reject all";
+  button.parentElement = dialog;
+  dialog.querySelectorAll = tree.querySelectorAll;
+  dialog.getBoundingClientRect = () => ({
+    left: 0, top: 0, width: 1000, height: 1000,
+  });
+  tree.activeElement = dialog;
+  if (shadow) {
+    const host = outer.make("div", id);
+    host.shadowRoot = tree;
+    tree.host = host;
+    outer.doc.elementFromPoint = () => host;
+    outer.doc.activeElement = host;
+    host.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 0 });
+    dialog.getRootNode = button.getRootNode = () => tree;
+  }
+  return { ...outer, inner, dialog, button, tree };
+}
+
+test("privacy choices match inside their own dialog across different layouts", () => {
+  for (const shadow of [false, true]) {
+    const a = privacyPage("random-one", 0, shadow);
+    const b = privacyPage("random-two", 400, shadow);
+    for (const purpose of ["Hover", "Press", "Release"]) {
+      const source = a.sample(purpose).Ok;
+      const follower = b.sample(purpose, source.target).Ok;
+      assert.ok(Math.abs(follower.at.x - 32768) <= 1);
+      assert.deepEqual(follower.target.node, source.target.node);
+      assert.doesNotMatch(JSON.stringify(source), /random|Reject|Privacy|choice/);
+    }
+    b.button.textContent = "Accept all";
+    assert.equal(b.sample("Press", a.sample("Press").Ok.target).Err, "Control");
+    b.button.textContent = a.button.textContent;
+    b.dialog.attrs["aria-label"] = "Other cookie settings";
+    assert.equal(b.sample("Press", a.sample("Press").Ok.target).Err, "Focus");
+    b.dialog.attrs["aria-label"] = "Privacy settings";
+    b.tree.activeElement = b.button;
+    assert.equal(b.sample("Press", a.sample("Press").Ok.target).Err, "Focus");
+    b.tree.activeElement = b.dialog;
+    b.inner.make("div", "cover", 400);
+    assert.equal(b.sample("Press", a.sample("Press").Ok.target).Err, "Layout");
+  }
+});
+
+test("saving preferences compares the current choices without reading form values", () => {
+  const a = privacyPage("one");
+  const b = privacyPage("two");
+  for (const p of [a, b]) {
+    const choice = p.inner.make("input", "analytics", 600, { type: "checkbox" });
+    choice.parentElement = p.dialog;
+    choice.checked = p === a;
+    Object.defineProperty(choice, "value", {
+      get() { throw Error("field read"); },
+    });
+  }
+  const source = a.sample("Press").Ok;
+  assert.equal(b.sample("Press", source.target).Err, "Control");
+  b.tree.getElementById("analytics").checked = true;
+  assert.ok(b.sample("Press", source.target).Ok);
+});
+
+test("the privacy exception leaves ordinary prompts, forms and ambiguous targets alone", () => {
+  const source = privacyPage("one").sample("Press").Ok;
+  for (const change of [
+    (p) => (p.dialog.attrs.role = "alertdialog"),
+    (p) => (p.dialog.attrs["aria-label"] = "Delete account?"),
+    (p) => (p.dialog.attrs["aria-modal"] = "false"),
+    (p) => (p.dialog.querySelector = () => ({ localName: "form" })),
+    (p) => (p.tree.host.attrs.inert = ""),
+    (p) => (p.button.form = {}),
+    (p) => (p.button.attrs.formaction = "/send"),
+    (p) => (p.button.attrs["aria-disabled"] = "true"),
+    (p) => (p.button.id = ""),
+    (p) => (p.button.textContent = ""),
+    (p) => p.inner.make("button", "choice", 400),
+  ]) {
+    const b = privacyPage("two");
+    change(b);
+    for (const purpose of ["Press", "Release"]) {
+      assert.ok(b.sample(purpose).Err, String(change));
+      assert.ok(b.sample(purpose, source.target).Err, String(change));
+    }
+  }
+  const safe = privacyPage("one");
+  assert.equal(safe.sample("Keyboard").Err, "Sensitive");
+  assert.equal(safe.sample("SampleField").Err, "Sensitive");
+});
+
 test("a swipe starts on the same list even when different rows are under the finger", () => {
   function list(offset, row) {
     const p = page();

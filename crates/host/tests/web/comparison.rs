@@ -338,6 +338,39 @@ fn mirrored_actions() -> Result<()> {
 
 #[test]
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn comparison_checks_buttons_inside_a_privacy_dialog() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/privacy", site.origin);
+    let mut pair = Pair::new(&url)?;
+    pair.title("Privacy")?;
+    // The projected point on the other page hits empty dialog space.
+    // Both the hovered and the pressed button have to be found again.
+    for (leader, x) in [(0, 0.22), (1, 0.72)] {
+        pair.change_leader(leader);
+        pair.apply(x, 0.7, Action::Motion)?;
+        if leader == 0 {
+            pair.title("Options")?;
+        }
+        pair.apply(x, 0.7, Action::Press)?;
+        pair.apply(x, 0.7, Action::Release)?;
+        pair.title(&format!("Choice {}", leader + 1))?;
+    }
+    // The same id now has opposite meanings. No third click may run.
+    pair.send(Point::from_ratio(0.72, 0.7).unwrap(), Action::Press)?;
+    ensure!(
+        pair.replay
+            .stopped()
+            .is_some_and(|s| matches!(s.reason, Reason::Control | Reason::Focus))
+    );
+    for (pane, marker) in pair.tabs.iter_mut().zip(["two", "one"]) {
+        pane.host.web(A::Load(url.clone()));
+        pane.title(&format!("choice={marker} 2"))?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
 fn comparison_hover_tracks_wrapped_content() -> Result<()> {
     let site = Site::new(String::new())?;
     let mut pair = Pair::new(&format!("{}/wrapping", site.origin))?;

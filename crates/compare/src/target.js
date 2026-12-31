@@ -87,10 +87,124 @@ function mellowTarget(doc, query, guidePort) {
     const paneHeight = span(height, view.innerHeight);
     const xs = (v) => left + Math.min(paneWidth - 0.5, (v / 65535) * paneWidth);
     const ys = (v) => top + Math.min(paneHeight - 0.5, (v / 65535) * paneHeight);
-    const blocked =
-      "iframe,frame,embed,object,portal,textarea,select,option,dialog,[popover],video,audio,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],[role=searchbox],[role=spinbutton],[role=dialog],[role=alertdialog],[aria-disabled=true],[inert]";
+    const dialogs = "dialog,[role=dialog]";
+    const restricted =
+      "iframe,frame,embed,object,portal,textarea,select,option,[popover],video,audio,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=combobox],[role=searchbox],[role=spinbutton],[role=alertdialog],[aria-disabled=true],[inert]";
+    const blocked = restricted + "," + dialogs;
     const control =
       "a,area,input,button,summary,[role],[tabindex],[draggable=true]";
+    // A consent layer can live in an open shadow tree on an empty, randomly
+    // named host. Identify the visible dialog inside it. Never follow a
+    // frame, a slot, an opaque component or a second shadow boundary.
+    const treeOf = (el) => el.getRootNode?.() ?? doc;
+    const layers = new Map();
+    function privacyLayer(dialog) {
+      if (!dialog) return null;
+      if (layers.has(dialog)) return layers.get(dialog);
+      layers.set(dialog, null);
+      const tree = treeOf(dialog);
+      const host = tree.host;
+      if (
+        tree !== doc &&
+        (!host ||
+          host.shadowRoot !== tree ||
+          treeOf(host) !== doc ||
+          host.localName !== "div" ||
+          host.closest(
+            blocked + ",form,label,a,button,[hidden],[aria-hidden=true]",
+          ))
+      )
+        return null;
+      if (
+        !(dialog.localName === "dialog" && dialog.hasAttribute("open")) &&
+        dialog.getAttribute("aria-modal") !== "true"
+      )
+        return null;
+      if (
+        dialog.parentElement?.closest(dialogs) ||
+        dialog.closest(restricted + ",form,[hidden],[aria-hidden=true]") ||
+        dialog.querySelector(
+          "form,iframe,frame,object,embed,slot,textarea,select,[contenteditable],input:not([type=checkbox]):not([type=radio]),[role=textbox]",
+        )
+      )
+        return null;
+      const ref = dialog.getAttribute("aria-labelledby");
+      const title = ref
+        ? tree.getElementById(ref)
+        : dialog.querySelector("h1,h2,[role=heading]");
+      if (ref && (!title || !dialog.contains(title))) return null;
+      const name = (
+        dialog.getAttribute("aria-label") ||
+        title?.textContent ||
+        ""
+      )
+        .trim()
+        .replace(/\s+/g, " ");
+      if (
+        !name ||
+        name.length > 256 ||
+        !/cookie|privacy|consent|datenschutz/i.test(name)
+      )
+        return null;
+      // Saving can apply different choices even with an identical button.
+      // Compare toggle states on press without reading any field values.
+      const state = [];
+      if (purpose === "Press") {
+        const choices = dialog.querySelectorAll(
+          "input,[aria-checked],[aria-pressed]",
+        );
+        if (choices.length > 128) return null;
+        for (const choice of choices) {
+          state.push([
+            choice.id,
+            choice.getAttribute("name"),
+            choice.checked,
+            choice.indeterminate,
+            choice.getAttribute("aria-checked"),
+            choice.getAttribute("aria-pressed"),
+          ]);
+        }
+      }
+      const layer = {
+        identity: fingerprint(
+          JSON.stringify([dialog.localName, dialog.id, name, tree !== doc]),
+        ),
+        choices: fingerprint(JSON.stringify(state)),
+      };
+      layers.set(dialog, layer);
+      return layer;
+    }
+
+    function privacyButton(leaf, dialog, locating) {
+      const button = leaf.closest("button");
+      if (
+        !button ||
+        button.form ||
+        button.hasAttribute("form") ||
+        (button.hasAttribute("type") && button.type !== "button") ||
+        button.matches(":disabled") ||
+        button.hasAttribute("formaction") ||
+        button.hasAttribute("popovertarget") ||
+        button.hasAttribute("commandfor") ||
+        button.querySelector(
+          "a,input,button,select,textarea,[contenteditable]",
+        ) ||
+        !button.textContent.trim() ||
+        button.textContent.length > 256 ||
+        leaf.closest("[hidden],[aria-hidden=true]") ||
+        leaf.closest(control) !== button
+      )
+        return false;
+      if (locating) return true;
+      const key = button.id || button.getAttribute("data-testid");
+      if (!key) return false;
+      const buttons = dialog.querySelectorAll("button");
+      if (buttons.length > 512) return false;
+      let matches = 0;
+      for (const other of buttons)
+        if ((other.id || other.getAttribute("data-testid")) === key) matches++;
+      return matches === 1;
+    }
     function bounds(el) {
       if (el === root && scrolling) return { left, top, width, height };
       const box = el.getBoundingClientRect();
@@ -121,8 +235,17 @@ function mellowTarget(doc, query, guidePort) {
       }
       return { left: x0, top: y0, width: x1 - x0, height: y1 - y0 };
     }
-    function unsafe(el) {
-      if (!el || el.closest(blocked) || el.isContentEditable) return true;
+    function unsafe(el, locating = false) {
+      if (!el || el.closest(restricted) || el.isContentEditable) return true;
+      const dialog = el.closest(dialogs);
+      if (dialog) {
+        if (keyboard || !privacyLayer(dialog)) return true;
+        // A follower may start on bare dialog text. Only the final,
+        // re-hit-tested point can authorize a click on a named button.
+        const plain = el.closest(control) === dialog;
+        if (!((locating || pan) && plain) && !privacyButton(el, dialog, locating))
+          return true;
+      }
       for (let e = el; e; e = e.parentElement) {
         if (e.shadowRoot || e.localName.includes("-")) return true;
         // A label can activate a different target (including a file input).
@@ -212,7 +335,9 @@ function mellowTarget(doc, query, guidePort) {
     function identity(el, isControl) {
       if (el === root && scrolling && !isControl)
         return fingerprint("viewport");
-      let parts = [];
+      const modal = privacyLayer(el.closest(dialogs));
+      const parts = modal ? ["privacy", ...modal.identity] : [];
+      if (modal && !isControl && purpose === "Press") parts.push(...modal.choices);
       if (sampling && !isControl) {
         parts.push(
           el.type,
@@ -263,7 +388,7 @@ function mellowTarget(doc, query, guidePort) {
       }
       for (let e = el; e; e = e.parentElement) {
         parts.push(e.localName);
-        if (e.id && doc.getElementById(e.id) === e) {
+        if (e.id && treeOf(e).getElementById(e.id) === e) {
           parts.push("#", e.id);
           break;
         }
@@ -280,7 +405,9 @@ function mellowTarget(doc, query, guidePort) {
       }
       return fingerprint(JSON.stringify(parts));
     }
-    const active = doc.activeElement || doc.body;
+    let active = doc.activeElement || doc.body;
+    const innerFocus = active?.shadowRoot?.activeElement;
+    if (innerFocus && privacyLayer(innerFocus.closest(dialogs))) active = innerFocus;
     if (!active || (keyboard && unsafe(active))) return fail("Sensitive");
     const focus =
       active === doc.body || active === doc.documentElement
@@ -329,21 +456,28 @@ function mellowTarget(doc, query, guidePort) {
     function hit(x, y, original) {
       if (x < left || x >= left + width || y < top || y >= top + height)
         return null;
-      const leaf = doc.elementFromPoint(x, y);
+      let leaf = doc.elementFromPoint(x, y);
       if (!leaf) return null;
+      if (!sampling && leaf.shadowRoot) {
+        const inner = leaf.shadowRoot.elementFromPoint?.(x, y);
+        if (inner && treeOf(inner) === leaf.shadowRoot && privacyLayer(inner.closest(dialogs)))
+          leaf = inner;
+      }
       return { leaf, element: region(leaf, original) };
     }
-    function allowed(leaf) {
+    function allowed(leaf, locating = false) {
       if (sampling) return emptyField(leaf);
       if (pan) return !unsafe(leaf);
       if (scrolling || purpose === "Hover")
         return !leaf.closest("iframe,frame,object,embed,portal");
-      return !unsafe(leaf);
+      return !unsafe(leaf, locating);
     }
     // Only a finger that already crossed Android's drag threshold can
     // request a pan. Controls and custom gestures need exact drag hits.
     function canPan({ leaf, element }) {
-      if (leaf.closest(control + ",canvas,form,[onclick],[onpointerdown],[ontouchstart]"))
+      const target = leaf.closest(control);
+      if ((target && !(target.matches(dialogs) && privacyLayer(target))) ||
+          leaf.closest("canvas,form,[onclick],[onpointerdown],[ontouchstart]"))
         return false;
       const axis = horizontal ? "pan-x" : "pan-y";
       for (let e = leaf; e; e = e.parentElement) {
@@ -441,7 +575,7 @@ function mellowTarget(doc, query, guidePort) {
     // A follower's matching field can be elsewhere. Only the read-only
     // check may locate it. Application needs the exact point just checked.
     const locate = sampling && expected && !inserting;
-    if (!locate && !allowed(sample.leaf)) return fail("Sensitive");
+    if (!locate && !allowed(sample.leaf, !!expected && !keyboard)) return fail("Sensitive");
     if (pan && (!canPan(sample) || (!expected && !extent(sample.element))))
       return fail("Control");
     let element = sample.element;
@@ -463,7 +597,7 @@ function mellowTarget(doc, query, guidePort) {
       if (!equal(node, expected.node)) {
         // Only search a bounded set of identifiable controls. Arbitrary
         // text, a hidden element or a matching label alone never wins.
-        const alternatives = doc.querySelectorAll(
+        const alternatives = treeOf(sample.leaf).querySelectorAll(
           sampling ? "input,textarea" : "[id],[data-testid]," + control,
         );
         let found = null;

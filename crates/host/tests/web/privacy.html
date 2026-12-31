@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>body { margin: 0; background: #1470d0 }</style>
+<div></div>
+<script>
+  const gecko = CSS.supports("-moz-appearance", "none");
+  const host = document.querySelector("div");
+  host.id = gecko ? "one-random-name" : "another-random-name";
+  const tree = host.attachShadow({mode: "open"});
+  tree.innerHTML = `
+    <style>
+      main { position: fixed; inset: 5vh 5vw; background: white }
+      button { position: fixed; top: 60vh; width: 25vw; height: 20vh; left: 10vw }
+      @supports (-moz-appearance:none) { button { left: 60vw } }
+    </style>
+    <main role="dialog" aria-modal="true" aria-labelledby="heading" id="choices" tabindex="-1">
+      <h1 id="heading">Privacy settings</h1>
+      <fieldset><button id="options"><span>Settings</span></button></fieldset>
+    </main>`;
+  const modal = tree.querySelector("main");
+  const button = tree.querySelector("button");
+  modal.focus();
+  button.onmouseenter = () => document.title = "Options";
+  button.onclick = () => {
+    const n = Number(sessionStorage.clicks || 0) + 1;
+    sessionStorage.clicks = n;
+    // Distinct local markers must survive reopening in the same panes.
+    document.cookie = "choice=" + (gecko ? "one" : "two") + "; SameSite=Strict; Path=/";
+    if (n === 2) button.textContent = gecko ? "Allow" : "Reject";
+    document.title = "Choice " + n;
+  };
+  document.title = document.cookie ? document.cookie + " " + sessionStorage.clicks : "Privacy";
+</script>
