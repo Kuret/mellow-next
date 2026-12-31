@@ -58,7 +58,7 @@ if (!document.cookie.includes('mellow=ordinary'))
 
 
 @contextmanager
-def prepare(files, archive, root, scale, system_wine=False, compositor=False):
+def prepare(files, archive, root, scale, system_wine=False, compositor=False, ubo=False):
     prefix = root / "wine"
     env = {
         "HOME": str(root / "home"),
@@ -89,7 +89,7 @@ def prepare(files, archive, root, scale, system_wine=False, compositor=False):
         run("wineserver", "-w")
         folder = prefix / "drive_c/Mellow"
         runpy.run_path(ROOT / "scripts/windows-smoke.py")["extract"](
-            archive, folder, compositor
+            archive, folder, compositor, ubo
         )
         if compositor:
             env["MELLOW_GECKO_COMPOSITOR"] = "1"
@@ -549,6 +549,53 @@ def check_window(options, start, env, root):
         assert not list((drive / "users").glob("*/AppData/Local/Chromium/User Data"))
         return
 
+    if options.ubo:
+        checks = runpy.run_path(ROOT / "scripts/browser-smoke.py")
+
+        def shade(name):
+            expected = tuple(bytes.fromhex(checks[name]))
+            wait_for(lambda: matches(center(snapshot()), expected), 30)
+
+        def enter(value):
+            key("ctrl+t")
+            checked("xdotool", "type", "--delay", "18", value)
+            key("Return")
+
+        def engine(index):
+            key("ctrl+e")
+            for _ in range(index):
+                key("Down")
+            key("Return")
+
+        def logger():
+            # The pinned extension's blue filter above the request list.
+            area = tuple(
+                round(start + offset * scale)
+                for start, offset in ((left, 240), (top, 10), (left, 610), (top, 140))
+            )
+            return snapshot().crop(area).tobytes().count(bytes.fromhex("2d75db")) >= 48
+
+        with checks["site"]() as (base, visits, _):
+            enter(base + "/entry")
+            shade("BLUE")
+            enter(base + "/article?state")
+            shade("GREEN")
+            # Wine extracts the Chromium pair and Gecko. WebKit is listed
+            # for other devices, and Ladybird requires native Windows.
+            engine(4)
+            shade("PLUM")
+            enter("> logger")
+            wait_for(logger, 20)
+            key("Escape")
+            shade("PLUM")
+            engine(1)
+            shade("GREEN")
+            assert visits["/article?state"] == 3, visits
+        key("alt+F4")
+        wait_closed(15)
+        print("Chromium + uBO opened its logger and kept its own site data.")
+        return
+
     if options.linked:
 
         def wait_page():
@@ -845,6 +892,7 @@ if __name__ == "__main__":
     parser.add_argument("--seconds", type=int, choices=range(5, 31), default=8)
     mode.add_argument("--sound", choices=("Chromium", "Gecko"))
     mode.add_argument("--linked", action="store_true")
+    mode.add_argument("--ubo", action="store_true")
     mode.add_argument("--wheel", action="store_true")
     mode.add_argument("--tools", action="store_true", help="Navigate after closing Developer Tools.")
     mode.add_argument("--menu", action="store_true", help="Check tab and folder menus from the keyboard.")
@@ -930,6 +978,7 @@ if __name__ == "__main__":
                 args.scale,
                 args.system_wine,
                 args.gecko_compositor,
+                args.ubo,
             ) as env:
                 if args.gecko_textures:
                     # Leave Chromium on CPU frames. Every recorded
