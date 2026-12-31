@@ -5,6 +5,9 @@ use anyhow::{Context, Result, ensure};
 use mellow_surface::{unsafe_text, web_url};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+pub const CHECK_DIALOG: Duration = Duration::from_millis(220);
 
 #[derive(Debug)]
 pub struct Rejected;
@@ -63,6 +66,7 @@ struct Navigation {
     confirmed: BTreeSet<String>,
     stamp: u64,
     committed: u64,
+    dismissed: bool,
     failed: bool,
 }
 
@@ -179,6 +183,7 @@ pub struct State {
 pub struct Browser {
     channel: Channel,
     sequence: u64,
+    dismissals: BTreeMap<u64, String>,
     windows: BTreeMap<String, Navigation>,
     anchor: String,
     extra: BTreeSet<String>,
@@ -191,14 +196,15 @@ pub struct Window<'a> {
 
 impl Browser {
     pub fn start(profile: bool) -> Result<Self> {
-        let mut channel = Channel::start(profile)?;
-        let msg = channel.read()?;
+        let channel = Channel::start(profile)?;
+        let msg = channel.read(ipc::TIMEOUT)?.context("browser startup")?;
         ensure!((msg.endpoint, msg.kind, msg.sequence) == (ipc::SERVER, ipc::NEW, 0));
         let anchor = take(&mut &msg.data[..])?.to_owned();
         ensure!(!anchor.is_empty() && anchor.len() <= 128);
         let mut browser = Self {
             channel,
             sequence: 0,
+            dismissals: BTreeMap::new(),
             windows: [(anchor.clone(), Navigation::default())].into(),
             anchor,
             extra: BTreeSet::new(),
@@ -230,14 +236,72 @@ impl Browser {
         self.channel.shutdown()
     }
 
-    fn call(&mut self, kind: u32, body: &[u8]) -> Result<Value> {
+    fn send(&mut self, kind: u32, body: &[u8]) -> Result<u64> {
         self.sequence = self.sequence.checked_add(1).context("counter")?;
         self.channel.send(kind, self.sequence, body)?;
+        Ok(self.sequence)
+    }
+
+    // The pinned browser does not report a prompt type or frame origin.
+    // Dismiss without requesting its text, accepting a confirmation or
+    // returning an input value. Never grant a site the user's approval.
+    pub fn dismiss_dialog(&mut self, id: &str) -> Result<()> {
+        if self.dismissals.values().any(|w| w == id) || !self.windows.contains_key(id) {
+            return Ok(());
+        }
+        let mut request = Vec::new();
+        string(&mut request, id)?;
+        request.push(1); // SessionBrowsingContext::CurrentTopLevel
+        string(&mut request, "dismiss_alert")?;
+        string(&mut request, "null")?;
+        request.extend_from_slice(&0u32.to_le_bytes()); // no arguments
+        let seq = self.send(ipc::CONTENT, &request)?;
+        self.dismissals.insert(seq, id.to_owned());
+        Ok(())
+    }
+
+    pub fn take_dismissal(&mut self, id: &str) -> bool {
+        self.windows
+            .get_mut(id)
+            .is_some_and(|w| std::mem::take(&mut w.dismissed))
+    }
+
+    fn call(&mut self, kind: u32, body: &[u8]) -> Result<Value> {
+        let sequence = self.send(kind, body)?;
+        let deadline = Instant::now() + ipc::TIMEOUT;
+        let mut check = Instant::now() + CHECK_DIALOG;
         loop {
-            let msg = self.channel.read()?;
+            let now = Instant::now();
+            ensure!(now < deadline, "browser reply");
+            // A synchronous alert can block the very click that opened
+            // it, or even a paint in a sibling tab. Probe each window
+            // once per interval, keeping at most one probe outstanding
+            // per window. Replies can arrive in either order.
+            if now >= check {
+                for id in self.windows.keys().cloned().collect::<Vec<_>>() {
+                    self.dismiss_dialog(&id)?;
+                }
+                check = now + CHECK_DIALOG;
+            }
+            let wait = deadline.min(check);
+            let Some(msg) = self.channel.read(wait.saturating_duration_since(now))? else {
+                continue;
+            };
             let mut payload = msg.data.as_slice();
             if msg.endpoint == ipc::CLIENT {
-                ensure!(msg.sequence == self.sequence && msg.kind == kind + 1);
+                if msg.kind == ipc::CONTENT + 1 {
+                    let id = self
+                        .dismissals
+                        .remove(&msg.sequence)
+                        .context("unexpected reply")?;
+                    if payload.first() == Some(&0)
+                        && let Some(w) = self.windows.get_mut(&id)
+                    {
+                        w.dismissed = true;
+                    }
+                    continue;
+                }
+                ensure!(msg.sequence == sequence && msg.kind == kind + 1);
                 let Some((&status, rest)) = payload.split_first() else {
                     anyhow::bail!("IPC reply")
                 };

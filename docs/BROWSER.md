@@ -187,6 +187,8 @@ Check the origin above a website’s message before answering. It includes the p
 
 On desktop, **Tab** moves through the prompt controls and **Escape** cancels. A confirmation starts with **Cancel** selected. Switching tabs or leaving the prompt open for 90 seconds cancels it. Preview and protected Spaces block website dialogs.
 
+In a Ladybird tab, Mellow dismisses JavaScript alerts, cancels confirmations and returns no reply to text prompts. Ladybird can’t report which frame opened the dialog, so Mellow doesn’t show the website message. You can still click cookie banners and other controls on the page.
+
 ## Choose an engine
 
 Mellow checks for a tab override first. It then tries the Space default, the global default and finally the device’s usual engine. Essentials skip the Space default. Your choice syncs even if this device doesn’t have that engine.

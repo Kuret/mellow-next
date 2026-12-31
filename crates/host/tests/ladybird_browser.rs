@@ -293,6 +293,69 @@ fn a_new_window_link_never_stops_the_engine() -> Result<()> {
 
 #[test]
 #[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn script_prompts_cannot_leave_an_invisible_modal_over_a_page() -> Result<()> {
+    let site = serve(
+        r#"<!doctype html><title>Ready</title>
+        <button style="width:300px;height:200px" onclick="ask()">Ask</button>
+        <script>
+        function ask(){
+            if (confirm('Question') || prompt('Enter text', 'initial') !== null) {
+                document.title = 'Accepted';
+                return;
+            }
+            alert('Message');
+            document.title = 'Dismissed';
+        }
+        </script>"#,
+    )?;
+    let mut host = open(&site.url)?;
+    check_dismissal(&mut *host)?;
+    host.web(WebAction::Load(format!("{}other", site.url)));
+    until(&*host, |event| titled(event, "Other"))
+}
+
+fn check_dismissal(host: &mut dyn Host) -> Result<()> {
+    click(host);
+    let end = Instant::now() + Duration::from_secs(8);
+    let mut refused = false;
+    let mut dismissed = false;
+    while !(dismissed && refused) {
+        ensure!(host.error().is_none(), "{:?}", host.error());
+        ensure!(
+            Instant::now() < end,
+            "dialog refused={refused}, dismissed={dismissed}"
+        );
+        for event in host.events() {
+            assert!(!titled(&event, "Accepted"));
+            refused |= matches!(event, WebEvent::Refused);
+            dismissed |= titled(&event, "Dismissed");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn a_delayed_prompt_affects_only_its_own_tab() -> Result<()> {
+    let site = serve(
+        r#"<!doctype html><title>Ready</title>
+        <button style="width:300px;height:200px"
+          onclick="document.title='Clicked';setTimeout(() => document.title = confirm('Question') ? 'Accepted' : 'Dismissed', 300)">
+          Ask
+        </button>"#,
+    )?;
+    let mut profile = SiteData::default();
+    let mut first = tab(&mut profile, &site.url, "Ready")?;
+    let second = tab(&mut profile, &format!("{}other", site.url), "Other")?;
+    check_dismissal(&mut *first)?;
+    // The sibling still accepts navigation, with no refusal of its own.
+    second.web(WebAction::Load(site.url.clone()));
+    until(&*second, |e| titled(e, "Ready"))
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
 fn a_slow_server_never_stops_the_engine() -> Result<()> {
     let site = serve(LINK)?;
     let url = &site.url;
@@ -408,9 +471,8 @@ fn tab(data: &mut SiteData, url: &str, expected: &str) -> Result<Box<dyn Host>> 
             && title.starts_with("state-")
         {
             assert_eq!(title, expected);
-            return true;
         }
-        false
+        titled(event, expected)
     })?;
     Ok(host)
 }

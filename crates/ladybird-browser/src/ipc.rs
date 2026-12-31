@@ -8,6 +8,7 @@ use std::{
     io::{self, Read, Write},
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -23,10 +24,11 @@ pub const QUIT: u32 = 1;
 pub const REFRESH: u32 = 4;
 pub const HISTORY: u32 = 10;
 pub const LOAD: u32 = 14;
+pub const CONTENT: u32 = 16;
 pub const COMMAND: u32 = 28;
 pub const SUBSCRIBE: u32 = 34;
 const ENDPOINT: &str = "mellow-view.sock";
-const TIMEOUT: Duration = Duration::from_secs(12);
+pub const TIMEOUT: Duration = Duration::from_secs(12);
 
 pub struct Message {
     pub endpoint: u32,
@@ -67,7 +69,7 @@ pub fn take<'a>(input: &mut &'a [u8]) -> Result<&'a str> {
 // On Windows messages over 1 MiB require a separate handle broker.
 // Clip large frames in the browser so that we need no handle transfers.
 #[cfg(not(target_os = "linux"))]
-fn receive(stream: &mut Socket) -> Result<Vec<u8>> {
+fn receive(mut stream: &Socket) -> Result<Vec<u8>> {
     let mut header = [0; 12];
     stream.read_exact(&mut header)?;
     let len = u32::from_le_bytes(header[..4].try_into()?) as usize;
@@ -80,7 +82,7 @@ fn receive(stream: &mut Socket) -> Result<Vec<u8>> {
 // Unix LibIPC sends large replies as sealed memory files. Receive the
 // descriptor with the header, never map a writable file from a peer.
 #[cfg(target_os = "linux")]
-fn receive(stream: &mut Socket) -> Result<Vec<u8>> {
+fn receive(mut stream: &Socket) -> Result<Vec<u8>> {
     use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
     use std::{io::IoSliceMut, mem::MaybeUninit, os::unix::fs::FileExt};
 
@@ -90,7 +92,7 @@ fn receive(stream: &mut Socket) -> Result<Vec<u8>> {
         let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
         let mut ancillary = RecvAncillaryBuffer::new(&mut storage);
         let record = recvmsg(
-            &*stream,
+            stream,
             &mut [IoSliceMut::new(&mut header)],
             &mut ancillary,
             RecvFlags::CMSG_CLOEXEC,
@@ -156,7 +158,8 @@ fn program() -> Result<PathBuf> {
 }
 
 pub struct Channel {
-    socket: Socket,
+    socket: Arc<Socket>,
+    replies: mpsc::Receiver<Result<Message>>,
     browser: Process,
 }
 
@@ -251,9 +254,29 @@ impl Channel {
         drop(listener);
         let _ = fs::remove_file(ENDPOINT);
         socket.set_nonblocking(false)?;
-        socket.set_read_timeout(Some(TIMEOUT))?;
         socket.set_write_timeout(Some(TIMEOUT))?;
-        Ok(Self { browser, socket })
+        // A page may wait on a script dialog before it can finish a click.
+        // Keep packet framing (including partial reads and attachments)
+        // independent of the time the caller waits for a complete message.
+        let socket = Arc::new(socket);
+        let reader = socket.clone();
+        let (sender, replies) = mpsc::sync_channel(1);
+        thread::Builder::new()
+            .name("ladybird-replies".into())
+            .spawn(move || {
+                loop {
+                    let reply = receive(&reader).and_then(Message::parse);
+                    let failed = reply.is_err();
+                    if sender.send(reply).is_err() || failed {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            browser,
+            socket,
+            replies,
+        })
     }
 
     pub fn send(&mut self, kind: u32, sequence: u64, body: &[u8]) -> Result<()> {
@@ -271,12 +294,16 @@ impl Channel {
         }
         bytes.extend_from_slice(&sequence.to_le_bytes());
         bytes.extend_from_slice(body);
-        self.socket.write_all(&bytes)?;
+        (&*self.socket).write_all(&bytes)?;
         Ok(())
     }
 
-    pub fn read(&mut self) -> Result<Message> {
-        Message::parse(receive(&mut self.socket)?)
+    pub fn read(&self, timeout: Duration) -> Result<Option<Message>> {
+        match self.replies.recv_timeout(timeout) {
+            Ok(result) => result.map(Some),
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn shutdown(&mut self) -> Result<()> {

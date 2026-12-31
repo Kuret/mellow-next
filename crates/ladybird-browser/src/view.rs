@@ -44,6 +44,7 @@ pub struct View {
     frozen: bool,
     last: Option<Vec<u8>>,
     pub next: Instant,
+    check_dialog: Instant,
     active: Instant,
 }
 
@@ -77,6 +78,7 @@ impl View {
             frozen: false,
             last: None,
             next: Instant::now(),
+            check_dialog: Instant::now(),
             active: Instant::now() + Duration::from_secs(2),
         };
         view.event(E::Version("2026.53.0".into()))?;
@@ -207,7 +209,16 @@ impl View {
         if self.frozen {
             return Ok(());
         }
+        // Headless Ladybird otherwise waits indefinitely for an invisible
+        // JavaScript dialog. This does not touch the site's HTML overlays.
+        if now >= self.check_dialog {
+            self.check_dialog = now + crate::browser::CHECK_DIALOG;
+            browser.dismiss_dialog(&self.context)?;
+        }
         let state = browser.window(&self.context).history()?;
+        if browser.take_dismissal(&self.context) {
+            self.event(E::Refused)?;
+        }
         let valid = !state.failed && web_url(&state.url);
         self.update(state)?;
         if !valid {
