@@ -2149,12 +2149,29 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
     if stale_move:
         lake, ridge = "Lake journal · Mellow Next", "Marble Ridge · Mellow Next"
 
-        def move_to_space(choose):
-            # The active tab's menu, "Move to…", then the second Space.
+        def open_move_menu():
+            # The active tab's menu, then "Move to…".
             checked(
                 "wtype", "-s", "80", "-M", "shift", "-k", "F10", "-m", "shift", "-s", "100",
                 *(["-k", "Down", "-s", "50"] * 4), "-k", "Return", "-s", "175",
-                "-k", "Down", "-s", "80", *(["-k", "Return"] if choose else []),
+            )
+
+        def move_to_space(choose):
+            open_move_menu()
+            checked("wtype", "-k", "Down", "-s", "80", *(["-k", "Return"] if choose else []))
+
+        def journal_first():
+            # The open menu casts a shadow over the lower edge of the row.
+            x = left.get()["rect"]["x"] + 26
+            pixel = checked("grim", "-g", f"{x},139 1x1", "-t", "ppm", "-")[-3:]
+            return all(abs(a - b) <= 12 for a, b in zip(pixel, ICON, strict=True))
+
+        def highlight_move(up, nested):
+            # Move up and Move down end the list, followed only by Outdent inside a folder.
+            open_move_menu()
+            checked(
+                "wtype", "-k", "End", "-s", "80",
+                *(["-k", "Up", "-s", "60"] * (int(up) + int(nested))),
             )
 
         def notice():
@@ -2220,6 +2237,44 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
         print(
             "The open Move to menu left the new split intact. Reopening the menu let the tab move."
         )
+
+        # Only the journal has the pink favicon. Start with it above a folder
+        # containing one sibling, so each stale action would visibly swap them.
+        right.focus()
+        key("n", value="Trails")
+        key("t", value=base + "/detour")
+        right.title("Later address · Mellow Next")
+        right.pixel(GREEN)
+        drag(2, 94, 175)
+        wait("journal above Trails", lambda: right.has_site_icon(126, 26))
+
+        for up in (True, False):
+            if not up:
+                # The fresh Move up left the journal first inside Trails.
+                right.focus()
+                drag(1, 94, 126)
+                wait("journal back above Trails", lambda: left.has_site_icon(126, 26))
+
+            left.focus()
+            highlight_move(up, nested=False)
+            assert journal_first()
+            right.focus()
+            # Drop onto Trails to append, or above its first child to prepend.
+            drag(0, 94, 175 if up else 198)
+            before, after = (198, 162) if up else (162, 198)
+            wait("journal inside Trails", lambda: right.has_site_icon(before, 26))
+            wait("peer move reached the open menu", lambda: not journal_first())
+
+            left.focus()
+            checked("wtype", "-s", "80", "-k", "Return")
+            key("w")  # Stale Enter left the menu open. Ctrl+W must only dismiss it.
+            wait("journal kept its new position", lambda: left.has_site_icon(before, 26))
+            left.title(lake)
+            highlight_move(up, nested=True)
+            checked("wtype", "-k", "Return")
+            for window in (left, right):
+                wait("fresh move in Trails", lambda w=window: w.has_site_icon(after, 26))
+        assert visits == {"/lake": 2, "/ridge": 2, "/detour": 1}, visits
         return
 
     key("n", value="Trails")
