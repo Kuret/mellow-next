@@ -158,6 +158,7 @@
     let failure: Error?
     let form: Result<FormStatus, Error>?
     let filters: Result<FilterReport, Error>?
+    var missingIcons: [Int] = []
 
     func text(tablet: Bool, webKit: String) -> String {
       let system = ProcessInfo.processInfo.operatingSystemVersion
@@ -174,6 +175,9 @@
       if action != .discard {
         let total = action == .regular ? 20 : 5
         lines.append("Visits · \(visit) of \(total) · Test icons · \(icons)")
+        if !missingIcons.isEmpty {
+          lines.append("Missing test icons on visits · " + missingIcons.map(String.init).joined(separator: ", "))
+        }
       }
       if action == .regular {
         switch form {
@@ -514,11 +518,13 @@
 
   @MainActor
   struct SiteDataCheckView: View {
+    @Environment(\.scenePhase) private var scene
     @State private var active: (page: BrowserPage, browser: Browsing)?
     @State private var filters: Result<FilterReport, Error>?
     @State private var form: Result<FormStatus, Error>?
     @State private var visit = 0
     @State private var icons = 0
+    @State private var missingIcons: [Int] = []
     @State private var total = 20
     @State private var status = "Preparing the local site…"
     @State private var result: SiteCheckStore.Action?
@@ -550,7 +556,7 @@
               .accessibilityIdentifier("site-check.visits.\(visit)-of-\(total)")
             Text("Test icon loaded in \(icons) of \(total) tabs.")
               .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-              .accessibilityIdentifier("site-check.icons.\(icons)-of-\(total)")
+              .accessibilityIdentifier(iconIdentifier)
           } else if running {
             ProgressView(status)
           }
@@ -623,6 +629,16 @@
         .navigationTitle("Site data check")
       }
       .task { await start() }
+      .onChange(of: scene) { _, state in
+        // Match the browser window when a web view mounted while inactive.
+        active?.browser.present(state == .active)
+      }
+    }
+
+    private var iconIdentifier: String {
+      let count = "site-check.icons.\(icons)-of-\(total)"
+      guard !missingIcons.isEmpty else { return count }
+      return count + ".missing-" + missingIcons.map(String.init).joined(separator: "-")
     }
 
     @ViewBuilder private var options: some View {
@@ -681,6 +697,7 @@
       total = action == .regular ? 20 : 5
       visit = 0
       icons = 0
+      missingIcons = []
       result = nil
       report = nil
       copied = false
@@ -715,7 +732,11 @@
           while !sample.receivedIcon && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
           }
-          if sample.receivedIcon { icons += 1 }
+          if sample.receivedIcon {
+            icons += 1
+          } else {
+            missingIcons.append(sample.number)
+          }
         }
         result = action
         status = "Site data check complete"
@@ -725,7 +746,7 @@
       }
       report = SiteCheckReport(
         action: action, visit: visit, icons: icons, failure: storageFailure, form: form,
-        filters: filters
+        filters: filters, missingIcons: missingIcons
       ).text(tablet: UIDevice.current.userInterfaceIdiom == .pad, webKit: WebKitRuntime.current)
       phase = try? store.phase()
     }

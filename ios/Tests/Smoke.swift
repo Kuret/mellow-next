@@ -915,8 +915,10 @@ struct BindingSmoke {
     let error = NSError(domain: "https://test.invalid/profile", code: 5)
     let failed = SiteCheckReport(
       action: .regular, visit: 2, icons: 1, failure: error, form: .success(.sharedResult),
-      filters: .failure(error)
+      filters: .failure(error), missingIcons: [2]
     ).text(tablet: false, webKit: "WebKit")
+    precondition(failed.contains("Missing test icons on visits · 2"))
+    precondition(!report.contains("Missing test icons"))
     precondition(failed.contains("iOS") && failed.contains("Visits · 2 of 20"))
     precondition(failed.contains("receipt") && failed.contains("Blocking"))
     precondition(!failed.contains("test.invalid") && !failed.contains("passed"))
