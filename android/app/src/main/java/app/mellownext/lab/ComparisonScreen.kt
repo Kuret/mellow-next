@@ -67,9 +67,10 @@ internal fun ComparisonScreen(
     LaunchedEffect(pair, working, pair.ticking) {
         if (working && pair.ticking) pair.runClock()
     }
-    LaunchedEffect(pair, working, waiting, ready, pair.pages.map { it.url }) {
+    val channelsReady = pair.pages.all { it.comparison?.ready == true }
+    LaunchedEffect(pair, working, waiting, ready, channelsReady) {
         if (working && !waiting && !ready) {
-            delay(if (pair.pages.any { it.comparison?.ready != true }) 3000 else 540)
+            delay(if (channelsReady) 540 else 3000)
             pair.checkAddresses()
         }
     }

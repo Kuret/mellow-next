@@ -369,4 +369,132 @@ class ComparisonScreenTest {
             }
         }
     }
+
+    @Test
+    fun repeatedNavigationWhileOneEngineIsLatePausesInsteadOfResettingTheGraceWindow() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val mounts = mutableMapOf<MobileTab, TestComparisonEngine>()
+        val queries = mutableListOf<String>()
+        val stores =
+            ComparisonStores(folder.newFolder(), CoroutineScope(Dispatchers.Unconfined)) { true }
+        Session.open(folder.newFolder().path, null).use { core ->
+            val start = core.openUrl("", "https://lake.example/compare")
+            val state = BrowserState(core, profiles = true)
+            try {
+                state.select(start.id)
+                runBlocking { state.drain() }
+                val actions =
+                    MobileActions(
+                        comparisonStores = { stores },
+                        factory = { page ->
+                            page.started()
+                            page.committed(page.url, true)
+                            page.finished(true)
+                            page.comparison?.let { channel ->
+                                channel.connect(page) { raw ->
+                                    val query = JSONObject(raw)
+                                    if (query.optString("purpose") != "Viewport") queries += raw
+                                }
+                            }
+                            TestComparisonEngine(page.engine == Engine.Gecko).also {
+                                mounts[page] = it
+                            }
+                        },
+                    )
+                activity.get().setContent {
+                    MellowTheme("Dusk") { MobileWindow(state, actions, Modifier.fillMaxSize()) }
+                }
+                compose.runOnIdle { state.show(Card.TabEngine) }
+                compose
+                    .onNodeWithText("Compare with linked input…")
+                    .performScrollTo()
+                    .performClick()
+                compose.onNodeWithText("Lead with Gecko").performClick()
+                compose.runOnIdle { runBlocking { state.drain() } }
+                compose.onNodeWithText("Linked input").assertIsDisplayed()
+                val pair = state.comparing!!
+                assertEquals(1, pair.leader)
+                val history = core.recent()
+                fun route(pane: Int, step: Int) = compose.runOnIdle {
+                    pair.pages[pane].committed(
+                        "https://lake.example/compare#step$step",
+                        true,
+                        sameDocument = true,
+                    )
+                }
+
+                for (leader in listOf(1, 0)) {
+                    compose.runOnIdle { pair.chooseLeader(leader) }
+                    val step = 2 - leader
+                    route(leader, step)
+                    compose.onNodeWithText("Checking pages…").assertIsDisplayed()
+                    compose.mainClock.advanceTimeBy(300)
+                    compose.runOnIdle {
+                        assertEquals(leader, pair.leader)
+                        assertFalse(pair.ready)
+                        assertNull(pair.reason)
+                        pair.gesture(leader, ComparisonAction.PRESS, 0.3, 0.4)
+                        assertTrue(queries.isEmpty())
+                    }
+                    route(1 - leader, step)
+                    compose.mainClock.advanceTimeBy(600)
+                    compose.onNodeWithText("Linked input").assertIsDisplayed()
+                }
+
+                // Both pages change again within 540 ms but never match.
+                route(0, 3)
+                compose.mainClock.advanceTimeBy(300)
+                route(0, 4)
+                compose.mainClock.advanceTimeBy(150)
+                route(1, 3)
+                compose.mainClock.advanceTimeBy(150)
+                compose.onNodeWithText("Input paused").assertIsDisplayed()
+                compose.runOnIdle {
+                    assertEquals(ComparisonPause.PAGE, pair.reason)
+                    assertEquals(1, pair.problem)
+                }
+                route(1, 4)
+                compose.onNodeWithText("Input paused").assertIsDisplayed()
+                compose.runOnIdle {
+                    assertTrue(pair.ready)
+                    assertEquals(ComparisonPause.PAGE, pair.reason)
+                    pair.link(0)
+                }
+                compose.onNodeWithText("Linked input").assertIsDisplayed()
+
+                // When a full-document navigation finishes before its channel connects, connecting
+                // the channel while addresses still diverge must apply the 540 ms divergence
+                // window.
+                compose.runOnIdle {
+                    val fast = pair.pages[0]
+                    fast.started()
+                    fast.comparison!!.disconnect(fast)
+                    fast.committed("https://lake.example/compare/next", true)
+                    fast.finished(true)
+                }
+                compose.mainClock.advanceTimeBy(100)
+                compose.runOnIdle {
+                    assertNull(pair.reason)
+                    pair.pages[0].comparison!!.connect(Any()) { raw ->
+                        val query = JSONObject(raw)
+                        if (query.optString("purpose") != "Viewport") queries += raw
+                    }
+                }
+                compose.runOnIdle { assertFalse(pair.ready) }
+                compose.mainClock.advanceTimeBy(600)
+                compose.runOnIdle {
+                    assertEquals(ComparisonPause.PAGE, pair.reason)
+                    assertEquals(1, pair.problem)
+                    assertTrue(queries.isEmpty())
+                    assertTrue(mounts.values.all { it.touches.isEmpty() && it.keys.isEmpty() })
+                    assertEquals(start, core.currentVisit(start.id))
+                    assertEquals(1, core.sidebar().rows.size)
+                    assertEquals(history, core.recent())
+                }
+            } finally {
+                activity.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
 }
