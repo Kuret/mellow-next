@@ -198,11 +198,6 @@ impl Channel {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        // Tab creation comes from a page-free anchor. Unsolicited windows
-        // are closed and can never acquire a view ID or publish an address.
-        if profile {
-            command.arg("--allow-popups");
-        }
         #[cfg(all(feature = "fixture-log", debug_assertions))]
         command.stderr(Stdio::inherit());
         #[cfg(windows)]

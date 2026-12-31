@@ -380,6 +380,20 @@ fn tab(data: &mut SiteData, url: &str, expected: &str) -> Result<Box<dyn Host>> 
 
 #[test]
 #[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn opening_a_tab_does_not_grant_popup_permission_to_the_site() -> Result<()> {
+    let site = serve(
+        r#"<!doctype html><title>Loading</title><script>
+        document.title = window.open("about:blank") ? "state-popup" : "state-blocked";
+        </script>"#,
+    )?;
+    let mut profile = SiteData::default();
+    let _first = tab(&mut profile, &site.url, "state-blocked")?;
+    let _second = tab(&mut profile, &site.url, "state-blocked")?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
 fn two_tabs_in_one_space_can_paint_at_the_same_time() -> Result<()> {
     let site = serve("<!doctype html><title>First</title><body style='background:#20594b'>")?;
     let binary = PathBuf::from(std::env::var("MELLOW_LADYBIRD_BROWSER")?);

@@ -246,6 +246,22 @@ impl Browser {
     }
 
     pub fn new_tab(&mut self) -> Result<String> {
+        // Ladybird applies its popup policy even to browsingContext.create.
+        // Route the shell's new-tab gesture to the page-free blank window.
+        // Never allow popups globally or give activation to the current site.
+        let anchor = self.first();
+        let mut blank = self.window(&anchor);
+        let state = blank.history()?;
+        ensure!(state.url == "about:blank" && !state.failed && !state.loading);
+        blank.command(
+            "input.performActions",
+            json!({"actions":[{
+                "type":"pointer", "id":"new-tab", "actions":[
+                    {"type":"pointerDown", "button":0},
+                    {"type":"pointerUp", "button":0}
+                ]
+            }]}),
+        )?;
         // A background tab is hidden in Ladybird and cannot paint. Separate
         // headless windows let both halves of a split stay visible at once.
         let tab = self.command(

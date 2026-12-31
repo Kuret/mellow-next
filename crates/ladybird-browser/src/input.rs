@@ -181,8 +181,10 @@ impl Input {
                 keys.extend([key(c, true), key(c, false)]);
             }
             WebAction::Focus(false) => self.release(driver)?,
-            WebAction::Focus(true)
-            | WebAction::Leave
+            WebAction::Focus(true) => {
+                driver.command("browsingContext.activate", json!({}))?;
+            }
+            WebAction::Leave
             | WebAction::Zoom(100)
             | WebAction::FinishComposition
             | WebAction::CancelComposition
