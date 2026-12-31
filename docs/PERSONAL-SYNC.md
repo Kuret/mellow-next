@@ -10,11 +10,11 @@ You need an always-on x64 or ARM64 Linux host. Pick one setup.
 
 | Setup | When to use it |
 |---|---|
-| [Tailscale](#tailscale) | All your devices can join the same tailnet. Start here if you can. |
-| [Direct TLS](#direct-tls) | A device cannot join Tailscale or you want a private connection without it. |
+| [Direct TLS](#direct-tls) | Your devices share a LAN or can reach a [VPS with restricted access](#direct-tls-on-a-vps). No VPN is required. |
+| [Tailscale](#tailscale) | All your devices can join the same tailnet. |
 | [Docker](#docker) | You prefer a container. The image runs the direct TLS listener. |
 
-**Keep the preview off the public internet.** The direct connection works without Tailscale and has been tested on one host. It still needs testing between physical devices and an independent security review before public deployment.
+**Keep the preview private.** We tested direct TLS between Linux and a Mac over Wi-Fi. The relay still needs an independent security review before you allow unrestricted connections from the public internet.
 
 ### Install the Linux tools
 
@@ -56,6 +56,25 @@ For a new relay on a host with Bash and GNU coreutils, you can instead use `./me
 
 The direct listener uses TLS 1.3. Linking pins the full server key fingerprint. Compare the shorter **Server ID** on the host and in the browser before approving. Both sides authenticate with [raw public keys](https://www.rfc-editor.org/rfc/rfc7250.html). The direct connection requires [X25519MLKEM768](https://www.rfc-editor.org/rfc/rfc10024.html) for key exchange and ML-DSA-65 for signatures. [ML-DSA in TLS](https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/) is still a draft. Use matching builds. A proxy must pass TCP through unchanged. The Tailscale setup uses HTTPS through Tailscale Serve.
 
+### Direct TLS on a VPS
+
+Use an always-on Linux server with persistent local storage and a stable IPv4 address. You can use the IPv4 address directly or create a DNS A record that points to it. Mellow Next checks the relay’s own key. You don’t need a certificate, a web server or a VPN.
+
+1. Keep SSH access open to your administrator account. Before starting the relay, configure the firewall to accept TCP port 8443 only from trusted public IP addresses. Check that you can still log in over SSH.
+2. Log in as the non-root user who will run the relay. Copy the relay archive for the server’s CPU over SSH. Check its SHA-256 digest against the digest from your trusted source. Extract it once and leave the directory in place. The service uses its absolute path.
+3. For a **new** relay, run the commands below from the extracted `Mellow-Next-Relay` directory. Replace `sync.example.org` with the address your devices will use. The listener binds to all local IPv4 interfaces behind the firewall.
+
+```sh
+./mellow-relay init-direct "$HOME/mellow-data" sync.example.org:8443
+mkdir -m 700 "$HOME/mellow-backups"
+unit=$(./mellow-relay service-unit "$HOME/mellow-data" 0.0.0.0:8443 \
+  --daily-backups "$HOME/mellow-backups")
+```
+
+In the same shell, [install the generated systemd user unit](#install-the-unit) and enable lingering so the relay starts at boot without a login. [Link your first device](#connect-the-first-browser) using the Direct TLS row. Once it connects, run `./mellow-relay finish-direct "$HOME/mellow-data"` to remove the setup file. Save a [recovery code](#keep-a-recovery-code). [Daily backups](#keep-daily-backups) wait until a recovery code is active. Keep a verified backup off the server. After a reboot, check that a linked device can sync before you log in over SSH.
+
+**When you change networks**, the address the firewall sees may change too. This can happen on mobile data or when a VPN routes your internet traffic. Sync pauses until you connect from an allowed address. Edits wait on the device. Add a new trusted address to the firewall before trying to link from it.
+
 ### Run the relay as a systemd user service
 
 Use this option on a Linux host with [systemd user services](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) to keep the relay running after you close your SSH session. Set up and test the relay first. Stop the foreground process with Ctrl+C. Keep the same data directory and use the same Linux account. You can skip this section if you use Docker.
@@ -69,6 +88,8 @@ unit=$(./mellow-sync service-unit)
 # Direct TLS
 unit=$(./mellow-relay service-unit "$HOME/mellow-data" "$RELAY_IP:8443")
 ```
+
+#### Install the unit
 
 Inspect the unit with `printf '%s\n' "$unit"`. Check the paths and address. The unit contains no credentials. To install it, run the following in the same shell. This block stops if the unit file already exists.
 

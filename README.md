@@ -8,7 +8,7 @@ Open a page on one device. The tab appears in the other sidebars without taking 
 
 ## Try personal sync
 
-Install the [personal relay](docs/PERSONAL-SYNC.md) on x64 or ARM64 Linux. Start with Tailscale, or use [direct TLS](docs/PERSONAL-SYNC.md#direct-tls) on a private network. The [Docker image](docs/PERSONAL-SYNC.md#docker) also uses direct TLS. In the regular browser, choose **Sync → Link this device**. After setup, use **Add a device** to approve each new device. Keep a one-time recovery code somewhere you can reach if you lose every device.
+Install the [personal relay](docs/PERSONAL-SYNC.md) on x64 or ARM64 Linux. Use [direct TLS](docs/PERSONAL-SYNC.md#direct-tls) on your LAN or a [VPS with restricted access](docs/PERSONAL-SYNC.md#direct-tls-on-a-vps). The [Docker image](docs/PERSONAL-SYNC.md#docker) also uses direct TLS. [Tailscale](docs/PERSONAL-SYNC.md#tailscale) is optional. In a regular browser build, choose **Sync → Link this device**. After setup, use **Add a device** to approve each new device. Keep a one-time recovery code somewhere you can reach if you lose every device.
 
 Use [Search history](docs/BROWSER.md#search-your-history) to find a page visited on another device. Only visits in ordinary Spaces sync. You can also [try the Ladybird Windows alpha](docs/LADYBIRD.md#try-ladybird-on-windows) in Ladybird Preview with a Windows x64 build that includes `Try-Ladybird.cmd`.
 
