@@ -228,6 +228,7 @@ impl Session {
             access: protected::Access::Ordinary(Default::default()),
             zen: Default::default(),
             sidebar_index: Default::default(),
+            renames: Default::default(),
             local_copy: Default::default(),
             probe: OnceLock::new(),
             started,

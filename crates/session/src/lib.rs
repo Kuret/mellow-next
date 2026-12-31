@@ -50,7 +50,7 @@ pub use filter_check::{FilterOutcome, FilterReport};
 mod layout;
 pub use layout::{Layout, PanePair, Region, SplitEdge, split_edge};
 mod organize;
-pub use organize::{DropTarget, PreparedRename, TabMatch, TabPick};
+pub use organize::{DropTarget, PreparedRename, RenameTicket, TabMatch, TabPick};
 mod navigation;
 pub use navigation::{
     Address, DownloadDetails, PreparedNewTab, Visit, address, blocked_request, download_details,
@@ -188,6 +188,8 @@ pub enum LabError {
     RecoveryExists,
     #[error("This recovery code is invalid, was removed or has already been used.")]
     RecoveryClosed,
+    #[error("The name changed. Review the current name and try again.")]
+    NameChanged,
 }
 
 #[derive(uniffi::Record)]
@@ -239,6 +241,7 @@ pub struct Session {
     access: protected::Access,
     zen: std::sync::Mutex<Option<import::Draft>>,
     sidebar_index: std::sync::Mutex<sidebar::patch::Index>,
+    renames: organize::Renames,
     local_copy: std::sync::Mutex<Option<local_copy::Draft>>,
     paired: bool,
     probe: OnceLock<Option<Probe>>,

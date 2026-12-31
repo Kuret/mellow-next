@@ -9,7 +9,7 @@ extension LabError {
       .TileSplit(let message), .ExistingSplit(let message),
       .Folder(let message), .Edge(let message), .Name(let message), .NameTooLong(let message),
       .Locked(let message), .Save(let message), .Address(let message), .Changed(let message),
-      .Space(let message), .NotEmpty(let message), .LongSpace(let message),
+      .NameChanged(let message), .Space(let message), .NotEmpty(let message), .LongSpace(let message),
       .Destination(let message), .NoClosed(let message), .ZenFormat(let message),
       .ZenFiles(let message),
       .PasswordLength(let message), .SpaceBusy(let message), .SpacePassword(let message),
