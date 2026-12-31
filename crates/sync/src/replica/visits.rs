@@ -182,7 +182,7 @@ impl Replica {
 
     pub(crate) fn add_visit(&mut self, url: String, title: String, paired: bool) -> Result<Id> {
         self.add_visit_at(url, title, paired, None)?
-            .context("Missing visit.")
+            .context("Visit not recorded.")
     }
 
     pub(crate) fn add_visit_at(
