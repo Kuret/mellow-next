@@ -4156,7 +4156,117 @@ def exercise_uploads(root, mixed, *, webkit=False):
         print("After a remote close, a late picker result cannot reach a new tab.")
 
 
-def exercise_sidebar_reader(reader, left, right, base):
+SAVING = "Saving…"
+# The browser waits five seconds for a busy journal (rusqlite's default).
+# Give up sooner, so the rename that waits can still be saved.
+SAVING_LIMIT = 3
+
+
+def journal_ops(path, own=False):
+    # Envelopes are sealed. Count edits by their operation IDs.
+    query = "SELECT op FROM journal"
+    if own:
+        query += " WHERE local_counter IS NOT NULL"
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)) as db:
+        return {op for (op,) in db.execute(query)}
+
+
+@contextmanager
+def busy_journal(path):
+    # A second writer holds SQLite's write lock, as a slow disk would. Only
+    # this device's saves wait. Leaving the block lets a waiting save finish.
+    with closing(sqlite3.connect(path, isolation_level=None, timeout=3)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        finally:
+            writer.execute("ROLLBACK")
+
+
+def exercise_pending_rename(reader, left, right, root, old):
+    # Both windows show the tab `old`. Its name changes only when the rename
+    # is in the journal. Until then, the rename sheet says it is saving.
+    app = " · Mellow Next"
+    draft, suffix = "Delayed", " wren"
+    new = draft + suffix
+    entry = "Rename tab or folder"
+    (sender,) = (root / "db-1").glob("*.sqlite")
+    (peer,) = (root / "db-2").glob("*.sqlite")
+
+    def saving(nodes):
+        return any(
+            name == SAVING and bits & (1 << reader.showing) for name, _, bits in nodes
+        )
+
+    left.title(old + app)
+    right.title(old + app)
+    left.focus()
+    checked("wtype", "-s", "150", "-k", "F2")
+    reader.control(entry, reader.roles.ENTRY, reader.focused)
+    checked("wtype", "-d", "20", draft, "-s", "90")
+    before = journal_ops(sender, own=True)
+    wait("earlier edits in the peer's journal", lambda: before <= journal_ops(peer))
+    peer_before = journal_ops(peer)
+
+    with closing(sqlite3.connect(sender, isolation_level=None)) as db:
+        db.execute(
+            "CREATE TRIGGER smoke_reject_rename BEFORE INSERT ON journal "
+            "WHEN NEW.local_counter IS NOT NULL "
+            "BEGIN SELECT RAISE(FAIL, 'test write failure'); END"
+        )
+        try:
+            checked("wtype", "-k", "Return")
+            reader.control("Could not save this edit.", reader.roles.STATUS_BAR)
+            reader.control(entry, reader.roles.ENTRY, reader.focused)
+            reader.wait(lambda nodes: not saving(nodes))
+            titles = [window.get()["name"] for window in (left, right)]
+            assert titles == [old + app] * 2, titles
+            assert journal_ops(sender, own=True) == before
+            assert journal_ops(peer) == peer_before
+        finally:
+            db.execute("DROP TRIGGER smoke_reject_rename")
+
+    # Appending only the suffix proves the rejected text stayed editable.
+    checked("wtype", "-k", "End", "-s", "80", "-d", "20", suffix, "-s", "90")
+    with busy_journal(sender):
+        checked("wtype", "-k", "Return")
+        try:
+            nodes = reader.wait(saving, seconds=SAVING_LIMIT)
+        except TimeoutError as error:
+            raise AssertionError(
+                f"The rename sheet did not show {SAVING} while its save waited."
+            ) from error
+        titles = [window.get()["name"] for window in (left, right)]
+        assert titles == [old + app] * 2, titles
+        assert all(name != new for name, _, _ in nodes), "A name changed before its save."
+        checked("wtype", "-k", "Return", "-s", "80", "-k", "Return", "-s", "80")
+        assert journal_ops(sender, own=True) == before
+        assert journal_ops(peer) == peer_before
+    left.title(new + app)
+    right.title(new + app)
+    reader.control(new, reader.roles.PAGE_TAB, reader.selected)
+    reader.wait(lambda nodes: not saving(nodes))
+    renamed = journal_ops(sender, own=True) - before
+    assert len(renamed) == 1, renamed
+    wait("the rename in the peer's journal", lambda: renamed <= journal_ops(peer))
+
+    # Restore the name for the checks that follow. A queued extra Enter
+    # would add a third operation.
+    checked(
+        "wtype", "-s", "150", "-k", "F2", "-s", "170",
+        "-d", "20", old, "-s", "90", "-k", "Return",
+    )
+    left.title(old + app)
+    right.title(old + app)
+    reader.wait(lambda nodes: not saving(nodes))
+    assert len(journal_ops(sender, own=True) - before) == 2
+    print(
+        f"A rejected rename kept its draft. Its retry showed {SAVING}, "
+        "then changed both windows with one journal operation."
+    )
+
+
+def exercise_sidebar_reader(reader, left, right, base, root):
     role = reader.roles
 
     def button(name):
@@ -4200,6 +4310,7 @@ def exercise_sidebar_reader(reader, left, right, base):
     key("Page_Down", shift=True)
     key("1")
     right.title("Lake journal · Mellow Next")
+    exercise_pending_rename(reader, left, right, root, "Lake journal")
     left.focus()
     tab_menu()
     checked("wtype", "-k", "End", "-s", "80", "-k", "Up")
@@ -4343,7 +4454,7 @@ def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
             wait("helper exit", lambda: not renderer_children(clients[0], renderer))
         assert visits == {"/reader": 2 if mixed else 1}, visits
         if not (webkit or ladybird):
-            exercise_sidebar_reader(reader, left, right, base)
+            exercise_sidebar_reader(reader, left, right, base, root)
         print("AT-SPI read the page and followed keyboard focus.")
         print("Opening Finder, switching Spaces and locking the Space removed the page from AT-SPI.")
 

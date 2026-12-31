@@ -147,6 +147,9 @@ impl Browser {
     }
 
     fn allow_close(&mut self, w: &mut Window, cx: &mut Cx) -> bool {
+        if self.field.saving {
+            return false;
+        }
         let risk = self.risk();
         if self.closing.is_none() && risk.reason(Target::Window).is_none() {
             return true;

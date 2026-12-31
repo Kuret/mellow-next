@@ -72,6 +72,16 @@ impl Composition {
         Some(std::mem::take(&mut mark.target))
     }
 
+    /// Own the platform's current composition without a target. Its result
+    /// is stale once, wherever the focus is by then.
+    pub fn refuse(&self) {
+        *self.0.borrow_mut() = Some(Mark {
+            target: Weak::new(),
+            selection: 0..0,
+            len: 0,
+        });
+    }
+
     fn abandoned(&self) -> bool {
         self.0
             .borrow()

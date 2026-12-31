@@ -8,6 +8,9 @@ pub(super) struct Field {
     pub tab: String,
     /// A peer can move the selected page to another Space while New tab is open.
     pub new_tab_space: Option<String>,
+    /// A submitted name is waiting for the session writer. The text stays
+    /// here until the save succeeds. Closing the editor clears this.
+    pub saving: bool,
     pub dragging: bool,
     image: Option<(Rect, ShapedLine)>,
     scroll: Pixels,
@@ -21,6 +24,7 @@ impl Default for Field {
             line: Line::default(),
             tab: String::new(),
             new_tab_space: None,
+            saving: false,
             dragging: false,
             image: None,
             scroll: px(0.),
@@ -43,6 +47,32 @@ impl Field {
     /// replaces another.
     pub fn over(&self, active: &str) -> bool {
         self.tab == active
+    }
+    /// Freeze the submitted text. It already contains any marked text, so
+    /// the input method's own commit must not add it a second time.
+    pub fn hold(&mut self, ime: &preedit::Composition) {
+        self.saving = true;
+        self.dragging = false;
+        self.line.unmark();
+        if ime.pending() {
+            ime.refuse();
+        }
+    }
+    /// Text from the platform. False when nothing was changed.
+    fn commit(&mut self, r: Option<Range<usize>>, s: &str) -> bool {
+        if self.saving || s.is_empty() && r.is_none() && self.line.mark().is_none() {
+            return false;
+        }
+        self.line.insert(r, s, None);
+        true
+    }
+    /// A composition that starts over a pending save belongs to no editor.
+    /// Its commit can arrive after this one closed and must not reach the page.
+    fn refuses_preedit(&self, ime: &preedit::Composition) -> bool {
+        if self.saving {
+            ime.refuse();
+        }
+        self.saving
     }
     fn hit(&self, p: Pos) -> usize {
         self.image.as_ref().map_or(0, |(b, line)| {
@@ -96,7 +126,7 @@ impl Browser {
         let sel = self.field.line.selected();
         let marker = self.field.line.mark();
         let caret = self.field.line.caret();
-        let lit = self.field.lit;
+        let lit = self.field.lit && !self.field.saving;
         let focus = self.focus.clone();
         let prev = self.field.scroll;
         div()
@@ -104,6 +134,9 @@ impl Browser {
             .role(Role::TextInput)
             .aria_label(placeholder)
             .aria_value(self.field.line.text().to_owned())
+            .when(self.field.saving, |el| {
+                el.a11y_synthetic_children(|tree| tree.parent_node().set_read_only())
+            })
             .flex_1()
             .min_w_0()
             .h(px(pt + 12.))
@@ -113,6 +146,9 @@ impl Browser {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, w, cx| {
                     cx.stop_propagation();
+                    if this.field.saving {
+                        return;
+                    }
                     this.focus_answer();
                     this.choice.edit();
                     let i = this.field.hit(e.position);
@@ -299,7 +335,7 @@ impl EntityInputHandler for Browser {
         })
     }
     fn set_selected_text_range(&mut self, r: Range<usize>, w: &mut Window, cx: &mut Cx) {
-        if self.editing.is_some() || self.question_input() {
+        if (self.editing.is_some() || self.question_input()) && !self.field.saving {
             self.field.line.select(r);
             w.notify_text_selection_changed(&self.focus);
             cx.notify();
@@ -351,8 +387,7 @@ impl EntityInputHandler for Browser {
             return;
         }
         if self.editing.is_some() || self.question_input() {
-            if !s.is_empty() || r.is_some() || self.field.line.mark().is_some() {
-                self.field.line.insert(r, s, None);
+            if self.field.commit(r, s) {
                 self.changed(w, cx);
             }
             return;
@@ -399,7 +434,8 @@ impl EntityInputHandler for Browser {
             }
             return;
         }
-        if self.gate.is_some()
+        if self.field.refuses_preedit(&self.composition)
+            || self.gate.is_some()
             || !self.accepts_typing(w)
             || !w.is_window_active()
             || (self.core.is_protected() && !self.core.protected_input())
@@ -470,7 +506,70 @@ impl EntityInputHandler for Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::Field;
+    use super::{Arc, Field, Line, preedit::*};
+
+    #[test]
+    fn a_pending_name_ignores_platform_text_until_the_save_fails() {
+        let ime = Composition::default();
+        let mut field = Field {
+            line: Line::new("Recipes"),
+            ..Field::default()
+        };
+        assert!(field.commit(None, "Soup"));
+        field.hold(&ime);
+        // Typed text, a replacement and a deletion.
+        assert!(!field.commit(None, "x"));
+        assert!(!field.commit(Some(0..4), "Stew"));
+        assert!(!field.commit(Some(0..4), ""));
+        assert_eq!(field.line.text(), "Soup");
+        field.saving = false;
+        assert_eq!(ime.finish(None), ResultKind::Plain);
+        assert!(field.commit(None, "s"));
+        assert_eq!(field.line.text(), "Soups");
+    }
+
+    #[test]
+    fn marked_text_is_submitted_once() {
+        let ime = Composition::default();
+        let mut field = Field::default();
+        let target = Arc::downgrade(&field.session);
+        ime.begin(target.clone(), 2..2, 2);
+        field.line.insert(None, "東京", Some(2..2));
+        field.hold(&ime);
+        assert!(field.line.mark().is_none());
+        assert_eq!(field.line.text(), "東京");
+        // The save failed before the input method committed.
+        field.saving = false;
+        assert_eq!(ime.finish(Some(target.clone())), ResultKind::Stale);
+        // The next composition is ordinary again.
+        assert_eq!(ime.begin(target, 1..1, 1), Some(true));
+    }
+
+    #[test]
+    fn a_composition_over_a_pending_name_never_reaches_the_next_target() {
+        let ime = Composition::default();
+        let mut field = Field::default();
+        assert!(!field.refuses_preedit(&ime));
+        assert!(!ime.pending());
+        field.hold(&ime);
+        assert!(field.refuses_preedit(&ime) && field.refuses_preedit(&ime));
+        // The save closed the editor and the page has the focus.
+        let page = Arc::new(());
+        assert_eq!(ime.finish(Some(Arc::downgrade(&page))), ResultKind::Stale);
+        assert_eq!(ime.finish(Some(Arc::downgrade(&page))), ResultKind::Plain);
+    }
+
+    #[test]
+    fn other_editors_still_take_and_clear_marked_text() {
+        let mut field = Field::default();
+        assert!(!field.commit(None, ""));
+        field.line.insert(None, "か", Some(1..1));
+        assert!(field.commit(None, "蚊"));
+        assert_eq!(field.line.text(), "蚊");
+        field.line.insert(None, "か", Some(1..1));
+        assert!(field.commit(None, ""));
+        assert_eq!(field.line.text(), "蚊");
+    }
 
     #[test]
     fn an_address_replaces_only_the_tab_its_editor_opened_over() {

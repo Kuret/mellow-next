@@ -389,6 +389,10 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
+        if self.field.saving {
+            cx.stop_propagation();
+            return;
+        }
         if self.importing {
             return;
         }

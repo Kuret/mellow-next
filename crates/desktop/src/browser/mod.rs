@@ -762,7 +762,10 @@ impl Browser {
                     }
                 }
                 Signal::Open(..) | Signal::Context { .. }
-                    if self.gate.is_some() || self.transfer.is_some() || self.importing => {}
+                    if self.gate.is_some()
+                        || self.transfer.is_some()
+                        || self.importing
+                        || self.field.saving => {}
                 Signal::Open(link, background) => {
                     self.follow(&id, &link, "Inherit", background, cx);
                 }

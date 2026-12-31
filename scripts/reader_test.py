@@ -100,6 +100,7 @@ class ScreenReader:
         self.focused = int(Atspi.StateType.FOCUSED)
         self.checked = int(Atspi.StateType.CHECKED)
         self.selected = int(Atspi.StateType.SELECTED)
+        self.showing = int(Atspi.StateType.SHOWING)
         self.roles = Atspi.Role
         flags = (
             Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
@@ -161,7 +162,8 @@ class ScreenReader:
         self.controls = controls
         return result
 
-    def wait(self, check):
+    def wait(self, check, seconds=12):
+        # Return the tree that passed, so a caller can inspect that moment.
         last = []
 
         def test():
@@ -174,9 +176,10 @@ class ScreenReader:
             return check(last)
 
         try:
-            wait_for(test, seconds=12)
+            wait_for(test, seconds=seconds)
         except TimeoutError as error:
             raise TimeoutError([(n, r.value_nick) for n, r, _ in last][:48]) from error
+        return last
 
     def control(self, name, role, state=None):
         self.wait(

@@ -323,6 +323,11 @@ impl Browser {
                 .core
                 .perform(Edit::NewFolder, self.sidebar.space_id.clone(), text)
                 .map(|_| ()),
+            Sheet::Rename(id) | Sheet::RenameSpace(id) if !self.core.is_isolated() => {
+                let space = matches!(self.editing, Some(Sheet::RenameSpace(_)));
+                self.save_rename(space, id, text, w, cx);
+                return;
+            }
             Sheet::Rename(id) => self.core.perform(Edit::Rename, id, text).map(|_| ()),
             Sheet::RenameSpace(id) => self.core.rename_space(id, text),
             Sheet::NewIsolated => {
@@ -343,6 +348,54 @@ impl Browser {
             Err(e) => self.tell(e.to_string()),
         }
     }
+
+    /// The session writer can be busy with an incoming batch. Wait for it
+    /// on a worker so the window keeps painting. The editor stays open and
+    /// says so until the name is durable. The sidebar, the window title and
+    /// the peers only ever see the committed edit.
+    fn save_rename(&mut self, space: bool, id: String, title: String, w: &mut Window, cx: &mut Cx) {
+        if self.field.saving {
+            return;
+        }
+        let prepared = match self.core.prepare_ordinary_rename(space, id, title) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.tell(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        self.field.hold(&self.composition);
+        w.notify_text_input_changed(&self.focus);
+        let owner = Arc::downgrade(&self.core);
+        let editor = Arc::downgrade(&self.field.session);
+        cx.notify();
+        cx.spawn(async move |entity, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { prepared.save() })
+                .await;
+            let _ = entity.update(cx, |this, cx| {
+                if this.sidebar.locked
+                    || !owner.ptr_eq(&Arc::downgrade(&this.core))
+                    || !editor.ptr_eq(&Arc::downgrade(&this.field.session))
+                {
+                    return;
+                }
+                this.field.saving = false;
+                match result {
+                    Ok(()) => {
+                        this.dismiss();
+                        this.update_side(cx);
+                    }
+                    Err(error) => this.tell(error.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn finder(&mut self, window: &Window, cx: &mut Cx) -> AnyElement {
         let p = self.theme;
         let entries = self.choices();
@@ -356,7 +409,10 @@ impl Browser {
         let browsing = self.choice.browsing() && selected.is_some();
         let kind = self.editing.as_ref().unwrap();
         let outside = move |this: &mut Browser, _: &MouseDownEvent, _: &mut Window, cx: &mut Cx| {
-            this.dismiss();
+            // A click never discards a name that is still being saved.
+            if !this.field.saving {
+                this.dismiss();
+            }
             cx.stop_propagation();
             cx.notify();
         };
@@ -449,15 +505,29 @@ impl Browser {
                     .child(icon(glyph, 20.).text_color(p.sub))
                     .child(
                         self.text_field(placeholder, 17., cx)
-                            .when(announced && !browsing, |el| el.aria_active_descendant()),
+                            .when(announced && !browsing && !self.field.saving, |el| {
+                                el.aria_active_descendant()
+                            }),
                     )
-                    .child(self.tool(
-                        "finder-go",
-                        "corner-down-left",
-                        "Open",
-                        self.choice.op(&entries),
-                        cx,
-                    )),
+                    .child(if self.field.saving {
+                        const SAVING: &str = "Saving…";
+                        caption(SAVING, p.sub)
+                            .id("rename-saving")
+                            .role(Role::Status)
+                            .aria_label(SAVING)
+                            .when(announced, |el| el.aria_active_descendant())
+                            .flex_none()
+                            .into_any_element()
+                    } else {
+                        self.tool(
+                            "finder-go",
+                            "corner-down-left",
+                            "Open",
+                            self.choice.op(&entries),
+                            cx,
+                        )
+                        .into_any_element()
+                    }),
             );
         if matches!(kind, Sheet::NewIsolated) {
             panel = panel.child(

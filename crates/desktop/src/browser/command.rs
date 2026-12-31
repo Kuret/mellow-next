@@ -231,7 +231,8 @@ fn toggle_folder(rows: &[Row], id: &str, closed: &mut HashSet<String>) -> bool {
 
 impl Browser {
     pub(super) fn has_local_edits(&self) -> bool {
-        self.files.pending()
+        self.field.saving
+            || self.files.pending()
             || self.parked.values().any(isolated::Partition::has_drafts)
             || self
                 .pages
@@ -353,7 +354,13 @@ impl Browser {
     }
 
     pub(super) fn run(&mut self, op: Op, w: &mut Window, cx: &mut Cx) {
-        if self.closing.is_some() {
+        if self.closing.is_some()
+            || self.field.saving
+                && !matches!(
+                    op,
+                    Op::Lock | Op::Minimize | Op::ZoomWindow | Op::Exit | Op::Fullscreen
+                )
+        {
             return;
         }
         // Route both sidebar arrows and the mouse's history buttons
