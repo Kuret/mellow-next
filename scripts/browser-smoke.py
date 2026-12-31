@@ -309,7 +309,7 @@ def movie_site(*, leave_page=None, webkit=False, players=1, finish_video_frame=N
 @contextmanager
 def site(
     *, leave_page=None, finish_download=None, webkit=False, secure=False,
-    player=None, slow_comparison=None, finish_video_frame=None,
+    player=None, slow_comparison=None, comparison_sessions=False, finish_video_frame=None,
 ):
     visits = Counter()
     requests = Counter()
@@ -393,6 +393,18 @@ def site(
             if self.path.startswith("/observe/"):
                 visits[self.path] += 1
                 self.send_response(204)
+                # An independent login per engine. No script can copy this
+                # cookie, and both must still be present after Return to start.
+                if comparison_sessions:
+                    event = re.fullmatch(r"/observe/([01])/(click|ready)", self.path)
+                    if event:
+                        lane, action = event.groups()
+                        if action == "click":
+                            self.send_header(
+                                "Set-Cookie", f"test_session={lane}; HttpOnly; Path=/; SameSite=Lax"
+                            )
+                        elif self.headers.get("Cookie") == f"test_session={lane}":
+                            visits[f"/observe/{lane}/signed-in"] += 1
                 self.end_headers()
                 return
             if self.path in [
@@ -2738,13 +2750,36 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             wait("confirmed Back", lambda: visits[f"/observe/{lead}/back"] == 2)
             assert visits[f"/observe/{other}/back"] == 1
             assert visits["/compare"] == 3
+            # The addresses now differ. Cancel must leave both pages alone.
+            time.sleep(0.25)
+            capture("diverged")
+            click(90, 392)
+            capture("return")
+            comparison_item(0)
+            assert visits["/compare"] == 3
+            click(90, 392)
+            comparison_item(1)
+            both("signed-in")
+            assert visits["/compare"] == 5
+            time.sleep(0.3)
+            capture("returned")
+            # Resume explicitly. A click on the leader should once again
+            # reach each pane's View ship button, including the offset one.
+            click(90, 319)
+            time.sleep(0.15)
+            capture("relinked")
+            click(805 if mixed else 299, 117)
+            wait(
+                "relinked click",
+                lambda: all(visits[f"/observe/{i}/click"] == 2 for i in [0, 1]),
+            )
             checked("wtype", "-k", "Escape", "-s", "160")
             comparison_item(1)
             left.title(title)
             right.focus()
             key("1")
             right.title(title)
-            assert all(visits[f"/observe/{i}/click"] == 1 for i in [0, 1])
+            assert all(visits[f"/observe/{i}/click"] == 2 for i in [0, 1])
             print("Back and Forward moved only the focused comparison pane.")
             return
         # Arming is reversible and can never fall through to a real click.
@@ -3341,7 +3376,7 @@ def exercise_pointer(
     finish_video_frame = Event() if fullscreen and not (webkit or ladybird) else None
     server = (
         partial(movie_site, players=2, finish_video_frame=finish_video_frame)
-        if fullscreen else partial(site, slow_comparison=gate)
+        if fullscreen else partial(site, slow_comparison=gate, comparison_sessions=history)
     )
     with (
         server(leave_page=change, webkit=webkit) as (base, visits, requests),

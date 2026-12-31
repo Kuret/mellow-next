@@ -368,9 +368,9 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
 
         return all(orange(*axis) for axis in ((1, 0), (0, 1), (-1, 0), (0, -1)))
 
-    def separate():
+    def highlighted_action(contrast=15):
         # Font metrics change the height of the warning. Locate the
-        # highlighted 34 px "Use separately" row underneath it. Sample
+        # highlighted 34 px action underneath it. Sample
         # inside the sidebar, away from both the labels and window border.
         image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
         start = 265
@@ -381,7 +381,7 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
         background = sorted(shades)[len(shades) // 3]
         run = 0
         for y, shade in enumerate(shades, start):
-            run = run + 1 if shade - background >= 15 else 0
+            run = run + 1 if shade - background >= contrast else 0
             if run == 28:
                 return y - 11
 
@@ -394,7 +394,7 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             key("Down")
         key("Return")
 
-    with checks["site"]() as (base, visits, _):
+    with checks["site"](comparison_sessions=True) as (base, visits, _):
 
         def both(label):
             wait_for(lambda: all(visits[f"/observe/{i}/{label}"] for i in [0, 1]), 12)
@@ -510,7 +510,7 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             click()
             time.sleep(0.15)
             assert not any("wrong" in path for path in visits)
-            move(95, wait_for(separate))
+            move(95, wait_for(highlighted_action))
             wait_for(lambda: marked(1, 0.52, 0.9))
             assert not marked(0, 0.52, 0.9)
             click()
@@ -524,6 +524,24 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             wait_for(lambda: visits["/observe/1/typed"] == 1)
             time.sleep(0.3)
             assert not visits["/observe/0/typed"] and not visits["/observe/0/wrong"]
+            # Return to start sits one row below Link input. Reusing the
+            # temporary profiles must preserve both independent logins.
+            # Link input has a fainter background than Use separately.
+            def link_row():
+                return highlighted_action(6)
+
+            move(95, wait_for(link_row) + 39)
+            click()
+            choose(1)
+            both("signed-in")
+            assert visits["/compare"] == 5
+            wait_page()
+            time.sleep(0.35)
+            move(95, wait_for(link_row))
+            click()
+            point(1, 0.63, 0.15)
+            click()
+            wait_for(lambda: all(visits[f"/observe/{i}/click"] == 2 for i in [0, 1]))
             key("Escape")
             choose(1)
             wait_for(lambda: read_title() == title)
