@@ -134,8 +134,11 @@ def main():
     source.add_argument("--browser", type=Path)
     source.add_argument("--extract-linux", type=Path, metavar="DESTINATION")
     parser.add_argument("--installer", type=Path)
+    parser.add_argument("--window", action="store_true")
     args = parser.parse_args()
     if args.extract_linux:
+        if args.window:
+            parser.error("--window requires --github-runner or --browser.")
         extract_linux(args.extract_linux, args.installer)
         return
     if args.installer:
@@ -145,22 +148,40 @@ def main():
         parser.error(
             "Choose ladybird.exe from the Ladybird Windows installation."
         )
-    target = ROOT / "target" / "windows-ladybird"
+    # Reuse the Windows desktop job's GPUI build for the window check.
+    target = ROOT / "target"
+    if not (args.github_runner and args.window):
+        target /= "windows-ladybird"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target))
 
     def cargo(*parts):
         subprocess.run(["cargo", *parts], cwd=ROOT, env=env, check=True)
 
-    cargo("test", "--locked", "-p", "mellow-ladybird-browser")
+    if not args.window:
+        cargo("test", "--locked", "-p", "mellow-ladybird-browser")
     log = ["--features", "fixture-log"] if args.github_runner else []
     cargo("build", "--locked", "-p", "mellow-ladybird-browser", *log)
     helper = target / "debug" / "mellow-ladybird-browser.exe"
     if args.github_runner:
         # Exercise exactly the subset and relative lookup used by the ZIP.
+        if args.window:
+            # Cargo runs the desktop test binary out of debug/deps.
+            helper = Path(shutil.copyfile(helper, helper.parent / "deps" / helper.name))
         stage(browser.parent.parent, helper.parent / "ladybird")
         env.pop("MELLOW_LADYBIRD_RUNTIME", None)
+        env.pop("MELLOW_LADYBIRD_BROWSER", None)
     else:
         env["MELLOW_LADYBIRD_RUNTIME"] = str(browser)
+    if args.window:
+        if not args.github_runner:
+            env["MELLOW_LADYBIRD_BROWSER"] = str(helper)
+        cargo(
+            "test", "--locked", "-p", "mellow-desktop", "--bin", "mellow-desktop",
+            "--features", "windows-ladybird,windows-ubo", "--",
+            "--exact", "browser::installed_ladybird::menu_opens_a_regular_ladybird_tab",
+            "--ignored", "--nocapture", "--test-threads=1",
+        )
+        return
     env["MELLOW_LADYBIRD_BROWSER"] = str(helper)
     cargo(
         "test",

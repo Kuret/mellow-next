@@ -11,6 +11,34 @@ alpha = runpy.run_path(str(Path(__file__).resolve().parents[1] / "windows-ladybi
 
 
 class WindowsLadybird(unittest.TestCase):
+    def test_window_discovers_the_packaged_helper_without_path_overrides(self):
+        data = b"fixture"
+        with (
+            tempfile.TemporaryDirectory() as work,
+            patch.dict(alpha["RUNTIME"], {"bin/ladybird.exe": hashlib.sha256(data).hexdigest()}, clear=True),
+            patch.dict(os.environ, MELLOW_LADYBIRD_BROWSER="untrusted", MELLOW_LADYBIRD_RUNTIME="untrusted"),
+            patch("sys.argv", ["windows-ladybird.py", "--github-runner", "--window"]),
+            patch("subprocess.run") as run,
+        ):
+            root = Path(work)
+            browser = root / "install/bin/ladybird.exe"
+            browser.parent.mkdir(parents=True)
+            browser.write_bytes(data)
+            debug = root / "target/debug"
+            deps = debug / "deps"
+            deps.mkdir(parents=True)
+            helper = debug / "mellow-ladybird-browser.exe"
+            helper.write_bytes(b"helper")
+            with patch.dict(alpha["main"].__globals__, ROOT=root, install=lambda: browser):
+                alpha["main"]()
+            self.assertEqual((deps / helper.name).read_bytes(), b"helper")
+            self.assertEqual((deps / "ladybird/bin/ladybird.exe").read_bytes(), data)
+            call = run.call_args
+            self.assertIn("mellow-desktop", call.args[0])
+            self.assertIn("browser::installed_ladybird::menu_opens_a_regular_ladybird_tab", call.args[0])
+            self.assertNotIn("MELLOW_LADYBIRD_BROWSER", call.kwargs["env"])
+            self.assertNotIn("MELLOW_LADYBIRD_RUNTIME", call.kwargs["env"])
+
     def test_stage_only_the_files_used_by_the_packaged_browser(self):
         files = alpha["RUNTIME"]
         self.assertIn("bin/ladybird-render.exe", files)

@@ -19,6 +19,8 @@ mod engine_options;
 mod finder;
 mod frame;
 mod input;
+#[cfg(all(test, feature = "windows-ladybird", any(windows, target_os = "linux")))]
+mod installed_ladybird;
 mod isolated;
 mod keep;
 mod keys;
