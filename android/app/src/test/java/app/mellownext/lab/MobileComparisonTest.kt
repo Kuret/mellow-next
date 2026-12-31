@@ -300,6 +300,70 @@ class MobileComparisonTest {
     }
 
     @Test
+    fun returnKeepsBothEnginesAndWaitsForTwoShareablePagesBeforeLinking() = exercise { pair ->
+        val native = List(2) { TestComparisonEngine() }
+        val sites = pair.pages.map { it.sites }
+        pair.pages.forEachIndexed { i, page -> page.driver = native[i] }
+        pair.requestReturn()
+        assertNull(pair.returning)
+        pair.useSeparately()
+        pair.pages[0].committed("https://example.test/receipt", false)
+        pair.pages[1].committed("https://other.test/callback", true)
+        assertFalse(pair.ready)
+        pair.link(0)
+        assertTrue(pair.separate)
+        pair.requestReturn()
+        val cancelled = pair.returning!!
+        assertFalse(pair.requestClose())
+        pair.confirmReturn(cancelled)
+        pair.requestReturn()
+        val stale = pair.returning!!
+        pair.pages[1].committed("https://example.test/arrived", true)
+        pair.confirmReturn(stale)
+        assertTrue(native.all { it.loads.isEmpty() })
+        pair.requestReturn()
+        val current = pair.returning!!
+        pair.confirmReturn(current)
+        pair.confirmReturn(current)
+        assertFalse(pair.confirming)
+        assertTrue(pair.pages.all { it.loading })
+        assertFalse(pair.canReturn)
+        pair.pages.forEachIndexed { i, page ->
+            assertSame(native[i], page.driver)
+            assertSame(sites[i], page.sites)
+            assertEquals(listOf(pair.row.url), native[i].loads)
+            assertFalse(native[i].closed)
+            pair.link(1)
+            assertTrue(pair.separate)
+            page.started()
+            page.committed(pair.row.url, true)
+            page.finished(true)
+        }
+        assertTrue(pair.ready)
+        assertTrue(pair.separate)
+        pair.link(1)
+        assertNull(pair.reason)
+        assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
+    }
+
+    @Test
+    fun returnCannotSurviveHidingOrReplaceAFailedEngine() = exercise { pair ->
+        val native = List(2) { TestComparisonEngine() }
+        pair.pages.forEachIndexed { i, page -> page.driver = native[i] }
+        pair.interrupt(1, ComparisonPause.FOCUS)
+        pair.requestReturn()
+        val stale = pair.returning!!
+        pair.hide()
+        assertFalse(pair.confirming)
+        pair.confirmReturn(stale)
+        pair.pages[1].failure = "Stopped"
+        assertFalse(pair.canReturn)
+        pair.requestReturn()
+        assertFalse(pair.confirming)
+        assertTrue(native.all { it.loads.isEmpty() })
+    }
+
+    @Test
     fun backMovesOnePaneThroughItsOwnHistoryAndNeverTheOther() = exercise { pair ->
         val native = List(2) { TestComparisonEngine() }
         pair.pages.forEachIndexed { i, page -> page.driver = native[i] }

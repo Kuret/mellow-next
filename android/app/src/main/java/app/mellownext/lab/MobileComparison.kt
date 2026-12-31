@@ -227,6 +227,47 @@ internal class MobileComparison(
     var leaving by mutableStateOf<Departure?>(null)
         private set
 
+    class ReturnStep(val revisions: List<Long>)
+
+    var returning by mutableStateOf<ReturnStep?>(null)
+        private set
+
+    val canReturn
+        get() =
+            !closed &&
+                reason != null &&
+                !confirming &&
+                inspection == null &&
+                pages.all {
+                    it.alive &&
+                        !it.loading &&
+                        it.failure == null &&
+                        it.driver != null &&
+                        it.comparison?.closed == false
+                }
+
+    fun requestReturn() {
+        if (!canReturn) return
+        returning = ReturnStep(pages.indices.map { channel(it).revision })
+        confirming = true
+    }
+
+    // Keep the live engines and their own cookies. Only the original GET
+    // belongs to both panes. Neither engine supplies the other's address.
+    fun confirmReturn(step: ReturnStep) {
+        if (returning !== step) return
+        returning = null
+        confirming = false
+        if (!canReturn || pages.indices.any { channel(it).revision != step.revisions[it] }) return
+        useSeparately()
+        historyNote = null
+        used = null
+        // Gecko's start signal arrives asynchronously. Block linking now,
+        // including a second tap before the next frame.
+        pages.forEach { it.loading = true }
+        pages.forEach { it.driver?.go(row.url) }
+    }
+
     fun canTravel(i: Int, forward: Boolean): Boolean {
         val page = pages.getOrNull(i) ?: return false
         return !closed &&
@@ -436,6 +477,7 @@ internal class MobileComparison(
         }
         if (confirming) {
             leaving = null
+            returning = null
             confirming = false
             restarting = false
             return false
@@ -448,7 +490,7 @@ internal class MobileComparison(
 
     fun hide() {
         if (closed) return
-        if (leaving != null) requestClose()
+        if (leaving != null || returning != null) requestClose()
         interrupt(leader)
         pages.forEach { it.lifecycle(false, false) }
     }

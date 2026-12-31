@@ -8,6 +8,7 @@ internal class TestComparisonEngine(private val mark: Boolean = false) : NativeP
     val generic = mutableListOf<Int>()
     val keys = mutableListOf<Int>()
     val travels = mutableListOf<Boolean>()
+    val loads = mutableListOf<String>()
     var released = false
     var closed = false
     var viewport = 0 to 0
@@ -50,7 +51,9 @@ internal class TestComparisonEngine(private val mark: Boolean = false) : NativeP
 
     override fun present(visible: Boolean, focused: Boolean) = Unit
 
-    override fun go(url: String) = Unit
+    override fun go(url: String) {
+        loads += url
+    }
 
     override fun stop() = Unit
 

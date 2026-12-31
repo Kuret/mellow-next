@@ -32,7 +32,9 @@ import kotlinx.coroutines.delay
 
 private fun MobileComparison.notice() =
     when (reason) {
-        ComparisonPause.PAGE -> "The engines opened different pages or one page didn’t load."
+        ComparisonPause.PAGE ->
+            if (ready) "The addresses match again. You can link input."
+            else "The engines opened different pages or one page didn’t load."
         ComparisonPause.FOCUS -> "The engines focused different controls."
         ComparisonPause.LAYOUT -> "The layout changed during an action."
         ComparisonPause.CONTROL -> "The controls at that point don’t match."
@@ -95,13 +97,22 @@ internal fun ComparisonScreen(
             Row(controls, verticalAlignment = Alignment.CenterVertically) {
                 val status =
                     when {
+                        pair.separate &&
+                            !ready &&
+                            pair.canReturn &&
+                            pair.pages.any { it.localResult } -> "Can’t link this page"
+                        pair.separate &&
+                            !ready &&
+                            pair.canReturn &&
+                            pair.pages[0].url != pair.pages[1].url -> "Different addresses"
                         pair.separate -> "Independent"
                         notice != null -> "Input paused"
                         ready -> "Linked input"
                         else -> "Checking pages…"
                     }
                 BoxWithConstraints(Modifier.weight(1f)) {
-                    if (maxWidth < 425.dp * LocalDensity.current.fontScale) {
+                    val needed = if (pair.reason != null && !pair.separate) 554.dp else 425.dp
+                    if (maxWidth < needed * LocalDensity.current.fontScale) {
                         var choosing by remember(pair, pair.reason) { mutableStateOf(false) }
                         Row(
                             Modifier.clickable(
@@ -154,6 +165,15 @@ internal fun ComparisonScreen(
                                         pair.useSeparately()
                                     },
                                 )
+                            if (pair.reason != null)
+                                DropdownMenuItem(
+                                    text = { Text("Return to start") },
+                                    enabled = working && pair.canReturn,
+                                    onClick = {
+                                        choosing = false
+                                        pair.requestReturn()
+                                    },
+                                )
                         }
                     } else {
                         Row(
@@ -183,6 +203,13 @@ internal fun ComparisonScreen(
                             if (pair.reason != null)
                                 TextButton(onClick = { pair.link(pair.leader) }, enabled = ready) {
                                     Text("Link", fontSize = 13.sp)
+                                }
+                            if (pair.reason != null)
+                                TextButton(
+                                    onClick = pair::requestReturn,
+                                    enabled = working && pair.canReturn,
+                                ) {
+                                    Text("Return to start", fontSize = 13.sp)
                                 }
                         }
                     }
@@ -242,7 +269,26 @@ internal fun ComparisonScreen(
         else SideEffect { if (pair.inspection === request) pair.stopInspection() }
     }
     val leaving = pair.leaving
-    if (leaving != null)
+    val returning = pair.returning
+    if (returning != null)
+        AlertDialog(
+            onDismissRequest = { state.leaveComparison() },
+            title = { Text("Return to the starting page?") },
+            text = {
+                Text(
+                    "Each pane will reopen the starting address and keep its own cookies. You may lose unsaved edits. Input stays separate until you link it again."
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = working, onClick = { pair.confirmReturn(returning) }) {
+                    Text("Return to start")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { state.leaveComparison() }) { Text("Cancel") }
+            },
+        )
+    else if (leaving != null)
         AlertDialog(
             onDismissRequest = { state.leaveComparison() },
             title = { Text("Leave the ${pair.engines[leaving.pane]} page?") },

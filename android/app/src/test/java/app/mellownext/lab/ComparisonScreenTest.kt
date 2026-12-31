@@ -279,6 +279,33 @@ class ComparisonScreenTest {
                 compose.onNodeWithContentDescription("Compare pixels").assertDoesNotExist()
                 compose.onNodeWithText("Gecko").assertIsNotEnabled()
                 compose.runOnIdle {
+                    pair.pages[0].committed("https://lake.example/redirected", true)
+                }
+                compose.onRoot().saveScreen("$screen-diverged")
+                option("Return to start", "Different addresses")
+                compose.onNodeWithText("Return to the starting page?").assertIsDisplayed()
+                compose.onNode(isDialog()).saveScreen("$screen-return")
+                compose.onNodeWithText("Cancel").performClick()
+                compose.runOnIdle { assertTrue(chromium.loads.isEmpty() && gecko.loads.isEmpty()) }
+                option("Return to start", "Different addresses")
+                compose
+                    .onNode(hasText("Return to start") and hasAnyAncestor(isDialog()))
+                    .assertIsDisplayed()
+                    .performClick()
+                compose.runOnIdle {
+                    assertEquals(listOf(start.url), chromium.loads)
+                    assertEquals(listOf(start.url), gecko.loads)
+                    assertTrue(pair.separate)
+                    assertFalse(pair.ready)
+                    pair.pages.forEach {
+                        it.started()
+                        it.committed(start.url, true)
+                        it.finished(true)
+                    }
+                    assertTrue(pair.ready)
+                    assertTrue(pair.separate)
+                }
+                compose.runOnIdle {
                     pair.pages[1].userInput()
                     pair.pages[1].back = true
                 }
