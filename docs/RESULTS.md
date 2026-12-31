@@ -1,12 +1,12 @@
 # Browser preview results
 
-**31 December 2026 · Private test build**
+**1 January 2027 · Private test build**
 
 An [optional WebKit build](#linux-webkit) ran Chromium, Gecko and WebKit in one GPUI window. Five independent desktop processes also stayed in sync on the same host. A run on all five physical devices is still pending. The timing runs below cover one host. Latency on the Fold over Wi-Fi, Tailscale and cellular still needs measurement. Timing on a physical display is also untested.
 
 [Reproduce these runs](BUILD.md) · [Run the hardware checks](HARDWARE.md)
 
-The [Ladybird experiment](LADYBIRD.md) ran on Linux with three pinned revisions and the signed Firefox build of uBlock Origin. In a separate lab build, [four engines shared a window](LADYBIRD.md#four-engines-in-one-window). Ladybird led a comparison on the local test page. The [static site launcher](LADYBIRD.md#compare-your-own-static-site) also passed a four-engine hover and click on a private nested Wayland display. A separate run saved a two-engine PNG without a desktop session. In the [offline API check](LADYBIRD.md#test-an-app-that-calls-an-api), all four engines received the expected JSON, a HEAD reply with no body, an empty 204, a 404 for an unmatched query and a 503. Ladybird stays out of the preview downloads.
+The [Ladybird experiment](LADYBIRD.md) ran on Linux with three pinned revisions and the signed Firefox build of uBlock Origin. In a separate lab build, [four engines shared a window](LADYBIRD.md#four-engines-in-one-window). Ladybird led a comparison on the local test page. The [static site launcher](LADYBIRD.md#compare-your-own-static-site) also passed a four-engine hover and click on a private nested Wayland display. A separate run saved a two-engine PNG without a desktop session. In the [offline API check](LADYBIRD.md#test-an-app-that-calls-an-api), all four engines received the expected JSON, a HEAD reply with no body, an empty 204, a 404 for an unmatched query and a 503.
 
 ## Searchable history
 
@@ -22,9 +22,11 @@ In three [direct TLS runs](../crates/sync/tests/devices/large_history.rs), four 
 
 ## Ladybird in Windows tabs
 
-A [native Windows run](https://github.com/Kuret/mellow-next/actions/runs/53047501473/job/164261652739) passed 17 integration tests with the Ladybird 2026.53.0 alpha. They covered two active tabs, saved and temporary site data, comparison sign-ins, a consent button in a shadow root after zoom, private form results, clipboard edits, Find, link gestures and popup blocking.
+A [native Windows run](https://github.com/Kuret/mellow-next/actions/runs/53054718483/job/164285267120) passed 21 integration tests with the Ladybird 2026.53.0 alpha. They covered two active tabs, saved and temporary site data, comparison sign-ins, a cookie banner in a shadow root after zoom, private form results after a redirect, clipboard edits, Find, link gestures, popup blocking and JavaScript dialogs. The [window check](https://github.com/Kuret/mellow-next/actions/runs/53054718483/job/164285267066) chose Ladybird from the engine menu, waited for the page to paint, used Find and checked that History contained exactly one visit.
 
-On Linux, two Mellow Next windows used the same Ladybird release. One switched a tab from Chromium to Ladybird and the other opened the synced tab in Ladybird. A [window check](../scripts/browser-smoke.py) switched another tab to Chromium + uBO, then used Ladybird to lead a linked click across all four engines. Wine 11.21 lacked `NtAssociateWaitCompletionPacket`, so the full Windows desktop interaction still needs a native check.
+At 100% and 150% display scaling, the [Windows ZIP check](../scripts/windows-ui.py) under Wine switched a tab from Chromium to **Chromium + uBO** and opened the uBlock Origin logger. Switching back to Chromium restored the original test cookie. All 18 [Chromium + uBO tests](../scripts/windows-smoke.py) passed under Wine.
+
+On Linux, two Mellow Next windows used the same Ladybird release. One switched a tab from Chromium to Ladybird and the other opened the synced tab in Ladybird. A [window check](../scripts/browser-smoke.py) switched another tab to Chromium + uBO, then used Ladybird to lead a linked click across all four engines. Wine 11.21 lacks `NtAssociateWaitCompletionPacket`, so the four-engine window still needs a native Windows test.
 
 ## Release rehearsal
 
