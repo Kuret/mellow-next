@@ -52,10 +52,16 @@ def test_binary(suite="web", *, extension=False):
     return exe
 
 
-def extract(archive, folder, compositor=False):
+def extract(archive, folder, compositor=False, ubo=False):
     # The input must be our own build. Only run the packaged helpers.
     with ZipFile(archive) as source:
         prefixes = ("cef/",) if compositor else ("cef/", "gecko/")
+        if ubo:
+            packaging = runpy.run_path(str(ROOT / "scripts/windows-zip.py"))
+            packaging["UBO"]["verify_archive"](
+                source, source.read("mellow-desktop.exe"), packaging["RUNTIME"], packaging["WEB"]
+            )
+            prefixes += ("cef-ubo/",)
         for entry in source.namelist():
             if not entry.startswith(prefixes):
                 continue
@@ -73,6 +79,8 @@ def extract(archive, folder, compositor=False):
     for helper in ("cef/mellowcef.exe", "gecko/firefox.exe"):
         if not (folder / helper).is_file():
             raise ValueError(f"The Windows ZIP is missing {helper}.")
+    if ubo and not (folder / "cef-ubo/mellowcef.exe").is_file():
+        raise ValueError("The Windows ZIP is missing Chromium + uBO.")
 
 
 def stage_blocker_test(folder, helper, addon):
@@ -109,6 +117,7 @@ def run(
     reopen=False,
     dedicated=False,
     stock_ubo=None,
+    ubo=False,
 ):
     home = directory / "home"
     home.mkdir(mode=0o700, exist_ok=x11)
@@ -151,23 +160,38 @@ def run(
         # the tests start in this new prefix.
         sp.run(["wineserver", "-w"], env=env, check=True, timeout=60)
         folder = prefix / "drive_c/Mellow"
-        extract(archive, folder, compositor)
+        extract(archive, folder, compositor, ubo)
         shutil.copyfile(executable, folder / "test.exe")
         filters = [pattern]
+        if stock_ubo or ubo:
+            env["MELLOW_CEF_UBO"] = r"C:\Mellow\cef-ubo\mellowcef.exe"
         if stock_ubo:
             stage_blocker_test(folder, *stock_ubo)
-            env["MELLOW_CEF_UBO"] = r"C:\Mellow\cef-ubo\mellowcef.exe"
             filters = [
                 "chromium_stock::unavailable_extension_stops_both_launch_paths",
                 "chromium_ubo::modified_extension_cannot_load_a_tab",
                 "chromium_ubo::comparison_refuses_an_existing_profile",
             ]
+        elif ubo:
+            # A second install location exercises saved rules after an upgrade.
+            shutil.copytree(folder / "cef-ubo", folder / "update")
+            env["MELLOW_CEF_REPLACEMENT"] = r"C:\Mellow\update\mellowcef.exe"
+            filters = ["chromium_ubo::" + name for name in (
+                "cold_start", "comparison_blocks_on_first_load",
+                "stock_and_extension_tabs_have_distinct_live_profiles",
+                "comparison_discards_its_site_data", "comparison_refuses_an_existing_profile",
+                "modified_extension_cannot_load_a_tab", "partition", "saved_profile",
+                "stalled_restart_preserves_saved_data", "navigation_under_the_dashboard",
+                "logger", "picker", "picker_rules_stay_in_one_partition", "typed_rule",
+                "saved_filter", "saved_filter_after_update", "chromium_filter_list",
+                "chromium_dynamic_rule",
+            )]
         tests = sp.run(
             [
                 "wine",
                 r"C:\Mellow\test.exe",
                 *filters,
-                *(["--exact"] if stock_ubo else []),
+                *(["--exact"] if stock_ubo or ubo else []),
                 "--ignored",
                 "--nocapture",
                 "--test-threads=1",
@@ -179,13 +203,15 @@ def run(
             cwd=folder,
             env=env,
             check=False,
-            stdout=sp.PIPE if stock_ubo else None,
+            stdout=sp.PIPE if stock_ubo or ubo else None,
             timeout=960 if starts is None else 60 + starts * 45,
         )
-        if stock_ubo:
+        if stock_ubo or ubo:
             sys.stdout.buffer.write(tests.stdout)
         tests.check_returncode()
-        if stock_ubo and any(f"test {name} ... ok".encode() not in tests.stdout for name in filters):
+        if (stock_ubo or ubo) and any(
+            f"test {name} ... ok".encode() not in tests.stdout for name in filters
+        ):
             raise RuntimeError("The Windows test missed a uBlock Origin check.")
     finally:
         if prefix.is_dir():
@@ -198,6 +224,9 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     tests = parser.add_mutually_exclusive_group()
     tests.add_argument("--filter", default="", help="match part of a Rust test name")
+    tests.add_argument(
+        "--ubo", action="store_true", help="Test Chromium + uBO from the Windows ZIP."
+    )
     tests.add_argument(
         "--stock-ubo", type=Path, nargs=2, metavar=("DLL", "UBO_ZIP"),
         help="Check that the experimental DLL refuses stock CEF before loading a page.",
@@ -241,7 +270,7 @@ if __name__ == "__main__":
     elif args.reopen or args.dedicated:
         parser.error("Use --reopen or --dedicated with --starts or --gecko-starts.")
     binary = test_binary(
-        "startup" if starts is not None else "web", extension=bool(args.stock_ubo)
+        "startup" if starts is not None else "web", extension=bool(args.stock_ubo or args.ubo)
     )
     with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
         root = Path(work).resolve()
@@ -262,4 +291,5 @@ if __name__ == "__main__":
                 args.reopen,
                 args.dedicated,
                 args.stock_ubo,
+                args.ubo,
             )
