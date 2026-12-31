@@ -93,6 +93,7 @@ impl Browser {
     pub(super) fn changed(&mut self, w: &mut Window, cx: &mut Cx) {
         self.field.lit = true;
         self.field.blink = Instant::now();
+        self.visits.edited();
         let entries = self.choices();
         self.choice.pick(&entries, 0);
         self.choice_scroll.set_offset(Point::default());
@@ -105,6 +106,7 @@ impl Browser {
                 next: false,
             });
         }
+        self.load_visits(cx);
         cx.notify();
     }
     pub(super) fn field_drag(&mut self, p: Pos, w: &mut Window, cx: &mut Cx) {

@@ -11,6 +11,7 @@ pub(super) enum Sheet {
     NewIsolated,
     RenameSpace(String),
     Split(String, bool),
+    History,
     Find,
 }
 #[derive(Clone, Debug)]
@@ -92,6 +93,8 @@ pub(super) enum Op {
     ResolveEdit(Arc<mellow_session::EditReview>, bool),
     ReopenAddress(String, String),
     Visit(String, bool),
+    /// The cursor of an older page, or back to the newer one.
+    TurnVisits(Option<String>),
     OpenLink(Arc<PageLink>, &'static str, bool),
     Submit,
     NewHome,
@@ -531,6 +534,7 @@ impl Browser {
                 if same {
                     self.lifted = lifted;
                 }
+                self.load_visits(cx);
             }
             Op::Update(action) => self.update_release(action, at, cx),
             Op::StartChecks | Op::CancelChecks => {
@@ -557,6 +561,7 @@ impl Browser {
                 self.dismiss();
                 self.open(url, background, cx);
             }
+            Op::TurnVisits(older) => self.turn_visits(older, cx),
             Op::Submit => self.submit(w, cx),
             Op::NewHome => {
                 self.active.clear();
@@ -793,7 +798,7 @@ impl Browser {
                 Ok(()) => {
                     self.forget_icons(cx);
                     self.files.forget();
-                    self.tell("Cleared local history, site icons and the download list.")
+                    self.tell("Cleared history, site icons and the download list.")
                 }
                 Err(e) => self.tell(e.to_string()),
             },

@@ -131,6 +131,12 @@ impl Browser {
                 })
                 .collect();
         }
+        if matches!(kind, Sheet::History) {
+            return self
+                .shown_visits()
+                .map(|visits| visits.rows(query, &jiff::Zoned::now()))
+                .unwrap_or_default();
+        }
         if !matches!(kind, Sheet::Go | Sheet::New) {
             return vec![];
         }
@@ -139,6 +145,10 @@ impl Browser {
             return self
                 .items(&Panel::App)
                 .into_iter()
+                .chain([
+                    Entry::new("search", "Search history", Op::Sheet(Sheet::History))
+                        .hint("Ctrl Shift H"),
+                ])
                 .chain(self.row(&self.active).into_iter().flat_map(|row| {
                     [
                         Entry::new(
@@ -236,18 +246,18 @@ impl Browser {
                 .hint("Switch"),
             );
         }
-        let q = query.to_lowercase();
-        for page in self.core.recent() {
+        for page in self
+            .shown_visits()
+            .into_iter()
+            .flat_map(|visits| visits.suggestions(query))
+        {
             if out.len() >= 7 {
                 break;
             }
-            if !seen.contains(&page.url)
-                && format!("{} {}", page.title, page.url)
-                    .to_lowercase()
-                    .contains(&q)
-            {
+            if !seen.contains(&page.url) {
                 out.push(
-                    Entry::new("history", page.title, Op::Visit(page.url, false)).note(page.host),
+                    Entry::new("history", &page.title, Op::Visit(page.url.clone(), false))
+                        .note(&page.host),
                 );
             }
         }
@@ -391,7 +401,7 @@ impl Browser {
                 .core
                 .create_space(text)
                 .map(|id| self.switch_space(id, cx)),
-            Sheet::Split(_, _) | Sheet::Find => return,
+            Sheet::Split(_, _) | Sheet::Find | Sheet::History => return,
         };
         match result {
             Ok(()) => {
@@ -542,6 +552,7 @@ impl Browser {
         let (glyph, placeholder) = match kind {
             Sheet::Go if self.preview.is_some() => ("eye", "Open in Preview"),
             Sheet::New | Sheet::Go => ("search", "Search or enter an address"),
+            Sheet::History => ("history", "Search history"),
             Sheet::NewFolder | Sheet::Subfolder(_) | Sheet::Group(_) => {
                 ("folder-plus", "Name this folder")
             }
@@ -554,7 +565,8 @@ impl Browser {
             Sheet::Find => unreachable!(),
         };
         let finder = matches!(kind, Sheet::New | Sheet::Go);
-        let width = (if finder { 644.0_f32 } else { 478. })
+        let history = matches!(kind, Sheet::History);
+        let width = (if finder || history { 644.0_f32 } else { 478. })
             .min(f32::from(window.viewport_size().width) - 40.);
         let top = (f32::from(window.viewport_size().height) * 0.20).clamp(40., 220.);
         let max_height = (f32::from(window.viewport_size().height) - top - 100.).max(96.);
@@ -641,6 +653,16 @@ impl Browser {
                 } else {
                     icon(e.glyph, 17.).text_color(p.sub).into_any_element()
                 };
+                // Repeated visits differ only in their time.
+                let spoken = if history {
+                    [e.label.as_str(), &e.note, &e.shortcut]
+                        .into_iter()
+                        .filter(|part| !part.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                } else {
+                    e.label.clone()
+                };
                 let label = vbox()
                     .flex_1()
                     .min_w_0()
@@ -657,7 +679,7 @@ impl Browser {
                     hbox()
                         .id(("choice", i))
                         .role(Role::Button)
-                        .aria_label(e.label)
+                        .aria_label(spoken)
                         .when(announced && browsing && active, |row| {
                             row.aria_active_descendant()
                         })
@@ -673,12 +695,23 @@ impl Browser {
                         .child(symbol)
                         .child(label)
                         .when(!e.shortcut.is_empty(), |row| {
-                            row.child(caption(e.shortcut, p.quiet))
+                            row.child(caption(e.shortcut, p.quiet).flex_none())
                         })
                         .on_click(cx.listener(move |this, _, w, cx| this.run(e.op.clone(), w, cx))),
                 );
             }
             panel = panel.child(rows);
+        } else if history {
+            let status = self.visits.status(self.field.line.text().trim());
+            panel = panel.child(
+                caption(status, p.sub)
+                    .id("history-status")
+                    .role(Role::Status)
+                    .aria_label(status)
+                    .px(px(19.))
+                    .pb(px(15.))
+                    .text_size(px(12.)),
+            );
         } else if matches!(kind, Sheet::Split(..)) || finder && self.field.line.text().is_empty() {
             let help = if self.preview.is_some() {
                 "This address opens in Preview."

@@ -13,6 +13,7 @@ pub(super) const NATIVE_SHORTCUTS: &[&str] = &[
     "cmd-e",
     "cmd-b",
     "cmd-h",
+    "cmd-shift-h",
     "cmd-j",
     "cmd-n",
     "cmd-shift-n",
@@ -536,6 +537,7 @@ impl Browser {
                     ))
                 }
                 "f" if !self.active.is_empty() => Some(Op::Sheet(Sheet::Find)),
+                "h" if shift => Some(Op::Sheet(Sheet::History)),
                 "h" => Some(Op::Menu(Panel::History)),
                 "j" if !self.core.is_protected() => Some(Op::Menu(self.download_panel())),
                 "e" if self.row(&self.active).is_some() => Some(Op::Menu(Panel::Engine(
@@ -619,6 +621,8 @@ impl Browser {
                 return;
             }
             match keyname {
+                // A held Enter must not open a visit from the page it turned to.
+                "enter" if e.is_held && matches!(sheet, Sheet::History) => {}
                 "enter" => {
                     let op = if matches!(sheet, Sheet::Find) {
                         Op::FindNext(!shift)

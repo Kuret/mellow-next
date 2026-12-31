@@ -22,6 +22,8 @@ impl Key {
             Op::Visit(url, _) => Self::Address(url.clone()),
             Op::Isolated(id) => Self::Space(id.clone()),
             Op::Protected(Some(space)) => Self::Space(space.id.clone()),
+            // The cursor follows new visits. The row still turns the page.
+            Op::TurnVisits(_) => Self::Command(entry.label.clone(), String::new()),
             // This opens the current list, whichever conflicts it holds.
             Op::Menu(Panel::ReviewEdits(_)) => Self::Command(entry.label.clone(), String::new()),
             // The label and arguments tell “Work offline” from “Resume sync”
@@ -43,6 +45,19 @@ impl Choice {
         self.key = entries.get(index).map(Key::of);
         self.place = index;
         self.browsing = false;
+    }
+
+    /// Whether nothing has been highlighted since the text changed.
+    pub fn unset(&self) -> bool {
+        self.key.is_none()
+    }
+
+    /// A new page replaced the list. Whoever was moving through the results
+    /// continues on it, and anyone in the text field stays there.
+    pub fn land(&mut self, entries: &[Entry], index: usize) {
+        let browsing = self.browsing;
+        self.pick(entries, index);
+        self.browsing = browsing;
     }
 
     /// Editing the text hands accessibility focus back to the field. The
@@ -255,6 +270,34 @@ mod tests {
             assert_eq!(choice.find(&list), Some(1));
             assert!(matches!(choice.op(&[other]), Op::Disabled));
         }
+    }
+
+    #[test]
+    fn a_new_page_keeps_the_keyboard_where_it_was() {
+        let older = |cursor: &str| {
+            Entry::new(
+                "arrow-down",
+                "Older visits",
+                Op::TurnVisits(Some(cursor.into())),
+            )
+        };
+        let before = [visit("https://a.test/"), older("1")];
+        let mut choice = Choice::default();
+        assert!(choice.unset());
+        choice.pick(&before, 0);
+        assert!(!choice.unset());
+        down(&mut choice, &before);
+        // Another device added a visit, which moved the end of this page.
+        let moved = [visit("https://new.test/"), older("2")];
+        assert_eq!(choice.find(&moved), Some(1));
+
+        let next = [visit("https://b.test/")];
+        choice.land(&next, 0);
+        assert!(choice.browsing());
+        assert_eq!(choice.find(&next), Some(0));
+        choice.edit();
+        choice.land(&before, 0);
+        assert!(!choice.browsing());
     }
 
     #[test]

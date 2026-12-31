@@ -354,6 +354,11 @@ impl Browser {
                 ));
                 v.push(
                     Item::new("history", "Remember visits", Op::Remember)
+                        .note(if self.syncs_visits() {
+                            "New visits sync to linked devices"
+                        } else {
+                            "Visits stay on this device"
+                        })
                         .gap()
                         .hint(if pref.remember_history { "On" } else { "Off" }),
                 );
@@ -918,19 +923,23 @@ impl Browser {
                     v.push(Item::new("download", "Downloads", Menu(Downloads)).hint("Ctrl J"));
                 }
                 v.push(Item::new("undo-2", "Reopen closed tab", Op::Reopen).hint("Ctrl Shift T"));
-                let recent = self.core.recent();
-                let saved = self.saved_menus();
-                let clear =
-                    !recent.is_empty() || saved.iter().any(|e| matches!(e.op, Menu(SavedTabs(_))));
-                v.extend(saved);
-                if clear {
+                v.extend(self.saved_menus());
+                v.push(
+                    Item::new("search", "Search history", Show(Sheet::History))
+                        .hint("Ctrl Shift H"),
+                );
+                // This also clears icons and the download list, so it does
+                // not depend on the visits that are still being read.
+                v.push(Item::new("trash-2", "Clear history…", Menu(Panel::ClearHistory)).danger());
+                for r in self
+                    .shown_visits()
+                    .into_iter()
+                    .flat_map(|visits| visits.suggestions(""))
+                {
                     v.push(
-                        Item::new("trash-2", "Clear local history…", Menu(Panel::ClearHistory))
-                            .danger(),
+                        Item::new("history", &r.title, Op::Visit(r.url.clone(), false))
+                            .hint(&r.host),
                     );
-                }
-                for r in recent.into_iter().take(30) {
-                    v.push(Item::new("history", r.title, Op::Visit(r.url, false)).hint(r.host));
                 }
             }
             ReviewEdits(choices) => {
@@ -984,7 +993,7 @@ impl Browser {
             Sites => return self.site_options(),
             SiteInterval => return self.site_intervals(),
             ConfirmSites(change) => return change.confirmation(),
-            ClearHistory => v.push(Item::new("trash-2", "Clear local history", Op::Clear).danger()),
+            ClearHistory => v.push(Item::new("trash-2", "Clear history", Op::Clear).danger()),
             Keep(url) => return self.keep_spaces(url),
             Destination(offer) => return offer.choices(),
             Page(link, editable, selection, at) => {
@@ -1321,7 +1330,9 @@ impl Browser {
                     summary.push_str(&details);
                 }
                 if self.core.is_isolated() {
-                    summary.push_str("\nManage sync outside this Space.");
+                    summary.push_str("\nVisits in this Space stay on this device. Manage sync outside this Space.");
+                } else {
+                    summary.push_str("\nNew visits in ordinary Spaces sync to your linked devices. Earlier visits and sign-ins stay on this device.");
                 }
                 return (s.status.clone(), summary);
             }
@@ -1437,7 +1448,7 @@ impl Browser {
             Provider => ("Search engine", ""),
             Downloads => return self.files_header(),
             File(ticket) => return self.file_header(*ticket),
-            History => ("Recent pages", ""),
+            History => ("History", ""),
             ReviewEdits(_) => (
                 "Review conflicts",
                 "Choose an item to compare the current version with your change.",
@@ -1456,9 +1467,17 @@ impl Browser {
                 "Recently closed",
                 "Choose a tab to reopen the last address you saw on this device.",
             ),
+            ClearHistory if self.syncs_visits() => (
+                "Clear history?",
+                "Visits in ordinary Spaces will be cleared on linked devices when they sync. This also clears visits that stayed on this device, recently closed tabs, offline addresses, saved site icons and the download list. Downloaded files stay where you saved them. Encrypted copies on the sync server and in backups may remain.",
+            ),
+            ClearHistory if self.core.is_isolated() => (
+                "Clear history?",
+                "This clears visits, recently closed tabs, offline addresses, saved site icons and the download list in this Space on this device. Downloaded files stay where you saved them.",
+            ),
             ClearHistory => (
                 "Clear history?",
-                "This clears recent pages, recently closed tabs, offline addresses, saved site icons and the download list on this device. Downloaded files stay where you saved them.",
+                "This clears visits, recently closed tabs, offline addresses, saved site icons and the download list on this device. Downloaded files stay where you saved them.",
             ),
             Selected(set) => return (format!("{} tabs selected", set.picks.len()), String::new()),
             ConfirmClose(review) => return (review.title.clone(), review.detail.clone()),

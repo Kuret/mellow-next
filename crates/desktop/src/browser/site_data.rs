@@ -70,7 +70,7 @@ impl Change {
         } else {
             (
                 "Clear site data?",
-                "Local history and downloaded files won’t be deleted.",
+                "History and downloaded files won’t be deleted.",
             )
         };
         (

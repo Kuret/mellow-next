@@ -46,6 +46,7 @@ mod transfer;
 mod updates;
 mod upload;
 mod vault;
+mod visits;
 #[cfg(any(windows, target_os = "linux"))]
 #[cfg_attr(windows, path = "windows_links.rs")]
 #[cfg_attr(target_os = "linux", path = "linux_links.rs")]
@@ -113,6 +114,7 @@ pub struct Browser {
     sidebar: Sidebar,
     tab_list: sidebar::TabList,
     recents: mellow_desktop::switcher::Recents,
+    visits: visits::Visits,
     switcher: Option<switcher::Switcher>,
     prefs: Preferences,
     revision: u64,
@@ -259,6 +261,7 @@ impl Browser {
             sidebar,
             tab_list: Default::default(),
             recents: Default::default(),
+            visits: Default::default(),
             switcher: None,
             revision,
             theme,
@@ -853,6 +856,7 @@ impl Browser {
             self.tell(message);
             change = true;
         }
+        self.load_visits(cx);
         if let Some(linked) = &mut self.linked {
             change |= linked.poll(cx);
         } else {
@@ -1073,6 +1077,7 @@ impl Browser {
     }
     fn dismiss(&mut self) {
         self.dismiss_media();
+        self.visits.reset();
         self.switcher = None;
         self.cancel_question();
         self.cancel_picker();
