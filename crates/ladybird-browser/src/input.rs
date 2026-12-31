@@ -1,0 +1,198 @@
+//! Translate Mellow input to the standard WebDriver action sources. Do not
+//! inject page scripts, use the system keyboard or read the clipboard.
+use crate::driver::Driver;
+use anyhow::Result;
+use mellow_surface::{Button, Edit, Size, WebAction};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub struct Input {
+    x: i32,
+    y: i32,
+    buttons: u8,
+    keys: BTreeMap<u16, char>,
+    modifiers: u32,
+}
+
+fn actions(driver: &mut Driver, source: Value) -> Result<()> {
+    driver.post("/actions", json!({"actions":[source]}))?;
+    Ok(())
+}
+
+fn pointer(driver: &mut Driver, action: Value) -> Result<()> {
+    actions(
+        driver,
+        json!({"type":"pointer","id":"mouse","parameters":{"pointerType":"mouse"},"actions":[action]}),
+    )
+}
+
+fn keyboard(driver: &mut Driver, keys: Vec<Value>) -> Result<()> {
+    if !keys.is_empty() {
+        actions(driver, json!({"type":"key","id":"keyboard","actions":keys}))?;
+    }
+    Ok(())
+}
+
+fn key(c: char, down: bool) -> Value {
+    json!({"type":if down {"keyDown"} else {"keyUp"},"value":c})
+}
+
+fn text_char(c: char) -> bool {
+    // WebDriver reserves private-use characters for modifier keys, shortcuts,
+    // etc. Pasted or composed text is never a sequence of WebDriver commands.
+    !c.is_control() && !('\u{e000}'..='\u{f8ff}').contains(&c)
+}
+
+fn mapped(code: u16, text: &str, modifiers: u32) -> Option<char> {
+    Some(match code {
+        8 => '\u{e003}',
+        9 => '\u{e004}',
+        13 => '\u{e007}',
+        27 => '\u{e00c}',
+        32 => ' ',
+        33..=40 => char::from_u32(0xe00e + (code - 33) as u32)?,
+        45 => '\u{e016}',
+        46 => '\u{e017}',
+        _ if text.chars().count() == 1 => text.chars().next().filter(|c| text_char(*c))?,
+        65..=90 if modifiers & 4 != 0 => char::from_u32(code as u32)?.to_ascii_lowercase(),
+        _ => return None,
+    })
+}
+
+impl Input {
+    pub fn motion(&mut self, driver: &mut Driver, size: Size, x: f64, y: f64) -> Result<()> {
+        self.x = (x as i32).clamp(0, size.width() as i32 - 1);
+        self.y = (y as i32).clamp(0, size.height() as i32 - 1);
+        pointer(
+            driver,
+            json!({"type":"pointerMove","origin":"viewport","duration":0,"x":self.x,"y":self.y}),
+        )
+    }
+
+    pub fn scroll(&self, driver: &mut Driver, dx: f64, dy: f64) -> Result<()> {
+        let action = json!({"type":"scroll","origin":"viewport","duration":0,"x":self.x,"y":self.y,
+            "deltaX":dx.round() as i32,"deltaY":dy.round() as i32});
+        actions(
+            driver,
+            json!({"type":"wheel","id":"wheel","actions":[action]}),
+        )
+    }
+
+    fn set_modifiers(&mut self, requested: u32, keys: &mut Vec<Value>) {
+        for (flag, value) in [(2, '\u{e008}'), (4, '\u{e009}'), (8, '\u{e00a}')] {
+            if (self.modifiers ^ requested) & flag != 0 {
+                keys.push(key(value, requested & flag != 0));
+            }
+        }
+        self.modifiers = requested;
+    }
+
+    pub fn release(&mut self, driver: &mut Driver) -> Result<()> {
+        if self.buttons != 0 || !self.keys.is_empty() || self.modifiers != 0 {
+            driver.release()?;
+        }
+        self.buttons = 0;
+        self.keys.clear();
+        self.modifiers = 0;
+        Ok(())
+    }
+
+    pub fn handle(&mut self, driver: &mut Driver, web: WebAction) -> Result<bool> {
+        let mut keys = Vec::new();
+        match web {
+            WebAction::Click {
+                button,
+                down,
+                modifiers,
+                ..
+            } => {
+                let b: u8 = match button {
+                    Button::Left => 0,
+                    Button::Middle => 1,
+                    Button::Right => 2,
+                };
+                if (self.buttons & (1 << b) != 0) == down {
+                    return Ok(true);
+                }
+                self.set_modifiers(modifiers, &mut keys);
+                keyboard(driver, std::mem::take(&mut keys))?;
+                let kind = if down { "pointerDown" } else { "pointerUp" };
+                pointer(driver, json!({"type":kind,"button":b}))?;
+                self.buttons ^= 1 << b;
+            }
+            WebAction::Key {
+                code,
+                down,
+                text,
+                modifiers,
+            } => {
+                if down {
+                    let Some(c) = mapped(code, &text, modifiers) else {
+                        return Ok(text.is_empty());
+                    };
+                    if let Some(old) = self.keys.insert(code, c)
+                        && old != c
+                    {
+                        keys.push(key(old, false));
+                    }
+                    self.set_modifiers(modifiers, &mut keys);
+                    keys.push(key(c, true));
+                } else if let Some(c) = self.keys.remove(&code) {
+                    keys.push(key(c, false));
+                }
+            }
+            WebAction::Text(text) | WebAction::Paste(text) | WebAction::CommitComposition(text) => {
+                if text.chars().count() > 512 || !text.chars().all(text_char) {
+                    return Ok(false);
+                }
+                self.set_modifiers(0, &mut keys);
+                for c in text.chars() {
+                    keys.extend([key(c, true), key(c, false)]);
+                }
+            }
+            WebAction::Edit(edit) => {
+                let c = match edit {
+                    Edit::SelectAll => 'a',
+                    Edit::Undo => 'z',
+                    Edit::Redo => 'y',
+                    _ => return Ok(false),
+                };
+                self.set_modifiers(4, &mut keys);
+                keys.extend([key(c, true), key(c, false)]);
+            }
+            WebAction::Focus(false) => self.release(driver)?,
+            WebAction::Focus(true)
+            | WebAction::Leave
+            | WebAction::Zoom(100)
+            | WebAction::FinishComposition
+            | WebAction::CancelComposition
+            | WebAction::Compose { .. }
+            | WebAction::Accessibility(_)
+            | WebAction::Shield(_)
+            | WebAction::Mute(_) => (),
+            _ => return Ok(false),
+        }
+        if self.keys.is_empty() && self.buttons == 0 {
+            self.set_modifiers(0, &mut keys);
+        }
+        keyboard(driver, keys)?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_explicit_key_codes_can_press_special_keys() {
+        assert_eq!(mapped(13, "\r", 0), Some('\u{e007}'));
+        assert_eq!(mapped(37, "", 0), Some('\u{e012}'));
+        assert_eq!(mapped(65, "A", 2), Some('A'));
+        assert_eq!(mapped(65, "", 4), Some('a'));
+        assert_eq!(mapped(0, "é", 0), Some('é'));
+        assert_eq!(mapped(0, "\u{e009}", 0), None);
+        assert!(!text_char('\u{e003}'));
+        assert!(!text_char('\n'));
+    }
+}

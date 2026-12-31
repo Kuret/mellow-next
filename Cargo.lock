@@ -4236,6 +4236,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mellow-ladybird-browser"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "mellow-surface",
+ "png",
+ "rustix 1.1.7",
+ "serde_json",
+]
+
+[[package]]
 name = "mellow-model"
 version = "0.1.0"
 dependencies = [

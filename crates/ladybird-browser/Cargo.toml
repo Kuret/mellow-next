@@ -1,0 +1,15 @@
+[package]
+name = "mellow-ladybird-browser"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+mellow-surface = { path = "../surface" }
+png = "0.18"
+serde_json.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["process"] }

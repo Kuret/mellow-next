@@ -347,6 +347,9 @@ impl Backend {
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .env("MELLOW_MODE", "ladybird-browser-1");
+                if let Some(driver) = std::env::var_os("MELLOW_LADYBIRD_DRIVER") {
+                    child.env("MELLOW_LADYBIRD_DRIVER", driver);
+                }
                 Connection::piped(&mut child)
             }
             #[cfg(target_os = "linux")]
