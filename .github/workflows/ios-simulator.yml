@@ -1,0 +1,35 @@
+name: iOS Simulator checks
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  site-checks:
+    name: MellowSiteChecks on one iPhone
+    if: github.event.repository.private == false
+    # The standard ARM64 runner. The large and xlarge labels are always billed.
+    runs-on: macos-26
+    timeout-minutes: 75
+    env:
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare
+        timeout-minutes: 10
+        run: scripts/test-ios-simulator.sh prepare
+      - name: Build
+        timeout-minutes: 35
+        run: scripts/test-ios-simulator.sh build
+      - name: Test
+        timeout-minutes: 40
+        run: scripts/test-ios-simulator.sh test
