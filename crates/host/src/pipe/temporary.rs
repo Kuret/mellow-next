@@ -296,6 +296,9 @@ mod tests {
         let dir = TemporaryHome::create(&base, "CEF")?;
         let path = dir.path().to_owned();
         let marker = dir.marker.clone();
+        // Simulate an interrupted launch. A live lease blocks the second
+        // handle on Windows and would itself explain a skipped sweep on Unix.
+        dir._lease.unlock()?;
         let body = fs::read(&marker)?;
         let elsewhere = base.join("cef-0000000000.lease");
         fs::write(&elsewhere, &body)?;
