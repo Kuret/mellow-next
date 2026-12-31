@@ -100,7 +100,8 @@ jobs:
     name: Mac desktop
     needs: select
     if: needs.select.outputs.macos == 'true'
-    runs-on: macos-26
+    # Keep Intel desktop coverage separate from the ARM64 Simulator pool.
+    runs-on: macos-26-intel
     timeout-minutes: 60
     concurrency:
       group: macos-${{ github.ref }}
