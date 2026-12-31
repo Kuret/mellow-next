@@ -257,7 +257,8 @@ internal class ProfileEdits(private val profiles: BrowserProfiles) {
             try {
                 edit.write(core).also { if (edit === WindowEdit.Hide) revoke(core, grant) }
             } catch (e: LabException.Locked) {
-                revoke(core, grant)
+                // A rename editor may predate a lock that has already been lifted.
+                if (attached(core) && core.sidebar().locked) revoke(core, grant)
                 throw e
             }
         }

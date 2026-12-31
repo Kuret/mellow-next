@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -93,4 +94,41 @@ class HideSessionQueueTest {
             other.close()
         }
     }
+
+    @Test
+    fun staleRenameEditorSubmittedAfterUnlockDoesNotDropFollowingPostUnlockEdits() =
+        withProfile { profiles, core ->
+            val first = core.addTab()
+            val second = core.addTab()
+            val hiding = profiles.window()
+            val other = profiles.window()
+            try {
+                other.observe()
+                other.show(Card.Rename, first)
+                val staleEditor = requireNotNull(other.sheet)
+
+                try {
+                    hiding.hideSession()
+                    hiding.finishEdits()
+                } finally {
+                    hiding.close()
+                }
+                withTimeout(5_000) { profiles.edits.awaitFinished() }
+                assertTrue(core.sidebar().locked)
+
+                // Reopen before the other window observes the locked revision.
+                core.unlock()
+                other.observe()
+                assertSame(staleEditor, other.sheet)
+
+                other.submitRename(staleEditor, "Pre-lock draft")
+                other.action(Action.RENAME, second, "After unlock")
+                withTimeout(5_000) { other.drain() }
+
+                assertEquals("Original", core.title(first))
+                assertEquals("After unlock", core.title(second))
+            } finally {
+                other.close()
+            }
+        }
 }
