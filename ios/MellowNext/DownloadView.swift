@@ -27,6 +27,9 @@ struct DownloadView: View {
   let file: FileDownload
   @Environment(\.look) private var look
   @State private var exporting = false
+  // Files answers after its copy or a cancel. An inactive scene removes an
+  // isolated Space, which closes this sheet while the file is still needed.
+  @State private var answered = false
 
   private func size(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
@@ -96,9 +99,14 @@ struct DownloadView: View {
       .padding(12)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .top : .bottom)
-    .sheet(isPresented: $exporting, onDismiss: { browser.dismissDownload(file) }) {
+    .sheet(
+      isPresented: $exporting, onDismiss: { if answered { browser.dismissDownload(file) } }
+    ) {
       if let source = file.url {
-        FilesPicker(source: source) { exporting = false }
+        FilesPicker(source: source) {
+          answered = true
+          exporting = false
+        }
       }
     }
   }

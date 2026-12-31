@@ -3909,6 +3909,47 @@ private func exerciseReadyDownloads() async throws {
   profile.openIncoming()
   precondition(browser.preview == nil)
 
+  // An inactive scene removes an isolated Space from view. Its file and a
+  // link that arrives meanwhile both wait for Files.
+  access.open(nil, title: "Work", from: browser)
+  await browser.drain()
+  guard let work = access.isolated else { fatalError("Missing isolated window") }
+  work.submit("https://lake.test/files")
+  await work.drain()
+  let source = work.active!
+  work.commit(source, url: source.url, share: true)
+  work.finished(source, title: "Files", success: true)
+  await work.drain()
+  let waiting = FileDownload(
+    owner: source.key, url: "https://files.test/notice", suggested: "notice.txt", status: 200,
+    expected: Int64(bytes.count), start: { _ in }, stop: {})!
+  work.download = waiting
+  work.confirmDownload(waiting)
+  let waitingPath = waiting.url!
+  try bytes.write(to: waitingPath)
+  try waiting.finish()
+  work.cancelRequests()
+  access.close()
+  work.sheet = nil
+  work.reveal = false
+  work.offered = nil
+  work.present(false)
+  profile.preview(URL(string: "https://arrival.test/work")!)
+  profile.openIncoming()
+  work.present(true)
+  profile.openIncoming()
+  precondition(access.isolated === work && work.preview == nil)
+  precondition(work.download === waiting && waiting.phase == .ready)
+  precondition((try? Data(contentsOf: waitingPath)) == bytes)
+  work.dismissDownload(waiting)
+  precondition(
+    !FileManager.default.fileExists(atPath: waitingPath.deletingLastPathComponent().path))
+  profile.openIncoming()
+  precondition(work.preview?.url == "https://arrival.test/work")
+  work.dismissPreview(foreground: true)
+  access.main(from: work)
+  precondition(access.isolated == nil && browser.download == nil)
+
   // A peer changes the address while the page has a draft.
   let (draft, _, third) = await offer()
   let thirdPath = try receive(third)
