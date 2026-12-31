@@ -266,6 +266,24 @@ fn run() -> Result<()> {
     desktop_application
         .with_assets(assets::Assets)
         .run(move |cx: &mut App| {
+            // AppKit can terminate inside run() on a Dock quit or a failed
+            // launch. GPUI polls this hook after releasing the windows, when
+            // the page helpers have been asked to flush their saved stores.
+            #[cfg(target_os = "macos")]
+            {
+                let result = failure.clone();
+                cx.on_app_quit(move |_| {
+                    let result = result.clone();
+                    async move {
+                        mellow_host::wait_for_renderers(Duration::from_secs(8));
+                        if let Some(error) = result.take() {
+                            report(&error);
+                            std::process::exit(1);
+                        }
+                    }
+                })
+                .detach();
+            }
             cx.background_executor()
                 .spawn(async {
                     let _ = mellow_host::cleanup_temporary_profiles();
