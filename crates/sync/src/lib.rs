@@ -15,6 +15,7 @@ mod health;
 mod visits;
 pub use frames::{FrameCheck, FrameHistory, FrameReading, FrameSample};
 pub use health::{Health, Interruption};
+pub use visits::{VisitQuery, VisitRecord};
 mod transport;
 pub use client::{Client, Connection, Profile, Snapshot};
 pub use transport::{join_trial, validate_endpoint};

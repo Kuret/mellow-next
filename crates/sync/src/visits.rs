@@ -1,9 +1,128 @@
 //! Ordinary visits have their own encrypted log. They never enter the
 //! sidebar model, its checkpoints or the list of closed tabs.
-use crate::Key;
+use crate::{Client, Key};
 use anyhow::{Result, ensure};
 use mellow_wire::{Envelope, Header, Id, MAX_PAYLOAD, VERSION};
 use serde::{Deserialize, Serialize};
+use std::{
+    ops::RangeInclusive,
+    sync::atomic::{AtomicU64, Ordering},
+};
+use unicode_normalization::UnicodeNormalization;
+
+#[derive(Default)]
+pub(crate) struct Signal {
+    revision: AtomicU64,
+    pub(crate) outgoing: tokio::sync::Notify,
+}
+
+impl Signal {
+    pub(crate) fn changed(&self) {
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
+    fn edited(&self) {
+        self.changed();
+        self.outgoing.notify_one();
+    }
+}
+
+pub struct VisitQuery(Vec<String>);
+
+pub(super) fn searchable(title: &str, url: &str) -> String {
+    format!("{title} {url}")
+        .nfkc()
+        .collect::<String>()
+        .to_lowercase()
+}
+
+impl VisitQuery {
+    pub fn new(query: &str) -> Self {
+        Self(
+            searchable(query, "")
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+
+    pub fn matches(&self, title: &str, url: &str) -> bool {
+        self.accepts(&searchable(title, url))
+    }
+
+    pub(super) fn accepts(&self, text: &str) -> bool {
+        self.0.iter().all(|word| text.contains(word))
+    }
+}
+
+impl Client {
+    pub fn visit_revision(&self) -> u64 {
+        self.shared.visits.revision.load(Ordering::Acquire)
+    }
+
+    pub fn record_visit(&self, url: String, title: String) -> Result<Id> {
+        ensure!(self.shared.parent.is_none());
+        let mut db = self
+            .shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        let id = db.add_visit(url, title, self.visit_task.get().is_some())?;
+        self.shared.visits.edited();
+        Ok(id)
+    }
+
+    pub fn retitle_visit(&self, id: Id, title: String) -> Result<()> {
+        ensure!(self.shared.parent.is_none());
+        let mut db = self
+            .shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        if db.retitle_visit(id, title, self.visit_task.get().is_some())? {
+            self.shared.visits.edited();
+        }
+        Ok(())
+    }
+
+    pub fn clear_visits(&self, also_local: RangeInclusive<u32>) -> Result<()> {
+        ensure!(self.shared.parent.is_none());
+        let mut db = self
+            .shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        db.clear_visits(also_local, self.visit_task.get().is_some())?;
+        self.shared.visits.edited();
+        Ok(())
+    }
+
+    /// Read the encrypted index in short slices. Don't hold the sidebar
+    /// writer for a full cold search, and stop if the user locks the vault.
+    pub fn visits(
+        &self,
+        query: &VisitQuery,
+        before: Option<(i64, Id)>,
+        limit: usize,
+        distinct: bool,
+    ) -> Result<Vec<VisitRecord>> {
+        ensure!(self.shared.parent.is_none() && limit <= 250);
+        let scope = self.edit_scope();
+        loop {
+            let mut db = self
+                .shared
+                .db
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+            ensure!(!scope.has_changed()?);
+            if let Some(page) = db.visit_page(query, before, limit, distinct)? {
+                return Ok(page);
+            }
+            drop(db);
+            std::thread::yield_now();
+        }
+    }
+}
 
 pub(crate) const BATCH: usize = 32;
 // Times are UTC microseconds. Leave space for a delivery wrapper after a

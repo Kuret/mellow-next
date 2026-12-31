@@ -5,6 +5,7 @@ mod resize;
 mod spans;
 mod trail;
 mod transit;
+mod visits;
 use crate::{Key, records::LocalRecords, recovery};
 use anyhow::{Context, Result, ensure};
 use mellow_model::{Command, Conflict, Model, ProtectedSpace};
@@ -47,6 +48,7 @@ struct Unlocked {
     pending: VecDeque<(Id, Command)>,
     overlay: Option<Arc<Model>>,
     before_replay: Option<recovery::ReplayView>,
+    visits: visits::Index,
 }
 
 impl Base {
@@ -349,6 +351,7 @@ impl Replica {
             pending,
             overlay: None,
             before_replay: None,
+            visits: visits::Index::default(),
         };
         state.rebuild();
         if self.applied != cursor {

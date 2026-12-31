@@ -85,6 +85,7 @@ impl Snapshot {
 }
 
 pub(crate) struct Shared {
+    pub visits: crate::visits::Signal,
     pub monitor: crate::health::Monitor,
     pub frames: crate::frames::Monitor,
     pub continuity: OnceLock<crate::continuity::Continuity>,
@@ -181,6 +182,7 @@ impl Shared {
 /// on a worker thread. Observers never acquire the database lock to draw a frame.
 pub struct Client {
     pub(crate) shared: Arc<Shared>,
+    pub(crate) visit_task: OnceLock<JoinHandle<()>>,
     online: watch::Sender<bool>,
     edit_scope: watch::Sender<()>,
     task: JoinHandle<()>,
@@ -262,6 +264,7 @@ impl Client {
             },
         )?);
         let shared = Arc::new(Shared {
+            visits: Default::default(),
             monitor: crate::health::Monitor::new(initial.pending),
             frames: crate::frames::Monitor::default(),
             continuity: OnceLock::new(),
@@ -283,6 +286,7 @@ impl Client {
             .spawn(transport::run(Arc::clone(&shared), profile, control));
         Ok(Self {
             shared,
+            visit_task: OnceLock::new(),
             online,
             edit_scope: watch::channel(()).0,
             task,
@@ -442,6 +446,7 @@ impl Client {
             Err(error) => (error.into_inner(), true),
         };
         db.lock();
+        self.shared.visits.changed();
         // Locking changes no counters. Do not query SQLite to publish
         // this change. Even an unreadable journal or a poisoned writer
         // must not leave the previous unlocked view in the watch channel.
@@ -467,6 +472,7 @@ impl Client {
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
         let was_held = db.held.is_some();
         db.unlock(key)?;
+        self.shared.visits.changed();
         self.shared.publish(&db)?;
         if db.held.is_some() || was_held {
             // Cancel a live receive-only connection before it can process
@@ -593,6 +599,9 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
+        if let Some(task) = self.visit_task.get() {
+            task.abort();
+        }
         self.task.abort();
     }
 }

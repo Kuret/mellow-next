@@ -24,8 +24,16 @@ CREATE TABLE IF NOT EXISTS checkpoint (
     seq INTEGER NOT NULL,
     sealed TEXT NOT NULL
 ) STRICT;
--- Local UI settings, recent pages and closed tabs stay off the relay.
+-- Local UI settings, earlier device-only addresses and closed tabs.
 CREATE TABLE IF NOT EXISTS local_state (
     slot INTEGER PRIMARY KEY,
     sealed TEXT NOT NULL
 ) STRICT;
+-- The pending flag and random identity reveal no address or visit time.
+-- 1 is waiting to send, 2 belongs to the one durable in-flight batch.
+CREATE TABLE IF NOT EXISTS visits (
+    id TEXT PRIMARY KEY,
+    sealed TEXT NOT NULL,
+    pending INTEGER NOT NULL CHECK(pending IN (0,1,2))
+) STRICT;
+CREATE INDEX IF NOT EXISTS visits_waiting ON visits(pending) WHERE pending<>0;
