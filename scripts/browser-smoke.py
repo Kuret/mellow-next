@@ -13,6 +13,7 @@ import socket
 import sqlite3
 import struct
 import subprocess as sp
+import sys
 import tempfile
 import time
 import zlib
@@ -687,6 +688,13 @@ def site(
                 <script>
                 addEventListener("keydown", event => {{
                     if (event.key === "s") document.body.style.background = "#{GREEN}";
+                }});
+                </script>""",
+                "/lantern": f"""<!doctype html><title>Alder lantern</title>
+                <style>body{{margin:0;background:#{BLUE}}}</style><script>
+                addEventListener("keydown", event => {{
+                    const color = {{g: "#{GREEN}", m: "#{RESTORED}"}}[event.key];
+                    if (color && !event.ctrlKey) document.body.style.background = color;
                 }});
                 </script>""",
                 "/memo": MEMO,
@@ -4372,7 +4380,7 @@ def exercise_search_history(root, mixed):
         right.focus()
         press("Escape")
         left.focus()
-        print("The other window showed all four visits and cleared them without loading the page.")
+        print("All four visits appeared in the other window, then disappeared after Clear history.")
 
         history_sheet()
         status("No visits yet.")
@@ -4396,6 +4404,121 @@ def exercise_search_history(root, mixed):
         left.pixel(GECKO if mixed else BLUE)
         assert visits == {page: loads, "/notes": 1}, visits
         print("After Clear history, neither Search history nor Finder offered the page.")
+
+
+def exercise_ladybird_preview(root, mixed):
+    from reader_test import ScreenReader
+
+    # The app passes only the driver variable on to the helper it starts.
+    helper = Path(os.environ["MELLOW_LADYBIRD_BROWSER"]).resolve(strict=True)
+
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        reader = ScreenReader(start, root)
+        clients = []
+        for i in (1, 2):
+            process = start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+            wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
+            clients.append(process)
+        left, _ = map(Window, clients)
+        time.sleep(0.35)
+        left.focus()
+
+        def press(*args):
+            checked("wtype", "-s", "120", *args, "-s", "80")
+
+        def saved():
+            (path,) = (root / "db-1").glob("*.sqlite")
+            with closing(
+                sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)
+            ) as data:
+                history = {row for (row,) in data.execute("SELECT id FROM visits")}
+            return journal_ops(path, own=True), history
+
+        def shown(*phrases):
+            # The rail's text is not in the accessibility tree.
+            origin = left.get()["rect"]["x"]
+            capture = checked("grim", "-s", "2", "-g", f"{origin},0 {WIDTH}x760", "-")
+            text = sp.run(
+                ["tesseract", "stdin", "stdout", "--psm", "11"],
+                input=capture, capture_output=True, timeout=6, check=True,
+            ).stdout.decode()
+            letters = re.sub("[^a-z]", "", text.lower())
+            return all(phrase in letters for phrase in phrases)
+
+        original = "Alder lantern · Mellow Next"
+        key("t", value=base + "/lantern")
+        left.title(original)
+        left.pixel(BLUE)
+        press("g")
+        left.pixel(GREEN)
+        assert visits == {"/lantern": 1}, visits
+        # The visit is recorded once the load has succeeded.
+        time.sleep(1.2)
+        before = saved()
+        assert before[0] and before[1], "The original tab was not saved."
+        assert not renderer_children(clients[0], helper)
+
+        key("e")
+        item = "Try in Ladybird"
+
+        def highlighted(nodes):
+            return any(
+                name == item
+                and role == reader.roles.BUTTON
+                and states & (1 << reader.focused)
+                for name, role, states in nodes
+            )
+
+        reader.control(item, reader.roles.BUTTON)
+        for _ in range(12):
+            try:
+                reader.wait(highlighted, seconds=1.5)
+                break
+            except TimeoutError:
+                press("-k", "Down")
+        reader.wait(highlighted)
+        press("-k", "Return")
+
+        left.title("Ladybird Preview · Mellow Next")
+        # A new document, so it lacks the color chosen in the original tab.
+        left.pixel(BLUE)
+        wait(
+            "Ladybird helper",
+            lambda: len(renderer_children(clients[0], helper)) == 1,
+        )
+        wait_for(lambda: shown("ladybirdpreview", "alderlantern"), seconds=30)
+        assert visits == {"/lantern": 2}, visits
+        press("m")
+        left.pixel(RESTORED)
+        print("Try in Ladybird loaded the page, showed its title and took a key press.")
+
+        press("-k", "Escape")
+        # A key may still be in flight. Mellow asks before discarding it.
+        close = "Close anyway"
+        reader.wait(lambda nodes: left.get()["name"] == original or any(
+            name == close and role == reader.roles.BUTTON
+            for name, role, _ in nodes
+        ))
+        if left.get()["name"] != original:
+            reader.control(close, reader.roles.BUTTON, reader.focused)
+            press("-k", "Return")
+        left.title(original)
+        left.pixel(GREEN)
+        wait("helper exit", lambda: not renderer_children(clients[0], helper))
+        time.sleep(1.2)
+        assert visits == {"/lantern": 2}, visits
+        assert saved() == before, "Ladybird Preview changed saved tabs or history."
+        print("Escape returned to the original tab. The preview saved no tab or visit.")
 
 
 def exercise_cleanup(root, mixed):
@@ -8833,6 +8956,11 @@ if __name__ == "__main__":
         help="find a closed tab in Search history and Finder, then clear the history",
     )
     mode.add_argument(
+        "--ladybird-preview",
+        action="store_true",
+        help="try a Chromium tab in the disposable Ladybird view on Linux",
+    )
+    mode.add_argument(
         "--cleanup", action="store_true", help="verify cleanup after a crash"
     )
     mode.add_argument(
@@ -8991,6 +9119,13 @@ if __name__ == "__main__":
         os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
     ):
         raise SystemExit("Set MELLOW_GECKO to the private Gecko renderer.")
+    if args.ladybird_preview:
+        if args.mixed or not sys.platform.startswith("linux"):
+            cli.error("Use --ladybird-preview on Linux, without --mixed.")
+        for name in ("MELLOW_LADYBIRD_BROWSER", "MELLOW_LADYBIRD_DRIVER"):
+            path = Path(os.environ.get(name, ""))
+            if not (path.is_absolute() and path.is_file()):
+                cli.error(f"Set {name} to an absolute file path.")
     signal.signal(signal.SIGTERM, interrupt)
     if not os.environ.get("MELLOW_CEF_OSR"):
         raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
@@ -9042,6 +9177,8 @@ if __name__ == "__main__":
             if args.finder_reorder
             else exercise_search_history
             if args.search_history
+            else exercise_ladybird_preview
+            if args.ladybird_preview
             else exercise_cleanup
             if args.cleanup
             else exercise_stall
