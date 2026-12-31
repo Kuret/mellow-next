@@ -12,6 +12,7 @@ final class AppleProfile {
   // The newest address that no window has opened. It is never read back
   // from a Preview, so nothing from a previous profile can end up here.
   @ObservationIgnored private var incoming: String?
+  @ObservationIgnored private var waitingForDownload = false
 
   init(opener: @escaping @Sendable (URL?, Session?) throws -> Session) {
     self.opener = opener
@@ -58,6 +59,7 @@ final class AppleProfile {
   func preview(_ url: URL) {
     guard let link = webAddress(url: url.absoluteString) else { return }
     incoming = link.url
+    waitingForDownload = false
   }
 
   /// A Preview would close the Sync sheet and then stop the switch or end
@@ -68,6 +70,15 @@ final class AppleProfile {
     else { return }
     let window = browser.access?.isolated ?? browser
     guard !window.side.locked, !window.changingProfile, window.sheet != .sync else { return }
+    // Keep the staged file until Files has finished with it. Close password
+    // grants once on arrival, not on every frame while the link waits.
+    guard window.download?.phase != .ready else {
+      if !waitingForDownload {
+        waitingForDownload = true
+        browser.access?.close()
+      }
+      return
+    }
     incoming = nil
     window.incoming(url)
   }

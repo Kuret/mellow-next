@@ -3758,6 +3758,28 @@ private func exerciseReadyDownloads() async throws {
   await browser.drain()
   precondition(removed(second, at: secondPath))
 
+  // A link waits until the file is saved or cancelled, then opens once.
+  let profile = AppleProfile { _, _ in session }
+  profile.browser = browser
+  let (_, _, saving) = await offer()
+  let savingPath = try receive(saving)
+  try saving.finish()
+  let access = browser.access!
+  access.start(title: "Diary")
+  precondition(access.prompt != nil)
+  profile.preview(URL(string: "https://arrival.test/older")!)
+  profile.preview(URL(string: "https://arrival.test/")!)
+  profile.openIncoming()
+  precondition(access.prompt == nil && browser.preview == nil)
+  precondition(kept(saving, at: savingPath))
+  browser.dismissDownload(saving)
+  precondition(removed(saving, at: savingPath))
+  profile.openIncoming()
+  precondition(browser.preview?.url == "https://arrival.test/")
+  browser.dismissPreview(foreground: true)
+  profile.openIncoming()
+  precondition(browser.preview == nil)
+
   // A peer changes the address while the page has a draft.
   let (draft, _, third) = await offer()
   let thirdPath = try receive(third)
@@ -3769,7 +3791,7 @@ private func exerciseReadyDownloads() async throws {
   browser.hide(confirmed: true)
   precondition(removed(third, at: thirdPath))
   await browser.drain()
-  precondition(stops == 1 && replies.count == 5)
+  precondition(stops == 1 && replies.count == 6)
 }
 @MainActor
 private func exerciseSiteQuestions() async throws {
