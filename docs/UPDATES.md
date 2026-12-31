@@ -216,7 +216,7 @@ Before signing the update metadata, the [release tool](../scripts/release_androi
 
 ### Sign the Windows ZIP
 
-Set the four [release variables](#prepare-a-channel), choose `stable` and build a [personal Windows ZIP](BUILD.md#windows-and-macos) with both engines. Record the SHA-256 digest of `Mellow-Next-Windows.zip` on the build host. Keep it with the trusted build records, separate from the ZIP.
+Set the four [release variables](#prepare-a-channel), choose `stable` and build a [personal Windows ZIP](BUILD.md#windows-and-macos) with both engines. Leave `MELLOW_WITH_LADYBIRD` unset. The stable signing process excludes the experimental Ladybird helper and launcher. On the build host, record the SHA-256 digest of `Mellow-Next-Windows.zip`. Keep the digest with the trusted release records, separate from the ZIP.
 
 On Windows, use a private NTFS staging directory and the Windows SDK [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool). Your code signing certificate must be available in the current user’s Personal store. Export **only the public certificate** as a DER file. Set `$Certificate` to that file and `$SignTool` to the full path of `signtool.exe`. Supply the original ZIP digest in `$Digest`, the public update root in `$Root` and the HTTPS address of your RFC 3161 service in `$Timestamp`.
 
