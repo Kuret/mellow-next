@@ -267,7 +267,7 @@ async fn page(
         include_str!("probe.html")
             .replace(
                 "@icon",
-                if space.starts_with("store-") {
+                if has_storage_icon(&space) {
                     r#"<link rel="icon" type="image/png" href="/assets/@id/sample.png">"#
                 } else {
                     ""
@@ -292,11 +292,16 @@ fn engine_major(agent: &str) -> Option<u32> {
 fn script(body: &'static str) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "application/javascript")], body)
 }
+
+fn has_storage_icon(marker: &str) -> bool {
+    marker.starts_with("store-") || marker.starts_with("saved-")
+}
+
 async fn icon(
     State(v): State<Visits>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    if !v.marker(id)?.starts_with("store-") {
+    if !has_storage_icon(&v.marker(id)?) {
         return Err(StatusCode::NOT_FOUND);
     }
     Ok(([(header::CONTENT_TYPE, "image/png")], SAMPLE_ICON))
@@ -660,6 +665,7 @@ mod tests {
     async fn only_live_storage_checks_nominate_a_local_icon() {
         let run = Probe::start().await.unwrap();
         let (id, _) = run.storage(3);
+        let (saved, _) = run.saved_storage(1);
         let (ordinary, _) = run.open(false);
         let router = routes(run.visits.clone());
         let get = |path: String| {
@@ -667,7 +673,11 @@ mod tests {
                 .clone()
                 .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
         };
-        for (case, name, linked) in [(id, "store-3", true), (ordinary, "ordinary", false)] {
+        for (case, name, linked) in [
+            (id, "store-3", true),
+            (saved, "saved-1", true),
+            (ordinary, "ordinary", false),
+        ] {
             let path = format!("/assets/{case}/sample.png");
             let page = get(format!("/case/{case}/{name}")).await.unwrap();
             let html = axum::body::to_bytes(page.into_body(), 32 * 1024)
