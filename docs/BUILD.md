@@ -393,6 +393,16 @@ MELLOW_TEST_REOPEN=1 MELLOW_TEST_STARTS=20 cargo test --locked -p mellow-host --
 
 Times are in milliseconds from launch. The test records the helper version, loopback request, committed address, title, first matching pixels and a signal from the page script. After two seconds it asks the helper and renderer to reply independently. A launch that is still loading at eight seconds counts as a failure. The test keeps collecting results for up to 30 seconds. The test never reloads a stalled page.
 
+On Linux, [compare Gecko reopens of saved profiles](../crates/host/tests/web/saved_start.rs) with the packaged helper and its signed uBlock Origin extension. With `MELLOW_GECKO` set to the packaged helper, run the test in a network namespace with only loopback so filter updates cannot affect the result. It uses four pairs of saved profiles in a temporary directory. In each pair, the first visit ends as soon as the checks pass in one profile and after 75 seconds in the other. The test reopens each profile three times. It reports when the local site received the request and when the host first received a frame with the page color. Each visit must load an ordinary script, block an ad script and hide the ad slot.
+
+```sh
+test_bin=$(cargo test --offline --locked -p mellow-host --features extension-tests --test web --no-run --message-format=json |
+  jq -r 'select(.reason=="compiler-artifact" and .target.name=="web") | .executable // empty')
+bwrap --die-with-parent --unshare-net --unshare-pid --ro-bind / / --dev /dev --proc /proc \
+  --tmpfs /tmp --tmpfs /run --dir /tmp/home --setenv HOME /tmp/home --setenv TMPDIR /tmp \
+  "$test_bin" --ignored --exact saved_start::gecko_saved_start --nocapture
+```
+
 **Windows graphics** · Set `$env:MELLOW_ACCELERATED = "1"` in PowerShell before starting Mellow Next to let Chromium use a supported GPU for ordinary and passwordless isolated tabs. Set it to `"shared"` to try Direct3D 11 texture sharing as well. Unset it to use the saved setting. Set it to `"0"` to force software rendering. Preview and protected Spaces keep using software rendering. The shell still uses Direct3D for its own window.
 
 With sharing on, Chromium’s helper copies each [borrowed CEF texture](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/include/cef_render_handler.h) into a private texture before returning from the paint callback. GPUI imports that copy through a [shared handle](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/nf-dxgi1_2-idxgiresource1-createsharedhandle). Before either engine uses shared textures, a [disposable process](../crates/host/src/pipe/texture_probe.rs) sends a test pattern between two Direct3D devices and checks the pixels. If the process crashes, returns a failure or takes more than four seconds, both engines use the ordinary pixel path for the rest of the session. If Chromium and the shell use different GPUs, the shell can read the texture back on the source adapter. Set `MELLOW_GRAPHICS_TRACE=1` and capture standard error to log imports and fallbacks.
@@ -558,6 +568,9 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --reader
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --organize
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups --mixed --undo-on-peer
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups --stale-move
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --engine-inheritance
+scripts/desktop-lab.sh python3 scripts/browser-smoke.py --ubo-picker
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --linked
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --linked
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --linked-history
@@ -590,6 +603,10 @@ The `--linked-history` runs delay one engine’s page load and send Tab and Down
 
 The `--groups` runs select nonadjacent tabs and move them into a nested folder. They also check the order of the tabs and the shape of the split on the other device. Add `--undo-on-peer` to reopen the group from the second window. The first window should keep the draft from the original split.
 
+Run `--groups --stale-move` separately. One window leaves **Move to…** open while the other splits the tab or moves it into a folder. The first window must reject the old choice and accept a fresh one. `--groups` also checks **Split with…** after a peer swaps panes.
+
+Use `--engine-inheritance` with both Chromium and Gecko installed. The two windows check the global default, a Space default and a tab override through a move, reload and restart. In `--ubo-picker`, the uBlock Origin popup and element picker must affect only the focused Gecko pane. The adjacent page has a different host.
+
 The `--fullscreen` runs play a muted local video in a split, first on its own page and then in a frame from another origin. They check the compositor’s full-screen flag and the pixels at the screen edges during playback, then check that Escape or the player’s controls restore both panes. Opening a link in Preview should end full screen. Dismissing Preview should restore the split. On a second virtual display, the second window changes the address and then closes the tab during another video. Both actions should end full screen and leave the other pane loaded.
 
 The `--sidebar-timing` test needs Tesseract with English data. On a private relay with direct TLS, two browsers take turns renaming a tab. The test reads the result in each window and checks that a covered sidebar waits to reply and a stopped check sends nothing. Add `--mixed` to run the test with Gecko.
@@ -615,6 +632,8 @@ The `--engine-checks` test uses Tesseract and `wl-paste` on a private display. I
 The `--preedit` check uses a [test input method](../crates/wayland/examples/smoke-ime.rs) on the private Sway display. It composes Japanese text in a real page, converts a phrase, cancels a composition and commits a single Latin character. The test checks that the original field keeps the text when Finder opens and ignores a late result when focus returns to the page. Use `--mixed --preedit` for Gecko.
 
 The `--reader` check needs AT-SPI 2, PyGObject with Atspi and Gio, `gdbus` and `dbus-daemon`. The [test client](../scripts/reader_test.py) starts its own accessibility bus on the private display. It reads a page in a protected Space, activates a button, moves focus by keyboard and toggles a checkbox through AT-SPI. It also checks that the page disappears from the accessibility tree when you open Finder, switch Spaces or lock the Space. On Chromium and Gecko it then follows keyboard highlight in Finder, Settings, a folder menu and the tab menu, including Enter after the other device changes the tab menu. `--webkit --reader` and `--ladybird --reader` stop after the page checks. Use `--mixed --reader` for Gecko and `--webkit --reader` for WebKit.
+
+For Chromium and Gecko the reader also checks **Saving…** while a second SQLite connection holds the writer lock. It rejects a write, edits the retained draft and retries. The two windows must see exactly one successful edit. A live page changes its title and color during the wait. In a separate check, a peer renames a tab while the editor is open.
 
 The `--login` checks type made-up values into a [local practice page](../scripts/typing_test.py). CSS changes the background as each field receives the expected value. Both Windows and Linux check that input pauses on reload. Linux also switches focus between two windows and changes the address from the second window. The tests never open a password manager.
 
@@ -679,6 +698,8 @@ Two windows send ten edits per round. The pair changes each round. `--rtt-ms 150
 Use `--shared-10mbit` immediately after the trace filename to test a shared 10 Mbit/s connection. All clients and the relay share one 10 Mbit/s limit on loopback. The limit covers both directions together. This test adds 45 ms of delay per direction without random packet loss. Use separate runs for `--netem` and `--shared-10mbit`. Both apply only inside a temporary network namespace.
 
 The `--session-lock` checks need `dbus-daemon` and Python with PyGObject. A [test login manager](../scripts/session_lock_test.py) sends lock and sleep notifications on a private D-Bus socket. The test keeps the browser focused and checks that a protected page closes while an ordinary page stays open. It never locks the host or puts it to sleep.
+
+The test repeats with a protected Space in the background while an ordinary **New tab** save waits for the database. The protected page process must exit on lock or loss of focus before the write can finish.
 
 The [launcher](../scripts/hyprland-test.sh) runs the browsers and relay in a private network namespace. Give each timing run a new filename. If a browser trial fails, the launcher keeps the partial trace and tries to save a PNG of the private display beside it as `<trace>.failed.png`. For the [four-engine experiment](LADYBIRD.md#four-engines-in-one-window), set the same two variables and run `MELLOW_TEST_HYPRLAND=1 scripts/ladybird-window.sh`.
 
@@ -814,6 +835,16 @@ export MELLOW_TEST_RENDER_NODE=/dev/dri/renderD128
 scripts/hyprland-test.sh --timing "$out/stopped.jsonl" --clients 5 --engine Gecko --mix 2 --stall-renderer 12 --rtt-ms 150 --traffic
 ```
 
+### Time sync through a renderer restart
+
+On Linux, use `--restart-renderer` with `--mix`. In each round the test kills one of its own page helpers as it drops a tab into a split. It reloads one pane, then another window closes the other tab. Use the same setup as for a suspended helper.
+
+```sh
+scripts/hyprland-test.sh --timing "$out/restart.jsonl" --clients 5 --engine Gecko --mix 30 --restart-renderer --direct-tls --rtt-ms 150 --traffic
+```
+
+`with_kill` includes the kill signal and the drop in one timing interval. The helper can exit before the browser handles the drop. `during_start` covers edits whose measurements overlap the new helper before the first page request. `without_overlap` counts samples left out of those groups. A separate `recovery` record times the crash panel from the kill signal. It also times the page request and the first matching capture from the reload shortcut. Each reload uses a distinct page color. Screen captures give upper bounds. An unidentified crash panel has no time.
+
 ### Time Windows under Wine with Linux
 
 Use the [Windows and Linux timing test](../scripts/cross-timing.py) with the unpaired Windows desktop ZIP that contains `mellow-desktop.exe`. Install Wine, python-xlib and the [X11 test dependencies](#run-on-x11). The commands use the Linux release binaries from the sidebar test above. To test an extracted Linux package, set `MELLOW_BIN` to its directory and `MELLOW_CEF_OSR` to `"$MELLOW_BIN/cef/mellowcef"`, then omit `scripts/desktop-lab.sh`.
@@ -832,6 +863,21 @@ scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --clients 5 --dire
 Use `--check-replies` to test [the two-minute check](PERSONAL-SYNC.md#check-when-other-devices-draw-an-edit). Install Tesseract with English data. Each window adds one folder. The test reads the revision, reply count and **Slowest** from the sender’s **Check sync timing** view. It fails if any reply is missing. This trace measures the time from the start of the local save until the last reply, in milliseconds. Use the other tests for the delay before an edit becomes visible.
 
 The first window runs the Windows build in a new Wine prefix. One or four Linux windows join the same temporary relay. Each tab opens on one platform and closes on the other. The test samples all visible sidebars in one X11 capture, checks the engine and counts requests to the local page. The summary groups edits by sender and catch-up times by returning platform. For an offline upload, it reports the slowest visible sidebar on each platform. Each trace uses window 1 for Windows. These runs don’t measure native Windows graphics or a physical network.
+
+### Run the five-client handoff on Linux
+
+Use the Windows ZIP and X11 setup above. Build the [Swift](../scripts/test-swift.sh) and Kotlin test clients from the same checkout. Each handoff starts a temporary relay, two Linux browser windows, one Windows browser under Wine and two clients using the mobile bindings.
+
+```sh
+scripts/test-swift.sh
+android/gradlew -p android :app:prepareHandoff
+scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --handoff --clients 5 --direct-tls --rtt-ms 150 --trace "$out/handoff.jsonl"
+scripts/desktop-lab.sh python3 scripts/cross-timing.py "$win" --handoff-rotated --direct-tls --rtt-ms 150 --trace "$out/rotated.jsonl"
+```
+
+Install Tesseract with English data for the engine menu check. In the `--handoff` run, the window without Gecko must show that it is running Chromium and that the requested engine is Gecko. Use `--handoff-rotated` for one online round in which Swift opens the tab, Windows moves it, one Linux window renames it and the other closes it. Kotlin checks the tab after each step.
+
+Use Windows and Linux builds with Gecko and Chromium. The [test](../scripts/handoff_test.py) withholds Gecko from the second Linux window for the fallback check. It compares all five journals, checks which client made each edit and follows a pending Swift rename through reconnect. Use the [hardware run](HARDWARE.md#first-run-on-real-devices) to check native controls and visible timing.
 
 ### Time the original sync lab
 
