@@ -275,7 +275,7 @@ fn visit(
                 let observed = expected.observed(counters).inspect_err(|_| {
                     eprintln!(
                         "WebKit · slot={slot} visit={expected:?} page={} control={} ready={} \
-                         stored={} fresh={} restored={} reused_tab={} reused_session={} leaks={}",
+                         stored={} fresh={} restored={} reused_tab={} reused_session={} leaks={} {}",
                         counters.page,
                         counters.control,
                         counters.ready,
@@ -285,6 +285,7 @@ fn visit(
                         counters.reused_tab,
                         counters.reused_session,
                         counters.leaks,
+                        counters.storage_details(),
                     );
                 })?;
                 if observed && network.ready() {
