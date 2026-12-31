@@ -2108,7 +2108,7 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
         key("t", value=base + path)
         left.title(title + " · Mellow Next")
         left.pixel(shade)
-    menu(0, 0, "Survey")
+    menu(0, 1, "Survey")
     wait("nested folder before the journal", lambda: left.has_site_icon(198, 26))
     tap(2, "ctrl")
     left.title("Later address · Mellow Next")
