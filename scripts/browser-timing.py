@@ -1154,15 +1154,24 @@ def traffic_counters(relay, log):
 
 
 @contextmanager
-def observe_traffic(relay, root, stats, peers, rtt_ms):
+def observe_traffic(relay, root, stats, browsers, rtt_ms, *, author=False):
     if stats is None:
         yield
         return
     log = root / "relay"
-    start_in, start_out, active = traffic_counters(relay, log)
-    if active != peers:
+    # Each paired browser connects its history after the sidebar is online.
+    # The optional writer in mellow-lab only runs the sidebar client.
+    expected = 2 * browsers + int(author)
+
+    def initial_connections():
+        sample = traffic_counters(relay, log)
+        if sample[2] >= expected:
+            return sample
+
+    start_in, start_out, active = wait_for(initial_connections)
+    if active != expected:
         raise RuntimeError(
-            "Unexpected number of initial sync connections.", active, peers
+            "Unexpected number of initial sync connections.", active, expected
         )
     yield
     # Leave queued replies and receipts enough time to reach the relay
@@ -1331,7 +1340,7 @@ def trial(
         ):
             raise RuntimeError("Could not calibrate the empty browser sidebars.")
         observations.enter_context(
-            observe_traffic(relay, root, traffic, count + author, rtt_ms)
+            observe_traffic(relay, root, traffic, count, rtt_ms, author=author)
         )
         if uploads:
             return upload_trials(root, relay, templates, uploads, trace, metadata, sample)

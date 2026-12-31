@@ -368,7 +368,8 @@ def trial(root, args, trace, traffic):
                 metadata["direct_tls"] = True
             observations.enter_context(
                 timing["observe_traffic"](
-                    relay, root, traffic, args.clients + bool(args.resume or args.upload), args.rtt_ms
+                    relay, root, traffic, args.clients, args.rtt_ms,
+                    author=bool(args.resume or args.upload),
                 )
             )
             if args.check_replies:

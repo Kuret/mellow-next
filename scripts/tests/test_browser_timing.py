@@ -946,7 +946,7 @@ class TestBrowserTiming(unittest.TestCase):
 
     def test_traffic_counters_exclude_startup_and_include_reconnections(self):
         observe = timing["observe_traffic"]
-        samples = iter([(1000, 2000, 6), (1750, 6500, 9)])
+        samples = iter([(450, 900, 6), (1000, 2000, 11), (1750, 6500, 14)])
         stats = {}
         with (
             patch.dict(
@@ -954,7 +954,7 @@ class TestBrowserTiming(unittest.TestCase):
                 traffic_counters=lambda *_: next(samples),
             ),
             patch("time.sleep"),
-            observe(None, Path(), stats, 6, 150),
+            observe(None, Path(), stats, 5, 150, author=True),
         ):
             self.assertEqual(stats, {})
         self.assertEqual(
@@ -962,18 +962,38 @@ class TestBrowserTiming(unittest.TestCase):
             {
                 "to_relay": 750,
                 "from_relay": 4500,
-                "initial_connections": 6,
+                "initial_connections": 11,
                 "new_connections": 3,
             },
         )
 
+    def test_each_paired_window_connects_its_history_before_measurement(self):
+        observe = timing["observe_traffic"]
+        for browsers in (2, 5):
+            sockets = browsers * 2
+            samples = iter([(10, 15, browsers), (20, 35, sockets), (28, 54, sockets)])
+            stats = {}
+            with (
+                patch.dict(
+                    observe.__wrapped__.__globals__,
+                    traffic_counters=lambda *_, points=samples: next(points),
+                ),
+                patch("time.sleep"),
+                observe(None, Path(), stats, browsers, None),
+            ):
+                pass
+            self.assertEqual(stats["initial_connections"], sockets)
+            self.assertEqual(stats["new_connections"], 0)
+            self.assertEqual(stats["to_relay"], 8)
+            self.assertEqual(stats["from_relay"], 19)
+
     def test_reject_incomplete_traffic_samples(self):
         observe = timing["observe_traffic"]
         for initial, final in [
-            ((60, 120, 1), (80, 145, 2)),
-            ((60, 120, 2), (60, 145, 2)),
-            ((60, 120, 2), (80, 0, 2)),
-            ((60, 120, 2), (80, 145, 1)),
+            ((60, 120, 5), (80, 145, 5)),
+            ((60, 120, 4), (60, 145, 4)),
+            ((60, 120, 4), (80, 0, 4)),
+            ((60, 120, 4), (80, 145, 3)),
         ]:
             samples = iter([initial, final])
             with (
