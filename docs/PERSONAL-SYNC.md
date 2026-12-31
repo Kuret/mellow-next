@@ -142,6 +142,8 @@ If the server’s identity changes or part of its history disappears, Mellow Nex
 
 ### Sync your browsing history
 
+Upgrade the relay and keep the `mellow-rescue` tool from the same build before the new browsers start syncing visits. An older relay with 64 isolated or protected Spaces has no room for the visit stream. Tabs still sync, but history pauses.
+
 Linked devices share [new visits in ordinary Spaces](BROWSER.md#search-your-history), including repeated visits. They travel separately from sidebar changes. **Sync** can show **Live** for tabs while history is still connecting, waiting to sync or paused. A new device can show its tabs before all its visits are searchable. If history pauses, keep the profile and check that your devices and recovery tools are up to date.
 
 Clearing history removes synced visits from the list on each device with this update when it connects. An offline device can still show them until then. Check the clocks on devices that browse offline. Mellow uses visit times to distinguish older visits from new ones when a device reconnects after a clear. Encrypted records can remain in the relay log and backups.
@@ -285,7 +287,7 @@ On a trusted x64 or ARM64 Linux computer, run the following command from the rel
 ./mellow-rescue "$HOME/mellow-relay-01.sqlite" --check
 ```
 
-Enter the code and each protected Space’s password at the hidden prompts. `mellow-rescue` reads every encrypted edit and rebuilds the tab lists in memory. It prints a line such as `Verified 76 edits in 3 streams.` Ordinary Spaces share one stream. Each isolated Space adds another. This check works offline, leaves the backup unchanged and doesn’t use up the recovery code. A successful check can’t tell you whether another device has newer edits.
+Enter the recovery code and each protected Space’s password at the hidden prompts. `mellow-rescue` reads every encrypted edit and rebuilds the tab lists in memory. It prints a line such as `Verified 76 edits in 3 streams.` Ordinary Spaces share one stream for tabs. Each isolated or protected Space adds its own stream. Synced visits use one more stream. Older versions of `mellow-rescue` can’t check or restore backups that include that stream. This check works offline, leaves the backup unchanged and doesn’t use up the recovery code. A successful check can’t tell you whether another device has newer edits.
 
 ### Save a key for a protected Space
 
@@ -308,7 +310,7 @@ To restore, append `--space-key /media/private/space-1.key` to either restore co
 
 You need a trusted standalone backup, the recovery code that was active when you made the backup and the password or [key file](#save-a-key-for-a-protected-space) for every protected Space. Store the code separately from the database. If you replace or revoke a code, take a fresh backup. Older copies can still be opened with their original codes.
 
-Use the `mellow-rescue` tool supplied with this build or a compatible newer version. Older tools can’t restore backups that include synced visits. A restore brings back the visits in the backup, including any you cleared after taking it.
+Use the `mellow-rescue` tool supplied with this build or a compatible newer version. A restore brings back the visits in the backup, including any you cleared after taking it.
 
 1. Choose a new address or free port. For Tailscale, run `tailscale status --json | jq -r .Self.DNSName` on the new host. Omit the final dot when you enter the address below.
 2. On a **trusted x64 or ARM64 Linux computer**, run one command from the relay package. Replace the example address. Choose an output directory that does not exist.
