@@ -1,4 +1,4 @@
-//! Hold a name's revision while a mobile rename waits for the writer.
+//! Hold a name's revision from the time an editor opens until the writer saves it.
 //! These links are local to the open session and contain no names.
 use super::{EditScope, rename_space};
 use crate::{Action, LabError, Session, navigation::space_id};
@@ -79,32 +79,50 @@ impl RenameTicket {
 
 #[uniffi::export]
 impl Session {
-    /// Call on the UI thread when the editor opens, or at the latest before
-    /// queueing the save. This reads the snapshot without waiting for a write.
+    /// Call on the UI thread when the editor opens. This reads the
+    /// snapshot without waiting for a write.
     pub fn begin_rename(
         self: Arc<Self>,
         space: bool,
         target: String,
     ) -> Result<Arc<RenameTicket>, LabError> {
+        self.rename_field(space, &target).map(|(ticket, _)| ticket)
+    }
+}
+
+impl Session {
+    /// Fill the desktop editor from the same snapshot as its revision.
+    pub fn rename_field(
+        self: &Arc<Self>,
+        space: bool,
+        target: &str,
+    ) -> Result<(Arc<RenameTicket>, String), LabError> {
         // Subscribe first. A lock during this call must expire the ticket.
         let scope = EditScope {
-            session: Arc::downgrade(&self),
+            session: Arc::downgrade(self),
             scope: self.client.edit_scope(),
         };
         let id: Id = if space {
-            space_id(&target)?
+            space_id(target)?
         } else {
             target.parse().map_err(|_| LabError::Select)?
         };
         let snap = self.visible_snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
-        Ok(Arc::new(RenameTicket {
+        let prior = revision(model, space, id)?;
+        let name = if space {
+            model.spaces[&id].name.value.clone()
+        } else {
+            model.nodes[&id].label().to_owned()
+        };
+        let ticket = Arc::new(RenameTicket {
             scope,
             space,
             id,
-            prior: revision(model, space, id)?,
+            prior,
             order: self.renames.order.fetch_add(1, Ordering::Relaxed),
-        }))
+        });
+        Ok((ticket, name))
     }
 }
 

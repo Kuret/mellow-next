@@ -389,7 +389,7 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
-        if self.field.saving {
+        if self.field.saving || (self.field.rename.is_some() && e.is_held && keyname == "enter") {
             cx.stop_propagation();
             return;
         }

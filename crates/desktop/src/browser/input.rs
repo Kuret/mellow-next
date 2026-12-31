@@ -8,6 +8,8 @@ pub(super) struct Field {
     pub tab: String,
     /// A peer can move the selected page to another Space while New tab is open.
     pub new_tab_space: Option<String>,
+    pub rename: Option<Arc<mellow_session::RenameTicket>>,
+    pub current_name: Option<String>,
     /// A submitted name is waiting for the session writer. The text stays
     /// here until the save succeeds. Closing the editor clears this.
     pub saving: bool,
@@ -24,6 +26,8 @@ impl Default for Field {
             line: Line::default(),
             tab: String::new(),
             new_tab_space: None,
+            rename: None,
+            current_name: None,
             saving: false,
             dragging: false,
             image: None,

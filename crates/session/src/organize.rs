@@ -75,17 +75,6 @@ impl EditScope {
     }
 }
 
-pub struct PreparedRename {
-    scope: EditScope,
-    command: Command,
-}
-
-impl PreparedRename {
-    pub fn save(self) -> Result<(), LabError> {
-        self.scope.save(self.command).map(|_| ())
-    }
-}
-
 impl Session {
     pub(super) fn ordinary_edit_scope(self: &Arc<Self>) -> Result<EditScope, LabError> {
         if self.is_isolated() {
@@ -95,23 +84,6 @@ impl Session {
             session: Arc::downgrade(self),
             scope: self.client.edit_scope(),
         })
-    }
-
-    pub fn prepare_ordinary_rename(
-        self: &Arc<Self>,
-        space: bool,
-        target: String,
-        title: String,
-    ) -> Result<PreparedRename, LabError> {
-        let scope = self.ordinary_edit_scope()?;
-        let snap = self.client.snapshot();
-        let model = snap.model.as_ref().ok_or(LabError::Locked)?;
-        let command = if space {
-            rename_space(model, space_id(&target)?, &title)?
-        } else {
-            crate::sidebar::build(model, crate::Action::Rename, &target, title)?.1
-        };
-        Ok(PreparedRename { scope, command })
     }
 }
 
@@ -380,7 +352,7 @@ mod tests {
     use crate::Action;
 
     #[test]
-    fn prepared_renames_use_the_submitted_field_revision() {
+    fn editor_renames_use_the_opening_field_revision() {
         let dir = tempfile::tempdir().unwrap();
         let s = Arc::new(Session::desktop(dir.path(), None).unwrap());
         let home = s.sidebar().space_id;
@@ -390,14 +362,12 @@ mod tests {
         let tab = s.open_url(home, "https://study.test/".into()).unwrap().id;
         let space = s.create_space("Work".into()).unwrap();
         for (is_space, id) in [(false, folder), (false, tab), (true, space)] {
-            let prepare = |title: &str| {
-                s.prepare_ordinary_rename(is_space, id.clone(), title.into())
-                    .unwrap()
-            };
-            let stale = prepare("Old");
-            let current = prepare("  Submitted  ");
+            let (stale, original) = s.rename_field(is_space, &id).unwrap();
+            let (current, name) = s.rename_field(is_space, &id).unwrap();
+            assert_eq!(name, original);
             s.create_space("Unrelated".into()).unwrap();
-            current.save().unwrap();
+            current.save("  Submitted  ".into()).unwrap();
+            assert_eq!(s.rename_field(is_space, &id).unwrap().1, "Submitted");
             let snap = s.client.snapshot();
             let model = snap.model.as_ref().unwrap();
             let id: Id = id.parse().unwrap();
@@ -407,7 +377,10 @@ mod tests {
                 &model.nodes[&id].title.value
             };
             assert_eq!(title, "Submitted");
-            assert!(matches!(stale.save(), Err(LabError::Save)));
+            assert!(matches!(
+                stale.save("Old".into()),
+                Err(LabError::NameChanged)
+            ));
             let after = s.client.snapshot();
             assert_eq!(after.pending, snap.pending);
             assert_eq!(after.last_edit, snap.last_edit);
@@ -434,8 +407,8 @@ mod tests {
         };
 
         for (is_space, id) in [(false, folder), (false, tab), (true, space)] {
-            let prepare = || s.prepare_ordinary_rename(is_space, id.clone(), "Later".into());
-            let queued = prepare().unwrap();
+            let prepare = || s.rename_field(is_space, &id);
+            let (queued, _) = prepare().unwrap();
             if is_space {
                 s.remove_space(id.clone()).unwrap();
                 assert!(matches!(
@@ -453,37 +426,16 @@ mod tests {
             }
             let saved = journal_rows();
             let before = s.client.snapshot();
-            assert!(matches!(queued.save(), Err(LabError::Save)));
+            let error = queued.save("Later".into()).unwrap_err();
+            assert!(matches!(
+                (is_space, error),
+                (true, LabError::Space) | (false, LabError::Select)
+            ));
             let after = s.client.snapshot();
             assert_eq!(journal_rows(), saved);
             assert_eq!(after.pending, before.pending);
             assert_eq!(after.conflicts, before.conflicts);
         }
-    }
-
-    #[test]
-    fn prepared_renames_expire_on_lock_or_session_drop() {
-        let dir = tempfile::tempdir().unwrap();
-        let s = Arc::new(Session::desktop(dir.path(), None).unwrap());
-        let prepare = |session: &Arc<Session>| {
-            session.prepare_ordinary_rename(true, String::new(), "Later".into())
-        };
-        let child = s.create_isolated("Private".into()).unwrap();
-        assert!(prepare(&child).is_err());
-        drop(child);
-        let locked = prepare(&s).unwrap();
-        let stale = prepare(&s).unwrap();
-        s.lock().unwrap();
-        assert!(prepare(&s).is_err());
-        assert!(locked.save().is_err());
-        s.unlock().unwrap();
-        let fresh = prepare(&s).unwrap();
-        assert!(stale.save().is_err());
-        fresh.save().unwrap();
-        let retired = prepare(&s).unwrap();
-        drop(s);
-        let _reopened = Session::desktop(dir.path(), None).unwrap();
-        assert!(retired.save().is_err());
     }
 
     #[test]

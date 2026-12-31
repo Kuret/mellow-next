@@ -4337,6 +4337,73 @@ def exercise_pending_rename(reader, left, right, root, old):
     )
 
 
+def exercise_open_rename(reader, left, right, root, old):
+    # The peer renames the tab while this window's rename editor is open.
+    # Enter on that editor must not replace a name it never showed.
+    app = " · Mellow Next"
+    draft, suffix = old[:4], old[4:]
+    theirs = "Tern notes"
+    entry = "Rename tab or folder"
+    (sender,) = (root / "db-1").glob("*.sqlite")
+    (peer,) = (root / "db-2").glob("*.sqlite")
+
+    def saving(nodes):
+        return any(
+            name == SAVING and bits & (1 << reader.showing) for name, _, bits in nodes
+        )
+
+    def editors(count):
+        return lambda nodes: not saving(nodes) and count == sum(
+            name == entry and kind == reader.roles.ENTRY for name, kind, _ in nodes
+        )
+
+    def settled():
+        ours, others = journal_ops(sender), journal_ops(peer)
+        return ours == others and ours
+
+    left.focus()
+    checked("wtype", "-s", "150", "-k", "F2")
+    reader.control(entry, reader.roles.ENTRY, reader.focused)
+    checked("wtype", "-d", "20", draft, "-s", "90")
+    wait("earlier edits in both journals", settled)
+    before = journal_ops(sender, own=True)
+    peer_before = journal_ops(peer, own=True)
+
+    right.focus()
+    checked("wtype", "-s", "150", "-k", "F2")
+    reader.wait(editors(2))
+    checked("wtype", "-d", "20", theirs, "-s", "90", "-k", "Return")
+    right.title(theirs + app)
+    left.title(theirs + app)
+    reader.wait(editors(1))
+    assert len(journal_ops(peer, own=True) - peer_before) == 1
+    assert journal_ops(sender, own=True) == before
+    held = wait_for(settled)
+
+    left.focus()
+    reader.control(entry, reader.roles.ENTRY, reader.focused)
+    checked("wtype", "-k", "Return")
+    reader.control("Current name · " + theirs, reader.roles.STATUS_BAR, reader.showing)
+    reader.wait(editors(1), seconds=3)
+    reader.control(entry, reader.roles.ENTRY, reader.focused)
+    titles = [window.get()["name"] for window in (left, right)]
+    assert titles == [theirs + app] * 2, titles
+    assert journal_ops(sender) == journal_ops(peer) == held, "A stale rename was saved."
+
+    # Appending only the suffix proves the draft stayed. This Enter is a retry.
+    checked("wtype", "-k", "End", "-s", "80", "-d", "20", suffix, "-s", "90", "-k", "Return")
+    left.title(old + app)
+    right.title(old + app)
+    reader.wait(editors(0))
+    wait("the retry in both journals", settled)
+    assert len(journal_ops(sender, own=True) - before) == 1
+    assert len(journal_ops(peer, own=True) - peer_before) == 1
+    print(
+        "A rename editor kept its draft when the peer renamed the tab. Its first "
+        "Enter saved nothing, and a second one restored the name."
+    )
+
+
 def exercise_page_event(reader, left, requests, turn, saving, deadline):
     # The page behind a waiting editor changes its title. Recording that title
     # needs the same journal, and must not stop the window until it is free.
@@ -4622,6 +4689,7 @@ def exercise_sidebar_reader(reader, left, right, base, root, requests, turn):
     key("1")
     right.title("Lake journal · Mellow Next")
     exercise_pending_rename(reader, left, right, root, "Lake journal")
+    exercise_open_rename(reader, left, right, root, "Lake journal")
     left.focus()
     tab_menu()
     checked("wtype", "-k", "End", "-s", "80", "-k", "Up")

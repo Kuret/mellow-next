@@ -50,7 +50,7 @@ pub use filter_check::{FilterOutcome, FilterReport};
 mod layout;
 pub use layout::{Layout, PanePair, Region, SplitEdge, split_edge};
 mod organize;
-pub use organize::{DropTarget, PreparedRename, RenameTicket, TabMatch, TabPick};
+pub use organize::{DropTarget, RenameTicket, TabMatch, TabPick};
 mod navigation;
 pub use navigation::{
     Address, DownloadDetails, PreparedNewTab, Visit, address, blocked_request, download_details,

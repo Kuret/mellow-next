@@ -1,15 +1,15 @@
 use super::*;
-use mellow_session::{LabError, PreparedNewTab, PreparedRename};
+use mellow_session::{LabError, PreparedNewTab, RenameTicket};
 
 enum FieldWrite {
-    Rename(PreparedRename),
+    Rename(Arc<RenameTicket>, String),
     NewTab(String, PreparedNewTab),
 }
 
 impl FieldWrite {
     fn save(self) -> Result<Option<(String, Visit)>, LabError> {
         match self {
-            Self::Rename(edit) => edit.save().map(|()| None),
+            Self::Rename(ticket, title) => ticket.save(title).map(|()| None),
             Self::NewTab(space, edit) => edit.save().map(|visit| Some((space, visit))),
         }
     }
@@ -52,19 +52,28 @@ impl Browser {
             self.composition.abandon(None);
             self.compose_page(Web::FinishComposition, w, cx);
         }
+        let mut rename = None;
         let initial = match &kind {
             Sheet::Go => self.url(),
-            Sheet::Rename(id) => self.row(id).map(|r| r.title.clone()).unwrap_or_default(),
-            Sheet::RenameSpace(id) => self
-                .sidebar
-                .spaces
-                .iter()
-                .find(|s| &s.id == id)
-                .map(|s| s.name.clone())
-                .unwrap_or_default(),
+            Sheet::Rename(id) | Sheet::RenameSpace(id) => {
+                match self
+                    .core
+                    .rename_field(matches!(&kind, Sheet::RenameSpace(_)), id)
+                {
+                    Ok((ticket, name)) => {
+                        rename = Some(ticket);
+                        name
+                    }
+                    Err(error) => {
+                        self.tell(error.to_string());
+                        return;
+                    }
+                }
+            }
             _ => String::new(),
         };
         self.dismiss();
+        self.field.rename = rename;
         if matches!(kind, Sheet::New) && self.preview.is_none() {
             self.field.new_tab_space = Some(self.sidebar.space_id.clone());
         }
@@ -355,17 +364,16 @@ impl Browser {
                 .core
                 .perform(Edit::NewFolder, self.sidebar.space_id.clone(), text)
                 .map(|_| ()),
-            Sheet::Rename(id) | Sheet::RenameSpace(id) if !self.core.is_isolated() => {
-                let space = matches!(self.editing, Some(Sheet::RenameSpace(_)));
-                let write = self
-                    .core
-                    .prepare_ordinary_rename(space, id, text)
-                    .map(FieldWrite::Rename);
-                self.save_field(write, w, cx);
-                return;
+            Sheet::Rename(_) | Sheet::RenameSpace(_) => {
+                let Some(ticket) = self.field.rename.clone() else {
+                    return;
+                };
+                if !self.core.is_isolated() {
+                    self.save_field(Ok(FieldWrite::Rename(ticket, text)), w, cx);
+                    return;
+                }
+                ticket.save(text)
             }
-            Sheet::Rename(id) => self.core.perform(Edit::Rename, id, text).map(|_| ()),
-            Sheet::RenameSpace(id) => self.core.rename_space(id, text),
             Sheet::NewIsolated => {
                 self.open_isolated(None, text, cx);
                 return;
@@ -381,8 +389,23 @@ impl Browser {
                 self.dismiss();
                 self.update_side(cx);
             }
-            Err(e) => self.tell(e.to_string()),
+            Err(e) => self.field_error(e),
         }
+    }
+
+    fn field_error(&mut self, error: LabError) {
+        // Keep the draft and show the name a deliberate retry would replace.
+        // Another change before the retry must prompt another review.
+        if matches!(error, LabError::NameChanged)
+            && let Some(Sheet::Rename(id) | Sheet::RenameSpace(id)) = &self.editing
+            && let Ok((ticket, name)) = self
+                .core
+                .rename_field(matches!(&self.editing, Some(Sheet::RenameSpace(_))), id)
+        {
+            self.field.rename = Some(ticket);
+            self.field.current_name = Some(name);
+        }
+        self.tell(error.to_string());
     }
 
     /// The session writer can be busy with an incoming batch. Wait for it
@@ -425,7 +448,7 @@ impl Browser {
                         this.dismiss();
                         this.update_side(cx);
                     }
-                    Err(error) => this.tell(error.to_string()),
+                    Err(error) => this.field_error(error),
                 }
                 cx.notify();
             });
@@ -566,6 +589,18 @@ impl Browser {
                         .into_any_element()
                     }),
             );
+        if let Some(name) = &self.field.current_name {
+            let label = format!("Current name · {name}");
+            panel = panel.child(
+                caption(label.clone(), p.sub)
+                    .id("rename-review")
+                    .role(Role::Status)
+                    .aria_label(label)
+                    .px(px(18.))
+                    .pb(px(16.))
+                    .truncate(),
+            );
+        }
         if matches!(kind, Sheet::NewIsolated) {
             panel = panel.child(
                 div()
