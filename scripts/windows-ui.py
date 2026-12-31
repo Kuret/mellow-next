@@ -96,6 +96,14 @@ def prepare(files, archive, root, scale, system_wine=False, compositor=False, ub
         with ZipFile(archive) as source:
             # Only ordinary local builds. Never join a configured trial.
             source.extract("mellow-desktop.exe", folder)
+            # Keep the actual engine menu order in a combined package.
+            # Native CI launches Ladybird. Wine can still verify discovery.
+            if ubo and "mellow-ladybird-browser.exe" in source.namelist():
+                packaging = runpy.run_path(ROOT / "scripts/windows-zip.py")
+                packaging["verify_ladybird_archive"](source, source.read("mellow-desktop.exe"))
+                source.extract("mellow-ladybird-browser.exe", folder)
+                for name in packaging["LADYBIRD"]["RUNTIME"]:
+                    source.extract("ladybird/" + name, folder)
         if files:
             system = prefix / "drive_c/windows/system32"
             if system.resolve() != system.absolute():
@@ -580,9 +588,10 @@ def check_window(options, start, env, root):
             shade("BLUE")
             enter(base + "/article?state")
             shade("GREEN")
-            # Wine extracts the Chromium pair and Gecko. WebKit is listed
-            # for other devices, and Ladybird requires native Windows.
-            engine(4)
+            # Inherit, Chromium, Gecko, WebKit and optionally Ladybird
+            # precede the extension build.
+            ladybird = Path(env["WINEPREFIX"]) / "drive_c/Mellow/ladybird/bin/ladybird.exe"
+            engine(5 if ladybird.is_file() else 4)
             shade("PLUM")
             enter("> logger")
             wait_for(logger, 20)
