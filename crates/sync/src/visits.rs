@@ -13,6 +13,7 @@ use unicode_normalization::UnicodeNormalization;
 #[derive(Default)]
 pub(crate) struct Signal {
     revision: AtomicU64,
+    local_clears: AtomicU64,
     pub(crate) outgoing: tokio::sync::Notify,
     pub(crate) online: AtomicBool,
     pub(crate) paused: AtomicBool,
@@ -27,6 +28,14 @@ impl Signal {
         self.changed();
         self.outgoing.notify_one();
     }
+}
+
+/// Captured when a local document commits, before its subresources finish.
+/// A pending visit never needs a plaintext or provisional row on disk.
+pub struct VisitStart {
+    scope: tokio::sync::watch::Receiver<()>,
+    local_clears: u64,
+    micros: i64,
 }
 
 pub struct VisitQuery(Vec<String>);
@@ -96,6 +105,52 @@ impl Client {
         Ok(id)
     }
 
+    pub fn begin_visit(&self) -> Result<VisitStart> {
+        ensure!(self.shared.parent.is_none());
+        let db = self
+            .shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        Ok(VisitStart {
+            scope: self.edit_scope(),
+            local_clears: self.shared.visits.local_clears.load(Ordering::Acquire),
+            micros: db.visit_time()?,
+        })
+    }
+
+    pub fn finish_visit(
+        &self,
+        start: VisitStart,
+        url: String,
+        title: String,
+    ) -> Result<Option<Id>> {
+        ensure!(self.shared.parent.is_none());
+        let mut db = self
+            .shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        // A local clear must always win, even if the device clock went
+        // backwards during the load. Remote clears use the visit's time.
+        if !start.scope.same_channel(&self.edit_scope())
+            || start.scope.has_changed()?
+            || self.shared.visits.local_clears.load(Ordering::Acquire) != start.local_clears
+        {
+            return Ok(None);
+        }
+        let id = db.add_visit_at(
+            url,
+            title,
+            self.visit_task.get().is_some(),
+            Some(start.micros),
+        )?;
+        if id.is_some() {
+            self.shared.visits.edited();
+        }
+        Ok(id)
+    }
+
     pub fn retitle_visit(&self, id: Id, title: String) -> Result<()> {
         ensure!(self.shared.parent.is_none());
         let mut db = self
@@ -117,6 +172,10 @@ impl Client {
             .lock()
             .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
         db.clear_visits(also_local, self.visit_task.get().is_some())?;
+        self.shared
+            .visits
+            .local_clears
+            .fetch_add(1, Ordering::Release);
         self.shared.visits.edited();
         Ok(())
     }

@@ -176,20 +176,47 @@ impl Replica {
         Ok(result)
     }
 
+    pub(crate) fn visit_time(&self) -> Result<i64> {
+        self.read_local::<Progress>(PROGRESS)?.record(now()?)
+    }
+
     pub(crate) fn add_visit(&mut self, url: String, title: String, paired: bool) -> Result<Id> {
+        self.add_visit_at(url, title, paired, None)?
+            .context("Missing visit.")
+    }
+
+    pub(crate) fn add_visit_at(
+        &mut self,
+        url: String,
+        title: String,
+        paired: bool,
+        started: Option<i64>,
+    ) -> Result<Option<Id>> {
         let item = self.visit_write(|db, progress| {
+            let micros = match started {
+                Some(at) if at <= progress.cleared => return Ok(None),
+                Some(at) => {
+                    // A faster tab may have finished first. Keep both visits
+                    // in the order they were opened.
+                    progress.local = progress.local.max(at);
+                    progress.latest = progress.latest.max(at);
+                    at
+                }
+                None => progress.record(now()?)?,
+            };
             let item = VisitRecord {
                 id: Id::new_v4(),
-                micros: progress.record(now()?)?,
+                micros,
                 url,
                 title,
             };
             db.put_visit(&item, paired, 0)?;
-            Ok(item)
+            Ok(Some(item))
         })?;
+        let Some(item) = item else { return Ok(None) };
         let id = item.id;
         self.index_change(item, 0);
-        Ok(id)
+        Ok(Some(id))
     }
 
     fn index_change(&mut self, item: VisitRecord, seq: Seq) {

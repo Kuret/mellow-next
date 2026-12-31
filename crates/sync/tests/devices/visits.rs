@@ -108,22 +108,35 @@ async fn a_clear_catches_older_offline_visits_without_discarding_newer_ones() {
     for n in 2..80 {
         visit(b, n);
     }
+    let slow = b.begin_visit().unwrap();
     a.clear_visits(2..=3).unwrap();
     matching(a, &[]).await;
     let keep = visit(b, 80);
+    let current = b.begin_visit().unwrap();
     b.set_online(true);
     matching(b, &[keep]).await;
     matching(a, &[keep]).await;
+    let finish = |start| {
+        b.finish_visit(start, "https://example.test/slow".into(), "Walking".into())
+            .unwrap()
+    };
+    assert_eq!(finish(slow), None);
+    let newer = finish(current).unwrap();
+    matching(a, &[newer, keep]).await;
+    let interrupted = b.begin_visit().unwrap();
     b.lock().unwrap();
+    assert!(b.begin_visit().is_err());
     assert!(b.visits(&VisitQuery::new(""), None, 10, false).is_err());
     assert!(
         b.record_visit("https://example.test/".into(), "hidden".into())
             .is_err()
     );
     let last = visit(a, 81);
-    matching(a, &[last, keep]).await;
+    matching(a, &[last, newer, keep]).await;
     b.unlock(Key::decode(&phone.profile.key).unwrap()).unwrap();
-    matching(b, &[last, keep]).await;
+    assert_eq!(finish(interrupted), None);
+    assert_eq!(finish(a.begin_visit().unwrap()), None);
+    matching(b, &[last, newer, keep]).await;
     let stream = Stream {
         server: desktop.profile.binding.stream.server,
         scope: Id::new_v4(),
@@ -131,6 +144,7 @@ async fn a_clear_catches_older_offline_visits_without_discarding_newer_ones() {
     };
     let child = desktop.child(&dir, stream, &Key::generate().encode()).await;
     assert!(child.enable_visit_sync(&desktop.profile).is_err());
+    assert!(child.begin_visit().is_err());
     assert!(
         child
             .record_visit("https://example.test/".into(), "hidden".into())
