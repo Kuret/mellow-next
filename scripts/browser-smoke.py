@@ -7823,7 +7823,7 @@ def exercise_session_lock(root, mixed):
         with login(root) as session:
             first = launch(1)
             wait("first window", lambda: len(windows(APP_ID)) == 1)
-            launch(2)
+            second = launch(2)
             wait("peer window", lambda: len(windows(APP_ID)) == 2)
             left = Window(first)
             left.focus()
@@ -7936,6 +7936,48 @@ def exercise_session_lock(root, mixed):
             session.lock()
             locked()
             print("After the login manager restarted, the browser found the display session.")
+
+            # An ordinary New tab that waits for the journal must not delay
+            # the lock of a protected Space parked in the same window.
+            (journal,) = (root / "db-1").glob("*.sqlite")
+            right = Window(second)
+
+            def parked_closes(leave):
+                unlock()
+                key("Page_Up", shift=True)
+                left.title("Lake journal · Mellow Next")
+                assert renderer_children(first, binary) - earlier
+                saved = journal_ops(journal, own=True)
+                with busy_journal(journal):
+                    deadline = time.monotonic() + HELD_LIMIT
+                    key("t", value=base + "/ridge")
+                    time.sleep(0.3)
+                    assert journal_ops(journal, own=True) == saved
+                    left.title("Lake journal · Mellow Next")
+                    leave()
+                    while renderer_children(first, binary) != earlier:
+                        assert time.monotonic() < deadline, (
+                            "A parked protected page outlived the lock "
+                            "while New tab was saving."
+                        )
+                        time.sleep(0.05)
+                    # The lock must not have dropped or committed the edit.
+                    assert journal_ops(journal, own=True) == saved
+                left.focus()
+                left.title("Marble Ridge · Mellow Next")
+                assert renderer_children(first, binary) == earlier
+                # The locked Space is gone from the cycle, even after the
+                # ordinary save completes and the window gets focus back.
+                key("Page_Down", shift=True)
+                time.sleep(0.25)
+                left.title("Marble Ridge · Mellow Next")
+                assert renderer_children(first, binary) == earlier
+                key("w")
+                left.title("Lake journal · Mellow Next")
+
+            parked_closes(session.lock)
+            parked_closes(right.focus)
+            print("A waiting New tab did not keep a parked protected Space open.")
 
 
 def exercise_protected(root, mixed):
