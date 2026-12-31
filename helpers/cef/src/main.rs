@@ -1,3 +1,5 @@
+#[cfg(any(test, target_os = "macos"))]
+mod bundle;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(not(target_os = "windows"))]

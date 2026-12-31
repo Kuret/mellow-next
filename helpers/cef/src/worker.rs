@@ -929,6 +929,8 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         // without an expiry time session-only on both storage modes.
         cache_path: CefString::from(store.as_deref().unwrap_or_default()),
         windowless_rendering_enabled: 1,
+        #[cfg(target_os = "macos")]
+        main_bundle_path: CefString::from(crate::mac::bundle()?.as_str()),
         log_severity: if probe.is_some() {
             LogSeverity::ERROR
         } else {

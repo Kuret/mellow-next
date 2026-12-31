@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use cef::{
     application_mac::{CefAppProtocol, CrAppControlProtocol, CrAppProtocol},
     library_loader::LibraryLoader,
@@ -72,6 +72,14 @@ pub fn setup() -> Result<LibraryLoader> {
         "Unexpected application class."
     );
     Ok(loader)
+}
+
+pub fn bundle() -> Result<String> {
+    let binary = std::env::current_exe()?.canonicalize()?;
+    crate::bundle::containing(&binary)
+        .and_then(|path| path.to_str())
+        .map(str::to_owned)
+        .context("Start Chromium from its own app bundle.")
 }
 
 /// Finish the AppKit launch that `NSApplication::run` would otherwise perform.
