@@ -379,13 +379,26 @@ struct BindingSmoke {
       return side
     }
 
-    func checkPublic(_ home: Sidebar, privateID: String) {
+    func checkPublic(_ home: Sidebar, privateID: String? = nil) {
       precondition(root.protectedSpaces() == [entry] && entry.label == "Protected Space 1")
       precondition(home.spaceName != name)
       precondition(home.spaces.allSatisfy { $0.id != entry.id && $0.name != name })
       precondition(root.findTabs(space: "", query: "ferry-ledger.test", limit: 10).isEmpty)
       precondition(root.findTabs(space: "", query: name, limit: 10).isEmpty)
-      precondition(root.currentVisit(tab: privateID) == nil)
+      if let privateID { precondition(root.currentVisit(tab: privateID) == nil) }
+    }
+
+    // The creator is already unlocked. A newly linked device only gets the
+    // numbered entry until someone opens this Space on that device.
+    if late {
+      checkPublic(read(root, [publicAnchor]))
+      do {
+        _ = try root.openProtected(
+          ticket: root.beginProtected(), space: entry.id, password: "a different test password")
+        preconditionFailure()
+      } catch LabError.SpacePassword {
+        checkPublic(read(root, [publicAnchor]))
+      }
     }
 
     // The old handle stays alive throughout the handoff and is released before reopening.
