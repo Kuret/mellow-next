@@ -18,6 +18,7 @@ pub use capture::{Capture, CaptureStage};
 mod dialog;
 mod download;
 mod health;
+mod holding;
 pub use download::{Download, Publication};
 mod inspector;
 mod login;
@@ -124,6 +125,11 @@ pub struct Page {
     started: Instant,
     replacement: Option<switching::Switch>,
     declined: switching::Declined,
+    /// Engine events from the first one that needs the session writer, in
+    /// arrival order, while that writer is busy. They leave with the page.
+    held: holding::Held,
+    /// A reconcile was put off and has to follow the replay.
+    stale: bool,
 }
 
 /// Tied to one live document, including same-URL reloads. A menu owns
@@ -559,6 +565,8 @@ impl Page {
             health: health::Health::default(),
             replacement: None,
             declined: Default::default(),
+            held: Default::default(),
+            stale: false,
             engine,
             version: String::new(),
         }
@@ -702,6 +710,7 @@ impl Page {
     pub fn guard_edits(&self) -> bool {
         self.document.dirty
             || self.document.address_unsaved()
+            || !self.held.events.is_empty()
             || self.host.as_ref().is_some_and(|host| {
                 host.has_pending_edit() || self.pending_input.active(Instant::now())
             })
@@ -719,7 +728,13 @@ impl Page {
             && (!self.document.detached() || self.document.was_replaced())
     }
 
+    /// A held address or edit has to reach the document before a peer
+    /// change can replace it.
     pub fn reconcile(&mut self, core: &Session) -> Change {
+        if !self.held.events.is_empty() {
+            self.stale = true;
+            return Change::Unchanged;
+        }
         match self.document.reconcile(core) {
             Change::Retire if self.document.detached() && self.guard_edits() => Change::Preserve,
             change => change,
@@ -737,6 +752,11 @@ impl Page {
                 .host
                 .as_ref()
                 .is_some_and(|host| host.restart_stalled())
+    }
+
+    /// True once after a reconcile was put off, so the caller repeats it.
+    pub fn reconcile_due(&mut self) -> bool {
+        std::mem::take(&mut self.stale)
     }
 
     fn accepts_page_request(&self) -> bool {
@@ -829,6 +849,15 @@ impl Page {
         if self.question.is_some()
             || self.upload.is_some()
             || self.stalled().is_some()
+            || (self.held.between
+                && !matches!(
+                    action,
+                    WebAction::Click { down: false, .. }
+                        | WebAction::Key { down: false, .. }
+                        | WebAction::Leave
+                        | WebAction::Focus(false)
+                        | WebAction::CancelComposition
+                ))
             || !self.text_focus.accepts(&action)
         {
             return;
@@ -925,7 +954,15 @@ impl Page {
         ));
     }
     pub fn input(&mut self, input: Input) {
-        if self.question.is_some() || self.upload.is_some() || self.stalled().is_some() {
+        if self.question.is_some()
+            || self.upload.is_some()
+            || self.stalled().is_some()
+            || (self.held.between
+                && !matches!(
+                    input,
+                    Input::Key(_, false) | Input::Button(_, false) | Input::Resize(_)
+                ))
+        {
             return;
         }
         if let Some(host) = &mut self.host {
@@ -948,6 +985,10 @@ impl Page {
         self.drop_download();
         self.close_inspector();
         self.clear(cx);
+        // A page that outlives its engine still owes the row what it showed.
+        let mut owed = std::mem::take(&mut self.held).events;
+        owed.retain(|e| matches!(e, WebEvent::Address { .. } | WebEvent::Title { .. }));
+        self.held.events = owed;
         #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
         self.native.take();
         if let Some(host) = self.host.take() {
@@ -958,9 +999,21 @@ impl Page {
         }
     }
 
-    fn poll_current(&mut self, core: &Session, out: &mut Vec<Signal>, cx: &mut App) -> bool {
+    fn poll_current(
+        &mut self,
+        core: &Session,
+        hold: bool,
+        out: &mut Vec<Signal>,
+        cx: &mut App,
+    ) -> bool {
         self.advance_native();
-        let Some(host) = &self.host else { return false };
+        let Some(host) = &self.host else {
+            if hold || self.held.events.is_empty() {
+                return false;
+            }
+            let owed = std::mem::take(&mut self.held).events;
+            return self.apply(core, owed, None, out, cx);
+        };
         if let Some(error) = host.error() {
             if self.download.is_some() {
                 out.push(Signal::DownloadFailed(
@@ -972,7 +1025,7 @@ impl Page {
             self.failure = Some(error);
             return true;
         }
-        let frame = host.take_surface();
+        let mut frame = host.take_surface();
         let mut events = host.events();
         let before = self.health.stalled();
         let now = Instant::now();
@@ -983,7 +1036,26 @@ impl Page {
             }
             true
         });
-        let changed = self.apply(core, events, frame, out, cx);
+        let mut changed = false;
+        if hold {
+            if self.held.collect(&mut events, self.loading).is_err() {
+                self.retire(cx);
+                self.loading = false;
+                self.failure = Some("The page sent too many updates.".into());
+                return true;
+            }
+            if self.held.between && frame.is_some() {
+                self.held.frame = frame.take();
+            }
+        } else if !self.held.events.is_empty() {
+            let held = std::mem::take(&mut self.held);
+            changed = self.apply(core, held.events, None, out, cx);
+            self.blocked = self.blocked.saturating_add(held.blocked);
+            if frame.is_none() {
+                frame = held.frame.filter(|p| self.size.accepts(p.size()));
+            }
+        }
+        changed |= self.apply(core, events, frame, out, cx);
         // Consume queued frames and prompts before deciding whether the
         // engine is late. A hidden or suspended tab can be hours old.
         let painted = self.image.is_some() || self.native_painted();

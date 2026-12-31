@@ -86,7 +86,7 @@ impl Partition {
         for (id, page) in &mut self.pages {
             let mut queue = Vec::new();
             let previous = page.capture().cloned();
-            page.poll(&self.core, &mut queue, cx);
+            page.poll(&self.core, false, &mut queue, cx);
             changed |= previous.as_ref() != page.capture();
             for signal in queue {
                 if let Signal::Saving(job) = signal {

@@ -286,6 +286,11 @@ impl Session {
         snapshot.model.is_some() && !snapshot.replaying
     }
 
+    /// A snapshot-only check for desktop paint while its writer is busy.
+    pub fn is_locked(&self) -> bool {
+        self.visible_snapshot().model.is_none()
+    }
+
     // Check access before taking a review or storage lock. Expiry itself
     // clears open reviews and locks the local store.
     fn visible_snapshot(&self) -> Arc<mellow_sync::Snapshot> {

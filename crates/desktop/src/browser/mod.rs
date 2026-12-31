@@ -364,6 +364,11 @@ impl Browser {
         }
     }
     fn update_side(&mut self, cx: &mut Cx) {
+        // Following a peer can save preferences or check the journal. Keep
+        // the earlier revision until the editor finishes, except on lock.
+        if self.field.saving && !self.core.is_locked() {
+            return;
+        }
         self.revision = self.core.revision();
         let page = self
             .page()
@@ -735,10 +740,15 @@ impl Browser {
         }
         let mut signals = Vec::new();
         let mut subscribed = true;
+        // A waiting editor has the session writer. Pages keep painting and
+        // record what they reported, in order, once it is free again.
+        let hold = self.field.saving;
+        let mut stale = false;
         for (id, page) in self.pages.iter_mut() {
             subscribed &= page.wake_on_output(output);
             let mut queue = vec![];
-            change |= page.poll(&self.core, &mut queue, cx);
+            change |= page.poll(&self.core, hold, &mut queue, cx);
+            stale |= !hold && page.reconcile_due();
             signals.extend(queue.into_iter().map(|s| (id.clone(), s)));
         }
         change |= self.update_media();
@@ -830,7 +840,7 @@ impl Browser {
                 }
             }
         }
-        if self.core.revision() != self.revision {
+        if stale || self.core.revision() != self.revision {
             self.update_side(cx);
         }
         if let Some(message) = self.files.poll()

@@ -150,6 +150,35 @@ RIDGE = (
     f"<!doctype html><title>Marble Ridge</title><body bgcolor='#{PLUM}'>Marble Ridge"
 )
 
+# The test decides when this page changes its title. The color follows later,
+# so a window that shows it has already received the title. The last request
+# reports the change even when the window has stopped.
+TIDE = f"""<!doctype html><title>High tide</title><body bgcolor='#{BLUE}'>
+<script>
+const turn = () => fetch("/wait-for-review").then(r => {{
+    if (!r.ok) return turn();
+    document.title = "Low tide";
+    setTimeout(() => {{
+        document.body.style.background = "#{GREEN}";
+        fetch("/tide-turned");
+    }}, 150);
+}});
+addEventListener("load", turn);
+</script>"""
+# The same signal sends this page away. It first rewrites its history entry
+# and title, then leaves for the same server under its other loopback name,
+# so the host in the address field changes with the document.
+FERRY = f"""<!doctype html><title>Ferry dock</title><body bgcolor='#{BLUE}'>
+<script>
+const board = () => fetch("/wait-for-review").then(r => {{
+    if (!r.ok) return board();
+    history.replaceState(null, "", "/ferry?boarding");
+    document.title = "Boarding";
+    location.href = "http://localhost:" + location.port + "/ridge";
+}});
+addEventListener("load", board);
+</script>"""
+
 
 LINKS = f"""<!doctype html><title>Walks near the lake</title>
 <style>body{{margin:0;background:#{BLUE};font:20px system-ui}}
@@ -672,6 +701,8 @@ def site(
                 "/lake": JOURNAL,
                 "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
                 "/ridge": RIDGE,
+                "/tide": TIDE,
+                "/ferry": FERRY,
                 "/lookout": MOVIE,
                 "/summit": MOVIE,
             }.get(self.path)
@@ -4194,6 +4225,8 @@ SAVING = "Saving…"
 # The browser waits five seconds for a busy journal (rusqlite's default).
 # Give up sooner so the waiting edit can still be saved.
 SAVING_LIMIT = 3
+# Everything after Enter must finish before that wait can end by itself.
+HELD_LIMIT = 4.5
 
 
 def journal_ops(path, own=False):
@@ -4304,7 +4337,39 @@ def exercise_pending_rename(reader, left, right, root, old):
     )
 
 
-def exercise_pending_new_tab(reader, left, base, root, requests):
+def exercise_page_event(reader, left, requests, turn, saving, deadline):
+    # The page behind a waiting editor changes its title. Recording that title
+    # needs the same journal, and must not stop the window until it is free.
+    def within(label, check):
+        try:
+            return wait_for(check, seconds=max(0, deadline - time.monotonic()))
+        except TimeoutError as error:
+            raise AssertionError(f"{label} while the journal was locked.") from error
+
+    def page_color():
+        # Beside the editor. Its shade tints the page, so compare, don't match.
+        x = left.get()["rect"]["x"] + WIDTH - 40
+        return checked("grim", "-g", f"{x},400 1x1", "-t", "ppm", "-")[-3:]
+
+    def full_screen(expected):
+        checked("wtype", "-k", "F11")
+        within(
+            f"F11 did not turn full screen {'on' if expected else 'off'}",
+            lambda: bool(left.get()["fullscreen_mode"]) == expected,
+        )
+
+    before = page_color()
+    turn.set()
+    within("The page did not change its title", lambda: requests["/tide-turned"])
+    within("The window stopped painting its page", lambda: page_color() != before)
+    # A window command must leave the pending editor attached to its save.
+    full_screen(True)
+    full_screen(False)
+    reader.wait(saving, seconds=max(0, deadline - time.monotonic()))
+    assert time.monotonic() < deadline, "The checks ran past the held-save deadline."
+
+
+def exercise_pending_new_tab(reader, left, base, root, requests, turn):
     (sender,) = (root / "db-1").glob("*.sqlite")
     draft, suffix = "/rid", "ge"
     path, title = draft + suffix, "Marble Ridge"
@@ -4321,6 +4386,10 @@ def exercise_pending_new_tab(reader, left, base, root, requests):
 
     # Both trees include Space tabs. Let Coast reach the peer, which stays in
     # Personal, so this window contributes the only page tabs under test.
+    key("t", value=base + "/tide")
+    reader.control("High tide", role.PAGE_TAB, reader.selected)
+    left.pixel(BLUE, x=WIDTH - 40, y=400)
+    wait("the page waiting for its turn", lambda: requests["/wait-for-review"])
     before = tabs(reader.wait(lambda nodes: tabs(nodes)["Coast"] == 2))
     key("t")
     reader.control(entry, role.ENTRY, reader.focused)
@@ -4334,6 +4403,7 @@ def exercise_pending_new_tab(reader, left, base, root, requests):
     # Finish the rejected address in the same editor before retrying.
     checked("wtype", "-k", "End", "-s", "80", "-d", "20", suffix, "-s", "90")
     with busy_journal(sender):
+        deadline = time.monotonic() + HELD_LIMIT
         checked("wtype", "-k", "Return", "-s", "80", "-k", "Return", "-s", "80")
         try:
             nodes = reader.wait(saving, seconds=SAVING_LIMIT)
@@ -4343,23 +4413,169 @@ def exercise_pending_new_tab(reader, left, base, root, requests):
             ) from error
         assert tabs(nodes) == before, (tabs(nodes), before)
         assert requests[draft] == requests[path] == 0, requests
-        # A window command must leave the pending editor attached to its save.
-        checked("wtype", "-k", "F11", "-s", "180", "-k", "F11", "-s", "180")
-        reader.wait(saving, seconds=1)
+        exercise_page_event(reader, left, requests, turn, saving, deadline)
+        assert journal_ops(sender, own=True) == saved
 
     left.title(title + " · Mellow Next")
     reader.control(title, role.PAGE_TAB, reader.selected)
-    nodes = reader.wait(lambda nodes: not saving(nodes))
-    assert tabs(nodes) == before + Counter({title: 1}), (tabs(nodes), before)
+    # The sidebar only shows saved titles, so the page's title was not lost.
+    others = before - Counter({"High tide": 1})
+    turned = others + Counter({"Low tide": 1})
+    reader.wait(
+        lambda nodes: not saving(nodes) and tabs(nodes) == turned + Counter({title: 1})
+    )
     assert requests[draft] == 0 and requests[path] == 1, requests
 
     key("w")
+    left.title("Low tide · Mellow Next")
+    reader.wait(lambda nodes: tabs(nodes) == turned)
+    key("w")
     left.title("Lake journal · Mellow Next")
     reader.control("Lake journal", role.PAGE_TAB, reader.selected)
-    reader.wait(lambda nodes: tabs(nodes) == before)
+    reader.wait(lambda nodes: tabs(nodes) == others)
+    print(
+        "A page changed its title while New tab was saving. "
+        "The window kept painting and the title was saved afterwards."
+    )
 
 
-def exercise_sidebar_reader(reader, left, right, base, root, requests):
+def exercise_held_switch(reader, left, right, base, root, requests, turn):
+    # The page behind a waiting editor rewrites its history entry and then
+    # leaves for another host. Until the journal is free, no window may show
+    # the next address, title or page. Afterwards both show the last one.
+    (sender,) = (root / "db-1").glob("*.sqlite")
+    (peer,) = (root / "db-2").glob("*.sqlite")
+    app = " · Mellow Next"
+    old, passing, final, opened = "Ferry dock", "Boarding", "Marble Ridge", "Later address"
+    entry = "Search or enter an address"
+    here = "Address and search · HTTP · " + base.partition("://")[2]
+    there = here.replace("127.0.0.1", "localhost")
+    assert there != here, base
+    role = reader.roles
+
+    def named(nodes, kind):
+        return Counter(name for name, found, _ in nodes if found == kind)
+
+    def saving(nodes):
+        return any(
+            name == SAVING and bits & (1 << reader.showing) for name, _, bits in nodes
+        )
+
+    def page_color():
+        # Beside the editor. Its shade tints the page, so compare, don't match.
+        x = left.get()["rect"]["x"] + WIDTH - 40
+        return checked("grim", "-g", f"{x},400 1x1", "-t", "ppm", "-")[-3:]
+
+    turn.clear()
+    waits = requests["/wait-for-review"]
+    key("t", value=base + "/ferry")
+    left.title(old + app)
+    wait("the page waiting to leave", lambda: requests["/wait-for-review"] > waits)
+    # The peer lists the tab without loading a page, so it only shows what
+    # this window published.
+    nodes = reader.wait(lambda nodes: named(nodes, role.PAGE_TAB)[old] == 1)
+    lake = named(nodes, role.PAGE_TAB)["Lake journal"]
+    right.focus()
+    key("Page_Down", shift=True)
+
+    def listed(nodes):
+        tabs, buttons = named(nodes, role.PAGE_TAB), named(nodes, role.BUTTON)
+        return (
+            tabs[old] == 2
+            and tabs["Lake journal"] == lake + 1
+            and buttons[here] == 1
+            and not buttons[there]
+        )
+
+    reader.wait(listed)
+    left.focus()
+    key("t")
+    reader.control(entry, role.ENTRY, reader.focused)
+    checked("wtype", "-d", "6", base + "/detour", "-s", "80")
+    saved = journal_ops(sender, own=True)
+    ridge = requests["/ridge"]
+    with busy_journal(sender):
+        deadline = time.monotonic() + HELD_LIMIT
+
+        def remaining():
+            return max(0, deadline - time.monotonic())
+
+        checked("wtype", "-k", "Return", "-s", "80")
+        try:
+            reader.wait(saving, seconds=SAVING_LIMIT)
+        except TimeoutError as error:
+            raise AssertionError(
+                f"The New tab editor did not show {SAVING} while the journal was locked."
+            ) from error
+        shown = page_color()
+        turn.set()
+        try:
+            wait_for(lambda: requests["/ridge"] > ridge, seconds=remaining())
+        except TimeoutError as error:
+            raise AssertionError(
+                "The page did not leave for another host while the journal was locked."
+            ) from error
+        # Long enough for a window to draw an address it should not have yet.
+        time.sleep(0.5)
+        nodes = reader.wait(saving, seconds=remaining())
+        tabs, buttons = named(nodes, role.PAGE_TAB), named(nodes, role.BUTTON)
+        assert tabs[old] == 2 and not (tabs[passing] or tabs[final] or tabs[opened]), tabs
+        assert not buttons[there], "The next address was shown before it was saved."
+        assert left.get()["name"] == old + app, left.get()["name"]
+        assert page_color() == shown, "The next page was drawn while the old address was still shown."
+        assert journal_ops(sender, own=True) == saved
+        assert time.monotonic() < deadline, "The checks ran past the held-save deadline."
+
+    def published(nodes):
+        tabs = named(nodes, role.PAGE_TAB)
+        return (
+            not saving(nodes)
+            and tabs[final] == tabs[opened] == 2
+            and not (tabs[old] or tabs[passing])
+        )
+
+    left.title(opened + app)
+    reader.wait(published)
+    wait(
+        "the switch in the peer's journal",
+        lambda: journal_ops(sender, own=True) <= journal_ops(peer),
+    )
+    # An older address or title applied late would replace the last one.
+    time.sleep(0.3)
+    reader.wait(published, seconds=3)
+
+    key("w")
+    left.title(final + app)
+    reader.wait(
+        lambda nodes: named(nodes, role.BUTTON)[there] == 1
+        and not named(nodes, role.BUTTON)[here]
+    )
+    # The last tab of the peer's list is the one that left. Opening it there
+    # loads the address this window published.
+    right.focus()
+    key("9")
+    right.title(final + app)
+    reader.wait(lambda nodes: named(nodes, role.BUTTON)[there] == 2)
+    right.pixel(PLUM)
+    assert requests["/ridge"] == ridge + 2, requests
+    assert requests["/ferry"] == 1 and not requests["/ferry?boarding"], requests
+
+    left.focus()
+    key("w")
+    left.title("Lake journal" + app)
+    reader.wait(lambda nodes: not named(nodes, role.PAGE_TAB)[final])
+    right.focus()
+    key("Page_Up", shift=True)
+    reader.wait(lambda nodes: named(nodes, role.PAGE_TAB)["Lake journal"] == lake)
+    left.focus()
+    reader.control("Lake journal", role.PAGE_TAB, reader.selected)
+    print(
+        "A page left for another host while New tab was saving. Both windows "
+        "kept the old address, title and page, then showed the final address, title and page."
+    )
+
+
+def exercise_sidebar_reader(reader, left, right, base, root, requests, turn):
     role = reader.roles
 
     def button(name):
@@ -4379,7 +4595,8 @@ def exercise_sidebar_reader(reader, left, right, base, root, requests):
     key("t", value=base + "/lake")
     left.title("Lake journal · Mellow Next")
     selected("Lake journal")
-    exercise_pending_new_tab(reader, left, base, root, requests)
+    exercise_pending_new_tab(reader, left, base, root, requests, turn)
+    exercise_held_switch(reader, left, right, base, root, requests, turn)
     key("n", value="Trail folder")
     reader.control("Trail folder, expanded", role.TREE_ITEM)
     key("t", value="> folder menu")
@@ -4475,7 +4692,11 @@ def exercise_sidebar_reader(reader, left, right, base, root, requests):
 def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
     from reader_test import ScreenReader
 
-    with site(webkit=webkit) as (base, visits, requests), private_display(root, 2, WIDTH) as (start, db):
+    turn = Event()
+    with (
+        site(webkit=webkit, leave_page=turn) as (base, visits, requests),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
         reader = ScreenReader(start, root)
         shell = shell_environment(base, ladybird)
         if not (webkit or ladybird):
@@ -4548,7 +4769,7 @@ def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
             wait("helper exit", lambda: not renderer_children(clients[0], renderer))
         assert visits == {"/reader": 2 if mixed else 1}, visits
         if not (webkit or ladybird):
-            exercise_sidebar_reader(reader, left, right, base, root, requests)
+            exercise_sidebar_reader(reader, left, right, base, root, requests, turn)
         print("AT-SPI read the page and followed keyboard focus.")
         print("Opening Finder, switching Spaces and locking the Space removed the page from AT-SPI.")
 

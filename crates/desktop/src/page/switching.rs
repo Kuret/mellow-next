@@ -236,8 +236,16 @@ impl Page {
         subscribed
     }
 
-    pub fn poll(&mut self, core: &Session, out: &mut Vec<Signal>, cx: &mut App) -> bool {
-        let changed = self.poll_current(core, out, cx);
+    /// `hold` is true while the session writer is busy on a worker. Frames,
+    /// prompts and input continue. What must be recorded waits in order.
+    pub fn poll(
+        &mut self,
+        core: &Session,
+        hold: bool,
+        out: &mut Vec<Signal>,
+        cx: &mut App,
+    ) -> bool {
+        let changed = self.poll_current(core, hold, out, cx);
         let Some(mut pending) = self.replacement.take() else {
             return changed;
         };
@@ -246,7 +254,12 @@ impl Page {
             return true;
         }
         match pending.ready() {
+            // Drain the new host even while saving. Only adoption needs the writer.
             Ok(false) => {
+                self.replacement = Some(pending);
+                return changed;
+            }
+            Ok(true) if hold => {
                 self.replacement = Some(pending);
                 return changed;
             }
