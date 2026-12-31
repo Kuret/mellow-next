@@ -4,11 +4,20 @@ import os
 import subprocess
 from pathlib import Path
 
-ALL = frozenset(("core", "windows", "macos", "ios"))
+ALL = frozenset(("core", "windows", "macos", "ios", "ladybird"))
 DESKTOP = frozenset(("windows", "macos"))
 # These must remain in sync with the inputs of each build. New crates and
 # unclassified paths run every check until we know their dependants.
 SCOPE = (
+    (
+        (
+            "crates/ladybird-browser/",
+            "scripts/windows-ladybird.py",
+            "scripts/tests/test_windows_ladybird.py",
+        ),
+        ("ladybird",),
+    ),
+    (("crates/surface/", "crates/host/"), DESKTOP | {"ladybird"}),
     (
         (
             "docs/",
@@ -57,8 +66,6 @@ SCOPE = (
     (
         (
             "crates/desktop/",
-            "crates/host/",
-            "crates/surface/",
             "crates/downloads/",
             "helpers/cef/",
             "helpers/gecko/",
@@ -103,6 +110,8 @@ if __name__ == "__main__":
     choice = os.environ.get("CHECKS") or "push"
     if choice == "push":
         selected = pushed(os.environ.get("BEFORE"))
+    elif choice == "windows":
+        selected = {"windows", "ladybird"}
     elif choice == "all":
         selected = ALL
     else:

@@ -9,7 +9,7 @@ on:
         description: Run all checks or select a platform
         type: choice
         default: all
-        options: [all, core, windows, macos, ios]
+        options: [all, core, windows, macos, ios, ladybird]
 
 permissions:
   contents: read
@@ -27,6 +27,7 @@ jobs:
     outputs:
       core: ${{ steps.scope.outputs.core }}
       windows: ${{ steps.scope.outputs.windows }}
+      ladybird: ${{ steps.scope.outputs.ladybird }}
       macos: ${{ steps.scope.outputs.macos }}
       ios: ${{ steps.scope.outputs.ios }}
     steps:
@@ -79,7 +80,21 @@ jobs:
           -p mellow-desktop -p mellow-host -p mellow-sites -p mellow-session
           -p mellow-downloads -p mellow-surface -- --test-threads=3
 
-      - run: cargo test --locked -p mellow-host --features windows-ladybird --test ladybird_browser
+  ladybird:
+    name: Ladybird on Windows
+    needs: select
+    if: needs.select.outputs.ladybird == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    concurrency:
+      group: windows-ladybird-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python -m unittest discover -s scripts/tests -p test_windows_ladybird.py
+      - run: python scripts/windows-ladybird.py --github-runner
 
   macos:
     name: Mac desktop

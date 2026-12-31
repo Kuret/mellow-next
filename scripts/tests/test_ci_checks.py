@@ -19,6 +19,16 @@ class CheckSelection(unittest.TestCase):
         self.assertEqual(ci.checks(["scripts/windows-cross.sh"]), {"windows"})
         self.assertEqual(ci.checks(["docs/BROWSER.md", "README.md"]), set())
 
+    def test_optional_windows_engine(self):
+        for path in [
+            "scripts/windows-ladybird.py",
+            "crates/ladybird-browser/src/main.rs",
+        ]:
+            self.assertEqual(ci.checks([path]), {"ladybird"})
+        self.assertEqual(
+            ci.checks(["crates/host/src/pipe.rs"]), ci.DESKTOP | {"ladybird"}
+        )
+
     def test_shared_contracts(self):
         for path in [
             "Cargo.lock",
