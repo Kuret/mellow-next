@@ -8,6 +8,20 @@ An [optional WebKit build](#linux-webkit) ran Chromium, Gecko and WebKit in one 
 
 The [Ladybird experiment](LADYBIRD.md) ran on Linux with three pinned revisions and the signed Firefox build of uBlock Origin. In a separate lab build, [four engines shared a window](LADYBIRD.md#four-engines-in-one-window). Ladybird led a comparison on the local test page. The [static site launcher](LADYBIRD.md#compare-your-own-static-site) also passed a four-engine hover and click on a private nested Wayland display. A separate run saved a two-engine PNG without a desktop session. In the [offline API check](LADYBIRD.md#test-an-app-that-calls-an-api), all four engines received the expected JSON, a HEAD reply with no body, an empty 204, a 404 for an unmatched query and a 503. Ladybird stays out of the preview downloads.
 
+## Searchable history
+
+On 31 December, two Linux windows ran the [Search history check](../scripts/browser-smoke.py) with Chromium, then Gecko. Each run opened the same page four times and closed the tab after each visit. Search history found the page by address and by two title words in reverse order. Finder suggested it once. The second window showed all four visits without loading the page. Clearing the first window’s history removed the visits from the second window and stopped Finder from suggesting the page.
+
+In the [five-client test](../android/app/src/test/java/app/mellownext/lab/SpaceInteropTest.kt), Kotlin and Swift saw the same visit identifiers for two visits to an ordinary page. They kept the visits after the tab closed and removed them after **Clear history**. The locked peer could search ordinary history without seeing the protected page. All six interoperability tests passed with a Swift process on an Apple Silicon Mac and the Kotlin clients on Linux.
+
+The [Linux search test](../crates/sync/src/replica/visits/load.rs) used a disk-backed profile with 100,000 encrypted visits, 20,000 distinct addresses and 200 tabs. In five release runs the first search took 502–522 ms while another thread renamed tabs. The 95th percentile wait for the database lock during those renames ranged from 0.27 to 0.31 ms. The longest wait was 4.19 ms. The search yielded the lock every 64 visits. These are local process timings with sync offline. They exclude network and display time.
+
+## Ladybird Preview on Windows
+
+A [native Windows run](https://github.com/Kuret/mellow-next/actions/runs/52955869571/job/163956634334) used the stock Ladybird 2026.53.0 alpha and the [Mellow helper](../crates/ladybird-browser). It checked page pixels, typing, clicking, scrolling, resizing, Back and Forward. A slow test server and a link that opened another window left the original session usable. Pasting several lines preserved the text and an edit raised the draft flag.
+
+The full [Try in Ladybird](LADYBIRD.md#try-ladybird-on-windows) menu check ran on Linux with the same Ladybird release. It restored the original Chromium page without reloading it, closed the helper and left the journal and visit count unchanged. The packaged menu still needs a Windows desktop run. Wine 11.21 lacked `NtAssociateWaitCompletionPacket`, which Ladybird needed at startup.
+
 ## Release rehearsal
 
 - The [signed update tests](UPDATES.md) verified seven personal packages over local HTTPS with temporary signing keys. The set included Linux, Windows and Android browsers, two static Linux relays and two container images. The verifier rejected an expired root, an incomplete signature set, an untrusted HTTPS certificate, redirects, modified or partial files and older releases. A root rotation succeeded. Six verifier tests also passed under Wine.
