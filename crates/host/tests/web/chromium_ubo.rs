@@ -238,6 +238,10 @@ fn comparison_discards_its_site_data() -> Result<()> {
         dedicated.title("Ready guest - - - - -")?;
         dedicated.host.web(A::Load(load("write-state")));
         dedicated.title("Ready cookie local page index cache worker")?;
+        dedicated.host.web(A::Load(load("long-reader")));
+        dedicated.title("Gazetteer")?;
+        dedicated.host.web(A::Load(load("read-state")));
+        dedicated.title("Ready cookie local page index cache worker")?;
     }
     tab(&mut profile, &load("read-state"), size)?
         .title("Ready cookie local - index cache worker")?;
