@@ -28,6 +28,14 @@ if (( ! fixture )); then
     else
         packages+=(-p mellow-lab -p mellow-relay)
     fi
+    if [[ ${MELLOW_WITH_LADYBIRD:-0} == 1 ]]; then
+        if [[ -n ${MELLOW_TRIAL:-} ]]; then
+            echo 'Ladybird Preview is only available in a personal Windows build.' >&2
+            exit 2
+        fi
+        packages+=(-p mellow-ladybird-browser --features mellow-desktop/windows-ladybird)
+        options+=(--ladybird)
+    fi
     if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
         python3 helpers/gecko/build.py windows
         options+=(--gecko "$PWD/target/gecko-build/windows/dist/firefox")

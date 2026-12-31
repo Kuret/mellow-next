@@ -61,6 +61,19 @@ SHADERS = [
 
 
 DEMO = b'@echo off\r\n"%~dp0mellow-lab.exe" demo 2\r\nif errorlevel 1 pause\r\n'
+LADYBIRD = b"""@echo off
+setlocal DisableDelayedExpansion
+if /i not "%~nx1"=="ladybird-driver.exe" goto choose
+if not exist "%~f1" goto choose
+set "MELLOW_LADYBIRD_DRIVER=%~f1"
+set "MELLOW_LADYBIRD_BROWSER=%~dp0mellow-ladybird-browser.exe"
+start "" "%~dp0mellow-desktop.exe"
+exit /b
+:choose
+echo Close Mellow Next. Drag ladybird-driver.exe from your Ladybird installation onto Try-Ladybird.cmd.
+pause
+exit /b 2
+""".replace(b"\n", b"\r\n")
 
 
 def credits():
@@ -107,12 +120,24 @@ def verify_shaders(desktop, folder):
             raise ValueError(f"The desktop binary is missing a matching compiled shader for {name}.")
 
 
-def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None):
+def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, ladybird=False):
     # Allowlist the inputs. Lab data, profiles and build caches stay out of the archive.
     if trial:
         files = {"Mellow-Next.exe": binaries / "mellow-desktop.exe"}
     else:
         files = {name: binaries / name for name in EXECUTABLES}
+    if ladybird:
+        if trial:
+            raise ValueError("Ladybird Preview is only available in a personal Windows build.")
+        name = "mellow-ladybird-browser.exe"
+        files[name] = binaries / name
+        desktop = files["mellow-desktop.exe"].read_bytes()
+        if (
+            b"MELLOW_LADYBIRD_BROWSER" not in desktop
+            or b"ladybird-browser-1" not in desktop
+            or b"ladybird-browser-1" not in files[name].read_bytes()
+        ):
+            raise ValueError("Rebuild Mellow Next with Ladybird Preview enabled.")
     files.update(credits())
     files.update({f"cef/{name}": bundle / name for name in RUNTIME})
     files.update(
@@ -140,6 +165,8 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None):
                 output.write(path, name)
             if not trial:
                 output.writestr("Demo.cmd", DEMO)
+            if ladybird:
+                output.writestr("Try-Ladybird.cmd", LADYBIRD)
         with ZipFile(archive) as check:
             corrupt = check.testzip()
             if corrupt:
@@ -171,6 +198,11 @@ if __name__ == "__main__":
         help="include the staged Windows Gecko renderer with signed uBlock Origin",
     )
     parser.add_argument(
+        "--ladybird",
+        action="store_true",
+        help="include the optional Mellow helper for a local Ladybird installation",
+    )
+    parser.add_argument(
         "--shaders",
         type=Path,
         help="verify the Windows shader objects in a cross-built desktop binary",
@@ -185,4 +217,5 @@ if __name__ == "__main__":
         args.destination,
         trial=args.trial,
         gecko=args.gecko,
+        ladybird=args.ladybird,
     )

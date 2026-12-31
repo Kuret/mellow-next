@@ -120,7 +120,7 @@ class WindowsZip(unittest.TestCase):
             )
 
     def test_demo_keeps_its_launcher_but_excludes_test_profiles(self):
-        for name in ("mellow-lab.exe", "mellow-relay.exe"):
+        for name in ("mellow-lab.exe", "mellow-relay.exe", "mellow-ladybird-browser.exe"):
             (self.root / name).write_bytes(name.encode())
         windows["package"](self.root, self.root, self.root, self.output)
         with ZipFile(self.output) as archive:
@@ -133,3 +133,29 @@ class WindowsZip(unittest.TestCase):
                 },
                 {*windows["EXECUTABLES"], "Demo.cmd"},
             )
+
+    def test_ladybird_preview_needs_both_programs_but_leaves_the_driver_out(self):
+        helper = self.root / "mellow-ladybird-browser.exe"
+        desktop = self.root / "mellow-desktop.exe"
+        for name in ("mellow-lab.exe", "mellow-relay.exe", "ladybird-driver.exe"):
+            (self.root / name).write_bytes(name.encode())
+        args = self.root, self.root, self.root, self.output
+        with self.assertRaisesRegex(ValueError, "personal Windows"):
+            windows["package"](*args, trial=True, ladybird=True)
+        helper.write_bytes(b"ladybird-browser-1")
+        with self.assertRaisesRegex(ValueError, "Rebuild"):
+            windows["package"](*args, ladybird=True)
+        desktop.write_bytes(windows["WEB"] + b"MELLOW_LADYBIRD_BROWSER ladybird-browser-1")
+        helper.write_bytes(b"other")
+        with self.assertRaisesRegex(ValueError, "Rebuild"):
+            windows["package"](*args, ladybird=True)
+        helper.write_bytes(b"ladybird-browser-1")
+        windows["package"](*args, ladybird=True)
+        with ZipFile(self.output) as archive:
+            self.assertNotIn("ladybird-driver.exe", archive.namelist())
+            self.assertEqual(archive.read(helper.name), helper.read_bytes())
+            launcher = archive.read("Try-Ladybird.cmd")
+            self.assertIn(b'set "MELLOW_LADYBIRD_DRIVER=%~f1"\r\n', launcher)
+            self.assertIn(b'set "MELLOW_LADYBIRD_BROWSER=%~dp0mellow-ladybird-browser.exe"', launcher)
+            self.assertIn(b'start "" "%~dp0mellow-desktop.exe"', launcher)
+            self.assertNotIn(b"\n", launcher.replace(b"\r\n", b""))
