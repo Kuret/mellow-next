@@ -3382,10 +3382,10 @@ def exercise_ubo_picker(window, send, base, visits):
 
 def exercise_pointer(
     root, mixed, links=False, fullscreen=False, groups=False, undo_on_peer=False, linked=False,
-    stale_move=False, picker=False,
+    stale_move=False, picker=False, integrated=False,
     three=False, four=False, webkit=False, ladybird=False, retry_pane=None, history=False,
 ):
-    width = 1820 if four else 1430 if three else WIDTH
+    width = 1820 if four or integrated else 1430 if three else WIDTH
     # Default sidebar, two panes, divider and outer inset.
     if picker:
         width = 232 + 2 * 720 + 6 + 7
@@ -3434,6 +3434,10 @@ def exercise_pointer(
             time.sleep(0.18)
 
         clients = []
+        if integrated:
+            from reader_test import ScreenReader
+
+            reader = ScreenReader(start, root)
         shell = shell_environment(base, ladybird)
         for i in (1, 2):
             process = start(
@@ -3450,6 +3454,8 @@ def exercise_pointer(
         left, right = (Window(client, width) for client in clients)
         time.sleep(0.35)
         left.focus()
+        if integrated:
+            return exercise_windows_engines(left, right, clients, reader, send, base, visits)
         if picker:
             default_engine(True)
             return exercise_ubo_picker(left, send, base, visits)
@@ -4464,71 +4470,14 @@ def exercise_search_history(root, mixed):
         print("After Clear history, neither Search history nor Finder offered the page.")
 
 
-def exercise_ladybird_preview(root, mixed):
-    from reader_test import ScreenReader
-
-    # The app passes only the driver variable on to the helper it starts.
+def exercise_windows_engines(left, right, clients, reader, send, base, visits):
+    ubo = Path(os.environ["MELLOW_CEF_UBO"]).resolve(strict=True)
     helper = Path(os.environ["MELLOW_LADYBIRD_BROWSER"]).resolve(strict=True)
 
-    with (
-        site() as (base, visits, _),
-        private_display(root, 2, WIDTH) as (start, db),
-    ):
-        reader = ScreenReader(start, root)
-        clients = []
-        for i in (1, 2):
-            process = start(
-                f"peer-{i}",
-                BIN / "mellow-desktop",
-                "--data",
-                root / f"db-{i}",
-                "--profile",
-                db / f"peer-{i}.mellow.json",
-            )
-            wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
-            clients.append(process)
-        left, _ = map(Window, clients)
-        time.sleep(0.35)
-        left.focus()
+    def press(*args):
+        checked("wtype", "-s", "120", *args, "-s", "80")
 
-        def press(*args):
-            checked("wtype", "-s", "120", *args, "-s", "80")
-
-        def saved():
-            (path,) = (root / "db-1").glob("*.sqlite")
-            with closing(
-                sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=3)
-            ) as data:
-                history = {row for (row,) in data.execute("SELECT id FROM visits")}
-            return journal_ops(path, own=True), history
-
-        def shown(*phrases):
-            # The rail's text is not in the accessibility tree.
-            origin = left.get()["rect"]["x"]
-            capture = checked("grim", "-s", "2", "-g", f"{origin},0 {WIDTH}x760", "-")
-            text = sp.run(
-                ["tesseract", "stdin", "stdout", "--psm", "11"],
-                input=capture, capture_output=True, timeout=6, check=True,
-            ).stdout.decode()
-            letters = re.sub("[^a-z]", "", text.lower())
-            return all(phrase in letters for phrase in phrases)
-
-        original = "Alder lantern · Mellow Next"
-        key("t", value=base + "/lantern")
-        left.title(original)
-        left.pixel(BLUE)
-        press("g")
-        left.pixel(GREEN)
-        assert visits == {"/lantern": 1}, visits
-        # The visit is recorded once the load has succeeded.
-        time.sleep(1.2)
-        before = saved()
-        assert before[0] and before[1], "The original tab was not saved."
-        assert not renderer_children(clients[0], helper)
-
-        key("e")
-        item = "Try in Ladybird"
-
+    def select(item):
         def highlighted(nodes):
             return any(
                 name == item
@@ -4538,41 +4487,95 @@ def exercise_ladybird_preview(root, mixed):
             )
 
         reader.control(item, reader.roles.BUTTON)
-        for _ in range(12):
+        for _ in range(16):
             try:
-                reader.wait(highlighted, seconds=1.5)
+                reader.wait(highlighted, seconds=0.35)
                 break
             except TimeoutError:
                 press("-k", "Down")
         reader.wait(highlighted)
         press("-k", "Return")
 
-        left.title("Ladybird Preview · Mellow Next")
-        # A new document, so it lacks the color chosen in the original tab.
-        left.pixel(BLUE)
-        wait(
-            "Ladybird helper",
-            lambda: len(renderer_children(clients[0], helper)) == 1,
-        )
-        wait_for(lambda: shown("ladybirdpreview", "alderlantern"), seconds=30)
-        assert visits == {"/lantern": 2}, visits
-        press("m")
-        left.pixel(RESTORED)
-        print("Try in Ladybird loaded the page, showed its title and took a key press.")
+    original = "Alder lantern · Mellow Next"
+    key("t", value=base + "/lantern")
+    left.title(original)
+    left.pixel(BLUE)
+    assert not renderer_children(clients[0], helper)
+    assert not renderer_children(clients[0], ubo)
+    press("g")
+    left.pixel(GREEN)
+    key("e")
+    select("Ladybird")
+    wait("Ladybird tab", lambda: renderer_children(clients[0], helper))
+    wait("Ladybird request", lambda: visits["/lantern"] == 2)
+    left.title(original)
+    left.pixel(BLUE)
+    reader.control("Rendering engine · Ladybird 2026.53.0", reader.roles.BUTTON)
+    press("m")
+    left.pixel(RESTORED)
+    print("Ladybird loaded the tab and took keyboard input.")
 
-        # Wait beyond the short in-flight input guard. The adapter's edit
-        # report must still protect possible drafts when leaving the preview.
-        time.sleep(0.5)
-        press("-k", "Escape")
-        reader.control("Close anyway", reader.roles.BUTTON, reader.focused)
-        press("-k", "Return")
-        left.title(original)
-        left.pixel(GREEN)
-        wait("helper exit", lambda: not renderer_children(clients[0], helper))
-        time.sleep(1.2)
-        assert visits == {"/lantern": 2}, visits
-        assert saved() == before, "Ladybird Preview changed saved tabs or history."
-        print("Escape returned to the original tab. The preview saved no tab or visit.")
+    right.focus()
+    key("1")
+    right.title(original)
+    right.pixel(BLUE)
+    wait("Ladybird on the other device", lambda: renderer_children(clients[1], helper))
+    print("The other device opened the synced tab in Ladybird.")
+
+    left.focus()
+    key("t", value=base + "/notes")
+    left.title("Field notes · Mellow Next")
+    left.pixel(BLUE)
+    key("e")
+    select("Chromium + uBO")
+    wait("Chromium + uBO tab", lambda: renderer_children(clients[0], ubo))
+    wait("Chromium + uBO request", lambda: visits["/notes"] == 2)
+    left.title("Field notes · Mellow Next")
+    left.pixel(BLUE)
+    reader.wait(
+        lambda nodes: any(
+            name.startswith("Rendering engine · Chromium + uBO ") for name, _, _ in nodes
+        )
+    )
+    reader.control("uBlock Origin", reader.roles.BUTTON)
+    print("Chromium + uBO loaded the second tab.")
+
+    rect = left.get()["rect"]
+    width, height = rect["width"], rect["height"]
+
+    def capture(name):
+        if folder := os.getenv("MELLOW_COMPARISON_CAPTURE"):
+            checked(
+                "grim", "-g", f"{rect['x']},0 {width}x{height}", str(Path(folder) / f"{name}.png")
+            )
+
+    def observed(action):
+        # Both Chromium variants have the same user agent.
+        return [visits[f"/observe/{i}/{action}"] for i in range(4)]
+
+    key("t", value=base + "/compare")
+    left.title("Harbor · Mellow Next")
+    left.pixel("1470d0", x=560, y=50)
+    key("e")
+    select("Compare with linked input…")
+    select("Chromium · Gecko · Ladybird · Chromium + uBO")
+    select("Lead with Ladybird")
+    left.title("Compare engines · Mellow Next")
+    try:
+        wait_for(lambda: observed("ready") == [3, 1, 0, 1], seconds=45)
+        for lane in range(4):
+            left.pixel("1470d0", x=480 + lane * 390, y=50)
+        reader.control("Pause linked input", reader.roles.BUTTON)
+        capture("four")
+        send(f"move {rect['x'] + 1268} 118 {2 * width} {height}")
+        wait("Ladybird hover", lambda: observed("hover")[3])
+        send("press")
+        send("release")
+        wait("four linked clicks", lambda: observed("click") == [2, 1, 0, 1])
+        assert not any(observed("wrong")), visits
+        print("Ladybird led all four engines to the same button.")
+    finally:
+        capture("after")
 
 
 def exercise_cleanup(root, mixed):
@@ -9010,9 +9013,9 @@ if __name__ == "__main__":
         help="find a closed tab in Search history and Finder, then clear the history",
     )
     mode.add_argument(
-        "--ladybird-preview",
+        "--windows-engines",
         action="store_true",
-        help="try a Chromium tab in the disposable Ladybird view on Linux",
+        help="switch tabs between Ladybird, Chromium and Chromium + uBO on Linux",
     )
     mode.add_argument(
         "--cleanup", action="store_true", help="verify cleanup after a crash"
@@ -9173,10 +9176,10 @@ if __name__ == "__main__":
         os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
     ):
         raise SystemExit("Set MELLOW_GECKO to the private Gecko renderer.")
-    if args.ladybird_preview:
+    if args.windows_engines:
         if args.mixed or not sys.platform.startswith("linux"):
-            cli.error("Use --ladybird-preview on Linux, without --mixed.")
-        for name in ("MELLOW_LADYBIRD_BROWSER", "MELLOW_LADYBIRD_DRIVER"):
+            cli.error("Use --windows-engines on Linux, without --mixed.")
+        for name in ("MELLOW_LADYBIRD_BROWSER", "MELLOW_LADYBIRD_RUNTIME", "MELLOW_CEF_UBO"):
             path = Path(os.environ.get(name, ""))
             if not (path.is_absolute() and path.is_file()):
                 cli.error(f"Set {name} to an absolute file path.")
@@ -9231,8 +9234,8 @@ if __name__ == "__main__":
             if args.finder_reorder
             else exercise_search_history
             if args.search_history
-            else exercise_ladybird_preview
-            if args.ladybird_preview
+            else partial(exercise_pointer, integrated=True)
+            if args.windows_engines
             else exercise_cleanup
             if args.cleanup
             else exercise_stall
