@@ -148,6 +148,70 @@ fn split(n: u128, first: Pane, second: Pane) -> Pane {
 }
 
 #[test]
+fn preview_names_only_the_splits_a_folder_move_would_prune() {
+    let mut m = Model::default();
+    for n in 1..=6 {
+        edit(&mut m, n, new(n));
+    }
+    for (n, parent) in [(7, Parent::Root(HOME)), (8, Parent::Folder(id(7)))] {
+        edit(
+            &mut m,
+            n,
+            Command::Folder {
+                id: id(n),
+                title: "Routes".into(),
+                at: Placement {
+                    parent,
+                    ..Placement::end(HOME)
+                },
+            },
+        );
+    }
+    for (n, parent) in [(1, 7), (3, 8)] {
+        edit(
+            &mut m,
+            30 + n,
+            Command::Move {
+                id: id(n),
+                prior: id(n),
+                at: Placement {
+                    parent: Parent::Folder(id(parent)),
+                    ..Placement::end(HOME)
+                },
+            },
+        );
+    }
+    for n in [1, 3, 5] {
+        edit(
+            &mut m,
+            40 + n,
+            Command::Grid {
+                id: id(40 + n),
+                space: HOME,
+                prior: None,
+                tree: Some(split(50 + n, tab(n), tab(n + 1))),
+            },
+        );
+    }
+    edit(&mut m, 9, Command::NewSpace { id: id(9) });
+    let local = m.preview_move(id(7), id(7), Placement::end(HOME)).unwrap();
+    assert!(local.affected_splits.is_empty());
+    let at = Placement::end(id(9));
+    let before = m.preview_move(id(7), id(7), at).unwrap();
+    assert_eq!(before.affected_splits, [id(41), id(43)]);
+    edit(
+        &mut m,
+        10,
+        Command::Move {
+            id: id(7),
+            prior: id(7),
+            at,
+        },
+    );
+    assert_eq!(m.grids.keys().copied().collect::<Vec<_>>(), [id(45)]);
+}
+
+#[test]
 fn layouts_are_atomic_unique_and_pruned_without_reusing_ids() {
     let mut m = Model::default();
     for n in 1..=4 {
@@ -379,7 +443,7 @@ fn preview_positions_match_the_move_even_when_an_anchor_disappears() {
                 );
                 assert_eq!(preview.parent, parent);
                 assert_eq!(next.children(parent)[preview.index], id(2));
-                assert!(!preview.separates_split);
+                assert!(preview.affected_splits.is_empty());
                 assert_eq!(next.preview_move(id(2), id(2), at), Err(Conflict::Stale));
             }
         }

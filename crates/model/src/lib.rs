@@ -50,11 +50,12 @@ pub struct Placement {
     pub after: Option<Id>,
 }
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, PartialEq)]
 pub struct MovePreview {
     pub parent: Parent,
     pub index: usize,
-    pub separates_split: bool,
+    /// All layouts that would lose a pane, including panes nested under a moved folder.
+    pub affected_splits: Vec<Id>,
 }
 
 impl Placement {
@@ -514,15 +515,21 @@ impl Model {
         at: Placement,
     ) -> Result<MovePreview, Conflict> {
         let (parent, leaving) = self.move_target(id, prior, at)?;
-        let separates_split = leaving.is_some_and(|removed| {
-            self.grids
-                .values()
-                .any(|grid| removed.iter().any(|tab| grid.tree.contains(*tab)))
-        });
+        let mut affected_splits = Vec::new();
+        if let Some(removed) = leaving {
+            for (&grid_id, grid) in &self.grids {
+                let mut affected = false;
+                grid.tree
+                    .visit(&mut |tab| affected |= removed.contains(&tab));
+                if affected {
+                    affected_splits.push(grid_id);
+                }
+            }
+        }
         Ok(MovePreview {
             parent,
             index: at.index(self.children(parent), Some(id)),
-            separates_split,
+            affected_splits,
         })
     }
 

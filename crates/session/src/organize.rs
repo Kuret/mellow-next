@@ -264,7 +264,7 @@ impl SeenSplit {
         !unseen
             || !model
                 .preview_move(id, prior, at)
-                .is_ok_and(|preview| preview.separates_split)
+                .is_ok_and(|preview| !preview.affected_splits.is_empty())
     }
 }
 

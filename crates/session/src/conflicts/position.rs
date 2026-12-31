@@ -109,7 +109,7 @@ pub(super) fn review(
                         .get(&neighbor)
                         .is_some_and(|node| node.parent.value == at.parent)
                 });
-            let reason = if preview.separates_split {
+            let reason = if !preview.affected_splits.is_empty() {
                 Some(
                     "This move would break up a split. Move the item in the sidebar if you still want that change.",
                 )
