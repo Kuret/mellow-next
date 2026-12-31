@@ -27,6 +27,9 @@ def verify_windows(runtime):
     version = f'#define CEF_VERSION "{SOURCES["cef"]["version"]}"'
     if version not in (runtime / "gen/cef/include/cef_version.h").read_text().splitlines():
         raise ValueError("Unexpected CEF version")
+    flags = runtime / "gen/components/variations/service/buildflags.h"
+    if "#define BUILDFLAG_INTERNAL_FIELDTRIAL_TESTING_ENABLED() (0)" not in flags.read_text().splitlines():
+        raise ValueError("Rebuild CEF without Chromium’s field trial testing config.")
     exports = run(runtime, "llvm-readobj", "--coff-exports", "libcef.dll", capture=True)
     for symbol in ("cef_mellow_blocker_status_v2", "cef_mellow_background_v1"):
         if symbol not in exports.split():

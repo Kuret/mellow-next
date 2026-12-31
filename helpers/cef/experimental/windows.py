@@ -35,6 +35,9 @@ def arguments(source, root):
     settings = [line for line in SETTINGS.read_text().splitlines() if line.split(" =")[0] not in linux]
     settings += [
         'target_os = "win"',
+        # Skip Chromium's developer field trials. In particular, eagerly
+        # resolving every USER32 import would require unused touch APIs.
+        "disable_fieldtrial_testing_config = true",
         f'visual_studio_path = "{root}"',
         'visual_studio_version = "2026"',
         f'windows_sdk_path = "{root}/Windows Kits/10"',

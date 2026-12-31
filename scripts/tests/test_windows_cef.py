@@ -27,6 +27,7 @@ class ChromiumCrossBuild(unittest.TestCase):
         root = self.root / "build tools/sysroot"
         settings = windows.arguments(self.root, root).decode().splitlines()
         self.assertIn('target_os = "win"', settings)
+        self.assertIn("disable_fieldtrial_testing_config = true", settings)
         self.assertIn(f'windows_sdk_path = "{root}/Windows Kits/10"', settings)
         self.assertIn(f'windows_sdk_version = "{tools.KIT}"', settings)
         self.assertIn("is_component_build = false", settings)
@@ -84,6 +85,12 @@ class ChromiumCrossBuild(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CEF version"):
             build.verify_windows(self.root)
         version.write_text(f'#define CEF_VERSION "{build.SOURCES["cef"]["version"]}"\n')
+        flags = self.root / "gen/components/variations/service/buildflags.h"
+        flags.parent.mkdir(parents=True)
+        flags.write_text("#define BUILDFLAG_INTERNAL_FIELDTRIAL_TESTING_ENABLED() (1)\n")
+        with self.assertRaisesRegex(ValueError, "field trial"):
+            build.verify_windows(self.root)
+        flags.write_text("#define BUILDFLAG_INTERNAL_FIELDTRIAL_TESTING_ENABLED() (0)\n")
         with patch.object(build, "run") as readobj:
             for names in ("", "cef_mellow_background_v1", "cef_mellow_blocker_status_v2"):
                 readobj.return_value = names
