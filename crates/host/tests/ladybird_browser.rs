@@ -2,7 +2,7 @@
 #![cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
 
 use anyhow::{Result, ensure};
-use mellow_host::{Size, WebEvent, browse_ladybird};
+use mellow_host::{Button, Host, Input, Size, WebAction, WebEvent, browse_ladybird};
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
@@ -78,8 +78,15 @@ fn a_real_loopback_page_reaches_the_host() -> Result<()> {
     thread::spawn(move || {
         for mut stream in server.incoming().flatten() {
             let mut lines = BufReader::new(&stream).lines();
+            let Some(Ok(request)) = lines.next() else {
+                continue;
+            };
             while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
-            let body = "<title>Mellow fixture</title><body style='background:#20594b'>";
+            let body = if request.starts_with("GET /other ") {
+                "<!doctype html><title>Other</title><body style='background:#6f5c27'>"
+            } else {
+                "<!doctype html><title>Mellow fixture</title><style>*{margin:0}body{background:#20594b;height:200vh}input{width:180px;height:60px}footer{position:absolute;top:100vh;background:#035bcc;width:100%;height:100vh}</style><input oninput='document.title=this.value'><footer></footer>"
+            };
             let _ = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
@@ -89,20 +96,87 @@ fn a_real_loopback_page_reaches_the_host() -> Result<()> {
         }
     });
     let size = Size::new(640, 480);
-    let host = browse_ladybird(&helper, &url, size)?;
-    let (mut titled, mut painted) = (false, false);
-    let end = Instant::now() + Duration::from_secs(30);
-    while !(titled && painted) {
-        ensure!(host.error().is_none(), "{:?}", host.error());
-        ensure!(Instant::now() < end, "title {titled}, pixels {painted}");
-        titled |= host
-            .events()
-            .iter()
-            .any(|e| matches!(e, WebEvent::Title { title, .. } if title == "Mellow fixture"));
-        painted |= host.take_frame().is_some_and(|f| {
-            // The middle of the page, in BGRA order.
-            f.pixels[f.pixels.len() / 2..].starts_with(&[0x4b, 0x59, 0x20, 0xff])
+    let mut host = browse_ladybird(&helper, &url, size)?;
+    ensure!(!host.can_request_capture() && !host.can_inspect() && !host.uses_saved_site_data());
+    let top = [0x4b, 0x59, 0x20, 0xff];
+    let below = [0xcc, 0x5b, 0x03, 0xff];
+    let other = [0x27, 0x5c, 0x6f, 0xff];
+    observe(&*host, size, Some(&url), Some("Mellow fixture"), Some(top))?;
+    host.web(WebAction::Focus(true));
+    host.send(Input::Motion(60., 28.));
+    for down in [true, false] {
+        host.web(WebAction::Click {
+            button: Button::Left,
+            down,
+            modifiers: 0,
+            count: 1,
         });
+    }
+    for down in [true, false] {
+        host.web(WebAction::Key {
+            code: 84,
+            down,
+            modifiers: 0,
+            text: if down { "t".into() } else { String::new() },
+        });
+    }
+    host.web(WebAction::Text("ext".into()));
+    observe(&*host, size, None, Some("text"), None)?;
+    host.send(Input::Motion(320., 220.));
+    host.send(Input::Scroll(0., 500.));
+    observe(&*host, size, None, None, Some(below))?;
+    let size = Size::new(704, 420).scaled(1.25);
+    host.send(Input::Resize(size));
+    observe(&*host, size, None, None, Some(below))?;
+    let second = format!("{url}other");
+    host.web(WebAction::Load(second.clone()));
+    observe(&*host, size, Some(&second), Some("Other"), Some(other))?;
+    host.web(WebAction::Back);
+    observe(&*host, size, Some(&url), None, None)?;
+    host.web(WebAction::Forward);
+    observe(&*host, size, Some(&second), Some("Other"), Some(other))?;
+    drop(host);
+    Ok(())
+}
+
+fn observe(
+    host: &dyn Host,
+    size: Size,
+    address: Option<&str>,
+    title: Option<&str>,
+    pixel: Option<[u8; 4]>,
+) -> Result<()> {
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut location = address.is_none();
+    let mut named = title.is_none();
+    let mut painted = pixel.is_none();
+    while !(location && named && painted) {
+        ensure!(host.error().is_none(), "{:?}", host.error());
+        ensure!(
+            Instant::now() < end,
+            "expected {address:?} {title:?} {pixel:?}, saw address {location}, title {named}, pixels {painted}"
+        );
+        for event in host.events() {
+            match event {
+                WebEvent::Address { url, share, .. } => {
+                    ensure!(!share);
+                    location |= Some(url.as_str()) == address;
+                }
+                WebEvent::Title { title: found, .. } => named |= Some(found.as_str()) == title,
+                WebEvent::Failure { .. } | WebEvent::Refused => {
+                    anyhow::bail!("unexpected event {event:?}")
+                }
+                _ => (),
+            }
+        }
+        if let Some(frame) = host.take_frame()
+            && let Some(expected) = pixel
+            && size.accepts(frame.size)
+        {
+            let middle = ((frame.size.height() / 2 * frame.size.width() + frame.size.width() / 2)
+                * 4) as usize;
+            painted |= frame.pixels[middle..].starts_with(&expected);
+        }
         thread::sleep(Duration::from_millis(10));
     }
     Ok(())
