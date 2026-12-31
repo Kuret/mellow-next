@@ -817,6 +817,9 @@ impl Browser {
                     }
                 }
                 Signal::SoundFailed => self.tell("Couldn’t change sound for this tab."),
+                Signal::Refused if self.in_ladybird() && id == preview::KEY => {
+                    self.tell("Ladybird Preview blocked this request.");
+                }
                 Signal::Refused => self.tell("Mellow Next blocked this page’s request."),
                 Signal::InputInterrupted if self.typing.is_some() && !self.review_typing() => {
                     self.tell("Typing paused. Press Escape and check the page before trying again.");

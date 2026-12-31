@@ -172,7 +172,7 @@ impl Browser {
                     .opacity(if forward { 1. } else { 0.45 }),
                 );
             if self.linked.is_none() {
-                row = row.child(if loading {
+                row = row.child(if loading && !self.in_ladybird() {
                     self.tool("stop", "x", "Stop loading", Op::Web(Web::Stop), cx)
                 } else {
                     self.tool(

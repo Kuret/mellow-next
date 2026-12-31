@@ -497,6 +497,11 @@ impl Browser {
         {
             return;
         }
+        if self.in_ladybird() && preview::unsupported(&op) {
+            self.tell(preview::UNAVAILABLE);
+            cx.notify();
+            return;
+        }
         if self.preview.is_some() && !self.preview_op(&op) {
             self.tell("Dismiss Preview to return to your tabs.");
             cx.notify();

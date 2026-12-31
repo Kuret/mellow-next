@@ -3,6 +3,26 @@ use super::*;
 // Synced IDs are UUIDs. This key is local to the page map and never stored
 // in preferences, in the recovery list or in a Session command.
 pub(super) const KEY: &str = "preview";
+pub(super) const UNAVAILABLE: &str = "This action isn’t available in Ladybird Preview.";
+
+pub(super) fn unsupported(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::Mute(..)
+            | Op::Sheet(Sheet::Find)
+            | Op::FindNext(_)
+            | Op::ResetZoom
+            | Op::Zoom(_)
+            | Op::Menu(Panel::Protection)
+            | Op::Web(
+                Web::Stop
+                    | Web::Zoom(_)
+                    | Web::Mute(_)
+                    | Web::Find { .. }
+                    | Web::Edit(WebEdit::Cut | WebEdit::Copy)
+            )
+    )
+}
 
 pub(super) struct Preview {
     pub(super) previous: String,
@@ -288,13 +308,15 @@ impl Browser {
                             .truncate()
                             .child(engine),
                     )
-                    .child(self.tool(
-                        "preview-find",
-                        "search",
-                        "Find in page",
-                        Op::Sheet(Sheet::Find),
-                        cx,
-                    )),
+                    .when(!ladybird, |line| {
+                        line.child(self.tool(
+                            "preview-find",
+                            "search",
+                            "Find in page",
+                            Op::Sheet(Sheet::Find),
+                            cx,
+                        ))
+                    }),
             )
             .when(!ladybird, |rail| {
                 rail.child(button(
