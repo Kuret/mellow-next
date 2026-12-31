@@ -73,9 +73,22 @@ pub(super) fn set_rule(tab: &mut Tab, rule: &str) -> Result<()> {
             }
         )
     })?;
-    tab.paint(|f| blue(f, 42, 35) && red(f, 14, 839) < 145 && red(f, 17, 839) > 190)?;
+    // The white tick can cross any given pixel on different platforms.
+    // Check the fill of the entire checkbox, clear of the label and icon.
+    let checked = |f: &Frame, top: usize| {
+        (top..top + 18)
+            .flat_map(|y| (14..30).map(move |x| (x, y)))
+            .filter(|&(x, y)| blue(f, x, y))
+            .count()
+            > 100
+    };
+    // The first paint has only empty checkboxes. uBO fills the defaults
+    // and installs its change listeners together in onUserSettingsReceived.
+    tab.paint(|f| {
+        blue(f, 42, 35) && checked(f, 55) && red(f, 14, 839) < 145 && red(f, 17, 839) > 190
+    })?;
     tab.click_at(93., 839., Button::Left); // I am an advanced user
-    tab.paint(|f| blue(f, 17, 839))?;
+    tab.paint(|f| checked(f, 829))?;
     tab.click_at(365., 20., Button::Left); // My rules
     tab.paint(|f| blue(f, 354, 35) && (217..226).any(|y| (615..900).any(|x| red(f, x, y) < 90)))?;
     tab.click_at(809., 222., Button::Left);
@@ -86,7 +99,17 @@ pub(super) fn set_rule(tab: &mut Tab, rule: &str) -> Result<()> {
     let commit_enabled = |f: &Frame| (704..736).any(|x| red(f, x, 139) < 80);
     tab.paint(|f| !blue(f, 996, 128) && commit_enabled(f))?;
     tab.click_at(734., 139., Button::Left); // Commit
-    tab.paint(|f| blue(f, 354, 35) && !commit_enabled(f))?;
+    // The new red "block" token must also reach the permanent column.
+    tab.paint(|f| {
+        blue(f, 354, 35)
+            && !commit_enabled(f)
+            && (210..390).any(|y| {
+                (30..490).any(|x| {
+                    let i = (y * 1152 + x) * 4;
+                    f.pixels[i + 2] > 180 && f.pixels[i + 1] < 110 && f.pixels[i] < 90
+                })
+            })
+    })?;
     tab.host.web(A::Blocker(Closed));
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     Ok(())
