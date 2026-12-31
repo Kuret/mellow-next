@@ -73,28 +73,10 @@ fn the_helper_gets_a_disposable_home_then_resize_and_load() -> Result<()> {
 #[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
 fn a_real_loopback_page_reaches_the_host() -> Result<()> {
     let helper = PathBuf::from(std::env::var("MELLOW_LADYBIRD_BROWSER")?);
-    let server = TcpListener::bind("127.0.0.1:0")?;
-    let url = format!("http://{}/", server.local_addr()?);
-    thread::spawn(move || {
-        for mut stream in server.incoming().flatten() {
-            let mut lines = BufReader::new(&stream).lines();
-            let Some(Ok(request)) = lines.next() else {
-                continue;
-            };
-            while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
-            let body = if request.starts_with("GET /other ") {
-                "<!doctype html><title>Other</title><body style='background:#6f5c27'>"
-            } else {
-                "<!doctype html><title>Mellow fixture</title><style>*{margin:0}body{background:#20594b;height:200vh}input{width:180px;height:60px}footer{position:absolute;top:100vh;background:#035bcc;width:100%;height:100vh}</style><input oninput='document.title=this.value'><footer></footer>"
-            };
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
-                 Connection: close\r\n\r\n{body}",
-                body.len()
-            );
-        }
-    });
+    let site = serve(
+        "<!doctype html><title>Mellow fixture</title><style>*{margin:0}body{background:#20594b;height:200vh}input{width:180px;height:60px}footer{position:absolute;top:100vh;background:#035bcc;width:100%;height:100vh}</style><input oninput='document.title=this.value'><footer></footer>",
+    )?;
+    let url = site.url.clone();
     let size = Size::new(640, 480);
     let mut host = browse_ladybird(&helper, &url, size)?;
     ensure!(!host.can_request_capture() && !host.can_inspect() && !host.uses_saved_site_data());
@@ -180,4 +162,161 @@ fn observe(
         thread::sleep(Duration::from_millis(10));
     }
     Ok(())
+}
+
+const LINK: &str = "<!doctype html><title>Ready</title><style>*{margin:0}\
+    a{display:block;height:200px}</style><a href='/other' target='_blank'>Open</a>";
+const FIELD: &str = "<!doctype html><title>Ready</title><style>*{margin:0}</style>\
+    <textarea style='width:400px;height:200px' \
+    oninput='document.title=this.value.split(\"\\n\").join(\"|\")'></textarea>";
+
+struct Site {
+    url: String,
+    release: std::sync::mpsc::Sender<()>,
+    _active: std::sync::Arc<()>,
+}
+
+fn serve(home: &'static str) -> Result<Site> {
+    let server = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/", server.local_addr()?);
+    server.set_nonblocking(true)?;
+    let (release, recv) = std::sync::mpsc::channel();
+    let resume = std::sync::Arc::new(std::sync::Mutex::new(recv));
+    let active = std::sync::Arc::new(());
+    let owner = std::sync::Arc::downgrade(&active);
+    thread::spawn(move || {
+        while owner.strong_count() > 0 {
+            let mut stream = match server.accept() {
+                Ok((s, _)) => s,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                Err(_) => break,
+            };
+            let resume = resume.clone();
+            thread::spawn(move || {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
+                let mut lines = BufReader::new(&stream).lines();
+                let Some(Ok(request)) = lines.next() else {
+                    return;
+                };
+                while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+                let body = if request.starts_with("GET /slow ") {
+                    // Only a live page helper can release this response.
+                    if resume
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(10))
+                        .is_err()
+                    {
+                        return;
+                    }
+                    "<!doctype html><title>Slow</title>"
+                } else if request.starts_with("GET /other ") {
+                    "<!doctype html><title>Other</title><body style='background:#6f5c27'>"
+                } else {
+                    home
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+        }
+    });
+    Ok(Site {
+        url,
+        release,
+        _active: active,
+    })
+}
+
+fn open(url: &str) -> Result<Box<dyn Host>> {
+    let helper = PathBuf::from(std::env::var("MELLOW_LADYBIRD_BROWSER")?);
+    let host = browse_ladybird(&helper, url, Size::new(640, 480))?;
+    until(&*host, |e| titled(e, "Ready"))?;
+    Ok(host)
+}
+
+fn titled(event: &WebEvent, expected: &str) -> bool {
+    matches!(event, WebEvent::Title { title, .. } if title == expected)
+}
+
+/// Fails when the helper exits or refuses an action.
+fn until(host: &dyn Host, mut found: impl FnMut(&WebEvent) -> bool) -> Result<()> {
+    let end = Instant::now() + Duration::from_secs(50);
+    loop {
+        ensure!(host.error().is_none(), "{:?}", host.error());
+        ensure!(Instant::now() < end, "timed out");
+        for event in host.events() {
+            if found(&event) {
+                return Ok(());
+            }
+            ensure!(!matches!(event, WebEvent::Refused), "refused");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn click(host: &mut dyn Host) {
+    host.web(WebAction::Focus(true));
+    host.send(Input::Motion(60., 60.));
+    for down in [true, false] {
+        host.web(WebAction::Click {
+            button: Button::Left,
+            down,
+            modifiers: 0,
+            count: 1,
+        });
+    }
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn a_new_window_link_never_stops_the_engine() -> Result<()> {
+    let site = serve(LINK)?;
+    let url = &site.url;
+    let mut host = open(url)?;
+    click(&mut *host);
+    until(&*host, |event| matches!(event, WebEvent::Refused))?;
+    host.web(WebAction::Load(format!("{url}other")));
+    until(&*host, |e| titled(e, "Other"))
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn a_slow_server_never_stops_the_engine() -> Result<()> {
+    let site = serve(LINK)?;
+    let url = &site.url;
+    let host = open(url)?;
+    host.web(WebAction::Load(format!("{url}slow")));
+    let pulse = std::num::NonZeroU32::MIN;
+    host.pulse(pulse, false);
+    until(&*host, |e| matches!(e, WebEvent::Pulse(id) if *id == pulse))?;
+    site.release.send(())?;
+    until(&*host, |e| titled(e, "Slow"))
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn typed_text_marks_the_page_as_edited() -> Result<()> {
+    let site = serve(FIELD)?;
+    let mut host = open(&site.url)?;
+    click(&mut *host);
+    host.web(WebAction::Text("draft".into()));
+    until(&*host, |e| matches!(e, WebEvent::Edited))
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn paste_more_than_one_line() -> Result<()> {
+    let site = serve(FIELD)?;
+    let mut host = open(&site.url)?;
+    click(&mut *host);
+    host.web(WebAction::Paste("one\r\ntwo".into()));
+    until(&*host, |e| titled(e, "one|two"))
 }
