@@ -2,6 +2,7 @@ package app.mellownext.lab
 
 import app.mellownext.core.Action
 import app.mellownext.core.Change
+import app.mellownext.core.Layout
 import app.mellownext.core.LiveDocument
 import app.mellownext.core.Session
 import app.mellownext.core.Sidebar
@@ -71,23 +72,27 @@ class SpaceInteropTest {
         }
     }
 
-    private fun peers(mode: String): Triple<Session, Session, SwiftPeer> {
-        val swift = System.getProperty("mellow.swiftPeer")
-        assumeNotNull(swift)
+    private fun startRelay(peers: Int, rtt: Int): (Int) -> String {
         val profiles = File(folder.root, "profiles")
         val relay =
             start(
                 System.getProperty("mellow.lab"),
                 "local",
                 profiles.path,
-                "3",
-                "80",
+                "$peers",
+                "$rtt",
                 "--direct-tls",
             )
         val output = relay.inputStream.bufferedReader()
         waitFor("relay") { output.ready() || !relay.isAlive }
         checkNotNull(output.readLine())
-        fun profile(n: Int) = File(profiles, "peer-$n.mellow.json").path
+        return { File(profiles, "peer-$it.mellow.json").path }
+    }
+
+    private fun peers(mode: String): Triple<Session, Session, SwiftPeer> {
+        val swift = System.getProperty("mellow.swiftPeer")
+        assumeNotNull(swift)
+        val profile = startRelay(3, 80)
         fun client(n: Int) = Session.open(folder.newFolder().path, profile(n)).retain()
         val writer = client(1)
         val viewer = client(2)
@@ -180,6 +185,78 @@ class SpaceInteropTest {
     }
 
     @Test(timeout = 90000)
+    fun stalePhoneSwapsRetryAfterOtherDevicesChangeTheSplit() {
+        val swift = System.getProperty("mellow.swiftPeer")
+        assumeNotNull(swift)
+        val profile = startRelay(5, 80)
+        val clients = (1..3).map { Session.open(folder.newFolder().path, profile(it)).retain() }
+        val (writer, viewer, resizer) = clients
+        val phones =
+            (1..2).map { turn ->
+                SwiftPeer(
+                    start(
+                        checkNotNull(swift),
+                        "--handoff",
+                        folder.newFolder().path,
+                        profile(3 + turn),
+                        "$turn",
+                    )
+                )
+            }
+
+        val urls = listOf("pier", "cove", "jetty").map { "https://ferry.test/$it" }
+        val (pier, cove, jetty) = urls.map { writer.openUrl("", it).id }
+        val ids = listOf(pier, cove, jetty)
+        writer.splitTabs(pier, cove, false)
+        writer.splitTabs(pier, jetty, true)
+        fun agreed(step: String, order: List<String>, percent: Int): Layout {
+            waitFor(step) {
+                clients.all { session ->
+                    synced(session) { it.rows.size == ids.size } &&
+                        session.layout(pier)?.let { grid ->
+                            grid.panes.map { it.tab } == order &&
+                                grid.dividers.first().firstPercent == percent.toUByte()
+                        } == true
+                }
+            }
+            for (session in clients) {
+                val rows = session.sidebar().rows
+                assertEquals(ids, rows.map { it.id })
+                assertEquals(urls, rows.map { it.url })
+            }
+            val grids = clients.map { checkNotNull(it.layout(pier)) }
+            assertEquals(1, grids.map { it.gridId to it.revision }.toSet().size)
+            assertEquals(1, grids.map { grid -> grid.panes to grid.dividers }.toSet().size)
+            return grids.first()
+        }
+
+        val shown = agreed("initial split", listOf(pier, jetty, cove), 50)
+        phones.forEach { it.expect("captured ${shown.revision}") }
+        val sequence = writer.sidebar().sequence
+        viewer.swapPane(shown.gridId, shown.revision, pier)
+        val moved = agreed("swap from Kotlin", listOf(jetty, pier, cove), 50)
+        val divider = moved.dividers.first()
+        resizer.setDivider(moved.gridId, moved.revision, divider.id, 63u, divider.vertical)
+        agreed("resize from Kotlin", listOf(jetty, pier, cove), 63)
+
+        val orders = listOf(listOf(jetty, cove, pier), listOf(pier, cove, jetty))
+        for ((phone, order) in phones.zip(orders)) {
+            phone.proceed()
+            val grid = agreed("retry from Swift", order, 63)
+            phone.expect("swapped ${grid.revision}")
+        }
+        phones.forEach { it.proceed() }
+        val latest = agreed("final split", orders.last(), 63)
+        phones.forEach { it.expect("agreed ${latest.revision}") }
+        assertEquals(shown.gridId, latest.gridId)
+        assertEquals(shown.panes.map { it.id }, latest.panes.map { it.id })
+        // Two Kotlin edits and one retry from each phone. No stale swap was sent.
+        clients.forEach { assertEquals(sequence + 4uL, it.sidebar().sequence) }
+        phones.forEach { it.proceed() }
+        phones.forEach { it.complete() }
+    }
+
+    @Test(timeout = 90000)
     fun eachVisibleSidebarHasOneVoteInTheTimingCheck() {
         val (writer, viewer, apple) = peers("--timing")
         val id = writer.perform(Action.NEW_FOLDER, "", "Harbour")
@@ -223,20 +300,7 @@ class SpaceInteropTest {
     fun offlineRenameSurvivesLockDuringRemoteNavigation() {
         val swift = System.getProperty("mellow.swiftPeer")
         assumeNotNull(swift)
-        val profiles = File(folder.root, "profiles")
-        val relay =
-            start(
-                System.getProperty("mellow.lab"),
-                "local",
-                profiles.path,
-                "5",
-                "150",
-                "--direct-tls",
-            )
-        val output = relay.inputStream.bufferedReader()
-        waitFor("relay") { output.ready() || !relay.isAlive }
-        checkNotNull(output.readLine())
-        fun profile(n: Int) = File(profiles, "peer-$n.mellow.json").path
+        val profile = startRelay(5, 150)
         fun client(n: Int) = Session.open(folder.newFolder().path, profile(n)).retain()
         fun apple(n: Int, mode: String) =
             SwiftPeer(

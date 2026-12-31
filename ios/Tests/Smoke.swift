@@ -114,6 +114,68 @@ struct BindingSmoke {
     try meet("agreed \(agreed.revision)")
   }
 
+  // Each phone takes a turn after another device changed the split its menu
+  // still shows. The second phone's menu also misses the first phone's swap.
+  @MainActor
+  static func exerciseHandoff(directory: String, profile: String, turn: Int) async throws {
+    let peer = try Session.open(directory: directory, profile: profile)
+    let browser = Browsing(session: peer)
+    let orders = [
+      ["pier", "jetty", "cove"], ["jetty", "pier", "cove"], ["jetty", "cove", "pier"],
+      ["pier", "cove", "jetty"],
+    ].map { $0.map { "https://ferry.test/\($0)" } }
+    func shown(_ step: String, _ order: [String], divider: UInt8) -> Layout {
+      let deadline = ProcessInfo.processInfo.systemUptime + 20
+      repeat {
+        browser.refresh()
+        let side = browser.side
+        if side.connected && side.pending == 0, let id = side.rows.first?.id,
+          let layout = peer.layout(tab: id), layout.dividers.first?.firstPercent == divider,
+          layout.panes.map({ side.item($0.tab)?.url }) == order
+        {
+          precondition(side.conflicts == 0 && side.rows.count == 3)
+          return layout
+        }
+        Thread.sleep(forTimeInterval: 0.01)
+      } while ProcessInfo.processInfo.systemUptime < deadline
+      fatalError("Timed out during the split handoff test (\(step)).")
+    }
+
+    _ = shown("initial split", orders[0], divider: 50)
+    let pier = browser.side.rows.first { $0.url == orders[0][0] }!.id
+    browser.select(pier)
+    await browser.drain()
+    let stale = browser.layout!
+    try meet("captured \(stale.revision)")
+
+    let current = shown("other devices", orders[turn], divider: 63)
+    precondition(current.gridId == stale.gridId && current.revision != stale.revision)
+    let sequence = peer.sidebar().sequence
+    browser.message = nil
+    browser.swapPane(stale, tab: pier)
+    await browser.drain()
+    precondition(browser.message == "This tab or split changed. Try again.")
+    precondition(peer.sidebar().pending == 0 && peer.sidebar().sequence == sequence)
+    precondition(peer.layout(tab: pier)?.revision == current.revision)
+
+    browser.refresh()
+    let fresh = browser.layout!
+    precondition(fresh.revision == current.revision)
+    browser.message = nil
+    browser.swapPane(fresh, tab: pier)
+    await browser.drain()
+    precondition(browser.message == nil)
+    let swapped = shown("retry", orders[turn + 1], divider: 63)
+    precondition(peer.sidebar().sequence == sequence + 1)
+    precondition(swapped.gridId == stale.gridId)
+    precondition(swapped.panes.map(\.id) == stale.panes.map(\.id))
+    precondition(swapped.dividers.map(\.id) == stale.dividers.map(\.id))
+    try meet("swapped \(swapped.revision)")
+    let agreed = shown("agreement", orders[3], divider: 63)
+    try meet("agreed \(agreed.revision)")
+    browser.dispose()
+  }
+
   // Drive the same visibility gates as the real sidebar. The Kotlin test
   // controls the draw callbacks here. UIKit rendering needs an Apple host.
   @MainActor
@@ -421,6 +483,12 @@ struct BindingSmoke {
     }
     if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--timing" {
       try exerciseTiming(directory: CommandLine.arguments[2], profile: CommandLine.arguments[3])
+      return
+    }
+    if CommandLine.arguments.count == 5 && CommandLine.arguments[1] == "--handoff" {
+      try await exerciseHandoff(
+        directory: CommandLine.arguments[2], profile: CommandLine.arguments[3],
+        turn: Int(CommandLine.arguments[4])!)
       return
     }
     if CommandLine.arguments.count == 5 && CommandLine.arguments[1] == "--spaces" {
