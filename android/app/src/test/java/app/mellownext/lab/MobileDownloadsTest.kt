@@ -45,7 +45,7 @@ class MobileDownloadsTest {
     }
 
     private fun windows(
-        closedByPeer: Boolean = false,
+        closed: Boolean = false,
         test: suspend BrowserState.(MobileTab) -> Unit,
     ) = runBlocking {
         Session.open(folder.newFolder().path, null).use { core ->
@@ -58,7 +58,7 @@ class MobileDownloadsTest {
                 tab.lifecycle(true, true)
                 state.test(tab)
                 state.drain()
-                assertEquals(if (closedByPeer) null else source, core.currentVisit(source.id))
+                assertEquals(if (closed) null else source, core.currentVisit(source.id))
             } finally {
                 state.close()
             }
@@ -179,7 +179,7 @@ class MobileDownloadsTest {
 
     @Test
     fun aPeerCloseWhileChoosingAFileReportsTheCancelledDownload() =
-        windows(closedByPeer = true) { tab ->
+        windows(closed = true) { tab ->
             val body = Body(payload)
             downloads.offer(tab, response(body))
             val file = requireNotNull(downloads.active)
@@ -197,9 +197,177 @@ class MobileDownloadsTest {
             assertFalse(tab.alive)
         }
 
+    private suspend fun BrowserState.splitWithNeighbor(tab: MobileTab): String {
+        wide = true
+        val neighbor = core.openUrl(side.spaceId, "https://trail.example").id
+        split(tab.id, neighbor)
+        drain()
+        assertEquals(listOf(tab.id, neighbor), panes)
+        return neighbor
+    }
+
+    private fun BrowserState.chooseFile(tab: MobileTab, body: Body): OfferedFile {
+        downloads.offer(tab, response(body))
+        val file = requireNotNull(downloads.active)
+        assertTrue(downloads.choose(file))
+        assertEquals(SavePhase.Choosing, file.phase)
+        return file
+    }
+
+    private suspend fun BrowserState.assertPickerRejected(file: OfferedFile, body: Body) {
+        var opened = false
+        downloads.save(file) { opened = true }
+        assertFalse(opened)
+        assertTrue(body.closed)
+        assertEquals(payload.size, body.available())
+        assertNull(downloads.active)
+    }
+
+    private suspend fun BrowserState.assertPickerWrites(
+        file: OfferedFile,
+        body: Body,
+        duringWrite: () -> Unit = {},
+    ) {
+        val target = folder.newFile()
+        downloads.save(file) {
+            assertEquals(SavePhase.Writing, it.phase)
+            duringWrite()
+            assertSame(file, downloads.active)
+            saveDocument(write(target), it)
+        }
+        assertArrayEquals(payload, target.readBytes())
+        assertTrue(body.closed)
+        assertNull(downloads.active)
+    }
+
+    @Test
+    fun aPeerMovingTheUnselectedPaneToAnotherSpaceInvalidatesItsPicker() = windows { tab ->
+        val home = side.spaceId
+        val other = core.createSpace("Reading")
+        val neighbor = splitWithNeighbor(tab)
+        focus(neighbor)
+        tab.lifecycle(true, false)
+        assertEquals(neighbor, selected)
+        val body = Body(payload)
+        val file = chooseFile(tab, body)
+        foreground = false
+        core.relocate(tab.id, DropTarget.SPACE, other)
+        // The picker returns before the next sidebar refresh.
+        assertNotNull(side.item(tab.id))
+        assertNotNull(core.workspace(other).item(tab.id))
+        assertPickerRejected(file, body)
+        assertEquals(home, side.spaceId)
+        assertEquals(neighbor, selected)
+        assertNull(side.item(tab.id))
+    }
+
+    @Test
+    fun changingSpaceInvalidatesThePickerForAnOrdinaryTab() = windows { tab ->
+        val other = core.createSpace("Reading")
+        observe()
+        val body = Body(payload)
+        val file = chooseFile(tab, body)
+        changeSpace(other)
+        assertEquals(other, side.spaceId)
+        assertNull(side.item(tab.id))
+        assertPickerRejected(file, body)
+    }
+
+    @Test
+    fun followingTheSourceIntoAnotherSpaceDoesNotCarryThePicker() = windows { tab ->
+        val other = core.createSpace("Reading")
+        observe()
+        val body = Body(payload)
+        val file = chooseFile(tab, body)
+        core.relocate(tab.id, DropTarget.SPACE, other)
+        assertPickerRejected(file, body)
+        assertEquals(other, side.spaceId)
+        assertSame(tab, current)
+        assertEquals("The tab closed or changed before the file was saved.", message)
+    }
+
+    @Test
+    fun closingLocallyWhileChoosingReportsTheCancelledDownload() =
+        windows(closed = true) { tab ->
+            val body = Body(payload)
+            val file = chooseFile(tab, body)
+            closeTab(tab.id)
+            drain()
+            assertPickerRejected(file, body)
+            assertEquals("The tab closed or changed before the file was saved.", message)
+        }
+
+    @Test
+    fun hidingTheSessionDropsThePickerAndAnyNotice() = windows { tab ->
+        val body = Body(payload)
+        val file = chooseFile(tab, body)
+        message = "Previous notice"
+        core.lock()
+        observe()
+        assertTrue(side.locked)
+        assertPickerRejected(file, body)
+        assertNull(message)
+        core.unlock()
+        observe()
+        assertNull(message)
+    }
+
+    @Test
+    fun focusingTheOtherPaneKeepsThePickerValid() = windows { tab ->
+        val neighbor = splitWithNeighbor(tab)
+        val body = Body(payload)
+        val file = chooseFile(tab, body)
+        focus(neighbor)
+        tab.lifecycle(true, false)
+        assertEquals(neighbor, selected)
+        assertTrue(tab.id in panes)
+        foreground = false
+        assertPickerWrites(file, body)
+    }
+
+    @Test
+    fun changingSpaceKeepsThePickerValidForASharedEssential() = windows { tab ->
+        val other = core.createSpace("Reading")
+        core.relocate(tab.id, DropTarget.ESSENTIALS, "")
+        observe()
+        val body = Body(payload)
+        val file = chooseFile(tab, body)
+        changeSpace(other)
+        assertEquals(other, side.spaceId)
+        assertTrue(side.essentials.any { it.id == tab.id })
+        assertPickerWrites(file, body)
+    }
+
+    @Test
+    fun leavingTheSpaceDoesNotInterruptAWriteInProgress() = windows { tab ->
+        val other = core.createSpace("Reading")
+        observe()
+        val body = Body(payload)
+        val file = chooseFile(tab, body)
+        assertPickerWrites(file, body) {
+            changeSpace(other)
+            assertNull(side.item(tab.id))
+        }
+    }
+
+    @Test
+    fun aPeerMovingTheUnselectedPaneDoesNotInterruptAWriteInProgress() = windows { tab ->
+        val other = core.createSpace("Reading")
+        val neighbor = splitWithNeighbor(tab)
+        focus(neighbor)
+        tab.lifecycle(true, false)
+        val body = Body(payload)
+        val file = chooseFile(tab, body)
+        assertPickerWrites(file, body) {
+            core.relocate(tab.id, DropTarget.SPACE, other)
+            observe()
+            assertNull(side.item(tab.id))
+        }
+    }
+
     @Test
     fun aPeerCloseDuringReviewDoesNotReportAnInterruptedSave() =
-        windows(closedByPeer = true) { tab ->
+        windows(closed = true) { tab ->
             val body = Body(payload)
             downloads.offer(tab, response(body))
             core.closeTab(tab.id)

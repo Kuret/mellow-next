@@ -359,6 +359,157 @@ class MobileWindowTest {
     }
 
     @Test
+    fun aPickerGrantSavesNothingAfterChangingSpaceAndAllowsASubsequentSave() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = screen.get()
+        val app = activity.applicationContext
+        val shadow = org.robolectric.Shadows.shadowOf(activity)
+        val firstSaved = java.io.File(folder.newFolder(), "Private notes.txt")
+        val firstGrant =
+            android.content.Intent().setData(documentDestination(app, firstSaved, "text/plain"))
+        assertTrue(android.provider.DocumentsContract.isDocumentUri(app, firstGrant.data))
+        Session.open(folder.newFolder().path, null).use { core ->
+            val source = core.openUrl("", "https://water.example")
+            val otherSpace = core.createSpace("Reading")
+            val otherTab = core.openUrl(otherSpace, "https://lake.test")
+            val state = BrowserState(core, io = kotlinx.coroutines.Dispatchers.Unconfined)
+            val weather = "mountain weather observations".byteInputStream()
+            val weatherSize = weather.available()
+            val hidden = "private hidden observations".byteInputStream()
+            val hiddenSize = hidden.available()
+            val fresh = "Fresh lake notes".byteInputStream()
+            val freshSize = fresh.available()
+            fun offer(
+                name: String,
+                body: java.io.InputStream,
+                url: String = "https://files.test/map?secret=redacted",
+            ) =
+                state.downloads.offer(
+                    state.current!!,
+                    org.mozilla.geckoview.WebResponse.Builder(url)
+                        .statusCode(200)
+                        .header("Content-Disposition", "attachment; filename=\"$name\"")
+                        .header("Content-Length", body.available().toString())
+                        .body(body)
+                        .build(),
+                )
+            fun choose(): android.content.Intent {
+                compose.onNodeWithText("Choose location…").performClick()
+                return shadow.nextStartedActivityForResult.intent.also { intent ->
+                    assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT, intent.action)
+                    compose.runOnIdle {
+                        val file = requireNotNull(state.downloads.active)
+                        assertEquals(SavePhase.Choosing, file.phase)
+                        state.foreground = false
+                        file.page.lifecycle(false, false)
+                    }
+                    compose.waitForIdle()
+                }
+            }
+            try {
+                state.select(source.id)
+                runBlocking { state.drain() }
+                val actions = MobileActions(factory = { Surface() })
+                activity.setContent {
+                    MellowTheme("Dusk") { MobileWindow(state, actions, Modifier.fillMaxSize()) }
+                }
+                compose.waitForIdle()
+
+                // Changing an ordinary Space during ACTION_CREATE_DOCUMENT rejects the late grant
+                // without writing or deleting, and leaks no filename or URL details.
+                compose.runOnIdle { offer("Private notes.txt", weather) }
+                val firstIntent = choose()
+                compose.runOnIdle {
+                    state.changeSpace(otherSpace)
+                    shadow.receiveResult(firstIntent, android.app.Activity.RESULT_OK, firstGrant)
+                    state.foreground = true
+                }
+                compose.waitForIdle()
+                compose
+                    .onNodeWithText("The tab closed or changed before the file was saved.")
+                    .assertIsDisplayed()
+                compose.onNodeWithText("Private notes.txt", substring = true).assertDoesNotExist()
+                compose.onNodeWithText("files.test", substring = true).assertDoesNotExist()
+                compose.onNodeWithText("secret=redacted", substring = true).assertDoesNotExist()
+                assertEquals(otherSpace, state.side.spaceId)
+                assertEquals(
+                    "The tab closed or changed before the file was saved.",
+                    state.message,
+                )
+                assertNull(state.downloads.active)
+                assertEquals(source, core.currentVisit(source.id))
+                assertEquals(weatherSize, weather.available())
+                assertFalse(firstSaved.exists())
+
+                // Hiding the session before the Compose callback runs rejects the late grant
+                // without writing, deleting, or leaving any notice behind.
+                compose.runOnIdle { state.select(otherTab.id) }
+                compose.waitForIdle()
+                compose.runOnIdle { offer("Hidden notes.txt", hidden) }
+                val hiddenIntent = choose()
+                compose.runOnIdle {
+                    core.lock()
+                    shadow.receiveResult(hiddenIntent, android.app.Activity.RESULT_OK, firstGrant)
+                    state.foreground = true
+                }
+                compose.waitForIdle()
+                assertTrue(state.side.locked)
+                assertNull(state.downloads.active)
+                assertNull(state.message)
+                compose
+                    .onNodeWithText("The tab closed or changed before the file was saved.")
+                    .assertDoesNotExist()
+                compose.onNodeWithText("Hidden notes.txt", substring = true).assertDoesNotExist()
+                compose.onNodeWithText("secret=redacted", substring = true).assertDoesNotExist()
+                assertEquals(hiddenSize, hidden.available())
+                assertFalse(firstSaved.exists())
+
+                // Reopening the Space leaves no stale notice; a late old grant cannot hijack a
+                // fresh offer, and a fresh grant saves only the new file.
+                compose.runOnIdle {
+                    core.unlock()
+                    state.observe()
+                    state.changeSpace(otherSpace)
+                    state.select(otherTab.id)
+                }
+                compose.waitForIdle()
+                assertFalse(state.side.locked)
+                assertNull(state.message)
+                compose.runOnIdle { offer("Lake notes.txt", fresh, "https://files.test/lake") }
+                compose.onNodeWithText("Lake notes.txt").assertIsDisplayed()
+                compose.runOnIdle {
+                    shadow.receiveResult(firstIntent, android.app.Activity.RESULT_OK, firstGrant)
+                }
+                compose.waitForIdle()
+                assertEquals(SavePhase.Review, state.downloads.active?.phase)
+                assertNull(shadow.nextStartedActivityForResult)
+                assertEquals(freshSize, fresh.available())
+                assertFalse(firstSaved.exists())
+
+                val freshSaved = java.io.File(folder.newFolder(), "Lake notes.txt")
+                val freshGrant =
+                    android.content
+                        .Intent()
+                        .setData(documentDestination(app, freshSaved, "text/plain"))
+                assertTrue(android.provider.DocumentsContract.isDocumentUri(app, freshGrant.data))
+                val freshIntent = choose()
+                compose.runOnIdle {
+                    shadow.receiveResult(freshIntent, android.app.Activity.RESULT_OK, freshGrant)
+                    state.foreground = true
+                }
+                compose.waitForIdle()
+                compose.onNodeWithText("Download saved.").assertIsDisplayed()
+                assertNull(state.downloads.active)
+                assertEquals("Fresh lake notes", freshSaved.readText())
+                assertFalse(firstSaved.exists())
+            } finally {
+                screen.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
+
+    @Test
     fun ctrlWDoesNotCloseTabBehindPagePrompts() =
         window(factory = { Surface() }) {
             compose.runOnIdle {

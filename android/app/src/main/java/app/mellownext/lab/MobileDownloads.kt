@@ -27,6 +27,7 @@ internal enum class SavePhase {
 /** A response can be consumed once. A picker result only authorizes its own response. */
 internal class OfferedFile(
     val page: MobileTab,
+    val space: String,
     val details: DownloadDetails,
     val length: Long?,
     private val source: InputStream,
@@ -70,7 +71,12 @@ internal class OfferedFile(
     }
 }
 
-private fun parse(response: WebResponse, page: MobileTab, body: InputStream): OfferedFile? {
+private fun parse(
+    response: WebResponse,
+    page: MobileTab,
+    space: String,
+    body: InputStream,
+): OfferedFile? {
     if (response.statusCode != 200 || response.requestExternalApp) return null
     val headers = response.headers
     fun header(name: String) = headers.entries.firstOrNull { it.key.equals(name, true) }?.value
@@ -89,7 +95,7 @@ private fun parse(response: WebResponse, page: MobileTab, body: InputStream): Of
             // The channel may deliver decoded bytes while reporting wire length.
             value.takeIf { (header("Content-Encoding") ?: "identity").equals("identity", true) }
         }
-    return OfferedFile(page, info, length, body)
+    return OfferedFile(page, space, info, length, body)
 }
 
 /**
@@ -178,7 +184,7 @@ internal class MobileDownloads(
                 state.message = "Finish or cancel the current download first."
                 return
             }
-            val file = parse(response, page, body)
+            val file = parse(response, page, state.side.spaceId, body)
             if (file == null) {
                 state.message = "This response can’t be saved."
                 return
@@ -200,11 +206,34 @@ internal class MobileDownloads(
         file.close()
     }
 
+    private fun interrupt(file: OfferedFile) {
+        cancel(file)
+        if (file.phase != SavePhase.Review && !state.side.locked && state.message == null)
+            state.message = "The tab closed or changed before the file was saved."
+    }
+
     fun release(page: MobileTab) {
-        if (active?.page === page) cancel()
+        active?.takeIf { it.page === page }?.let(::interrupt)
+    }
+
+    // The chooser can outlive a sidebar change. A different pane can take
+    // focus, and Essentials belong to all ordinary Spaces. A write that has
+    // already started stays with its page until that page is released.
+    fun refresh() {
+        val file = active ?: return
+        if (file.phase == SavePhase.Writing) return
+        val side = state.side
+        val id = file.page.id
+        if (
+            !owns(file.page) ||
+                !(side.spaceId == file.space && side.rows.any { it.id == id } ||
+                    side.essentials.any { it.id == id })
+        )
+            interrupt(file)
     }
 
     fun choose(file: OfferedFile): Boolean {
+        refresh()
         if (
             active !== file ||
                 file.phase != SavePhase.Review ||
@@ -221,6 +250,7 @@ internal class MobileDownloads(
         if (active !== file || file.phase != SavePhase.Choosing) return
         // The picker can return before the first foreground sidebar refresh.
         state.observe()
+        refresh()
         if (active !== file || !owns(file.page)) {
             cancel(file)
             return
