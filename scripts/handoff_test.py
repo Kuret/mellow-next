@@ -123,31 +123,59 @@ def agree(root, count, *, swift_offline=False, rotated=False):
             raise AssertionError("Unexpected author counters", client, counters)
 
 
-def agree_visits(root, count):
+def agree_visits(root, count, *, offline=None):
     # The desktop clients each load the same address once per round.
     # The other two receive the visits without loading the page. Local
     # ciphertext differs, so compare only visit IDs and upload status.
     def visits(folder):
         return read_rows(folder, "SELECT id, pending FROM visits ORDER BY id")
 
+    stores = client_stores(root)
+    rows = []
+
     def converged():
+        nonlocal rows
         rows = [visits(store) for store in stores]
+        if offline is not None and rows[-1] != offline:
+            raise AssertionError("Unexpected offline visits")
+        online = rows if offline is None else rows[:-1]
         return (
-            len(rows[0]) == count
-            and not any(pending for _, pending in rows[0])
-            and all(row == rows[0] for row in rows[1:])
+            len(online[0]) == count
+            and not any(pending for _, pending in online[0])
+            and all(row == online[0] for row in online[1:])
         )
 
-    stores = client_stores(root)
     try:
         wait_for(converged, seconds=15)
     except TimeoutError:
-        rows = [visits(store) for store in stores]
         raise AssertionError(
             "Visit counts", [len(row) for row in rows], "expected", count,
             "pending", [sum(bool(pending) for _, pending in row) for row in rows],
             "distinct histories", len({tuple(row) for row in rows}),
         ) from None
+    return rows[0]
+
+
+def clear_visits(root, loads, watch, focus, press):
+    before = agree_visits(root, 12)
+    watch("offline")
+    focus(0)
+    # This Space has no closed tabs or offline addresses. In the Windows
+    # History menu select Clear history, then confirm in the next menu.
+    press("ctrl+h", "Home", "Down", "Down", "Down", "Return", "Return")
+    agree_visits(root, 0, offline=before)
+
+    # A real reload of the same URL after the clear must be a new visit.
+    count = len(loads)
+    focus(1)
+    press("ctrl+r")
+    after = agree_visits(root, 1, offline=before)
+    if after[0] in before or loads[count:] != [(4, "Gecko")]:
+        raise AssertionError("Unexpected visit after clearing history", loads[count:])
+    watch("online")
+    if agree_visits(root, 1) != after:
+        raise AssertionError("Unexpected visits after reconnecting")
+    agree(root, 17)
 
 
 def shows_fallback(words):
@@ -305,7 +333,7 @@ def exercise(root, article, focus, window_name, key, finder, trace, panel, sideb
         readings.append(
             engines(base, loads, phone, focus, press, shown, lambda: agree(root, 17), panel, sidebar)
         )
-        agree_visits(root, 12)
+        clear_visits(root, loads, watch, focus, press)
         print(json.dumps(readings[-1]), file=trace, flush=True)
         return readings
 

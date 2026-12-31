@@ -16,6 +16,8 @@ In the [five-client test](../android/app/src/test/java/app/mellownext/lab/SpaceI
 
 The [Linux search test](../crates/sync/src/replica/visits/load.rs) used a disk-backed profile with 100,000 encrypted visits, 20,000 distinct addresses and 200 tabs. In five release runs the first search took 502–522 ms while another thread renamed tabs. The 95th percentile wait for the database lock during those renames ranged from 0.27 to 0.31 ms. The longest wait was 4.19 ms. The search yielded the lock every 64 visits. These are local process timings with sync offline. They exclude network and display time.
 
+In the [five-client handoff](BUILD.md#run-the-five-client-handoff-on-linux), the Windows binary ran under Wine alongside two Linux windows and the Kotlin and Swift test clients. All five clients recorded the same 12 visits. After **Clear history** on Windows and a reload in Gecko on Linux, only the new visit remained. The Swift client was offline for both steps and saw the same result after reconnecting. All 17 edits stayed in sync.
+
 In three [direct TLS runs](../crates/sync/tests/devices/large_history.rs), four clients each verified every visit, including the title and address. The 100,000 visits took between 9.1 and 22.9 seconds to sync over loopback. The slowest run overlapped other disk activity. Every client kept receiving tab renames. After **Clear history** and a new visit, a fifth client joined. During sync, the samples we took showed either no visits or only that new visit.
 
 ## Ladybird Preview on Windows

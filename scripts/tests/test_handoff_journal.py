@@ -95,6 +95,20 @@ class JournalAgreement(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "distinct histories"):
             handoff_test.agree_visits(self.root, 3)
 
+    def test_offline_history_is_unchanged_until_reconnect(self):
+        self.record_visits()
+        before = handoff_test.agree_visits(self.root, 3)
+        clear = [f"DELETE FROM visits WHERE id = '{key}'" for key in ("a", "b", "c")]
+        for client in range(1, SWIFT):
+            self.change(client, *clear)
+        self.assertEqual(handoff_test.agree_visits(self.root, 0, offline=before), [])
+        with self.assertRaisesRegex(AssertionError, "Visit counts"):
+            handoff_test.agree_visits(self.root, 0)
+        self.change(SWIFT, *clear)
+        with self.assertRaisesRegex(AssertionError, "offline visits"):
+            handoff_test.agree_visits(self.root, 0, offline=before)
+        self.assertEqual(handoff_test.agree_visits(self.root, 0), [])
+
     def test_pending_visits_do_not_count_as_synced(self):
         self.record_visits()
         for client in range(1, 6):
