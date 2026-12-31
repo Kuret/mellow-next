@@ -75,6 +75,9 @@ mod partitions;
 mod patch;
 #[path = "web/permissions.rs"]
 mod permissions;
+#[cfg(all(target_os = "linux", feature = "extension-tests"))]
+#[path = "web/saved_start.rs"]
+mod saved_start;
 #[path = "web/sign_in.rs"]
 mod sign_in;
 #[cfg(all(target_os = "linux", feature = "audio-tests"))]
