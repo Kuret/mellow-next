@@ -7,6 +7,7 @@ mod find;
 mod input;
 mod ipc;
 mod pixels;
+mod point;
 mod view;
 
 use anyhow::{Result, ensure};

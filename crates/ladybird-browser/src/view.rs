@@ -1,6 +1,6 @@
 use crate::{
     browser::{Browser, Rejected, State},
-    input, pixels,
+    input, pixels, point,
 };
 use anyhow::{Context, Result, ensure};
 use mellow_surface::{
@@ -37,6 +37,9 @@ pub struct View {
     state: State,
     selection: String,
     find: crate::find::Find,
+    hover: String,
+    cursor: mellow_surface::Pointer,
+    pressed: Option<point::Press>,
     destination: String,
     frozen: bool,
     last: Option<Vec<u8>>,
@@ -67,6 +70,9 @@ impl View {
             state: State::default(),
             selection: String::new(),
             find: crate::find::Find::default(),
+            hover: String::new(),
+            cursor: mellow_surface::Pointer::Default,
+            pressed: None,
             destination: url.clone(),
             frozen: false,
             last: None,
@@ -85,6 +91,7 @@ impl View {
 
     fn resize(&mut self, browser: &mut Browser, size: Size, zoom: u16) -> Result<()> {
         let mut window = browser.window(&self.context);
+        self.pressed = None;
         self.input.release(&mut window)?;
         let css = Size::new(
             (size.width() * 100).div_ceil(zoom.into()),
@@ -113,6 +120,7 @@ impl View {
     }
 
     fn navigate(&mut self, browser: &mut Browser, action: W) -> Result<()> {
+        self.pressed = None;
         let mut window = browser.window(&self.context);
         self.input.release(&mut window)?;
         self.loading(true)?;
@@ -168,6 +176,9 @@ impl View {
             })?;
             self.destination.clone_from(&state.url);
             self.selection.clear();
+            self.pressed = None;
+            self.hover.clear();
+            self.cursor = mellow_surface::Pointer::Default;
             self.last = None;
         }
         if (changed || self.state.title != state.title) && !state.title.is_empty() {
@@ -252,13 +263,75 @@ impl View {
             self.active = Instant::now() + Duration::from_millis(850);
         }
         let mut window = browser.window(&self.context);
+        if self.id.is_some() {
+            match &ctl {
+                Control::Web(W::Click {
+                    button,
+                    down,
+                    modifiers,
+                    ..
+                }) => {
+                    if *down {
+                        let hit = point::Hit::read(&mut window, self.input.position())?;
+                        self.pressed = point::Press::down(hit, &self.state, *button, *modifiers);
+                        if self.pressed.is_some() {
+                            return Ok(());
+                        }
+                    } else if self.pressed.as_ref().is_some_and(|p| p.matches(*button)) {
+                        let hit = point::Hit::read(&mut window, self.input.position())?;
+                        if let Some(press) = self.pressed.take()
+                            && let Some(open) = press.release(hit, &window.history()?)
+                        {
+                            self.event(open)?;
+                        }
+                        return Ok(());
+                    }
+                }
+                Control::Web(W::Leave | W::Focus(false)) | Control::Freeze(true) => {
+                    self.pressed = None;
+                    self.hover.clear();
+                    self.cursor = mellow_surface::Pointer::Default;
+                }
+                _ => {}
+            }
+        }
         let scale_x = self.css.width() as f64 / self.size.width() as f64;
         let scale_y = self.css.height() as f64 / self.size.height() as f64;
         match ctl {
             Control::Input(Input::Resize(size)) => self.resize(browser, size, self.zoom)?,
             Control::Input(Input::Motion(x, y)) => {
                 self.input
-                    .motion(&mut window, self.css, x * scale_x, y * scale_y)?
+                    .motion(&mut window, self.css, x * scale_x, y * scale_y)?;
+                if self.id.is_some() {
+                    let hit = point::Hit::read(&mut window, self.input.position())?;
+                    if hit.link != self.hover {
+                        self.hover = hit.link;
+                        self.event(E::Hover(self.hover.clone()))?;
+                    }
+                    if hit.cursor != self.cursor {
+                        self.cursor = hit.cursor;
+                        self.event(E::Cursor(self.cursor))?;
+                    }
+                }
+            }
+            Control::Web(
+                web @ W::Click {
+                    button: mellow_surface::Button::Right,
+                    down: false,
+                    ..
+                },
+            ) if self.id.is_some() => {
+                self.input.handle(&mut window, web)?;
+                let (x, y) = self.input.position();
+                let hit = point::Hit::read(&mut window, (x, y))?;
+                self.select(browser)?;
+                self.event(E::Context {
+                    x: (x as f64 / scale_x).round() as i32,
+                    y: (y as f64 / scale_y).round() as i32,
+                    link: hit.link,
+                    editable: hit.editable,
+                    selection: !self.selection.is_empty(),
+                })?;
             }
             Control::Input(Input::Scroll(x, y)) => {
                 self.input.scroll(&mut window, x * scale_x, y * scale_y)?

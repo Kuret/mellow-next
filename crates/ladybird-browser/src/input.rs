@@ -62,6 +62,10 @@ fn mapped(code: u16, text: &str, modifiers: u32) -> Option<char> {
 }
 
 impl Input {
+    pub fn position(&self) -> (i32, i32) {
+        (self.x, self.y)
+    }
+
     pub fn cut(&mut self, driver: &mut Window<'_>) -> Result<()> {
         let mut keys = Vec::new();
         self.set_modifiers(0, &mut keys);

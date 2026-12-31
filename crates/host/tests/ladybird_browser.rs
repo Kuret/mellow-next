@@ -382,6 +382,64 @@ fn tab(data: &mut SiteData, url: &str, expected: &str) -> Result<Box<dyn Host>> 
 
 #[test]
 #[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn link_hover_context_and_new_tab_follow_the_pointer() -> Result<()> {
+    let site = serve(
+        r#"<!doctype html><title>state-ready</title><style>*{margin:0}
+        a{display:block;height:140px}</style>
+        <a href="/other" target="_blank">Open</a><a href="/next">Next</a>"#,
+    )?;
+    let mut profile = SiteData::default();
+    let mut host = tab(&mut profile, &site.url, "state-ready")?;
+    let other = format!("{}other", site.url);
+    host.web(WebAction::Focus(true));
+    host.send(Input::Motion(30., 50.));
+    until(
+        &*host,
+        |event| matches!(event, WebEvent::Hover(url) if url == &other),
+    )?;
+    let press = |button, down| WebAction::Click {
+        button,
+        down,
+        count: 1,
+        modifiers: 0,
+    };
+    for down in [true, false] {
+        host.web(press(Button::Right, down));
+    }
+    until(&*host, |event| {
+        matches!(event,
+            WebEvent::Context {link,x:30, y:50, editable:false, ..} if link == &other
+        )
+    })?;
+    for down in [true, false] {
+        host.web(press(Button::Left, down));
+    }
+    until(&*host, |event| {
+        matches!(event,
+            WebEvent::Open {url, background:false} if url == &other
+        )
+    })?;
+    host.web(press(Button::Middle, true));
+    host.send(Input::Motion(40., 180.));
+    host.web(press(Button::Middle, false));
+    let pulse = std::num::NonZeroU32::MIN;
+    host.pulse(pulse, true);
+    until(&*host, |e| {
+        assert!(!matches!(e, WebEvent::Open { .. }));
+        matches!(e, WebEvent::Pulse(id) if *id == pulse)
+    })?;
+    for down in [true, false] {
+        host.web(press(Button::Middle, down));
+    }
+    until(&*host, |event| {
+        matches!(event,
+            WebEvent::Open {url, background:true} if url == &format!("{}next", site.url)
+        )
+    })
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
 fn find_counts_visible_matches_and_wraps_in_both_directions() -> Result<()> {
     let site = serve(
         r#"<!doctype html><title>state-ready</title><p>Blue sky <em>trees</em> and BLUE water</p>
