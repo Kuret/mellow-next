@@ -132,13 +132,19 @@ Your local tabs stay in their own profile. Use **Switch to local tabs** or **Swi
 
 After this device wakes or the network changes, Mellow Next checks the relay connection and sends any pending changes. If you chose **Work offline**, or if sync paused because of a problem, sync stays paused.
 
-Open **Sync** to see how many changes are pending on this device. **Syncing** means the device is connected and still has changes to send or confirm. **Live** means the connection is open and this device has no changes left to send or confirm. **Server responded** shows how long ago this device heard from the relay. **Last upload** is how long the relay took to confirm one change. Another device may still need to receive and display it.
+Open **Sync** to see how many changes are pending on this device. **Syncing** means the device is connected and still has changes to send or confirm. **Live** means the sidebar connection is open and this device has no sidebar changes left to send or confirm. **Server responded** shows how long ago this device heard from the relay. **Last upload** is how long the relay took to confirm one change. Another device may still need to receive and display it.
 
 After five seconds, **Changes pending for** shows how long changes have been waiting. All three times start over when you reopen the profile. An unlocked isolated Space has its own status. At startup it waits for the connection for ordinary Spaces to verify the server. If the server is unreachable, the Space shows **Reconnecting** and keeps your changes on this device. If sync pauses, leave the profile intact and check the reason in **Sync** before reconnecting.
 
 **Sync paused** can apply to a single Space. If a change arrives while the Space is locked and Mellow Next still can’t read it after you unlock, you can still see the last verified tabs and your own edits. Other Spaces continue to sync. Keep the affected profile and check for a newer browser build.
 
 If the server’s identity changes or part of its history disappears, Mellow Next pauses sync across the profile. You can still browse and make local edits. Switching offline and back won’t clear the warning. Check that the original server and its current database are running before reopening the profile. If you only have a backup, [restore to a new relay](#restore-to-a-new-relay).
+
+### Sync your browsing history
+
+Linked devices share [new visits in ordinary Spaces](BROWSER.md#search-your-history), including repeated visits. They travel separately from sidebar changes. **Sync** can show **Live** for tabs while history is still connecting, waiting to sync or paused. A new device can show its tabs before all its visits are searchable. If history pauses, keep the profile and check that your devices and recovery tools are up to date.
+
+Clearing history removes synced visits from the list on each device with this update when it connects. An offline device can still show them until then. Check the clocks on devices that browse offline. Mellow uses visit times to distinguish older visits from new ones when a device reconnects after a clear. Encrypted records can remain in the relay log and backups.
 
 ### Check when other devices draw an edit
 
@@ -162,7 +168,7 @@ The first copy creates a new Space. If the name is taken, look for `(local)` or 
 
 You can repeat the copy to add new tabs and folders. It leaves previously copied items alone, even if you renamed or closed them in sync. If you moved a copied folder to another Space or closed it, new items in that folder are skipped. A split comes across when all its tabs are new. A tab’s engine choice and a new Space’s engine setting are copied too.
 
-The originals, history, sign-ins, drafts and local engine default stay on the device. Isolated and protected Spaces are excluded. You can copy while offline. Changes will sync when you reconnect.
+The original tabs, the local profile’s history, sign-ins, drafts and this device’s engine default stay on the device. Isolated and protected Spaces stay out of the copy. You can copy while offline. Changes will sync when you reconnect.
 
 ## Add a phone or computer
 
@@ -175,13 +181,13 @@ If you leave setup, open **Sync** again and choose **Add a device** or **Link th
 
 On the first sync, Mellow Next can start from an encrypted copy of your tabs, folders and splits, then catch up on recent changes. After a long time offline, it checks the last edit this device saved, uses a newer copy when it can verify one and sends your offline edits. If it can’t verify the copy, it reads the missing edits from the relay. The sidebar can update in stages. Open pages wait for sync to catch up before following a changed address.
 
-Each isolated Space has its own encrypted copy. A protected Space still needs its password. Sign-ins, cookies, browsing history and drafts stay on the original device. Keep the updated app installed once a device has used an encrypted copy. Older versions may be unable to reopen that profile.
+Each isolated Space has its own encrypted copy of its tabs, folders and splits. A protected Space still needs its password. Sign-ins, cookies, drafts and visits in isolated or protected Spaces stay on the original device. Keep the updated app installed once a device has used an encrypted copy. Older versions may be unable to reopen that profile.
 
 ## Keep a recovery code
 
 This step is optional. On a linked device, choose **Sync → Recovery code → Create recovery code**. Store the code somewhere you can reach if you lose every device. After **Done**, the browser won’t show it again. Anyone with the code and access to your relay can use it once. Remove an unused or exposed code in **Linked devices**.
 
-On a fresh installation, choose **Link this device**, paste or scan the recovery code, verify the address and choose **Use recovery code**. Create a new code after recovery. You can recover synced tabs and passwordless isolated Spaces while the relay is intact. Protected Spaces still require their own passwords. Unsynced edits, cookies, local history and form drafts stay on the original device.
+On a fresh installation, choose **Link this device**, paste or scan the recovery code, check the relay address and choose **Use recovery code**. Create a new code after recovery. You can recover synced tabs, visits in ordinary Spaces and passwordless isolated Spaces while the relay is intact. Protected Spaces still require their own passwords. Unsynced edits, cookies, local history and form drafts stay on the original device.
 
 ## Change the direct TLS server key
 
@@ -301,6 +307,8 @@ To restore, append `--space-key /media/private/space-1.key` to either restore co
 **Stop the damaged relay. Keep its database, SQLite sidecar files and every browser profile.** An older snapshot can omit edits and still recognize a code or device you revoked later. Never put the old database back online. Offline edits stay on the original devices. Keep each local profile intact until you have compared its tabs with the restored copy.
 
 You need a trusted standalone backup, the recovery code that was active when you made the backup and the password or [key file](#save-a-key-for-a-protected-space) for every protected Space. Store the code separately from the database. If you replace or revoke a code, take a fresh backup. Older copies can still be opened with their original codes.
+
+Use the `mellow-rescue` tool supplied with this build or a compatible newer version. Older tools can’t restore backups that include synced visits. A restore brings back the visits in the backup, including any you cleared after taking it.
 
 1. Choose a new address or free port. For Tailscale, run `tailscale status --json | jq -r .Self.DNSName` on the new host. Omit the final dot when you enter the address below.
 2. On a **trusted x64 or ARM64 Linux computer**, run one command from the relay package. Replace the example address. Choose an output directory that does not exist.

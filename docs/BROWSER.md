@@ -22,7 +22,8 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+N or Ctrl+Shift+N | Make a folder or a Space |
 | F2 | Rename the selected tab |
 | Ctrl+W or Ctrl+Shift+T | Close or reopen a tab |
-| Ctrl+H | Open recent history on this device |
+| Ctrl+H | Open History |
+| Ctrl+Shift+H | Search history |
 | Ctrl+J | Review a pending download or see this session’s files |
 | Ctrl+M | Mute or unmute this tab |
 | Ctrl+Shift+M | Review camera and microphone access on Windows and Linux. In a desktop comparison, change the viewport size. |
@@ -119,6 +120,20 @@ Drag a tab onto another pane in the same split to rearrange it. On a Fold or iPa
 To add a tab to a different split, remove it from its current split first. In a split with three or more panes, **Remove tab from split** leaves the others together. **Remove entire split** separates them all. For two panes, choose **Remove split**. All tabs stay open.
 
 A video’s full-screen button hides the sidebar and other panes. Leave full screen with the player’s controls, **Escape** on desktop or **Back** on Android. Your split and sidebar return to their previous layout. On desktop, if another device changes the address in a pane the video hid, that pane loads the new address when you leave full screen.
+
+## Search your history
+
+Start typing in the address field to find a page you’ve visited, even after you close its tab. Finder shows matching tabs first and suggests each address from history once. To see every visit, open **History → Search history** on desktop (**Ctrl+Shift+H**, or **⌘⇧H** on macOS). On Android, iPhone and iPad, open **History** and use the search field.
+
+You can search by page title or any part of the address. Type several words in any order to narrow the results. Visits appear newest first, with times in your device’s time zone. Open a result to visit the page in a new tab. Scroll or choose **Older visits** to go further back.
+
+Ordinary Spaces share a history. A repeat visit gets its own entry. In a linked profile, new visits sync to your other devices. Visits made offline sync when you reconnect. Visits saved by earlier versions stay on the original device and have no timestamp. Each isolated or protected Space keeps its own list of up to 250 distinct addresses on that device. Locking a protected Space also hides its history until you unlock it.
+
+Mellow records addresses that the engine confirms it can reopen without resubmitting a form. An address can include search terms and other private details. Preview pages and automatic updates to a tab you’re following from another device stay out of history. Back and Forward still follow the pages you opened in that tab on this device.
+
+Turn off **Remember visits** to stop recording new visits on this device. Existing visits and visits from other devices remain searchable. Open tabs and changes to their addresses still sync.
+
+**Clear history** removes synced visits on this device immediately and on other linked devices when they sync. It also clears earlier visits, recently closed tabs, offline addresses and saved site icons on this device. On desktop it also clears the download list. Clear older, device-only visits on each device that holds them. Inside an isolated or protected Space, clearing affects only that Space on this device. Open tabs, sign-ins and downloaded files stay in place. Encrypted records can remain in the relay log and backups.
 
 ## When two devices change the same tab
 
@@ -370,7 +385,7 @@ Tap the device indicator to stop access without reloading. Mellow Next also asks
 
 Check that **Settings → Site data → Keep site data after quitting** is on, or type `> site data` in Finder. If it’s off, turn it on before signing in. Changing the setting starts a fresh profile. Cookies with an expiry date, local storage and uBlock Origin settings can survive a restart. Session cookies still expire when you quit. Quitting or locking clears temporary site data. After a crash, Mellow Next checks for abandoned temporary profiles on the next launch.
 
-Choose **Clear site data** to start over, or turn the setting off to return to temporary sessions. Either action signs you out of sites in every engine, closes live pages, discards unsaved work and resets uBlock Origin. Tabs stay in the sidebar. Local history and saved downloads stay on this device. The setting affects all ordinary Spaces together. Inside an isolated Space it affects only that Space.
+Choose **Clear site data** to start over, or turn the setting off to return to temporary sessions. Either action signs you out of sites in every engine, closes live pages, discards unsaved work and resets uBlock Origin. Tabs stay in the sidebar. Your history and downloaded files stay intact. The setting affects all ordinary Spaces together. Inside an isolated Space, it affects only that Space.
 
 **Earlier Windows previews** · Under Wine, a long path caused Chromium to use its default profile in two isolated Spaces. If you saved site data in an earlier Windows preview, use each affected site’s account settings to sign out of all sessions for that test account. The current build checks the site data folder before opening pages. It leaves Chromium’s default profile alone because other apps may use it. If an earlier isolated Space still uses a long path, **Clear site data** in that Space creates a fresh store at a shorter path. This clears both engines in the selected isolated Space.
 
@@ -485,7 +500,7 @@ From an ordinary Space, choose the Space name in the sidebar, then **New isolate
 
 When you confirm the password, you can choose **Keep site data after locking**. On Android, the option is **Keep Chromium site data after locking** and needs a WebView that supports named profiles. It starts off. This choice applies only on the current device. You can change it later in Settings.
 
-- Each protected Space has an independent encrypted journal, history, recently closed tabs and Essentials. Once you’ve opened a protected Space on a paired device, it can receive encrypted edits while locked, even after a restart. Unlock to read those edits and send any changes that were still offline when the browser closed. Ordinary tabs sync independently.
+- Each protected Space has its own encrypted records and Essentials. Its history and recently closed tabs stay on each device. Once you’ve opened a protected Space on a linked device, it can receive encrypted edits while locked, even after a restart. Unlock to read those edits and send any changes that were still offline when the browser closed. Tabs in ordinary Spaces sync independently.
 - On desktop, [Keep site data after quitting](#site-data-on-this-device) also keeps that Space’s saved sign-ins when you lock it.
 - On Android, GeckoView tabs share temporary site data in this Space. Tracking protection stays on and uBlock Origin stays out. If WebView supports [separate profiles](https://developer.android.com/reference/androidx/webkit/Profile), choose **Settings → Keep Chromium site data after locking** to enable Chromium for this Space. Chromium then becomes the platform default for this Space. Explicit engine preferences still apply. [Service workers cannot use the network](https://developer.android.com/reference/android/webkit/ServiceWorkerWebSettings#setBlockNetworkLoads%28boolean%29) in a protected Space. This may affect sites that rely on them.
 - On iOS, tabs share a temporary WebKit store in this Space. Turn on **Settings → Keep site data after locking** to give the Space a [named WebKit store](https://developer.apple.com/documentation/webkit/wkwebsitedatastore/init%28foridentifier%3A%29).
