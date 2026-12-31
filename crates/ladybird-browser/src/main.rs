@@ -74,6 +74,21 @@ fn run() -> Result<()> {
         }
     });
     let mut browser = Browser::start(profile)?;
+    // The host can close its reply pipe while the last frame is in flight.
+    // Still ask the UI process to finish saving the profile before it exits.
+    let result = serve(&mut browser, profile, commands);
+    let closed = browser.shutdown();
+    if result.as_ref().is_err_and(|e| {
+        e.downcast_ref::<io::Error>()
+            .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
+    }) {
+        return closed;
+    }
+    result.and(closed)
+}
+
+fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Command>) -> Result<()> {
+    let single = ViewId::MIN;
     let mut views = BTreeMap::<ViewId, View>::new();
     let mut heartbeat = Instant::now() + Duration::from_secs(1);
     loop {
@@ -84,7 +99,7 @@ fn run() -> Result<()> {
         let mut next = Instant::now() + Duration::from_millis(250);
         for view in views.values_mut() {
             if view.next <= Instant::now()
-                && let Err(error) = view.paint(&mut browser)
+                && let Err(error) = view.paint(browser)
                 && !error.is::<Rejected>()
             {
                 return Err(error);
@@ -104,10 +119,7 @@ fn run() -> Result<()> {
             }
             Ok(Command::Open { id, size, url, .. }) => {
                 ensure!(!views.contains_key(&id));
-                views.insert(
-                    id,
-                    View::open(&mut browser, profile.then_some(id), size, url)?,
-                );
+                views.insert(id, View::open(browser, profile.then_some(id), size, url)?);
             }
             Ok(Command::Send {
                 id,
@@ -119,12 +131,12 @@ fn run() -> Result<()> {
             }
             Ok(Command::Send { id, command }) => {
                 if let Some(view) = views.get_mut(&id)
-                    && let Err(error) = view.control(&mut browser, command)
+                    && let Err(error) = view.control(browser, command)
                 {
                     if !error.is::<Rejected>() {
                         return Err(error);
                     }
-                    view.interrupted(&mut browser)?;
+                    view.interrupted(browser)?;
                 }
             }
             Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
@@ -132,7 +144,7 @@ fn run() -> Result<()> {
             _ => anyhow::bail!("unexpected command"),
         }
     }
-    browser.shutdown()
+    Ok(())
 }
 
 fn main() {
