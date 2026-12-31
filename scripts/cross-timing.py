@@ -139,7 +139,8 @@ def launch(root, start, env, args):
         env=env,
     )
     windows = [new_window([], win)]
-    for i in range(2, args.clients + 1):
+    desktops = 3 if args.handoff else args.clients
+    for i in range(2, desktops + 1):
         child = start(
             f"peer-{i}",
             BIN / "mellow-desktop",
@@ -270,6 +271,10 @@ def trial(root, args, trace, traffic):
                 )
 
             time.sleep(0.75 + (args.rtt_ms or 0) * 0.004)
+            if args.handoff:
+                from handoff_test import exercise
+
+                return exercise(root, article, focus, title, key, finder, trace)
             if args.engine == "Gecko":
                 focus(0)
                 finder("> default engine")
@@ -354,6 +359,10 @@ def main():
     workload.add_argument(
         "--check-replies", action="store_true", help="Read each sidebar timing result"
     )
+    workload.add_argument(
+        "--handoff", action="store_true",
+        help="Run the five-client handoff with Kotlin and Swift peers",
+    )
     workload.add_argument("--resume", type=int)
     workload.add_argument("--upload", type=int)
     parser.add_argument("--engine", choices=["Chromium", "Gecko"])
@@ -361,7 +370,9 @@ def main():
     parser.add_argument("--direct-tls", action="store_true")
     parser.add_argument("--trace", type=Path, required=True)
     args = parser.parse_args()
-    sync_only = args.resume is not None or args.upload is not None or args.check_replies
+    if args.handoff:
+        args.clients = 5
+    sync_only = args.resume is not None or args.upload is not None or args.check_replies or args.handoff
     if sync_only and args.engine is not None:
         parser.error("Use --engine with --pairs or --hidden.")
     if not sync_only and args.engine is None:
@@ -382,7 +393,7 @@ def main():
     ):
         traffic = {}
         rows = trial(Path(directory).resolve(), args, trace, traffic)
-    if args.check_replies:
+    if args.check_replies or args.handoff:
         print(json.dumps({"clients": args.clients, "readings": rows}, indent=2))
         return
     describe = timing["describe"]

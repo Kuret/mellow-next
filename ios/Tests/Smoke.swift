@@ -47,6 +47,84 @@ struct BindingSmoke {
     guard readLine() == "continue" else { throw CocoaError(.fileReadCorruptFile) }
   }
 
+  // The host-side handoff lab uses the Swift binding as its phone observer.
+  static func servePeer(directory: String, profile: String) throws {
+    let peer = try Session.open(directory: directory, profile: profile)
+    func send(_ line: String) throws {
+      try FileHandle.standardOutput.write(contentsOf: Data((line + "\n").utf8))
+    }
+    func waitFor(_ matches: (Sidebar) -> Bool) throws {
+      let deadline = ProcessInfo.processInfo.systemUptime + 20
+      repeat {
+        let home = peer.sidebar()
+        if !home.locked && home.conflicts == 0 && matches(home) { return }
+        Thread.sleep(forTimeInterval: 0.02)
+      } while ProcessInfo.processInfo.systemUptime < deadline
+      throw CocoaError(.fileReadUnknown)
+    }
+    func live(_ home: Sidebar) -> Bool { home.connected && home.pending == 0 }
+    try waitFor(live)
+    try send("READY")
+    while let line = readLine() {
+      let words = line.split(separator: " ").map(String.init)
+      switch (words.first ?? "", words.count) {
+      case ("check", 4):
+        try waitFor { home in
+          guard live(home) else { return false }
+          let space: Sidebar
+          if words[1] == "home" {
+            space = home
+          } else {
+            guard let target = home.spaces.first(where: { $0.name == words[1] }) else {
+              return false
+            }
+            space = peer.workspace(space: target.id)
+            guard space.spaceId == target.id else { return false }
+          }
+          guard !home.essentials.contains(where: { $0.url == words[3] }) else { return false }
+          var copies = 0
+          for info in home.spaces {
+            let other = peer.workspace(space: info.id)
+            guard other.spaceId == info.id, other.sequence == home.sequence else { return false }
+            copies += other.rows.filter { $0.url == words[3] }.count
+          }
+          return copies == 1 && space.rows.contains {
+            !$0.folder && !$0.recovered && $0.title == words[2] && $0.url == words[3]
+          }
+        }
+      case ("offline", 1):
+        peer.setOnline(online: false)
+        try waitFor { !$0.connected && $0.status == "Offline" }
+      case ("rename", 3):
+        let tabs = peer.sidebar().rows.filter { !$0.folder && $0.title == words[1] }
+        guard tabs.count == 1 else { throw CocoaError(.fileReadCorruptFile) }
+        let ticket = try peer.beginRename(space: false, target: tabs[0].id)
+        try ticket.save(title: words[2])
+        try waitFor { side in
+          !side.connected && side.pending == 1
+            && side.rows.contains { $0.id == tabs[0].id && $0.title == words[2] }
+        }
+      case ("online", 1):
+        peer.setOnline(online: true)
+        try waitFor(live)
+      case ("gone", 2):
+        try waitFor { home in
+          live(home) && home.spaces.allSatisfy { space in
+            let side = peer.workspace(space: space.id)
+            return side.spaceId == space.id && side.sequence == home.sequence && live(side)
+              && !(side.rows + side.essentials).contains { $0.url == words[1] }
+          }
+        }
+      case ("done", 1):
+        try send("OK")
+        return
+      default:
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      try send("OK")
+    }
+  }
+
   static func exerciseUndo(directory: String, profile: String) throws {
     let peer = try Session.open(directory: directory, profile: profile)
     func settled(_ step: String, connected: Bool = true, _ match: (Sidebar) -> Bool) -> Sidebar {
@@ -477,6 +555,14 @@ struct BindingSmoke {
         return
       }
     #endif
+    if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--peer" {
+      do {
+        try servePeer(directory: CommandLine.arguments[2], profile: CommandLine.arguments[3])
+      } catch {
+        exit(1)
+      }
+      return
+    }
     if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--undo" {
       try exerciseUndo(directory: CommandLine.arguments[2], profile: CommandLine.arguments[3])
       return

@@ -176,6 +176,17 @@ val buildTestRelay = tasks.register<Exec>("buildTestRelay") {
         "-p", "mellow-session", "-p", "mellow-android-update")
 }
 
+// Give the five-client lab the same compiled test peer and JNA runtime
+// as the JVM suite. No classpath discovery in the user's Gradle cache.
+tasks.register("prepareHandoff") {
+    dependsOn(buildTestRelay)
+    val runtime = tasks.named<Test>("testDebugUnitTest").get().classpath
+    val output = layout.buildDirectory.file("handoff/classpath")
+    inputs.files(runtime)
+    outputs.file(output)
+    doLast { output.get().asFile.writeText(runtime.asPath) }
+}
+
 tasks.withType<Test>().configureEach {
     dependsOn(buildTestRelay)
     val binaries = repository.resolve("target/debug")
