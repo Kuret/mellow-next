@@ -266,7 +266,7 @@ impl Browser {
             if page.crashed()
                 && self.preview.is_none()
                 && self.row(&id).is_some()
-                && Adapters::installed().available().count() > 1
+                && self.tab_engines().available().count() > 1
             {
                 panel = panel.child(self.panel_link(
                     "Choose an engine",

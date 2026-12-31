@@ -227,7 +227,25 @@ pub fn compare_ladybird(url: String, size: Size) -> Result<Box<dyn Host>> {
     )?))
 }
 
-/// One disposable ordinary web view, served by Mellow's Ladybird helper.
+/// The packaged Windows browser and its adapter move with the Mellow folder.
+pub fn ladybird_browser_helper() -> Option<PathBuf> {
+    #[cfg(all(feature = "windows-ladybird", target_os = "linux"))]
+    {
+        let binary = PathBuf::from(std::env::var_os("MELLOW_LADYBIRD_BROWSER")?);
+        (binary.is_absolute() && binary.is_file()).then_some(binary)
+    }
+    #[cfg(all(feature = "windows-ladybird", windows))]
+    {
+        let exe = std::env::current_exe().ok()?;
+        let dir = exe.parent()?;
+        let binary = dir.join("mellow-ladybird-browser.exe");
+        (binary.is_file() && dir.join("ladybird/bin/ladybird.exe").is_file()).then_some(binary)
+    }
+    #[cfg(not(all(feature = "windows-ladybird", any(windows, target_os = "linux"))))]
+    None
+}
+
+/// One disposable comparison pane, served by Mellow's Ladybird helper.
 /// It has no saved profile, so permissions, files, capture, downloads,
 /// the inspector and the blocker stay unavailable. Linux is for tests.
 #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]

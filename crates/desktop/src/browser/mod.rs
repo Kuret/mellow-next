@@ -972,7 +972,7 @@ impl Browser {
         let Some(revision) = page.document.navigation_id() else {
             return;
         };
-        if engine != "Inherit" && !Adapters::installed().supports(engine) {
+        if engine != "Inherit" && !self.tab_engines().supports(engine) {
             self.tell("This engine is unavailable on this device.");
             return;
         }

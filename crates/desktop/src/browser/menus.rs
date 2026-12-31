@@ -691,8 +691,21 @@ impl Browser {
                     _ if s.essentials.iter().any(|r| &r.id == id) => "Use global default",
                     _ => "Use Space default",
                 };
-                let adapters = Adapters::installed();
-                for name in ["Inherit", "Chromium", "Gecko", "WebKit"] {
+                let adapters = self.tab_engines();
+                for name in [
+                    "Inherit",
+                    "Chromium",
+                    "Gecko",
+                    "WebKit",
+                    "Ladybird",
+                    "Chromium + uBO",
+                ] {
+                    if matches!(name, "Ladybird" | "Chromium + uBO")
+                        && !adapters.supports(name)
+                        && name != selected
+                    {
+                        continue;
+                    }
                     let choice = if name == "Inherit" { auto } else { name };
                     let mut e = Item::new(
                         marked(name == selected, "globe"),
@@ -706,8 +719,10 @@ impl Browser {
                             && self.pages.get(id).is_some_and(|p| p.engine == name)
                         {
                             "In use"
-                        } else if name == "Gecko" {
+                        } else if matches!(name, "Gecko" | "Chromium + uBO") {
                             "uBlock Origin"
+                        } else if name == "Ladybird" {
+                            "Alpha"
                         } else {
                             "This device"
                         });
@@ -1015,7 +1030,7 @@ impl Browser {
                             "Open in background",
                             Op::OpenLink(link.clone(), "Inherit", true),
                         ));
-                        let installed = Adapters::installed();
+                        let installed = self.tab_engines();
                         if installed.available().count() > 1 {
                             for engine in installed.available() {
                                 v.push(Item::new(
@@ -1400,7 +1415,7 @@ impl Browser {
             LinkedSetup(_, _, engines) => {
                 let names = engines.available().collect::<Vec<_>>().join(" · ");
                 #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
-                if engines.supports("Ladybird") {
+                if engines.guide() {
                     return (names, "Ladybird opens only the local test page. In its pane, use the pointer and navigation keys. Typing is disabled.".into());
                 }
                 #[cfg(all(target_os = "macos", feature = "mac-webkit"))]

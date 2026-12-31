@@ -143,7 +143,7 @@ impl Page {
         if self.engine == "Ladybird" && ladybird_fixture(&self.document.url) {
             return self.engine;
         }
-        let installed = Adapters::installed();
+        let installed = Adapters::installed().for_tabs(self.restricted);
         if self.crashed() {
             installed.resolve(requested)
         } else {

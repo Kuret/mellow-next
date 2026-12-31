@@ -884,7 +884,7 @@ impl Browser {
             Op::Compare(id, navigation_id, engine) => {
                 if self.comparison_source(&id).is_some_and(|(r, current)| {
                     r.navigation_id == navigation_id && current != engine
-                }) && Adapters::installed().supports(&engine)
+                }) && self.tab_engines().supports(&engine)
                 {
                     match self.core.compare_tab(id, navigation_id, engine, false) {
                         Ok(tab) => {

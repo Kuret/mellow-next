@@ -166,6 +166,11 @@ impl Pane {
             "Gecko" => mellow_host::gecko_helper()
                 .and_then(|path| mellow_host::browse_gecko(path, url.into(), size).ok()),
             "Chromium" => mellow_host::compare_chromium(url.into(), size).ok(),
+            #[cfg(all(feature = "windows-ubo", any(windows, target_os = "linux")))]
+            "Chromium + uBO" => mellow_host::compare_chromium_ubo(url.into(), size).ok(),
+            #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+            "Ladybird" if !_embedded => mellow_host::ladybird_browser_helper()
+                .and_then(|path| mellow_host::browse_ladybird(&path, url, size).ok()),
             #[cfg(feature = "ladybird-guide")]
             "Ladybird" if url.ends_with("/case/guide") => {
                 mellow_host::guide::compare(url.into(), size).ok()
@@ -441,14 +446,13 @@ impl Comparison {
                     &url,
                     page_size.cell(bounds, index, count),
                     scale,
-                    engines.supports("Ladybird"),
+                    engines.guide(),
                     page_size,
                 )
             })
             .collect();
         #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
-        let site_input =
-            engines.supports("Ladybird") && mellow_host::standalone_ladybird_site(&url);
+        let site_input = engines.guide() && mellow_host::standalone_ladybird_site(&url);
         #[cfg(not(all(target_os = "linux", feature = "ladybird-site")))]
         let site_input = false;
         Some(Self {
@@ -522,7 +526,7 @@ impl Comparison {
             &self.original,
             cell,
             self.scale,
-            self.engines.supports("Ladybird"),
+            self.engines.guide(),
             self.page_size,
         );
         if self.zoom != 100 {
@@ -550,6 +554,9 @@ impl Comparison {
     pub fn linked(&self) -> bool {
         self.stopped().is_none()
     }
+    pub fn guide_only(&self) -> bool {
+        self.engines.guide() && !self.site_input
+    }
     pub fn can_link(&self) -> bool {
         self.panes.iter().all(Pane::ready) && self.diverged().is_none()
     }
@@ -558,7 +565,7 @@ impl Comparison {
         if self.linked()
             || self.inspecting()
             || self.pressed.is_some()
-            || self.engines.supports("Ladybird")
+            || self.engines.guide()
             || self
                 .panes
                 .iter()
@@ -915,7 +922,7 @@ impl Comparison {
         (!self.inspecting()
             && !self.linked()
             && !self.waiting()
-            && (pane.engine != "Ladybird" || self.site_input)
+            && (pane.engine != "Ladybird" || !self.guide_only())
             && !pane.failed
             && !pane.stalled())
         .then_some(&pane.text_focus)
@@ -986,8 +993,8 @@ impl Comparison {
             return;
         }
         let pane = &self.panes[self.focus];
-        if pane.engine == "Ladybird"
-            && !self.site_input
+        if self.guide_only()
+            && pane.engine == "Ladybird"
             && !matches!(
                 action,
                 Web::Key {
@@ -1037,10 +1044,7 @@ impl Comparison {
     }
 
     pub fn sample_available(&self) -> bool {
-        self.linked()
-            && !self.inspecting()
-            && self.pressed.is_none()
-            && (self.site_input || self.panes.iter().all(|p| p.engine != "Ladybird"))
+        self.linked() && !self.inspecting() && self.pressed.is_none() && !self.guide_only()
     }
     pub fn choosing_field(&self) -> bool {
         self.sample_armed

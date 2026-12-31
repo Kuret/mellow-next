@@ -18,12 +18,16 @@ pub(super) struct SwitchRequest {
 }
 
 impl Browser {
+    pub(super) fn tab_engines(&self) -> Adapters {
+        Adapters::installed().for_tabs(self.core.is_protected() || self.preview.is_some())
+    }
+
     /// The engine a deliberate load should leave this tab in. An unloaded
     /// tab opens a new page, so it alone takes the platform fallback.
     fn engine_for(&self, id: &str, requested: &str) -> &'static str {
         match self.pages.get(id) {
             Some(page) => page.engine_for(requested),
-            None => Adapters::installed().resolve(requested),
+            None => self.tab_engines().resolve(requested),
         }
     }
 

@@ -8,6 +8,8 @@ fn engine_badge(engine: &str, compact: bool) -> &str {
         (true, "Chromium") => "Cr",
         (true, "Gecko") => "Ge",
         (true, "WebKit") => "Wk",
+        (true, "Ladybird") => "Lb",
+        (true, "Chromium + uBO") => "Cr+",
         _ => engine,
     }
 }
@@ -294,7 +296,7 @@ impl Browser {
             .border_color(p.border)
             .px(px(4.))
             .gap(px(2.));
-        if host.is_some() {
+        if host.is_some() && self.page().is_none_or(|page| page.engine != "Ladybird") {
             row = row.child(
                 self.tool(
                     "protect",
@@ -378,8 +380,11 @@ impl Browser {
         {
             let engine = page.engine;
             // Keep space for the host, especially in a narrow rail or with the HTTP warning.
-            let fixed = if engine == "Chromium" { 124 } else { 102 }
-                + if url.starts_with("http://") { 22 } else { 0 };
+            let fixed = match engine {
+                "Chromium + uBO" => 165,
+                "Chromium" | "Ladybird" => 124,
+                _ => 102,
+            } + if url.starts_with("http://") { 22 } else { 0 };
             let compact =
                 temporary || label.len() * 6 + fixed > usize::from(self.prefs.sidebar_width);
             row = row.child(
@@ -394,7 +399,7 @@ impl Browser {
                     .cursor_pointer()
                     .text_size(px(10.5))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if engine == "Gecko" { p.accent } else { p.sub })
+                    .text_color(if page.ublock { p.accent } else { p.sub })
                     .bg(p.hover)
                     .hover(|a| a.bg(p.line).text_color(p.ink))
                     .when(self.menu.is_none() && self.editing.is_none(), |el| {
@@ -629,11 +634,7 @@ impl Browser {
                         .px(px(5.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_size(px(10.))
-                        .text_color(if page.engine == "Gecko" {
-                            p.accent
-                        } else {
-                            p.sub
-                        })
+                        .text_color(if page.ublock { p.accent } else { p.sub })
                         .child(engine_badge(
                             page.engine,
                             f32::from(self.prefs.sidebar_width) < 230. + nested * 14.,
