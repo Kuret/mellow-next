@@ -2006,6 +2006,18 @@ private func exerciseHistoryReader() async throws {
   finder.suggest("", limit: 6, in: browser)
   await finder.drain()
   precondition(reader.visits.isEmpty && !reader.more && finder.suggestions.isEmpty)
+
+  for clear in [false, true] {
+    browser.submit(lake)
+    await browser.drain()
+    guard let page = browser.active else { fatalError("Missing page") }
+    browser.commit(page, url: lake, share: true)
+    if clear { browser.clearHistory() }
+    browser.close(page.tab)
+    await browser.drain()
+    precondition(session.currentVisit(tab: page.tab) == nil)
+    precondition(stored().map(\.url) == (clear ? [] : [lake]))
+  }
 }
 
 @MainActor

@@ -1142,10 +1142,20 @@ final class Browsing {
     }
   }
 
+  private func closingVisit(_ id: String) -> LiveDocument? {
+    guard !separate, let page = pages[id], page.committed, page.shareable,
+      !page.closed, !page.local, page.failure == nil else { return nil }
+    return page.document
+  }
+
   func closeSelection(_ review: CloseReview) {
     guard sheet == .confirmClose(review), !side.locked, review.space == side.spaceId else { return }
     sheet = nil
-    write({ try $0.closeSelected(review: review) }) { [weak self] in
+    let documents = review.picks.compactMap { closingVisit($0.id) }
+    write({ core in
+      for document in documents { document.finish(session: core, success: true) }
+      try core.closeSelected(review: review)
+    }) { [weak self] in
       guard let self, side.spaceId == review.space else { return }
       resetSelection()
       refresh()
@@ -1162,7 +1172,11 @@ final class Browsing {
       drop(id)
       if selected == id { home() }
     } else {
-      write({ try $0.closeTab(tab: id) }) { [weak self] in self?.drop(id) }
+      let document = closingVisit(id)
+      write({ core in
+        document?.finish(session: core, success: true)
+        try core.closeTab(tab: id)
+      }) { [weak self] in self?.drop(id) }
     }
   }
 
