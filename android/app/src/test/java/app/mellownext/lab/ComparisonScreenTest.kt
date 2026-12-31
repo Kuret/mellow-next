@@ -86,16 +86,19 @@ class ComparisonScreenTest {
                 activity.get().setContent {
                     MellowTheme("Dusk") { MobileWindow(state, actions, Modifier.fillMaxSize()) }
                 }
-                compose.runOnIdle { state.show(Card.TabEngine) }
-                compose
-                    .onNodeWithText("Compare with linked input…")
-                    .performScrollTo()
-                    .performClick()
-                compose.onNodeWithText("twice", substring = true).assertIsDisplayed()
-                compose.onNodeWithText("Lead with Gecko").performClick()
-                compose.runOnIdle { runBlocking { state.drain() } }
-                compose.onNodeWithText("Linked input").assertIsDisplayed()
-                val pair = state.comparing!!
+                fun openComparison(): MobileComparison {
+                    compose.runOnIdle { state.show(Card.TabEngine) }
+                    compose
+                        .onNodeWithText("Compare with linked input…")
+                        .performScrollTo()
+                        .performClick()
+                    compose.onNodeWithText("twice", substring = true).assertIsDisplayed()
+                    compose.onNodeWithText("Lead with Gecko").performClick()
+                    compose.runOnIdle { runBlocking { state.drain() } }
+                    compose.onNodeWithText("Linked input").assertIsDisplayed()
+                    return state.comparing!!
+                }
+                val pair = openComparison()
                 assertEquals(1, pair.leader)
                 assertFalse(original.visible)
                 assertEquals(3, mounts.size)
@@ -389,6 +392,18 @@ class ComparisonScreenTest {
                     assertTrue(original.visible)
                     assertEquals(start, core.currentVisit(start.id))
                     assertEquals(1, core.sidebar().rows.size)
+                }
+                val reopened = openComparison()
+                compose.runOnIdle {
+                    val webView = reopened.pages[0].sites!!.webView
+                    val gecko = reopened.pages[1].sites!!.gecko
+                    assertTrue(erased.none { it.webView == webView || it.gecko == gecko })
+                    assertSame(original, state.current)
+                }
+                compose.onNodeWithContentDescription("Close comparison").performClick()
+                compose.runOnIdle {
+                    assertNull(state.comparing)
+                    assertEquals(4, erased.size)
                 }
             } finally {
                 activity.pause().stop().destroy()

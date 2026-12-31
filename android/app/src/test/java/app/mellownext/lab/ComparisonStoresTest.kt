@@ -26,6 +26,10 @@ class ComparisonStoresTest {
         try {
             val fresh = withTimeout(2000) { stores.open() }
             assertNotEquals(old.key, fresh.key)
+            // While the old cookies still exist, neither engine may open
+            // its old login context for the next comparison.
+            assertNotEquals(old.webView, fresh.webView)
+            assertNotEquals(old.gecko, fresh.gecko)
         } finally {
             resume.complete(Unit)
             job.join()
