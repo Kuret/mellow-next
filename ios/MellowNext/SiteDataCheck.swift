@@ -76,16 +76,29 @@
     func mismatch(_ value: Evidence, requests: UInt32) -> SiteCheckError {
       // Capture the first failed observation. Loading the page again would
       // read the values that the failed visit just wrote.
-      .mismatch(
-        "visit=\(number) request=\(requests) ready=\(value.ready) stored=\(value.stored) "
-          + "fresh=\(value.fresh) restored=\(value.restored) reusedTab=\(value.reusedTab) "
-          + "reusedSession=\(value.reusedSession) leaks=\(value.leaks) \(value.storageDetails)")
+      .mismatch(observation(value, requests: requests))
+    }
+
+    func timedOut(_ value: Evidence, requests: UInt32) -> SiteCheckError {
+      // Only test counters and state flags belong in a copied report. Never
+      // include addresses, identifiers or WebKit error descriptions.
+      .storageTimeout(
+        observation(value, requests: requests)
+          + " driver=\(page.driver != nil) committed=\(page.committed) loading=\(page.loading)"
+          + " engineSeen=\(value.engineMajor != 0) controls=\(value.controls)"
+          + " redirectStarts=\(value.redirectStarts) redirectHits=\(value.redirectHits)")
+    }
+
+    private func observation(_ value: Evidence, requests: UInt32) -> String {
+      "visit=\(number) request=\(requests) ready=\(value.ready) stored=\(value.stored) "
+        + "fresh=\(value.fresh) restored=\(value.restored) reusedTab=\(value.reusedTab) "
+        + "reusedSession=\(value.reusedSession) leaks=\(value.leaks) \(value.storageDetails)"
     }
   }
 
   enum SiteCheckError: Error {
     case space, retained, store, tab, page, timeout, forward, cleanup, origin, busy, restart
-    case mismatch(String)
+    case mismatch(String), storageTimeout(String)
   }
 
   private func filterOutcome(_ value: FilterOutcome) -> String {
@@ -109,6 +122,8 @@
     case .tab: return "A tab didn’t open or close as expected."
     case .page: return "WebKit couldn’t load the test page."
     case .timeout: return "The page didn’t report its results within 45 seconds."
+    case .storageTimeout(let details):
+      return "\(checkExplanation(SiteCheckError.timeout))\n\(details)"
     case .forward: return "Couldn’t confirm that Forward shared the separate visit."
     case .mismatch(let details): return "The site data didn’t match the expected values.\n\(details)"
     case .cleanup: return "WebKit couldn’t remove a test store."
@@ -789,6 +804,7 @@
 
     private func verify(_ sample: SiteVisit, requests: UInt32) async throws {
       let deadline = ContinuousClock.now.advanced(by: .seconds(45))
+      var last: Evidence?
       while ContinuousClock.now < deadline {
         try Task.checkCancellation()
         guard sample.page.failure == nil, !sample.page.closed,
@@ -800,8 +816,10 @@
           }
           return
         }
+        last = value
         try await Task.sleep(for: .milliseconds(35))
       }
+      if let last { throw sample.timedOut(last, requests: requests) }
       throw SiteCheckError.timeout
     }
   }

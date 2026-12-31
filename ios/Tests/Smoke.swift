@@ -1127,6 +1127,14 @@ struct BindingSmoke {
         precondition(failed.contains("leaks=1 read=unreported"))
         precondition(!failed.contains(visit.probe.url) && !failed.contains(visit.probe.id))
         evidence.leaks = 0
+        let timedOut = SiteCheckReport(
+          action: .regular, visit: visit.number, icons: 0,
+          failure: visit.timedOut(evidence, requests: n), form: nil, filters: nil
+        ).text(tablet: false, webKit: "WebKit")
+        precondition(timedOut.contains("45 seconds.\nvisit=\(visit.number) request=\(n)"))
+        precondition(timedOut.contains("driver=false committed=true loading=false"))
+        precondition(timedOut.contains("engineSeen=false controls=0 redirectStarts=0 redirectHits=0"))
+        precondition(!timedOut.contains(visit.probe.url) && !timedOut.contains(visit.probe.id))
         evidence.reusedTab = 1 - evidence.reusedTab
         precondition(!visit.accepts(evidence, requests: n))
       }
