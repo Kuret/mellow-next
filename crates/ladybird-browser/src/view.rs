@@ -163,12 +163,16 @@ impl View {
         if !web_url(&state.url) {
             return Ok(());
         }
-        let changed = self.state.url != state.url
+        // A reload commits a new document with the same session history ID.
+        let committed = self.state.committed != state.committed;
+        let changed = committed
+            || self.state.url != state.url
             || self.state.document != state.document
             || self.state.failed
             || self.state.share != state.share;
         if changed {
-            let same_document = !state.document.is_empty() && state.document == self.state.document;
+            let same_document =
+                !committed && !state.document.is_empty() && state.document == self.state.document;
             self.event(E::Address {
                 url: state.url.clone(),
                 share: state.share,

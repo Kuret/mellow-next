@@ -17,14 +17,52 @@ impl std::fmt::Display for Rejected {
 
 impl std::error::Error for Rejected {}
 
+// A GET at the end of a POST redirect is still a private form result.
+// Require the browser to account for every hop of the same request.
+#[derive(Default)]
+struct GetChain {
+    request: Option<String>,
+    redirects: u64,
+    destination: Option<String>,
+}
+
+impl GetChain {
+    fn response(mut self, data: &Value) -> Option<Self> {
+        let request = &data["request"];
+        let id = request["request"].as_str()?;
+        let url = request["url"].as_str()?;
+        if self.destination.is_some()
+            || id.is_empty()
+            || self
+                .request
+                .as_deref()
+                .is_some_and(|previous| previous != id)
+            || data["redirectCount"].as_u64()? != self.redirects
+            || request["method"] != "GET"
+            || !web_url(url)
+        {
+            return None;
+        }
+        match data["response"]["status"].as_u64()? {
+            301 | 302 | 303 | 307 | 308 => {
+                self.request = Some(id.to_owned());
+                self.redirects += 1;
+            }
+            _ => self.destination = Some(url.to_owned()),
+        }
+        Some(self)
+    }
+}
+
 #[derive(Default)]
 struct Navigation {
     pending: Option<String>,
-    response: Option<String>,
+    chain: Option<GetChain>,
     commit: Option<(String, bool)>,
     // IDs come from the browser's own session history, never page JS.
     confirmed: BTreeSet<String>,
     stamp: u64,
+    committed: u64,
     failed: bool,
 }
 
@@ -35,27 +73,23 @@ impl Navigation {
         match name {
             "browsingContext.navigationStarted" => {
                 self.pending = id.map(str::to_owned);
-                self.response = None;
+                self.chain = Some(GetChain::default());
                 self.failed = false;
             }
             "network.responseStarted" if id.is_some() && self.pending.as_deref() == id => {
-                // In a redirect chain only the response for the URL that
-                // actually committed can prove a shareable navigation.
-                let request = &data["request"];
-                self.response = request["url"]
-                    .as_str()
-                    .filter(|s| request["method"] == "GET" && web_url(s))
-                    .map(str::to_owned);
+                self.chain = self.chain.take().and_then(|chain| chain.response(data));
             }
             "browsingContext.navigationCommitted" => {
                 let share = id.is_some()
                     && id == self.pending.as_deref()
                     && self
-                        .response
+                        .chain
                         .take()
+                        .and_then(|chain| chain.destination)
                         .is_some_and(|s| s.split('#').next() == url.split('#').next());
                 self.commit = Some((url.to_owned(), share));
                 self.stamp = self.stamp.wrapping_add(1);
+                self.committed = self.stamp;
                 self.failed = !web_url(url);
             }
             "browsingContext.fragmentNavigated" | "browsingContext.historyUpdated" => {
@@ -70,7 +104,7 @@ impl Navigation {
                 if id == self.pending.as_deref() =>
             {
                 self.pending = None;
-                self.response = None;
+                self.chain = None;
                 if name == "browsingContext.navigationFailed" {
                     self.failed = true;
                 }
@@ -123,6 +157,7 @@ impl Navigation {
             loading: self.pending.is_some(),
             failed: self.failed || ui["crashOverlayActive"] == true,
             stamp: self.stamp,
+            committed: self.committed,
         })
     }
 }
@@ -138,6 +173,7 @@ pub struct State {
     pub loading: bool,
     pub failed: bool,
     pub stamp: u64,
+    pub committed: u64,
 }
 
 pub struct Browser {
@@ -355,5 +391,48 @@ impl Window<'_> {
             return Err(Rejected.into());
         }
         Ok(result["result"]["value"].clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hop(count: u64, method: &str, status: u16) -> Value {
+        json!({"redirectCount":count,"request":{"request":"one","url":"https://site.test/","method":method},"response":{"status":status}})
+    }
+
+    #[test]
+    fn every_redirect_must_belong_to_one_continuous_get_request() {
+        let next = |chain: GetChain| chain.response(&hop(1, "GET", 200));
+        let first = || GetChain::default().response(&hop(0, "GET", 302)).unwrap();
+        assert_eq!(
+            next(first()).unwrap().destination.as_deref(),
+            Some("https://site.test/")
+        );
+        assert!(next(GetChain::default()).is_none());
+        assert!(GetChain::default().response(&hop(0, "POST", 303)).is_none());
+        assert!(first().response(&hop(1, "POST", 307)).is_none());
+        assert!(first().response(&hop(2, "GET", 200)).is_none());
+        let mut other = hop(1, "GET", 200);
+        other["request"]["request"] = json!("two");
+        assert!(first().response(&other).is_none());
+        assert!(next(GetChain::default().response(&hop(0, "GET", 200)).unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_later_get_cannot_repair_a_broken_chain() {
+        let mut nav = Navigation::default();
+        let data = json!({"navigation":"n", "url":"https://site.test/"});
+        nav.event("browsingContext.navigationStarted", &data);
+        for mut response in [hop(0, "POST", 303), hop(0, "GET", 302), hop(1, "GET", 200)] {
+            response["navigation"] = json!("n");
+            nav.event("network.responseStarted", &response);
+        }
+        nav.event("browsingContext.navigationCommitted", &data);
+        assert_eq!(
+            nav.commit.unwrap(),
+            ("https://site.test/".to_owned(), false)
+        );
     }
 }

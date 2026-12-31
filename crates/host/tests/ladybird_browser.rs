@@ -351,6 +351,41 @@ fn form_results_stay_local_while_the_next_get_can_sync() -> Result<()> {
     )
 }
 
+#[tokio::test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+async fn redirected_post_stays_private_through_reload_and_history() -> Result<()> {
+    use mellow_probe::{FormResult, Probe};
+
+    let site = Probe::start().await?;
+    let (id, mut published) = site.form_page();
+    let helper = PathBuf::from(std::env::var("MELLOW_LADYBIRD_BROWSER")?);
+    let host = browse_ladybird(&helper, &published, Size::new(640, 480))?;
+    let mut revision = None;
+    let mut step = FormResult::Loading;
+    let end = Instant::now() + Duration::from_secs(50);
+    loop {
+        ensure!(host.error().is_none(), "{:?}", host.error());
+        ensure!(Instant::now() < end, "timed out at {step:?}");
+        for event in host.events() {
+            if let WebEvent::Address { url, share, .. } = event {
+                if share && published != url {
+                    revision = Some(mellow_model::Id::new_v4());
+                    published.clone_from(&url);
+                }
+                step = site.sample_form(id, &url, share, &published, revision);
+                assert!(
+                    !matches!(step, FormResult::Invalid | FormResult::SharedResult),
+                    "{step:?}"
+                );
+            }
+        }
+        if step == FormResult::Passed {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 const STORAGE: &str = r#"<!doctype html><meta charset="utf-8"><script>
 if (location.pathname == '/save') {
     localStorage.setItem('test-login', 'yes');
