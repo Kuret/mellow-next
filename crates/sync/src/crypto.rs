@@ -42,6 +42,28 @@ impl Key {
         Ok(key)
     }
 
+    /// Browsers with the same ordinary vault can find the visit log without
+    /// adding a visible Space or a new operation to an older client's sidebar.
+    pub(crate) fn visit_stream(
+        &self,
+        root: mellow_wire::Stream,
+    ) -> Result<(mellow_wire::Stream, Self)> {
+        let salt = serde_json::to_vec(&root)?;
+        let kdf = hkdf::Hkdf::<sha2::Sha256>::new(Some(&salt), &self.0);
+        let mut ids = [0; 32];
+        let mut key = Self([0; 32]);
+        kdf.expand(b"Mellow Next / visit stream / 1", &mut ids)
+            .map_err(|_| anyhow!("Could not prepare device keys."))?;
+        kdf.expand(b"Mellow Next / visit records / 1", &mut key.0)
+            .map_err(|_| anyhow!("Could not prepare device keys."))?;
+        let stream = mellow_wire::Stream {
+            server: root.server,
+            scope: mellow_wire::Id::from_slice(&ids[..16])?,
+            epoch: mellow_wire::Id::from_slice(&ids[16..])?,
+        };
+        Ok((stream, key))
+    }
+
     /// A separate, randomly generated device key protects exactly one
     /// profile. The platform stores or wraps that key for the current user.
     pub fn seal_device(

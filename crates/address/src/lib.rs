@@ -27,7 +27,7 @@ pub fn unsafe_text(c: char) -> bool {
 
 // A copied pairing code may land in Finder, even after a search prefix.
 // Keep these local-only strings out of shared URLs and search requests.
-fn contains_device_code(raw: &str) -> bool {
+pub fn contains_device_code(raw: &str) -> bool {
     if !raw.contains("1:") && !raw.contains("1%3") {
         return false;
     }

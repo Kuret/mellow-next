@@ -40,7 +40,11 @@ impl Queue<'_> {
         };
         let sealed = key.seal(("command", header), &edit)?;
         ensure!(sealed.len() <= MAX_PAYLOAD, "A restored edit is too large.");
-        self.batch.push(Envelope { header, sealed });
+        self.push_sealed(Envelope { header, sealed })
+    }
+
+    fn push_sealed(&mut self, envelope: Envelope) -> Result<()> {
+        self.batch.push(envelope);
         if self.batch.len() == 64 {
             self.flush()?;
         }
@@ -158,10 +162,10 @@ pub(super) fn restore(
     queue.flush()?;
     let info = source.archive.snapshot();
     ensure!(
-        directory.len() == ordinary.model.protected.len()
-            && info.streams == 1 + directory.len() as u64,
+        directory.len() == ordinary.model.protected.len(),
         "The list of Spaces in the backup is incomplete."
     );
+    let has_visits = source.has_visits(directory.len())?;
     ordinary.model.protected = directory;
     let mut checks = vec![Check::new(account, None, ordinary)?];
     for space in spaces {
@@ -176,8 +180,25 @@ pub(super) fn restore(
         queue.flush()?;
         checks.push(Check::new(space.to, Some(space.new_key), state)?);
     }
+    let visits = if has_visits {
+        let (stream, key) = vault.visit_stream(account)?;
+        queue.destination.add_space(stream)?;
+        let result = source.visits(|item, edit| {
+            let header = Header {
+                author: owner.device,
+                stream,
+                counter: item.seq,
+                ..item.envelope.header
+            };
+            queue.push_sealed(edit.seal(&key, header)?)
+        })?;
+        queue.flush()?;
+        Some(result)
+    } else {
+        None
+    };
     ensure!(
-        checks.iter().map(|c| c.entries).sum::<u64>() == info.entries,
+        checks.iter().map(|c| c.entries).sum::<u64>() + visits.map_or(0, |v| v.0) == info.entries,
         "Some edits could not be restored."
     );
     let (new_code, request) = offline::create(owner, endpoint, &vault)?;
@@ -190,6 +211,12 @@ pub(super) fn restore(
             "The new relay is incomplete."
         );
         let restored = Source::open(archive, &claim)?;
+        if let Some(expected) = visits {
+            ensure!(
+                restored.visits(|_, _| Ok(()))? == expected,
+                "The new relay is incomplete."
+            );
+        }
         for check in checks {
             check.verify(&restored)?;
         }

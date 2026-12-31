@@ -297,7 +297,8 @@ impl Log {
             tx.query_row("SELECT COUNT(*) FROM scopes WHERE parent=?", [&root], |r| {
                 r.get(0)
             })?;
-        if count >= 64 {
+        // Up to 64 isolated Spaces plus the ordinary profile's visit log.
+        if count >= 65 {
             return Ok(Err(Stop::Invalid));
         }
         tx.execute(

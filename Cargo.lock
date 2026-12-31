@@ -4354,6 +4354,7 @@ dependencies = [
  "chacha20poly1305 0.10.1",
  "futures-util",
  "hkdf",
+ "mellow-address",
  "mellow-model",
  "mellow-relay",
  "mellow-wire",

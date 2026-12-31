@@ -55,11 +55,10 @@ impl SpaceKeys {
             let source = Source::open(archive, &code)?;
             let state = source.replay(source.account, &source.vault, |_, _| Ok(()))?;
             let info = archive.snapshot();
-            ensure!(
-                info.streams == 1 + state.model.protected.len() as u64,
-                "The list of Spaces in the backup is incomplete."
-            );
             let mut entries = state.entries;
+            if source.has_visits(state.model.protected.len())? {
+                entries += source.visits(|_, _| Ok(()))?.0;
+            }
             for entry in &state.model.protected {
                 let (key, _) = self.open(&source, entry, &mut password)?;
                 entries += source.verify_space(entry, &key)?;
