@@ -1,10 +1,11 @@
-"""Test Ladybird on Windows with a local web page."""
+"""Stage the pinned Ladybird runtime or run the Windows integration checks."""
 
 import argparse
 import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -15,6 +16,42 @@ VERSION = "2026.53.0"
 INSTALLER = f"ladybird-{VERSION}-Windows-x64.exe"
 URL = f"https://download.ladybird.org/windows/{VERSION}/{INSTALLER}"
 SHA256 = "85115a546c21ca76d06085b0e9f901cca710f47da6d627a4e3cb2415b09cd060"
+RUNTIME = {
+    name: digest
+    for digest, name in (
+        line.split("  ", 1)
+        for line in Path(__file__).with_suffix(".sha256").read_text().splitlines()
+    )
+}
+
+
+def verify(name, source):
+    if hashlib.file_digest(source, "sha256").hexdigest() != RUNTIME[name]:
+        raise ValueError(f"{name} doesn’t match Ladybird {VERSION} for Windows.")
+
+
+def package_files(root):
+    # Never copy the uninstaller, the standalone driver, a user profile or
+    # any other files the installer might have left beside the browser.
+    result = {}
+    for name in RUNTIME:
+        path = root / name
+        if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+            raise ValueError(f"Missing package file {name}")
+        with path.open("rb") as source:
+            verify(name, source)
+        result[f"ladybird/{name}"] = path
+    return result
+
+
+def stage(source, destination):
+    files = package_files(source)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        for name, path in files.items():
+            target = Path(tmp) / name
+            target.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(path, target)
+        (Path(tmp) / "ladybird").rename(destination)
 
 
 def install():
@@ -31,28 +68,63 @@ def install():
     return download(Path(tempfile.mkdtemp(dir=os.environ["RUNNER_TEMP"])))
 
 
-def download(work):
-    exe = work / INSTALLER
-    with urllib.request.urlopen(URL, timeout=90) as response, exe.open("xb") as target:
-        shutil.copyfileobj(response, target)
+def installer(work, archive=None):
+    exe = archive or work / INSTALLER
+    if archive is None:
+        with urllib.request.urlopen(URL, timeout=90) as response, exe.open("xb") as target:
+            shutil.copyfileobj(response, target)
     with exe.open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != SHA256:
             raise SystemExit(f"Unexpected SHA-256 for {INSTALLER}.")
+    return exe.resolve()
+
+
+def install_args(destination):
+    return [
+        "/VERYSILENT",
+        "/SUPPRESSMSGBOXES",
+        "/NORESTART",
+        "/CURRENTUSER",
+        "/NOICONS",
+        f"/DIR={destination}",
+    ]
+
+
+def download(work):
+    exe = installer(work)
     destination = work / "Ladybird"
-    subprocess.run(
-        [
-            exe,
-            "/VERYSILENT",
-            "/SUPPRESSMSGBOXES",
-            "/NORESTART",
-            "/CURRENTUSER",
-            "/NOICONS",
-            f"/DIR={destination}",
-        ],
-        check=True,
-        timeout=180,
-    )
+    subprocess.run([exe, *install_args(destination)], check=True, timeout=180)
     return destination / "bin" / "ladybird.exe"
+
+
+def extract_linux(destination, archive):
+    if not sys.platform.startswith("linux"):
+        raise SystemExit("Use --extract-linux on Linux.")
+    from wayland_test import headless_display
+    from x11_test import start_x
+
+    destination.parent.mkdir(exist_ok=True, parents=True)
+    with tempfile.TemporaryDirectory(prefix="mellow-ladybird-") as directory:
+        work = Path(directory).resolve()
+        exe = installer(work, archive)
+        home, prefix = work / "home", work / "wine"
+        home.mkdir(mode=0o700)
+        with headless_display(work, 1024, 768) as start:
+            start_x(work, start, None, 1024, 768)
+            env = dict(
+                HOME=str(home), WINEPREFIX=str(prefix), WINEDEBUG="-all",
+                WINEDLLOVERRIDES="mscoree,mshtml=", TMPDIR=str(work),
+                XDG_RUNTIME_DIR=str(work), LANG="C.UTF-8", PATH=os.environ["PATH"],
+                DISPLAY=os.environ["DISPLAY"], XAUTHORITY=os.environ["XAUTHORITY"],
+            )
+            try:
+                subprocess.run(
+                    ["wine", exe, *install_args(r"C:\Ladybird")], env=env, check=True, timeout=180
+                )
+                stage(prefix / "drive_c" / "Ladybird", destination)
+            finally:
+                subprocess.run(["wineserver", "-k"], env=env, timeout=10)
+                subprocess.run(["wineserver", "-w"], env=env, timeout=15, check=True)
 
 
 def main():
@@ -60,7 +132,14 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--github-runner", action="store_true")
     source.add_argument("--browser", type=Path)
+    source.add_argument("--extract-linux", type=Path, metavar="DESTINATION")
+    parser.add_argument("--installer", type=Path)
     args = parser.parse_args()
+    if args.extract_linux:
+        extract_linux(args.extract_linux, args.installer)
+        return
+    if args.installer:
+        parser.error("Use --installer with --extract-linux.")
     browser = (install() if args.github_runner else args.browser).resolve(strict=True)
     if not browser.is_file() or browser.name.lower() != "ladybird.exe":
         parser.error(
@@ -76,7 +155,13 @@ def main():
     log = ["--features", "fixture-log"] if args.github_runner else []
     cargo("build", "--locked", "-p", "mellow-ladybird-browser", *log)
     helper = target / "debug" / "mellow-ladybird-browser.exe"
-    env.update(MELLOW_LADYBIRD_RUNTIME=str(browser), MELLOW_LADYBIRD_BROWSER=str(helper))
+    if args.github_runner:
+        # Exercise exactly the subset and relative lookup used by the ZIP.
+        stage(browser.parent.parent, helper.parent / "ladybird")
+        env.pop("MELLOW_LADYBIRD_RUNTIME", None)
+    else:
+        env["MELLOW_LADYBIRD_RUNTIME"] = str(browser)
+    env["MELLOW_LADYBIRD_BROWSER"] = str(helper)
     cargo(
         "test",
         "--locked",

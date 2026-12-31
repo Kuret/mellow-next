@@ -21,9 +21,10 @@ class CheckSelection(unittest.TestCase):
         self.assertEqual(ci.checks(["scripts/prepare-personal.sh"]), set())
         self.assertEqual(ci.checks(["docs/HARDWARE.md", "README.md"]), set())
 
-    def test_optional_windows_engine(self):
+    def test_windows_engine(self):
         for path in [
             "scripts/windows-ladybird.py",
+            "scripts/windows-ladybird.sha256",
             "crates/ladybird-browser/src/main.rs",
         ]:
             self.assertEqual(ci.checks([path]), {"ladybird"})

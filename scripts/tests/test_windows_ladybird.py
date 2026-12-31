@@ -11,6 +11,30 @@ alpha = runpy.run_path(str(Path(__file__).resolve().parents[1] / "windows-ladybi
 
 
 class WindowsLadybird(unittest.TestCase):
+    def test_stage_only_the_files_used_by_the_packaged_browser(self):
+        files = alpha["RUNTIME"]
+        self.assertIn("bin/ladybird-render.exe", files)
+        self.assertIn("share/Lagom/ladybird/LICENSES.txt.br", files)
+        self.assertNotIn("bin/ladybird-driver.exe", files)
+        self.assertEqual(len(files), len({key.casefold() for key in files}))
+        with tempfile.TemporaryDirectory() as root:
+            src = Path(root) / "installation"
+            out = Path(root) / "ladybird"
+            (src / "bin").mkdir(parents=True)
+            (src / "bin" / "ladybird-driver.exe").write_bytes(b"driver")
+            browser = src / "bin" / "ladybird.exe"
+            with patch.dict(files, {"bin/ladybird.exe": hashlib.sha256(b"pinned").hexdigest()}, clear=True):
+                with self.assertRaisesRegex(ValueError, "Missing"):
+                    alpha["stage"](src, out)
+                browser.write_bytes(b"wrong")
+                with self.assertRaisesRegex(ValueError, "doesn’t match"):
+                    alpha["stage"](src, out)
+                self.assertFalse(out.exists())
+                browser.write_bytes(b"pinned")
+                alpha["stage"](src, out)
+                self.assertEqual((out / "bin" / "ladybird.exe").read_bytes(), b"pinned")
+                self.assertFalse((out / "bin" / "ladybird-driver.exe").exists())
+
     def test_only_a_hosted_runner_may_install(self):
         for env in [
             {},

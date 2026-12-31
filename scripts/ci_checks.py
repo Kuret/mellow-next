@@ -14,6 +14,7 @@ SCOPE = (
             "crates/ladybird-browser/",
             "crates/host/tests/ladybird_browser.rs",
             "scripts/windows-ladybird.py",
+            "scripts/windows-ladybird.sha256",
             "scripts/tests/test_windows_ladybird.py",
         ),
         ("ladybird",),
