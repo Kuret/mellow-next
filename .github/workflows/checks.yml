@@ -56,11 +56,11 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          cargo test --locked --lib --bins \
+          cargo test --locked --lib --bins --features mellow-sync/restore \
             -p mellow-address -p mellow-blocking -p mellow-compare -p mellow-model \
             -p mellow-wire -p mellow-relay -p mellow-sync -p mellow-session \
             -p mellow-lab -p mellow-probe -p mellow-zen -- --test-threads=3
-          cargo test --locked -p mellow-sync --test devices -- --test-threads=3
+          cargo test --locked -p mellow-sync --features restore --test devices -- --test-threads=3
 
   windows:
     name: Windows desktop
