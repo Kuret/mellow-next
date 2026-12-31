@@ -1,0 +1,15 @@
+Mellow Next · Chromium + uBO for Windows
+
+This build uses Chromium 158.0.8127.108 with CEF 158.0.7. For licenses
+and credits, see Chromium-LICENSE.txt, LICENSE.txt and CREDITS.html in
+this folder. The Mellow patch is in ublock-origin.patch. The Windows
+build starts from the settings in args.gn and applies the changes in
+windows.py.txt. See sources.json and windows-sources.json for the
+source URLs, revisions and checksums.
+https://github.com/chromiumembedded/cef/tree/89004482e7003e635a6178275ac8c294c1512103
+
+The mellow-ublock folder contains the unmodified Chromium package of
+uBlock Origin 1.78.2. Copyright Raymond Hill and contributors.
+See mellow-ublock/LICENSE.txt for the GNU General Public License v3.
+https://github.com/gorhill/uBlock/tree/1.78.2
+https://github.com/gorhill/uBlock/releases/tag/1.78.2

@@ -80,6 +80,12 @@ class PreparePersonal(unittest.TestCase):
             with self.subTest(name=name):
                 self.rejects("missing files", {name: data})
 
+    def test_refuses_partial_chromium_ubo_even_if_ladybird_works(self):
+        dual = DESKTOP + b"-ubo-compare MELLOW_CEF_UBO"
+        self.rejects("missing part of Chromium", PAIR, dual)
+        self.rejects("missing part of Chromium", {**PAIR, "cef-ubo/mellowcef.dll": b"dll"})
+        self.rejects("missing part of Chromium", {**PAIR, "CEF-UBO/libcef.dll": b"dll"}, dual)
+
     def test_ladybird_needs_matching_programs(self):
         for desktop in (b"vanilla", b"ladybird-view-2", b"ladybird-session-2"):
             with self.subTest(desktop=desktop):

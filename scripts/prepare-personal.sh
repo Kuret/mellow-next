@@ -90,11 +90,17 @@ with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
         sys.exit("Choose an intact personal Windows ZIP.")
     desktop = package.read("mellow-desktop.exe")
     standalone(desktop)
+    windows = runpy.run_path(sys.argv[3])
+    try:
+        windows["UBO"]["verify_archive"](package, desktop, windows["RUNTIME"], windows["WEB"])
+    except ValueError as error:
+        sys.exit(str(error))
+    if "cef-ubo/mellowcef.dll" in names:
+        standalone(package.read("cef-ubo/mellowcef.dll"))
     if "try-ladybird.cmd" in folded:
         sys.exit("Choose an intact personal Windows ZIP.")
     if "mellow-ladybird-browser.exe" in folded or any(n.startswith("ladybird/") for n in folded):
         check(names, ["mellow-ladybird-browser.exe", "ladybird/bin/ladybird.exe"])
-        windows = runpy.run_path(sys.argv[3])
         standalone(package.read("mellow-ladybird-browser.exe"))
         try:
             windows["verify_ladybird_archive"](package, desktop)

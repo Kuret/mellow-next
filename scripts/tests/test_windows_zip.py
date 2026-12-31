@@ -134,6 +134,74 @@ class WindowsZip(unittest.TestCase):
                 {*windows["EXECUTABLES"], "Demo.cmd"},
             )
 
+    def test_ubo_must_stay_separate_from_the_verified_stock_runtime(self):
+        ubo = windows["UBO"]
+        build = ubo["CEF"]
+        for name in windows["EXECUTABLES"][1:]:
+            (self.root / name).write_bytes(name.encode())
+        args = self.root, self.root, self.root, self.output
+        work = self.root / "build"
+        runtime = work / "src/out/Windows"
+        helper = work / "mellowcef.dll"
+        archive = self.root / "extension.zip"
+        params = dict(ubo_work=work, ubo_helper=helper, ubo_extension=archive)
+        desktop = self.root / "mellow-desktop.exe"
+        with self.assertRaisesRegex(ValueError, "personal build"):
+            windows["package"](*args, **params)
+        desktop.write_bytes(windows["WEB"] + b"-ubo-compare MELLOW_CEF_UBO")
+        for kwargs in ({}, dict(ubo_work=work), dict(trial=True, **params)):
+            with self.assertRaisesRegex(ValueError, "personal build"):
+                windows["package"](*args, **kwargs)
+
+        for name in ubo["runtime"](windows["RUNTIME"]) | {
+            "bootstrap.exe", "locales/en-US.pak", "locales/pt-BR.pak", "old.pdb",
+            "gen/components/resources/about_credits.html", "../../LICENSE", "../../cef/LICENSE.txt",
+        }:
+            path = runtime / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"X" * 100001 if name.endswith(".html") else b"custom")
+        image = b" ".join(ubo["EXPORTS"])
+        (runtime / "libcef.dll").write_bytes(image)
+        helper.write_bytes(b"RunWinMain" + windows["WEB"])
+        files = {"manifest.json": b"{}", "web_accessible_resources/empty": b""}
+        tree = hashlib.sha256()
+        with ZipFile(archive, "w") as addon:
+            for name, body in files.items():
+                addon.writestr("uBlock0.chromium/" + name, body)
+                tree.update(name.encode() + b"\0" + hashlib.sha256(body).digest())
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        with (
+            patch.dict(build, verify_prepared=lambda work: None, verify_windows=lambda path: None),
+            patch.dict(build["EXTENSION"], sha256=digest),
+            patch.dict(ubo["verify_archive"].__globals__, TREE=tree.hexdigest()),
+        ):
+            with self.assertRaisesRegex(ValueError, "Rebuild"):
+                windows["package"](*args, **params)
+            helper.write_bytes(helper.read_bytes() + image)
+            windows["package"](*args, **params)
+            with ZipFile(self.output) as package:
+                self.assertEqual(package.read("cef/libcef.dll"), b"libcef.dll")
+                self.assertEqual(package.read("cef-ubo/libcef.dll"), image)
+                self.assertIn("cef-ubo/snapshot_blob.bin", package.namelist())
+                self.assertNotIn("cef-ubo/old.pdb", package.namelist())
+                self.assertNotIn("cef-ubo/v8_context_snapshot.bin", package.namelist())
+                for name, body in files.items():
+                    self.assertEqual(package.read(ubo["ADDON"] + name), body)
+            previous = self.output.read_bytes()
+            (runtime / "libcef.dll").write_bytes(b"stock")
+            with self.assertRaisesRegex(ValueError, "patched"):
+                windows["package"](*args, **params)
+            archive.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                windows["package"](*args, **params)
+            self.assertEqual(self.output.read_bytes(), previous)
+
+        with ZipFile(self.output, "a") as package:
+            package.writestr(ubo["ADDON"] + "extra.js", b"unexpected")
+        with ZipFile(self.output) as package:
+            with self.assertRaisesRegex(ValueError, "pinned Chromium"):
+                ubo["verify_archive"](package, desktop.read_bytes(), windows["RUNTIME"], windows["WEB"])
+
     def test_ladybird_needs_the_verified_runtime_and_both_protocols(self):
         helper = self.root / "mellow-ladybird-browser.exe"
         desktop = self.root / "mellow-desktop.exe"

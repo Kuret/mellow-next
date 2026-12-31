@@ -1,0 +1,129 @@
+"""Package full uBlock Origin with its own Chromium runtime and sandbox."""
+
+import hashlib
+import re
+import runpy
+from pathlib import Path
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+CEF = runpy.run_path(str(ROOT / "helpers/cef/experimental/build.py"))
+# Same sorted, relative file names and SHA-256 digests as the browser's
+# startup check in helpers/cef/src/ubo/package.rs.
+TREE = "625de6ccf84bbc8b6755afe08cdcc4a4000aa82ea427703d5dcc29eb8805c29b"
+PREFIX = "cef-ubo/"
+ADDON = PREFIX + "mellow-ublock/"
+EXPORTS = (b"cef_mellow_blocker_status_v2", b"cef_mellow_background_v1")
+NOTICES = {
+    "NOTICE.txt": "WINDOWS-NOTICE.txt",
+    "ublock-origin.patch": "ublock-origin.patch",
+    "args.gn": "args.gn",
+    "sources.json": "sources.json",
+    "windows-sources.json": "windows-sources.json",
+    "windows.py.txt": "windows.py",
+    "windows_toolchain.py.txt": "windows_toolchain.py",
+    "build.py.txt": "build.py",
+}
+
+
+def runtime(names):
+    # The Linux-hosted V8 generator emits the portable startup snapshot.
+    return (set(names) - {"v8_context_snapshot.bin"}) | {
+        "snapshot_blob.bin", "libEGL.dll", "libGLESv2.dll"
+    }
+
+
+def enabled(desktop):
+    return b"-ubo-compare" in desktop and b"MELLOW_CEF_UBO" in desktop
+
+
+def helper_matches(binary, web):
+    return all(name in binary for name in (*EXPORTS, web, b"RunWinMain"))
+
+
+def package_files(work, helper, manifest, names, web):
+    CEF["verify_prepared"](work)
+    source = work / "src"
+    output = source / "out/Windows"
+    CEF["verify_windows"](output)
+    if not helper_matches(helper.read_bytes(), web):
+        raise ValueError("Rebuild the Windows helper with full uBlock Origin.")
+    credits = output / "gen/components/resources/about_credits.html"
+    if credits.stat().st_size < 100_000 or b"sample credits page" in credits.read_bytes():
+        raise ValueError("Rebuild CEF with generate_about_credits enabled.")
+    files = {name: output / name for name in runtime(names)}
+    files.update({
+        "mellowcef.exe": output / "bootstrap.exe",
+        "mellowcef.exe.manifest": manifest,
+        "mellowcef.dll": helper,
+        "LICENSE.txt": source / "cef/LICENSE.txt",
+        "Chromium-LICENSE.txt": source / "LICENSE",
+        "CREDITS.html": credits,
+    })
+    files.update({name: CEF["HERE"] / original for name, original in NOTICES.items()})
+    for path in (output / "locales").glob("*.pak"):
+        files["locales/" + path.name] = path
+    if "locales/en-US.pak" not in files:
+        raise ValueError("The CEF locale files are missing.")
+    return {PREFIX + name: path for name, path in files.items()}
+
+
+def extension(work, archive):
+    pinned = CEF["EXTENSION"]
+    if archive is None:
+        archive = CEF["download"](work / "cache", pinned)
+    CEF["verify"](archive, pinned["sha256"])
+    return archive
+
+
+def write_extension(output, archive):
+    # Verify the original ZIP above. Copy only its file contents, including
+    # the intentional zero-byte web_accessible_resources/empty response.
+    with ZipFile(archive) as source:
+        for entry in source.infolist():
+            if entry.is_dir():
+                continue
+            root, _, name = entry.filename.partition("/")
+            if root != "uBlock0.chromium" or not name or ".." in name.split("/"):
+                raise ValueError("Unexpected uBlock Origin file name.")
+            output.writestr(ADDON + name, source.read(entry))
+
+
+def has_exports(source):
+    missing = set(EXPORTS)
+    overlap = max(map(len, missing)) - 1
+    tail = b""
+    while missing and (chunk := source.read(1024 * 1024)):
+        text = tail + chunk
+        missing = {name for name in missing if name not in text}
+        tail = text[-overlap:]
+    return not missing
+
+
+def verify_archive(package, desktop, names, web):
+    files = {n for n in package.namelist() if n.casefold().startswith(PREFIX)}
+    if not files and not enabled(desktop):
+        return
+    required = {PREFIX + name for name in runtime(names) | set(NOTICES) | {
+        "LICENSE.txt", "Chromium-LICENSE.txt", "CREDITS.html", "locales/en-US.pak",
+    }}
+    if not enabled(desktop) or not required <= files or any(
+        not package.getinfo(name).file_size for name in required
+    ):
+        raise ValueError("The Windows ZIP is missing part of Chromium + uBO.")
+    if not helper_matches(package.read(PREFIX + "mellowcef.dll"), web):
+        raise ValueError("Rebuild the Windows helper with full uBlock Origin.")
+    with package.open(PREFIX + "libcef.dll") as library:
+        if not has_exports(library):
+            raise ValueError("Use the patched CEF build with uBlock Origin support.")
+    tree = hashlib.sha256()
+    for path in sorted(files - required):
+        if re.fullmatch(r"cef-ubo/locales/[a-zA-Z0-9-]+\.pak", path):
+            continue
+        if not path.startswith(ADDON):
+            raise ValueError("Unexpected Chromium + uBO file.")
+        tree.update(path.removeprefix(ADDON).encode("ascii") + b"\0")
+        with package.open(path) as source:
+            tree.update(hashlib.file_digest(source, "sha256").digest())
+    if tree.hexdigest() != TREE:
+        raise ValueError("The uBlock Origin files don’t match the pinned Chromium extension.")

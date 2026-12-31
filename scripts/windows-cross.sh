@@ -48,6 +48,17 @@ if (( ! fixture )); then
         fi
         options+=(--ladybird "$runtime")
     fi
+    if [[ -n ${MELLOW_WINDOWS_UBO_WORK:-} ]]; then
+        if (( ! personal )); then
+            echo 'Chromium + uBO is only available in a personal Windows build.' >&2
+            exit 2
+        fi
+        packages+=(--features mellow-desktop/windows-ubo)
+        options+=(--ubo-work "$MELLOW_WINDOWS_UBO_WORK")
+        if [[ -n ${MELLOW_UBO_EXTENSION:-} ]]; then
+            options+=(--ubo-extension "$MELLOW_UBO_EXTENSION")
+        fi
+    fi
     if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
         python3 helpers/gecko/build.py windows
         options+=(--gecko "$PWD/target/gecko-build/windows/dist/firefox")
@@ -81,20 +92,24 @@ tar -xf "$archive" --no-same-owner --strip-components=1 -C "$sdk"
 
 # cef/dox skips the build script's host SDK discovery. Use the pinned
 # import library and keep the sandbox feature and real bootstrap enabled.
-export CARGO_TARGET_DIR="$PWD/target/cef"
-features=cef/dox
-if (( fixture )); then
-    # Never overwrite the normal helper or put this DLL into a stock ZIP.
-    export CARGO_TARGET_DIR="$PWD/target/cef-ubo-helper"
-    features+=,experimental-ubo
-fi
 manifest=helpers/cef/Cargo.toml
-cargo rustc --release --locked --manifest-path "$manifest" --lib --features "$features" --target "$target" \
-    -- -L "native=$sdk/Release" -l dylib=libcef
-if (( fixture )); then
-    printf '%s\n' "$CARGO_TARGET_DIR/$target/release/mellowcef.dll"
-    exit 0
+build_cef_library() {
+    CARGO_TARGET_DIR="$1" cargo rustc --release --locked --manifest-path "$manifest" \
+        --lib --features "$2" --target "$target" -- -L "native=$sdk/Release" -l dylib=libcef
+}
+if (( fixture )) || [[ -n ${MELLOW_WINDOWS_UBO_WORK:-} ]]; then
+    # Keep both the Cargo outputs and the installed runtimes separate.
+    helper="$PWD/target/cef-ubo-helper"
+    build_cef_library "$helper" cef/dox,experimental-ubo
+    dll="$helper/$target/release/mellowcef.dll"
+    if (( fixture )); then
+        printf '%s\n' "$dll"
+        exit 0
+    fi
+    options+=(--ubo-helper "$dll")
 fi
+export CARGO_TARGET_DIR="$PWD/target/cef"
+build_cef_library "$CARGO_TARGET_DIR" cef/dox
 crate=$(cargo metadata --format-version 1 --filter-platform "$target" --locked --manifest-path "$manifest" \
     | jq -er '.packages[] | select(.name == "cef") | .manifest_path')
 cp -al "$sdk"/{Release,Resources}/. "$bundle/"

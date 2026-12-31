@@ -62,6 +62,7 @@ SHADERS = [
 
 DEMO = b'@echo off\r\n"%~dp0mellow-lab.exe" demo 2\r\nif errorlevel 1 pause\r\n'
 LADYBIRD = runpy.run_path(str(ROOT / "scripts/windows-ladybird.py"))
+UBO = runpy.run_path(str(ROOT / "scripts/windows-ubo.py"))
 
 
 def credits():
@@ -125,7 +126,10 @@ def verify_ladybird_archive(package, desktop):
             LADYBIRD["verify"](name.removeprefix("ladybird/"), source)
 
 
-def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, ladybird=None):
+def package(
+    binaries, bundle, sdk, destination, *, trial=False, gecko=None, ladybird=None,
+    ubo_work=None, ubo_helper=None, ubo_extension=None,
+):
     # Allowlist the inputs. Lab data, profiles and build caches stay out of the archive.
     if trial:
         files = {"Mellow-Next.exe": binaries / "mellow-desktop.exe"}
@@ -149,6 +153,14 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, lady
     if gecko is not None:
         renderer = runpy.run_path(str(ROOT / "helpers/gecko/build.py"))
         files.update(renderer["package_files"]("windows", gecko))
+    desktop = (binaries / EXECUTABLES[0]).read_bytes()
+    if ubo_work or ubo_helper or ubo_extension or UBO["enabled"](desktop):
+        if trial or not (ubo_work and ubo_helper and UBO["enabled"](desktop)):
+            raise ValueError("Use a personal build and supply both the Chromium + uBO runtime and its helper.")
+        files.update(UBO["package_files"](
+            ubo_work, ubo_helper, files["cef/mellowcef.exe.manifest"], RUNTIME, WEB
+        ))
+        ubo_extension = UBO["extension"](ubo_work, ubo_extension)
     if "cef/locales/en-US.pak" not in files:
         raise ValueError("The CEF locale files are missing.")
     for name, path in files.items():
@@ -163,12 +175,15 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, lady
         with ZipFile(archive, "x", ZIP_DEFLATED, compresslevel=4) as output:
             for name, path in sorted(files.items()):
                 output.write(path, name)
+            if ubo_extension:
+                UBO["write_extension"](output, ubo_extension)
             if not trial:
                 output.writestr("Demo.cmd", DEMO)
         with ZipFile(archive) as check:
             corrupt = check.testzip()
             if corrupt:
                 raise ValueError(f"Damaged ZIP entry {corrupt}")
+            UBO["verify_archive"](check, desktop, RUNTIME, WEB)
         os.replace(archive, destination)
     print(destination)
 
@@ -198,8 +213,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--ladybird",
         type=Path,
-        help="include the verified Ladybird runtime from this folder",
+        help="include the verified Ladybird runtime from this directory",
     )
+    parser.add_argument("--ubo-work", type=Path, help="Chromium + uBO build directory")
+    parser.add_argument("--ubo-helper", type=Path, help="matching mellowcef.dll")
+    parser.add_argument("--ubo-extension", type=Path, help="cached uBlock Origin archive")
     parser.add_argument(
         "--shaders",
         type=Path,
@@ -216,4 +234,7 @@ if __name__ == "__main__":
         trial=args.trial,
         gecko=args.gecko,
         ladybird=args.ladybird,
+        ubo_work=args.ubo_work,
+        ubo_helper=args.ubo_helper,
+        ubo_extension=args.ubo_extension,
     )

@@ -93,21 +93,21 @@ def main():
     parser.add_argument("--work", type=Path, default=REPO / "target/cef-ubo")
     parser.add_argument("--tools", type=Path)
     parser.add_argument("--cef-sdk", type=Path)
-    parser.add_argument("--accept-license", action="store_true", help="accept Microsoft’s license in xwin")
+    parser.add_argument("--accept-license", action="store_true", help="accept the Microsoft license required by xwin")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         parser.error("Use an x86_64 Linux host.")
     if os.getuid() == 0:
-        parser.error("Build CEF under an unprivileged user account.")
+        parser.error("Build CEF as an unprivileged user.")
     if args.jobs < 1:
         parser.error("Use a positive number of jobs.")
     os.umask(0o077)
     work = args.work.resolve()
     folder = (args.tools or work / "windows-tools").resolve()
     if folder.is_relative_to(work / "src"):
-        parser.error("Keep the Windows SDK outside the Chromium source tree.")
+        parser.error("Keep the Windows toolchain outside the Chromium source tree.")
     work.mkdir(parents=True, exist_ok=True)
     build(work, folder, args.cef_sdk, args.accept_license, args.jobs, args.prepare_only)
 
