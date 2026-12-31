@@ -110,7 +110,7 @@ internal fun BrowserState.suggestions(
                 when (sheet.card) {
                     Card.NewSpace -> createSpace(query)
                     Card.NewFolder -> createFolder(sheet.id, query, sheet.batch?.tabs.orEmpty())
-                    Card.RenameSpace -> mutate { renameSpace(sheet.id, query) }
+                    Card.RenameSpace -> renameSpace(sheet.id, query)
                     Card.Rename -> action(Action.RENAME, sheet.id, query)
                     else -> Unit
                 }

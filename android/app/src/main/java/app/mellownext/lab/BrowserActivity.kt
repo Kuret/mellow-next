@@ -208,8 +208,7 @@ class BrowserActivity : ComponentActivity() {
                                 owner.welcome = false
                             },
                             resume = {
-                                if (state != null && hidden) state.mutate { unlock() }
-                                else owner.connect()
+                                if (state != null && hidden) state.unlock() else owner.connect()
                             },
                         )
                     } else
@@ -283,7 +282,7 @@ class BrowserActivity : ComponentActivity() {
                                             if (state.separate) partitions?.lock(state)
                                             else {
                                                 partitions?.clearIsolated()
-                                                state.mutate { lock() }
+                                                state.hideSession()
                                             }
                                         },
                                         lab = {
@@ -498,7 +497,12 @@ class BrowserActivity : ComponentActivity() {
         shortcut(event) || super.onKeyShortcut(keyCode, event)
 
     private fun shortcut(event: KeyEvent): Boolean {
-        if (!showingUi || model?.choosingLink == true || model?.current?.uploads?.current != null)
+        if (
+            !showingUi ||
+                owner.busy ||
+                model?.choosingLink == true ||
+                model?.current?.uploads?.current != null
+        )
             return false
         model?.let { state ->
             if (state.lockShortcut(event) { partitions?.lock(state) }) return true

@@ -14,6 +14,7 @@ internal class BrowserProfiles(private val context: Context, private val storage
     private val directory
         get() = File(context.noBackupFilesDir, "browser")
 
+    val edits = ProfileEdits(this)
     private var current: Session? = null
     private val settings
         get() = context.getSharedPreferences("window", Context.MODE_PRIVATE)
@@ -52,6 +53,7 @@ internal class BrowserProfiles(private val context: Context, private val storage
     @Synchronized
     fun replace(core: Session, next: Session) {
         check(current === core)
+        edits.locked(core)
         current = next
         localOnly = !next.sidebar().paired
     }

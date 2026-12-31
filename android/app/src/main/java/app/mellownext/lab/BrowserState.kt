@@ -4,6 +4,8 @@ import androidx.compose.runtime.*
 import app.mellownext.core.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 
 private const val ADDRESS_WARNING =
     "Couldn’t save the new address. Copy it before closing this page."
@@ -229,6 +231,8 @@ internal class BrowserState(
 
     private val choices = mutableMapOf<String, String>()
     private val pending = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    var profileEdits: ProfileEdits? = null
+    private val waiting = linkedSetOf<ProfileEdits.Ticket>()
     private var generation = 0L
 
     // Counts deliberate Space changes. Following a moved page is not one.
@@ -261,6 +265,62 @@ internal class BrowserState(
     // revision cannot race a renderer updating its own navigation ID.
     private fun queue(task: suspend () -> Unit) {
         if (active) pending.trySend(task)
+    }
+
+    private fun allowed(edit: WindowEdit) =
+        !side.locked &&
+            (edit.space == null || edit.space == side.spaceId) &&
+            (edit.handoff || foreground)
+
+    private fun accept(
+        edit: WindowEdit,
+        onFailure: () -> Unit = {},
+        finish: (String) -> Unit = {},
+    ) {
+        if (!active || detached() || !allowed(edit)) return
+        val owner = profileEdits.takeIf { edit.handoff }
+        val ticket = owner?.accept(core, edit)?.also { waiting.add(it) }
+        queue {
+            fun current() = active && (ticket == null || owner.current(core, ticket))
+            val result =
+                try {
+                    if (ticket != null) {
+                        ticket.release(allowed(edit))
+                        ticket.result.await() ?: return@queue
+                    } else {
+                        if (!allowed(edit)) return@queue
+                        withContext(io) { edit.write(core) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (current()) onFailure()
+                    throw e
+                } finally {
+                    // A cancelled writer still has to hand its pending tickets to onCleared.
+                    if (ticket != null && currentCoroutineContext().isActive) waiting.remove(ticket)
+                }
+            if (current()) finish(result)
+        }
+    }
+
+    private fun detached() = profileEdits?.attached(core) == false
+
+    fun finishEdits() {
+        val owner = profileEdits ?: return
+        if (!active || separate || protectedSpace || waiting.isEmpty() || !owner.attached(core))
+            return
+        if (core.sidebar().locked) owner.locked(core)
+        // Once released, a write may already be running. Include it in the
+        // barrier even if the user has since selected another Space.
+        val edits = waiting.filter { it.released || (allowed(it.edit) && owner.current(core, it)) }
+        if (edits.isEmpty()) return
+        waiting.removeAll(edits.toSet())
+        val stopped = CompletableDeferred<Unit>()
+        val serving = writer
+        if (serving == null) stopped.complete(Unit)
+        else serving.invokeOnCompletion { stopped.complete(Unit) }
+        owner.finish(stopped, edits)
     }
 
     private suspend fun apply(task: suspend () -> Unit) {
@@ -416,12 +476,13 @@ internal class BrowserState(
         if (active && writer == null) writer = scope.launch { serve() }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun serve() {
-        while (active && currentCoroutineContext().isActive) {
-            val next =
-                withTimeoutOrNull(if (foreground) 16L else 500L) {
-                    pending.receiveCatching().getOrNull()
-                }
+        while (active && !detached() && currentCoroutineContext().isActive) {
+            val next = select {
+                pending.onReceiveCatching { it.getOrNull() }
+                onTimeout(if (foreground) 16L else 500L) { null }
+            }
             if (next != null) apply(next) else if (active && foreground) observe()
         }
     }
@@ -436,7 +497,7 @@ internal class BrowserState(
         }
         val finished = CompletableDeferred<Unit>()
         if (pending.trySend { finished.complete(Unit) }.isFailure) return false
-        return kotlinx.coroutines.selects.select {
+        return select {
             finished.onAwait { true }
             serving.onJoin { false }
         }
@@ -502,7 +563,7 @@ internal class BrowserState(
     }
 
     fun observe() {
-        if (!active) return
+        if (!active || detached()) return
         val now = core.revision()
         if (now == revision) return
         revision = now
@@ -546,6 +607,7 @@ internal class BrowserState(
                 abortSwitch()
         }
         if (side.locked) {
+            profileEdits?.locked(core)
             clearPages()
             sitePartition?.close()
             message = null
@@ -662,11 +724,13 @@ internal class BrowserState(
     }
 
     fun close() {
-        if (checkingSidebar) watchSidebar(false)
+        if (checkingSidebar && !detached()) watchSidebar(false)
         window = null
         active = false
         writer?.cancel()
         writer = null
+        waiting.forEach { it.release(false) }
+        waiting.clear()
         pending.cancel()
         clearPages()
         sitePartition?.close()
@@ -1278,10 +1342,7 @@ internal class BrowserState(
         }
         if (row == null) return
         val companion = layout?.panes?.firstOrNull { it.tab != id && it.tab in tabs }?.tab
-        queue {
-            withContext(io) {
-                if (row.folder) core.perform(Action.CLOSE, id, "") else core.closeTab(id)
-            }
+        accept(WindowEdit.Close(id, row.folder)) {
             discard(id)
             if (selected == id) selected = companion.orEmpty()
             update()
@@ -1310,7 +1371,20 @@ internal class BrowserState(
     fun createFolder(parent: String, title: String, picks: List<TabPick> = emptyList()) {
         val space = side.spaceId
         val destination = if (parent == space) "" else parent
-        editTabs(space, { folderWithTabs(space, destination, title, picks) }) { revealRow(it) }
+        acceptPlacement(WindowEdit.Folder(space, destination, title, picks))
+    }
+
+    private fun acceptPlacement(edit: WindowEdit) {
+        val space = edit.space
+        if (space != side.spaceId || side.locked) return
+        dismiss()
+        accept(edit) { id ->
+            update()
+            if (space == side.spaceId && !side.locked) {
+                selection.clear()
+                revealRow(id)
+            }
+        }
     }
 
     private fun revealRow(id: String) {
@@ -1340,8 +1414,19 @@ internal class BrowserState(
         queue { withContext(io) { core.block() } }
     }
 
+    fun hideSession() {
+        dismiss()
+        accept(WindowEdit.Hide)
+    }
+
+    fun unlock() {
+        profileEdits?.locked(core)
+        mutate { this.unlock() }
+    }
+
     fun action(action: Action, id: String = selected, value: String = "") {
         dismiss()
+        if (action == Action.RENAME) return accept(WindowEdit.Rename(id, value)) { update() }
         queue {
             withContext(io) { core.perform(action, id, value) }
             if (action == Action.TAB_ENGINE) tabs[id]?.declinedEngine = null
@@ -1352,10 +1437,12 @@ internal class BrowserState(
 
     fun createSpace(name: String) {
         dismiss()
-        queue {
-            val id = withContext(io) { core.createSpace(name) }
-            changeSpace(id)
-        }
+        accept(WindowEdit.NewSpace(name)) { changeSpace(it) }
+    }
+
+    fun renameSpace(id: String, title: String) {
+        dismiss()
+        accept(WindowEdit.RenameSpace(id, title))
     }
 
     fun comparison(id: String): Engine? {

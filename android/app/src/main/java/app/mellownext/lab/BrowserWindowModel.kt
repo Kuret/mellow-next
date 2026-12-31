@@ -56,6 +56,7 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
                 welcome = false
                 return@launch
             }
+            profiles.edits.awaitFinished()
             val result =
                 withContext(Dispatchers.IO) {
                     runCatching {
@@ -99,6 +100,7 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
         devices = null
         deviceError = null
         deviceNotice = null
+        next.profileEdits = profiles.edits
         partitions = BrowserPartitions(next, viewModelScope)
         welcome = join
         old?.let(::release)
@@ -325,7 +327,10 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
     }
 
     override fun onCleared() {
-        partitions?.let(::release)
+        partitions?.let { window ->
+            window.root.finishEdits()
+            release(window)
+        }
         partitions = null
     }
 }

@@ -342,6 +342,8 @@ internal class BrowserPartitions(
     suspend fun prepareSwitch(): Boolean {
         if (closed || opening || current !== root) return false
         for (window in states.toList()) if (!window.awaitPending()) return false
+        root.profileEdits?.awaitFinished()
+        root.observe()
         return !closed &&
             current === root &&
             !root.side.locked &&
