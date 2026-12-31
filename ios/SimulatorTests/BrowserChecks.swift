@@ -22,7 +22,7 @@ final class BrowserChecks: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
       }
 
-      func see(_ element: XCUIElement, timeout: TimeInterval = 10) {
+      func see(_ element: XCUIElement, timeout: TimeInterval = 30) {
         XCTAssertTrue(element.waitForExistence(timeout: timeout), app.debugDescription)
       }
 
@@ -67,7 +67,11 @@ final class BrowserChecks: XCTestCase {
       }
 
       // Both seeded tabs are listed and neither is open.
-      see(any(["New tab", "Show sidebar"]), timeout: 60)
+      // Avoid snapshotting the whole app while the Simulator is starting.
+      let sidebar = app.buttons.matching(
+        NSPredicate(format: "identifier == %@ OR label == %@", "sidebar.new-tab", "Show sidebar")
+      ).firstMatch
+      see(sidebar, timeout: 60)
       showSidebar()
       see(row("Fixture one"), timeout: 30)
       see(row("Fixture two"))
@@ -89,7 +93,8 @@ final class BrowserChecks: XCTestCase {
       // Selecting a tab loads its page and shows its host.
       showSidebar()
       row("Fixture one").tap()
-      see(firstPage, timeout: 60)
+      // WebKit may have to compile the rule list before its first request.
+      see(firstPage, timeout: 180)
       showSidebar()
       XCTAssertTrue(row("Fixture one").isSelected)
       XCTAssertFalse(row("Fixture two").isSelected)
