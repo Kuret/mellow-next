@@ -218,6 +218,8 @@ impl Pending {
 
 #[derive(Clone, Copy)]
 pub enum Backend {
+    #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+    LadybirdBrowser,
     #[cfg(feature = "ladybird-guide")]
     LadybirdGuide,
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
@@ -259,6 +261,28 @@ impl Backend {
         }
     }
 
+    /// Requests this view has no way to answer never reach the window.
+    fn accepts(self, event: &WebEvent) -> bool {
+        match (self, event) {
+            #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+            (Self::LadybirdBrowser, event) => matches!(
+                event,
+                WebEvent::Version(_)
+                    | WebEvent::Pulse(_)
+                    | WebEvent::Address { .. }
+                    | WebEvent::Title { .. }
+                    | WebEvent::Loading { .. }
+                    | WebEvent::Failure { .. }
+                    | WebEvent::Cursor(_)
+                    | WebEvent::Hover(_)
+                    | WebEvent::Edited
+                    | WebEvent::Refused
+                    | WebEvent::InputInterrupted
+            ),
+            _ => true,
+        }
+    }
+
     fn probe(self) -> bool {
         match self {
             #[cfg(feature = "ladybird-guide")]
@@ -292,6 +316,8 @@ impl Backend {
 
     fn label(self) -> &'static str {
         match self {
+            #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+            Self::LadybirdBrowser => "Ladybird",
             #[cfg(target_os = "linux")]
             Self::LadybirdProbe { .. } => "Ladybird",
             #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
@@ -314,6 +340,15 @@ impl Backend {
         native: bool,
     ) -> Result<Connection> {
         match self {
+            #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+            Self::LadybirdBrowser => {
+                let mut child = isolated(binary, home);
+                child
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .env("MELLOW_MODE", "ladybird-browser-1");
+                Connection::piped(&mut child)
+            }
             #[cfg(target_os = "linux")]
             Self::WebKit { .. } => bail!("WebKit requires a profile."),
             #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
@@ -980,7 +1015,7 @@ fn serve(
                             monitor.painted(ticket, Instant::now());
                         }
                     }
-                    Packet::Event(event) if web => {
+                    Packet::Event(event) if web && backend.accepts(&event) => {
                         #[cfg(target_os = "linux")]
                         if let Some(output) = frame_target.output.as_ref()
                             && matches!(event, WebEvent::Address { .. })
@@ -1063,6 +1098,24 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+    #[test]
+    fn disposable_ladybird_cannot_open_another_page_or_use_the_keychain() {
+        let host = Backend::LadybirdBrowser;
+        let url = "https://example.test/".to_owned();
+        assert!(!host.accepts(&WebEvent::Open {
+            url: url.clone(),
+            background: false,
+        }));
+        assert!(!host.accepts(&WebEvent::SignInField(std::num::NonZeroU32::new(1))));
+        assert!(!host.accepts(&WebEvent::Selection("clipboard".into())));
+        assert!(host.accepts(&WebEvent::Address {
+            url,
+            share: false,
+            same_document: false,
+        }));
+    }
+
     #[test]
     fn only_dedicated_mac_checks_can_use_a_temporary_keychain() {
         let fixture = |args: &[&str]| mac_fixture(&args.iter().map(Into::into).collect::<Vec<_>>());

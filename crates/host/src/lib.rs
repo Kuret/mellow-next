@@ -227,6 +227,23 @@ pub fn compare_ladybird(url: String, size: Size) -> Result<Box<dyn Host>> {
     )?))
 }
 
+/// One disposable ordinary web view, served by Mellow's Ladybird helper.
+/// It has no saved profile, so permissions, files, capture, downloads,
+/// the inspector and the blocker stay unavailable. Linux is for tests.
+#[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+pub fn browse_ladybird(binary: &std::path::Path, url: &str, size: Size) -> Result<Box<dyn Host>> {
+    anyhow::ensure!(
+        binary.is_absolute(),
+        "The Ladybird helper path must be absolute."
+    );
+    Ok(Box::new(PipeHost::launch(
+        binary.to_owned(),
+        url.to_owned(),
+        size,
+        Backend::LadybirdBrowser,
+    )?))
+}
+
 pub fn browse(binary: PathBuf, url: String, size: Size, shield: bool) -> Result<Box<dyn Host>> {
     Ok(Box::new(PipeHost::launch(
         binary,

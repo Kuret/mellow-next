@@ -214,6 +214,8 @@ impl SiteData {
             Backend::LadybirdProbe { .. } => bail!("Probe pages require separate storage."),
             #[cfg(feature = "ladybird-guide")]
             Backend::LadybirdGuide => bail!("Probe pages require separate storage."),
+            #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+            Backend::LadybirdBrowser => bail!("Probe pages require separate storage."),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
         };
         ensure!(
@@ -1270,6 +1272,8 @@ fn supervise(
         Backend::LadybirdProbe { .. } => unreachable!(),
         #[cfg(feature = "ladybird-guide")]
         Backend::LadybirdGuide => unreachable!(),
+        #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+        Backend::LadybirdBrowser => unreachable!(),
         Backend::Probe { .. } => unreachable!(),
     };
     let target = hub.clone();
