@@ -136,9 +136,13 @@ final class BrowserChecks: XCTestCase {
       see(any(["Resize split", "Choose a pane"]))
       if choose.exists {
         choose.tap()
-        see(app.buttons["Fixture one"])
-        see(app.buttons["Fixture two"])
-        app.buttons["Fixture two"].tap()
+        // The menu buttons are direct children of their cells. The sidebar
+        // rows in the scroll view behind the menu have the same labels.
+        let panes = app.cells.children(matching: .button)
+        see(panes["Fixture one"])
+        let other = panes["Fixture two"]
+        see(other)
+        other.tap()
         see(secondPage, timeout: 60)
         showSidebar()
         XCTAssertTrue(row("Fixture two").isSelected)
