@@ -509,6 +509,10 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
     let page = app.clone().oneshot(request("/personal", true)).await?;
     let html = to_bytes(page.into_body(), 65536).await?;
     let personal_page = std::str::from_utf8(&html)?;
+    assert!(personal_page.contains("Ctrl+E"));
+    assert!(personal_page.contains("Chromium + uBO"));
+    assert!(personal_page.contains(">Ladybird<"));
+    assert!(!personal_page.contains("Try-Ladybird.cmd"));
     assert!(personal_page.contains("/personal/apple"));
     assert!(personal_page.contains("/personal/server/"));
     let page = app
