@@ -41,9 +41,38 @@ def peer(root, number, command):
 def journal(folder):
     # The relay never sees the tab metadata. Compare just the durable operation
     # ids and order on the five disposable replicas, including unconfirmed edits.
+    # Those have no sequence yet and follow the confirmed ones in author order.
     (path,) = folder.glob("*.sqlite")
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-        return db.execute("SELECT seq, op, local_counter IS NOT NULL FROM journal ORDER BY seq").fetchall()
+        return db.execute(
+            "SELECT seq, op, local_counter, receipt FROM journal"
+            " ORDER BY seq IS NULL, seq, local_counter"
+        ).fetchall()
+
+
+def unsent(root, before):
+    """Return the one edit Swift made offline, on top of its earlier journal."""
+    rows = journal(root / "store-5")
+    if rows[:-1] != before or len(rows) != len(before) + 1:
+        raise AssertionError("Unexpected offline journal", before, rows)
+    seq, op, counter, receipt = rows[-1]
+    # Counters number a device's own edits from one, apart from the sequence.
+    mine = 1 + sum(local is not None for _, _, local, _ in before)
+    if (seq, counter, receipt) != (None, mine, None):
+        raise AssertionError("Unexpected offline edit", rows[-1], mine)
+    for store in [root / "wine/drive_c/Profile1", *(root / f"store-{n}" for n in range(2, 5))]:
+        if any(other == op for _, other, _, _ in journal(store)):
+            raise AssertionError("The offline edit left Swift", store.name, op)
+    return rows[-1]
+
+
+def confirmed(root, edit, position):
+    """Check that the relay placed that same edit, without a replacement."""
+    _, op, counter, _ = edit
+    rows = [row for row in journal(root / "store-5") if row[1] == op or row[0] == position]
+    # A receipt is optional, but it can only name the final position.
+    if rows not in ([(position, op, counter, None)], [(position, op, counter, position)]):
+        raise AssertionError("Unexpected confirmation", edit, position, rows)
 
 
 def agree(root, count, *, swift_offline=False):
@@ -59,10 +88,10 @@ def agree(root, count, *, swift_offline=False):
         return (
             len(rows[0]) == count
             and all(
-                [(seq, op) for seq, op, _ in row] == [(seq, op) for seq, op, _ in rows[0]]
+                [entry[:2] for entry in row] == [entry[:2] for entry in rows[0]]
                 for row in rows[1:]
             )
-            and [seq for seq, _, _ in rows[0]] == list(range(1, count + 1))
+            and [entry[0] for entry in rows[0]] == list(range(1, count + 1))
         )
 
     try:
@@ -70,10 +99,14 @@ def agree(root, count, *, swift_offline=False):
     except TimeoutError:
         raise AssertionError("Journal lengths", [len(journal(s)) for s in stores], count)
     for client, store in enumerate(stores, 1):
-        actual = [seq for seq, _, local in journal(store) if local]
+        local = [(seq, counter) for seq, _, counter, _ in journal(store) if counter is not None]
+        actual = [seq for seq, _ in local]
         expected = [seq for seq, author in enumerate(authors, 1) if author == client]
         if actual != expected:
             raise AssertionError("Unexpected local operations", client, actual, expected)
+        counters = [counter for _, counter in local]
+        if counters != list(range(1, len(expected) + 1)):
+            raise AssertionError("Unexpected author counters", client, counters)
 
 
 def exercise(root, article, focus, title, key, finder, trace):
@@ -116,8 +149,12 @@ def exercise(root, article, focus, title, key, finder, trace):
         readings = []
         for number, offline in [(2, False), (3, True)]:
             if offline:
+                before = journal(root / "store-5")
+                if len(before) != 8:
+                    raise AssertionError("Unexpected journal before going offline", before)
                 watch("offline")
                 watch("rename Ledger Logbook")
+                edit = unsent(root, before)
             url = f"{base}/trail-{number}"
             phone(f"open {url} Voyage")
             phone("check home Voyage Voyage")
@@ -164,6 +201,10 @@ def exercise(root, article, focus, title, key, finder, trace):
 
             name = "Ledger"
             if offline:
+                # The others finished the round while Swift kept its one edit.
+                agree(root, 13, swift_offline=True)
+                if unsent(root, before) != edit:
+                    raise AssertionError("The offline edit changed", edit)
                 watch("online")
                 name = "Logbook"
             watch(f"check home {name} {ledger}")
@@ -175,6 +216,8 @@ def exercise(root, article, focus, title, key, finder, trace):
             # The offline phone contributes one further rename on reconnect.
             count = 14 if offline else 8
             agree(root, count)
+            if offline:
+                confirmed(root, edit, count)
             fetches = sum(n == number for n, _ in loads)
             assert fetches == 3, loads
             row = dict(swift_offline=offline, operations=count, page_requests=fetches)

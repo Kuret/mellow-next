@@ -41,12 +41,14 @@ class JournalAgreement(unittest.TestCase):
             with closing(sqlite3.connect(folder / "test.sqlite")) as db, db:
                 db.execute(
                     "CREATE TABLE journal"
-                    " (op TEXT PRIMARY KEY, seq INTEGER UNIQUE, local_counter INTEGER UNIQUE)"
+                    " (op TEXT PRIMARY KEY, seq INTEGER UNIQUE, local_counter INTEGER UNIQUE,"
+                    " receipt INTEGER, CHECK (seq IS NOT NULL OR local_counter IS NOT NULL))"
                 )
+                # As in the app, each device numbers its own edits from one.
                 db.executemany(
-                    "INSERT INTO journal VALUES (?, ?, ?)",
+                    "INSERT INTO journal VALUES (?, ?, ?, NULL)",
                     [
-                        (f"op-{seq}", seq, seq if author == client else None)
+                        (f"op-{seq}", seq, authors[:seq].count(client) if author == client else None)
                         for seq, author in enumerate(authors, 1)
                     ],
                 )
@@ -77,14 +79,107 @@ class JournalAgreement(unittest.TestCase):
                 self.write(OFFLINE[:count])
                 handoff_test.agree(self.root, count)
 
-    def test_accepts_a_waiting_edit_only_while_swift_is_offline(self):
-        self.write(OFFLINE[:10])
+    def disconnect(self, count):
+        """Leave Swift at eight operations and one edit; the others reach count."""
+        self.write(OFFLINE[:count])
+        before = handoff_test.journal(self.folder(SWIFT))[: len(ONLINE)]
         self.change(
             SWIFT,
-            "DELETE FROM journal WHERE seq = 9",
-            "DELETE FROM journal WHERE seq = 10",
-            "INSERT INTO journal VALUES ('op-14', NULL, 1)",
+            *(f"DELETE FROM journal WHERE seq = {seq}" for seq in range(9, count + 1)),
+            "INSERT INTO journal VALUES ('op-14', NULL, 1, NULL)",
         )
+        return before
+
+    def test_finds_the_same_offline_edit_until_its_confirmation(self):
+        for count in (8, 10, 13):
+            with self.subTest(count=count):
+                before = self.disconnect(count)
+                handoff_test.agree(self.root, count, swift_offline=True)
+                edit = handoff_test.unsent(self.root, before)
+                self.assertEqual(edit, (None, "op-14", 1, None))
+        self.assertEqual(handoff_test.journal(self.folder(SWIFT)), [*before, edit])
+        self.write(OFFLINE)
+        handoff_test.agree(self.root, 14)
+        handoff_test.confirmed(self.root, edit, 14)
+        self.change(SWIFT, "UPDATE journal SET receipt = 14 WHERE seq = 14")
+        handoff_test.confirmed(self.root, edit, 14)
+
+    def test_numbers_the_offline_edit_after_earlier_edits_by_swift(self):
+        before = self.disconnect(13)
+        self.change(
+            SWIFT,
+            "UPDATE journal SET local_counter = 2 WHERE op = 'op-14'",
+            "UPDATE journal SET local_counter = 1 WHERE seq = 3",
+        )
+        self.rejects_offline("Unexpected offline journal", before)
+        before = handoff_test.journal(self.folder(SWIFT))[:8]
+        self.assertEqual(handoff_test.unsent(self.root, before)[2], 2)
+
+    def rejects_offline(self, reason, before):
+        with self.assertRaisesRegex(AssertionError, reason):
+            handoff_test.unsent(self.root, before)
+
+    def test_rejects_any_other_offline_journal(self):
+        changes = {
+            "no edit": "DELETE FROM journal WHERE seq IS NULL",
+            "second edit": "INSERT INTO journal VALUES ('extra', NULL, 2, NULL)",
+            "later edit received": "INSERT INTO journal VALUES ('op-9', 9, NULL, NULL)",
+            "earlier edit lost": "DELETE FROM journal WHERE seq = 8",
+            "earlier edit replaced": "UPDATE journal SET op = 'other' WHERE seq = 3",
+        }
+        for name, statement in changes.items():
+            with self.subTest(name):
+                before = self.disconnect(13)
+                self.change(SWIFT, statement)
+                self.rejects_offline("Unexpected offline journal", before)
+
+    def test_rejects_an_offline_edit_that_was_sent_or_misnumbered(self):
+        for name, value in (("seq", 9), ("receipt", 14), ("local_counter", 9)):
+            with self.subTest(name):
+                before = self.disconnect(13)
+                self.change(SWIFT, f"UPDATE journal SET {name} = {value} WHERE op = 'op-14'")
+                self.rejects_offline("Unexpected offline edit", before)
+        for client in range(1, 5):
+            with self.subTest("already on another client", client=client):
+                before = self.disconnect(13)
+                self.change(client, "INSERT INTO journal VALUES ('op-14', 14, NULL, NULL)")
+                self.rejects_offline("The offline edit left Swift", before)
+
+    def test_rejects_another_operation_or_place_after_reconnect(self):
+        edit = (None, "op-14", 1, None)
+        changes = {
+            "replaced": ["UPDATE journal SET op = 'other' WHERE seq = 14"],
+            "renumbered": ["UPDATE journal SET local_counter = 2 WHERE seq = 14"],
+            "unconfirmed": ["UPDATE journal SET seq = NULL, receipt = 14 WHERE seq = 14"],
+            "wrong receipt": ["UPDATE journal SET receipt = 13 WHERE seq = 14"],
+            "wrong place": [
+                "UPDATE journal SET seq = 99 WHERE seq = 13",
+                "UPDATE journal SET seq = 13 WHERE seq = 14",
+                "UPDATE journal SET seq = 14 WHERE seq = 99",
+            ],
+        }
+        for name, statements in changes.items():
+            with self.subTest(name):
+                self.write(OFFLINE)
+                self.change(SWIFT, *statements)
+                with self.assertRaisesRegex(AssertionError, "Unexpected confirmation"):
+                    handoff_test.confirmed(self.root, edit, 14)
+
+    def test_rejects_wrong_author_counters(self):
+        self.write(OFFLINE)
+        self.change(SWIFT, "UPDATE journal SET local_counter = 14 WHERE seq = 14")
+        self.rejects("Unexpected author counters", 14)
+        self.write(OFFLINE)
+        self.change(
+            4,
+            "UPDATE journal SET local_counter = 99 WHERE seq = 1",
+            "UPDATE journal SET local_counter = 1 WHERE seq = 2",
+            "UPDATE journal SET local_counter = 2 WHERE seq = 1",
+        )
+        self.rejects("Unexpected author counters", 14)
+
+    def test_accepts_a_waiting_edit_only_while_swift_is_offline(self):
+        self.disconnect(10)
         handoff_test.agree(self.root, 10, swift_offline=True)
         self.rejects("Journal lengths", 10)
 
