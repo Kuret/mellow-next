@@ -1482,7 +1482,7 @@ impl Browser {
             ),
             ClearHistory if self.syncs_visits() => (
                 "Clear history?",
-                "Visits in ordinary Spaces will be cleared on linked devices when they sync. This also clears visits that stayed on this device, recently closed tabs, offline addresses, saved site icons and the download list. Downloaded files stay where you saved them. Encrypted copies on the sync server and in backups may remain.",
+                "Synced visits clear on this device now and on other linked devices when they sync. Earlier visits stored only on other devices stay there. This also clears earlier visits, recently closed tabs, offline addresses, saved site icons and the download list on this device. Downloaded files stay where you saved them. Encrypted copies on the sync server and in backups may remain.",
             ),
             ClearHistory if self.core.is_isolated() => (
                 "Clear history?",

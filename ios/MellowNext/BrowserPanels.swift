@@ -428,7 +428,7 @@ private struct PreferencesView: View {
               browser.separate
                 ? "This clears visits, recently closed tabs, offline addresses and saved site icons in this Space on this device."
                 : (browser.side.paired
-                  ? "Visits in ordinary Spaces will be cleared on linked devices when they sync. This also clears earlier visits, recently closed tabs, offline addresses and saved site icons on this device. Encrypted copies on the sync server and in backups may remain."
+                  ? "Synced visits clear on this device now and on other linked devices when they sync. Earlier visits stored only on other devices stay there. This also clears earlier visits, recently closed tabs, offline addresses and saved site icons on this device. Encrypted copies on the sync server and in backups may remain."
                   : "This clears visits, recently closed tabs, offline addresses and saved site icons on this device.")
             )
           }

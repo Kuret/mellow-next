@@ -815,7 +815,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             state.separate ->
                                 "This clears visits, closed tabs, offline addresses and saved site icons in this Space on this device. Open tabs and site data stay."
                             side.paired ->
-                                "Visits in ordinary Spaces will be cleared on linked devices when they sync. This also clears earlier visits, closed tabs, offline addresses and saved site icons on this device. Open tabs and site data stay. Encrypted copies on the sync server and in backups may remain."
+                                "Synced visits clear on this device now and on other linked devices when they sync. Earlier visits stored only on other devices stay there. This also clears earlier visits, closed tabs, offline addresses and saved site icons on this device. Open tabs and site data stay. Encrypted copies on the sync server and in backups may remain."
                             else ->
                                 "This clears visits, closed tabs, offline addresses and saved site icons on this device. Open tabs and site data stay."
                         }
