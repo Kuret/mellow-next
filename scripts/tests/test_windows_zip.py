@@ -155,6 +155,7 @@ class WindowsZip(unittest.TestCase):
 
         for name in ubo["runtime"](windows["RUNTIME"]) | {
             "bootstrap.exe", "locales/en-US.pak", "locales/pt-BR.pak", "old.pdb",
+            "locales/pt-BR_FEMININE.pak", "locales/de_MASCULINE.pak", "locales/en-US_NEUTER.pak",
             "gen/components/resources/about_credits.html", "../../LICENSE", "../../cef/LICENSE.txt",
         }:
             path = runtime / name
@@ -183,6 +184,7 @@ class WindowsZip(unittest.TestCase):
                 self.assertEqual(package.read("cef/libcef.dll"), b"libcef.dll")
                 self.assertEqual(package.read("cef-ubo/libcef.dll"), image)
                 self.assertIn("cef-ubo/snapshot_blob.bin", package.namelist())
+                self.assertIn("cef-ubo/locales/pt-BR_FEMININE.pak", package.namelist())
                 self.assertNotIn("cef-ubo/old.pdb", package.namelist())
                 self.assertNotIn("cef-ubo/v8_context_snapshot.bin", package.namelist())
                 for name, body in files.items():

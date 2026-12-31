@@ -118,7 +118,10 @@ def verify_archive(package, desktop, names, web):
             raise ValueError("Use the patched CEF build with uBlock Origin support.")
     tree = hashlib.sha256()
     for path in sorted(files - required):
-        if re.fullmatch(r"cef-ubo/locales/[a-zA-Z0-9-]+\.pak", path):
+        if re.fullmatch(
+            r"cef-ubo/locales/[a-zA-Z0-9-]+(?:_(?:FEMININE|MASCULINE|NEUTER))?\.pak",
+            path,
+        ):
             continue
         if not path.startswith(ADDON):
             raise ValueError("Unexpected Chromium + uBO file.")
