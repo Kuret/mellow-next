@@ -52,6 +52,16 @@ impl Lease {
     }
 }
 
+#[cfg(unix)]
+impl Drop for Lease {
+    fn drop(&mut self) {
+        // A concurrent fork retains a copy until exec, even with CLOEXEC.
+        // Release the writer before permitting erasure of the generation.
+        let _ = self._writer.unlock();
+        let _ = self._generation.unlock();
+    }
+}
+
 impl Store {
     pub fn reserve(data: &Path, owner: Uuid) -> Result<Self> {
         let store = Self::recorded(data, owner, Uuid::new_v4())?;
@@ -272,6 +282,25 @@ fn open_control(path: &Path, create: bool) -> Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn another_helper_spawning_cannot_prolong_a_closed_profile() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::reserve(dir.path(), Uuid::new_v4())?;
+        let tab = store.claim(Engine::Ladybird)?;
+        // Between fork and exec another helper holds copies of all open
+        // descriptors, including both locks. dup shares the same descriptions.
+        let inherited = (tab._writer.try_clone()?, tab._generation.try_clone()?);
+        assert!(store.erase().is_err());
+        drop(tab);
+        let next = store.claim(Engine::Ladybird)?;
+        assert!(store.erase().is_err());
+        drop(next);
+        store.erase()?;
+        drop(inherited);
+        Ok(())
+    }
+
     #[test]
     fn apple_store_removal_holds_the_generation_until_the_os_confirms() -> Result<()> {
         let root = tempfile::tempdir()?;
