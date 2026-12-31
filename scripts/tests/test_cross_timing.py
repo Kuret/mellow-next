@@ -30,6 +30,22 @@ class TestCrossTiming(unittest.TestCase):
                 {(0, n) for n in range(1, count)} | {(n, 0) for n in range(1, count)},
             )
 
+    def test_active_window_must_also_receive_keys(self):
+        focused = self.driver["has_input_focus"]
+        manager = Mock()
+        active = manager.get_full_property.return_value
+        with patch.object(self.driver["sp"], "run") as query:
+            active.value = [8]
+            self.assertFalse(focused(manager, 42, "7"))
+            query.assert_not_called()
+            active.value = [7]
+            query.return_value = SimpleNamespace(returncode=0, stdout=b"8\n")
+            self.assertFalse(focused(manager, 42, "7"))
+            query.return_value = SimpleNamespace(returncode=1, stdout=b"")
+            self.assertFalse(focused(manager, 42, "7"))
+            query.return_value = SimpleNamespace(returncode=0, stdout=b"7\n")
+            self.assertTrue(focused(manager, 42, "7"))
+
     def test_read_only_the_requested_revision_with_all_expected_replies(self):
         parse = self.driver["parse_replies"]
         text = "Revision 12 · 4 of 4 replied · Slowest 387 ms"

@@ -168,6 +168,17 @@ def recognize(frame, scale, mode):
     ).stdout.decode()
 
 
+def has_input_focus(screen, active, key_id):
+    # Wine can be active in Openbox while another window still receives keys.
+    current = screen.get_full_property(active, X.AnyPropertyType)
+    if not current or current.value[0] != int(key_id):
+        return False
+    focus = sp.run(
+        ["xdotool", "getwindowfocus"], capture_output=True, check=False, timeout=4
+    )
+    return focus.returncode == 0 and focus.stdout.strip() == key_id.encode("ascii")
+
+
 def engine_panel(connection, key_id):
     """Open the active tab's engine menu, read its heading and close it unchanged."""
     # A menu opened from the keyboard appears at the pointer. Keep it over
@@ -284,8 +295,7 @@ def trial(root, args, trace, traffic):
                 for _ in range(20):
                     checked("xdotool", "windowactivate", windows[n])
                     time.sleep(0.12)
-                    current = screen.get_full_property(active, X.AnyPropertyType)
-                    if current and current.value[0] == int(windows[n]):
+                    if has_input_focus(screen, active, windows[n]):
                         return
                 raise RuntimeError(
                     "Could not activate a test window.",
