@@ -59,6 +59,32 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
             (if (token == null) core.reopen(source) else core.restoreTab(source, token)).id
     }
 
+    class ResizeDivider(
+        space: String,
+        private val grid: String,
+        private val revision: String,
+        private val divider: String,
+        private val percent: UByte,
+        private val stacked: Boolean,
+    ) : WindowEdit(space) {
+        override fun write(core: Session): String {
+            core.setDivider(grid, revision, divider, percent, stacked)
+            return ""
+        }
+    }
+
+    class SwapPane(
+        space: String,
+        private val tab: String,
+        private val grid: String,
+        private val revision: String,
+    ) : WindowEdit(space) {
+        override fun write(core: Session): String {
+            core.swapPane(grid, revision, tab)
+            return tab
+        }
+    }
+
     class Rename(private val id: String, private val title: String) : WindowEdit() {
         override fun write(core: Session) = core.perform(Action.RENAME, id, title)
     }

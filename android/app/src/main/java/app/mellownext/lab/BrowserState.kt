@@ -1611,6 +1611,25 @@ internal class BrowserState(
         }
     }
 
+    fun resizeDivider(
+        space: String,
+        grid: String,
+        revision: String,
+        divider: String,
+        percent: UByte,
+        stacked: Boolean,
+    ) {
+        if (!foreground || space != side.spaceId || layout?.gridId != grid) return
+        dismiss()
+        accept(WindowEdit.ResizeDivider(space, grid, revision, divider, percent, stacked))
+    }
+
+    fun swapPane(space: String, tab: String, grid: String, revision: String) {
+        if (!foreground || space != side.spaceId || side.item(tab)?.gridId != grid) return
+        dismiss()
+        accept(WindowEdit.SwapPane(space, tab, grid, revision))
+    }
+
     fun split(first: String, second: String, stacked: Boolean = false) {
         dismiss()
         queue {

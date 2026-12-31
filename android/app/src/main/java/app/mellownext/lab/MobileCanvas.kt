@@ -276,7 +276,8 @@ private fun Pages(
                 Pane(state, id, actions, pane)
             }
         }
-        if (divider != null && split) {
+        if (layout != null && divider != null && split) {
+            val space = state.side.spaceId
             val pos = with(LocalDensity.current) { (size * share).toDp() } - 12.dp
             val handle =
                 if (stacked)
@@ -295,15 +296,14 @@ private fun Pages(
                         onDragStopped = {
                             val percent = (live * 100).roundToInt().toUByte()
                             if (percent != divider.firstPercent)
-                                state.mutate {
-                                    setDivider(
-                                        layout.gridId,
-                                        layout.revision,
-                                        divider.id,
-                                        percent,
-                                        divider.vertical,
-                                    )
-                                }
+                                state.resizeDivider(
+                                    space,
+                                    layout.gridId,
+                                    layout.revision,
+                                    divider.id,
+                                    percent,
+                                    divider.vertical,
+                                )
                         },
                     ),
                 contentAlignment = Alignment.Center,

@@ -937,7 +937,7 @@ private fun TabActions(state: BrowserState, id: String) {
                             R.drawable.ic_arrow_left_right,
                             if (nested) "Swap with next pane" else "Swap panes",
                         ) {
-                            state.action(Action.SWAP, id)
+                            state.swapPane(side.spaceId, id, split.gridId, split.revision)
                         }
                         if (nested) {
                             Option(R.drawable.ic_arrow_up_right, "Remove tab from split") {
