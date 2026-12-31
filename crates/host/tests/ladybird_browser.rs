@@ -574,6 +574,86 @@ fn two_tabs_in_one_space_can_paint_at_the_same_time() -> Result<()> {
 
 #[test]
 #[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn comparison_can_prove_a_consent_button_in_a_shadow_root_after_zoom() -> Result<()> {
+    use mellow_host::compare::{Point, Probe, Purpose, Replay, Reply};
+    let site = serve(
+        r#"<!doctype html><title>Ready</title><div></div><script>
+        const root = document.querySelector('div').attachShadow({mode:'open'});
+        const dialog = document.createElement('section');
+        dialog.setAttribute('role','dialog');
+        dialog.setAttribute('aria-modal','true');
+        dialog.setAttribute('aria-label','Cookie preferences');
+        root.append(dialog);
+        const button = document.createElement('button');
+        button.id = 'decline';
+        button.textContent = 'Decline';
+        button.style = 'position:fixed;inset:10px auto auto 10px;width:180px;height:120px';
+        button.onclick = () => { button.removeAttribute('id'); document.title = 'Declined'; };
+        dialog.append(button);
+        </script>"#,
+    )?;
+    let mut host = open(&site.url)?;
+    host.web(WebAction::Zoom(125));
+    let viewport = Replay::new(2, 0).unwrap().viewport().unwrap();
+    host.web(WebAction::Compare(viewport));
+    until(&*host, |event| {
+        matches!(event,
+            WebEvent::Compared(Reply::Viewport { id, viewport: size }) if *id == viewport.id
+            && (size.width.get(), size.height.get()) == (512,384)
+        )
+    })?;
+    let mut question = Probe {
+        id: std::num::NonZeroU32::MAX,
+        at: Point::from_ratio(60. / 640., 60. / 480.).unwrap(),
+        purpose: Purpose::Press,
+        expected: None,
+    };
+    for _ in 0..2 {
+        host.web(WebAction::Compare(question));
+        until(&*host, |event| {
+            if let WebEvent::Compared(reply) = event
+                && reply.id() == question.id
+            {
+                let hit = reply.hit().expect("a consent button");
+                question.expected = Some(hit.target);
+                return true;
+            }
+            false
+        })?;
+    }
+    click(&mut *host);
+    until(&*host, |event| titled(event, "Declined"))?;
+    // The label alone cannot authorize a second click.
+    question.expected = None;
+    host.web(WebAction::Compare(question));
+    until(&*host, |event| {
+        matches!(event, WebEvent::Compared(reply) if reply.id() == question.id
+            && reply.hit() == Err(mellow_host::compare::Reason::Sensitive))
+    })
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn returning_to_start_keeps_only_the_open_comparisons_login() -> Result<()> {
+    let site = serve(STORAGE)?;
+    let helper = PathBuf::from(std::env::var("MELLOW_LADYBIRD_BROWSER")?);
+    let start = || browse_ladybird(&helper, &site.url, Size::new(480, 320));
+    let first = start()?;
+    until(&*first, |e| titled(e, "state-0000"))?;
+    first.web(WebAction::Load(format!("{}save", site.url)));
+    until(&*first, |e| titled(e, "state-1111"))?;
+    first.web(WebAction::Load(format!("{}other", site.url)));
+    until(&*first, |e| titled(e, "Other"))?;
+    first.web(WebAction::Load(site.url.clone()));
+    until(&*first, |e| titled(e, "state-1111"))?;
+    let second = start()?;
+    until(&*second, |e| titled(e, "state-0000"))?;
+    drop((first, second));
+    until(&*start()?, |e| titled(e, "state-0000"))
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
 fn tabs_share_a_login_only_inside_their_own_space() -> Result<()> {
     let site = serve(STORAGE)?;
     let mut profile = SiteData::default();
