@@ -5,7 +5,7 @@ use mellow_wire::{Entry, Seq, Stop, Stream};
 use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, LockResult, Mutex, MutexGuard, OnceLock},
     time::{Instant, SystemTime},
 };
 use tokio::{sync::watch, task::JoinHandle};
@@ -84,6 +84,22 @@ impl Snapshot {
     }
 }
 
+pub(crate) struct Database {
+    next: Mutex<()>,
+    replica: Mutex<Replica>,
+}
+
+impl Database {
+    // Let one waiter reserve the next turn. Dropping and immediately
+    // reacquiring a std Mutex can otherwise starve a queued sidebar edit
+    // over hundreds of consecutive history search slices. The reservation
+    // ends on acquisition, before any work on the replica runs.
+    pub fn lock(&self) -> LockResult<MutexGuard<'_, Replica>> {
+        let _turn = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        self.replica.lock()
+    }
+}
+
 pub(crate) struct Shared {
     pub visits: crate::visits::Signal,
     pub monitor: crate::health::Monitor,
@@ -91,7 +107,7 @@ pub(crate) struct Shared {
     pub continuity: OnceLock<crate::continuity::Continuity>,
     pub parent: Option<Stream>,
     pub account: OnceLock<Arc<crate::devices::Account>>,
-    pub db: Mutex<Replica>,
+    pub db: Database,
     pub snapshot_work: Mutex<()>,
     pub view: watch::Sender<Arc<Snapshot>>,
     pub outgoing: watch::Sender<u64>,
@@ -270,7 +286,10 @@ impl Client {
             continuity: OnceLock::new(),
             parent,
             account: OnceLock::new(),
-            db: Mutex::new(db),
+            db: Database {
+                next: Mutex::new(()),
+                replica: Mutex::new(db),
+            },
             snapshot_work: Mutex::new(()),
             view: watch::channel(initial).0,
             outgoing: watch::channel(0).0,
