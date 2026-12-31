@@ -47,7 +47,7 @@ pub fn download_details(url: String, suggestion: String) -> Option<DownloadDetai
     })
 }
 
-#[derive(Clone, Debug, uniffi::Record)]
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct Visit {
     pub id: String,
     pub navigation_id: String,
@@ -112,7 +112,7 @@ pub(crate) fn space_id(space: &str) -> Result<Id, LabError> {
     Id::from_str(space).map_err(|_| LabError::Space)
 }
 
-fn clean_title(raw: &str) -> String {
+pub(super) fn clean_title(raw: &str) -> String {
     // Drop direction overrides and control characters without cutting a UTF-8 code point.
     let mut result = String::new();
     for c in raw.trim().chars().filter(|c| !unsafe_text(*c)) {

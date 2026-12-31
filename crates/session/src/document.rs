@@ -30,6 +30,7 @@ pub struct Document {
     /// The displayed GET address never reached storage, so no tab has it.
     unsaved: bool,
     record: bool,
+    recorded: Option<Id>,
     may_cache_icon: bool,
 }
 
@@ -48,6 +49,7 @@ impl Document {
             private_result: false,
             unsaved: false,
             record: false,
+            recorded: None,
             may_cache_icon: false,
         }
     }
@@ -67,6 +69,7 @@ impl Document {
             private_result: true,
             unsaved: false,
             record: false,
+            recorded: None,
             may_cache_icon: false,
         }
     }
@@ -187,6 +190,7 @@ impl Document {
                     visit.navigation_id = revision;
                     self.following = true;
                     self.record = false;
+                    self.recorded = None;
                     self.may_cache_icon = false;
                 }
                 if model.nodes[&id].parent.value != Parent::Essentials
@@ -232,6 +236,7 @@ impl Document {
     pub fn detach(&mut self) {
         self.visit = None;
         self.record = false;
+        self.recorded = None;
         self.may_cache_icon = false;
     }
     /// A shareable address failed to save. Keep its only live copy until
@@ -277,6 +282,12 @@ impl Document {
         if self.url == dest.url && self.has_commit && allowed != self.private_result {
             return;
         }
+        // A same-document change can arrive before the first finish event.
+        // The script is running in the committed document. Count that page
+        // before arming the new address, provided the old tab is still current.
+        if allowed && self.record {
+            self.loaded(core, true);
+        }
         self.url = dest.url;
         self.publish(core, allowed);
         // A History API call need not trigger another title notification.
@@ -291,6 +302,7 @@ impl Document {
         self.has_commit = true;
         self.private_result = !share;
         self.record = false;
+        self.recorded = None;
         self.may_cache_icon = false;
         if !share || self.following {
             self.unsaved = false;
@@ -342,14 +354,21 @@ impl Document {
             && v.url == url
         {
             let _ = core.describe(v.id.clone(), v.navigation_id.clone(), self.title.clone());
+            // Hash routes can finish before their title changes. Associate
+            // one late title with this visit, never with a newer navigation.
+            if let Some(id) = self.recorded.take() {
+                core.retitle_page(id, &self.title);
+            }
         }
     }
     pub fn loaded(&mut self, core: &Session, success: bool) {
         if std::mem::take(&mut self.record)
             && success
             && let Some(v) = &self.visit
+            && v.url == self.url
+            && core.current_visit(v.id.clone()).as_ref() == Some(v)
         {
-            let _ = core.remember_visit(v.id.clone(), v.navigation_id.clone());
+            self.recorded = core.record_page(&self.url, &self.title).ok().flatten();
         }
     }
 }
@@ -483,6 +502,45 @@ mod tests {
             .open_url(String::new(), "https://first.example/".into())
             .unwrap();
         Document::new(v, "First".into())
+    }
+    #[test]
+    fn history_uses_page_titles_and_counts_repeated_finishes_only_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let mut a = tab(&core);
+        let id = a.visit.as_ref().unwrap().id.clone();
+        core.perform(crate::Action::Rename, id, "My bookmark".into())
+            .unwrap();
+        let start = a.url.clone();
+        a.committed(&core, start.clone(), true);
+        a.title_changed(&core, &start, "Woodland walks".into());
+        let next = format!("{start}#ridge");
+        a.history_changed(&core, next.clone(), true);
+        a.loaded(&core, true);
+        a.loaded(&core, true);
+        a.title_changed(&core, &next, "Ridge route".into());
+        a.committed(&core, next.clone(), true);
+        a.loaded(&core, true);
+        a.history_changed(&core, next.clone(), true);
+        a.loaded(&core, true);
+        let entries = core.history_page(String::new(), String::new(), 100).entries;
+        assert_eq!(entries.len(), 3);
+        assert!(entries.iter().all(|e| e.visited_ms > 0));
+        assert_eq!(entries[0].url, next);
+        assert_eq!(entries[1].url, next);
+        assert_eq!(entries[2].url, start);
+        assert_eq!(entries[1].title, "Ridge route");
+        assert_eq!(entries[2].title, "Woodland walks");
+        assert_eq!(core.sidebar().rows[0].title, "My bookmark");
+        assert_eq!(core.history_suggestions("Ridge FIRST".into(), 10).len(), 1);
+        core.clear_history().unwrap();
+        a.title_changed(&core, &next, "Late title".into());
+        assert!(core.recent().is_empty());
+        a.committed(&core, next, false);
+        a.loaded(&core, true);
+        a.committed(&core, start, true);
+        a.loaded(&core, false);
+        assert!(core.recent().is_empty());
     }
     #[test]
     fn a_followed_redirect_cannot_navigate_the_originating_device() {

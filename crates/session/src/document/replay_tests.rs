@@ -8,7 +8,7 @@ use axum::{
 };
 use mellow_model::{Command, HOME, Placement};
 use mellow_sync::{Binding, Key, Profile, Replica};
-use mellow_wire::{Entry, Reply, Stream};
+use mellow_wire::{Entry, Reply, Request, Stream};
 use std::{sync::mpsc, time::Duration};
 use tokio::{net::TcpListener, runtime::Builder};
 
@@ -26,7 +26,15 @@ fn a_live_page_only_follows_the_final_address_after_reconnect() {
     let connected = || sockets.recv_timeout(Duration::from_secs(8)).unwrap();
     let route = get(move |upgrade: WebSocketUpgrade| async move {
         upgrade.on_upgrade(move |mut ws| async move {
-            if !matches!(ws.recv().await, Some(Ok(Message::Text(_)))) {
+            let Some(Ok(Message::Text(text))) = ws.recv().await else {
+                return;
+            };
+            // Drive only the sidebar. The ordinary history subscription has
+            // an independent cursor and can't answer for a page revision.
+            if !matches!(
+                serde_json::from_str::<Request>(&text),
+                Ok(Request::Follow { .. })
+            ) {
                 return;
             }
             let (replies, mut reader) = tokio::sync::mpsc::unbounded_channel::<Reply>();

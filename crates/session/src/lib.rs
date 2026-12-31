@@ -16,7 +16,9 @@ mod webkit;
 #[cfg(feature = "apple-webkit")]
 pub use webkit::{webkit_cosmetic_style, webkit_filter_id, webkit_request_rules};
 mod health;
+mod history;
 pub use frame_check::{SidebarCheck, SidebarMark};
+pub use history::{HistoryPage, HistoryVisit};
 mod icons;
 mod import;
 mod local_copy;

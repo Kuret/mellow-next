@@ -12,7 +12,17 @@ impl Session {
         if !self.paired || view.model.is_none() {
             return String::new();
         }
-        describe(view.connection, self.client.health())
+        let mut details = describe(view.connection, self.client.health());
+        if !self.is_isolated() {
+            if self.client.visits_paused() {
+                details.push_str("\nHistory sync is paused.");
+            } else if self.client.visits_pending().unwrap_or(true) {
+                details.push_str("\nHistory changes are waiting to sync.");
+            } else if view.connection == Connection::Connected && !self.client.visits_connected() {
+                details.push_str("\nConnecting history sync…");
+            }
+        }
+        details
     }
 }
 

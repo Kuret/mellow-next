@@ -188,6 +188,8 @@ impl Session {
         })?;
         if paired {
             session.prepare_personal(profile, grant)?;
+            let _guard = session._runtime.enter();
+            session.client.enable_visit_sync(profile)?;
         }
         session.resume_children(&profile.credential());
         Ok(session)

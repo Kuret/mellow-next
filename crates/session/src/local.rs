@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const PREFS: u32 = 1;
-const HISTORY: u32 = 2;
 // The renderer choice belongs to the desktop profile. It is not part of
 // the portable preferences record used by Kotlin and Swift.
 const ACCELERATION: u32 = 44;
@@ -148,48 +147,6 @@ impl Session {
     pub fn save_preferences(&self, prefs: Preferences) -> Result<(), LabError> {
         self.require_unlocked()?;
         self.write_preferences(prefs)
-    }
-
-    /// The caller records a visit on this device only after the engine has committed it.
-    pub fn remember_visit(&self, tab: String, expected: String) -> Result<(), LabError> {
-        let id = tab.parse().map_err(|_| LabError::Tab)?;
-        let revision: Id = expected.parse().map_err(|_| LabError::Changed)?;
-        let snap = self.visible_snapshot();
-        let m = snap.model.as_ref().ok_or(LabError::Locked)?;
-        let Some(t) = m.tab(id) else { return Ok(()) };
-        if t.url.revision != revision || !self.preferences().remember_history {
-            return Ok(());
-        }
-        let entry = mellow_address::page(&t.url.value).ok_or(LabError::Address)?;
-        let title = m.label(id).unwrap_or(&entry.host).to_owned();
-        self.client
-            .update_local(HISTORY, |history: &mut Vec<Recent>| {
-                history.retain(|e| e.url != entry.url);
-                history.insert(
-                    0,
-                    Recent {
-                        title,
-                        url: entry.url,
-                        host: entry.host,
-                    },
-                );
-                history.truncate(250);
-            })
-            .map_err(|_| LabError::Save)
-    }
-
-    pub fn recent(&self) -> Vec<Recent> {
-        if self.require_unlocked().is_err() {
-            return Vec::new();
-        }
-        self.client.read_local(HISTORY).unwrap_or_default()
-    }
-
-    pub fn clear_history(&self) -> Result<(), LabError> {
-        self.require_unlocked()?;
-        self.client
-            .forget_local(HISTORY..=crate::icons::LAST_SLOT)
-            .map_err(|_| LabError::Save)
     }
 
     /// A locally closed tab retains its placement, name and override. The

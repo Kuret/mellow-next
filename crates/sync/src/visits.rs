@@ -79,6 +79,11 @@ impl Client {
         self.shared.visits.revision.load(Ordering::Acquire)
     }
 
+    /// Invalidate readers of a child session's device-only visit list.
+    pub fn local_visits_changed(&self) {
+        self.shared.visits.changed();
+    }
+
     pub fn record_visit(&self, url: String, title: String) -> Result<Id> {
         ensure!(self.shared.parent.is_none());
         let mut db = self
