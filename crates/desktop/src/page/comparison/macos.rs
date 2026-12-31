@@ -10,9 +10,9 @@ use block2::RcBlock;
 use gpui::{App, NativeView, Window};
 use mellow_host::compare::{Probe, Reply};
 use objc2::{MainThreadOnly, rc::Retained, runtime::AnyObject};
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSTrackingAreaOptions};
 use objc2_foundation::{
-    MainThreadMarker, NSError, NSPoint, NSProcessInfo, NSRect, NSString, NSURL,
+    MainThreadMarker, NSArray, NSError, NSPoint, NSProcessInfo, NSRect, NSString, NSURL,
 };
 use objc2_web_kit::{WKContentWorld, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 #[cfg(feature = "mac-webkit")]
@@ -492,10 +492,60 @@ impl NativePane {
 
     fn leave(&self, cancel: bool) {
         let outside = NSPoint::new(-20., -20.);
-        self.motion(outside);
-        if cancel && self.down.get() {
-            self.mouse(outside, NSEventType::LeftMouseUp);
+        if self.down.get() {
+            self.motion(outside);
+            if cancel {
+                self.mouse(outside, NSEventType::LeftMouseUp);
+            }
+        } else if let Some(window) = self.view.window()
+            && let Some(owner) = self.tracker(NSTrackingAreaOptions::MouseEnteredAndExited)
+        {
+            // SAFETY: An exit from this window with no tracking user data.
+            unsafe {
+                if let Some(event) = NSEvent::enterExitEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_trackingNumber_userData(
+                    NSEventType::MouseExited, self.view.convertPoint_toView(outside, None),
+                    NSEventModifierFlags::empty(), NSProcessInfo::processInfo().systemUptime(),
+                    window.windowNumber(), None, self.serial.get(), 0, std::ptr::null_mut(),
+                ) {
+                    let _: () = objc2::msg_send![&*owner, mouseExited: &*event];
+                }
+            }
         }
+    }
+
+    // WebKit registers a separate AppKit mouse tracker on its view.
+    fn tracker(&self, events: NSTrackingAreaOptions) -> Option<Retained<AnyObject>> {
+        self.view
+            .trackingAreas()
+            .iter()
+            .filter(|area| {
+                area.options()
+                    .contains(events | NSTrackingAreaOptions::MouseMoved)
+            })
+            .find_map(|area| area.owner())
+    }
+
+    fn hover(&self, event: &NSEvent) -> Option<()> {
+        let owner = self.tracker(NSTrackingAreaOptions::MouseMoved)?;
+        let content = self.view.window()?.contentView()?;
+        // The transparent GPUI input layer normally wins hit testing so a
+        // physical gesture never reaches WebKit before the comparison checks
+        // it. The tracking owner also hit-tests the replayed event. Put this
+        // pane first only for that synchronous call, without detaching it,
+        // moving the pointer or posting anything to the window.
+        let original = content.subviews();
+        let mut order = original.to_vec();
+        let index = order.iter().position(|v| self.view.isDescendantOf(v))?;
+        let container = order.remove(index);
+        order.push(container);
+        content.setSubviews(&NSArray::from_retained_slice(&order));
+        // SAFETY: An owner registered for NSTrackingMouseMoved accepts
+        // mouseMoved: with the current NSEvent on the AppKit thread.
+        unsafe {
+            let _: () = objc2::msg_send![&*owner, mouseMoved: event];
+        }
+        content.setSubviews(&original);
+        Some(())
     }
 
     // Deliver to just this view. Never post events to the window, the
@@ -514,7 +564,7 @@ impl NativePane {
             if kind == NSEventType::LeftMouseDown { 1. } else { 0. },
         ) else { return false };
         match kind {
-            NSEventType::MouseMoved => self.view.mouseMoved(&event),
+            NSEventType::MouseMoved => return self.hover(&event).is_some(),
             NSEventType::LeftMouseDown => {
                 self.down.set(true);
                 self.view.mouseDown(&event);

@@ -75,6 +75,13 @@
 <script>
   const walks = document.querySelectorAll('button')
   for (const walk of walks) {
+    // macOS WebKit normally leaves a clicked button unfocused. Give the
+    // guide a consistent keyboard starting point in every engine.
+    walk.addEventListener('mousedown', event => {
+      if (event.button !== 0) return
+      event.preventDefault()
+      walk.focus({preventScroll: true})
+    })
     walk.addEventListener('click', () => {
       for (const choice of walks) {
         choice.setAttribute('aria-pressed', String(choice === walk))
