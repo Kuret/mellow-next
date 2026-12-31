@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Prefer the system xcrun shims over Xcode's bare toolchain executables.
-export PATH="$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+# Use the xcrun shims ahead of Xcode's bare toolchain executables. Keep
+# Homebrew's standalone Rust behind any rustup installation on PATH.
+export PATH="$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH:/opt/homebrew/bin:/usr/local/bin"
 # Rust invokes macOS build scripts as well as an iOS compiler. Let the
 # target triple select the SDK and compiler for each invocation.
 unset SDKROOT MACOSX_DEPLOYMENT_TARGET CC CXX LD AR TOOLCHAINS
@@ -17,6 +18,12 @@ case "$PLATFORM_NAME" in
     esac ;;
   *) echo "Select an iOS device or simulator." >&2; exit 1 ;;
 esac
+# In particular, Intel runners have both /usr/local/bin/cargo and a
+# separate rustup toolchain. Only the latter has the installed iOS target.
+compiler=$(rustup which rustc)
+export PATH="${compiler%/*}:$PATH"
+rustc --version
+rustup target list --installed | grep -Fx "$triple"
 out="target/generated/ios"
 (
   unset IPHONEOS_DEPLOYMENT_TARGET
