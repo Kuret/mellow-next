@@ -1442,7 +1442,7 @@ internal class BrowserState(
 
     fun action(action: Action, id: String = selected, value: String = "") {
         dismiss()
-        if (action == Action.RENAME) return accept(WindowEdit.Rename(id, value)) { update() }
+        if (action == Action.RENAME) return rename(id, value, isSpace = false)
         queue {
             withContext(io) { core.perform(action, id, value) }
             if (action == Action.TAB_ENGINE) tabs[id]?.declinedEngine = null
@@ -1458,7 +1458,20 @@ internal class BrowserState(
 
     fun renameSpace(id: String, title: String) {
         dismiss()
-        accept(WindowEdit.RenameSpace(id, title))
+        rename(id, title, isSpace = true)
+    }
+
+    private fun rename(id: String, title: String, isSpace: Boolean) {
+        if (!active || detached() || side.locked) return
+        val edit =
+            try {
+                WindowEdit.Rename(core, id, title, isSpace)
+            } catch (e: LabException) {
+                message = e.message ?: "Couldn’t save this edit."
+                observe()
+                return
+            }
+        accept(edit) { if (!isSpace) update() }
     }
 
     fun comparison(id: String): Engine? {

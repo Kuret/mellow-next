@@ -71,12 +71,13 @@ class ActivityEditLifetimeTest {
             val close = state.core.openUrl(state.side.spaceId, lake).id
             val rename = state.core.openUrl(state.side.spaceId, ridge).id
             state.observe()
+            val inFlight = WindowEdit.Rename(state.core, rename, "In flight")
             state.mutate {
                 held.entered.countDown()
                 try {
                     // Bounded, so teardown that waits for the writer cannot hang the test.
                     check(held.release.await(20, TimeUnit.SECONDS))
-                    perform(Action.RENAME, rename, "In flight")
+                    inFlight.write(this)
                 } finally {
                     held.finished.countDown()
                 }

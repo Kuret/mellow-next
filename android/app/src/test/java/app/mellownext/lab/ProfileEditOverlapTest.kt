@@ -204,7 +204,7 @@ class ProfileEditOverlapTest {
             val state =
                 BrowserState(core, profiles = false).also { it.profileEdits = profiles.edits }
             // Hold the previous window's position in the profile writer.
-            val blocker = profiles.edits.accept(core, WindowEdit.Rename(tab, "Blocker"))
+            val blocker = profiles.edits.accept(core, WindowEdit.Rename(core, tab, "Blocker"))
             try {
                 state.drain()
                 state.createFolder("", "Released before switch")

@@ -108,8 +108,18 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         }
     }
 
-    class Rename(private val id: String, private val title: String) : WindowEdit() {
-        override fun write(core: Session) = core.perform(Action.RENAME, id, title)
+    class Rename(
+        core: Session,
+        private val id: String,
+        private val title: String,
+        isSpace: Boolean = false,
+    ) : WindowEdit() {
+        private val ticket = core.beginRename(isSpace, id)
+
+        override fun write(core: Session): String {
+            ticket.use { it.save(title) }
+            return id
+        }
     }
 
     class Folder(
@@ -186,13 +196,6 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
 
     class NewSpace(private val title: String) : WindowEdit() {
         override fun write(core: Session) = core.createSpace(title)
-    }
-
-    class RenameSpace(private val id: String, private val title: String) : WindowEdit() {
-        override fun write(core: Session): String {
-            core.renameSpace(id, title)
-            return id
-        }
     }
 }
 

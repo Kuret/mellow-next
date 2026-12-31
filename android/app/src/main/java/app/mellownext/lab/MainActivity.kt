@@ -48,6 +48,7 @@ open class LabApplication : Application() {
     internal val blocker by engine
     internal val geckoStarted
         get() = engine.isInitialized()
+
     internal val comparisons by lazy {
         ComparisonStores(
             File(noBackupFilesDir, "comparison-stores"),
@@ -284,9 +285,22 @@ private fun MainScreen(session: Session, lock: () -> Unit, pair: () -> Unit) {
     val writer = remember { Dispatchers.IO.limitedParallelism(1) }
     val snack = remember { SnackbarHostState() }
     fun perform(action: Action, target: String, value: String) {
+        fun failed(error: Throwable) {
+            message = error.message ?: "Could not save this edit."
+        }
+        val rename =
+            if (action == Action.RENAME) {
+                runCatching { WindowEdit.Rename(session, target, value) }
+                    .getOrElse {
+                        failed(it)
+                        return
+                    }
+            } else null
         scope.launch {
             val result =
-                withContext(writer) { runCatching { session.perform(action, target, value) } }
+                withContext(writer) {
+                    runCatching { rename?.write(session) ?: session.perform(action, target, value) }
+                }
             result
                 .onSuccess { next ->
                     val fresh = session.sidebar()
@@ -298,7 +312,7 @@ private fun MainScreen(session: Session, lock: () -> Unit, pair: () -> Unit) {
                     }
                     state = fresh
                 }
-                .onFailure { message = it.message ?: "Could not save this edit." }
+                .onFailure(::failed)
         }
     }
     fun open(id: String) {
