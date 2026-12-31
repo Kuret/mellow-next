@@ -1154,13 +1154,25 @@ internal class BrowserState(
         val dest = request.url
         val page = tabs[inTab]
         val entry = side.item(inTab)
+        val addressSheet = sheet?.takeIf { it.card == Card.Address && it.id == inTab }
+        // A retry from the still-open address field is a fresh submission. A
+        // stale menu or queued navigate must never recreate a vanished tab.
+        if (inTab.isNotEmpty() && entry == null && addressSheet == null) {
+            message = "This tab or split changed. Try again."
+            return
+        }
         val space = side.spaceId
         val engine = page?.driver
         if (entry != null && page?.failure == null && switchIfNeeded(entry, destination = dest))
             return
-        val addressSheet = sheet?.takeIf { it.card == Card.Address && it.id == inTab }
         unobstruct()
-        if (page != null && !page.recovered && page.failure == null && engine != null) {
+        if (
+            entry != null &&
+                page != null &&
+                !page.recovered &&
+                page.failure == null &&
+                engine != null
+        ) {
             page.localAction()
             engine.go(dest)
             return
@@ -1197,41 +1209,35 @@ internal class BrowserState(
                 spaceChanges == changes &&
                 selected == selection
 
-        queue {
-            val visit =
-                try {
-                    withContext(io) {
-                        if (entry == null) core.openUrl(space, dest)
-                        else core.navigate(entry.id, entry.navigationId, dest)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (
-                        editor != null &&
-                            stillCurrent() &&
-                            runCatching {
-                                    !core.sidebar().locked &&
-                                        (!protectedSpace || core.protectedActive())
-                                }
-                                .getOrDefault(false)
-                    )
-                        sheet = editor
-                    throw e
-                }
+        fun restoreEditor() {
+            if (
+                editor != null &&
+                    stillCurrent() &&
+                    runCatching {
+                            !core.sidebar().locked && (!protectedSpace || core.protectedActive())
+                        }
+                        .getOrDefault(false)
+            )
+                sheet = editor
+        }
+
+        val edit =
+            if (entry == null) WindowEdit.NewTab(space, dest)
+            else WindowEdit.Navigate(entry.id, entry.navigationId, dest)
+        accept(edit, onFailure = ::restoreEditor) { id ->
             val focus = editor == null || stillCurrent()
             if (entry != null) discard(entry.id)
             update()
-            if (side.locked) return@queue
+            if (side.locked) return@accept
             if (!focus) {
                 // A later gesture owns the editor and focus. A visible split pane can
                 // still show its new document without taking either one.
                 if (active && foreground && entry != null && entry.id in panes) stage(entry.id)
-                return@queue
+                return@accept
             }
             // The page behind New tab may have taken the sidebar elsewhere.
             if (editor?.card == Card.New && side.spaceId != space) changeSpace(space)
-            if (side.spaceId == space) select(visit.id)
+            if (side.spaceId == space) select(id)
         }
     }
 

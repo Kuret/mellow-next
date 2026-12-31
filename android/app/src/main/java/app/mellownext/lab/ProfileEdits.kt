@@ -9,6 +9,19 @@ import kotlinx.coroutines.selects.select
 internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean = true) {
     abstract fun write(core: Session): String
 
+    // The destination belongs to the New tab sheet, even if the sidebar has moved on.
+    class NewTab(private val destination: String, private val url: String) : WindowEdit() {
+        override fun write(core: Session) = core.openUrl(destination, url).id
+    }
+
+    class Navigate(
+        private val id: String,
+        private val revision: String,
+        private val url: String,
+    ) : WindowEdit() {
+        override fun write(core: Session) = core.navigate(id, revision, url).id
+    }
+
     data object Hide : WindowEdit() {
         override fun write(core: Session): String {
             core.lock()

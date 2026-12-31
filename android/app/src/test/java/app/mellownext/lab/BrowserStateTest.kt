@@ -798,6 +798,71 @@ class BrowserStateTest {
     }
 
     @Test
+    fun retryingAddressAfterAPeerClosesItsPaneOpensOneFreshTab() = runBrowser {
+        val space = side.spaceId
+        wide = true
+        val target = openTab("first.test")
+        val sibling = openTab("second.test")
+        split(target, sibling)
+        drain()
+        assertEquals(target, selected)
+        assertEquals(listOf(target, sibling), panes)
+
+        val kept = requireNotNull(tabs[sibling])
+        kept.committed(kept.url, true)
+        kept.finished(true)
+        kept.userInput()
+        drain()
+        val driver = RecordingDriver()
+        kept.driver = driver
+        val siblingVisit = requireNotNull(core.currentVisit(sibling))
+
+        fun submit(url: String) {
+            val editor = requireNotNull(sheet)
+            assertEquals(Card.Address, editor.card)
+            assertEquals(target, editor.id)
+            suggestions(editor, url, emptyList()).single { it.key.startsWith("address:") }.click()
+        }
+
+        fun assertSiblingUnchanged() {
+            assertSame(kept, tabs[sibling])
+            assertTrue(kept.alive && kept.edited && !kept.recovered)
+            assertEquals(siblingVisit, core.currentVisit(sibling))
+            assertEquals(siblingVisit.url, kept.url)
+            assertTrue(driver.loaded.isEmpty())
+            assertFalse(driver.closed)
+        }
+
+        val attempted = "https://older.test/"
+        show(Card.Address)
+        submit(attempted)
+        // The target has no driver. Its save runs only when we drain the writer.
+        core.closeTab(target)
+        drain()
+
+        assertEquals(sibling, selected)
+        assertEquals(listOf(sibling), panes)
+        assertSame(kept, current)
+        assertEquals(sibling, core.workspace(space).rows.single().id)
+        assertNull(core.currentVisit(target))
+        assertEquals(attempted, sheet?.hint)
+        assertNotNull(message)
+        assertSiblingUnchanged()
+
+        val retry = "https://retry.test/"
+        submit(retry)
+        drain()
+
+        assertNull(sheet)
+        assertEquals(space, side.spaceId)
+        val fresh = core.workspace(space).rows.single { it.id != sibling }
+        assertEquals(fresh.id, selected)
+        assertEquals(retry, fresh.url)
+        assertNull(core.currentVisit(target))
+        assertSiblingUnchanged()
+    }
+
+    @Test
     fun aRecoveredDraftOutranksTheNeighbourOfAClosedPane() = runBrowser {
         wide = true
         val a = openTab("one.test")
