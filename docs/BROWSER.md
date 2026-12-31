@@ -106,6 +106,8 @@ Once a tab reopens, your other devices remove it from **Recently closed** (**Clo
 
 To reopen just one tab, choose it in **History → Recently closed** or **History → Closed** on Android. If you reopen a tab separately, **Reopen closed tab** leaves it where you put it. The other tabs reopen without recreating that split.
 
+On Android, **Reopen closed tab** undoes the most recent close in this Space when Mellow Next runs the command. If you switch apps before then, the tabs can stay closed. When you return, open **History → Closed** and choose what you want to reopen.
+
 ### Split a page
 
 Drag a tab onto a page. The highlight shows where the new pane will go. Release near the left, right, top or bottom edge. If the page is already in a split, aim at the pane you want to divide. On a phone, drag past the inner edge of the sidebar to reveal the page.
