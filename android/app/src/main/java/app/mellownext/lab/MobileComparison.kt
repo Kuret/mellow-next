@@ -292,7 +292,12 @@ internal class MobileComparison(
             inspection == null
 
     fun chooseLeader(i: Int) {
-        if (!canLead(i) || outputs.any { it?.pressing == true }) return
+        if (
+            !canLead(i) ||
+                outputs.any { it?.pressing == true } ||
+                pages.any { it.comparison?.busy == true }
+        )
+            return
         val moveFocus = outputs[leader]?.hasKeyFocus == true
         link(i)
         if (moveFocus && leader == i && reason == null) outputs[i]?.takeKeyFocus()
@@ -300,8 +305,10 @@ internal class MobileComparison(
 
     fun link(i: Int) {
         if (!ready || i !in pages.indices || confirming || inspection != null) return
+        val wasSeparate = separate
         reset()
         apply(input.resume(i))
+        if (wasSeparate) outputs.forEach { it?.cancel() }
     }
 
     /** Give a redirect or history update time to arrive in the slower renderer. */

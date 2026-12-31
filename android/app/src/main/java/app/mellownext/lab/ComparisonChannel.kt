@@ -38,6 +38,9 @@ internal class ComparisonChannel(
     var ready by mutableStateOf(false)
         private set
 
+    val busy
+        get() = answer != null
+
     fun connect(owner: Any, post: (String) -> Unit) {
         if (closed) return
         if (port != null && port !== owner) disconnect(port!!)

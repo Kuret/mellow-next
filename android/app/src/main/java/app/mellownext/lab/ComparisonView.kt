@@ -31,6 +31,9 @@ internal class ComparisonView(
     private val hold = Runnable { pressPending() }
     private var touching = false
     private var picking: Any? = null
+    private var directDown: Long? = null
+    private var directX = 0f
+    private var directY = 0f
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val blocked
         get() =
@@ -185,8 +188,26 @@ internal class ComparisonView(
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (choosing(event) || blocked || pair.fieldChoice != null) return true
-        if (pair.separate) return super.dispatchTouchEvent(event)
+        if (choosing(event) || blocked || pair.fieldChoice != null) {
+            cancelDirect()
+            return true
+        }
+        if (pair.separate) {
+            val action = event.actionMasked
+            val handled = super.dispatchTouchEvent(event)
+            when (action) {
+                MotionEvent.ACTION_DOWN ->
+                    if (handled && pair.separate) {
+                        directDown = event.downTime
+                        directX = event.x
+                        directY = event.y
+                    }
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> directDown = null
+            }
+            return handled
+        }
+        cancelDirect()
         if (!leading) return true
         if (
             event.pointerCount != 1 ||
@@ -276,7 +297,21 @@ internal class ComparisonView(
         return true
     }
 
+    private fun cancelDirect() {
+        val down = directDown ?: return
+        directDown = null
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(down, now, MotionEvent.ACTION_CANCEL, directX, directY, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        try {
+            super.dispatchTouchEvent(event)
+        } finally {
+            event.recycle()
+        }
+    }
+
     override fun cancel() {
+        cancelDirect()
         if (touching || picking != null) parent?.requestDisallowInterceptTouchEvent(false)
         picking = null
         touching = false

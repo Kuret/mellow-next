@@ -994,4 +994,163 @@ class MobileComparisonTest {
         assertFalse(pair.requestClose())
         assertFalse(pair.confirming)
     }
+
+    private fun twoFingerEvent(
+        action: Int,
+        x0: Float,
+        y0: Float,
+        x1: Float,
+        y1: Float,
+    ): MotionEvent {
+        val props =
+            arrayOf(
+                MotionEvent.PointerProperties().apply {
+                    id = 0
+                    toolType = MotionEvent.TOOL_TYPE_FINGER
+                },
+                MotionEvent.PointerProperties().apply {
+                    id = 1
+                    toolType = MotionEvent.TOOL_TYPE_FINGER
+                },
+            )
+        val coords =
+            arrayOf(
+                MotionEvent.PointerCoords().apply {
+                    x = x0
+                    y = y0
+                },
+                MotionEvent.PointerCoords().apply {
+                    x = x1
+                    y = y1
+                },
+            )
+        return MotionEvent.obtain(
+            1L,
+            5L,
+            action,
+            2,
+            props,
+            coords,
+            0,
+            0,
+            1f,
+            1f,
+            0,
+            0,
+            android.view.InputDevice.SOURCE_TOUCHSCREEN,
+            0,
+        )
+    }
+
+    @Test
+    fun leaderSwitchWaitsForInFlightTapAndSampleInsertionProbes() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            // Quick tap released before renderer hit-test answers.
+            touch(MotionEvent.ACTION_DOWN, 120f, 60f)
+            touch(MotionEvent.ACTION_UP, 120f, 60f)
+            assertFalse(views.any { it.pressing })
+            pair.chooseLeader(0)
+            assertEquals(1, pair.leader)
+            views[1].dispatchKeyEvent(key(KeyEvent.KEYCODE_1))
+            assertEquals(1, pair.leader)
+            answer()
+            answer()
+            assertTrue(
+                native.all {
+                    it.touches.map { e -> e.first } ==
+                        listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
+                }
+            )
+            pair.chooseLeader(0)
+            assertEquals(0, pair.leader)
+
+            // Sample insertion in flight cannot be silently cleared by switching leaders.
+            pair.toggleField()
+            touch(MotionEvent.ACTION_DOWN, 80f, 60f, i = 0)
+            touch(MotionEvent.ACTION_UP, 80f, 60f, i = 0)
+            pair.reply(0)
+            pair.reply(1)
+            // Both panes now have InsertSample queries pending.
+            pair.reply(0)
+            pair.chooseLeader(1)
+            assertEquals(0, pair.leader)
+            assertNull(pair.reason)
+            pair.reply(1, "Sensitive")
+            assertEquals(ComparisonPause.SENSITIVE, pair.reason)
+            assertEquals(0, pair.leader)
+            close()
+        }
+    }
+
+    @Test
+    fun multiTouchInterruptsLinkedSwipeAndCancelsSampleChoiceWithoutDelivery() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            val pointerDown =
+                MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+            // Second finger mid-swipe pauses linked input and cancels both children.
+            touch(MotionEvent.ACTION_DOWN, 80f, 50f)
+            touch(MotionEvent.ACTION_MOVE, 80f, 190f)
+            answer()
+            val pinch = twoFingerEvent(pointerDown, 80f, 190f, 180f, 190f)
+            try {
+                views[1].dispatchTouchEvent(pinch)
+            } finally {
+                pinch.recycle()
+            }
+            assertEquals(ComparisonPause.INTERRUPTED, pair.reason)
+            assertFalse(views.any { it.pressing })
+            assertTrue(native.all { it.touches.last().first == MotionEvent.ACTION_CANCEL })
+            touch(MotionEvent.ACTION_UP, 80f, 190f)
+            assertTrue(native.all { it.touches.none { e -> e.first == MotionEvent.ACTION_UP } })
+
+            // Multi-touch during sample field selection cancels choice without querying or
+            // clicking.
+            pair.link(1)
+            pair.toggleField()
+            touch(MotionEvent.ACTION_DOWN, 120f, 60f)
+            val second = twoFingerEvent(pointerDown, 120f, 60f, 180f, 60f)
+            try {
+                views[1].dispatchTouchEvent(second)
+            } finally {
+                second.recycle()
+            }
+            assertNull(pair.fieldChoice)
+            touch(MotionEvent.ACTION_UP, 120f, 60f)
+            assertTrue(receivers.all { it.queries.isEmpty() })
+            assertTrue(native.all { it.touches.none { e -> e.first == MotionEvent.ACTION_UP } })
+            close()
+        }
+    }
+
+    @Test
+    fun relinkingOrBlockingMidSeparatePinchCancelsChildAndResizeStopsInspection() =
+        exercise { pair ->
+            with(SwipeViews(pair)) {
+                val pointerDown =
+                    MotionEvent.ACTION_POINTER_DOWN or
+                        (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+                // Active separate-mode pinch receives ACTION_CANCEL when re-linking.
+                pair.useSeparately()
+                touch(MotionEvent.ACTION_DOWN, 120f, 60f)
+                val pinch = twoFingerEvent(pointerDown, 120f, 60f, 180f, 60f)
+                try {
+                    views[1].dispatchTouchEvent(pinch)
+                } finally {
+                    pinch.recycle()
+                }
+                pair.link(1)
+                assertEquals(MotionEvent.ACTION_CANCEL, native[1].touches.last().first)
+                assertTrue(native[0].touches.isEmpty())
+
+                // Reflow/resize during pixel inspection dismisses inspection cleanly.
+                pair.inspect()
+                assertNotNull(pair.inspection)
+                val w = MeasureSpec.makeMeasureSpec(300, MeasureSpec.EXACTLY)
+                val h = MeasureSpec.makeMeasureSpec(250, MeasureSpec.EXACTLY)
+                views[0].measure(w, h)
+                views[0].layout(0, 0, 300, 250)
+                assertNull(pair.inspection)
+                close()
+            }
+        }
 }
