@@ -662,3 +662,67 @@ async fn using_a_space_key_requires_a_password_on_the_new_relay() -> Result<()> 
     }
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restore_reseals_ordinary_visits_with_their_titles_and_clear_boundary() -> Result<()> {
+    use super::visits::matching;
+    use mellow_sync::VisitQuery;
+    let (origin, owner) = setup().await;
+    let lost = owner.add(&origin).await;
+    let code = reserve(&owner).await;
+    let client = &owner.client;
+    client.enable_visit_sync(&owner.profile)?;
+    let url = "https://orchard.example/elm";
+    let old = client.record_visit(url.into(), "Old trip".into())?;
+    matching(client, &[old]).await;
+    client.clear_visits(2..=3)?;
+    matching(client, &[]).await;
+    let first = client.record_visit(url.into(), "January".into())?;
+    matching(client, &[first]).await;
+    client
+        .remove_device(lost.id(), Revision::default())
+        .await
+        .unwrap();
+    let last = client.record_visit(url.into(), "February".into())?;
+    matching(client, &[last, first]).await;
+    client.retitle_visit(last, "April".into())?;
+    matching(client, &[last, first]).await;
+    client.edit(page())?;
+    settle(client, 1).await;
+    let query = VisitQuery::new("");
+    let expected = client.visits(&query, None, 100, false)?;
+    assert_eq!(expected[0].title, "April");
+    let archive = origin.path().join("export.sqlite");
+    Log::open(&origin.path().join("relay.sqlite"))?.backup(&archive)?;
+    let host = tempdir()?;
+    let target = host.path().join("restore");
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("ws://{}/v1/live", listener.local_addr()?);
+    let source = SpaceKeys::default().verify(&archive, &code, |_| unreachable!())?;
+    assert_eq!((source.entries, source.streams), (6, 2));
+    let report =
+        SpaceKeys::default().restore(&archive, &target, &endpoint, &code, |_| unreachable!())?;
+    assert_eq!((report.entries, report.streams), (6, 2));
+    let file = target.join("relay/relay.sqlite");
+    for path in [&archive, &file] {
+        let bytes = fs::read(path)?;
+        for word in [url, "Old trip", "January", "February", "April"] {
+            assert!(!bytes.windows(word.len()).any(|p| p == word.as_bytes()));
+        }
+    }
+    let code = fs::read_to_string(target.join("recovery-code.txt"))?;
+    let relay = Log::open(&file)?;
+    let server = tokio::spawn(async move { axum::serve(listener, router(relay)).await.unwrap() });
+    let restored = recover(&code, &host.path().join("restored-client")).await;
+    settle(&restored.client, 1).await;
+    restored.client.enable_visit_sync(&restored.profile)?;
+    matching(&restored.client, &[last, first]).await;
+    assert_eq!(restored.client.visits(&query, None, 100, false)?, expected);
+    let extra = restored.client.record_visit(url.into(), "June".into())?;
+    matching(&restored.client, &[extra, last, first]).await;
+    let peer = restored.add(&host).await;
+    peer.client.enable_visit_sync(&peer.profile)?;
+    matching(&peer.client, &[extra, last, first]).await;
+    server.abort();
+    Ok(())
+}
