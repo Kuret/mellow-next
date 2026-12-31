@@ -8280,6 +8280,185 @@ def exercise_new_tab_space(root, mixed):
         )
 
 
+def exercise_engine_inheritance(root, _mixed):
+    """Follow one tab through the global, Space and tab engine choices."""
+    lake, west = "Lake journal · Mellow Next", "West shore · Mellow Next"
+    # The fixture paints the journal by User-Agent. BLUE is Chromium.
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+
+        def launch(i, name):
+            return start(
+                name,
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+
+        def panes(window, first, second):
+            window.pixel(first, x=375)
+            window.pixel(second, x=775)
+
+        def settled(journal, shore):
+            time.sleep(0.4)
+            assert visits == {"/lake": journal, "/lake?west": shore}, visits
+
+        def choose(index):
+            checked(
+                "wtype", "-s", "100", *(["-k", "Down", "-s", "75"] * index),
+                "-k", "Return", "-s", "400",
+            )
+
+        first = launch(1, "peer-1")
+        wait("first browser", lambda: len(windows(APP_ID)) == 1)
+        second = launch(2, "peer-2")
+        wait("peer", lambda: len(windows(APP_ID)) == 2)
+        left, right = Window(first), Window(second)
+        time.sleep(0.35)
+        left.focus()
+        default_engine(False)
+        key("n", shift=True, value="Development")
+        left.title(EMPTY)
+        # Space settings, "Default engine", then Gecko.
+        key("t", value="> space settings")
+        choose(2)
+        choose(2)
+        key("t", value=base + "/lake")
+        left.title(lake)
+        left.pixel(GECKO)
+        key("t", value=base + "/lake?west")
+        left.title(west)
+        left.pixel(GECKO)
+        settled(1, 1)
+        choose_engine(False)
+        left.pixel(BLUE)
+        settled(1, 2)
+        key("1")
+        left.title(lake)
+        key("s", shift=True, value="west")
+        panes(left, GECKO, BLUE)
+        settled(1, 2)
+
+        right.focus()
+        key("Page_Down", shift=True)
+        key("1")
+        right.title(lake)
+        panes(right, GECKO, BLUE)
+        key("2")
+        right.title(west)
+        settled(2, 3)
+        print(
+            "Chromium is the global default and Gecko the Space default. One tab's Chromium override ran beside its Gecko neighbor in both windows."
+        )
+
+        # Each choice restarts only the tab it names. The peer's copy of
+        # that tab stays loaded, so its row was never replaced.
+        left.focus()
+        key("2")
+        left.title(west)
+        choose_engine(True)
+        panes(left, GECKO, GECKO)
+        settled(2, 4)
+        choose_engine(False)
+        panes(left, GECKO, BLUE)
+        settled(2, 5)
+        key("e")
+        choose(0)
+        panes(left, GECKO, GECKO)
+        settled(2, 6)
+        panes(right, GECKO, BLUE)
+        assert right.get()["name"] == west
+        right.focus()
+        key("r")
+        panes(right, GECKO, GECKO)
+        settled(2, 7)
+        print(
+            "Only the selected pane reloaded. Clearing the override restored Gecko, including on the peer’s next reload."
+        )
+
+        # Personal has no default. The first entry in "Move to…" is Personal.
+        left.focus()
+        key("t", value="> move to")
+        choose(0)
+        left.title(west)
+        panes(left, GECKO, GECKO)
+        settled(2, 7)
+        key("r")
+        panes(left, BLUE, BLUE)
+        settled(2, 8)
+        key("Page_Down", shift=True)
+        key("1")
+        left.title(lake)
+        panes(left, GECKO, GECKO)
+        key("Page_Up", shift=True)
+        key("1")
+        left.title(west)
+        right.focus()
+        if right.get()["name"] != west:
+            key("Page_Up", shift=True)
+            key("1")
+        right.title(west)
+        panes(right, GECKO, GECKO)
+        settled(2, 8)
+        key("r")
+        panes(right, BLUE, BLUE)
+        settled(2, 9)
+        print(
+            "The moved tab stayed loaded in both windows. It used the global default, Chromium, on reload. The other tab kept Gecko."
+        )
+
+        left.focus()
+        key("q")
+        assert first.wait(timeout=12) == 0
+        # Seed Sway's virtual keyboard again for the new Wayland connection.
+        start("keyboard-restored", "wtype", "-k", "Escape", "-s", "3600000")
+        time.sleep(0.25)
+        left = Window(launch(1, "peer-restored"))
+        time.sleep(0.35)
+        left.focus()
+        settled(2, 9)
+        key("1")
+        wait("restored tab", lambda: left.get()["name"] in (lake, west))
+        if left.get()["name"] == west:
+            panes(left, BLUE, BLUE)
+            key("Page_Down", shift=True)
+            key("1")
+            left.title(lake)
+            panes(left, GECKO, GECKO)
+            key("Page_Up", shift=True)
+        else:
+            panes(left, GECKO, GECKO)
+            key("Page_Up", shift=True)
+            key("1")
+            left.title(west)
+            panes(left, BLUE, BLUE)
+        left.title(west)
+        settled(3, 10)
+
+        # Chromium is also the platform default. A Gecko default from the
+        # peer shows that the restored tab follows the global choice.
+        right.focus()
+        default_engine(True)
+        panes(right, BLUE, BLUE)
+        left.focus()
+        panes(left, BLUE, BLUE)
+        settled(3, 10)
+        key("r")
+        panes(left, GECKO, GECKO)
+        key("Page_Down", shift=True)
+        left.title(lake)
+        key("r")
+        panes(left, GECKO, GECKO)
+        settled(4, 11)
+        print(
+            "After a restart each tab opened once in its inherited engine. The moved tab then followed a new global default."
+        )
+
+
 def interrupt(signum, _frame):
     raise SystemExit(128 + signum)
 
@@ -8452,6 +8631,11 @@ if __name__ == "__main__":
         "--incoming", action="store_true", help="exercise disposable incoming links"
     )
     mode.add_argument(
+        "--engine-inheritance",
+        action="store_true",
+        help="follow a tab through global, Space and tab engine choices, a move and a restart",
+    )
+    mode.add_argument(
         "--new-tab-space",
         action="store_true",
         help="check that a new tab stays in its original Space after a peer moves the tab you were viewing",
@@ -8490,7 +8674,7 @@ if __name__ == "__main__":
     if (args.webkit or args.three_engines or args.four_engines) and not os.getenv("MELLOW_WEBKIT"):
         raise SystemExit("Set MELLOW_WEBKIT to the WebKitGTK helper.")
     if (
-        args.mixed or args.ubo_picker or args.profile_rollback or args.linked
+        args.mixed or args.ubo_picker or args.engine_inheritance or args.profile_rollback or args.linked
         or args.linked_history or args.retry_pane or args.three_engines or args.four_engines
     ) and not (
         os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
@@ -8593,6 +8777,8 @@ if __name__ == "__main__":
             if args.incoming
             else exercise_new_tab_space
             if args.new_tab_space
+            else exercise_engine_inheritance
+            if args.engine_inheritance
             else exercise
         )
         run(Path(tmp), args.mixed)
