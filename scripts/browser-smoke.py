@@ -2241,11 +2241,41 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
     key("1")
     left.title("Lake journal · Mellow Next")
     drag(4, 540, rect["height"] // 4)
-    for window in (left, right):
-        window.pixel(color, x=306, y=rect["height"] - 70)
-        window.pixel(PLUM, x=481)
-        window.pixel(GREEN, x=790)
+
+    def pane_order(first, second):
+        for window in (left, right):
+            window.pixel(first, x=355, y=rect["height"] - 70)
+            window.pixel(second, x=481, y=rect["height"] - 70)
+            window.pixel(GREEN, x=790)
+
+    def highlight_swap():
+        checked(
+            "wtype", "-s", "80", "-M", "shift", "-k", "F10", "-m", "shift", "-s", "100",
+            *(["-k", "Down", "-s", "50"] * 8),
+        )
+
+    pane_order(color, PLUM)
+    # B offers to swap with C. Leave that menu open while A swaps with B.
+    right.focus()
+    highlight_swap()
+    left.focus()
+    highlight_swap()
+    checked("wtype", "-k", "Return")
+    pane_order(PLUM, color)
+
+    # B now neighbors A. Stale Enter must leave the menu open, so Ctrl+W
+    # dismisses it without closing B. A fresh choice restores A | B | C.
+    right.focus()
+    checked("wtype", "-s", "80", "-k", "Return")
+    key("w")
+    right.title("Marble Ridge · Mellow Next")
+    pane_order(PLUM, color)
+    highlight_swap()
+    checked("wtype", "-k", "Return")
+    pane_order(color, PLUM)
+
     # Detach the inactive B on the left. It remains selected on the peer.
+    left.focus()
     menu(4, 9, shot="remove-one")
     left.pixel(color, x=481)
     left.pixel(GREEN, x=790)
