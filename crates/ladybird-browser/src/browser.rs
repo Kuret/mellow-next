@@ -1,0 +1,341 @@
+//! Native browser commands and replies for the pinned Ladybird build.
+//! Events can arrive while a different tab is waiting for its reply.
+use crate::ipc::{self, Channel, string, take};
+use anyhow::{Context, Result, ensure};
+use mellow_surface::{unsafe_text, web_url};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug)]
+pub struct Rejected;
+
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Ladybird command")
+    }
+}
+
+impl std::error::Error for Rejected {}
+
+#[derive(Default)]
+struct Navigation {
+    pending: Option<String>,
+    response: Option<String>,
+    commit: Option<(String, bool)>,
+    // IDs come from the browser's own session history, never page JS.
+    confirmed: BTreeSet<String>,
+    stamp: u64,
+    failed: bool,
+}
+
+impl Navigation {
+    fn event(&mut self, name: &str, data: &Value) {
+        let id = data["navigation"].as_str();
+        let url = data["url"].as_str().unwrap_or_default();
+        match name {
+            "browsingContext.navigationStarted" => {
+                self.pending = id.map(str::to_owned);
+                self.response = None;
+                self.failed = false;
+            }
+            "network.responseStarted" if id.is_some() && self.pending.as_deref() == id => {
+                // In a redirect chain only the response for the URL that
+                // actually committed can prove a shareable navigation.
+                let request = &data["request"];
+                self.response = request["url"]
+                    .as_str()
+                    .filter(|s| request["method"] == "GET" && web_url(s))
+                    .map(str::to_owned);
+            }
+            "browsingContext.navigationCommitted" => {
+                let share = id.is_some()
+                    && id == self.pending.as_deref()
+                    && self
+                        .response
+                        .take()
+                        .is_some_and(|s| s.split('#').next() == url.split('#').next());
+                self.commit = Some((url.to_owned(), share));
+                self.stamp = self.stamp.wrapping_add(1);
+                self.failed = !web_url(url);
+            }
+            "browsingContext.fragmentNavigated" | "browsingContext.historyUpdated" => {
+                self.stamp = self.stamp.wrapping_add(1);
+                if id.is_some() && id == self.pending.as_deref() {
+                    self.pending = None;
+                }
+            }
+            "browsingContext.load"
+            | "browsingContext.navigationFailed"
+            | "browsingContext.navigationAborted"
+                if id == self.pending.as_deref() =>
+            {
+                self.pending = None;
+                self.response = None;
+                if name == "browsingContext.navigationFailed" {
+                    self.failed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn state(&mut self, ui: &Value) -> Result<State> {
+        let url = ui["currentURL"].as_str().context("location")?;
+        let entries = ui["entries"].as_array().context("history")?;
+        let current = entries.iter().find(|e| e["current"] == true);
+        let document = current
+            .and_then(|e| e["documentStateId"].as_str())
+            .unwrap_or_default();
+        let eligible = !document.is_empty()
+            && web_url(url)
+            && current.is_some_and(|e| e["url"] == url && e["resource"] == "none");
+        if eligible
+            && let Some((committed, proven)) = self.commit.take()
+            && proven
+            && entries.iter().any(|e| {
+                e["documentStateId"] == document && e["resource"] == "none" && e["url"] == committed
+            })
+        {
+            self.confirmed.insert(document.to_owned());
+        }
+        // Back/Forward may restore a document without issuing any request.
+        // Forget proof for documents no longer in this tab's history.
+        if self.confirmed.len() > entries.len() + 16 {
+            let present = entries
+                .iter()
+                .filter_map(|e| e["documentStateId"].as_str())
+                .collect::<BTreeSet<_>>();
+            self.confirmed.retain(|d| present.contains(d.as_str()));
+        }
+        Ok(State {
+            url: url.to_owned(),
+            document: document.to_owned(),
+            share: eligible && self.confirmed.contains(document),
+            title: ui["title"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !unsafe_text(*c))
+                .take(256)
+                .collect(),
+            back: ui["backButtonEnabled"] == true,
+            forward: ui["forwardButtonEnabled"] == true,
+            loading: self.pending.is_some(),
+            failed: self.failed || ui["crashOverlayActive"] == true,
+            stamp: self.stamp,
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    pub url: String,
+    pub document: String,
+    pub share: bool,
+    pub title: String,
+    pub back: bool,
+    pub forward: bool,
+    pub loading: bool,
+    pub failed: bool,
+    pub stamp: u64,
+}
+
+pub struct Browser {
+    channel: Channel,
+    sequence: u64,
+    windows: BTreeMap<String, Navigation>,
+    anchor: String,
+    extra: BTreeSet<String>,
+}
+
+pub struct Window<'a> {
+    pub browser: &'a mut Browser,
+    pub id: &'a str,
+}
+
+impl Browser {
+    pub fn start(profile: bool) -> Result<Self> {
+        let mut channel = Channel::start(profile)?;
+        let msg = channel.read()?;
+        ensure!((msg.endpoint, msg.kind, msg.sequence) == (ipc::SERVER, ipc::NEW, 0));
+        let anchor = take(&mut &msg.data[..])?.to_owned();
+        ensure!(!anchor.is_empty() && anchor.len() <= 128);
+        let mut browser = Self {
+            channel,
+            sequence: 0,
+            windows: [(anchor.clone(), Navigation::default())].into(),
+            anchor,
+            extra: BTreeSet::new(),
+        };
+        let events = [
+            "browsingContext.navigationStarted",
+            "browsingContext.navigationCommitted",
+            "browsingContext.fragmentNavigated",
+            "browsingContext.historyUpdated",
+            "browsingContext.load",
+            "browsingContext.navigationFailed",
+            "browsingContext.navigationAborted",
+            "network.responseStarted",
+        ];
+        let mut data = (events.len() as u32).to_le_bytes().to_vec();
+        for name in events {
+            string(&mut data, name)?;
+        }
+        data.extend_from_slice(&0u32.to_le_bytes()); // no per-context filters
+        browser.channel.send(ipc::SUBSCRIBE, 0, &data)?;
+        Ok(browser)
+    }
+
+    pub fn first(&self) -> String {
+        self.anchor.clone()
+    }
+
+    pub fn shutdown(&mut self) -> Result<()> {
+        self.channel.shutdown()
+    }
+
+    fn call(&mut self, kind: u32, body: &[u8]) -> Result<Value> {
+        self.sequence = self.sequence.checked_add(1).context("counter")?;
+        self.channel.send(kind, self.sequence, body)?;
+        loop {
+            let msg = self.channel.read()?;
+            let mut payload = msg.data.as_slice();
+            if msg.endpoint == ipc::CLIENT {
+                ensure!(msg.sequence == self.sequence && msg.kind == kind + 1);
+                let Some((&status, rest)) = payload.split_first() else {
+                    anyhow::bail!("IPC reply")
+                };
+                if status == 1 {
+                    // Error data and stack traces can contain private text.
+                    return Err(Rejected.into());
+                }
+                ensure!(status == 0);
+                return Ok(serde_json::from_str(take(&mut &rest[..])?)?);
+            }
+            ensure!(msg.endpoint == ipc::SERVER && msg.sequence == 0);
+            let name = take(&mut payload)?;
+            match msg.kind {
+                ipc::NEW => {
+                    ensure!(self.extra.len() < 64 && !name.is_empty() && name.len() <= 128);
+                    self.extra.insert(name.to_owned());
+                }
+                ipc::CLOSED => {
+                    self.extra.remove(name);
+                    self.windows.remove(name);
+                }
+                ipc::EVENT => {
+                    let params: Value = serde_json::from_str(take(&mut payload)?)?;
+                    if let Some(state) = params["context"]
+                        .as_str()
+                        .and_then(|id| self.windows.get_mut(id))
+                    {
+                        state.event(name, &params);
+                    }
+                }
+                _ => anyhow::bail!("IPC event"),
+            }
+        }
+    }
+
+    fn command(&mut self, method: &str, params: Value) -> Result<Value> {
+        let mut data = Vec::new();
+        string(&mut data, method)?;
+        string(&mut data, &params.to_string())?;
+        self.call(ipc::COMMAND, &data)
+            .with_context(|| method.to_owned())
+    }
+
+    pub fn new_tab(&mut self) -> Result<String> {
+        let tab = self.command(
+            "browsingContext.create",
+            json!({
+                "referenceContext":self.anchor, "type":"tab", "background":true
+            }),
+        )?;
+        let id = tab["context"].as_str().context("tab")?.to_owned();
+        ensure!(self.extra.remove(&id) && !self.windows.contains_key(&id));
+        self.windows.insert(id.clone(), Navigation::default());
+        Ok(id)
+    }
+
+    pub fn close(&mut self, id: &str) -> Result<()> {
+        self.command(
+            "browsingContext.close",
+            json!({"context":id,"promptUnload":false}),
+        )?;
+        self.windows.remove(id);
+        Ok(())
+    }
+
+    pub fn close_extra(&mut self) -> Result<bool> {
+        let ids = std::mem::take(&mut self.extra);
+        let blocked = !ids.is_empty();
+        for id in ids {
+            if let Err(e) = self.close(&id)
+                && !e.is::<Rejected>()
+            {
+                return Err(e);
+            }
+        }
+        Ok(blocked)
+    }
+
+    pub fn window<'a>(&'a mut self, id: &'a str) -> Window<'a> {
+        Window { browser: self, id }
+    }
+}
+
+impl Window<'_> {
+    // The BiDi "none" wait still waits for a response to commit. Use
+    // browser-UI navigation so Back, Stop and other tabs stay responsive.
+    pub fn load(&mut self, url: &str) -> Result<()> {
+        ensure!(web_url(url));
+        let mut request = Vec::new();
+        string(&mut request, self.id)?;
+        string(&mut request, url)?;
+        request.push(0); // URL::URL has no blob URL entry.
+        self.browser.call(ipc::LOAD, &request)?;
+        Ok(())
+    }
+
+    pub fn refresh(&mut self) -> Result<()> {
+        let mut request = Vec::new();
+        string(&mut request, self.id)?;
+        self.browser.call(ipc::REFRESH, &request)?;
+        Ok(())
+    }
+
+    pub fn history(&mut self) -> Result<State> {
+        let mut request = Vec::new();
+        string(&mut request, self.id)?;
+        let data = self.browser.call(ipc::HISTORY, &request)?;
+        self.browser
+            .windows
+            .get_mut(self.id)
+            .context("closed view")?
+            .state(&data["ui"])
+    }
+
+    pub fn command(&mut self, method: &str, mut params: Value) -> Result<Value> {
+        params["context"] = Value::String(self.id.to_owned());
+        self.browser.command(method, params)
+    }
+
+    pub fn release(&mut self) -> Result<()> {
+        self.command("input.releaseActions", json!({}))?;
+        Ok(())
+    }
+
+    pub fn evaluate(&mut self, source: &str) -> Result<Value> {
+        let result = self.browser.command(
+            "script.evaluate",
+            json!({
+                "target":{"context":self.id},"expression":source,"awaitPromise":false
+            }),
+        )?;
+        if result["type"] != "success" {
+            return Err(Rejected.into());
+        }
+        Ok(result["result"]["value"].clone())
+    }
+}

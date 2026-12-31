@@ -277,6 +277,7 @@ impl Backend {
                     | WebEvent::Hover(_)
                     | WebEvent::Edited
                     | WebEvent::Refused
+                    | WebEvent::Compared(_)
                     | WebEvent::InputInterrupted
             ),
             _ => true,
@@ -346,9 +347,10 @@ impl Backend {
                 child
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
-                    .env("MELLOW_MODE", "ladybird-browser-1");
-                if let Some(driver) = std::env::var_os("MELLOW_LADYBIRD_DRIVER") {
-                    child.env("MELLOW_LADYBIRD_DRIVER", driver);
+                    .env("MELLOW_MODE", "ladybird-view-2");
+                #[cfg(any(debug_assertions, target_os = "linux"))]
+                if let Some(runtime) = std::env::var_os("MELLOW_LADYBIRD_RUNTIME") {
+                    child.env("MELLOW_LADYBIRD_RUNTIME", runtime);
                 }
                 Connection::piped(&mut child)
             }

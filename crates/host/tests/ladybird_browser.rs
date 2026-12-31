@@ -56,7 +56,7 @@ fn the_helper_gets_a_disposable_home_then_resize_and_load() -> Result<()> {
     }
     let text = std::fs::read_to_string(log)?;
     let lines: Vec<_> = text.lines().collect();
-    ensure!(lines[0] == "ladybird-browser-1");
+    ensure!(lines[0] == "ladybird-view-2");
     ensure!(lines[2].contains("Resize"), "{text}");
     ensure!(
         lines[3] == r#"{"Web":{"Load":"https://example.test/"}}"#,
@@ -141,7 +141,7 @@ fn observe(
         for event in host.events() {
             match event {
                 WebEvent::Address { url, share, .. } => {
-                    ensure!(!share);
+                    ensure!(share);
                     location |= Some(url.as_str()) == address;
                 }
                 WebEvent::Title { title: found, .. } => named |= Some(found.as_str()) == title,
@@ -214,6 +214,8 @@ fn serve(home: &'static str) -> Result<Site> {
                         return;
                     }
                     "<!doctype html><title>Slow</title>"
+                } else if request.starts_with("POST /result ") {
+                    "<!doctype html><title>Posted</title>"
                 } else if request.starts_with("GET /other ") {
                     "<!doctype html><title>Other</title><body style='background:#6f5c27'>"
                 } else {
@@ -319,4 +321,30 @@ fn paste_more_than_one_line() -> Result<()> {
     click(&mut *host);
     host.web(WebAction::Paste("one\r\ntwo".into()));
     until(&*host, |e| titled(e, "one|two"))
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn form_results_stay_local_while_the_next_get_can_sync() -> Result<()> {
+    let site = serve(
+        "<!doctype html><title>Ready</title><form method=post action=/result>\
+         <button style='width:200px;height:120px'>Post</button></form>",
+    )?;
+    let mut host = open(&site.url)?;
+    click(&mut *host);
+    let mut result = None;
+    until(&*host, |event| {
+        if let WebEvent::Address { share, url, .. } = event
+            && url.ends_with("/result")
+        {
+            result = Some(*share);
+        }
+        titled(event, "Posted")
+    })?;
+    assert_eq!(result, Some(false));
+    host.web(WebAction::Load(format!("{}other", site.url)));
+    until(
+        &*host,
+        |event| matches!(event, WebEvent::Address { share: true, url, .. } if url.ends_with("/other")),
+    )
 }

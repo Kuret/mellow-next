@@ -1,20 +1,40 @@
 //! Ladybird returns a PNG of the viewport in CSS pixels. Mellow draws a
 //! premultiplied BGRA surface at the window's physical pixel dimensions.
+use crate::browser::Window;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use mellow_surface::{Frame, Size};
+use serde_json::json;
 use std::io::Cursor;
 
-pub fn decode(encoded: &str, view: Size) -> Result<Frame> {
+pub fn capture(window: &mut Window<'_>, css: Size, view: Size) -> Result<Frame> {
+    let (width, height) = (css.width(), css.height());
+    // Windows LibIPC has an inline limit of 1 MiB. Keep even an
+    // incompressible, base64-encoded RGBA strip comfortably below it.
+    let rows = (165_000 / width).min(height);
+    let mut data = Vec::with_capacity((width * height * 4) as usize);
+    for y in (0..height).step_by(rows as usize) {
+        let n = rows.min(height - y);
+        let image = window.command(
+            "browsingContext.captureScreenshot",
+            json!({
+                "origin":"viewport",
+                "clip":{"type":"box","x":0,"y":y,"width":width,"height":n}
+            }),
+        )?;
+        data.extend(decode(image["data"].as_str().context("pixels")?, width, n)?);
+    }
+    Ok(scaled(css, view, data))
+}
+
+fn decode(encoded: &str, expected_width: u32, expected_height: u32) -> Result<Vec<u8>> {
     let source = STANDARD.decode(encoded)?;
     let decoder =
         png::Decoder::new_with_limits(Cursor::new(source), png::Limits { bytes: 64 << 20 });
     let mut reader = decoder.read_info()?;
     let info = reader.info();
     let (width, height) = (info.width, info.height);
-    let dimensions = Size::new(width, height);
-    ensure!(dimensions.pair() == (width as i32, height as i32));
-    ensure!(dimensions == view.pixels() || dimensions.pair() == view.pair());
+    ensure!((width, height) == (expected_width, expected_height));
     ensure!(info.bit_depth == png::BitDepth::Eight);
     let rgb = info.color_type == png::ColorType::Rgb;
     ensure!(rgb || info.color_type == png::ColorType::Rgba);
@@ -40,9 +60,14 @@ pub fn decode(encoded: &str, view: Size) -> Result<Frame> {
             }
         }
     }
+    Ok(data)
+}
+
+fn scaled(dimensions: Size, view: Size, data: Vec<u8>) -> Frame {
+    let (width, height) = (dimensions.width(), dimensions.height());
     let size = view.pixels();
     if dimensions == size {
-        return Ok(Frame { size, pixels: data });
+        return Frame { size, pixels: data };
     }
     let mut pixels = Vec::with_capacity((size.width() * size.height() * 4) as usize);
     let columns: Vec<_> = (0..size.width())
@@ -55,7 +80,7 @@ pub fn decode(encoded: &str, view: Size) -> Result<Frame> {
             pixels.extend_from_slice(&row[x..x + 4]);
         }
     }
-    Ok(Frame { size, pixels })
+    Frame { size, pixels }
 }
 
 #[cfg(test)]
@@ -71,11 +96,11 @@ mod tests {
             .write_image_data(&[40, 60, 90, 128].repeat(160 * 120))?;
         let encoded = STANDARD.encode(stream);
         let view = Size::new(160, 120).scaled(1.25);
-        let frame = decode(&encoded, view)?;
+        let frame = scaled(Size::new(160, 120), view, decode(&encoded, 160, 120)?);
         assert!(view.accepts(frame.size));
         assert_eq!(frame.pixels, [45, 30, 20, 128].repeat(200 * 150));
-        assert!(decode(&encoded, Size::new(161, 120)).is_err());
-        assert!(decode("BAD", view).is_err());
+        assert!(decode(&encoded, 161, 120).is_err());
+        assert!(decode("BAD", 160, 120).is_err());
         Ok(())
     }
 }

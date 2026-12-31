@@ -1,6 +1,6 @@
 //! Translate Mellow input to the standard WebDriver action sources. Do not
 //! inject page scripts, use the system keyboard or read the clipboard.
-use crate::driver::Driver;
+use crate::browser::Window;
 use anyhow::Result;
 use mellow_surface::{Button, Edit, Size, WebAction};
 use serde_json::{Value, json};
@@ -16,19 +16,19 @@ pub struct Input {
     modifiers: u32,
 }
 
-fn actions(driver: &mut Driver, source: Value) -> Result<()> {
-    driver.post("/actions", json!({"actions":[source]}))?;
+fn actions(driver: &mut Window<'_>, source: Value) -> Result<()> {
+    driver.command("input.performActions", json!({"actions":[source]}))?;
     Ok(())
 }
 
-fn pointer(driver: &mut Driver, action: Value) -> Result<()> {
+fn pointer(driver: &mut Window<'_>, action: Value) -> Result<()> {
     actions(
         driver,
         json!({"type":"pointer","id":"mouse","parameters":{"pointerType":"mouse"},"actions":[action]}),
     )
 }
 
-fn keyboard(driver: &mut Driver, keys: Vec<Value>) -> Result<()> {
+fn keyboard(driver: &mut Window<'_>, keys: Vec<Value>) -> Result<()> {
     if !keys.is_empty() {
         actions(driver, json!({"type":"key","id":"keyboard","actions":keys}))?;
     }
@@ -62,7 +62,7 @@ fn mapped(code: u16, text: &str, modifiers: u32) -> Option<char> {
 }
 
 impl Input {
-    pub fn motion(&mut self, driver: &mut Driver, size: Size, x: f64, y: f64) -> Result<()> {
+    pub fn motion(&mut self, driver: &mut Window<'_>, size: Size, x: f64, y: f64) -> Result<()> {
         self.x = (x as i32).clamp(0, size.width() as i32 - 1);
         self.y = (y as i32).clamp(0, size.height() as i32 - 1);
         pointer(
@@ -78,7 +78,7 @@ impl Input {
         (x.round() as i32, y.round() as i32)
     }
 
-    pub fn scroll(&mut self, driver: &mut Driver, dx: f64, dy: f64) -> Result<()> {
+    pub fn scroll(&mut self, driver: &mut Window<'_>, dx: f64, dy: f64) -> Result<()> {
         let (x, y) = self.wheel_step(dx, dy);
         if (x, y) == (0, 0) {
             return Ok(());
@@ -100,7 +100,7 @@ impl Input {
         self.modifiers = requested;
     }
 
-    pub fn release(&mut self, driver: &mut Driver) -> Result<()> {
+    pub fn release(&mut self, driver: &mut Window<'_>) -> Result<()> {
         if self.buttons != 0 || !self.keys.is_empty() || self.modifiers != 0 {
             driver.release()?;
         }
@@ -111,7 +111,7 @@ impl Input {
         Ok(())
     }
 
-    pub fn handle(&mut self, driver: &mut Driver, web: WebAction) -> Result<bool> {
+    pub fn handle(&mut self, driver: &mut Window<'_>, web: WebAction) -> Result<bool> {
         let mut keys = Vec::new();
         match web {
             WebAction::Click {

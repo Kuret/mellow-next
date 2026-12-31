@@ -34,7 +34,7 @@ class WindowsLadybird(unittest.TestCase):
                 alpha["download"](Path(work))
             run.assert_not_called()
 
-    def test_verified_driver_lives_beside_the_other_helpers(self):
+    def test_verified_browser_lives_beside_the_other_helpers(self):
         data = b"fixture"
         with (
             tempfile.TemporaryDirectory() as work,
@@ -48,7 +48,7 @@ class WindowsLadybird(unittest.TestCase):
             target = Path(work) / "Ladybird"
             self.assertEqual(
                 alpha["download"](Path(work)),
-                target / "bin" / "ladybird-driver.exe",
+                target / "bin" / "ladybird.exe",
             )
             args = run.call_args.args[0]
             self.assertIn(f"/DIR={target}", args)
