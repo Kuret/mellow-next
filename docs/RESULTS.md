@@ -20,7 +20,7 @@ The [Linux search test](../crates/sync/src/replica/visits/load.rs) used a disk-b
 
 A [native Windows run](https://github.com/Kuret/mellow-next/actions/runs/52955869571/job/163956634334) used the stock Ladybird 2026.53.0 alpha and the [Mellow helper](../crates/ladybird-browser). It checked page pixels, typing, clicking, scrolling, resizing, Back and Forward. A slow test server and a link that opened another window left the original session usable. Pasting several lines preserved the text and an edit raised the draft flag.
 
-The full [Try in Ladybird](LADYBIRD.md#try-ladybird-on-windows) menu check ran on Linux with the same Ladybird release. It restored the original Chromium page without reloading it, closed the helper and left the journal and visit count unchanged. The packaged menu still needs a Windows desktop run. Wine 11.21 lacked `NtAssociateWaitCompletionPacket`, which Ladybird needed at startup.
+The full [Try in Ladybird](LADYBIRD.md#try-ladybird-on-windows) menu check ran on Linux with the same Ladybird release. It restored the original Chromium page without reloading it, closed the helper and left the journal and visit count unchanged. The packaged menu still needs a Windows desktop run. Under Wine 11.21, the launcher said to close all Mellow Next windows and try Ladybird Preview again. Ladybird itself couldn’t start because Wine lacked `NtAssociateWaitCompletionPacket`.
 
 ## Release rehearsal
 
@@ -60,6 +60,8 @@ On the Mac, the native WebKit tab check passed and removed both test stores. Key
 ## Mac WebKit site data
 
 The [Mac site data test](BUILD.md#mac-webkit-site-data) passed Rust type checks for both Mac architectures. On Linux, two test processes used the same local port in succession and derived the same test store identifiers. On the Mac, reopening a retired store by its old identifier exposed a leftover test cookie even after the identifier disappeared from WebKit’s list. A new generation always uses a different identifier. Explicitly clearing the old store’s data before removing it fixed the test. WebKit removed all three test stores. A separate Swift check kept a sibling store’s cookie intact.
+
+In one later run on the MacBook, the saved site data didn’t match the expected values after a restart, before the test cleared any store. The check found no data from another Space. The next 30 runs with fresh stores passed. The cause is still open. If it happens again, the test now reports the store number and request and storage counts from the first failed read.
 
 ## Mac WebKit comparison
 
