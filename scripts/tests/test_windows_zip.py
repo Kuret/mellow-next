@@ -134,28 +134,37 @@ class WindowsZip(unittest.TestCase):
                 {*windows["EXECUTABLES"], "Demo.cmd"},
             )
 
-    def test_ladybird_preview_needs_both_programs_but_leaves_the_driver_out(self):
+    def test_ladybird_needs_the_verified_runtime_and_both_protocols(self):
         helper = self.root / "mellow-ladybird-browser.exe"
         desktop = self.root / "mellow-desktop.exe"
-        for name in ("mellow-lab.exe", "mellow-relay.exe", "ladybird-driver.exe"):
+        for name in ("mellow-lab.exe", "mellow-relay.exe"):
             (self.root / name).write_bytes(name.encode())
         args = self.root, self.root, self.root, self.output
         with self.assertRaisesRegex(ValueError, "personal Windows"):
-            windows["package"](*args, trial=True, ladybird=True)
-        helper.write_bytes(b"ladybird-browser-1")
+            windows["package"](*args, trial=True, ladybird=self.root)
+        helper.write_bytes(b"ladybird-session-2 ladybird-view-2")
         with self.assertRaisesRegex(ValueError, "Rebuild"):
-            windows["package"](*args, ladybird=True)
-        desktop.write_bytes(windows["WEB"] + b"MELLOW_LADYBIRD_BROWSER ladybird-browser-1")
-        helper.write_bytes(b"other")
+            windows["package"](*args, ladybird=self.root)
+        desktop.write_bytes(windows["WEB"] + helper.read_bytes())
+        helper.write_bytes(b"ladybird-view-2")
         with self.assertRaisesRegex(ValueError, "Rebuild"):
-            windows["package"](*args, ladybird=True)
-        helper.write_bytes(b"ladybird-browser-1")
-        windows["package"](*args, ladybird=True)
-        with ZipFile(self.output) as archive:
-            self.assertNotIn("ladybird-driver.exe", archive.namelist())
-            self.assertEqual(archive.read(helper.name), helper.read_bytes())
-            launcher = archive.read("Try-Ladybird.cmd")
-            self.assertIn(b'set "MELLOW_LADYBIRD_DRIVER=%~f1"\r\n', launcher)
-            self.assertIn(b'set "MELLOW_LADYBIRD_BROWSER=%~dp0mellow-ladybird-browser.exe"', launcher)
-            self.assertIn(b'start "" "%~dp0mellow-desktop.exe"', launcher)
-            self.assertNotIn(b"\n", launcher.replace(b"\r\n", b""))
+            windows["package"](*args, ladybird=self.root)
+        helper.write_bytes(b"ladybird-session-2 ladybird-view-2")
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            windows["package"](*args, ladybird=self.root)
+        (self.root / "bin").mkdir()
+        (self.root / "bin" / "ladybird-driver.exe").write_bytes(b"driver")
+        runtime = self.root / "bin" / "ladybird.exe"
+        runtime.write_bytes(b"pinned")
+        manifest = {"bin/ladybird.exe": hashlib.sha256(b"pinned").hexdigest()}
+        with patch.dict(windows["LADYBIRD"]["RUNTIME"], manifest, clear=True):
+            windows["package"](*args, ladybird=self.root)
+            with ZipFile(self.output) as archive:
+                windows["verify_ladybird_archive"](archive, desktop.read_bytes())
+                self.assertNotIn("Try-Ladybird.cmd", archive.namelist())
+                self.assertNotIn("ladybird/bin/ladybird-driver.exe", archive.namelist())
+                self.assertEqual(archive.read("ladybird/bin/ladybird.exe"), b"pinned")
+                self.assertEqual(archive.read(helper.name), helper.read_bytes())
+            runtime.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "doesn’t match"):
+                windows["package"](*args, ladybird=self.root)

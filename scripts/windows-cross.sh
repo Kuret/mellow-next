@@ -28,13 +28,25 @@ if (( ! fixture )); then
     else
         packages+=(-p mellow-lab -p mellow-relay)
     fi
-    if [[ ${MELLOW_WITH_LADYBIRD:-0} == 1 ]]; then
-        if [[ -n ${MELLOW_TRIAL:-} ]]; then
-            echo 'Ladybird Preview is only available in a personal Windows build.' >&2
+    personal=1
+    if [[ -n ${MELLOW_TRIAL:-} || -n ${MELLOW_RELEASE_CHANNEL:-} ]]; then
+        personal=0
+    fi
+    if [[ ${MELLOW_WITH_LADYBIRD:-$personal} == 1 ]]; then
+        if (( ! personal )); then
+            echo 'Ladybird is only available in a personal Windows build.' >&2
             exit 2
         fi
         packages+=(-p mellow-ladybird-browser --features mellow-desktop/windows-ladybird)
-        options+=(--ladybird)
+        runtime=${MELLOW_LADYBIRD_DIR:-"$PWD/target/windows-ladybird/2026.53.0"}
+        if [[ ! -d $runtime ]]; then
+            fetch=(--extract-linux "$runtime")
+            if [[ -n ${MELLOW_LADYBIRD_INSTALLER:-} ]]; then
+                fetch+=(--installer "$MELLOW_LADYBIRD_INSTALLER")
+            fi
+            python3 scripts/windows-ladybird.py "${fetch[@]}"
+        fi
+        options+=(--ladybird "$runtime")
     fi
     if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
         python3 helpers/gecko/build.py windows

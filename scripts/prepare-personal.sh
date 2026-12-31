@@ -90,19 +90,16 @@ with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
         sys.exit("Choose an intact personal Windows ZIP.")
     desktop = package.read("mellow-desktop.exe")
     standalone(desktop)
-    pair = {"Try-Ladybird.cmd", "mellow-ladybird-browser.exe"}
-    if any(name.casefold() in folded for name in pair):
-        check(names, pair)
+    if "try-ladybird.cmd" in folded:
+        sys.exit("Choose an intact personal Windows ZIP.")
+    if "mellow-ladybird-browser.exe" in folded or any(n.startswith("ladybird/") for n in folded):
+        check(names, ["mellow-ladybird-browser.exe", "ladybird/bin/ladybird.exe"])
         windows = runpy.run_path(sys.argv[3])
-        if package.read("Try-Ladybird.cmd") != windows["LADYBIRD"]:
-            sys.exit("Choose an intact personal Windows ZIP.")
-        helper = package.read("mellow-ladybird-browser.exe")
+        standalone(package.read("mellow-ladybird-browser.exe"))
         try:
-            windows["verify_ladybird"](desktop, helper)
+            windows["verify_ladybird_archive"](package, desktop)
         except ValueError as error:
             sys.exit(str(error))
-        standalone(helper)
-        del helper
     del desktop
 
 for apk in folder.glob("*.apk"):

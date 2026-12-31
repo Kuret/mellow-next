@@ -1,5 +1,4 @@
 import io
-import runpy
 import subprocess
 import sys
 import tarfile
@@ -13,10 +12,10 @@ WINDOWS = SCRIPT.with_name("windows-zip.py")
 # Run only the package checks, without the Android tools or a trial folder.
 CHECKS = SCRIPT.read_text().split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
 TRIAL = b"https://trial.invalid"
-DESKTOP = b"MELLOW_LADYBIRD_BROWSER ladybird-browser-1"
+DESKTOP = b"ladybird-session-2 ladybird-view-2"
 PAIR = {
-    "Try-Ladybird.cmd": runpy.run_path(str(WINDOWS))["LADYBIRD"],
-    "mellow-ladybird-browser.exe": b"ladybird-browser-1",
+    "ladybird/bin/ladybird.exe": b"browser",
+    "mellow-ladybird-browser.exe": DESKTOP,
 }
 
 
@@ -25,6 +24,14 @@ class PreparePersonal(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
+        # Keep the real package verifier, with just one tiny runtime file.
+        self.windows = root / "windows.py"
+        self.windows.write_text(
+            "import runpy, hashlib\n"
+            f"globals().update(runpy.run_path({str(WINDOWS)!r}))\n"
+            "LADYBIRD['RUNTIME'].clear()\n"
+            "LADYBIRD['RUNTIME']['bin/ladybird.exe'] = hashlib.sha256(b'browser').hexdigest()\n"
+        )
         self.stage = root / "stage"
         self.stage.mkdir()
         self.trial = root / "target"
@@ -49,7 +56,7 @@ class PreparePersonal(unittest.TestCase):
             for name, data in files.items():
                 package.writestr(name, data)
         return subprocess.run(
-            [sys.executable, "-I", "-c", CHECKS, str(self.stage), str(self.trial), str(WINDOWS)],
+            [sys.executable, "-I", "-c", CHECKS, str(self.stage), str(self.trial), str(self.windows)],
             check=False,
             capture_output=True,
             text=True,
@@ -66,13 +73,13 @@ class PreparePersonal(unittest.TestCase):
                 result = self.check(extra, desktop)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_ladybird_preview_needs_both_files(self):
+    def test_ladybird_needs_both_files(self):
         for name, data in PAIR.items():
             with self.subTest(name=name):
                 self.rejects("missing files", {name: data})
 
-    def test_ladybird_preview_needs_matching_programs(self):
-        for desktop in (b"vanilla", b"MELLOW_LADYBIRD_BROWSER", b"ladybird-browser-1"):
+    def test_ladybird_needs_matching_programs(self):
+        for desktop in (b"vanilla", b"ladybird-view-2", b"ladybird-session-2"):
             with self.subTest(desktop=desktop):
                 self.rejects("Rebuild", PAIR, desktop)
         self.rejects("Rebuild", {**PAIR, "mellow-ladybird-browser.exe": b"other"})
@@ -80,7 +87,10 @@ class PreparePersonal(unittest.TestCase):
     def test_rejects_mismatched_launchers_or_case_aliases(self):
         self.rejects("intact", {**PAIR, "Try-Ladybird.cmd": b"start"})
         self.rejects("intact", {**PAIR, "try-ladybird.cmd": b"start"})
-        self.rejects("missing files", {"try-ladybird.cmd": b"start"})
+        self.rejects("intact", {"try-ladybird.cmd": b"start"})
+        self.rejects("intact", {**PAIR, "Ladybird/bin/Ladybird.exe": b"other"})
+        self.rejects("missing files", {**PAIR, "ladybird/bin/extra.dll": b"extra"})
+        self.rejects("doesn’t match", {**PAIR, "ladybird/bin/ladybird.exe": b"changed"})
 
     def test_rejects_a_helper_with_the_trial_address(self):
         helper = PAIR["mellow-ladybird-browser.exe"] + TRIAL
@@ -89,7 +99,7 @@ class PreparePersonal(unittest.TestCase):
     def test_leaves_the_official_driver_out(self):
         for name in ("ladybird-driver.exe", "bin/Ladybird-Driver.exe"):
             for pair in ({}, PAIR):
-                with self.subTest(name=name, preview=bool(pair)):
+                with self.subTest(name=name, runtime=bool(pair)):
                     self.rejects("unexpected files", {**pair, name: b"driver"})
 
 

@@ -61,19 +61,7 @@ SHADERS = [
 
 
 DEMO = b'@echo off\r\n"%~dp0mellow-lab.exe" demo 2\r\nif errorlevel 1 pause\r\n'
-LADYBIRD = b"""@echo off
-setlocal DisableDelayedExpansion
-if /i not "%~nx1"=="ladybird-driver.exe" goto choose
-if not exist "%~f1" goto choose
-set "MELLOW_LADYBIRD_DRIVER=%~f1"
-set "MELLOW_LADYBIRD_BROWSER=%~dp0mellow-ladybird-browser.exe"
-start "" "%~dp0mellow-desktop.exe"
-exit /b
-:choose
-echo Close Mellow Next. Drag ladybird-driver.exe from your Ladybird installation onto Try-Ladybird.cmd.
-pause
-exit /b 2
-""".replace(b"\n", b"\r\n")
+LADYBIRD = runpy.run_path(str(ROOT / "scripts/windows-ladybird.py"))
 
 
 def credits():
@@ -121,15 +109,22 @@ def verify_shaders(desktop, folder):
 
 
 def verify_ladybird(desktop, helper):
-    if (
-        b"MELLOW_LADYBIRD_BROWSER" not in desktop
-        or b"ladybird-browser-1" not in desktop
-        or b"ladybird-browser-1" not in helper
-    ):
-        raise ValueError("Rebuild Mellow Next with Ladybird Preview enabled.")
+    for marker in (b"ladybird-session-2", b"ladybird-view-2"):
+        if marker not in desktop or marker not in helper:
+            raise ValueError("Rebuild Mellow Next with Ladybird enabled.")
 
 
-def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, ladybird=False):
+def verify_ladybird_archive(package, desktop):
+    names = {name for name in package.namelist() if name.casefold().startswith("ladybird/")}
+    if names != {"ladybird/" + name for name in LADYBIRD["RUNTIME"]}:
+        raise ValueError("A personal package is missing files or contains unexpected files.")
+    verify_ladybird(desktop, package.read("mellow-ladybird-browser.exe"))
+    for name in names:
+        with package.open(name) as source:
+            LADYBIRD["verify"](name.removeprefix("ladybird/"), source)
+
+
+def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, ladybird=None):
     # Allowlist the inputs. Lab data, profiles and build caches stay out of the archive.
     if trial:
         files = {"Mellow-Next.exe": binaries / "mellow-desktop.exe"}
@@ -137,10 +132,11 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, lady
         files = {name: binaries / name for name in EXECUTABLES}
     if ladybird:
         if trial:
-            raise ValueError("Ladybird Preview is only available in a personal Windows build.")
+            raise ValueError("Ladybird is only available in a personal Windows build.")
         name = "mellow-ladybird-browser.exe"
         files[name] = binaries / name
         verify_ladybird(files["mellow-desktop.exe"].read_bytes(), files[name].read_bytes())
+        files.update(LADYBIRD["package_files"](ladybird))
     files.update(credits())
     files.update({f"cef/{name}": bundle / name for name in RUNTIME})
     files.update(
@@ -168,8 +164,6 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, lady
                 output.write(path, name)
             if not trial:
                 output.writestr("Demo.cmd", DEMO)
-            if ladybird:
-                output.writestr("Try-Ladybird.cmd", LADYBIRD)
         with ZipFile(archive) as check:
             corrupt = check.testzip()
             if corrupt:
@@ -202,8 +196,8 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--ladybird",
-        action="store_true",
-        help="include the optional Mellow helper for a local Ladybird installation",
+        type=Path,
+        help="include the verified Ladybird runtime from this folder",
     )
     parser.add_argument(
         "--shaders",
