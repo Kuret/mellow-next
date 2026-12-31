@@ -3,7 +3,9 @@ package app.mellownext.lab
 import android.graphics.BitmapFactory
 import androidx.camera.core.ImageProxy
 import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import org.junit.Assert.*
@@ -31,6 +33,35 @@ internal fun verifyScannable(encoded: ByteArray, expected: String) {
 }
 
 class LinkScannerTest {
+    @Test
+    fun rotatedInvitationInALandscapeFrame() {
+        // ZXing 3.6.0 finds three corners and the alignment pattern here,
+        // then throws FormatException in the original scan direction.
+        val text = "mellow-link-v1:" + "abCdeF012_".repeat(17) + "x"
+        val image =
+            QRCodeWriter()
+                .encode(
+                    text,
+                    BarcodeFormat.QR_CODE,
+                    0,
+                    0,
+                    mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M),
+                )
+        val height = 6 * image.height
+        val width = height + 54
+        val stride = width + 15
+        val bytes = ByteArray(stride * height) { -1 }
+        repeat(height) { y ->
+            repeat(height) { x ->
+                if (image[y / 6, (height - 1 - x) / 6]) bytes[y * stride + 24 + x] = 0
+            }
+        }
+        val plane = ByteBuffer.wrap(bytes).asReadOnlyBuffer()
+        assertEquals(text, readLinkQr(plane, width, height, stride))
+        assertEquals(0, plane.position())
+        assertNull(readLinkQr(plane, width, height, stride, serverChange = true))
+    }
+
     @Test
     fun unrelatedCodesStayOutOfReview() {
         val n = 512

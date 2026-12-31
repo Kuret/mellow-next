@@ -28,7 +28,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.ReaderException
+import com.google.zxing.ResultPointCallback
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import java.nio.ByteBuffer
@@ -60,7 +63,22 @@ internal fun readLinkQr(
             rows.get(pixels, y * width, width)
         }
         val source = PlanarYUVLuminanceSource(pixels, width, height, 0, 0, width, height, false)
-        val text = QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text
+        val bitmap = BinaryBitmap(HybridBinarizer(source))
+        val reader = QRCodeReader()
+        var candidate = false
+        val found = ResultPointCallback { candidate = true }
+        val text =
+            try {
+                reader
+                    .decode(bitmap, mapOf(DecodeHintType.NEED_RESULT_POINT_CALLBACK to found))
+                    .text
+            } catch (_: ReaderException) {
+                // ZXing can detect the corners but fail to sample a rotated code.
+                // Try the opposite scan direction without copying the camera frame.
+                if (!candidate) return null
+                bitmap.blackMatrix.rotate180()
+                reader.decode(bitmap).text
+            }
         text.takeIf {
             it.length <= 768 &&
                 (if (serverChange) it.startsWith("mellow-server-v1:")
