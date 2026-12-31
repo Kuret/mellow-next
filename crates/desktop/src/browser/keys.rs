@@ -9,6 +9,7 @@ pub(super) const NATIVE_SHORTCUTS: &[&str] = &[
     "cmd-r",
     "cmd-shift-r",
     "cmd-w",
+    "cmd-q",
     "cmd-f",
     "cmd-e",
     "cmd-b",
@@ -782,7 +783,7 @@ mod tests {
             ));
             assert!(seen.insert((press.key, press.modifiers.shift)));
         }
-        for required in ["cmd-t", "cmd-l", "cmd-w", "cmd-e", "cmd-shift-l"] {
+        for required in ["cmd-t", "cmd-l", "cmd-w", "cmd-q", "cmd-e", "cmd-shift-l"] {
             assert!(keys.contains(&required));
         }
     }
