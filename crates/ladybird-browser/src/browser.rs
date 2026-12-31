@@ -246,10 +246,12 @@ impl Browser {
     }
 
     pub fn new_tab(&mut self) -> Result<String> {
+        // A background tab is hidden in Ladybird and cannot paint. Separate
+        // headless windows let both halves of a split stay visible at once.
         let tab = self.command(
             "browsingContext.create",
             json!({
-                "referenceContext":self.anchor, "type":"tab", "background":true
+                "referenceContext":self.anchor, "type":"window", "background":false
             }),
         )?;
         let id = tab["context"].as_str().context("tab")?.to_owned();

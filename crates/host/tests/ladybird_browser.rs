@@ -380,6 +380,30 @@ fn tab(data: &mut SiteData, url: &str, expected: &str) -> Result<Box<dyn Host>> 
 
 #[test]
 #[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn two_tabs_in_one_space_can_paint_at_the_same_time() -> Result<()> {
+    let site = serve("<!doctype html><title>First</title><body style='background:#20594b'>")?;
+    let binary = PathBuf::from(std::env::var("MELLOW_LADYBIRD_BROWSER")?);
+    let mut profile = SiteData::default();
+    let size = Size::new(701, 746);
+    let mut first = profile.ladybird(binary.clone(), site.url.clone(), size)?;
+    let other = format!("{}other", site.url);
+    let second = profile.ladybird(binary, other.clone(), size)?;
+    let green = Some([0x4b, 0x59, 0x20, 0xff]);
+    observe(
+        &*second,
+        size,
+        Some(&other),
+        Some("Other"),
+        Some([0x27, 0x5c, 0x6f, 0xff]),
+    )?;
+    observe(&*first, size, Some(&site.url), Some("First"), green)?;
+    let new_size = Size::new(590, 695);
+    first.send(Input::Resize(new_size));
+    observe(&*first, new_size, None, None, green)
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
 fn tabs_share_a_login_only_inside_their_own_space() -> Result<()> {
     let site = serve(STORAGE)?;
     let mut profile = SiteData::default();
