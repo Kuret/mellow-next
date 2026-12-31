@@ -17,6 +17,6 @@ This is the first preview for testing one set of tabs on Linux, Windows, macOS, 
 
 ## Tested so far
 
-The [test results](RESULTS.md) cover desktop engines, the Android test suite, the iPhone Simulator and mixed sync sessions. One Mac run and one iPhone Simulator run reported unexpected saved site data after relaunch. Later runs passed. The cause is still open.
+The [test results](RESULTS.md) cover desktop engines, the Android test suite, the iPhone Simulator and sync sessions across devices. The Mac app now gives WebKit time to save recent cookie changes before quitting. On the iPhone Simulator, one local storage value was sometimes missing after relaunch. The app now keeps WebKit running so pending writes can finish when the last Space closes. Check [saved site data](APPLE.md#check-site-data-on-iphone-or-ipad) on your iPhone or iPad before you rely on this preview.
 
 Use the [hardware checklist](HARDWARE.md#first-run-on-real-devices) to check a real five-device handoff, camera scanning, backgrounding and visible sync timing. The preview uses manual downloads. Production signing, store distribution and automatic updates are outside this preview.
