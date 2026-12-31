@@ -992,8 +992,17 @@ private fun TabActions(state: BrowserState, id: String, pickup: RowPickup?) {
             Option(R.drawable.ic_folder_plus, "New subfolder") { state.show(Card.NewFolder, id) }
         Option(R.drawable.ic_pencil, "Rename") { state.show(Card.Rename, id) }
         Option(R.drawable.ic_folder_input, "Move to…") { state.show(Card.Move, id) }
-        Option(R.drawable.ic_arrow_up, "Move up") { state.action(Action.MOVE_UP, id) }
-        Option(R.drawable.ic_arrow_down, "Move down") { state.action(Action.MOVE_DOWN, id) }
+        fun moveRelative(action: Action) {
+            val pick = pickup?.pick
+            state.moveRelative(
+                pickup?.space ?: side.spaceId,
+                action,
+                pick?.id ?: item.id,
+                pick?.positionId ?: item.positionId,
+            )
+        }
+        Option(R.drawable.ic_arrow_up, "Move up") { moveRelative(Action.MOVE_UP) }
+        Option(R.drawable.ic_arrow_down, "Move down") { moveRelative(Action.MOVE_DOWN) }
     } else if (tab != null && id in state.recovered) {
         Note("This local copy keeps your edits separate from the shared tab.")
         if (tab.canReplace)

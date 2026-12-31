@@ -1,5 +1,6 @@
 package app.mellownext.lab
 
+import app.mellownext.core.Action
 import app.mellownext.core.CloseReview
 import app.mellownext.core.DropTarget
 import app.mellownext.core.LabException
@@ -203,6 +204,49 @@ class SelectionEditLifetimeTest {
         assertEquals(listOf(tab.id), core.workspace(space).rows.map { it.id })
         assertTrue(core.workspace(other).rows.isEmpty())
         assertTrue(core.sidebar().essentials.isEmpty())
+    }
+
+    @Test
+    fun finishingAppliesQueuedRelativeMovesUnlessTheirTargetMoved() = window { finish ->
+        val space = side.spaceId
+        val folder = core.folderWithTabs(space, "", "Reading", emptyList())
+        val (first, second, stale, sibling) = openTabs("first", "second", "stale", "sibling")
+        core.relocate(sibling.id, DropTarget.INSIDE, folder)
+        observe()
+
+        moveRelative(space, Action.MOVE_UP, second.id, second.positionId)
+        moveRelative(space, Action.MOVE_DOWN, stale.id, stale.positionId)
+        core.relocate(stale.id, DropTarget.BEFORE, sibling.id)
+        finish()
+
+        val rows = core.workspace(space).rows
+        assertEquals(
+            listOf(folder, second.id, first.id),
+            rows.filter { it.parentId.isEmpty() }.map { it.id },
+        )
+        assertEquals(
+            listOf(stale.id, sibling.id),
+            rows.filter { it.parentId == folder }.map { it.id },
+        )
+        assertTrue(tabs.isEmpty())
+    }
+
+    @Test
+    fun aRelativeMoveCannotRunFromALockedOrDifferentSpace() = window { finish ->
+        val space = side.spaceId
+        val other = core.createSpace("Travel")
+        val (first, second) = openTabs("first", "second")
+
+        moveRelative(other, Action.MOVE_UP, second.id, second.positionId)
+        drain()
+        assertEquals(listOf(first.id, second.id), core.workspace(space).rows.map { it.id })
+
+        moveRelative(space, Action.MOVE_UP, second.id, second.positionId)
+        core.lock()
+        finish()
+        core.unlock()
+
+        assertEquals(listOf(first.id, second.id), core.workspace(space).rows.map { it.id })
     }
 
     @Test

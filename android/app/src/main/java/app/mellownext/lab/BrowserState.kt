@@ -1466,6 +1466,11 @@ internal class BrowserState(
         accept(WindowEdit.PlaceRow(space, item, placement, anchor))
     }
 
+    fun moveRelative(space: String, action: Action, item: String, position: String) {
+        dismiss()
+        accept(WindowEdit.MoveRelative(space, action, item, position))
+    }
+
     fun mutate(block: Session.() -> Unit) {
         dismiss()
         queue { withContext(io) { core.block() } }

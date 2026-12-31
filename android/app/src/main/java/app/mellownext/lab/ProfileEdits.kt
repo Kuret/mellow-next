@@ -185,6 +185,18 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         }
     }
 
+    class MoveRelative(
+        private val source: String,
+        private val action: Action,
+        private val item: String,
+        private val position: String,
+    ) : WindowEdit(source) {
+        override fun write(core: Session): String {
+            core.moveRelative(action, item, position, source)
+            return item
+        }
+    }
+
     class PlaceTabs(
         private val source: String,
         tabs: List<TabPick>,

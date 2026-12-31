@@ -1733,6 +1733,51 @@ class MobileWindowTest {
     }
 
     @Test
+    fun relativeMenuMovesRejectATabThatMovedWhileTheMenuWasOpen() = window {
+        val space = side.spaceId
+        val folder = side.rows.single { it.title == "Inspiration" }.id
+        val almanac = side.rows.single { it.title == "The Web Almanac" }.id
+        val material = side.rows.single { it.title == "Material Design" }.id
+        val paper = side.rows.single { it.title == "The Paris Review" }.id
+        val docs = side.rows.single { it.title == "Firefox Source Docs" }.id
+        fun choose(id: String, option: String, change: () -> Unit) {
+            compose.runOnIdle { show(Card.Tab, id) }
+            compose.onNodeWithText(option).performScrollTo()
+            compose.runOnIdle {
+                change()
+                observe()
+            }
+            compose.onNodeWithText(option).performClick()
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertNotNull(message)
+                assertNull(sheet)
+                message = null
+            }
+        }
+
+        choose(paper, "Move up") { core.relocate(paper, DropTarget.INSIDE, folder) }
+        choose(docs, "Move down") { core.relocate(docs, DropTarget.BEFORE, paper) }
+
+        assertEquals(
+            listOf(almanac, material, docs, paper),
+            core.workspace(space).rows.filter { it.parentId == folder }.map { it.id },
+        )
+
+        compose.runOnIdle { show(Card.Tab, paper) }
+        compose.onNodeWithText("Move up").performScrollTo().performClick()
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertNull(message)
+            assertNull(sheet)
+        }
+        assertEquals(
+            listOf(almanac, material, paper, docs),
+            core.workspace(space).rows.filter { it.parentId == folder }.map { it.id },
+        )
+    }
+
+    @Test
     fun splitMenuRejectsStaleSplitsAndPartnersButAllowsTitleChanges() =
         window(factory = { Surface(it) }) {
             val mdn = side.rows.single { it.title == "MDN Web Docs" }.id
