@@ -26,8 +26,10 @@ class CheckSelection(unittest.TestCase):
             "scripts/windows-ladybird.py",
             "scripts/windows-ladybird.sha256",
             "crates/ladybird-browser/src/main.rs",
+            "crates/desktop/src/browser/installed_ladybird.rs",
         ]:
-            self.assertEqual(ci.checks([path]), {"ladybird"})
+            self.assertEqual(ci.checks([path]), {"ladybird", "windows"})
+        self.assertEqual(ci.checks(["crates/host/tests/ladybird_browser.rs"]), {"ladybird"})
         self.assertEqual(
             ci.checks(["crates/host/src/pipe.rs"]), ci.DESKTOP | {"ladybird"}
         )

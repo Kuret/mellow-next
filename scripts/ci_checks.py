@@ -12,13 +12,14 @@ SCOPE = (
     (
         (
             "crates/ladybird-browser/",
-            "crates/host/tests/ladybird_browser.rs",
+            "crates/desktop/src/browser/installed_ladybird.rs",
             "scripts/windows-ladybird.py",
             "scripts/windows-ladybird.sha256",
             "scripts/tests/test_windows_ladybird.py",
         ),
-        ("ladybird",),
+        ("ladybird", "windows"),
     ),
+    (("crates/host/tests/ladybird_browser.rs",), ("ladybird",)),
     (("crates/host/tests/",), ()),
     (
         ("crates/surface/", "crates/host/", "helpers/gecko/prefs.js"),
