@@ -18,6 +18,7 @@ class CheckSelection(unittest.TestCase):
         )
         self.assertEqual(ci.checks(["artwork/windows.rc"]), {"windows"})
         self.assertEqual(ci.checks(["scripts/windows-cross.sh"]), set())
+        self.assertEqual(ci.checks(["scripts/prepare-personal.sh"]), set())
         self.assertEqual(ci.checks(["docs/HARDWARE.md", "README.md"]), set())
 
     def test_optional_windows_engine(self):

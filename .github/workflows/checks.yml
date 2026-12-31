@@ -35,7 +35,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: python3 -m unittest discover -s scripts/tests -p test_ci_checks.py
+      - run: |
+          python3 -m unittest scripts.tests.test_ci_checks \
+            scripts.tests.test_windows_zip scripts.tests.test_prepare_personal
       - id: scope
         env:
           CHECKS: ${{ inputs.checks }}

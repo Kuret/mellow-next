@@ -90,6 +90,7 @@ SCOPE = (
             "scripts/cross-timing.py",
             "scripts/handoff_",
             "scripts/desktop-lab.",
+            "scripts/prepare-personal.sh",
             "scripts/test-swift.sh",
             "scripts/macos-",
             "scripts/check-macos.py",
