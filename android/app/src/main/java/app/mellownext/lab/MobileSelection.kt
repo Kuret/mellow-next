@@ -6,16 +6,18 @@ import app.mellownext.core.Row
 import app.mellownext.core.Sidebar
 import app.mellownext.core.TabPick
 
-internal fun Row.pick() = TabPick(id, positionId)
+internal fun Row.pick() = TabPick(id, positionId, gridId)
 
 internal data class TabBatch(val space: String, val tabs: List<TabPick>) {
     val ids = tabs.mapTo(mutableSetOf()) { it.id }
 
     fun current(side: Sidebar): Boolean {
         if (space != side.spaceId || side.locked) return false
-        val now =
-            (side.essentials + side.rows).filter { it.id in ids && !it.folder }.map { it.pick() }
-        return now == tabs
+        val now = (side.essentials + side.rows).filter { it.id in ids && !it.folder }
+        return now.size == tabs.size &&
+            tabs.indices.all {
+                now[it].id == tabs[it].id && now[it].positionId == tabs[it].positionId
+            }
     }
 }
 

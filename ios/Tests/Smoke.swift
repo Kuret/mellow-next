@@ -162,7 +162,7 @@ struct BindingSmoke {
     precondition(second.last?.id == selected.id)
     precondition(Set(original.map(\.id)).isDisjoint(with: second.map(\.id)))
     try meet("reopened")
-    let picks = second.reversed().map { TabPick(id: $0.id, positionId: $0.positionId) }
+    let picks = second.reversed().map(\.pick)
     let review = try peer.reviewClose(space: "", picks: picks)
     try peer.closeSelected(review: review)
     _ = settled("closed from Swift") { $0.rows.isEmpty }

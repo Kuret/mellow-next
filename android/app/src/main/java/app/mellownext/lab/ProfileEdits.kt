@@ -39,7 +39,7 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
     class CloseSelection(review: CloseReview) : WindowEdit(review.space) {
         private val confirmed =
             review.copy(
-                picks = review.picks.map { TabPick(it.id, it.positionId) },
+                picks = review.picks.map { it.copy() },
                 navigations = review.navigations.toList(),
                 title = "",
                 detail = "",
@@ -132,10 +132,9 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         private val title: String,
         tabs: List<TabPick>,
     ) : WindowEdit(source) {
-        private val picks = tabs.map { it.id to it.positionId }
+        private val picks = tabs.map { it.copy() }
 
-        override fun write(core: Session) =
-            core.folderWithTabs(source, parent, title, picks.map { TabPick(it.first, it.second) })
+        override fun write(core: Session) = core.folderWithTabs(source, parent, title, picks)
     }
 
     class SplitSelected(
@@ -143,10 +142,9 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         tabs: List<TabPick>,
         private val stacked: Boolean,
     ) : WindowEdit(source) {
-        private val picks = tabs.map { it.id to it.positionId }
+        private val picks = tabs.map { it.copy() }
 
-        override fun write(core: Session): String =
-            core.splitSelected(source, picks.map { TabPick(it.first, it.second) }, stacked)
+        override fun write(core: Session): String = core.splitSelected(source, picks, stacked)
     }
 
     class SplitAt(
@@ -156,18 +154,18 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         private val revision: String?,
         private val edge: SplitEdge,
     ) : WindowEdit(source) {
-        private val picks = tabs.map { it.id to it.positionId }
-        private val pane = target.id to target.positionId
+        private val picks = tabs.map { it.copy() }
+        private val pane = target.copy()
 
         override fun write(core: Session): String {
             core.splitAt(
                 source,
-                picks.map { TabPick(it.first, it.second) },
-                TabPick(pane.first, pane.second),
+                picks,
+                pane,
                 revision,
                 edge,
             )
-            return pane.first
+            return pane.id
         }
     }
 
@@ -175,11 +173,12 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         private val source: String,
         private val id: String,
         private val positionId: String,
+        private val gridId: String,
         private val placement: DropTarget,
         private val anchor: String,
     ) : WindowEdit(source) {
         override fun write(core: Session): String {
-            core.placeRow(id, positionId, source, placement, anchor)
+            core.placeSeenRow(id, positionId, gridId, source, placement, anchor)
             return id
         }
     }
@@ -190,11 +189,11 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         private val placement: DropTarget,
         private val anchor: String,
     ) : WindowEdit(source) {
-        private val picks = tabs.map { it.id to it.positionId }
+        private val picks = tabs.map { it.copy() }
 
         override fun write(core: Session): String {
-            core.placeTabs(source, picks.map { TabPick(it.first, it.second) }, placement, anchor)
-            return picks.first().first
+            core.placeTabs(source, picks, placement, anchor)
+            return picks.first().id
         }
     }
 

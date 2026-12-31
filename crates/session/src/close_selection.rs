@@ -33,6 +33,10 @@ impl Session {
         if tabs.len() < 2 {
             return Err(LabError::Tab);
         }
+        let mut picked = picks
+            .into_iter()
+            .map(|pick| Ok((pick.id.parse::<Id>().map_err(|_| LabError::Changed)?, pick)))
+            .collect::<Result<std::collections::BTreeMap<_, _>, LabError>>()?;
         let title = format!("Close {} tabs?", tabs.len());
         let detail = if self.paired {
             "These tabs will close on all linked devices. Choose “Reopen closed tab” to restore the group."
@@ -44,11 +48,8 @@ impl Session {
             space: space.to_string(),
             picks: tabs
                 .iter()
-                .map(|id| TabPick {
-                    id: id.to_string(),
-                    position_id: model.nodes[id].parent.revision.to_string(),
-                })
-                .collect(),
+                .map(|id| picked.remove(id).ok_or(LabError::Changed))
+                .collect::<Result<_, _>>()?,
             navigations: revisions(model, &tabs),
             title,
             detail: detail.into(),

@@ -442,6 +442,7 @@ func exerciseBrowser() async throws {
   try await exerciseQueuedRename()
   try await exerciseNewTabSpace()
   try await exerciseTabPositions()
+  try await exerciseSeenSplits()
   try await exerciseInPageHistory()
   try await exerciseSiteIcons()
   try await exercisePageLinks()
@@ -3564,7 +3565,7 @@ private func exerciseLateWrites() async throws {
     var review: AddressMove?
     if route == .move {
       let source = window.side.rows.first { $0.url == moved }!
-      window.sheet = .move(source.id)
+      openMove(source.id, in: window)
       window.reviewAddress(source.id, to: home)
       await window.drain()
       guard case .confirmMove(let request) = window.sheet else { fatalError("Missing review") }
@@ -3645,7 +3646,7 @@ private func exerciseAddressMoves() async throws {
   await ordinary.drain()
 
   func review() async -> AddressMove {
-    ordinary.sheet = .move(original.tab)
+    openMove(original.tab, in: ordinary)
     ordinary.reviewAddress(original.tab, to: space)
     await ordinary.drain()
     guard case .confirmMove(let request) = ordinary.sheet else { fatalError("Missing review") }
@@ -3676,7 +3677,7 @@ private func exerciseAddressMoves() async throws {
   precondition(isolated.pages.isEmpty && isolated.side.rows.count == 1)
   let copy = isolated.side.rows[0]
   precondition(copy.url == address && copy.id != original.tab && copy.title != "Journal")
-  isolated.sheet = .move(copy.id)
+  openMove(copy.id, in: isolated)
   isolated.reviewAddress(copy.id, to: ordinary.side.spaceId)
   await isolated.drain()
   guard case .confirmMove(let back) = isolated.sheet else { fatalError("Missing return review") }
@@ -3692,7 +3693,7 @@ private func exerciseAddressMoves() async throws {
   let secret = Browsing(session: protectedSession)
   let protectedID = protectedSession.partitionId()!
   let homeTab = ordinary.side.rows[0].id
-  ordinary.sheet = .move(homeTab)
+  openMove(homeTab, in: ordinary)
   ordinary.reviewAddress(homeTab, to: protectedID)
   await ordinary.drain()
   guard case .confirmMove(let into) = ordinary.sheet else { fatalError("Missing protected review") }
@@ -3704,7 +3705,7 @@ private func exerciseAddressMoves() async throws {
   precondition(ordinary.side.rows.isEmpty && ordinary.active === original)
   precondition(secret.side.rows.count == 1 && secret.pages.isEmpty)
   let privateTab = secret.side.rows[0].id
-  secret.sheet = .move(privateTab)
+  openMove(privateTab, in: secret)
   secret.reviewAddress(privateTab, to: space)
   await secret.drain()
   guard case .confirmMove(let through) = secret.sheet else { fatalError("Missing isolated review") }
@@ -3716,7 +3717,7 @@ private func exerciseAddressMoves() async throws {
   precondition(isolated.pages.isEmpty && isolated.side.rows.count == 1)
   let newCopy = isolated.side.rows[0]
   precondition(newCopy.id != privateTab && newCopy.url == address)
-  isolated.sheet = .move(newCopy.id)
+  openMove(newCopy.id, in: isolated)
   isolated.reviewAddress(newCopy.id, to: protectedID)
   await isolated.drain()
   guard case .confirmMove(let stale) = isolated.sheet else { fatalError("Missing review") }
@@ -4146,6 +4147,81 @@ private func exerciseUploadReview() async throws {
   precondition(!FileManager.default.fileExists(atPath: shared.path))
   precondition(FileManager.default.fileExists(atPath: original.path))
 }
+@MainActor
+private func openMove(_ id: String, in window: Browsing) {
+  window.sheet = .move(TabPickup(window.side.item(id)!, in: window.side.spaceId))
+}
+
+/// A split made after pickup survives a move that would take a tab out of it.
+/// The same moves work for a split the user saw.
+@MainActor
+private func exerciseSeenSplits() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let home = browser.side.spaceId
+  let work = try session.createSpace(title: "Work")
+  let folder = try session.perform(action: .newFolder, selected: work, value: "Trips")
+  let near = try session.perform(action: .newFolder, selected: home, value: "Nearby")
+  let a = try session.openUrl(space: home, url: "https://lake.test/a").id
+  let b = try session.openUrl(space: home, url: "https://lake.test/b").id
+  let tile = try session.openUrl(space: home, url: "https://lake.test/tile").id
+  try session.relocate(item: tile, placement: .essentials, anchor: "")
+  browser.refresh()
+
+  let trips = session.workspace(space: work).item(folder)!
+  let early = TabPickup(browser.side.item(a)!, in: home)
+  browser.mark(browser.side.item(a)!)
+  let marked = browser.selectionPickup!
+  browser.resetSelection()
+  precondition(early.originalGrid.isEmpty && marked.picks.count == 1)
+  // Split in the core to stand in for another device. The position stays the
+  // same, so only the split identity can reject these moves.
+  try session.splitTabs(first: a, second: b, stacked: false)
+  let grid = session.layout(tab: a)!
+  precondition(session.workspace(space: home).item(a)?.positionId == early.originalPosition)
+  let moves: [@MainActor () -> Void] = [
+    { browser.move(early, .space, work) },
+    { browser.move(early, to: trips, in: work) },
+    { browser.move(early, .essentials) },
+    { browser.place(early, .before, tile) },
+    { browser.place(marked, .after, tile) },
+  ]
+  for move in moves {
+    browser.message = nil
+    move()
+    await browser.drain()
+    precondition(browser.message != nil)
+    precondition(session.layout(tab: a)?.gridId == grid.gridId)
+    precondition(session.layout(tab: a)?.revision == grid.revision)
+    precondition(browser.side.item(a)?.positionId == early.originalPosition)
+    precondition(session.workspace(space: work).rows.map(\.id) == [folder])
+    precondition(browser.side.essentials.map(\.id) == [tile])
+  }
+
+  // Moves that keep the split together still work with the old pickup.
+  browser.message = nil
+  browser.place(early, .inside, near)
+  await browser.drain()
+  precondition(browser.message == nil && browser.side.item(a)?.parentId == near)
+  precondition(session.layout(tab: a)?.gridId == grid.gridId)
+
+  // A later swap keeps the split's identity. The user can still take the tab out.
+  let seen = TabPickup(browser.side.item(a)!, in: home)
+  precondition(seen.originalGrid == grid.gridId)
+  let current = session.layout(tab: a)!
+  browser.swapPane(current, tab: a)
+  await browser.drain()
+  precondition(browser.message == nil && session.layout(tab: a)?.revision != current.revision)
+  browser.move(seen, to: trips, in: work)
+  await browser.drain()
+  precondition(browser.message == nil && session.layout(tab: b) == nil)
+  precondition(session.workspace(space: work).item(a)?.parentId == folder)
+  precondition(browser.side.item(b) != nil)
+}
+
 @MainActor
 private func exerciseTabPositions() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

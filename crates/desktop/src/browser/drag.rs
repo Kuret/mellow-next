@@ -1,11 +1,58 @@
 use super::*;
-use mellow_session::{SplitEdge, TabPick, split_edge};
+use mellow_session::{LabError, SplitEdge, TabPick, split_edge};
 use std::{cell::Cell, rc::Rc};
+
+/// What a row showed when a drag picked it up or its menu opened.
+#[derive(Clone, Debug)]
+pub(super) struct Pickup {
+    id: String,
+    position: String,
+    grid: String,
+    space: String,
+}
+
+impl Pickup {
+    pub fn of(row: &Row, space: &str) -> Self {
+        Self {
+            id: row.id.clone(),
+            position: row.position_id.clone(),
+            grid: row.grid_id.clone(),
+            space: space.into(),
+        }
+    }
+
+    pub fn is(&self, id: &str) -> bool {
+        self.id == id
+    }
+
+    pub fn in_space(&self, space: &str) -> bool {
+        self.space == space
+    }
+
+    /// The row cannot leave a split that appeared after the pickup. It can
+    /// still be reordered, and it can leave a split that was on screen.
+    pub fn place(
+        &self,
+        core: &Session,
+        placement: DropTarget,
+        anchor: &str,
+    ) -> Result<(), LabError> {
+        core.place_seen_row(
+            self.id.clone(),
+            self.position.clone(),
+            self.grid.clone(),
+            self.space.clone(),
+            placement,
+            anchor.into(),
+        )
+    }
+}
 
 #[derive(Clone)]
 struct Drag {
     id: String,
     position: String,
+    grid: String,
     batch: Option<Arc<selection::Batch>>,
     source: std::sync::Weak<Session>,
     space: String,
@@ -29,9 +76,12 @@ impl Drag {
             return Op::PlaceSelected(set.clone(), placement, anchor.into());
         }
         Op::Place {
-            id: self.id.clone(),
-            position: self.position.clone(),
-            space: self.space.clone(),
+            seen: Pickup {
+                id: self.id.clone(),
+                position: self.position.clone(),
+                grid: self.grid.clone(),
+                space: self.space.clone(),
+            },
             placement,
             anchor: anchor.to_owned(),
         }
@@ -127,6 +177,7 @@ impl Browser {
                 Drag {
                     id: id.clone(),
                     position: row.position_id.clone(),
+                    grid: row.grid_id.clone(),
                     space: self.sidebar.space_id.clone(),
                     title: batch
                         .as_ref()
@@ -218,6 +269,7 @@ impl Drag {
                 vec![TabPick {
                     id: self.id.clone(),
                     position_id: self.position.clone(),
+                    grid_id: self.grid.clone(),
                 }]
             })
     }
@@ -312,7 +364,55 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::{DropTarget, placement, point, px, rect};
+    use super::{DropTarget, LabError, Pickup, Session, placement, point, px, rect};
+
+    #[test]
+    fn a_pickup_keeps_a_tab_in_a_split_made_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let work = core.create_space("Work".into()).unwrap();
+        let [a, b, c] = ["a", "b", "c"].map(|name| {
+            core.open_url(String::new(), format!("https://{name}.test/"))
+                .unwrap()
+                .id
+        });
+        let pick = |id: &str| {
+            let side = core.sidebar();
+            let row = side.rows.iter().find(|row| row.id == id).unwrap();
+            Pickup::of(row, &side.space_id)
+        };
+
+        // The menu opened, or the drag began, before another device split the tab.
+        let early = pick(&a);
+        core.split_tabs(a.clone(), b.clone(), false).unwrap();
+        for (to, anchor) in [
+            (DropTarget::Space, work.as_str()),
+            (DropTarget::Essentials, ""),
+        ] {
+            assert!(matches!(
+                early.place(&core, to, anchor),
+                Err(LabError::Changed)
+            ));
+        }
+        assert_eq!(core.layout(a.clone()).unwrap().panes.len(), 2);
+        assert!(core.workspace(work.clone()).rows.is_empty());
+
+        // A reorder keeps the split together, so it still goes through.
+        early.place(&core, DropTarget::After, &c).unwrap();
+        assert_eq!(core.layout(a.clone()).unwrap().panes.len(), 2);
+
+        // The user saw this split and can take the tab out of it.
+        pick(&a).place(&core, DropTarget::Space, &work).unwrap();
+        assert!(core.layout(b).is_none());
+
+        // An ordinary tab moves as before.
+        pick(&c).place(&core, DropTarget::Space, &work).unwrap();
+        let moved = core.workspace(work).rows;
+        assert_eq!(moved.len(), 2);
+        assert!(moved.iter().any(|row| row.id == a));
+        assert!(moved.iter().any(|row| row.id == c));
+    }
+
     #[test]
     fn drag_into_a_folder_or_reorder_before_and_after_it() {
         let b = rect(10., 110., 212., 34.);

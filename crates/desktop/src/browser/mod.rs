@@ -149,6 +149,8 @@ pub struct Browser {
     field: input::Field,
     composition: preedit::Composition,
     menu: Option<(Panel, Pos)>,
+    /// The row behind an open tab menu, as it looked when the menu opened.
+    lifted: Option<drag::Pickup>,
     /// The highlighted menu row. Sync can move or remove rows while a menu
     /// is open, so this follows the row instead of its place in the list.
     pointer: choice::Choice,
@@ -292,6 +294,7 @@ impl Browser {
             field: input::Field::default(),
             composition: Default::default(),
             menu: None,
+            lifted: None,
             pointer: Default::default(),
             choice: Default::default(),
             choice_scroll: ScrollHandle::new(),
@@ -1084,6 +1087,12 @@ impl Browser {
         self.dismiss();
         let entries = self.items(&panel);
         self.pointer.pick(&entries, 0);
+        self.lifted = match &panel {
+            Panel::Tab(id) | Panel::Move(id) => self
+                .row(id)
+                .map(|row| drag::Pickup::of(row, &self.sidebar.space_id)),
+            _ => None,
+        };
         self.menu = Some((panel, at));
     }
 }

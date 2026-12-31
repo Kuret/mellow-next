@@ -8,7 +8,11 @@ extension Browsing {
   }
 
   func reviewAddress(_ tab: String, to target: String) {
-    guard sheet == .move(tab) || sheet == .unfinished else { return }
+    switch sheet {
+    case .move(let pickup) where pickup.source == tab: break
+    case .unfinished: break
+    default: return
+    }
     let previous = sheet
     write({ try $0.reviewAddressMove(tab: tab, target: target) }) { [weak self] request in
       guard let self, sheet == previous else { return }

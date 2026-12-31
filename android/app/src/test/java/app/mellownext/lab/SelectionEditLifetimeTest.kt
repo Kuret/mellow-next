@@ -93,6 +93,28 @@ class SelectionEditLifetimeTest {
     }
 
     @Test
+    fun finishingKeepsASplitCreatedWhileACrossSpaceMoveWaited() = window { finish ->
+        val source = side.spaceId
+        val destination = core.createSpace("Travel")
+        val (moved, companion) = openTabs("moved", "companion")
+        assertNull(core.layout(moved.id))
+        move(moved, source, DropTarget.SPACE, destination)
+        assertTrue(core.workspace(destination).rows.isEmpty())
+
+        // Apply the layout edit directly to model a peer edit that has already arrived.
+        core.splitTabs(moved.id, companion.id, false)
+        val layout = checkNotNull(core.layout(moved.id))
+        val movedRow = core.workspace(source).rows.single { it.id == moved.id }
+        assertEquals(moved.positionId, movedRow.positionId)
+        finish()
+
+        assertEquals(layout, core.layout(moved.id))
+        assertEquals(layout.gridId, core.layout(companion.id)?.gridId)
+        assertEquals(listOf(moved.id, companion.id), core.workspace(source).rows.map { it.id })
+        assertTrue(core.workspace(destination).rows.isEmpty())
+    }
+
+    @Test
     fun finishingRejectsMenuMovesIfTheirSourcesMoved() = window { finish ->
         val space = side.spaceId
         val other = core.createSpace("Travel")

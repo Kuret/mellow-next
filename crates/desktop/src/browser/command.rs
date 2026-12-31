@@ -124,9 +124,7 @@ pub(super) enum Op {
     SplitSelected(Arc<selection::Batch>, bool),
     Move(String, DropTarget, String),
     Place {
-        id: String,
-        position: String,
-        space: String,
+        seen: drag::Pickup,
         placement: DropTarget,
         anchor: String,
     },
@@ -425,6 +423,10 @@ impl Browser {
         self.focus.focus(w, cx);
         self.cancel_question();
         self.cancel_picker();
+        // A move from a tab's menu uses what the row showed when it opened.
+        let lifted = self.lifted.take().filter(
+            |seen| matches!(&self.menu, Some((Panel::Tab(id) | Panel::Move(id), _)) if seen.is(id)),
+        );
         self.menu = None;
         cx.stop_propagation();
         if self.gate.is_some() {
@@ -520,7 +522,15 @@ impl Browser {
                 self.preview_reload(self.url(), cx);
             }
             Op::Sheet(kind) => self.show_editor(kind, w, cx),
-            Op::Menu(panel) => self.popup(panel, at),
+            Op::Menu(panel) => {
+                // “Move to…” continues the gesture that opened the tab's menu.
+                let same = matches!(&panel, Panel::Tab(id) | Panel::Move(id)
+                    if lifted.as_ref().is_some_and(|seen| seen.is(id)));
+                self.popup(panel, at);
+                if same {
+                    self.lifted = lifted;
+                }
+            }
             Op::Update(action) => self.update_release(action, at, cx),
             Op::StartChecks | Op::CancelChecks => {
                 if matches!(op, Op::StartChecks) {
@@ -703,19 +713,14 @@ impl Browser {
             Op::PlaceSelected(set, target, anchor) => self.move_selected(&set, target, anchor, cx),
             Op::SplitSelected(set, stacked) => self.split_selected(&set, stacked, cx),
             Op::Place {
-                id,
-                position,
-                space,
+                seen,
                 placement,
                 anchor,
             } => {
-                if space != self.sidebar.space_id {
+                if !seen.in_space(&self.sidebar.space_id) {
                     return;
                 }
-                match self
-                    .core
-                    .place_row(id, position, space, placement, anchor.clone())
-                {
+                match seen.place(&self.core, placement, &anchor) {
                     Ok(()) if matches!(placement, DropTarget::Inside) => {
                         self.closed.remove(&anchor);
                         self.tab_list.invalidate();
@@ -726,7 +731,11 @@ impl Browser {
                 self.update_side(cx);
             }
             Op::Move(id, kind, anchor) => {
-                if let Err(e) = self.core.relocate(id, kind, anchor) {
+                let result = match lifted.filter(|seen| seen.is(&id)) {
+                    Some(seen) => seen.place(&self.core, kind, &anchor),
+                    None => self.core.relocate(id, kind, anchor),
+                };
+                if let Err(e) = result {
                     self.tell(e.to_string());
                 }
                 self.update_side(cx);

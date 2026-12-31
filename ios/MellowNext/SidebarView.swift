@@ -93,6 +93,7 @@ private struct SelectedCommands: View {
 private struct TabCommands: View {
   let browser: Browsing
   let item: Row
+  let space: String
   let essential: Bool
   var body: some View {
     if browser.marked.contains(item.id), let group = browser.selectionPickup {
@@ -116,11 +117,8 @@ private struct TabCommands: View {
       Button(
         essential ? "Remove from Essentials" : "Add to Essentials", systemImage: "square.grid.2x2"
       ) {
-        let home = browser.side.spaceId
-        browser.write { [item, essential] core in
-          try core.relocate(
-            item: item.id, placement: essential ? .space : .essentials, anchor: home)
-        }
+        browser.move(
+          TabPickup(item, in: space), essential ? .space : .essentials, essential ? space : "")
       }
       EngineChoice(browser: browser, action: .tabEngine, target: item.id, value: item.tabEngine)
       TabMediaControl(browser: browser, id: item.id)
@@ -144,7 +142,9 @@ private struct TabCommands: View {
         }
       }
     }
-    Button("Move to…", systemImage: "folder") { browser.sheet = .move(item.id) }
+    Button("Move to…", systemImage: "folder") {
+      browser.sheet = .move(TabPickup(item, in: space))
+    }
     Menu("Reorder", systemImage: "arrow.up.arrow.down") {
       Button("Move up", systemImage: "arrow.up") { browser.edit(.moveUp, item.id) }
       Button("Move down", systemImage: "arrow.down") { browser.edit(.moveDown, item.id) }
@@ -241,7 +241,9 @@ private struct SpaceList: View {
     .buttonStyle(.plain)
     .accessibilityValue(state(item))
     .accessibilityAddTraits(selected ? .isSelected : [])
-    .contextMenu { TabCommands(browser: browser, item: item, essential: false) }
+    .contextMenu {
+      TabCommands(browser: browser, item: item, space: side.spaceId, essential: false)
+    }
     .modifier(TabDrag(browser: browser, item: item, space: side.spaceId, tile: false))
   }
 
@@ -272,7 +274,9 @@ private struct SpaceList: View {
               }.buttonStyle(.plain).accessibilityLabel(item.title)
                 .accessibilityValue(state(item))
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .contextMenu { TabCommands(browser: browser, item: item, essential: true) }
+                .contextMenu {
+                  TabCommands(browser: browser, item: item, space: side.spaceId, essential: true)
+                }
                 .modifier(
                   TabDrag(
                     browser: browser, item: item, space: side.spaceId, tile: true))

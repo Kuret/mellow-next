@@ -711,32 +711,29 @@ struct BrowserPanels: View {
     }
   }
 
-  @ViewBuilder private func destinations(_ source: String) -> some View {
+  @ViewBuilder private func destinations(_ pickup: TabPickup) -> some View {
     List {
       if !chosen.isEmpty, let space = browser.side.spaces.first(where: { $0.id == chosen }) {
         Section(space.name) {
           Button("Move to this Space", systemImage: "arrow.up.right") {
-            place(source, in: space.id, folder: "")
+            browser.move(pickup, .space, space.id)
           }
-          let exclude =
-            browser.side.item(source).map {
-              TabPickup($0, in: browser.side.spaceId).excludes(in: browser.side)
-            } ?? []
+          let exclude = pickup.excludes(in: browser.side)
           let available = browser.session.workspace(space: space.id).rows.filter {
             $0.folder && !exclude.contains($0.id)
           }
           ForEach(available, id: \.id) { folder in
             Button(folder.title, systemImage: "folder") {
-              place(source, in: space.id, folder: folder.id)
+              browser.move(pickup, to: folder, in: space.id)
             }
             .padding(.leading, CGFloat(min(5, folder.depth)) * 13)
           }
         }
         Button("All Spaces", systemImage: "chevron.left") { chosen = "" }
       } else {
-        if let row = browser.side.item(source) {
+        if browser.side.item(pickup.source) != nil {
           NavigationLink {
-            TabPositionView(browser: browser, pickup: TabPickup(row, in: browser.side.spaceId))
+            TabPositionView(browser: browser, pickup: pickup)
           } label: {
             Label("Choose position…", systemImage: "arrow.up.arrow.down")
           }
@@ -744,13 +741,13 @@ struct BrowserPanels: View {
         ForEach(browser.side.spaces, id: \.id) { space in
           Button(space.name, systemImage: "square.stack.3d.up") { chosen = space.id }
         }
-        if browser.side.item(source)?.folder == false {
+        if browser.side.item(pickup.source)?.folder == false {
           let targets = browser.session.addressTargets()
           if !targets.isEmpty {
             Section("Move only the address") {
               ForEach(targets, id: \.id) { target in
                 Button(target.label, systemImage: target.symbol) {
-                  browser.reviewAddress(source, to: target.id)
+                  browser.reviewAddress(pickup.source, to: target.id)
                 }
               }
             }
@@ -800,15 +797,6 @@ struct BrowserPanels: View {
     }
   }
 
-  private func place(_ item: String, in space: String, folder: String) {
-    browser.write {
-      try $0.relocate(
-        item: item, placement: folder.isEmpty ? .space : .inside,
-        anchor: folder.isEmpty ? space : folder)
-    }
-    browser.sheet = nil
-  }
-
   private func split(_ id: String) -> some View {
     let other = browser.side.rows.filter { !$0.folder && !$0.split && $0.id != id }
     return List {
@@ -852,7 +840,7 @@ struct BrowserPanels: View {
     case .protections: ProtectionsView(browser: browser)
     case .copyLocal: LocalCopyPanel(browser: browser)
     case .importZen, .beforeImport: ZenPanel(browser: browser)
-    case .move(let id): destinations(id)
+    case .move(let pickup): destinations(pickup)
     case .position(let pickup, let inside):
       TabPositionView(browser: browser, pickup: pickup, inside: inside)
     case .confirmMove(let request): review(request)

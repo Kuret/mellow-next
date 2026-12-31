@@ -1429,13 +1429,15 @@ internal class BrowserState(
     }
 
     fun place(item: Row, space: String, placement: DropTarget, anchor: String) {
-        acceptPlacement(WindowEdit.PlaceRow(space, item.id, item.positionId, placement, anchor))
+        acceptPlacement(
+            WindowEdit.PlaceRow(space, item.id, item.positionId, item.gridId, placement, anchor)
+        )
     }
 
     // Menu moves keep the marked tabs and folded folders. observe() follows the selected page.
     fun move(item: Row, space: String, placement: DropTarget, anchor: String = "") {
         dismiss()
-        accept(WindowEdit.PlaceRow(space, item.id, item.positionId, placement, anchor))
+        accept(WindowEdit.PlaceRow(space, item.id, item.positionId, item.gridId, placement, anchor))
     }
 
     fun mutate(block: Session.() -> Unit) {

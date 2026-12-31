@@ -146,7 +146,7 @@ impl Session {
         placement: DropTarget,
         anchor: String,
     ) -> Result<(), LabError> {
-        self.place(item, placement, anchor, None)
+        self.place(item, placement, anchor, None, None)
     }
 
     /// The release of a drag or a precise placement uses the position seen
@@ -165,7 +165,106 @@ impl Session {
             placement,
             anchor,
             Some((expected, space_id(&source_space)?)),
+            None,
         )
+    }
+
+    /// Like `place_row`, but a tab does not leave a split the user never saw.
+    /// `grid_id` comes from the same row as `position_id`. Changes within that
+    /// split are harmless, and so is any move that keeps the split together.
+    pub fn place_seen_row(
+        &self,
+        item: String,
+        position_id: String,
+        grid_id: String,
+        source_space: String,
+        placement: DropTarget,
+        anchor: String,
+    ) -> Result<(), LabError> {
+        let expected = position_id.parse().map_err(|_| LabError::Changed)?;
+        let seen = SeenSplit::parse(&grid_id)?;
+        self.place(
+            item,
+            placement,
+            anchor,
+            Some((expected, space_id(&source_space)?)),
+            Some(seen),
+        )
+    }
+
+    /// The folder menu can name a folder in another Space. Validate both
+    /// ends together so a stale destination cannot leave the tab at its root.
+    pub fn place_seen_in_folder(
+        &self,
+        source: TabPick,
+        source_space: String,
+        destination_space: String,
+        folder: TabPick,
+    ) -> Result<(), LabError> {
+        self.require_unlocked()?;
+        let from = space_id(&source_space)?;
+        let to = space_id(&destination_space)?;
+        let id = source.id.parse().map_err(|_| LabError::Changed)?;
+        let target = folder.id.parse().map_err(|_| LabError::Changed)?;
+        let prior = source.position_id.parse().map_err(|_| LabError::Changed)?;
+        let expected: Id = folder.position_id.parse().map_err(|_| LabError::Changed)?;
+        let seen = SeenSplit::parse(&source.grid_id)?;
+        let at = Placement {
+            parent: Parent::Folder(target),
+            ..Placement::end(to)
+        };
+        let valid = |model: &Model| {
+            in_source(model, from, id)
+                && model.nodes[&id].parent.revision == prior
+                && model.space_of(target) == Some(to)
+                && model.nodes.get(&target).is_some_and(|node| {
+                    matches!(node.item, Item::Folder(_)) && node.parent.revision == expected
+                })
+        };
+        let snapshot = self.visible_snapshot();
+        let model = snapshot.model.as_ref().ok_or(LabError::Locked)?;
+        if !valid(model) {
+            return Err(LabError::Changed);
+        }
+        if model.children(at.parent).last() == Some(&id) {
+            return Ok(());
+        }
+        self.client
+            .edit_batch(|model, push| {
+                if !valid(model) || !seen.allows(model, id, prior, at) {
+                    return Err(LabError::Changed.into());
+                }
+                push(Command::Move { id, prior, at });
+                Ok(())
+            })
+            .map(|_| ())
+            .map_err(|error| error.downcast().unwrap_or(LabError::Destination))
+    }
+}
+
+/// The split a row showed when the user picked it up, if any.
+struct SeenSplit(Option<Id>);
+
+impl SeenSplit {
+    fn parse(value: &str) -> Result<Self, LabError> {
+        if value.is_empty() {
+            return Ok(Self(None));
+        }
+        let grid = value.parse().map_err(|_| LabError::Changed)?;
+        Ok(Self(Some(grid)))
+    }
+
+    /// Compare the split's identity, not its revision. A resize or a swap on
+    /// another device should not cancel a move out of a split the user saw.
+    fn allows(&self, model: &Model, id: Id, prior: Id, at: Placement) -> bool {
+        let unseen = model
+            .grids
+            .iter()
+            .any(|(grid, g)| Some(*grid) != self.0 && g.tree.contains(id));
+        !unseen
+            || !model
+                .preview_move(id, prior, at)
+                .is_ok_and(|preview| preview.separates_split)
     }
 }
 
@@ -176,6 +275,7 @@ impl Session {
         placement: DropTarget,
         anchor: String,
         origin: Option<(Id, Id)>,
+        seen: Option<SeenSplit>,
     ) -> Result<(), LabError> {
         let snap = self.visible_snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
@@ -203,13 +303,31 @@ impl Session {
                 return Ok(());
             }
         }
+        let prior = node.parent.revision;
+        // Check under the writer lock. A peer's split may have arrived after
+        // the snapshot above.
         self.client
-            .edit(Command::Move {
-                id,
-                prior: node.parent.revision,
-                at,
+            .edit_batch(|current, push| {
+                if let Some((_, space)) = origin
+                    && (!in_source(current, space, id)
+                        || current.nodes[&id].parent.revision != prior
+                        || destination(
+                            current,
+                            Some(space),
+                            &BTreeSet::from([id]),
+                            placement,
+                            &anchor,
+                        )? != at)
+                {
+                    return Err(LabError::Changed.into());
+                }
+                if seen.is_some_and(|split| !split.allows(current, id, prior, at)) {
+                    return Err(LabError::Changed.into());
+                }
+                push(Command::Move { id, prior, at });
+                Ok(())
             })
-            .map_err(|_| LabError::Destination)?;
+            .map_err(|error| error.downcast().unwrap_or(LabError::Destination))?;
         Ok(())
     }
 }
@@ -349,7 +467,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Action;
+    use crate::{Action, Row};
 
     #[test]
     fn editor_renames_use_the_opening_field_revision() {
@@ -480,6 +598,202 @@ mod tests {
         assert_eq!(current.title, "Kingfishers");
         assert_ne!(current.position_id, first.position_id);
         assert_eq!(s.client.snapshot().pending, count + 1);
+    }
+
+    #[test]
+    fn a_selected_folder_must_still_be_in_place_before_a_single_move() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let home = s.sidebar().space_id;
+        let work = s.create_space("Work".into()).unwrap();
+        let outer = s
+            .perform(Action::NewFolder, work.clone(), "Projects".into())
+            .unwrap();
+        let folder = s
+            .perform(Action::NewFolder, work.clone(), "Trips".into())
+            .unwrap();
+        let tab = s
+            .open_url(home.clone(), "https://lake.test/".into())
+            .unwrap()
+            .id;
+        let source = s.sidebar().rows.into_iter().find(|r| r.id == tab).unwrap();
+        let select = || {
+            let side = s.workspace(work.clone());
+            TabPick::from(side.rows.iter().find(|r| r.id == folder).unwrap())
+        };
+        let place = |target: &TabPick| {
+            s.place_seen_in_folder(
+                TabPick::from(&source),
+                home.clone(),
+                work.clone(),
+                target.clone(),
+            )
+        };
+        let db = rusqlite::Connection::open(s.files.database()).unwrap();
+        let journal_rows = || {
+            db.query_row("SELECT count(*) FROM journal", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        let reject = |target: &TabPick| {
+            let before = s.client.snapshot();
+            let count = journal_rows();
+            assert!(matches!(place(target), Err(LabError::Changed)));
+            let after = s.client.snapshot();
+            assert_eq!(after.model, before.model);
+            assert_eq!(after.pending, before.pending);
+            assert_eq!(journal_rows(), count);
+        };
+
+        // The folder moved, but its Space did not change.
+        let original = select();
+        s.relocate(folder.clone(), DropTarget::Inside, outer.clone())
+            .unwrap();
+        reject(&original);
+
+        // Moving an ancestor changes the Space without changing the folder revision.
+        let nested = select();
+        s.relocate(outer.clone(), DropTarget::Space, home.clone())
+            .unwrap();
+        reject(&nested);
+
+        s.relocate(outer, DropTarget::Space, work.clone()).unwrap();
+        let current = select();
+        s.perform(Action::Rename, folder.clone(), "Lakes".into())
+            .unwrap();
+        let count = journal_rows();
+        place(&current).unwrap();
+        assert_eq!(journal_rows(), count + 1);
+        let side = s.workspace(work.clone());
+        let placed = side.rows.iter().find(|r| r.id == tab).unwrap();
+        assert_eq!(placed.parent_id, folder);
+
+        // Choosing the current folder again is a no-op, not an empty edit.
+        let pending = s.client.snapshot().pending;
+        s.place_seen_in_folder(TabPick::from(placed), work.clone(), work.clone(), current)
+            .unwrap();
+        assert_eq!(s.workspace(work).rows, side.rows);
+        assert_eq!(journal_rows(), count + 1);
+        assert_eq!(s.client.snapshot().pending, pending);
+    }
+
+    fn place_seen(s: &Session, row: &Row, to: DropTarget, anchor: &str) -> Result<(), LabError> {
+        s.place_seen_row(
+            row.id.clone(),
+            row.position_id.clone(),
+            row.grid_id.clone(),
+            String::new(),
+            to,
+            anchor.into(),
+        )
+    }
+
+    fn row(s: &Session, id: &str) -> Row {
+        let rows = s.sidebar().rows;
+        rows.into_iter().find(|row| row.id == id).unwrap()
+    }
+
+    fn open(s: &Session, name: &str) -> String {
+        s.open_url(String::new(), format!("https://{name}.test/"))
+            .unwrap()
+            .id
+    }
+
+    #[test]
+    fn a_seen_row_does_not_leave_a_split_created_after_pickup() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let work = s.create_space("Work".into()).unwrap();
+        let [a, b] = ["a", "b"].map(|name| open(&s, name));
+        let seen = row(&s, &a);
+        assert!(seen.grid_id.is_empty());
+        s.split_tabs(a.clone(), b.clone(), false).unwrap();
+        // A split does not change the position, so that check cannot see it.
+        assert_eq!(row(&s, &a).position_id, seen.position_id);
+
+        let before = s.client.snapshot();
+        for (to, anchor) in [
+            (DropTarget::Space, work.as_str()),
+            (DropTarget::Essentials, ""),
+        ] {
+            assert!(matches!(
+                place_seen(&s, &seen, to, anchor),
+                Err(LabError::Changed)
+            ));
+        }
+        let after = s.client.snapshot();
+        assert_eq!(after.model, before.model);
+        assert_eq!(after.pending, before.pending);
+
+        // Existing callers keep their behavior until they pass the split.
+        s.place_row(
+            a.clone(),
+            seen.position_id,
+            String::new(),
+            DropTarget::Space,
+            work.clone(),
+        )
+        .unwrap();
+        assert!(s.layout(b).is_none());
+        assert_eq!(s.workspace(work).rows[0].id, a);
+    }
+
+    #[test]
+    fn a_seen_row_ignores_split_changes_that_the_move_would_not_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let home = s.sidebar().space_id;
+        let work = s.create_space("Work".into()).unwrap();
+        let folder = s.perform(Action::NewFolder, home, "Folder".into()).unwrap();
+        let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| open(&s, name));
+
+        // Reorders and folder moves keep even an unseen split together.
+        let seen = row(&s, &a);
+        s.split_tabs(a.clone(), b.clone(), false).unwrap();
+        let grid = s.layout(a.clone()).unwrap();
+        place_seen(&s, &seen, DropTarget::After, &b).unwrap();
+        let unseen = Row {
+            grid_id: String::new(),
+            ..row(&s, &a)
+        };
+        place_seen(&s, &unseen, DropTarget::Inside, &folder).unwrap();
+        assert_eq!(row(&s, &a).parent_id, folder);
+        assert_eq!(s.layout(a.clone()).unwrap().revision, grid.revision);
+
+        // The user saw this split. A resize and a new pane do not matter.
+        let seen = row(&s, &a);
+        assert_eq!(seen.grid_id, grid.grid_id);
+        s.set_divider(
+            grid.grid_id,
+            grid.revision,
+            grid.dividers[0].id.clone(),
+            35,
+            false,
+        )
+        .unwrap();
+        s.split_tabs(b.clone(), c.clone(), true).unwrap();
+        place_seen(&s, &seen, DropTarget::Space, &work).unwrap();
+        assert!(s.layout(a).is_none());
+        let rest = s.layout(b.clone()).unwrap();
+        assert_eq!(rest.panes.len(), 2);
+
+        // Nor does it matter if the split is already gone.
+        let seen = row(&s, &b);
+        s.remove_split(rest.grid_id, rest.revision).unwrap();
+        place_seen(&s, &seen, DropTarget::Space, &work).unwrap();
+
+        // A different split with the same tabs is still a new layout.
+        s.split_tabs(c.clone(), d.clone(), false).unwrap();
+        let seen = row(&s, &c);
+        let old = s.layout(c.clone()).unwrap();
+        s.remove_split(old.grid_id, old.revision).unwrap();
+        s.split_tabs(c.clone(), d, false).unwrap();
+        assert!(matches!(
+            place_seen(&s, &seen, DropTarget::Space, &work),
+            Err(LabError::Changed)
+        ));
+        assert_eq!(s.layout(c).unwrap().panes.len(), 2);
     }
 
     #[test]

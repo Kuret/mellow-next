@@ -6,7 +6,6 @@ import app.mellownext.core.Layout
 import app.mellownext.core.LiveDocument
 import app.mellownext.core.Session
 import app.mellownext.core.Sidebar
-import app.mellownext.core.TabPick
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -130,7 +129,7 @@ class SpaceInteropTest {
         }
         checkSplit(emptyList())
         apple.expect("offline")
-        val picks = writer.sidebar().rows.reversed().map { TabPick(it.id, it.positionId) }
+        val picks = writer.sidebar().rows.reversed().map { it.pick() }
         writer.closeSelected(writer.reviewClose("", picks))
         waitFor("close from Kotlin") {
             listOf(writer, viewer).all { session -> synced(session) { it.rows.isEmpty() } }
@@ -152,7 +151,7 @@ class SpaceInteropTest {
         apple.proceed()
         apple.expect("restored-again")
 
-        val again = writer.sidebar().rows.map { TabPick(it.id, it.positionId) }
+        val again = writer.sidebar().rows.map { it.pick() }
         writer.closeSelected(writer.reviewClose("", again))
         waitFor("third close") {
             listOf(writer, viewer).all { session -> synced(session) { it.rows.isEmpty() } }

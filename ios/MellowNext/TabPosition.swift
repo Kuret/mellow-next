@@ -5,6 +5,7 @@ import Foundation
 struct TabPickup: Hashable, Sendable {
   let source: String
   let originalPosition: String
+  let originalGrid: String
   let space: String
   let folder: Bool
   let token = UUID()
@@ -16,6 +17,7 @@ struct TabPickup: Hashable, Sendable {
     self.revision = revision
     source = row.id
     originalPosition = row.positionId
+    originalGrid = row.gridId
     self.space = space
     folder = row.folder
   }
@@ -25,14 +27,21 @@ struct TabPickup: Hashable, Sendable {
     else { return false }
     if picks.isEmpty { return true }
     let selected = Set(picks.map { $0.id })
-    return (side.essentials + side.rows).filter { !$0.folder && selected.contains($0.id) }.map {
-      $0.pick
-    } == picks
+    let rows = (side.essentials + side.rows).filter { !$0.folder && selected.contains($0.id) }
+    // A changed split matters only if this destination would break it.
+    return rows.elementsEqual(picks) { $0.id == $1.id && $0.positionId == $1.positionId }
   }
 
   var tabs: [TabPick] {
     if folder { return [] }
-    return picks.isEmpty ? [TabPick(id: source, positionId: originalPosition)] : picks
+    return picks.isEmpty ? [TabPick(id: source, positionId: originalPosition, gridId: originalGrid)] : picks
+  }
+
+  // The core compares the position and split from pickup with the current ones.
+  func place(in core: Session, _ placement: DropTarget, _ anchor: String) throws {
+    try core.placeSeenRow(
+      item: source, positionId: originalPosition, gridId: originalGrid, sourceSpace: space,
+      placement: placement, anchor: anchor)
   }
 
   func excludes(in side: Sidebar) -> Set<String> {
@@ -96,7 +105,7 @@ struct TabDragSession {
 }
 
 extension Row {
-  var pick: TabPick { TabPick(id: id, positionId: positionId) }
+  var pick: TabPick { TabPick(id: id, positionId: positionId, gridId: gridId) }
 }
 
 extension Browsing {
@@ -210,6 +219,21 @@ extension Browsing {
     }
   }
 
+  // Menu moves keep the marked tabs and folded folders.
+  func move(_ pickup: TabPickup, _ placement: DropTarget, _ anchor: String = "") {
+    sheet = nil
+    write { core in try pickup.place(in: core, placement, anchor) }
+  }
+
+  func move(_ pickup: TabPickup, to folder: Row, in space: String) {
+    sheet = nil
+    write { core in
+      try core.placeSeenInFolder(
+        source: TabPick(id: pickup.source, positionId: pickup.originalPosition, gridId: pickup.originalGrid),
+        sourceSpace: pickup.space, destinationSpace: space, folder: folder.pick)
+    }
+  }
+
   func place(_ pickup: TabPickup, _ placement: DropTarget, _ anchor: String) {
     guard pickup.current(in: side), !pickup.excludes(in: side).contains(anchor),
       side.item(anchor) != nil
@@ -221,10 +245,8 @@ extension Browsing {
       parent = side.item(id)?.parentId
     }
     write({ core in
-      if pickup.picks.isEmpty {
-        try core.placeRow(
-          item: pickup.source, positionId: pickup.originalPosition, sourceSpace: pickup.space,
-          placement: placement, anchor: anchor)
+      if pickup.picks.count < 2 {
+        try pickup.place(in: core, placement, anchor)
       } else {
         try core.placeTabs(
           sourceSpace: pickup.space, picks: pickup.picks, placement: placement, anchor: anchor)

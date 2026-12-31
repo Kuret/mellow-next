@@ -1,4 +1,4 @@
-use super::{DropTarget, destination, in_source, name};
+use super::{DropTarget, SeenSplit, destination, in_source, name};
 use crate::{LabError, Row, Session, navigation::space_id};
 use mellow_model::{Command, Id, Item, Model, Parent, Placement};
 use std::collections::BTreeSet;
@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 pub struct TabPick {
     pub id: String,
     pub position_id: String,
+    /// Empty when the tab had no split at pickup. A divider edit keeps the ID.
+    pub grid_id: String,
 }
 
 impl From<&Row> for TabPick {
@@ -15,6 +17,7 @@ impl From<&Row> for TabPick {
         Self {
             id: row.id.clone(),
             position_id: row.position_id.clone(),
+            grid_id: row.grid_id.clone(),
         }
     }
 }
@@ -106,10 +109,20 @@ impl Session {
             return Ok(());
         }
 
+        let layouts = picks
+            .iter()
+            .map(|pick| {
+                let id = pick.id.parse().map_err(|_| LabError::Tab)?;
+                Ok((id, SeenSplit::parse(&pick.grid_id)?))
+            })
+            .collect::<Result<Vec<_>, LabError>>()?;
         self.client
             .edit_batch(|current, push| {
                 if ordered_tabs(current, source, &picks)? != tabs
                     || destination(current, Some(source), &moving, placement, &anchor)? != at
+                    || layouts.iter().any(|(id, seen)| {
+                        !seen.allows(current, *id, current.nodes[id].parent.revision, at)
+                    })
                 {
                     return Err(LabError::Changed.into());
                 }
@@ -180,7 +193,10 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Action, Sidebar};
+    use crate::{
+        Action, Sidebar,
+        peers::{paired, wait_for},
+    };
     fn populate(session: &Session) -> Sidebar {
         for slug in ["one", "two", "three", "four", "five"] {
             session
@@ -270,6 +286,80 @@ mod tests {
             order(&reopened),
             [id(0), parent, nested, id(1), id(3), id(2), id(4)]
         );
+    }
+
+    #[test]
+    fn a_batch_cannot_leave_a_split_created_by_a_peer_after_pickup() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_runtime, task, mover, peer) = paired(dir.path());
+        let work = mover.create_space("Work".into()).unwrap();
+        let initial = populate(&mover);
+        let id = |i: usize| initial.rows[i].id.clone();
+        let tile = id(4);
+        mover
+            .relocate(tile.clone(), DropTarget::Essentials, String::new())
+            .unwrap();
+        wait_for("the source rows and the Essentials tile", || {
+            peer.sidebar().essentials.iter().any(|row| row.id == tile)
+        });
+
+        let seen = mover.sidebar();
+        let picks = picked(&seen, &[1, 0]);
+        assert!(picks.iter().all(|pick| pick.grid_id.is_empty()));
+
+        peer.split_tabs(id(1), id(2), false).unwrap();
+        wait_for("the new split on the moving peer", || {
+            mover.layout(id(1)).is_some() && mover.sidebar().pending == 0
+        });
+        let current = mover.sidebar();
+        for (now, before) in picked(&current, &[1, 0]).iter().zip(&picks) {
+            assert_eq!(now.position_id, before.position_id);
+        }
+
+        let place = |pickup: &Sidebar, to, anchor: &str| {
+            mover.place_tabs(
+                seen.space_id.clone(),
+                picked(pickup, &[1, 0]),
+                to,
+                anchor.into(),
+            )
+        };
+        let before = mover.client.snapshot();
+        for (to, anchor) in [
+            (DropTarget::Space, work.as_str()),
+            (DropTarget::Essentials, ""),
+            (DropTarget::Before, tile.as_str()),
+        ] {
+            assert!(matches!(place(&seen, to, anchor), Err(LabError::Changed)));
+        }
+        let after = mover.client.snapshot();
+        assert_eq!(after.model, before.model);
+        assert_eq!(after.pending, before.pending);
+
+        let layout = peer.layout(id(1)).unwrap();
+        peer.set_divider(
+            layout.grid_id.clone(),
+            layout.revision.clone(),
+            layout.dividers[0].id.clone(),
+            35,
+            false,
+        )
+        .unwrap();
+        wait_for("the peer's resize", || {
+            mover
+                .layout(id(1))
+                .is_some_and(|now| now.revision != layout.revision)
+        });
+        place(&current, DropTarget::Space, &work).unwrap();
+        let moved: Vec<_> = mover
+            .workspace(work)
+            .rows
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(moved, [id(0), id(1)]);
+        assert!(mover.layout(id(2)).is_none());
+        task.abort();
     }
 
     #[test]
