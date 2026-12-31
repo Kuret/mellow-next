@@ -65,11 +65,16 @@ fn start() -> Result<(Server, u16)> {
         .stderr(Stdio::null());
     #[cfg(all(feature = "fixture-log", debug_assertions))]
     command.stderr(Stdio::inherit());
+    // Both processes inherit this preview's private working directory.
+    // Ladybird adds /webdriver/session_<pid>_<uuid> to its runtime path,
+    // which otherwise exceeds sockaddr_un.sun_path in normal Windows TEMP
+    // directories. The profile path and TMP stay absolute.
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         // CREATE_NO_WINDOW. The driver stays in the renderer's job.
         command
+            .env("TEMP", ".")
             .arg("--force-cpu-painting")
             .creation_flags(0x0800_0000);
     }
@@ -77,7 +82,9 @@ fn start() -> Result<(Server, u16)> {
     {
         use rustix::process;
         use std::os::unix::process::CommandExt;
-        command.env("QT_QPA_PLATFORM", "offscreen");
+        command
+            .env("XDG_RUNTIME_DIR", "/proc/self/cwd")
+            .env("QT_QPA_PLATFORM", "offscreen");
         let parent = process::getpid();
         // SAFETY: Only direct, allocation-free syscalls run after fork.
         unsafe {

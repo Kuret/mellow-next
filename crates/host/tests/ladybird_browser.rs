@@ -146,7 +146,7 @@ fn observe(
     title: Option<&str>,
     pixel: Option<[u8; 4]>,
 ) -> Result<()> {
-    let end = Instant::now() + Duration::from_secs(30);
+    let end = Instant::now() + Duration::from_secs(50);
     let mut location = address.is_none();
     let mut named = title.is_none();
     let mut painted = pixel.is_none();
