@@ -287,8 +287,7 @@ final class HistoryReader {
       more = false
     }
     self.key = key
-    let session = browser.session
-    read({
+    read(in: browser, { session in
       var entries = [HistoryVisit]()
       var before = ""
       repeat {
@@ -307,10 +306,9 @@ final class HistoryReader {
 
   func older(in browser: Browsing) {
     guard more, !loading, let key, !browser.side.locked else { return }
-    let session = browser.session
     let before = next
     let limit = page
-    read({ session.historyPage(query: key.query, before: before, limit: limit) }) {
+    read(in: browser, { $0.historyPage(query: key.query, before: before, limit: limit) }) {
       [weak self] result in
       guard let self else { return }
       visits += result.entries
@@ -323,8 +321,7 @@ final class HistoryReader {
     guard let key = changed(text, in: browser) else { return }
     suggestions = suggestions.filter { key.accepts($0.title, $0.url, $0.host) }
     self.key = key
-    let session = browser.session
-    read({ session.historySuggestions(query: key.query, limit: limit) }) { [weak self] result in
+    read(in: browser, { $0.historySuggestions(query: key.query, limit: limit) }) { [weak self] result in
       self?.suggestions = result
     }
   }
@@ -342,18 +339,26 @@ final class HistoryReader {
 
   // Core reads cannot be cancelled. Waiting for the one in flight keeps fast
   // typing from stacking searches, and the requests in between are skipped.
+  // Only an active core call needs to hold the Space's session.
   private func read<T: Sendable>(
-    _ work: @escaping @Sendable () -> T, then: @escaping (T) -> Void
+    in browser: Browsing, _ work: @escaping @Sendable (Session) -> T,
+    then: @escaping (T) -> Void
   ) {
     generation &+= 1
     let mine = generation
     let previous = reading
     loading = true
-    reading = Task { [weak self] in
+    reading = Task { [weak self, weak browser, weak session = browser.session] in
       await previous?.value
       guard self?.generation == mine else { return }
-      let value = await Task.detached(priority: .userInitiated) { work() }.value
+      let value = await Task.detached(priority: .userInitiated) { [weak session] in
+        session.map(work)
+      }.value
       guard let self, generation == mine else { return }
+      guard let value, let browser, !browser.side.locked, browser.side.spaceId == key?.space else {
+        clear()
+        return
+      }
       loading = false
       then(value)
     }

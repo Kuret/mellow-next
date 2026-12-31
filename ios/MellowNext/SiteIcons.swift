@@ -36,12 +36,14 @@ final class SiteIcons {
   func restore(in browser: Browsing, after writes: Task<Void, Never>? = nil) {
     guard !browser.side.locked, browser.prefs.rememberHistory else { return }
     let previous = generation
-    let session = browser.session
     restoring?.cancel()
-    restoring = Task { [weak self] in
+    // Queued or cancelled reads must not keep the protected Space open.
+    restoring = Task { [weak self, weak session = browser.session] in
       await writes?.value
       guard !Task.isCancelled else { return }
-      let items = await Task.detached(priority: .utility) { session.savedIcons() }.value
+      let items = await Task.detached(priority: .utility) { [weak session] in
+        session?.savedIcons() ?? []
+      }.value
       guard let self, !Task.isCancelled, previous == generation else { return }
       for icon in items where saved[icon.tab] == nil && saved.count < 192 { saved[icon.tab] = icon }
       restoring = nil

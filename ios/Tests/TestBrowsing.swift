@@ -3255,12 +3255,15 @@ private func exerciseProtectedSiteStorage() async throws {
     await first.drain()
     precondition(first.siteDays == 30)
     precondition(initial.closed && first.pages.isEmpty && saved != main)
+    // Lock before the queued icon read gets a turn on the main actor.
+    first.icons.restore(in: first)
     first.dispose()
   }
   func reopen() throws -> Browsing {
     try Browsing(
       session: root.openProtected(ticket: root.beginProtected(), space: id, password: password))
   }
+  let reader = HistoryReader()
   do {
     let next = try reopen()
     precondition(next.dataStore == saved && next.siteDays == 30)
@@ -3271,9 +3274,14 @@ private func exerciseProtectedSiteStorage() async throws {
     next.keepSitesAfterLock(false)
     await next.drain()
     precondition(next.dataStore == nil && next.siteDays == 0)
+    // A dismissed search must not keep the previous window's lease alive.
+    reader.show("", in: next)
+    reader.suggest("lake", limit: 6, in: next)
+    reader.clear()
     next.dispose()
   }
   let clean = try reopen()
+  precondition(reader.visits.isEmpty && reader.suggestions.isEmpty)
   var retired = [UUID]()
   await clean.clearRetiredSites { retired.append($0) }
   await clean.clearRetiredSites { retired.append($0) }
