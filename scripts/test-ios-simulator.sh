@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Mellow Checks and run its UI tests on one installed iPhone Simulator.
+# Build the browser and Mellow Checks. Run the tests on one iPhone Simulator.
 # Keep this compatible with the system's Bash 3.2.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -63,11 +63,22 @@ print(udid, name)
 # Leave ad hoc signing on. Xcode then embeds the simulator entitlements that
 # the Keychain needs. It uses no team, certificate or profile.
 xcode() {
+  local scheme=MellowSiteChecks configuration=SiteCheck
+  if [[ $1 == build ]]; then
+    scheme=MellowNext
+    configuration=Debug
+  fi
   xcodebuild "$@" \
-    -project ios/MellowNext.xcodeproj -scheme MellowSiteChecks -configuration SiteCheck \
+    -project ios/MellowNext.xcodeproj -scheme "$scheme" -configuration "$configuration" \
     -destination "platform=iOS Simulator,id=$udid" -destination-timeout 120 \
     -derivedDataPath "$out/DerivedData" \
     ARCHS="$arch" ONLY_ACTIVE_ARCH=YES
+}
+
+build_apps() {
+  # The regular launch path is compiled out of the checks bundle.
+  xcode build
+  xcode build-for-testing
 }
 
 run_tests() {
@@ -101,7 +112,7 @@ mkdir -p "$out"
 
 case "$action" in
   prepare) prepare ;;
-  build) xcode build-for-testing ;;
+  build) build_apps ;;
   test) run_tests ;;
   repeat-sites)
     run_tests -only-testing:MellowSimulatorTests/SiteChecks \
@@ -109,7 +120,7 @@ case "$action" in
     ;;
   all)
     prepare
-    xcode build-for-testing
+    build_apps
     run_tests
     ;;
 esac
