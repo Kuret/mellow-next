@@ -7,6 +7,7 @@ import subprocess as sp
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
@@ -208,6 +209,163 @@ class TestBrowserTiming(unittest.TestCase):
             [(809, 19), (809, 18)],
         )
         self.assertEqual(files.close.call_count, 2)
+
+    @contextmanager
+    def restart(self, *, home="helper", children=(800,), clock=()):
+        """Yield a HelperRestart with every process lookup and signal mocked."""
+        kind = timing["HelperRestart"]
+        found = Mock(return_value=set(children))
+        signals = Mock(SIGKILL=9)
+        pause = MagicMock()
+        pause.return_value.__enter__.return_value = 809
+        root = Path("/fixture")
+        with (
+            patch.dict(
+                kind.__init__.__globals__,
+                renderer_children=found, page_helper=Mock(), signal=signals,
+                suspended=pause, time=Mock(monotonic_ns=Mock(side_effect=clock)),
+            ),
+            patch.object(
+                Path, "resolve", autospec=True,
+                side_effect=lambda path, strict=False: root / home if path.name == "cwd" else path,
+            ),
+        ):
+            process = Mock()
+            process.poll.return_value = None
+            yield lambda: kind(process, "Chromium", root, self.arrived), found, signals, process
+
+    def test_restart_refuses_a_helper_it_cannot_prove_it_owns(self):
+        self.arrived = []
+        for options in (
+            {"children": ()},
+            {"children": (800, 801)},
+            {"home": "/home/someone"},
+            {"home": "/fixture-other/helper"},
+            {"home": "/fixture"},
+        ):
+            with (
+                self.subTest(options=options), self.restart(**options) as (make, _, signals, _),
+                self.assertRaises(RuntimeError),
+            ):
+                make()
+            signals.pidfd_send_signal.assert_not_called()
+
+    def test_restart_checks_ownership_again_before_the_kill(self):
+        self.arrived = []
+        for change in ("replaced", "exited"):
+            with (
+                self.subTest(change=change),
+                self.restart(clock=[1]) as (make, found, signals, process),
+            ):
+                helper = make()
+                if change == "replaced":
+                    found.return_value = {801}
+                else:
+                    process.poll.return_value = 0
+                with self.assertRaises(RuntimeError):
+                    helper.crash()
+                signals.pidfd_send_signal.assert_not_called()
+        with self.restart(clock=[1]) as (make, _, signals, _):
+            helper = make()
+            helper.crash()
+            with self.assertRaises(RuntimeError):
+                helper.crash()
+            signals.pidfd_send_signal.assert_called_once_with(809, 9)
+
+    def test_restart_reports_only_intervals_it_observed(self):
+        self.arrived = [1]
+        # Kill, two exit checks, reload, then two start checks.
+        clock = [n * 1000 for n in (110, 115, 140, 480, 490, 530)]
+        with self.restart(clock=clock) as (make, found, _, _):
+            helper = make()
+            helper.crash()
+            self.assertIsNone(helper.check())
+            self.assertEqual(
+                helper.report(100_000, 130_000),
+                {"helper": "exit", "killed_us": 10, "gone_us": None, "overlap_us": 20},
+            )
+            found.return_value = set()
+            self.assertEqual(helper.check(), 140_000)
+            self.assertEqual(helper.report(100_000, 200_000)["overlap_us"], 30)
+            reload = Mock()
+            helper.relaunch(reload)
+            reload.assert_called_once_with()
+            helper.check()
+            # A reload alone does not prove that a process was starting.
+            self.assertEqual(
+                helper.report(500_000, 520_000),
+                {
+                    "helper": "start", "reload_us": -20, "seen_us": None,
+                    "requested_us": None, "overlap_us": 0,
+                },
+            )
+            found.return_value = {900}
+            helper.check()
+            self.assertEqual(helper.report(500_000, 600_000)["overlap_us"], 70)
+            self.arrived.append(570_000)
+            started = helper.report(500_000, 600_000)
+            self.assertEqual((started["requested_us"], started["overlap_us"]), (70, 40))
+            # The page had already been requested when this edit began.
+            self.assertEqual(helper.report(580_000, 600_000)["overlap_us"], 0)
+            # A request after the last capture belongs outside the edit.
+            early = helper.report(500_000, 560_000)
+            self.assertEqual((early["requested_us"], early["overlap_us"]), (None, 30))
+
+    def test_restart_rejects_an_unexpected_process_change(self):
+        self.arrived = []
+        with self.restart(clock=range(9)) as (make, found, _, _):
+            helper = make()
+            found.return_value = set()
+            with self.assertRaisesRegex(RuntimeError, "before the kill"):
+                helper.check()
+            with self.assertRaisesRegex(RuntimeError, "still running"):
+                helper.relaunch(Mock())
+            found.return_value = {800, 900}
+            with self.assertRaisesRegex(RuntimeError, "before the reload"):
+                helper.check()
+
+    def test_edit_trace_includes_helper_checks_made_before_each_capture(self):
+        order = []
+        helper = Mock()
+        helper.check.side_effect = lambda: order.append("check")
+        helper.report.return_value = {"helper": "start", "overlap_us": 5}
+        frames = [(20_000, 1, [True, False]), (40_000, 1, [True, True])]
+
+        def read():
+            order.append("capture")
+            return frames.pop(0)
+
+        trace = io.StringIO()
+        with patch("time.monotonic_ns", return_value=1000):
+            row = timing["measure_visible"](
+                trace, 1, 0, "close", 2, lambda: order.append("send"), {}, read, helper=helper
+            )
+        self.assertEqual(order, ["send", "check", "capture", "check", "capture"])
+        helper.report.assert_called_once_with(1000, 40_000)
+        self.assertEqual(row["overlap_us"], 5)
+        self.assertEqual(json.loads(trace.getvalue()), row)
+
+    def test_restart_stats_leave_out_edits_without_overlap(self):
+        def row(helper, overlap, remote):
+            return {
+                "helper": helper, "overlap_us": overlap, "remote_us": remote,
+                "restarted_helper_peer": 2, "presented_us": [remote, 30_000],
+            }
+
+        rows = [{"remote_us": 1}, row("exit", 9000, 50_000), row("start", 7000, 60_000)]
+        stats = timing["restart_stats"]([*rows, row("start", 0, 900_000)])
+        self.assertEqual(stats["during_exit"]["slowest_peer"]["worst_ms"], 50)
+        start = stats["during_start"]
+        self.assertEqual(start["slowest_peer"]["worst_ms"], 60)
+        self.assertEqual(start["restarted_window"]["worst_ms"], 30)
+        self.assertEqual((start["shortest_overlap_ms"], start["without_overlap"]), (7, 1))
+        with self.assertRaisesRegex(RuntimeError, "helper during start"):
+            timing["restart_stats"]([*rows[:2], row("start", 0, 60_000)])
+
+    def test_stopped_split_has_no_article_left(self):
+        blue, card = bytes.fromhex("4476ab"), b"\xf8\xf8\xf4"
+        self.assertTrue(timing["split_stopped"]([card] * 4))
+        self.assertFalse(timing["split_stopped"]([card, card, blue, blue]))
 
     def test_packet_loss_is_distinct_from_relay_delay(self):
         parameters = timing["link_parameters"]

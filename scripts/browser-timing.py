@@ -6,6 +6,7 @@ import json
 import math
 import os
 import resource
+import signal
 import socket
 import subprocess as sp
 import tempfile
@@ -47,8 +48,9 @@ ASLEEP_S = 3  # The browser treats a gap of over two seconds as a wake.
 
 
 @contextmanager
-def site(*, mixed=False):
+def site(*, mixed=False, arrived=None):
     loads = []
+    arrived = [] if arrived is None else arrived
 
     class Article(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -64,6 +66,7 @@ def site(*, mixed=False):
                 if "Chrome/" in user_agent
                 else "Unknown"
             )
+            arrived.append(time.monotonic_ns())
             loads.append((number, actual))
             label = f"{number % 100:02d}" if mixed else str(number)
             body = f"<!doctype html><title>Trail {label}</title><body bgcolor='#4476ab'>Trail {number}".encode()
@@ -195,7 +198,8 @@ def handoff_action(trace, number, source, kind, templates, send, metadata, *, sa
 
 
 def measure_visible(
-    trace, number, source, kind, count, send, metadata, read, finish=None, *, stages=None
+    trace, number, source, kind, count, send, metadata, read, finish=None, *,
+    stages=None, helper=None
 ):
     observations = [None] * count
     samples = 0
@@ -203,6 +207,9 @@ def measure_visible(
     start = time.monotonic_ns()
     send()
     while True:
+        if helper is not None:
+            # Check first, so anything seen here predates the capture.
+            helper.check()
         end, cost, frame = read()
         elapsed = (end - start) // 1000
         captured_us = max(captured_us, cost)
@@ -238,6 +245,8 @@ def measure_visible(
             if None not in observations
             else None,
         )
+    if helper is not None:
+        record.update(helper.report(start, end))
     if finish is not None and not record["timeout"]:
         record.update(finish())
     if stages is not None and not record["timeout"]:
@@ -559,14 +568,18 @@ def mixed_state(template, rows, expected):
     return True
 
 
-@contextmanager
-def stall_renderer(process, engine, hold):
-    """Suspend only a page helper launched by this test browser."""
+def page_helper(engine):
     if engine == "Gecko":
         executable = gecko_executable(Path(os.environ.get("MELLOW_GECKO", BIN / "gecko/firefox")))
     else:
         executable = Path(os.getenv("MELLOW_CEF_UBO") or os.environ["MELLOW_CEF_OSR"])
-    binary = executable.resolve(strict=True)
+    return executable.resolve(strict=True)
+
+
+@contextmanager
+def stall_renderer(process, engine, hold):
+    """Suspend only a page helper launched by this test browser."""
+    binary = page_helper(engine)
     children = renderer_children(process, binary)
     if len(children) != 1:
         raise RuntimeError("Expected one page helper for both pages.", engine, len(children))
@@ -587,6 +600,96 @@ def stall_renderer(process, engine, hold):
         # still owns the original pidfd and cannot resume a replacement.
         if pid in renderer_children(process, binary) and not stopped():
             raise RuntimeError("The page helper resumed before the round ended.")
+
+
+class HelperRestart:
+    """Kill one test browser's page helper, then watch its replacement start.
+
+    Times come from checks between captures, so the end of an exit is an
+    upper bound. A start counts from the first check that finds the new
+    process until the test site receives its page request. It leaves out the
+    launch before that check and the first paint after the request.
+    """
+
+    def __init__(self, process, engine, root, arrived):
+        self.process = process
+        self.root = root.resolve(strict=True)
+        self.arrived = arrived
+        self.binary = page_helper(engine)
+        self.killed = self.gone = self.asked = self.new = self.seen = None
+        self.old = self.owned(self.children())
+
+    def children(self):
+        # Until we reap the browser, no other process can take its PID.
+        if self.process.poll() is not None:
+            raise RuntimeError("The test browser exited.")
+        return renderer_children(self.process, self.binary)
+
+    def owned(self, children):
+        if len(children) != 1:
+            raise RuntimeError("Expected one page helper.", len(children))
+        (pid,) = children
+        # Mellow starts each helper in its own temporary directory, which
+        # window_session keeps inside this run's private tree.
+        home = Path(f"/proc/{pid}/cwd").resolve(strict=True)
+        if self.root not in home.parents:
+            raise RuntimeError("The page helper runs outside the test directory.")
+        return pid
+
+    def crash(self):
+        if self.killed is not None:
+            raise RuntimeError("This page helper was already killed.")
+        with suspended(self.process, self.binary, self.old) as fd:
+            # The pidfd now pins the process. Repeat both ownership checks.
+            if self.owned(self.children()) != self.old:
+                raise RuntimeError("The page helper was replaced before the kill.")
+            self.killed = time.monotonic_ns()
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+
+    def relaunch(self, reload):
+        if self.gone is None:
+            raise RuntimeError("The old page helper is still running.")
+        self.requests = len(self.arrived)
+        self.asked = time.monotonic_ns()
+        reload()
+
+    def check(self):
+        children = self.children()
+        now = time.monotonic_ns()
+        if self.new is not None:
+            if children != {self.new}:
+                raise RuntimeError("The new page helper did not keep running.")
+        elif self.asked is not None:
+            if children:
+                self.new, self.seen = self.owned(children), now
+        elif children - {self.old}:
+            raise RuntimeError("A page helper started before the reload.")
+        elif self.gone is None and not children:
+            if self.killed is None:
+                raise RuntimeError("The page helper exited before the kill.")
+            self.gone = now
+        return self.gone
+
+    def report(self, start, end):
+        def since(at):
+            return None if at is None or at > end else (at - start) // 1000
+
+        if self.asked is None:
+            begin, until = self.killed, self.gone
+            fields = {"helper": "exit", "killed_us": since(begin), "gone_us": since(until)}
+        else:
+            begin = self.seen
+            until = self.arrived[self.requests] if len(self.arrived) > self.requests else None
+            fields = {
+                "helper": "start",
+                "reload_us": since(self.asked),
+                "seen_us": since(begin),
+                "requested_us": since(until),
+            }
+        overlap = 0
+        if begin is not None:
+            overlap = max(0, min(end, until or end) - max(start, begin)) // 1000
+        return dict(fields, overlap_us=overlap)
 
 
 def seeded_view(template, rows):
@@ -656,6 +759,12 @@ def split_ready(colors, preview):
     return delta >= 4 if preview else delta <= 1
 
 
+def split_stopped(colors):
+    # Both panes show an error once their shared helper is gone.
+    plain = bytes.fromhex("4476ab")
+    return all(max(abs(x - y) for x, y in zip(c, plain, strict=True)) > 2 for c in colors)
+
+
 def split_frame(actor, preview):
     start = time.monotonic_ns()
     while True:
@@ -674,10 +783,11 @@ def split_frame(actor, preview):
 
 def mixed_trials(
     trace, rounds, templates, focus, title, pointer, articles, metadata,
-    stall=None, offset=0, stages=None
+    stall=None, offset=0, stages=None, restart=None
 ):
     count = len(templates)
     base, loads = articles
+    expected_loads = []
     results = []
 
     def move(n, x, y):
@@ -700,7 +810,7 @@ def mixed_trials(
     def confirm(*expected):
         wait_for(lambda: all(snapshot(expected)[2]))
 
-    def record(actor, kind, send, *expected, **extra):
+    def record(actor, kind, send, *expected, helper=None, **extra):
         results.append(
             measure_visible(
                 trace,
@@ -712,6 +822,7 @@ def mixed_trials(
                 dict(metadata, rows=expected, **paused, **extra),
                 lambda: snapshot(expected),
                 stages=stages,
+                helper=helper,
             )
         )
 
@@ -721,7 +832,7 @@ def mixed_trials(
         )
         checked("wtype", "-s", "40", *shortcut, "-s", "95", "-d", "4", text, "-s", "65")
 
-    def drag(actor, index, x, y, kind, *expected):
+    def drag(actor, index, x, y, kind, *expected, helper=None):
         focus(actor)
         origin = START + STEP * (2 + offset + index) + 13
         move(actor, 85, origin)
@@ -735,7 +846,22 @@ def mixed_trials(
         if kind == "split":
             extra["preview_us"] = split_frame(actor, True)
         time.sleep(max(0, 0.07 - extra.get("preview_us", 0) / 1e6))
-        record(actor, kind, lambda: control(pointer, "release"), *expected, **extra)
+
+        def drop():
+            # The kill and its ownership checks count toward this edit.
+            if helper is not None:
+                helper.crash()
+            control(pointer, "release")
+
+        record(actor, kind, drop, *expected, helper=helper, **extra)
+
+    def relaunch(actor, helper):
+        wait_for(helper.check, seconds=5)
+        wait_for(lambda: split_stopped(split_sample(actor)), seconds=5)
+        focus(actor)
+        # The split keeps Bay active, so the next close removes the other tab.
+        wait_for(lambda: title(actor, "Bay · Mellow Next"), seconds=5)
+        helper.relaunch(lambda: checked("wtype", "-M", "ctrl", "-k", "r", "-m", "ctrl"))
 
     focus(0)
     prepare("n", "Routes")
@@ -779,7 +905,8 @@ def mixed_trials(
                 ),
                 seconds=15,
             )
-            if len(loads) != number or loads[-1] != (number, metadata["engine"]):
+            expected_loads.append((number, metadata["engine"]))
+            if loads != expected_loads:
                 raise RuntimeError("Unexpected fetch count or engine.", loads[-5:])
             confirm(*previous, "Trail")
             prepare("F2", name)
@@ -795,15 +922,32 @@ def mixed_trials(
             drag(other, 1, 68, 175 + dy, "nest", "nested Bay", "Summit trail")
             drag(author, 1, 68, 175 + dy, "nest", "nested Bay", "nested Summit trail")
             drag(other, 0, 68, 257 + dy, "reorder", "nested Summit trail", "nested Bay")
-            drag(author, 0, 528, 675, "split", "split Summit trail", "split Bay")
+            helper = restart(author) if restart else None
+            if helper:
+                paused = {"restarted_helper_peer": author + 1}
+            drag(
+                author, 0, 528, 675, "split", "split Summit trail", "split Bay", helper=helper
+            )
+            if helper:
+                relaunch(author, helper)
 
             focus(other)
             move(other, 84, 211 + dy)
             for remaining in [("nested Bay",), ()]:
                 time.sleep(0.075)
-                record(other, "close", lambda: control(pointer, "middle"), *remaining)
+                record(
+                    other, "close", lambda: control(pointer, "middle"), *remaining, helper=helper
+                )
+                if helper:
+                    # Finish the restart outside the clock. The last close
+                    # is an ordinary edit with a live page again.
+                    expected_loads.append((2 * i + 2, metadata["engine"]))
+                    wait_for(lambda: len(loads) >= len(expected_loads), seconds=15)
+                    split_frame(author, False)
+                    helper = None
+                    paused = {}
             wait_for(lambda n=author: title(n, "Mellow Next"))
-    if loads != [(n, metadata["engine"]) for n in range(1, 2 * rounds + 1)]:
+    if loads != expected_loads:
         raise RuntimeError("Unexpected page loads.", loads[-5:])
     return results
 
@@ -875,7 +1019,7 @@ def observe_failure(loads, path):
 def trial(
     root, count, pairs, trace, engine, rtt_ms, resumes=0, mix=0, traffic=None,
     stall_seconds=None, folder_tabs=0, uploads=0, direct_tls=False, failure_frame=None,
-    hidden=False, record_stages=False, wakes=0,
+    hidden=False, record_stages=False, wakes=0, restart_renderer=False,
 ):
     metadata = link_parameters(rtt_ms)
     if direct_tls:
@@ -886,8 +1030,9 @@ def trial(
     if stall_seconds is not None:
         metadata["seconds_before_edit"] = stall_seconds
     pointer_binary = ROOT / "target/debug/examples/smoke-pointer"
+    arrived = []
     with (
-        site(mixed=bool(mix)) as (base, loads),
+        site(mixed=bool(mix), arrived=arrived) as (base, loads),
         stage_capture(root, record_stages) as stages,
         browser_display(
             root,
@@ -1039,9 +1184,13 @@ def trial(
                 browser = browsers[peers[author]["pid"]]
                 return stall_renderer(browser, engine, stall_seconds)
 
+            def restart(author):
+                return HelperRestart(browsers[peers[author]["pid"]], engine, root, arrived)
+
             return mixed_trials(
                 trace, mix, templates, focus, title, pointer, (base, loads), metadata,
                 stall=pause if stall_seconds is not None else None,
+                restart=restart if restart_renderer else None,
                 offset=offset,
                 stages=stages,
             )
@@ -1282,6 +1431,26 @@ def suspended_stats(rows):
     }
 
 
+def restart_stats(rows):
+    result = {}
+    for phase in ("exit", "start"):
+        timed = [row for row in rows if row.get("helper") == phase]
+        during = [row for row in timed if row["overlap_us"] > 0]
+        if not during:
+            raise RuntimeError(f"No edit overlapped a page helper during {phase}.")
+        own = [
+            {"elapsed_us": row["presented_us"][row["restarted_helper_peer"] - 1]}
+            for row in during
+        ]
+        result[f"during_{phase}"] = {
+            "slowest_peer": describe(during, "remote_us"),
+            "restarted_window": describe(own),
+            "shortest_overlap_ms": min(row["overlap_us"] for row in during) / 1000,
+            "without_overlap": len(timed) - len(during),
+        }
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clients", choices=[2, 5], type=int, required=True)
@@ -1324,6 +1493,10 @@ def main():
         help="Suspend the page helper before the first drag in each mixed round and wait this many seconds",
     )
     parser.add_argument(
+        "--restart-renderer", action="store_true",
+        help="Kill the page helper during the split in each mixed round, then reload before the next close",
+    )
+    parser.add_argument(
         "--direct-tls",
         action="store_true",
         help="Pair fresh test devices on a loopback relay with mutual TLS",
@@ -1363,6 +1536,8 @@ def main():
         args.mix is None or not 0 <= args.stall_renderer <= 60
     ):
         parser.error("Use --stall-renderer with --mix and a wait of 0 to 60 seconds.")
+    if args.restart_renderer and (args.mix is None or args.stall_renderer is not None):
+        parser.error("Use --restart-renderer with --mix. Omit --stall-renderer.")
     sync_only = any(v is not None for v in (args.resume, args.wake, args.upload))
     if sync_only and args.engine is not None:
         parser.error(
@@ -1412,6 +1587,7 @@ def main():
             args.hidden is not None,
             record_stages=args.stages,
             wakes=args.wake or 0,
+            restart_renderer=args.restart_renderer,
         )
     process = resource.getrusage(resource.RUSAGE_CHILDREN)
     summary = {
@@ -1463,6 +1639,8 @@ def main():
     if args.stall_renderer is not None:
         summary["seconds_before_edit"] = args.stall_renderer
         summary.update(suspended_stats(rows))
+    if args.restart_renderer:
+        summary.update(restart_stats(rows))
     if args.stages:
         summary["stages"] = {
             field.removesuffix("_us"): describe(rows, field)
