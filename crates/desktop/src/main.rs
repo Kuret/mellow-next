@@ -223,6 +223,10 @@ fn run() -> Result<()> {
         {
             return match &options.preview {
                 Some(url) => incoming::forward(&options.directory, options.profile.as_deref(), url),
+                // A running browser cannot inherit the launcher's helper paths.
+                None if mellow_desktop::page::ladybird::configured().is_some() => {
+                    bail!("Close all Mellow Next windows, then try Ladybird Preview again.")
+                }
                 None => incoming::activate(&options.directory),
             };
         }
