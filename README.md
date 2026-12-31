@@ -4,11 +4,13 @@ Open a page on one device. The tab appears in the other sidebars without taking 
 
 **Private browser preview. Use test pages and synthetic data.** The desktop and mobile apps can reach the web. Keep personal browsing, real credentials and existing profiles out of this build. The browser uses the [device key store](docs/BROWSER.md#saved-device-credentials). Disposable lab profiles and the test host still hold ordinary sync credentials in plain text. **Hide session** only covers the screen. [Protected Spaces](docs/BROWSER.md#test-a-protected-space) have their own passwords and separate encrypted data.
 
-[Try Windows and Android](docs/TWO-DEVICE.md) · [Try Mac, iPhone or iPad](docs/APPLE.md) · [Run your own relay](docs/PERSONAL-SYNC.md) · [Browser guide](docs/BROWSER.md) · [Build from source](docs/BUILD.md) · [Test all five platforms](docs/HARDWARE.md) · [Measurements](docs/RESULTS.md)
+[Try Windows and Android](docs/TWO-DEVICE.md) · [Try Mac, iPhone or iPad](docs/APPLE.md) · [Run your own relay](docs/PERSONAL-SYNC.md) · [Browser guide](docs/BROWSER.md) · [Build from source](docs/BUILD.md) · [Choose CI checks](docs/BUILD.md#choose-the-checks-to-run) · [Test all five platforms](docs/HARDWARE.md) · [Measurements](docs/RESULTS.md)
 
 ## Try personal sync
 
 Install the [personal relay](docs/PERSONAL-SYNC.md) on x64 or ARM64 Linux. Start with Tailscale, or use [direct TLS](docs/PERSONAL-SYNC.md#direct-tls) on a private network. The [Docker image](docs/PERSONAL-SYNC.md#docker) also uses direct TLS. In the regular browser, choose **Sync → Link this device**. After setup, use **Add a device** to approve each new device. Keep a one-time recovery code somewhere you can reach if you lose every device.
+
+Use [Search history](docs/BROWSER.md#search-your-history) to find a page visited on another device. Only visits in ordinary Spaces sync. You can also [try the Ladybird Windows alpha](docs/LADYBIRD.md#try-ladybird-on-windows) in Ladybird Preview with a Windows x64 build that includes `Try-Ladybird.cmd`.
 
 ## Start a disposable two-window test
 

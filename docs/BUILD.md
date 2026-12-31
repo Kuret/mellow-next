@@ -2,6 +2,14 @@
 
 Run commands from the repository root. Rustup reads the toolchain pin. Keep Cargo’s default `target` directory. The scripts use it for generated bindings, native libraries and downloaded browser components. The main workspace, CEF helper and WebKitGTK helper each have their own lockfile.
 
+## Choose the checks to run
+
+Run focused tests during development. Use Linux for the [Android builds](#mobile), [Windows cross-build](#windows-and-macos), local browser tests and the Rust libraries in the [Apple kits](#apple-builds). Use a Mac for the final Apple apps. Keep device profiles, relay setup files, signing keys and private downloads off the runners.
+
+On a public repository, [Check Mellow](../.github/workflows/checks.yml) compares the whole push to `master` and runs the checks selected by [the changed paths](../scripts/ci_checks.py). Shared session code runs on Linux, Windows, macOS and the iPhone Simulator. App-only Swift changes run the Simulator. Most documentation changes skip the platform jobs. The Linux lab embeds `docs/APPLE.md`, `docs/BROWSER.md` and `docs/PERSONAL-SYNC.md`, so editing any of them runs the core checks. Unknown paths run every check.
+
+Before a release, open **Actions → Check Mellow → Run workflow**, select `master` and choose **all**. Choose **core**, **macos**, **ios** or **ladybird** to repeat one check. Choose **windows** to run both the Windows desktop and Ladybird jobs. The desktop jobs run Rust tests on Windows x64 and Intel macOS. The Ladybird job tests the stock Ladybird Windows alpha. The [Simulator job](../.github/workflows/ios-simulator.yml) runs the iPhone UI tests on Apple Silicon. These jobs use standard GitHub-hosted runners and publish no packages. Still test the assembled apps and the [five-device handoff](HARDWARE.md) before release.
+
 ## Core and relay
 
 Use a C/C++ toolchain, CMake and Rustup. Only the desktop and engine tests need a display stack.
