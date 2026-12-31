@@ -172,10 +172,21 @@ struct AppleBrowser: View {
     .onReceive(
       NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
     ) { _ in
+      profile.resigning = true
       profile.browser?.capture.leave()
       profile.browser?.access?.close()
     }
+    .onReceive(
+      NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+    ) { _ in
+      profile.resigning = false
+    }
+    .onAppear {
+      profile.foreground = phase == .active
+      if profile.foreground { profile.resigning = false }
+    }
     .onDisappear {
+      profile.foreground = false
       profile.browser?.capture.leave()
       profile.browser?.access?.close()
     }
@@ -186,9 +197,12 @@ struct AppleBrowser: View {
       profile.browser?.access?.trim()
     }
     .onChange(of: phase) { _, state in
+      let active = state == .active
+      profile.foreground = active
+      if active { profile.resigning = false }
       guard let root = profile.browser else { return }
       let browser = root.access?.isolated ?? root
-      if state != .active {
+      if !active {
         browser.cancelRequests()
         root.access?.close()
         // Keep the initiating controls during an iOS permission alert.
@@ -202,7 +216,7 @@ struct AppleBrowser: View {
         root.session.resumeSync()
         browser.refresh()
       }
-      browser.present(state == .active)
+      browser.present(active)
     }
     .task { profile.load() }
     .task { await followNetwork() }

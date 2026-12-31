@@ -472,6 +472,7 @@ func exerciseBrowser() async throws {
   try await exerciseRestoredEssential()
   try await exerciseColdStart()
   try await exerciseArrivals()
+  try await exerciseSidebarVisibility()
   print("Swift browser state checks passed")
 }
 
@@ -5006,6 +5007,64 @@ private func exerciseCapturePermissions() async throws {
   precondition(page.closed && !capture.busy && browser.side.item(page.tab) != nil)
   browser.dispose()
 }
+
+@MainActor
+private func exerciseSidebarVisibility() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  func open(_ name: String) throws -> Session {
+    try Session.openBrowser(
+      directory: directory.appendingPathComponent(name).path, storage: TestDeviceStorage())
+  }
+  let first = try open("first")
+  let second = try open("second")
+  let profile = AppleProfile { _, _ in throw CocoaError(.userCancelled) }
+
+  profile.install(first)
+  let browser = profile.browser!
+  browser.wide = true
+  precondition(browser.docked && !browser.sidebarVisible)
+  profile.foreground = true
+  precondition(browser.sidebarVisible)
+
+  // Native fullscreen media over a docked sidebar withholds replies until exit.
+  browser.submit("https://lake.test/video")
+  await browser.drain()
+  let page = browser.active!
+  browser.commit(page, url: page.url, share: true)
+  browser.finished(page, title: "Video", success: true)
+  await browser.drain()
+  let video = mount(page, in: browser)
+  precondition(video.showing && browser.sidebarVisible)
+  video.fullScreen = true
+  precondition(!browser.sidebarVisible)
+  video.fullScreen = false
+  precondition(browser.sidebarVisible)
+
+  let access = browser.access!
+  access.open(nil, title: "Notes", from: browser)
+  await browser.drain()
+  let isolated = access.isolated!
+  precondition(!browser.sidebarVisible)
+  access.main(from: isolated)
+  precondition(access.isolated == nil && browser.sidebarVisible)
+
+  // Resigning active before closing a protected prompt never exposes the sidebar.
+  access.start(title: "Secret")
+  precondition(access.prompt != nil && !browser.sidebarVisible)
+  profile.resigning = true
+  access.close()
+  precondition(access.prompt == nil && !browser.sidebarVisible)
+  profile.resigning = false
+  precondition(browser.sidebarVisible)
+
+  // Replacing the installed browser retires the old window from the host.
+  profile.install(second)
+  precondition(!profile.showsSidebar(browser) && !browser.sidebarVisible)
+  profile.browser?.dispose()
+}
+
 @MainActor
 private func exerciseSidebarUpdates() throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

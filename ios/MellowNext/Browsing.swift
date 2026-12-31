@@ -234,6 +234,7 @@ final class Browsing {
   let session: Session
   let access: SpaceAccess?
   @ObservationIgnored weak var linkAccess: SpaceAccess?
+  @ObservationIgnored weak var host: AppleProfile?
   let protectedSpace: Bool
   let isolatedID: String?
   var separate: Bool { access == nil }
@@ -440,12 +441,16 @@ final class Browsing {
     if checkingSidebar && !docked { reveal = true }
   }
 
-  var timingVisible: Bool {
-    live && checkingSidebar && (reveal || docked) && !side.locked && !separate
+  var sidebarVisible: Bool {
+    live && (reveal || docked) && !side.locked && !separate
+      && (host?.showsSidebar(self) ?? true)
+      && fullScreenPage == nil
       && access?.child == nil && access?.isolated == nil && access?.prompt == nil
       && sheet == nil && message == nil && preview == nil && download == nil
       && question == nil && upload == nil && !capture.busy
   }
+
+  var timingVisible: Bool { checkingSidebar && sidebarVisible }
 
   // Returns whether the label can stop watching display refreshes. A reveal,
   // rotation or closing sheet can cover the label after its only draw.

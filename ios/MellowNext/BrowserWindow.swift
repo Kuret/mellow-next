@@ -272,7 +272,7 @@ struct BrowserWindow: View {
             .onTapGesture { browser.reveal = false }.gesture(drag(width))
             .modifier(RevealDropArea(browser: browser))
         }
-        SidebarView(browser: browser).frame(width: width)
+        SidebarView(browser: browser, settled: pull == 0).frame(width: width)
           .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
           .shadow(color: .black.opacity(0.18), radius: 21, y: 9)
           .offset(x: direction * (8 - (1 - fraction) * (width + 12)))

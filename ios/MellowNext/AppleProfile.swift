@@ -8,6 +8,8 @@ final class AppleProfile {
   var busy = false
   var error: String?
   var tests = false
+  var foreground = false
+  var resigning = false
   @ObservationIgnored private let opener: @Sendable (URL?, Session?) throws -> Session
   // The newest address that no window has opened. It is never read back
   // from a Preview, so nothing from a previous profile can end up here.
@@ -47,13 +49,19 @@ final class AppleProfile {
     }
   }
 
+  func showsSidebar(_ window: Browsing) -> Bool {
+    foreground && !resigning && browser === window && !busy && error == nil && !tests
+  }
+
   func install(_ session: Session) {
     guard browser?.hasLocalEdits != true else {
       error = "Save your edits and restart to finish switching profiles."
       return
     }
     browser?.dispose()
-    browser = Browsing(session: session)
+    let next = Browsing(session: session)
+    next.host = self
+    browser = next
   }
 
   func preview(_ url: URL) {

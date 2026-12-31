@@ -278,7 +278,10 @@ struct BindingSmoke {
     }
 
     waitFor("connection") { peer.sidebarCheck() != nil }
-    let browser = Browsing(session: peer)
+    let profile = AppleProfile { _, _ in throw CocoaError(.userCancelled) }
+    profile.foreground = true
+    profile.install(peer)
+    let browser = profile.browser!
     browser.watchSidebar(true)
     waitFor("start") { peer.sidebarMark(revision: 0) != nil }
     precondition(browser.reveal)
@@ -298,6 +301,21 @@ struct BindingSmoke {
     browser.reveal = false
     browser.wide = true
     precondition(browser.docked && !browser.sidebarRefreshed(mark, visible: false))
+    profile.resigning = true
+    precondition(!browser.sidebarRefreshed(mark, visible: true))
+    profile.resigning = false
+    profile.foreground = false
+    precondition(!browser.sidebarRefreshed(mark, visible: true))
+    profile.foreground = true
+    profile.busy = true
+    precondition(!browser.sidebarRefreshed(mark, visible: true))
+    profile.busy = false
+    profile.error = "Test alert"
+    precondition(!browser.sidebarRefreshed(mark, visible: true))
+    profile.error = nil
+    profile.tests = true
+    precondition(!browser.sidebarRefreshed(mark, visible: true))
+    profile.tests = false
     browser.sheet = .sync
     precondition(!browser.sidebarRefreshed(mark, visible: true))
     precondition(peer.sidebarMark(revision: revision)?.ticket != nil)

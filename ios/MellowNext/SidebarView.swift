@@ -349,7 +349,11 @@ private final class TimingLabel: UILabel {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    if window == nil { stop() }
+    if window == nil {
+      stop()
+    } else if mark?.ticket != nil {
+      setNeedsDisplay()
+    }
   }
 
   @objc private func rendered(_ sender: CADisplayLink) {
@@ -363,9 +367,17 @@ private final class TimingLabel: UILabel {
     }
   }
 
+  private static func hasModal(in controller: UIViewController?) -> Bool {
+    guard let controller else { return false }
+    if controller.presentedViewController != nil { return true }
+    return controller.children.contains { hasModal(in: $0) }
+  }
+
   private var onScreen: Bool {
-    guard let window, window.windowScene?.activationState == .foregroundActive,
-      window.rootViewController?.presentedViewController == nil, !bounds.isEmpty,
+    guard let window, window.isKeyWindow,
+      UIApplication.shared.applicationState == .active,
+      window.windowScene?.activationState == .foregroundActive,
+      !Self.hasModal(in: window.rootViewController), !bounds.isEmpty,
       window.bounds.contains(convert(bounds, to: window))
     else { return false }
     if let visible = layer.presentation(), let screen = window.layer.presentation(),
@@ -375,7 +387,9 @@ private final class TimingLabel: UILabel {
     }
     var ancestor: UIView? = self
     while let view = ancestor {
-      guard !view.isHidden, view.alpha > 0 else { return false }
+      guard !view.isHidden, view.alpha >= 1,
+        (view.layer.presentation()?.opacity ?? view.layer.opacity) >= 1
+      else { return false }
       ancestor = view.superview
     }
     return true
@@ -385,6 +399,8 @@ private final class TimingLabel: UILabel {
 private struct TimingNumber: UIViewRepresentable {
   let browser: Browsing
   let mark: SidebarMark
+  // Forces updateUIView on one-second TimelineView ticks while a ticket waits.
+  let attempt: Date
 
   func makeUIView(context: Context) -> TimingLabel {
     let label = TimingLabel()
@@ -399,7 +415,7 @@ private struct TimingNumber: UIViewRepresentable {
   func updateUIView(_ label: TimingLabel, context: Context) {
     if label.mark != mark || label.browser !== browser { label.stop() }
     label.browser = browser
-    label.text = mark.label
+    if label.text != mark.label { label.text = mark.label }
     label.mark = mark
     if mark.ticket != nil { label.setNeedsDisplay() }
   }
@@ -412,10 +428,11 @@ private struct TimingNumber: UIViewRepresentable {
 
 private struct TimingMarker: View {
   let browser: Browsing
+  let settled: Bool
   @Environment(\.scenePhase) private var phase
 
   var body: some View {
-    TimelineView(.periodic(from: .now, by: 1)) { _ in
+    TimelineView(.periodic(from: .now, by: 1)) { timeline in
       let session = browser.session
       let checking = session.sidebarCheck()?.active == true
       Group {
@@ -423,8 +440,8 @@ private struct TimingMarker: View {
           Button {
             browser.sheet = .sync
           } label: {
-            if phase == .active && browser.timingVisible {
-              TimingNumber(browser: browser, mark: mark)
+            if phase == .active && settled && browser.timingVisible {
+              TimingNumber(browser: browser, mark: mark, attempt: timeline.date)
             } else {
               Text(mark.label).font(.footnote).foregroundStyle(.secondary)
             }
@@ -443,6 +460,7 @@ private struct TimingMarker: View {
 
 struct SidebarView: View {
   let browser: Browsing
+  var settled = true
   @Environment(\.look) private var look
 
   private var paging: Binding<String> {
@@ -655,7 +673,7 @@ struct SidebarView: View {
             }
         }
       }
-      if browser.checkingSidebar { TimingMarker(browser: browser) }
+      if browser.checkingSidebar { TimingMarker(browser: browser, settled: settled) }
       locations
       tools
     }
