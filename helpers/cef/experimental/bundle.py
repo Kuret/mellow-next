@@ -9,12 +9,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from build import HERE, REPO, SOURCES, VERSION, download, verify, verify_prepared
+from build import EXTENSION, HERE, REPO, SOURCES, VERSION, download, verify, verify_prepared
 
-EXTENSION = {
-    "url": "https://github.com/gorhill/uBlock/releases/download/1.78.2/uBlock0_1.78.2.chromium.zip",
-    "sha256": "2473a5c2dea1258df5e509a0ae952d605c970ceaa22170e9e6e3e01fd97a8863",
-}
 RUNTIME = (
     "libcef.so",
     "chrome_100_percent.pak",

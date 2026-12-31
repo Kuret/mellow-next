@@ -1,0 +1,51 @@
+{
+  "vs_manifest": {
+    "id": "Microsoft.VisualStudio.Manifests.VisualStudio",
+    "version": "18.13.12514.329",
+    "type": "Manifest",
+    "payloads": [
+      {
+        "fileName": "VisualStudio.vsman",
+        "sha256": "f20d9f1ee37641a79e4ae049ae4fbb8727d65aee2837e5609caf84623d8bb70f",
+        "size": 32010258,
+        "url": "https://download.visualstudio.microsoft.com/download/pr/9c7f87fc-cb71-46b9-8031-d25fdb20ff5a/f20d9f1ee37641a79e4ae049ae4fbb8727d65aee2837e5609caf84623d8bb70f/VisualStudio.vsman"
+      }
+    ]
+  },
+  "xwin.tgz": {
+    "url": "https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.0-x86_64-unknown-linux-musl.tar.gz",
+    "sha256": "d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88"
+  },
+  "dia.vsix": {
+    "url": "https://download.visualstudio.microsoft.com/download/pr/46b417e6-7d6b-4378-ac91-3797f9bff50f/f1b1d54207627d0122392f2a1de985f3d023f8b46364a27081e65b7deb4cf985/Microsoft.VisualCpp.DIA.SDK.vsix",
+    "sha256": "f1b1d54207627d0122392f2a1de985f3d023f8b46364a27081e65b7deb4cf985"
+  },
+  "clang-win.tar.xz": {
+    "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Win/clang-win-runtime-library-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+    "sha256": "a156f6fa1f149e45faa683f2b2d1cc010df1e29912b3cb0a0dd3e3d9186c513b"
+  },
+  "rc": {
+    "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/rc/ca09f6f10b1943d3b5476fbb10b3d83d97f8f490",
+    "sha256": "9912e0cee3b532ca5b48e12417a618fb9813de2c2f2dcd094cc4303fa70aeda8"
+  },
+  "dx.tar.gz": {
+    "url": "https://codeload.github.com/microsoft/DirectX-Headers/tar.gz/07b94cba474be6cdfd934febdbd0b21ca0524187",
+    "sha256": "27a614264672a7ee0809675470c0c7609cf6bb58c7fa6c211050656f9354a320"
+  },
+  "multimedia-redirection.tar.gz": {
+    "url": "https://codeload.github.com/microsoft/multimedia-redirection/tar.gz/8b1d8893d126547309f1bab8d8232418aa7c7109",
+    "sha256": "62839e3c3796b20581403b9895e744997074d71ceb5dd589bea27b476944650b"
+  },
+  "webauthn.tar.gz": {
+    "url": "https://codeload.github.com/microsoft/webauthn/tar.gz/ef82c157125a0490e05f6ea82a7adb1b8e1bad08",
+    "sha256": "30d68f0da7a75e787a5a2b8436668c4e00e7648ac56231304f85bd5611eca28c"
+  },
+  "webview2.zip": {
+    "url": "https://chrome-infra-packages.appspot.com/dl/chromium/third_party/webview2/+/version:2@1.0.3856.49.r1",
+    "sha256": "c5640cd6c2c3754170c8d83eaf7ab810d7faca1062ee7328bb77d3947de7df21"
+  },
+  "wtl.zip": {
+    "url": "https://chrome-infra-packages.appspot.com/dl/chromium/third_party/wtl/+/version:2@10.1.0",
+    "sha256": "49fd0e78d8bf1ab8e6c1da36164554b70652894719e286364fa1cf402c6909da"
+  }
+}

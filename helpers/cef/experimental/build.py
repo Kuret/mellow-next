@@ -17,6 +17,20 @@ SOURCES = json.loads((HERE / "sources.json").read_bytes())
 PATCH = HERE / "ublock-origin.patch"
 SETTINGS = HERE / "args.gn"
 VERSION = Path("out/Mellow/gen/cef/include/cef_version.h")
+EXTENSION = {
+    "url": "https://github.com/gorhill/uBlock/releases/download/1.78.2/uBlock0_1.78.2.chromium.zip",
+    "sha256": "2473a5c2dea1258df5e509a0ae952d605c970ceaa22170e9e6e3e01fd97a8863",
+}
+
+
+def verify_windows(runtime):
+    version = f'#define CEF_VERSION "{SOURCES["cef"]["version"]}"'
+    if version not in (runtime / "gen/cef/include/cef_version.h").read_text().splitlines():
+        raise ValueError("Unexpected CEF version")
+    exports = run(runtime, "llvm-readobj", "--coff-exports", "libcef.dll", capture=True)
+    for symbol in ("cef_mellow_blocker_status_v2", "cef_mellow_background_v1"):
+        if symbol not in exports.split():
+            raise ValueError(f"Missing export {symbol}")
 
 
 def run(cwd, *args, capture=False):
@@ -143,7 +157,7 @@ def verify_prepared(work):
     verify(source / "out/Mellow/args.gn", pinned["args.gn"])
 
 
-def build(work, jobs, prepare_only):
+def prepared_source(work):
     source = work / "src"
     stamp = work / "prepared.json"
     os.environ.update(
@@ -156,6 +170,11 @@ def build(work, jobs, prepare_only):
         stamp.write_text(json.dumps(fingerprint(source), sort_keys=True))
     else:
         verify_prepared(work)
+    return source
+
+
+def build(work, jobs, prepare_only):
+    source = prepared_source(work)
     run(source, "buildtools/linux64/gn", "gen", "out/Mellow", f"--threads={jobs}")
     ninja = ["ninja", "-C", "out/Mellow", "-j", str(jobs)]
     if prepare_only:

@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - run: |
-          python3 -m unittest scripts.tests.test_ci_checks \
+          python3 -m unittest scripts.tests.test_ci_checks scripts.tests.test_windows_cef \
             scripts.tests.test_windows_zip scripts.tests.test_prepare_personal
       - id: scope
         env:
