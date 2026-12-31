@@ -14,6 +14,7 @@ pub struct SiteData {
     restricted: bool,
     saved: Option<Store>,
     chromium: Option<Pool>,
+    chromium_ubo: Option<Pool>,
     gecko: Option<Pool>,
     webkit: Option<Pool>,
     #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
@@ -50,7 +51,12 @@ impl SiteData {
     }
 
     fn pools(&self) -> impl Iterator<Item = &Pool> {
-        let active = self.chromium.iter().chain(&self.gecko).chain(&self.webkit);
+        let active = self
+            .chromium
+            .iter()
+            .chain(&self.chromium_ubo)
+            .chain(&self.gecko)
+            .chain(&self.webkit);
         #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
         let active = active.chain(&self.ladybird_browser);
         #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
@@ -111,7 +117,7 @@ impl SiteData {
         );
         ensure!(
             binary.is_absolute(),
-            "The experimental Chromium helper path must be absolute."
+            "The Chromium + uBO helper path must be absolute."
         );
         self.open(
             binary,
@@ -217,7 +223,7 @@ impl SiteData {
         self.draining.retain(Pool::running);
         let (slot, engine, shield) = match backend {
             Backend::Chromium { ublock: true, .. } => {
-                (&mut self.chromium, Engine::ChromiumUblock, false)
+                (&mut self.chromium_ubo, Engine::ChromiumUblock, false)
             }
             Backend::Chromium { filtering, .. } => {
                 (&mut self.chromium, Engine::Chromium, filtering)
@@ -235,11 +241,7 @@ impl SiteData {
             Backend::LadybirdBrowser => (&mut self.ladybird_browser, Engine::Ladybird, false),
             Backend::Probe { .. } => bail!("Probe pages require separate storage."),
         };
-        ensure!(
-            slot.as_ref()
-                .is_none_or(|pool| pool.stopped() || pool.engine == engine),
-            "Restart Mellow Next to change the Chromium build."
-        );
+        debug_assert!(slot.as_ref().is_none_or(|pool| pool.engine == engine));
         if slot.as_ref().is_some_and(Pool::stopped) {
             self.draining.push(slot.take().unwrap());
         }

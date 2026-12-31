@@ -189,11 +189,38 @@ fn chromium_dynamic_rule() -> Result<()> {
 #[ignore = "requires a separate CEF build with uBlock Origin"]
 fn comparison_blocks_on_first_load() -> Result<()> {
     check_ubo_blocking(|url, size| {
-        let host = mellow_host::compare_chromium(url.into(), size)?;
+        let host = mellow_host::compare_chromium_ubo(url.into(), size)?;
         assert!(!host.can_request_capture());
         assert!(!host.can_inspect());
         Ok(Tab { host, seen: vec![] })
     })
+}
+
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn stock_and_extension_tabs_have_distinct_live_profiles() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let size = Size::new(720, 460);
+    let url = |route: &str| format!("{}/{route}", site.origin);
+    let stock = |profile: &mut SiteData| -> Result<Tab> {
+        let host = profile.chromium(
+            env::var("MELLOW_CEF_OSR")?.into(),
+            url("read-state"),
+            size,
+            true,
+        )?;
+        Ok(Tab { host, seen: vec![] })
+    };
+    let mut profile = SiteData::default();
+    let mut normal = stock(&mut profile)?;
+    normal.title("Ready guest - - - - -")?;
+    let mut extension = tab(&mut profile, &url("write-state"), size)?;
+    extension.title("Ready cookie local page index cache worker")?;
+    stock(&mut profile)?.title("Ready guest - - - - -")?;
+    tab(&mut profile, &url("read-state"), size)?
+        .title("Ready cookie local - index cache worker")?;
+    ensure!(normal.host.error().is_none() && extension.host.error().is_none());
+    Ok(())
 }
 
 #[test]
@@ -206,7 +233,7 @@ fn comparison_discards_its_site_data() -> Result<()> {
     let mut ordinary = tab(&mut profile, &load("write-state"), size)?;
     ordinary.title("Ready cookie local page index cache worker")?;
     for _ in 0..2 {
-        let host = mellow_host::compare_chromium(load("read-state"), size)?;
+        let host = mellow_host::compare_chromium_ubo(load("read-state"), size)?;
         let mut dedicated = Tab { host, seen: vec![] };
         dedicated.title("Ready guest - - - - -")?;
         dedicated.host.web(A::Load(load("write-state")));

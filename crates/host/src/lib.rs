@@ -407,38 +407,55 @@ fn webkit_requires_the_exact_helper_protocol() {
     assert!(probe_webkit(&path));
 }
 
-/// Experimental build for ordinary tabs and disposable local comparisons.
+/// The separate extension-capable browser lives next to the stock CEF
+/// folder. A missing helper must never route its URLs into stock Chromium.
 pub fn ubo_helper() -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     return optional::Helper::ChromiumUbo.requested();
     #[cfg(all(windows, feature = "windows-ubo"))]
-    return std::env::var_os("MELLOW_CEF_UBO").map(PathBuf::from);
+    {
+        if let Some(path) = std::env::var_os("MELLOW_CEF_UBO") {
+            return Some(path.into());
+        }
+        let binary = std::env::current_exe()
+            .ok()?
+            .with_file_name("cef-ubo")
+            .join("mellowcef.exe");
+        binary.is_file().then_some(binary)
+    }
     #[cfg(not(any(target_os = "linux", all(windows, feature = "windows-ubo"))))]
     None
 }
 
-/// A fresh browser with the same blocker as the ordinary Chromium path.
-/// Never fall back to another blocker if an explicit helper fails.
+/// Linux's optional helper preference is kept for existing installations.
+/// The Windows bundle exposes two separate Chromium engines.
 pub fn compare_chromium(url: String, size: Size) -> Result<Box<dyn Host>> {
-    #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
-    if let Some(binary) = ubo_helper() {
-        anyhow::ensure!(
-            binary.is_absolute(),
-            "The experimental Chromium helper path must be absolute."
-        );
-        return Ok(Box::new(PipeHost::launch(
-            binary,
-            url,
-            size,
-            Backend::Chromium {
-                ublock: true,
-                filtering: false,
-                inspector: false,
-            },
-        )?));
+    #[cfg(all(target_os = "linux", not(feature = "windows-ubo")))]
+    if ubo_helper().is_some() {
+        return compare_chromium_ubo(url, size);
     }
     let binary = cef_helper().ok_or_else(|| anyhow::anyhow!("The Chromium helper is missing."))?;
     browse(binary, url, size, true)
+}
+
+#[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
+pub fn compare_chromium_ubo(url: String, size: Size) -> Result<Box<dyn Host>> {
+    let binary =
+        ubo_helper().ok_or_else(|| anyhow::anyhow!("The Chromium + uBO helper is missing."))?;
+    anyhow::ensure!(
+        binary.is_absolute(),
+        "The Chromium + uBO helper path must be absolute."
+    );
+    Ok(Box::new(PipeHost::launch(
+        binary,
+        url,
+        size,
+        Backend::Chromium {
+            ublock: true,
+            filtering: false,
+            inspector: false,
+        },
+    )?))
 }
 
 pub fn cef_helper() -> Option<PathBuf> {
