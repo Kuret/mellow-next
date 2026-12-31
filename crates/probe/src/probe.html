@@ -84,6 +84,7 @@ async function storage() {
   const fresh=previous.every(v=>v==null)
   if(restored) await signal('restored-'+name)
   if(fresh) await signal('fresh')
+  if(!restored&&!fresh) await signal('partial-'+previous.map(v=>v==null?'0':'1').join(''))
   if(sessionStorage.getItem('probe')) await signal('reused-tab')
   sessionStorage.setItem('probe',name)
   localStorage.setItem('probe',name)

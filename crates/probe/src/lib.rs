@@ -47,6 +47,31 @@ pub struct Counters {
     pub worker_done: u32,
     pub worker_result: u32,
     pub worker_error: u32,
+    #[serde(skip)]
+    pub storage_read: Option<StorageRead>,
+}
+
+/// Presence only, sampled before either cookie is written. The first read
+/// after a restart is destructive, so a failed check cannot simply retry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StorageRead {
+    local: bool,
+    cookie: bool,
+    database: bool,
+    sent_cookie: bool,
+    sent_session: bool,
+}
+
+impl Counters {
+    pub fn storage_details(&self) -> String {
+        let Some(read) = self.storage_read else {
+            return "read=unreported".into();
+        };
+        format!(
+            "localStorage={} documentCookie={} indexedDB={} httpCookie={} httpSession={}",
+            read.local, read.cookie, read.database, read.sent_cookie, read.sent_session
+        )
+    }
 }
 
 struct Visit {
@@ -256,6 +281,7 @@ async fn page(
         .and_then(engine_major);
     visits.touch(id, |n| {
         n.page += 1;
+        n.storage_read = None;
         n.engine_major = version.unwrap_or_default();
     })?;
     if space == "filter" {
@@ -413,12 +439,27 @@ async fn audit(
     };
     let marker = || cookies("probe=");
     let session = || cookies("visit=");
+    let read = match event.as_str() {
+        "fresh" => Some([false; 3]),
+        name if name.starts_with("restored-") => Some([true; 3]),
+        name if name.starts_with("partial-") => {
+            let bits: [u8; 3] = name.as_bytes()[8..]
+                .try_into()
+                .map_err(|_| StatusCode::NOT_FOUND)?;
+            if !bits.iter().all(|b| matches!(b, b'0' | b'1')) {
+                return Err(StatusCode::NOT_FOUND);
+            }
+            Some(bits.map(|b| b == b'1'))
+        }
+        _ => None,
+    };
     let visit: fn(&mut Counters) = match event.as_str() {
         "fresh" if session().next().is_some() && v.marker(id)?.starts_with("saved-") => {
             |c| c.leaks += 1
         }
         "fresh" if marker().next().is_none() => |c| c.fresh += 1,
         "fresh" => |_| {},
+        name if name.starts_with("partial-") => |_| {},
         name if name.starts_with("restored-") => {
             let expected = v.marker(id)?;
             let previous = if expected == "guard" {
@@ -464,7 +505,18 @@ async fn audit(
         "read" => |_| {},
         _ => return Err(StatusCode::NOT_FOUND),
     };
-    Ok(Json(v.touch(id, visit)?))
+    Ok(Json(v.touch(id, |counts| {
+        if let Some([local, cookie, database]) = read {
+            counts.storage_read = Some(StorageRead {
+                local,
+                cookie,
+                database,
+                sent_cookie: marker().next().is_some(),
+                sent_session: session().next().is_some(),
+            });
+        }
+        visit(counts);
+    })?))
 }
 
 #[cfg(test)]
@@ -529,6 +581,43 @@ mod tests {
             assert_eq!((result.fresh, result.restored), (fresh, restored));
         }
         assert_eq!(run.counters(id).unwrap().reused_tab, 1);
+    }
+
+    #[tokio::test]
+    async fn partial_storage_read_preserves_presence_without_counting_a_restore() {
+        let run = Probe::start().await.unwrap();
+        let (id, _) = run.saved_storage(1);
+        let router = routes(run.visits.clone());
+        for (event, status) in [
+            ("partial-101", StatusCode::OK),
+            ("partial-11", StatusCode::NOT_FOUND),
+            ("partial-11x", StatusCode::NOT_FOUND),
+            ("stored", StatusCode::OK),
+            ("ready", StatusCode::OK),
+        ] {
+            let req = Request::builder()
+                .uri(format!("/audit/{id}/{event}"))
+                .header(
+                    header::COOKIE,
+                    if event == "partial-101" {
+                        "visit=saved-1"
+                    } else {
+                        "probe=saved-1; visit=saved-1"
+                    },
+                )
+                .body(Body::empty())
+                .unwrap();
+            assert_eq!(router.clone().oneshot(req).await.unwrap().status(), status);
+        }
+        let counts = run.counters(id).unwrap();
+        assert_eq!(
+            (counts.fresh, counts.restored, counts.stored, counts.ready),
+            (0, 0, 1, 1)
+        );
+        assert_eq!(
+            counts.storage_details(),
+            "localStorage=true documentCookie=false indexedDB=true httpCookie=false httpSession=true"
+        );
     }
 
     #[tokio::test]
