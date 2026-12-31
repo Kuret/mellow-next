@@ -5,7 +5,13 @@ import UniformTypeIdentifiers
 struct MellowNextApp: App {
   var body: some Scene {
     #if MELLOW_SITE_CHECK
-      WindowGroup { SiteDataCheckView() }
+      WindowGroup {
+        #if targetEnvironment(simulator)
+          if BrowserCheck.directory != nil { AppleBrowser() } else { SiteDataCheckView() }
+        #else
+          SiteDataCheckView()
+        #endif
+      }
     #else
       WindowGroup { AppleBrowser() }
     #endif

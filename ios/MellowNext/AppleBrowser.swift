@@ -4,12 +4,22 @@ import SwiftUI
 extension AppleProfile {
   nonisolated static func open(_ source: URL?, current: Session?) throws -> Session {
     var directory = URL.applicationSupportDirectory.appending(path: "Browser")
+    #if MELLOW_SITE_CHECK && targetEnvironment(simulator)
+      if let check = BrowserCheck.directory { directory = check }
+    #endif
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try FileManager.default.setAttributes(
       [.protectionKey: FileProtectionType.complete], ofItemAtPath: directory.path)
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try directory.setResourceValues(values)
+    #if MELLOW_SITE_CHECK && targetEnvironment(simulator)
+      if BrowserCheck.directory != nil {
+        // A test run never pairs.
+        guard source == nil else { throw CocoaError(.featureUnsupported) }
+        return try BrowserCheck.open(directory)
+      }
+    #endif
     guard let source else {
       return try Session.openBrowser(directory: directory.path, storage: nil)
     }

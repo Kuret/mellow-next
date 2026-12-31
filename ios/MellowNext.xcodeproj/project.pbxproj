@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		8FE511C5683A119AEF62F73B /* BrowserChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDF2F535F87F456CBF09A739 /* BrowserChecks.swift */; };
 		7DDD0B294F4E6C91355D5335 /* SiteChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F9B88239C178BC4A364EAD5 /* SiteChecks.swift */; };
 		00AA8C1DE96A5ACE2D0B685F /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5BA7AA7203447951EA6842A /* Foundation.framework */; };
 		0CA0A193B739A7EF378438B0 /* BrowserPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03A6646CB05F02F4CC701F95 /* BrowserPanels.swift */; };
@@ -94,6 +95,7 @@
 		7869C499AD52823645875F58 /* easyprivacy.txt.gz */ = {isa = PBXFileReference; includeInIndex = 1; name = easyprivacy.txt.gz; path = ../../crates/blocking/data/easyprivacy.txt.gz; sourceTree = "<group>"; };
 		8D8156754388FE2E77420CBC /* WebCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebCapture.swift; sourceTree = "<group>"; };
 		8F09EFF893035A593CCB6296 /* DeviceSetupView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceSetupView.swift; sourceTree = "<group>"; };
+		EDF2F535F87F456CBF09A739 /* BrowserChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserChecks.swift; sourceTree = "<group>"; };
 		8F9B88239C178BC4A364EAD5 /* SiteChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteChecks.swift; sourceTree = "<group>"; };
 		9383CE8D4C245648D16F6761 /* NOTICE.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = NOTICE.txt; path = ../../crates/blocking/data/NOTICE.txt; sourceTree = "<group>"; };
 		9B341F59C6A8444F3157B6AF /* WebDownloads.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebDownloads.swift; sourceTree = "<group>"; };
@@ -168,6 +170,7 @@
 		44AEE5B8BE1A93AB20C62504 /* SimulatorTests */ = {
 			isa = PBXGroup;
 			children = (
+				EDF2F535F87F456CBF09A739 /* BrowserChecks.swift */,
 				8F9B88239C178BC4A364EAD5 /* SiteChecks.swift */,
 			);
 			name = SimulatorTests;
@@ -381,6 +384,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				8FE511C5683A119AEF62F73B /* BrowserChecks.swift in Sources */,
 				7DDD0B294F4E6C91355D5335 /* SiteChecks.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

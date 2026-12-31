@@ -1,6 +1,33 @@
 #if MELLOW_SITE_CHECK
   import Foundation
 
+  #if !os(iOS) || targetEnvironment(simulator)
+    /// The browser UI test gets a new empty folder for each launch.
+    enum BrowserCheck {
+      static let directory: URL? = {
+        guard ProcessInfo.processInfo.environment["MELLOW_BROWSER_CHECK"] == "1" else { return nil }
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(
+          "MellowBrowserUITests", isDirectory: true)
+        // Only this test writes here, so an earlier launch can be removed.
+        try? FileManager.default.removeItem(at: parent)
+        return parent.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      }()
+
+      /// The plain test profile has no Keychain item. Its two tabs point to
+      /// pages that this session serves on the loopback interface.
+      static func open(_ directory: URL) throws -> Session {
+        let session = try Session.open(directory: directory.path, profile: nil)
+        let first = try session.page(isolated: false)
+        let second = try session.linkedPage()
+        for (page, name) in [(first, "Fixture one"), (second, "Fixture two")] {
+          let tab = try session.openUrl(space: "", url: page.url)
+          try session.beginRename(space: false, target: tab.id).save(title: name)
+        }
+        return session
+      }
+    }
+  #endif
+
   enum SiteCheckPhase: Equatable {
     case start, closeApp, ready, interrupted, expired
   }

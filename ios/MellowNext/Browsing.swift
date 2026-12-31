@@ -353,6 +353,13 @@ final class Browsing {
     let sites = try? session.prepareMobileSites(namedProfiles: true)
     dataStore = sites?.key.flatMap(UUID.init(uuidString:))
     siteDays = sites?.clearAfterDays ?? 0
+    #if MELLOW_SITE_CHECK && targetEnvironment(simulator)
+      // The browser UI test leaves no site data in WebKit.
+      if BrowserCheck.directory != nil {
+        dataStore = nil
+        siteDays = 0
+      }
+    #endif
     isolatedID = session.isolatedId()
     access = session.isIsolated() ? nil : SpaceAccess(root: session)
     let prefs = session.preferences()

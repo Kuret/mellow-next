@@ -837,6 +837,7 @@ struct BindingSmoke {
     print("Swift session checks passed")
     try await exerciseBrowser()
     #if MELLOW_SITE_CHECK
+      try await checkBrowserFixtures()
       checkSiteReports()
       try await checkSiteVisits()
     #endif
@@ -955,6 +956,30 @@ struct BindingSmoke {
       return result
     }
     precondition(result == .passed && visit.browser.active === visit.page && !visit.page.closed)
+  }
+
+  @MainActor
+  private func checkBrowserFixtures() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let browser = Browsing(session: try BrowserCheck.open(directory))
+    defer { browser.dispose() }
+    let rows = browser.side.rows
+    precondition(!browser.side.paired && browser.active == nil && browser.row == nil)
+    precondition(rows.map(\.title) == ["Fixture one", "Fixture two"])
+    precondition(rows[0].url != rows[1].url)
+    let client = URLSession(configuration: .ephemeral)
+    defer { client.invalidateAndCancel() }
+    for (row, marker) in zip(rows, ["<h1>Engine check</h1>", ">Tap</button>"]) {
+      let target = URL(string: row.url)!
+      precondition(target.host == "127.0.0.1")
+      let (body, response) = try await client.data(from: target)
+      precondition((response as? HTTPURLResponse)?.statusCode == 200)
+      precondition(String(decoding: body, as: UTF8.self).contains(marker))
+    }
+    browser.select(rows[0].id)
+    precondition(browser.row?.id == rows[0].id && browser.splitSource(rows[0]) != nil)
   }
 
   @MainActor
