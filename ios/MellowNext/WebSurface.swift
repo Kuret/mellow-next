@@ -536,9 +536,9 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     ) -> UIAction {
       UIAction(title: label, image: UIImage(systemName: symbol)) { [weak self] _ in
         Task { @MainActor in
-          guard let self, showing, documentToken == token, let browser,
+          guard let self, self.showing, self.documentToken == token, let browser = self.browser,
             UIApplication.shared.applicationState == .active,
-            let current = view.url?.absoluteString,
+            let current = self.view.url?.absoluteString,
             webAddress(url: current)?.url == link.document
           else { return }
           perform(browser)
