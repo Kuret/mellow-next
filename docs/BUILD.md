@@ -341,6 +341,8 @@ The optional package contains the helper and its compiled filters. Install WebKi
 
 ### Ladybird
 
+To try a page from an ordinary Space in Ladybird Preview on Windows, see [Try Ladybird on Windows](LADYBIRD.md#try-ladybird-on-windows).
+
 For a standalone check on Linux, macOS or Windows, follow the [native check](LADYBIRD.md#native-check). You can also compare the [built-in trail guide](LADYBIRD.md#compare-the-built-in-trail-guide) with Chromium in a separate Mellow Next window. Both tests have run on Linux. Native Windows and macOS results are still open.
 
 The [Ladybird lab](LADYBIRD.md) builds a separate engine helper. Run it on an x86-64 Linux host with unprivileged user namespaces. The lab tests only local pages and leaves saved browser profiles untouched. The later source snapshot also supports an [offline comparison with four engines](LADYBIRD.md#four-engines-in-one-window).

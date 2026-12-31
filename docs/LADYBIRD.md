@@ -1,14 +1,39 @@
 # Ladybird in Mellow Next
 
-**29 December 2026 · Linux experiment**
+**31 December 2026 · Windows preview and Linux experiment**
 
 Ladybird ran alongside Chromium, Gecko and WebKit in a Mellow Next window on Linux. A separate lab build runs Ladybird only on local test pages. The Linux preview offers Chromium, Gecko and optional WebKit. Keep personal accounts out of the lab. [Ladybird's FAQ](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/FAQ.md#L3-L13) describes the risks of using an alpha for sensitive work.
+
+## Try Ladybird on Windows
+
+Use a Windows x64 build of Mellow Next that includes `Try-Ladybird.cmd`. Install the [Ladybird Windows alpha](https://ladybird.org/posts/windows-alpha/) from [Ladybird](https://ladybird.org/download/). Mellow uses Ladybird’s bundled `ladybird-driver.exe`. The tested version was 2026.53.0.
+
+1. Quit Mellow Next completely. In File Explorer, open Ladybird’s installation folder, then open `bin`.
+2. Drag `ladybird-driver.exe` onto `Try-Ladybird.cmd` in the extracted Mellow Next folder. This starts Mellow with Ladybird enabled for that launch.
+3. In an ordinary Space, open a public test page and wait for it to finish loading. Press **Ctrl+E** and choose **Try in Ladybird**.
+4. Follow a link or type another address in Ladybird Preview. Press **Escape** to dismiss it and return to the original page. If you typed something, Mellow can ask before discarding it.
+
+**Use test pages only.** Ladybird is an alpha and this preview has no ad blocker. Don’t sign in or enter personal information. Ladybird Preview makes a fresh request to the site, including any query in the address. It uses a temporary profile, leaves the original tab’s engine alone and saves no visits or tabs. It’s unavailable in isolated and protected Spaces or for a page Mellow can’t safely reopen with a GET request.
+
+The [Mellow helper](../crates/ladybird-browser/src/main.rs) starts Ladybird’s headless driver on a local port, sends mouse and keyboard input and displays snapshots of the page. Motion can look jerky. Mellow refuses new windows. Find, zoom, downloads, copy and cut are unavailable. You can paste plain text. Ladybird Preview can’t be a default engine or a pane in a linked comparison.
+
+### Build or test the Windows preview
+
+Follow the [Windows cross-build instructions](BUILD.md#windows-and-macos) on Linux. For a personal Windows ZIP, run `MELLOW_WITH_LADYBIRD=1 scripts/windows-cross.sh`. The ZIP includes the Mellow helper and launcher. Install Ladybird separately. The two-device test omits the helper.
+
+On Windows, run the [native integration test](../scripts/windows-ladybird.py) in a developer PowerShell with Rust and Python installed. Replace the example path with the driver from your installation.
+
+```powershell
+python scripts/windows-ladybird.py --driver "C:\Tools\Ladybird\bin\ladybird-driver.exe"
+```
+
+The [native check](#native-check) below is a separate experiment. It requires the Ladybird toolchain.
 
 ## Where it can run
 
 - **Linux** is the first target. Mellow's tests ran on x86-64 without a desktop session. A separate process owns the Ladybird event loop. Mellow reads frames, sends input and can close the process without linking the engine into the shell.
 - **macOS** also has an [upstream alpha](https://ladybird.org/download/). [Elaris](https://github.com/obliqueco/elaris/blob/cd92a1214c591ccf1a8f35248ab178c7d03cae0f/README.md) runs its own UI on Apple Silicon. Start with the [native check](#native-check). Then test process isolation, signed helper bundles and a Retina display.
-- **Windows** has [native Clang-CL instructions](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/BuildInstructionsLadybird.md#L174-L203). The Mellow cross-build uses LLVM-MinGW, which Ladybird does not support. Run the [native check](#native-check) in a Visual Studio developer shell. WSL can run the Linux experiment but tells us little about native input, graphics or process isolation.
+- **Windows** supports [Try in Ladybird](#try-ladybird-on-windows) with a stock Ladybird installation. For a source build, see the [native Clang-CL instructions](https://github.com/LadybirdBrowser/ladybird/blob/2be9ce865c9f1355aa58823c8edc3bc177519b55/Documentation/BuildInstructionsLadybird.md#L174-L203). The Mellow cross-build uses LLVM-MinGW, which Ladybird does not support. Run the [native check](#native-check) in a Visual Studio developer shell. WSL can run the Linux experiment. It does not show how native input, graphics or process isolation behave on Windows.
 - **Android and iOS** have no supported embedding route in the upstream builds we checked. Keep the existing engines on mobile.
 
 ## What Elaris showed
