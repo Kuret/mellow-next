@@ -16,6 +16,8 @@ In the [five-client test](../android/app/src/test/java/app/mellownext/lab/SpaceI
 
 The [Linux search test](../crates/sync/src/replica/visits/load.rs) used a disk-backed profile with 100,000 encrypted visits, 20,000 distinct addresses and 200 tabs. In five release runs the first search took 502–522 ms while another thread renamed tabs. The 95th percentile wait for the database lock during those renames ranged from 0.27 to 0.31 ms. The longest wait was 4.19 ms. The search yielded the lock every 64 visits. These are local process timings with sync offline. They exclude network and display time.
 
+In three [direct TLS runs](../crates/sync/tests/devices/large_history.rs), four clients each verified every visit, including the title and address. The 100,000 visits took between 9.1 and 22.9 seconds to sync over loopback. The slowest run overlapped other disk activity. Every client kept receiving tab renames. After **Clear history** and a new visit, a fifth client joined. During sync, the samples we took showed either no visits or only that new visit.
+
 ## Ladybird Preview on Windows
 
 A [native Windows run](https://github.com/Kuret/mellow-next/actions/runs/52955869571/job/163956634334) used the stock Ladybird 2026.53.0 alpha and the [Mellow helper](../crates/ladybird-browser). It checked page pixels, typing, clicking, scrolling, resizing, Back and Forward. A slow test server and a link that opened another window left the original session usable. Pasting several lines preserved the text and an edit raised the draft flag.

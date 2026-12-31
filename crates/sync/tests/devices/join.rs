@@ -117,7 +117,7 @@ async fn measure(dir: &TempDir, owner: &Peer, admitted: &Joining, first: u64) ->
     elapsed
 }
 
-async fn direct() -> (TempDir, Peer, Revision) {
+pub(super) async fn direct() -> (TempDir, Peer, Revision) {
     let dir = tempdir().unwrap();
     let path = dir.path().join("relay.sqlite");
     let mut relay = Log::create(&path).unwrap();

@@ -570,6 +570,8 @@ mod drill;
 mod checkpoint;
 #[path = "devices/join.rs"]
 mod join;
+#[path = "devices/large_history.rs"]
+mod large_history;
 #[cfg(all(feature = "restore", target_os = "linux"))]
 #[path = "devices/restore.rs"]
 mod restore_tests;

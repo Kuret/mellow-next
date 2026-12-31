@@ -893,6 +893,19 @@ Install Tesseract with English data for both runs. Before selecting a tab that j
 
 Use Windows and Linux builds with Gecko and Chromium. The [test](../scripts/handoff_test.py) withholds Gecko from the second Linux window for the fallback check. It compares all five journals, checks which client made each edit and follows a pending Swift rename through reconnect. Use the [hardware run](HARDWARE.md#first-run-on-real-devices) to check native controls and visible timing.
 
+### Check history during a large sync
+
+Run these history checks on Linux with a temporary directory on disk. The [first](../crates/sync/src/replica/visits/load.rs) measures searches across 100,000 encrypted visits while another thread renames tabs. The [second](../crates/sync/tests/devices/large_history.rs) syncs another 100,000 visits to three more clients over direct TLS while all four take turns renaming a tab. It then checks what an offline client and a newly linked client see after **Clear history**.
+
+```sh
+(
+    mkdir -p target/history-checks
+    export TMPDIR="$PWD/target/history-checks"
+    cargo test --locked --release -p mellow-sync --lib replica::visits::load::long_history_search -- --ignored --exact --nocapture
+    cargo test --locked --release -p mellow-sync --features restore --test devices large_history::sidebar_edits_during_history_replay -- --ignored --exact --nocapture
+)
+```
+
 ### Time the original sync lab
 
 Use new trace paths for each run. These commands create disposable directories for their databases. The JSONL files contain one record per edit or resume trial. `network` adds jitter and delay to the WebSocket byte streams on loopback. `burst` starts all writers together against one folder. `faults` uses a seeded delivery schedule.
