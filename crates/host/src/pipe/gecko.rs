@@ -250,7 +250,17 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let credential = "h".repeat(TOKEN_LEN);
         let mut writer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let mut reader = listener.accept().unwrap().0;
+        // On macOS connect can finish before the listener reports readiness.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut reader = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Err(e) => panic!("accept: {e}"),
+            }
+        };
         // Winsock inherits this property from the listener. Exercise it on all hosts.
         reader.set_nonblocking(true).unwrap();
         writer.write_all(credential.as_bytes()).unwrap();
