@@ -659,6 +659,10 @@ def site(
                             document.title = "Page keys " + delivered;
                         }
                     });
+                    requestAnimationFrame(() => {
+                        draft.focus();
+                        document.title = "Caption ready";
+                    });
                 </script>""",
                 "/reader": (ROOT / "crates/host/tests/web/reader.html").read_text(),
                 "/preedit": PREEDIT,
@@ -4158,7 +4162,7 @@ def exercise_uploads(root, mixed, *, webkit=False):
 
 SAVING = "Saving…"
 # The browser waits five seconds for a busy journal (rusqlite's default).
-# Give up sooner, so the rename that waits can still be saved.
+# Give up sooner so the waiting edit can still be saved.
 SAVING_LIMIT = 3
 
 
@@ -4181,6 +4185,22 @@ def busy_journal(path):
             yield
         finally:
             writer.execute("ROLLBACK")
+
+
+def reject_field_save(reader, sender, entry, saving):
+    with closing(sqlite3.connect(sender, isolation_level=None)) as db:
+        db.execute(
+            "CREATE TRIGGER smoke_reject_field BEFORE INSERT ON journal "
+            "WHEN NEW.local_counter IS NOT NULL "
+            "BEGIN SELECT RAISE(FAIL, 'test write failure'); END"
+        )
+        try:
+            checked("wtype", "-k", "Return")
+            reader.control("Could not save this edit.", reader.roles.STATUS_BAR)
+            reader.control(entry, reader.roles.ENTRY, reader.focused)
+            return reader.wait(lambda nodes: not saving(nodes))
+        finally:
+            db.execute("DROP TRIGGER smoke_reject_field")
 
 
 def exercise_pending_rename(reader, left, right, root, old):
@@ -4208,23 +4228,11 @@ def exercise_pending_rename(reader, left, right, root, old):
     wait("earlier edits in the peer's journal", lambda: before <= journal_ops(peer))
     peer_before = journal_ops(peer)
 
-    with closing(sqlite3.connect(sender, isolation_level=None)) as db:
-        db.execute(
-            "CREATE TRIGGER smoke_reject_rename BEFORE INSERT ON journal "
-            "WHEN NEW.local_counter IS NOT NULL "
-            "BEGIN SELECT RAISE(FAIL, 'test write failure'); END"
-        )
-        try:
-            checked("wtype", "-k", "Return")
-            reader.control("Could not save this edit.", reader.roles.STATUS_BAR)
-            reader.control(entry, reader.roles.ENTRY, reader.focused)
-            reader.wait(lambda nodes: not saving(nodes))
-            titles = [window.get()["name"] for window in (left, right)]
-            assert titles == [old + app] * 2, titles
-            assert journal_ops(sender, own=True) == before
-            assert journal_ops(peer) == peer_before
-        finally:
-            db.execute("DROP TRIGGER smoke_reject_rename")
+    reject_field_save(reader, sender, entry, saving)
+    titles = [window.get()["name"] for window in (left, right)]
+    assert titles == [old + app] * 2, titles
+    assert journal_ops(sender, own=True) == before
+    assert journal_ops(peer) == peer_before
 
     # Appending only the suffix proves the rejected text stayed editable.
     checked("wtype", "-k", "End", "-s", "80", "-d", "20", suffix, "-s", "90")
@@ -4234,7 +4242,7 @@ def exercise_pending_rename(reader, left, right, root, old):
             nodes = reader.wait(saving, seconds=SAVING_LIMIT)
         except TimeoutError as error:
             raise AssertionError(
-                f"The rename sheet did not show {SAVING} while its save waited."
+                f"The rename sheet did not show {SAVING} while the journal was locked."
             ) from error
         titles = [window.get()["name"] for window in (left, right)]
         assert titles == [old + app] * 2, titles
@@ -4261,12 +4269,67 @@ def exercise_pending_rename(reader, left, right, root, old):
     reader.wait(lambda nodes: not saving(nodes))
     assert len(journal_ops(sender, own=True) - before) == 2
     print(
-        f"A rejected rename kept its draft. Its retry showed {SAVING}, "
+        f"The rename draft stayed editable after the save failed. Retrying showed {SAVING}, "
         "then changed both windows with one journal operation."
     )
 
 
-def exercise_sidebar_reader(reader, left, right, base, root):
+def exercise_pending_new_tab(reader, left, base, root, requests):
+    (sender,) = (root / "db-1").glob("*.sqlite")
+    draft, suffix = "/rid", "ge"
+    path, title = draft + suffix, "Marble Ridge"
+    entry = "Search or enter an address"
+    role = reader.roles
+
+    def tabs(nodes):
+        return Counter(name for name, kind, _ in nodes if kind == role.PAGE_TAB)
+
+    def saving(nodes):
+        return any(
+            name == SAVING and bits & (1 << reader.showing) for name, _, bits in nodes
+        )
+
+    # Both trees include Space tabs. Let Coast reach the peer, which stays in
+    # Personal, so this window contributes the only page tabs under test.
+    before = tabs(reader.wait(lambda nodes: tabs(nodes)["Coast"] == 2))
+    key("t")
+    reader.control(entry, role.ENTRY, reader.focused)
+    checked("wtype", "-d", "6", base + draft, "-s", "80")
+    saved = journal_ops(sender, own=True)
+    nodes = reject_field_save(reader, sender, entry, saving)
+    assert tabs(nodes) == before, (tabs(nodes), before)
+    assert journal_ops(sender, own=True) == saved
+    assert requests[draft] == 0, requests
+
+    # Finish the rejected address in the same editor before retrying.
+    checked("wtype", "-k", "End", "-s", "80", "-d", "20", suffix, "-s", "90")
+    with busy_journal(sender):
+        checked("wtype", "-k", "Return", "-s", "80", "-k", "Return", "-s", "80")
+        try:
+            nodes = reader.wait(saving, seconds=SAVING_LIMIT)
+        except TimeoutError as error:
+            raise AssertionError(
+                f"The New tab editor did not show {SAVING} while the journal was locked."
+            ) from error
+        assert tabs(nodes) == before, (tabs(nodes), before)
+        assert requests[draft] == requests[path] == 0, requests
+        # A window command must leave the pending editor attached to its save.
+        checked("wtype", "-k", "F11", "-s", "180", "-k", "F11", "-s", "180")
+        reader.wait(saving, seconds=1)
+
+    left.title(title + " · Mellow Next")
+    reader.control(title, role.PAGE_TAB, reader.selected)
+    nodes = reader.wait(lambda nodes: not saving(nodes))
+    assert tabs(nodes) == before + Counter({title: 1}), (tabs(nodes), before)
+    assert requests[draft] == 0 and requests[path] == 1, requests
+
+    key("w")
+    left.title("Lake journal · Mellow Next")
+    reader.control("Lake journal", role.PAGE_TAB, reader.selected)
+    reader.wait(lambda nodes: tabs(nodes) == before)
+
+
+def exercise_sidebar_reader(reader, left, right, base, root, requests):
     role = reader.roles
 
     def button(name):
@@ -4286,6 +4349,7 @@ def exercise_sidebar_reader(reader, left, right, base, root):
     key("t", value=base + "/lake")
     left.title("Lake journal · Mellow Next")
     selected("Lake journal")
+    exercise_pending_new_tab(reader, left, base, root, requests)
     key("n", value="Trail folder")
     reader.control("Trail folder, expanded", role.TREE_ITEM)
     key("t", value="> folder menu")
@@ -4363,7 +4427,7 @@ def exercise_sidebar_reader(reader, left, right, base, root):
     # A page with an edit makes Close window open the confirmation instead
     # of quitting. Neither half of either activation may reach the textarea.
     key("t", value=base + "/caption")
-    left.title("Lake journal · Mellow Next")
+    left.title("Caption ready · Mellow Next")
     checked("wtype", "-k", "q")
     left.title("Caption check · Mellow Next")
     for press in ("space", "Return"):
@@ -4381,7 +4445,7 @@ def exercise_sidebar_reader(reader, left, right, base, root):
 def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
     from reader_test import ScreenReader
 
-    with site(webkit=webkit) as (base, visits, _), private_display(root, 2, WIDTH) as (start, db):
+    with site(webkit=webkit) as (base, visits, requests), private_display(root, 2, WIDTH) as (start, db):
         reader = ScreenReader(start, root)
         shell = shell_environment(base, ladybird)
         if not (webkit or ladybird):
@@ -4454,7 +4518,7 @@ def exercise_reader(root, mixed, *, webkit=False, ladybird=False):
             wait("helper exit", lambda: not renderer_children(clients[0], renderer))
         assert visits == {"/reader": 2 if mixed else 1}, visits
         if not (webkit or ladybird):
-            exercise_sidebar_reader(reader, left, right, base, root)
+            exercise_sidebar_reader(reader, left, right, base, root, requests)
         print("AT-SPI read the page and followed keyboard focus.")
         print("Opening Finder, switching Spaces and locking the Space removed the page from AT-SPI.")
 

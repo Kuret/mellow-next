@@ -1,4 +1,19 @@
 use super::*;
+use mellow_session::{LabError, PreparedNewTab, PreparedRename};
+
+enum FieldWrite {
+    Rename(PreparedRename),
+    NewTab(String, PreparedNewTab),
+}
+
+impl FieldWrite {
+    fn save(self) -> Result<Option<(String, Visit)>, LabError> {
+        match self {
+            Self::Rename(edit) => edit.save().map(|()| None),
+            Self::NewTab(space, edit) => edit.save().map(|visit| Some((space, visit))),
+        }
+    }
+}
 
 /// One command per folder, in sidebar order. The rows hold the whole tree of
 /// the Space on screen, so folders below a collapsed one are included and no
@@ -61,7 +76,7 @@ impl Browser {
         self.changed(w, cx);
     }
     pub(super) fn choices(&self) -> Vec<Entry> {
-        if self.preview.is_some() {
+        if self.preview.is_some() || self.field.saving {
             return vec![];
         }
         let Some(kind) = &self.editing else {
@@ -224,20 +239,37 @@ impl Browser {
 
     // Both a typed address and a recent visit can create a tab from this editor.
     // Keep the text available on failure, including when a peer removed the Space.
-    pub(super) fn submit_new_tab(&mut self, space: String, url: String, cx: &mut Cx) {
-        match self.core.open_url(space.clone(), url) {
-            Ok(visit) => {
-                self.dismiss();
-                if space != self.sidebar.space_id {
-                    self.switch_space(space, cx);
-                } else {
-                    self.update_side(cx);
-                }
-                self.select(visit.id, cx);
+    pub(super) fn submit_new_tab(
+        &mut self,
+        space: String,
+        url: String,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if self.core.is_isolated() {
+            match self.core.open_url(space.clone(), url) {
+                Ok(visit) => self.open_from_editor(space, visit, cx),
+                Err(error) => self.tell(error.to_string()),
             }
-            Err(error) => self.tell(error.to_string()),
+            w.notify_text_input_changed(&self.focus);
+            cx.notify();
+            return;
         }
-        cx.notify();
+        let write = self
+            .core
+            .prepare_ordinary_new_tab(space.clone(), url)
+            .map(|edit| FieldWrite::NewTab(space, edit));
+        self.save_field(write, w, cx);
+    }
+
+    fn open_from_editor(&mut self, space: String, visit: Visit, cx: &mut Cx) {
+        self.dismiss();
+        if space != self.sidebar.space_id {
+            self.switch_space(space, cx);
+        } else {
+            self.update_side(cx);
+        }
+        self.select(visit.id, cx);
     }
 
     pub(super) fn submit(&mut self, w: &mut Window, cx: &mut Cx) {
@@ -264,8 +296,7 @@ impl Browser {
                     return;
                 };
                 if let Some(space) = self.field.new_tab_space.clone() {
-                    self.submit_new_tab(space, dest.url, cx);
-                    w.notify_text_input_changed(&self.focus);
+                    self.submit_new_tab(space, dest.url, w, cx);
                     return;
                 }
                 let replace = matches!(kind, Sheet::Go) && self.field.over(&self.active);
@@ -304,7 +335,8 @@ impl Browser {
                         Err(e) => self.tell(e.to_string()),
                     }
                 } else {
-                    self.submit_new_tab(self.sidebar.space_id.clone(), dest.url, cx);
+                    self.submit_new_tab(self.sidebar.space_id.clone(), dest.url, w, cx);
+                    return;
                 }
                 w.notify_text_input_changed(&self.focus);
                 cx.notify();
@@ -325,7 +357,11 @@ impl Browser {
                 .map(|_| ()),
             Sheet::Rename(id) | Sheet::RenameSpace(id) if !self.core.is_isolated() => {
                 let space = matches!(self.editing, Some(Sheet::RenameSpace(_)));
-                self.save_rename(space, id, text, w, cx);
+                let write = self
+                    .core
+                    .prepare_ordinary_rename(space, id, text)
+                    .map(FieldWrite::Rename);
+                self.save_field(write, w, cx);
                 return;
             }
             Sheet::Rename(id) => self.core.perform(Edit::Rename, id, text).map(|_| ()),
@@ -351,13 +387,13 @@ impl Browser {
 
     /// The session writer can be busy with an incoming batch. Wait for it
     /// on a worker so the window keeps painting. The editor stays open and
-    /// says so until the name is durable. The sidebar, the window title and
+    /// says so until the edit is durable. The sidebar, the window title and
     /// the peers only ever see the committed edit.
-    fn save_rename(&mut self, space: bool, id: String, title: String, w: &mut Window, cx: &mut Cx) {
+    fn save_field(&mut self, write: Result<FieldWrite, LabError>, w: &mut Window, cx: &mut Cx) {
         if self.field.saving {
             return;
         }
-        let prepared = match self.core.prepare_ordinary_rename(space, id, title) {
+        let prepared = match write {
             Ok(prepared) => prepared,
             Err(error) => {
                 self.tell(error.to_string());
@@ -384,7 +420,8 @@ impl Browser {
                 }
                 this.field.saving = false;
                 match result {
-                    Ok(()) => {
+                    Ok(Some((space, visit))) => this.open_from_editor(space, visit, cx),
+                    Ok(None) => {
                         this.dismiss();
                         this.update_side(cx);
                     }
@@ -512,7 +549,7 @@ impl Browser {
                     .child(if self.field.saving {
                         const SAVING: &str = "Saving…";
                         caption(SAVING, p.sub)
-                            .id("rename-saving")
+                            .id("field-saving")
                             .role(Role::Status)
                             .aria_label(SAVING)
                             .when(announced, |el| el.aria_active_descendant())

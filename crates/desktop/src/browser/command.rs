@@ -491,7 +491,7 @@ impl Browser {
         if let Op::Visit(url, false) = &op
             && let Some(space) = self.field.new_tab_space.clone()
         {
-            self.submit_new_tab(space, url.clone(), cx);
+            self.submit_new_tab(space, url.clone(), w, cx);
             return;
         }
         // A chosen result has already captured its arguments. Clear the
@@ -500,7 +500,8 @@ impl Browser {
         if matches!(
             self.editing,
             Some(Sheet::Go | Sheet::New | Sheet::Split(..))
-        ) && !matches!(op, Op::Submit | Op::Disabled)
+        ) && !self.field.saving
+            && !matches!(op, Op::Submit | Op::Disabled)
         {
             self.dismiss();
         }
