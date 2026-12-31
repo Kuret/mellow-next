@@ -56,8 +56,18 @@ final class SiteChecks: XCTestCase {
     tap("Save test data")
     guard finish("save", visits: 5, timeout: 240) else { return }
     XCUIDevice.shared.press(.home)
-    XCTAssertTrue(
-      app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+    // A busy Simulator can take several seconds to switch apps or suspend
+    // the app before the test runner observes the background transition.
+    let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+    var state = app.state
+    while state != .runningBackground && state != .runningBackgroundSuspended {
+      guard state != .notRunning, ContinuousClock.now < deadline else {
+        XCTFail("Mellow Checks didn’t enter the background or suspend (state \(state.rawValue)).")
+        return
+      }
+      try await Task.sleep(for: .milliseconds(100))
+      state = app.state
+    }
     // Let WebKit flush persistent site data after the scene goes inactive.
     try await Task.sleep(for: .seconds(3))
     app.terminate()
