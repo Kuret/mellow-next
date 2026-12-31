@@ -49,39 +49,58 @@ fn rename_space(model: &Model, id: Id, title: &str) -> Result<Command, LabError>
     })
 }
 
-pub struct PreparedRename {
+pub(super) struct EditScope {
     // The session owns the client and the exclusive writer lease together.
     session: Weak<Session>,
     scope: tokio::sync::watch::Receiver<()>,
+}
+
+impl EditScope {
+    pub(super) fn save(self, command: Command) -> Result<Id, LabError> {
+        let session = self.session.upgrade().ok_or(LabError::Locked)?;
+        session
+            .client
+            .edit_batch(|model, push| {
+                anyhow::ensure!(matches!(self.scope.has_changed(), Ok(false)));
+                if let Command::Open { at, .. } = &command {
+                    anyhow::ensure!(model.spaces.contains_key(&at.space), LabError::Space);
+                }
+                push(command);
+                Ok(())
+            })
+            .map_err(|error| error.downcast().unwrap_or(LabError::Save))
+    }
+}
+
+pub struct PreparedRename {
+    scope: EditScope,
     command: Command,
 }
 
 impl PreparedRename {
     pub fn save(self) -> Result<(), LabError> {
-        let session = self.session.upgrade().ok_or(LabError::Locked)?;
-        session
-            .client
-            .edit_batch(|_, push| {
-                anyhow::ensure!(matches!(self.scope.has_changed(), Ok(false)));
-                push(self.command);
-                Ok(())
-            })
-            .map_err(|_| LabError::Save)?;
-        Ok(())
+        self.scope.save(self.command).map(|_| ())
     }
 }
 
 impl Session {
+    pub(super) fn ordinary_edit_scope(self: &Arc<Self>) -> Result<EditScope, LabError> {
+        if self.is_isolated() {
+            return Err(LabError::Locked);
+        }
+        Ok(EditScope {
+            session: Arc::downgrade(self),
+            scope: self.client.edit_scope(),
+        })
+    }
+
     pub fn prepare_ordinary_rename(
         self: &Arc<Self>,
         space: bool,
         target: String,
         title: String,
     ) -> Result<PreparedRename, LabError> {
-        if self.is_isolated() {
-            return Err(LabError::Locked);
-        }
-        let scope = self.client.edit_scope();
+        let scope = self.ordinary_edit_scope()?;
         let snap = self.client.snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
         let command = if space {
@@ -89,11 +108,7 @@ impl Session {
         } else {
             crate::sidebar::build(model, crate::Action::Rename, &target, title)?.1
         };
-        Ok(PreparedRename {
-            session: Arc::downgrade(self),
-            scope,
-            command,
-        })
+        Ok(PreparedRename { scope, command })
     }
 }
 
@@ -426,8 +441,7 @@ mod tests {
                 ));
                 assert!(matches!(prepare(), Err(LabError::Space)));
             } else {
-                s.perform(Action::Close, id.clone(), String::new())
-                    .unwrap();
+                s.perform(Action::Close, id.clone(), String::new()).unwrap();
                 assert!(matches!(
                     s.perform(Action::Rename, id.clone(), "Later".into()),
                     Err(LabError::Select)

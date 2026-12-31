@@ -1,7 +1,7 @@
-use crate::{LabError, Session};
+use crate::{LabError, Session, organize::EditScope};
 use mellow_address::{Destination, page, resolve, unsafe_text};
 use mellow_model::{Command, Engine, HOME, Id, Item, Parent, Placement};
-use std::str::FromStr;
+use std::{str::FromStr, sync::Arc};
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct Address {
@@ -234,9 +234,60 @@ impl Session {
         folder: String,
         url: String,
     ) -> Result<Visit, LabError> {
+        self.new_tab(&space, &folder, &url)?
+            .save(|command| self.client.edit(command).map_err(|_| LabError::Save))
+    }
+}
+
+struct NewTab {
+    id: Id,
+    at: Placement,
+    dest: Destination,
+}
+
+impl NewTab {
+    fn save(self, write: impl FnOnce(Command) -> Result<Id, LabError>) -> Result<Visit, LabError> {
+        // Open inherits the Space and global defaults without pinning a tab override.
+        let operation = write(Command::Open {
+            id: self.id,
+            at: self.at,
+            title: self.dest.host,
+            url: self.dest.url.clone(),
+        })?;
+        Ok(Visit {
+            id: self.id.to_string(),
+            navigation_id: operation.to_string(),
+            url: self.dest.url,
+        })
+    }
+}
+
+pub struct PreparedNewTab {
+    scope: EditScope,
+    tab: NewTab,
+}
+
+impl PreparedNewTab {
+    pub fn save(self) -> Result<Visit, LabError> {
+        self.tab.save(|command| self.scope.save(command))
+    }
+}
+
+impl Session {
+    pub fn prepare_ordinary_new_tab(
+        self: &Arc<Self>,
+        space: String,
+        url: String,
+    ) -> Result<PreparedNewTab, LabError> {
+        let scope = self.ordinary_edit_scope()?;
+        let tab = self.new_tab(&space, "", &url)?;
+        Ok(PreparedNewTab { scope, tab })
+    }
+
+    fn new_tab(&self, space: &str, folder: &str, url: &str) -> Result<NewTab, LabError> {
         // A delayed Keep callback can run before the first watchdog tick
         // after resume. Recheck access without extending the idle deadline.
-        let space = space_id(&space)?;
+        let space = space_id(space)?;
         let snap = self.visible_snapshot();
         let model = snap.model.as_ref().ok_or(LabError::Locked)?;
         if !model.spaces.contains_key(&space) {
@@ -255,24 +306,16 @@ impl Session {
             }
             at.parent = Parent::Folder(id);
         }
-        let dest = page(&url).ok_or(LabError::Address)?;
-        let id = Id::new_v4();
-        let operation = self
-            .client
-            .edit(Command::Open {
-                id,
-                at,
-                title: dest.host,
-                url: dest.url.clone(),
-            })
-            .map_err(|_| LabError::Save)?;
-        Ok(Visit {
-            id: id.to_string(),
-            navigation_id: operation.to_string(),
-            url: dest.url,
+        Ok(NewTab {
+            id: Id::new_v4(),
+            at,
+            dest: page(url).ok_or(LabError::Address)?,
         })
     }
+}
 
+#[uniffi::export]
+impl Session {
     /// The app also uses this after a main-frame navigation within the live page.
     /// No-op redirects and stale callbacks must not race a newer navigation.
     pub fn navigate(&self, tab: String, expected: String, url: String) -> Result<Visit, LabError> {
@@ -346,6 +389,91 @@ impl Session {
 mod tests {
     use super::*;
     use crate::Action;
+
+    #[test]
+    fn prepared_new_tab_returns_the_durable_visit_in_the_submitted_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(Session::desktop(dir.path(), None).unwrap());
+        let work = s.create_space("Work".into()).unwrap();
+        let pending = s.client.snapshot().pending;
+        let prepared = s
+            .prepare_ordinary_new_tab(work.clone(), "https://STUDY.test:443".into())
+            .unwrap();
+        assert_eq!(s.client.snapshot().pending, pending);
+        assert!(s.workspace(work.clone()).rows.is_empty());
+
+        s.perform(Action::SpaceEngine, work.clone(), "Gecko".into())
+            .unwrap();
+        let first = s
+            .open_url(work.clone(), "https://first.test/".into())
+            .unwrap();
+        let pending = s.client.snapshot().pending;
+        let saved = std::thread::spawn(move || prepared.save())
+            .join()
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.client.snapshot().pending, pending + 1);
+        assert_eq!(saved.url, "https://study.test/");
+        assert!(s.sidebar().rows.is_empty());
+        drop(s);
+
+        let reopened = Session::desktop(dir.path(), None).unwrap();
+        let rows = reopened.workspace(work).rows;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, first.id);
+        let row = &rows[1];
+        assert_eq!(row.id, saved.id);
+        assert_eq!(row.navigation_id, saved.navigation_id);
+        assert_eq!(row.url, saved.url);
+        assert_eq!(row.title, "study.test");
+        assert_eq!(row.depth, 0);
+        assert_eq!(row.tab_engine, "Inherit");
+        assert_eq!(row.requested, "Gecko");
+    }
+
+    #[test]
+    fn a_queued_new_tab_cannot_fall_back_to_home_after_space_deletion() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(Session::desktop(dir.path(), None).unwrap());
+        let space = s.create_space("Work".into()).unwrap();
+        let prepare = |url: &str| s.prepare_ordinary_new_tab(space.clone(), url.into());
+        assert!(matches!(prepare("file:///notes"), Err(LabError::Address)));
+        let queued = prepare("https://study.test/").unwrap();
+        s.remove_space(space.clone()).unwrap();
+        let pending = s.client.snapshot().pending;
+        assert!(matches!(
+            prepare("https://study.test/"),
+            Err(LabError::Space)
+        ));
+        assert!(matches!(queued.save(), Err(LabError::Space)));
+        assert_eq!(s.client.snapshot().pending, pending);
+        assert!(s.sidebar().rows.is_empty());
+    }
+
+    #[test]
+    fn prepared_new_tabs_are_bound_to_one_unlocked_ordinary_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Arc::new(Session::desktop(dir.path(), None).unwrap());
+        let prepare = |session: &Arc<Session>| {
+            session.prepare_ordinary_new_tab(String::new(), "https://study.test/".into())
+        };
+        let child = s.create_isolated("Private".into()).unwrap();
+        assert!(matches!(prepare(&child), Err(LabError::Locked)));
+        child
+            .open_url(String::new(), "https://private.test/".into())
+            .unwrap();
+        drop(child);
+        let stale = prepare(&s).unwrap();
+        s.lock().unwrap();
+        assert!(matches!(prepare(&s), Err(LabError::Locked)));
+        s.unlock().unwrap();
+        assert!(stale.save().is_err());
+        let retired = prepare(&s).unwrap();
+        drop(s);
+        let reopened = Session::desktop(dir.path(), None).unwrap();
+        assert!(retired.save().is_err());
+        assert!(reopened.sidebar().rows.is_empty());
+    }
 
     #[test]
     fn a_switch_checks_the_current_preference_for_the_same_visit() {

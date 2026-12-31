@@ -53,8 +53,8 @@ mod organize;
 pub use organize::{DropTarget, PreparedRename, TabMatch, TabPick};
 mod navigation;
 pub use navigation::{
-    Address, DownloadDetails, Visit, address, blocked_request, download_details, filter_domains,
-    same_web_origin, search_engines, site_origin, web_address,
+    Address, DownloadDetails, PreparedNewTab, Visit, address, blocked_request, download_details,
+    filter_domains, same_web_origin, search_engines, site_origin, web_address,
 };
 mod sidebar;
 pub use sidebar::{

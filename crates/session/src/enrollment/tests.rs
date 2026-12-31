@@ -319,8 +319,12 @@ fn returning_to_local_keeps_profiles_separate_across_restart() {
     let rename = linked
         .prepare_ordinary_rename(false, b.id.clone(), "Queued".into())
         .unwrap();
+    let tab = linked
+        .prepare_ordinary_new_tab(String::new(), "https://queued.test/".into())
+        .unwrap();
     let before = linked.switch_profile().unwrap();
     assert!(rename.save().is_err());
+    assert!(tab.save().is_err());
     assert_eq!(before.mobile_site_id().unwrap(), local_sites);
     assert!(!before.has_trial());
     assert!(!before.sidebar().paired);
