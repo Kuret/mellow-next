@@ -6,6 +6,7 @@ import app.mellownext.core.Layout
 import app.mellownext.core.LiveDocument
 import app.mellownext.core.Session
 import app.mellownext.core.Sidebar
+import app.mellownext.core.Visit
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -323,6 +324,118 @@ class SpaceInteropTest {
             assertEquals(3uL, peer.sidebar().sequence)
             peer.setSidebarCheck(false)
         }
+    }
+
+    @Test(timeout = 120000)
+    fun fivePeersHandOffTabsWhileTheLatePeerKeepsItsProtectedSpaceLocked() {
+        val swift = System.getProperty("mellow.swiftPeer")
+        assumeNotNull(swift)
+        val profile = startRelay(5, 150)
+        val roots = (1..3).map { Session.open(folder.newFolder().path, profile(it)).retain() }
+        val (opener, mover, closer) = roots
+        val password = "the morning ferry goes east"
+        val spaceName = "Ferry ledger"
+        val protected =
+            opener.createNamedProtected(opener.beginProtected(), spaceName, password).retain()
+        val publicAnchor = opener.openUrl("", "https://quay.test/anchor")
+        val protectedAnchor = protected.openUrl("", "https://ferry-ledger.test/anchor")
+        val entry = opener.protectedSpaces().single()
+        waitFor("protected directory on Kotlin") {
+            roots.all { it.protectedSpaces().singleOrNull() == entry }
+        }
+        val children =
+            listOf(protected) +
+                roots.drop(1).map { root ->
+                    root.openProtected(root.beginProtected(), entry.id, password).retain()
+                }
+        fun apple(n: Int, role: String) =
+            SwiftPeer(
+                start(checkNotNull(swift), "--spaces", folder.newFolder().path, profile(n), role)
+            )
+
+        val editor = apple(4, "handoff-editor")
+        val late = apple(5, "handoff-late")
+        fun settled(
+            step: String,
+            sessions: List<Session>,
+            visits: List<Visit>,
+            names: Map<String, String>,
+        ): List<Sidebar> {
+            val ids = visits.map { it.id }
+            waitFor(step) {
+                val sequence = sessions.first().sidebar().sequence
+                sessions.all { session ->
+                    synced(session) { side ->
+                        !side.locked &&
+                            side.sequence == sequence &&
+                            side.rows.map { it.id } == ids &&
+                            side.rows.all { it.title == (names[it.id] ?: it.host) }
+                    }
+                }
+            }
+            val states = sessions.map { it.sidebar() }
+            assertTrue(states.all { it.rows == states.first().rows && it.essentials.isEmpty() })
+            sessions.forEach { session ->
+                visits.forEach { assertEquals(it, session.currentVisit(it.id)) }
+            }
+            return states
+        }
+
+        fun stage(
+            step: String,
+            publicVisits: List<Visit>,
+            protectedVisits: List<Visit>,
+            names: Map<String, String> = emptyMap(),
+        ): ULong {
+            val home = settled(step, roots, publicVisits, names)
+            val secret = settled("$step in the protected Space", children, protectedVisits, names)
+            assertTrue(secret.all { it.spaceName == spaceName })
+            assertEquals("Protected Space 1", entry.label)
+            for ((root, state) in roots.zip(home)) {
+                assertEquals(entry, root.protectedSpaces().single())
+                assertNotEquals(spaceName, state.spaceName)
+                assertTrue(state.spaces.none { it.name == spaceName || it.id == entry.id })
+                assertTrue(root.findTabs("", "ferry-ledger.test", 10u).isEmpty())
+                assertTrue(root.findTabs("", spaceName, 10u).isEmpty())
+                protectedVisits.forEach { assertNull(root.currentVisit(it.id)) }
+            }
+            editor.expect("$step ${home.first().sequence} ${secret.first().sequence}")
+            late.expect("$step ${home.first().sequence}")
+            return secret.first().sequence
+        }
+
+        stage("ready", listOf(publicAnchor), listOf(protectedAnchor))
+        val publicTab = opener.openUrl("", "https://quay.test/handoff")
+        val protectedTab = protected.openUrl("", "https://ferry-ledger.test/handoff")
+        fun proceed() = listOf(editor, late).forEach { it.proceed() }
+        proceed()
+        stage("opened", listOf(publicAnchor, publicTab), listOf(protectedAnchor, protectedTab))
+
+        mover.perform(Action.MOVE_UP, publicTab.id, "")
+        children[1].perform(Action.MOVE_UP, protectedTab.id, "")
+        proceed()
+        stage("moved", listOf(publicTab, publicAnchor), listOf(protectedTab, protectedAnchor))
+
+        proceed()
+        val names =
+            mapOf(
+                publicTab.id to "Quay map",
+                protectedTab.id to "Ferry manifest",
+                protectedAnchor.id to "Night crossing",
+            )
+        stage("renamed", listOf(publicTab, publicAnchor), listOf(protectedTab, protectedAnchor), names)
+
+        closer.closeTab(publicTab.id)
+        children[2].closeTab(protectedTab.id)
+        proceed()
+        val head = stage("closed", listOf(publicAnchor), listOf(protectedAnchor), names)
+        roots.forEach { assertNull(it.currentVisit(publicTab.id)) }
+        children.forEach { assertNull(it.currentVisit(protectedTab.id)) }
+
+        proceed()
+        late.expect("reopened $head")
+        late.proceed()
+        listOf(editor, late).forEach { it.complete() }
     }
 
     @Test(timeout = 120000)

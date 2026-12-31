@@ -311,6 +311,118 @@ struct BindingSmoke {
     precondition(peer.sidebarReport() == nil)
   }
 
+  static func exerciseLockedHandoff(directory: String, profile: String, late: Bool) throws {
+    let root = try Session.open(directory: directory, profile: profile)
+    let name = "Ferry ledger"
+    let publicAnchor = "https://quay.test/anchor"
+    let publicTab = "https://quay.test/handoff"
+    let protectedAnchor = "https://ferry-ledger.test/anchor"
+    let protectedTab = "https://ferry-ledger.test/handoff"
+
+    func waitFor(_ step: String, _ check: () -> Bool) {
+      let deadline = ProcessInfo.processInfo.systemUptime + 20
+      repeat {
+        if check() { return }
+        Thread.sleep(forTimeInterval: 0.01)
+      } while ProcessInfo.processInfo.systemUptime < deadline
+      fatalError("Timed out during the locked Space handoff (\(step)).")
+    }
+
+    waitFor("protected directory") { root.protectedSpaces().count == 1 }
+    let entry = root.protectedSpaces()[0]
+    func unlock() throws -> Session {
+      try root.openProtected(
+        ticket: root.beginProtected(), space: entry.id, password: "the morning ferry goes east")
+    }
+
+    func read(_ peer: Session, _ urls: [String], titles: [String: String] = [:]) -> Sidebar {
+      var side = peer.sidebar()
+      waitFor(urls.joined(separator: ", ")) {
+        side = peer.sidebar()
+        return side.connected && side.pending == 0 && side.conflicts == 0 && !side.locked
+          && side.rows.map(\.url) == urls
+          && side.rows.allSatisfy { $0.title == (titles[$0.url] ?? $0.host) }
+      }
+      precondition(side.essentials.isEmpty)
+      for row in side.rows {
+        precondition(
+          peer.currentVisit(tab: row.id)
+            == Visit(id: row.id, navigationId: row.navigationId, url: row.url))
+      }
+      return side
+    }
+
+    func checkPublic(_ home: Sidebar, privateID: String) {
+      precondition(root.protectedSpaces() == [entry] && entry.label == "Protected Space 1")
+      precondition(home.spaceName != name)
+      precondition(home.spaces.allSatisfy { $0.id != entry.id && $0.name != name })
+      precondition(root.findTabs(space: "", query: "ferry-ledger.test", limit: 10).isEmpty)
+      precondition(root.findTabs(space: "", query: name, limit: 10).isEmpty)
+      precondition(root.currentVisit(tab: privateID) == nil)
+    }
+
+    // The old handle stays alive throughout the handoff and is released before reopening.
+    func handoff() throws -> Row {
+      let secret = try unlock()
+      let anchor = read(secret, [protectedAnchor]).rows[0]
+      if late { try root.lockProtectedSpaces() }
+
+      func stage(
+        _ step: String, _ publicURLs: [String], _ privateURLs: [String],
+        titles: [String: String] = [:]
+      ) throws {
+        let home = read(root, publicURLs, titles: titles)
+        checkPublic(home, privateID: anchor.id)
+        if late {
+          let hidden = secret.sidebar()
+          precondition(hidden.locked && hidden.rows.isEmpty && hidden.essentials.isEmpty)
+          precondition(hidden.spaces.isEmpty && hidden.spaceName.isEmpty)
+          precondition(!secret.protectedActive() && !secret.protectedInput())
+          precondition(secret.currentVisit(tab: anchor.id) == nil)
+          try meet("\(step) \(home.sequence)")
+        } else {
+          let side = read(secret, privateURLs, titles: titles)
+          precondition(side.spaceName == name)
+          precondition(side.rows.first { $0.url == protectedAnchor }?.id == anchor.id)
+          try meet("\(step) \(home.sequence) \(side.sequence)")
+        }
+      }
+
+      try stage("ready", [publicAnchor], [protectedAnchor])
+      try stage("opened", [publicAnchor, publicTab], [protectedAnchor, protectedTab])
+      try stage("moved", [publicTab, publicAnchor], [protectedTab, protectedAnchor])
+      let rootTab = root.sidebar().rows.first { $0.url == publicTab }!.id
+      let secretTab = late ? nil : secret.sidebar().rows.first { $0.url == protectedTab }!.id
+      if let secretTab {
+        _ = try root.perform(action: .rename, selected: rootTab, value: "Quay map")
+        _ = try secret.perform(action: .rename, selected: secretTab, value: "Ferry manifest")
+        _ = try secret.perform(action: .rename, selected: anchor.id, value: "Night crossing")
+      }
+
+      try stage(
+        "renamed", [publicTab, publicAnchor], [protectedTab, protectedAnchor],
+        titles: [
+          publicTab: "Quay map", protectedTab: "Ferry manifest", protectedAnchor: "Night crossing",
+        ])
+      try stage(
+        "closed", [publicAnchor], [protectedAnchor], titles: [protectedAnchor: "Night crossing"])
+      precondition(root.currentVisit(tab: rootTab) == nil)
+      if let secretTab { precondition(secret.currentVisit(tab: secretTab) == nil) }
+      return anchor
+    }
+
+    let anchor = try handoff()
+    if late {
+      let reopened = try unlock()
+      let side = read(reopened, [protectedAnchor], titles: [protectedAnchor: "Night crossing"])
+      precondition(side.spaceName == name && side.rows[0].id == anchor.id)
+      precondition(side.rows[0].navigationId == anchor.navigationId)
+      precondition(reopened.findTabs(space: "", query: protectedTab, limit: 10).isEmpty)
+      checkPublic(read(root, [publicAnchor]), privateID: anchor.id)
+      try meet("reopened \(side.sequence)")
+    }
+  }
+
   // Three Kotlin peers and two Swift peers share one disposable relay.
   // Wait on state, not delays, and put no URLs or credentials on the pipe.
   @MainActor
@@ -583,9 +695,16 @@ struct BindingSmoke {
       return
     }
     if CommandLine.arguments.count == 5 && CommandLine.arguments[1] == "--spaces" {
+      let role = CommandLine.arguments[4]
+      if role == "handoff-editor" || role == "handoff-late" {
+        try exerciseLockedHandoff(
+          directory: CommandLine.arguments[2], profile: CommandLine.arguments[3],
+          late: role == "handoff-late")
+        return
+      }
       try await exerciseSpaces(
         directory: CommandLine.arguments[2], profile: CommandLine.arguments[3],
-        offline: CommandLine.arguments[4] == "offline")
+        offline: role == "offline")
       return
     }
     if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--link" {
