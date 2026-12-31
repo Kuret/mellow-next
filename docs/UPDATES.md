@@ -133,7 +133,7 @@ This runs the previous engines and the engines from the verified download in a n
 
 For a package with the optional [Chromium uBlock Origin helper](CHROMIUM-UBO.md), add `--chromium-ubo` to the last command. The signing tool checks the extension contents. After the desktop saves the verified archive, the offline tests run against the extracted helper. One check opens the helper from a different directory and verifies that the profile still applies a saved filter.
 
-To also check the Chromium upgrade from [uBlock Origin 1.78.0](https://github.com/gorhill/uBlock/releases/tag/1.78.0) to [1.78.2](https://github.com/gorhill/uBlock/releases/tag/1.78.2), build the earlier fixture first. Use the same `--work` path as the current [experimental build](CHROMIUM-UBO.md#reproduce-the-experiment). The fixture uses a private copy of the object files. Its helper runs only inside the loopback test. If the browser protocol changes, rebuild the earlier fixture in a new directory with `--destination`. Pass that directory to `--prior-ubo`.
+To also check the Chromium upgrade from [uBlock Origin 1.78.0](https://github.com/gorhill/uBlock/releases/tag/1.78.0) to [1.78.2](https://github.com/gorhill/uBlock/releases/tag/1.78.2), build the earlier fixture first. Use the same `--work` path as the current [Linux build](CHROMIUM-UBO.md#build-the-linux-package). The fixture uses a private copy of the object files. Its helper runs only inside the loopback test. If the browser protocol changes, rebuild the earlier fixture in a new directory with `--destination`. Pass that directory to `--prior-ubo`.
 
 ```sh
 python3 -B helpers/cef/experimental/prior.py --work "$PWD/target/cef-ubo"
@@ -216,7 +216,7 @@ Before signing the update metadata, the [release tool](../scripts/release_androi
 
 ### Sign the Windows ZIP
 
-Set the four [release variables](#prepare-a-channel), choose `stable` and build a [personal Windows ZIP](BUILD.md#windows-and-macos) with both engines. Leave `MELLOW_WITH_LADYBIRD` unset. The stable signing process excludes the experimental Ladybird helper and launcher. On the build host, record the SHA-256 digest of `Mellow-Next-Windows.zip`. Keep the digest with the trusted release records, separate from the ZIP.
+Set the four [release variables](#prepare-a-channel), choose `stable` and build a [Windows ZIP](BUILD.md#windows-and-macos) with Chromium and Gecko. Leave `MELLOW_WITH_LADYBIRD` and `MELLOW_WINDOWS_UBO_WORK` unset. Stable signing excludes Ladybird and the Chromium + uBO runtime. On the build host, record the SHA-256 digest of `Mellow-Next-Windows.zip`. Keep the digest with the trusted release records, separate from the ZIP.
 
 On Windows, use a private NTFS staging directory and the Windows SDK [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool). Your code signing certificate must be available in the current user’s Personal store. Export **only the public certificate** as a DER file. Set `$Certificate` to that file and `$SignTool` to the full path of `signtool.exe`. Supply the original ZIP digest in `$Digest`, the public update root in `$Root` and the HTTPS address of your RFC 3161 service in `$Timestamp`.
 

@@ -99,7 +99,7 @@ If a move would break a split created after you opened the menu or started dragg
 
 To close a group, choose **Close selected tabs…** and check the count. If you use sync, the tabs close on every linked device. If a selected tab moves or changes address before you confirm, review the selection again.
 
-In the same Space, choose **Reopen closed tab** on any linked device that saw the whole group close. Mellow Next restores the tabs in that device’s sidebar order, with the addresses, names, folders and engine choices they had before the close. A split returns with its original proportions if you closed all its panes together. Only the device where you chose **Reopen closed tab** loads the visible panes.
+In the same Space, choose **Reopen closed tab** on any linked device that saw the whole group close. Mellow Next restores the tabs in that device’s sidebar order, with the addresses, names, folders and engine choices they had before the close. A split returns with its original proportions if this device saw the split before all its panes closed together. Only the device where you chose **Reopen closed tab** loads the visible panes.
 
 If you close just one pane, **Reopen closed tab** puts it back in the split when the remaining layout still matches. If you’ve resized the split or moved its panes, the tab reopens separately. For a two-pane split, closing another tab in between can also make the tab reopen separately.
 
@@ -199,14 +199,21 @@ Open **Rendering engine** on desktop or Android, or **Tab engine** on iPhone or 
 
 | Build | Local engines and filtering |
 |---|---|
-| Linux and Windows | Chromium through CEF by default. If Gecko is installed, choose it for full uBlock Origin. The [optional engines on Linux](#optional-engines-on-linux) include Chromium with full uBlock Origin and WebKit when available. |
+| Windows | Chromium by default. Gecko and **Chromium + uBO** run full uBlock Origin. The personal Windows x64 build can also include [Ladybird](LADYBIRD.md#ladybird-on-windows). |
+| Linux | Chromium by default. Gecko includes full uBlock Origin. See [Optional engines](#optional-engines-on-linux) for Chromium with full uBlock Origin and WebKit. |
 | macOS | Chromium through CEF. The optional Gecko build includes full uBlock Origin. Choose the [WebKit test build](APPLE.md#try-webkit-in-tabs-and-splits) for tabs and splits, or enable WebKit just for [linked comparisons](APPLE.md#compare-webkit-with-chromium-or-gecko). The three engines have run together on Apple Silicon. |
 | Android | GeckoView by default in ordinary Spaces. Passwordless isolated Spaces default to Chromium when WebView supports named profiles. Open **Page protections** to install the signed uBlock Origin extension. Chromium requires Android System WebView with named profiles. |
 | iOS and iPadOS | WKWebView with WebKit content rules. The device keeps other requested engines in the shared model. |
 
-**Switch** reopens the last shared address. A desktop switch keeps the original renderer until the new one commits a GET and paints. Android waits for a successful, shareable page load. Sign-ins, submitted data and page history stay with the original session. Choosing **Compare with Chromium**, **Compare with Gecko** or **Compare with WebKit** creates a second tab at that address and splits the current pane in one edit. It leaves the original renderer alone. Each tab can navigate independently from then on.
+**Switch engine** reopens the last shared address. A desktop switch keeps the original renderer until the new one commits a GET and paints. Android waits for a successful, shareable page load. Sign-ins, submitted data and page history stay with the original session. Choosing **Compare with** and another engine creates a second tab at that address and splits the current pane in one edit. It leaves the original renderer alone. Each tab can navigate independently from then on.
 
-On desktop, ordinary Spaces share one profile per engine. A site you sign in to with Gecko can recognize you in another ordinary Gecko tab. The same address in Chromium or WebKit has separate cookies and storage.
+On desktop, ordinary Spaces share one profile per engine. If you sign in with Gecko, another ordinary Gecko tab can recognize you. Other engines have separate cookies and storage.
+
+In the personal Windows x64 build, extract the entire ZIP into a new folder. Close all Mellow Next windows and start `mellow-desktop.exe` from that folder. Open a test page and press **Ctrl+E**.
+
+- Choose **Chromium + uBO** to use [full uBlock Origin](CHROMIUM-UBO.md#windows-x64). Open the shield menu for the popup or logger. Standard **Chromium** keeps its own sign-ins and uses the built-in blocker.
+- Choose **Ladybird** to use the bundled alpha in the current tab. Use public pages or test accounts. Ladybird has no ad blocker in this build.
+- Both choices require the matching runtime in the ZIP. They’re available in ordinary Spaces and passwordless isolated Spaces. Preview and protected Spaces use the standard engines.
 
 Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings apply to other Gecko tabs in the same profile. The desktop extension ships with the helper and has no automatic update path yet.
 
@@ -216,7 +223,7 @@ In Android Chromium tabs, [WebView](https://developer.android.com/reference/andr
 
 On iPhone and iPad, Mellow Next waits for WebKit to load its ad and tracker rules before opening the first page. Compiling the rules can take a few seconds on the first launch and after a filter update. WebKit reuses the compiled rules on later launches. The app also hides matching elements on the page. See [Check site data on iPhone or iPad](APPLE.md#check-site-data-on-iphone-or-ipad) to test blocking.
 
-Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
+Standard Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
 
 Temporary Chromium profiles skip optional component updates when Chromium policy allows it. Chromium can still [update security data](https://raw.githubusercontent.com/chromium/chromium/main/components/policy/resources/templates/policy_definitions/Miscellaneous/ComponentUpdatesEnabled.yaml) such as certificate revocation lists, even on a local test page. Profiles that keep site data use Chromium’s existing component update settings. Component updates don’t upgrade the browser itself.
 
@@ -267,7 +274,7 @@ This experimental helper uses the system WebKitGTK libraries. Keep them up to da
 Use this to test a site you control. **A click can make a real change in every pane.** Start with a test account or a page that needs no sign-in. The [two-device test](TWO-DEVICE.md#try-linked-input) includes a practice page.
 
 1. Open a tab in an ordinary Space and load a test page. On desktop press **Ctrl+E**. On Android, press and hold the tab and choose **Tab engine**.
-2. Choose **Compare with linked input…**. If three engines are available, choose a pair or all three. Pick the engine that will lead. Each engine opens the address in a fresh profile on this device. The test pages stay on this device and leave history and the saved split unchanged.
+2. Choose **Compare with linked input…**. If more than two engines are available, choose which ones to compare. Pick the engine that will lead. Each engine opens the address in a fresh profile on this device. The comparison stays on this device and leaves history and the saved split unchanged.
 3. Use the leading pane. Try a click or tap, a drag, scrolling inside a list and hovering with a mouse. Before a click or tap, Mellow checks the page, the focused element and the target control in every engine. The button can sit in a different place in each layout. If a checkbox is checked in just one pane, Mellow pauses before the click or tap. After scrolling stops, Mellow looks for an item with a unique ID or test ID near the middle of the list. When it finds the same item in another pane, it lines up the same part of that item. If it can’t find a match, Mellow uses the scroll percentage.
 4. On desktop, the label under each pane shows the engine and version. If there’s room, it also shows the viewport size in CSS pixels. Use the sidebar zoom controls or **Ctrl++** and **Ctrl+−** to zoom all panes together. **Ctrl+0** resets zoom. At the same page zoom, two engines can report different viewport sizes. Select **Lead** on that label or in the sidebar. While input is linked, press **Ctrl** and a pane number to make that pane lead. On macOS, use **Command** instead of Ctrl. On Android, each pane header shows the viewport width and height in CSS pixels below the host. Tap a pane header to make that pane lead while input is linked. With a physical keyboard, press **Ctrl+1** or **Ctrl+2**. Choose **Pause linked input** on desktop or **Use separately** on Android before typing. On a narrow Android screen, tap the input status at the top to find **Use separately** or **Link**. Mellow never sends what you type or paste to the other engines. The desktop comparison doesn’t support clipboard shortcuts.
 5. If input pauses, check the page in each engine. Choose **Use separately** to work in one pane at a time. Once the pages agree again, choose **Link input** on desktop or **Link** on Android.

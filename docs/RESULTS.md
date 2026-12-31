@@ -20,11 +20,11 @@ In the [five-client handoff](BUILD.md#run-the-five-client-handoff-on-linux), the
 
 In three [direct TLS runs](../crates/sync/tests/devices/large_history.rs), four clients each verified every visit, including the title and address. The 100,000 visits took between 9.1 and 22.9 seconds to sync over loopback. The slowest run overlapped other disk activity. Every client kept receiving tab renames. After **Clear history** and a new visit, a fifth client joined. During sync, the samples we took showed either no visits or only that new visit.
 
-## Ladybird Preview on Windows
+## Ladybird in Windows tabs
 
-A [native Windows run](https://github.com/Kuret/mellow-next/actions/runs/52955869571/job/163956634334) used the stock Ladybird 2026.53.0 alpha and the [Mellow helper](../crates/ladybird-browser). It checked page pixels, typing, clicking, scrolling, resizing, Back and Forward. A slow test server and a link that opened another window left the original session usable. Pasting several lines preserved the text and an edit raised the draft flag.
+A [native Windows run](https://github.com/Kuret/mellow-next/actions/runs/53047501473/job/164261652739) passed 17 integration tests with the Ladybird 2026.53.0 alpha. They covered two active tabs, saved and temporary site data, comparison sign-ins, a consent button in a shadow root after zoom, private form results, clipboard edits, Find, link gestures and popup blocking.
 
-The full [Try in Ladybird](LADYBIRD.md#try-ladybird-on-windows) menu check ran on Linux with the same Ladybird release. It restored the original Chromium page without reloading it, closed the helper and left the journal and visit count unchanged. The packaged menu still needs a Windows desktop run. Under Wine 11.21, the launcher said to close all Mellow Next windows and try Ladybird Preview again. Ladybird itself couldn’t start because Wine lacked `NtAssociateWaitCompletionPacket`.
+On Linux, two Mellow Next windows used the same Ladybird release. One switched a tab from Chromium to Ladybird and the other opened the synced tab in Ladybird. A [window check](../scripts/browser-smoke.py) switched another tab to Chromium + uBO, then used Ladybird to lead a linked click across all four engines. Wine 11.21 lacked `NtAssociateWaitCompletionPacket`, so the full Windows desktop interaction still needs a native check.
 
 ## Release rehearsal
 

@@ -10,7 +10,9 @@ Open a page on one device. The tab appears in the other sidebars without taking 
 
 Install the [personal relay](docs/PERSONAL-SYNC.md) on x64 or ARM64 Linux. Use [direct TLS](docs/PERSONAL-SYNC.md#direct-tls) on your LAN or a [VPS with restricted access](docs/PERSONAL-SYNC.md#direct-tls-on-a-vps). The [Docker image](docs/PERSONAL-SYNC.md#docker) also uses direct TLS. [Tailscale](docs/PERSONAL-SYNC.md#tailscale) is optional. In a regular browser build, choose **Sync → Link this device**. After setup, use **Add a device** to approve each new device. Keep a one-time recovery code somewhere you can reach if you lose every device.
 
-Use [Search history](docs/BROWSER.md#search-your-history) to find a page visited on another device. Only visits in ordinary Spaces sync. You can also [try the Ladybird Windows alpha](docs/LADYBIRD.md#try-ladybird-on-windows) in Ladybird Preview with a Windows x64 build that includes `Try-Ladybird.cmd`.
+Use [Search history](docs/BROWSER.md#search-your-history) to find a page you visited on another device. Only visits in ordinary Spaces sync.
+
+In the personal Windows x64 build, press **Ctrl+E** to change the current tab’s engine. Alongside Chromium and Gecko, the menu offers [Ladybird](docs/LADYBIRD.md#ladybird-on-windows) and [Chromium + uBO](docs/CHROMIUM-UBO.md#windows-x64) when the build includes them. Use **Compare with linked input** to try the same page in several engines.
 
 ## Start a disposable two-window test
 

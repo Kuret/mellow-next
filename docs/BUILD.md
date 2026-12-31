@@ -341,7 +341,7 @@ The optional package contains the helper and its compiled filters. Install WebKi
 
 ### Ladybird
 
-To try a page from an ordinary Space in Ladybird Preview on Windows, see [Try Ladybird on Windows](LADYBIRD.md#try-ladybird-on-windows).
+The personal Windows x64 ZIP includes [Ladybird in browser tabs](LADYBIRD.md#ladybird-on-windows). The linked comparison check on Windows uses the same browser as the packaged app.
 
 For a standalone check on Linux, macOS or Windows, follow the [native check](LADYBIRD.md#native-check). You can also compare the [built-in trail guide](LADYBIRD.md#compare-the-built-in-trail-guide) with Chromium in a separate Mellow Next window. Both tests have run on Linux. Native Windows and macOS results are still open.
 
@@ -358,14 +358,14 @@ cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
 
 The CEF helper is a DLL loaded by the matching bootstrap. Keep the manifest, libraries and locales together. Use the pinned minimal CEF distribution throughout. The [CEF bootstrap](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/libcef_dll/bootstrap/bootstrap_win.cc#L163-L187) checks the signatures of the launcher, host DLL and `chrome_elf.dll`. Mixing binaries from different distributions can stop Chromium from starting. The [ZIP packager](../scripts/windows-zip.py) checks the vendor binary hashes, sandbox ABI and browser protocol. To include Gecko, copy the complete `target/gecko-build/windows/dist/firefox` staging directory from the matching Linux build. Pass its path as `--gecko PATH` to the packager.
 
-**Cross-build Windows x64 on Linux** · Put LLVM-MinGW on PATH and install `jq`. Set `GPUI_SHADERS_DIR` to the directory containing the 16 release `.cso` files produced by `gpui_renderer_d3d11` on Windows with the pinned GPUI sources. The [cross-build script](../scripts/windows-cross.sh) verifies each compiled shader in the linked executable. It downloads the pinned Windows CEF distribution, checks its SHA-256, links the browser helper and packages both engines. To use a cached archive, set `MELLOW_WINDOWS_CEF_ARCHIVE` to the Windows x64 minimal archive. Use `MELLOW_DIST` to choose the output directory.
+**Cross-build Windows x64 on Linux** · Put LLVM-MinGW on PATH and install `jq`. Set `GPUI_SHADERS_DIR` to the directory containing the 16 release `.cso` files produced by `gpui_renderer_d3d11` on Windows with the pinned GPUI sources. The [cross-build script](../scripts/windows-cross.sh) verifies each compiled shader in the linked executable. It downloads the pinned Windows CEF distribution, checks its SHA-256, links the browser helper and packages it alongside Gecko. To use a cached archive, set `MELLOW_WINDOWS_CEF_ARCHIVE` to the Windows x64 minimal archive. Use `MELLOW_DIST` to choose the output directory.
 
 ```sh
 rustup target add x86_64-pc-windows-gnullvm
 scripts/windows-cross.sh
 ```
 
-Without `MELLOW_TRIAL` this produces a desktop ZIP with the relay tools and `Demo.cmd`. See the [Windows and Android test](TWO-DEVICE.md) for a Windows build with **Join sync test**.
+The personal ZIP includes the relay tools, `Demo.cmd` and [Ladybird](LADYBIRD.md#build-or-test-the-windows-package). Extracting Ladybird requires Wine, Xvfb, xauth, Openbox and Pillow. Use `MELLOW_LADYBIRD_INSTALLER` for a cached installer or `MELLOW_LADYBIRD_DIR` for a matching extracted runtime. Set `MELLOW_WITH_LADYBIRD=0` to skip it. To include [Chromium + uBO](CHROMIUM-UBO.md#windows-x64), point `MELLOW_WINDOWS_UBO_WORK` at the directory containing the patched Chromium source and Windows build. The [two-device test](TWO-DEVICE.md) and signed release builds omit both additions.
 
 To run the Windows engine tests on Linux, install Wine with Wayland support, Sway and swaymsg. The [smoke test](../scripts/windows-smoke.py) builds the Windows host tests, starts a private Sway display and a fresh Wine prefix, extracts the ZIP and runs both Windows helpers against local pages. It skips the external HTTPS check. It does not launch the GPUI window.
 

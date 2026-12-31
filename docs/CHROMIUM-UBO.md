@@ -1,8 +1,23 @@
 # Full uBlock Origin on Chromium
 
-**29 December 2026 · Optional Linux x64 build**
+Mellow Next runs the [official uBlock Origin 1.78.2 Chromium package](https://github.com/gorhill/uBlock/releases/tag/1.78.2) with a [patched Chromium runtime](../helpers/cef/experimental/ublock-origin.patch). Standard Chromium uses the built-in blocker.
 
-A small Chromium patch let Mellow Next run the [official uBlock Origin 1.78.2 Chromium package](https://github.com/gorhill/uBlock/releases/tag/1.78.2) in the same off-screen panes used by the desktop app. The stock Chromium helper still uses the built-in blocker. The [stock CEF check](BUILD.md#check-full-ublock-origin-on-chromium) rejected the extension.
+## Windows x64
+
+In a personal build that includes `cef-ubo`, open a page, press **Ctrl+E**, and choose **Chromium + uBO**. Choose the shield to open uBlock Origin or its logger. You can compare this engine with standard Chromium on the same page. Each has its own sign-ins, site data and filter settings. A linked comparison uses fresh profiles. **Return to start** keeps those profiles until you close the comparison.
+
+To build the package on x64 Linux, follow the [Windows build instructions](BUILD.md#windows-and-macos). You also need Git, patch, GNU tar, Ninja, ripgrep, LLVM tools, Python 3.11 or newer and room for the Chromium sources and object files. Run as an unprivileged user. The [toolchain script](../helpers/cef/experimental/windows_toolchain.py) uses [xwin](https://github.com/Jake-Shadle/xwin) for Microsoft’s Windows SDK and C++ libraries. Review the license before accepting it. For an unattended build, add `--accept-license` only if you agree.
+
+```sh
+python3 helpers/cef/experimental/windows.py --jobs 8
+MELLOW_WINDOWS_UBO_WORK="$PWD/target/cef-ubo" scripts/windows-cross.sh
+python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 --ubo
+python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --ubo
+```
+
+Add `--prepare-only` to the first command to check the toolchain and build graph. Repeat the command without that flag to start or resume the build. To reuse a local extension archive, set `MELLOW_UBO_EXTENSION` to the path of the original Chromium ZIP. The [packager](../scripts/windows-ubo.py) checks the patched library, helper and extension. Keep `cef` and `cef-ubo` together in the extracted ZIP.
+
+The [host tests](../crates/host/tests/web/chromium_ubo.rs) exercise the packaged Windows helper under Wine. The window check switches engines, opens the logger and switches back to the original profile. Both use local test pages.
 
 ## Try the Linux package
 
@@ -28,7 +43,7 @@ We ran the first three browsers headless on Linux in a private network namespace
 
 Across 48 fresh launches, split evenly between temporary and saved profiles, the first site request arrived 1.72–1.99 seconds after starting the helper. All 48 pages passed all three checks. Three processes ran at a time on one Linux host. The helper now proceeds as soon as the control script runs, the test ad stays blocked and the slot disappears.
 
-## Reproduce the experiment
+## Build the Linux package
 
 Use the [Linux desktop dependencies](BUILD.md#desktop), Python 3.11 or newer, Git, GNU tar, patch, Ninja, jq and bubblewrap. Use an unprivileged account with user namespaces enabled. Allow ample disk space for both source and object files. The Chromium source archive alone is over 4 GB. Run from the repository root.
 
@@ -74,7 +89,7 @@ For a saved profile test, set `MELLOW_CEF_UBO` to `$MELLOW_BIN/cef-ubo/mellowcef
 
 ## Test the Windows helper with stock CEF
 
-**Use Gecko for full uBlock Origin on Windows.** The Chromium experiment needs a separate Windows build of CEF with the [extension patch](../helpers/cef/experimental/ublock-origin.patch). The Windows ZIP still ships the standard Chromium helper with the built-in blocker.
+This check verifies that a helper for full uBlock Origin refuses to load a page with the standard runtime.
 
 On Linux, use the [Windows build tools](BUILD.md#windows-and-macos), Wine and Xvfb. Start with a Windows ZIP built from this checkout and the official [uBlock Origin 1.78.2 Chromium ZIP](https://github.com/gorhill/uBlock/releases/tag/1.78.2). Set `UBO_ZIP` to the path of that extension ZIP.
 
@@ -84,10 +99,8 @@ python3 -B scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 \
   --stock-ubo target/cef-ubo-helper/x86_64-pc-windows-gnullvm/release/mellowcef.dll "$UBO_ZIP"
 ```
 
-The first command builds the experimental DLL in its own directory. The second runs it with the stock CEF runtime in a temporary Wine prefix. A new tab and a comparison must both stop before contacting the test page. The helper must also reject a changed extension file and a comparison that requests a saved profile. The [Windows packager](../scripts/windows-zip.py) rejects this DLL in the Windows ZIP.
-
-A separate desktop build with `--features windows-ubo` can use `MELLOW_CEF_UBO` to locate a test helper. Set it to the absolute path of the sandbox bootstrap (`mellowcef.exe`). Keep that bootstrap beside the experimental DLL, a matching patched CEF runtime and the `mellow-ublock` directory. Keep the standard helper for Preview and protected Spaces. The [Chromium cross-build instructions](https://chromium.googlesource.com/chromium/src/+/main/docs/win_cross.md) require a Visual Studio and Windows SDK toolchain prepared on Windows. The DLL test alone can’t establish that the extension runs on Windows.
+The first command builds the extension helper DLL in its own directory. The second runs it with the stock CEF runtime in a temporary Wine prefix. A new tab and a comparison must both fail before they contact the test page. The helper must also reject a changed extension file and a comparison that requests a saved profile. The [Windows packager](../scripts/windows-zip.py) rejects this DLL in the standard `cef` folder.
 
 ## Remaining checks
 
-Repeat the [extension upgrade](UPDATES.md#check-both-engine-upgrades) and reload tests on each new platform. Recheck the [source pins](../helpers/cef/experimental/sources.json), extension privileges, renderer sandbox and first-load behavior after every engine update. We still need to build the patched CEF runtime for Windows and macOS. Use test accounts only.
+Repeat the [extension upgrade](UPDATES.md#check-both-engine-upgrades) and reload tests on each new platform. Recheck the [source pins](../helpers/cef/experimental/sources.json), extension privileges, renderer sandbox and first-load behavior after every engine update. The macOS build still needs a patched CEF runtime. Use test accounts only.

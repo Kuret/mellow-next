@@ -13,7 +13,7 @@ This is the first preview for testing one set of tabs on Linux, Windows, macOS, 
 
 1. [Link two devices](PERSONAL-SYNC.md), then add the others one at a time. Open a tab on one device. The other devices should show it without loading the page or taking focus. Move it to another Space from a second device.
 2. [Create a protected Space](BROWSER.md#test-a-protected-space) using test data. Its tabs sync in encrypted form. Unlock it separately on each device. Visits in protected and isolated Spaces stay on the device where you browsed.
-3. On Windows x64, [try Ladybird Preview](LADYBIRD.md#try-ladybird-on-windows) if your build includes `Try-Ladybird.cmd`. You need the separate Ladybird alpha. Ladybird Preview has no ad blocker and leaves the original tab’s engine unchanged.
+3. In the personal Windows x64 build, press **Ctrl+E** to try [Ladybird](LADYBIRD.md#ladybird-on-windows) or [Chromium + uBO](CHROMIUM-UBO.md#windows-x64) when the build includes them. Use test accounts. Ladybird is an alpha and has no ad blocker.
 
 ## Tested so far
 
