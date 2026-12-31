@@ -80,6 +80,14 @@ struct TabPickup: Hashable, Sendable {
   }
 }
 
+/// The tab, Space and layout shown when Split with… opened. The core compares
+/// all three before it adds the chosen tab.
+struct SplitSource: Hashable, Sendable {
+  let space: String
+  let tab: TabPick
+  let revision: String?
+}
+
 struct TabDragSession {
   private(set) var pickup: TabPickup?
 
@@ -169,6 +177,42 @@ extension Browsing {
     }) { [weak self] first in
       guard let self, side.spaceId == pickup.space, selected == active else { return }
       select(pickup.picks.contains(where: { $0.id == active }) ? active : first)
+    }
+  }
+
+  func splitSource(_ row: Row) -> SplitSource? {
+    guard !side.locked, !row.folder else { return nil }
+    var revision: String?
+    if row.split {
+      // The row can belong to a split that is not on screen.
+      guard
+        let shown = layout?.gridId == row.gridId ? layout : session.layout(tab: row.id),
+        shown.gridId == row.gridId
+      else { return nil }
+      revision = shown.revision
+    }
+    return SplitSource(space: side.spaceId, tab: row.pick, revision: revision)
+  }
+
+  func openSplit(_ row: Row) {
+    guard let source = splitSource(row) else {
+      message = "This tab or split changed. Try again."
+      refresh()
+      return
+    }
+    sheet = .split(source)
+  }
+
+  func split(_ source: SplitSource, with partner: TabPick, stacked: Bool) {
+    sheet = nil
+    let active = selected
+    write({ core in
+      try core.splitAt(
+        sourceSpace: source.space, picks: [partner], target: source.tab, expected: source.revision,
+        edge: stacked ? .bottom : .right)
+    }) { [weak self] _ in
+      guard let self, side.spaceId == source.space, selected == active, sheet == nil else { return }
+      select(source.tab.id)
     }
   }
 

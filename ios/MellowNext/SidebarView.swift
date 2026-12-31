@@ -125,7 +125,7 @@ private struct TabCommands: View {
       TabMediaControl(browser: browser, id: item.id)
       if !essential {
         Button("Split with…", systemImage: "rectangle.split.2x1") {
-          browser.sheet = .split(item.id)
+          browser.openSplit(item)
         }
         if item.split, let split = browser.session.layout(tab: item.id) {
           let nested = split.panes.count > 2

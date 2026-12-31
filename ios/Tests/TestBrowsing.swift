@@ -445,6 +445,7 @@ func exerciseBrowser() async throws {
   try await exerciseTabPositions()
   try await exerciseSeenSplits()
   try await exerciseSeenFolderSplits()
+  try await exerciseSplitWith()
   try await exerciseInPageHistory()
   try await exerciseSiteIcons()
   try await exercisePageLinks()
@@ -4331,6 +4332,81 @@ private func exerciseSeenSplits() async throws {
   precondition(browser.message == nil && session.layout(tab: b) == nil)
   precondition(session.workspace(space: work).item(a)?.parentId == folder)
   precondition(browser.side.item(b) != nil)
+}
+
+/// Split with… only applies to the Space, positions and layout it was opened on.
+@MainActor
+private func exerciseSplitWith() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let home = browser.side.spaceId
+  let work = try session.createSpace(title: "Work")
+  let tabs = try ["a", "b", "c", "d", "e", "f"].map {
+    try session.openUrl(space: home, url: "https://lake.test/\($0)").id
+  }
+  let (a, b, c, d) = (tabs[0], tabs[1], tabs[2], tabs[3])
+  browser.wide = true
+  browser.refresh()
+  browser.select(d)
+  await browser.drain()
+  let draft = browser.active!
+  draft.input()
+  func open(_ id: String) -> SplitSource {
+    browser.openSplit(browser.side.item(id)!)
+    guard case .split(let source) = browser.sheet else { fatalError("Missing split choices") }
+    return source
+  }
+  func rejected() {
+    precondition(browser.message != nil && browser.sheet == nil)
+    precondition(browser.selected == d && browser.active === draft && draft.edited)
+    browser.message = nil
+  }
+
+  // A peer moves both tabs before the queued save. They stay separate there.
+  let first = open(a)
+  browser.split(first, with: browser.side.item(b)!.pick, stacked: false)
+  for id in [a, b] { try session.relocate(item: id, placement: .space, anchor: work) }
+  await browser.drain()
+  precondition(session.layout(tab: a) == nil && session.layout(tab: b) == nil)
+  rejected()
+
+  // The split is not on screen. A peer resizes it while the choices are open.
+  for id in [a, b] { try session.relocate(item: id, placement: .space, anchor: home) }
+  try session.splitTabs(first: a, second: b, stacked: false)
+  browser.refresh()
+  let grid = session.layout(tab: a)!
+  let old = open(a)
+  precondition(browser.layout == nil && old.revision == grid.revision)
+  try session.setDivider(
+    grid: grid.gridId, expected: grid.revision, divider: grid.dividers[0].id, percent: 35,
+    stacked: false)
+  let resized = session.layout(tab: a)!
+  browser.refresh()
+  browser.split(old, with: browser.side.item(c)!.pick, stacked: true)
+  await browser.drain()
+  precondition(session.layout(tab: a)?.revision == resized.revision)
+  precondition(session.layout(tab: c) == nil)
+  rejected()
+
+  // Fresh choices add the tab beside its target and focus the target.
+  browser.split(open(a), with: browser.side.item(c)!.pick, stacked: true)
+  await browser.drain()
+  precondition(browser.message == nil && browser.selected == a)
+  precondition(session.layout(tab: a)?.panes.map(\.tab) == [a, c, b])
+  precondition(session.layout(tab: a)?.gridId == grid.gridId && draft.edited && !draft.closed)
+
+  // Another sheet opened during the save keeps its input and the current page.
+  browser.select(d)
+  browser.split(open(tabs[4]), with: browser.side.item(tabs[5])!.pick, stacked: false)
+  browser.sheet = browser.newTabPanel
+  await browser.drain()
+  precondition(session.layout(tab: tabs[4])?.panes.map(\.tab) == [tabs[4], tabs[5]])
+  precondition(browser.sheet == .newTab(home) && browser.message == nil)
+  precondition(browser.selected == d && browser.active === draft)
+  precondition(browser.pages[tabs[4]] == nil && browser.pages[tabs[5]] == nil)
 }
 
 /// A folder carries the splits of every tab below it, folded or not.

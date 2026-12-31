@@ -14,7 +14,7 @@ enum Panel: Hashable, Identifiable {
   case position(TabPickup, Bool)
   case rename(RenameEditor)
   case settings, history, find, keep, sync, protections, importZen, beforeImport, copyLocal
-  case split(String)
+  case split(SplitSource)
   case move(TabPickup)
   case unfinished
   case confirmMove(AddressMove)

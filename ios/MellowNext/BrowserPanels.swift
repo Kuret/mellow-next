@@ -95,7 +95,7 @@ private struct Finder: View {
     var values: [Panel] = [browser.newTabPanel, .newFolder, .history, .sync, .settings]
     if !browser.separate { values.insert(contentsOf: [.createSpace, .createIsolated], at: 2) }
     if let row = browser.row, !browser.side.essentials.contains(row) {
-      values.insert(.split(row.id), at: 1)
+      if let source = browser.splitSource(row) { values.insert(.split(source), at: 1) }
       if browser.active != nil { values.insert(.find, at: 1) }
     }
     if browser.active != nil { values.append(.protections) }
@@ -797,8 +797,8 @@ struct BrowserPanels: View {
     }
   }
 
-  private func split(_ id: String) -> some View {
-    let other = browser.side.rows.filter { !$0.folder && !$0.split && $0.id != id }
+  private func split(_ source: SplitSource) -> some View {
+    let other = browser.side.rows.filter { !$0.folder && !$0.split && $0.id != source.tab.id }
     return List {
       Picker("Layout", selection: $stacked) {
         Text("Side by side").tag(false)
@@ -807,11 +807,7 @@ struct BrowserPanels: View {
       if other.isEmpty { Text("Open another tab in this Space to create a split.") }
       ForEach(other, id: \.id) { tab in
         Button(tab.title, systemImage: "rectangle.split.2x1") {
-          let stack = stacked
-          browser.write({ try $0.splitTabs(first: id, second: tab.id, stacked: stack) }) {
-            browser.select(id)
-          }
-          browser.sheet = nil
+          browser.split(source, with: tab.pick, stacked: stacked)
         }
       }
     }
@@ -854,7 +850,7 @@ struct BrowserPanels: View {
       }
     case .keep:
       if let offer = browser.offered { KeepDestinationList(offer: offer) }
-    case .split(let id): split(id)
+    case .split(let source): split(source)
     case .find:
       Form {
         TextField("Find on page", text: $find).onSubmit {
