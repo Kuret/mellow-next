@@ -9,6 +9,7 @@ pub(crate) enum Visit {
     Reloaded,
     Sibling,
     Reopened,
+    ReopenedWithoutIndexedDb,
 }
 
 impl Visit {
@@ -41,16 +42,18 @@ impl Visit {
     }
 
     pub(crate) fn observed(self, c: Counters) -> Result<bool, &'static str> {
-        let (fresh, restored, reused, session) = match self {
-            Self::Fresh => (1, 0, 0, 0),
-            Self::Reloaded => (1, 1, 1, 1),
-            Self::Sibling => (0, 1, 0, 1),
-            Self::Reopened => (0, 1, 0, 0),
+        let (fresh, restored, partial, reused, session) = match self {
+            Self::Fresh => (1, 0, 0, 0, 0),
+            Self::Reloaded => (1, 1, 0, 1, 1),
+            Self::Sibling => (0, 1, 0, 0, 1),
+            Self::Reopened => (0, 1, 0, 0, 0),
+            Self::ReopenedWithoutIndexedDb => (0, 0, 1, 0, 0),
         };
         if c.leaks != 0 {
             return Err("data crossed Spaces");
         }
-        if c.ready < fresh + restored {
+        let visits = fresh + restored + partial;
+        if c.ready < visits {
             return Ok(false);
         }
         if c.reused_session != session {
@@ -60,8 +63,14 @@ impl Visit {
                 "missing session cookie"
             });
         }
-        if (c.ready, c.stored, c.fresh, c.restored, c.reused_tab)
-            != (fresh + restored, fresh + restored, fresh, restored, reused)
+        if (
+            c.ready,
+            c.stored,
+            c.fresh,
+            c.restored,
+            c.local_and_cookie_only,
+            c.reused_tab,
+        ) != (visits, visits, fresh, restored, partial, reused)
         {
             return Err("unexpected site data");
         }
@@ -72,6 +81,39 @@ impl Visit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_contracts_are_distinct() {
+        let limited = Visit::ReopenedWithoutIndexedDb;
+        let c = Counters {
+            ready: 1,
+            stored: 1,
+            local_and_cookie_only: 1,
+            ..Default::default()
+        };
+        assert_eq!(limited.observed(c), Ok(true));
+        assert!(Visit::Reopened.observed(c).is_err());
+        assert!(limited.observed(Counters { leaks: 1, ..c }).is_err());
+        assert!(
+            limited
+                .observed(Counters {
+                    reused_session: 1,
+                    ..c
+                })
+                .is_err()
+        );
+        let missing = Counters {
+            local_and_cookie_only: 0,
+            ..c
+        };
+        assert!(limited.observed(missing).is_err());
+        let full = Counters {
+            restored: 1,
+            ..missing
+        };
+        assert_eq!(Visit::Reopened.observed(full), Ok(true));
+        assert!(limited.observed(full).is_err());
+    }
 
     #[test]
     fn report_the_last_storage_step_without_counting_a_prior_visit() {

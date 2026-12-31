@@ -12,6 +12,8 @@ The personal Windows x64 build includes the [Ladybird 2026.53.0 alpha](https://l
 
 Ordinary Ladybird tabs share a profile on this device. Each passwordless isolated Space gets its own profile. The usual [history and sync settings](BROWSER.md#search-your-history) apply to these tabs. Linked comparisons have separate, temporary profiles. Ladybird is unavailable in protected Spaces and Preview.
 
+With **Keep site data after quitting** on, Ladybird keeps persistent cookies and local storage after you quit. Mellow Next starts Ladybird in [headless mode](https://github.com/LadybirdBrowser/ladybird/blob/8c03b3a8aaf0f50875439bf60deeab391c02b66d/Libraries/LibWebView/Application.cpp#L3155-L3190), which keeps IndexedDB and service worker registrations in memory only. Sites that use them may ask you to sign in again.
+
 ### Build or test the Windows package
 
 Follow the [Windows cross-build instructions](BUILD.md#windows-and-macos). The personal build stages the official installer in a temporary Wine prefix and checks the [pinned runtime files](../scripts/windows-ladybird.sha256). It bundles the runtime under `ladybird`. The [Mellow helper](../crates/ladybird-browser/src/main.rs) starts that copy directly and uses a private socket for navigation, frames and input. It does not need a local web server or a separate installation of Ladybird.

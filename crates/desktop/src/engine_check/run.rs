@@ -25,6 +25,8 @@ pub(super) async fn engines(mut send: impl FnMut(Row)) -> State {
         ("WebKit", mellow_host::webkit_helper()),
         #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
         ("Chromium + uBO", mellow_host::ubo_helper()),
+        #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+        ("Ladybird", mellow_host::ladybird_browser_helper()),
     ] {
         let Some(binary) = helper else { continue };
         found = true;
@@ -73,6 +75,8 @@ impl Check<'_> {
             "WebKit" => owner.webkit(binary, url, size(), true),
             #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
             "Chromium + uBO" => owner.chromium_ubo(binary, url, size()),
+            #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+            "Ladybird" => owner.ladybird(binary, url, size()),
             _ => return Err("unsupported"),
         }
         .map_err(|_| "couldn’t start")
@@ -274,9 +278,9 @@ impl Check<'_> {
                 .map_err(|_| "couldn’t create a test profile")
         };
         let mut stores = [reserve()?, reserve()?, reserve()?];
-        // The optional Chromium build is not offered in protected Spaces.
-        // For that helper use two distinct passwordless isolated Spaces.
-        let restrict_last = self.row.engine != "Chromium + uBO";
+        // Engines unavailable in protected Spaces still have to keep
+        // two passwordless isolated Spaces separate.
+        let restrict_last = !matches!(self.row.engine, "Chromium + uBO" | "Ladybird");
         let open_all = |stores: &[Store; 3]| {
             [
                 SiteData::saved(stores[0].clone()),
@@ -305,9 +309,16 @@ impl Check<'_> {
         drop(owners.each_mut().map(SiteData::retire));
         self.stage("reopening profiles");
         owners = open_all(&stores);
+        // Ladybird keeps IndexedDB in memory whenever its browser runs
+        // headless. Check that boundary in both directions. All other
+        // engines must restore the database as well as the other values.
+        let restart = if self.row.engine == "Ladybird" {
+            Visit::ReopenedWithoutIndexedDb
+        } else {
+            Visit::Reopened
+        };
         for (slot, owner) in owners.iter_mut().enumerate() {
-            self.storage(owner, slot as u8, Visit::Reopened, false)
-                .await?;
+            self.storage(owner, slot as u8, restart, false).await?;
         }
         self.stage("clearing an isolated Space");
         drop(owners[1].retire());

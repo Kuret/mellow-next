@@ -228,10 +228,15 @@ impl Browser {
         } else {
             "Quitting clears this data."
         };
+        let ladybird = if self.tab_engines().supports("Ladybird") {
+            " Ladybird keeps IndexedDB for the current session only."
+        } else {
+            ""
+        };
         (
             "Site data".into(),
             format!(
-                "{scope} Each engine keeps its own sign-ins, cookies and storage on this device. {rule}"
+                "{scope} Each engine keeps its own sign-ins, cookies and storage on this device. {rule}{ladybird}"
             ),
         )
     }

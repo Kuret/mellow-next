@@ -45,6 +45,9 @@ impl Row {
         };
         match self.result {
             None => format!("{label} · {}…", self.stage),
+            Some(Ok(())) if name == "Ladybird" => {
+                format!("{label} · Passed (IndexedDB lasts only this session)")
+            }
             Some(Ok(())) if self.texture => format!("{label} · Passed (shared texture)"),
             Some(Ok(())) => format!("{label} · Passed"),
             Some(Err(reason)) => format!("{label} · Failed at {} ({reason})", self.stage),
