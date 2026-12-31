@@ -2262,18 +2262,18 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
             # Drop onto Trails to append, or above its first child to prepend.
             drag(0, 94, 175 if up else 198)
             before, after = (198, 162) if up else (162, 198)
-            wait("journal inside Trails", lambda: right.has_site_icon(before, 26))
+            wait("journal inside Trails", lambda y=before: right.has_site_icon(y, 26))
             wait("peer move reached the open menu", lambda: not journal_first())
 
             left.focus()
             checked("wtype", "-s", "80", "-k", "Return")
             key("w")  # Stale Enter left the menu open. Ctrl+W must only dismiss it.
-            wait("journal kept its new position", lambda: left.has_site_icon(before, 26))
+            wait("journal kept its new position", lambda y=before: left.has_site_icon(y, 26))
             left.title(lake)
             highlight_move(up, nested=True)
             checked("wtype", "-k", "Return")
             for window in (left, right):
-                wait("fresh move in Trails", lambda w=window: w.has_site_icon(after, 26))
+                wait("fresh move in Trails", lambda w=window, y=after: w.has_site_icon(y, 26))
         assert visits == {"/lake": 2, "/ridge": 2, "/detour": 1}, visits
         return
 
