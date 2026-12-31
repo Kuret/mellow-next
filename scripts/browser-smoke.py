@@ -2460,10 +2460,42 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
     right.title("Marble Ridge · Mellow Next")
     right.pixel(PLUM, x=306)
     right.pixel(PLUM, x=790)
-    # Put B back and explicitly remove the full three-way split.
-    drag(4, 360, rect["height"] - 65)
-    left.pixel(PLUM, x=380, y=rect["height"] - 70)
+
+    # Ridge stays available while the peer swaps the two panes under the open chooser.
+    right.focus()
+    key("1")
+    right.title("Lake journal · Mellow Next")
     right.pixel(GREEN, x=790)
+    key("s", shift=True)
+    checked("wtype", "-s", "90", "-d", "20", "ridge")
+    # Track the dimmed detour across the swap before submitting the choice.
+    below = rect["height"] - 70
+    right.pixel(GREEN, x=790, y=below, different=True)
+    x = right.get()["rect"]["x"] + 790
+    dimmed = checked("grim", "-g", f"{x},{below} 1x1", "-t", "ppm", "-")[-3:].hex()
+    left.focus()
+    highlight_swap()
+    checked("wtype", "-k", "Return")
+    left.pixel(GREEN, x=380)
+    right.pixel(dimmed, x=380, y=below)
+    right.focus()
+    checked("wtype", "-s", "80", "-k", "Return")
+    right.pixel("222633", x=WIDTH // 2, y=rect["height"] - 58)  # Refusal notice
+    for window in (left, right):
+        window.pixel(GREEN, x=380)
+        window.pixel(color, x=850)
+
+    # Reopening on the swapped layout lets the same query put Ridge beside Lake.
+    key("s", shift=True, value="ridge")
+    for window in (left, right):
+        window.pixel(GREEN, x=380)
+        window.pixel(color, x=650)
+        window.pixel(PLUM, x=850)
+
+    # Keep Ridge selected on the peer while removing the full three-way split.
+    key("3")
+    right.title("Marble Ridge · Mellow Next")
+    left.focus()
     menu(4, 10)
     left.pixel(color, x=790)
     right.pixel(PLUM, x=790)
