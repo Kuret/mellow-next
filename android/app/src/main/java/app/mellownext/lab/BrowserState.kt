@@ -63,6 +63,8 @@ internal class RenameDraft(private var ticket: RenameTicket?) {
     fun take() = ticket.also { ticket = null }
 }
 
+internal data class SplitSource(val space: String, val tab: TabPick, val revision: String?)
+
 internal data class Sheet(
     val card: Card,
     val id: String = "",
@@ -77,6 +79,7 @@ internal data class Sheet(
     // can take the sidebar to another Space before the address is submitted.
     val space: String? = null,
     val rename: RenameDraft? = null,
+    val split: SplitSource? = null,
 )
 
 internal data class EngineRequest(
@@ -753,6 +756,8 @@ internal class BrowserState(
             current?.links?.reset()
             if (kind == Card.Tab && id in selection.ids) showSelection()
             else if (kind == Card.Rename || kind == Card.RenameSpace) showRename(kind, id)
+            else if (kind == Card.Split)
+                sheet = splitSource(id)?.let { Sheet(kind, id, split = it) }
             else sheet = Sheet(kind, id, hint, space = newTabSpace(kind))
         }
     }
@@ -1710,13 +1715,71 @@ internal class BrowserState(
         acceptPlacement(WindowEdit.RemoveSplit(space, grid, revision)) {}
     }
 
-    fun split(first: String, second: String, stacked: Boolean = false) {
-        dismiss()
-        queue {
-            withContext(io) { core.splitTabs(first, second, stacked) }
-            update()
-            select(first)
+    fun split(
+        space: String,
+        first: TabPick,
+        second: TabPick,
+        stacked: Boolean = false,
+        revision: String? = null,
+    ) {
+        if (
+            !active ||
+                detached() ||
+                !foreground ||
+                side.locked ||
+                space != side.spaceId ||
+                first.id == second.id
+        )
+            return
+        val source = side.rows.firstOrNull { !it.folder && it.id == first.id }
+        val partner = side.rows.firstOrNull { !it.folder && !it.split && it.id == second.id }
+        if (
+            source?.positionId != first.positionId ||
+                source.split != (revision != null) ||
+                partner?.positionId != second.positionId
+        ) {
+            dismiss()
+            message = "This tab or split changed. Try again."
+            return
         }
+        dismiss()
+        val previous = selected
+        val changes = spaceChanges
+        val sheets = sheetChanges
+        val focused = paneChanges
+        val edge = if (stacked) SplitEdge.BOTTOM else SplitEdge.RIGHT
+        accept(WindowEdit.SplitAt(space, listOf(second), first, revision, edge)) { target ->
+            update()
+            if (
+                foreground &&
+                    !side.locked &&
+                    side.spaceId == space &&
+                    selected == previous &&
+                    spaceChanges == changes &&
+                    sheetChanges == sheets &&
+                    paneChanges == focused
+            )
+                select(target)
+        }
+    }
+
+    private fun splitSource(id: String): SplitSource? {
+        if (!active || detached() || !foreground || side.locked) return null
+        val row = side.rows.firstOrNull { !it.folder && it.id == id } ?: return null
+        val revision =
+            if (!row.split) null
+            else
+                (layout?.takeIf { it.gridId == row.gridId }
+                        ?: core.layout(id)?.takeIf { it.gridId == row.gridId }
+                        ?: return null)
+                    .revision
+        return SplitSource(side.spaceId, row.pick(), revision)
+    }
+
+    fun split(first: String, second: String, stacked: Boolean = false) {
+        val origin = splitSource(first) ?: return
+        val partner = side.rows.firstOrNull { !it.folder && !it.split && it.id == second } ?: return
+        split(origin.space, origin.tab, partner.pick(), stacked, origin.revision)
     }
 
     fun collapse(id: String) {

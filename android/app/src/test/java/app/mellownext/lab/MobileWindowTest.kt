@@ -1733,6 +1733,74 @@ class MobileWindowTest {
     }
 
     @Test
+    fun splitMenuRejectsStaleSplitsAndPartnersButAllowsTitleChanges() =
+        window(factory = { Surface(it) }) {
+            val mdn = side.rows.single { it.title == "MDN Web Docs" }.id
+            val rust = side.rows.single { it.title == "The Rust Programming Language" }.id
+            val almanac = side.rows.single { it.title == "The Web Almanac" }.id
+            val material = side.rows.single { it.title == "Material Design" }.id
+            val paper = side.rows.single { it.title == "The Paris Review" }.id
+            val docs = side.rows.single { it.title == "Firefox Source Docs" }.id
+            val initial = checkNotNull(core.layout(mdn))
+            val divider = initial.dividers.single()
+
+            fun reject(id: String, partner: String, change: () -> Unit) {
+                compose.runOnIdle { show(Card.Split, id) }
+                compose.onNodeWithText(partner).performScrollTo()
+                compose.runOnIdle { change() }
+                compose.onNodeWithText(partner).performClick()
+                compose.runOnIdle {
+                    runBlocking { drain() }
+                    assertNotNull(message)
+                    assertNull(sheet)
+                    message = null
+                }
+            }
+
+            reject(mdn, "Firefox Source Docs") {
+                core.setDivider(
+                    initial.gridId,
+                    initial.revision,
+                    divider.id,
+                    35u,
+                    divider.vertical,
+                )
+            }
+            val resized = checkNotNull(core.layout(mdn))
+            assertEquals(listOf(rust, mdn), resized.panes.map { it.tab })
+            assertEquals(35u.toUByte(), resized.dividers.single().firstPercent)
+            assertNull(core.layout(docs))
+
+            reject(paper, "Firefox Source Docs") { core.splitTabs(docs, almanac, false) }
+            val otherSplit = checkNotNull(core.layout(docs))
+            assertEquals(listOf(docs, almanac), otherSplit.panes.map { it.tab })
+            assertNull(core.layout(paper))
+
+            reject(paper, "Material Design") { core.relocate(material, DropTarget.AFTER, paper) }
+            assertNull(core.layout(paper))
+            assertNull(core.layout(material))
+
+            compose.runOnIdle { show(Card.Split, paper) }
+            compose.onNodeWithText("Side by side").performScrollTo().performClick()
+            compose.onNodeWithText("Stack vertically").assertExists()
+            compose.onNodeWithText("Material Design").performScrollTo()
+            compose.runOnIdle { core.perform(Action.RENAME, material, "Renamed Material") }
+            compose.onNodeWithText("Material Design").performClick()
+            compose.runOnIdle {
+                core.perform(Action.RENAME, paper, "Renamed Paper")
+                runBlocking { drain() }
+                assertNull(message)
+                assertNull(sheet)
+                val pair = checkNotNull(core.layout(paper))
+                assertEquals(listOf(paper, material), pair.panes.map { it.tab })
+                assertTrue(pair.dividers.single().vertical)
+                assertEquals(otherSplit.revision, core.layout(docs)?.revision)
+                assertEquals(resized.revision, core.layout(mdn)?.revision)
+                assertEquals(paper, selected)
+            }
+        }
+
+    @Test
     fun updateEntryOnlyAppearsInADirectReleaseBuild() = window {
         compose.runOnIdle { show(Card.Settings) }
         val entry = compose.onNodeWithText("Browser updates")

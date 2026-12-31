@@ -638,6 +638,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     if (candidates.isEmpty())
                         Note("Open another tab in this Space to create a split.")
                     else {
+                        val origin = sheet.split
                         var stack by remember { mutableStateOf(false) }
                         Option(
                             if (stack) R.drawable.ic_rows_2 else R.drawable.ic_columns_2,
@@ -648,7 +649,14 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         }
                         Divider()
                         for (tab in candidates) Option(R.drawable.ic_globe, tab.title) {
-                            state.split(id, tab.id, stack)
+                            if (origin != null)
+                                state.split(
+                                    origin.space,
+                                    origin.tab,
+                                    tab.pick(),
+                                    stack,
+                                    origin.revision,
+                                )
                         }
                     }
                 }

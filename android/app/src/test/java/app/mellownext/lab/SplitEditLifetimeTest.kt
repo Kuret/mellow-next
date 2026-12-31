@@ -333,4 +333,194 @@ class SplitEditLifetimeTest {
         assertEquals(listOf(second, extra), core.paneIds(second))
         assertEquals(listOf(left, right), core.paneIds(left))
     }
+
+    @Test
+    fun finishingSavesSplitWithPartnerForFreshAndNestedSplits() = window { finish ->
+        val space = side.spaceId
+        val top = core.openUrl(space, "https://partner-top.test/").id
+        val bottom = core.openUrl(space, "https://partner-bottom.test/").id
+        val (left, right) = createSplit("partner-nested")
+        val third = core.openUrl(space, "https://partner-third.test/").id
+        observe()
+        val existing = checkNotNull(core.layout(left))
+
+        // Keeps target-first ordering even when the target sits below its partner in the sidebar.
+        split(bottom, top, stacked = true)
+        split(
+            space,
+            checkNotNull(side.item(left)).pick(),
+            checkNotNull(side.item(third)).pick(),
+            stacked = true,
+            revision = existing.revision,
+        )
+        assertNull(core.layout(bottom))
+        assertEquals(listOf(left, right), core.paneIds(left))
+        finish()
+
+        val pair = checkNotNull(core.layout(bottom))
+        assertEquals(listOf(bottom, top), core.paneIds(bottom))
+        assertTrue(pair.dividers.single().vertical)
+        assertEquals(existing.gridId, core.layout(left)?.gridId)
+        assertEquals(listOf(left, third, right), core.paneIds(left))
+        assertTrue(tabs.isEmpty())
+    }
+
+    @Test
+    fun finishingRejectsStalePartnerSplits() = window { finish ->
+        val space = side.spaceId
+        val other = core.createSpace("Other")
+        val movedA = core.openUrl(space, "https://space-a.test/").id
+        val movedB = core.openUrl(space, "https://space-b.test/").id
+        val shiftedA = core.openUrl(space, "https://shift-a.test/").id
+        val shiftedB = core.openUrl(space, "https://shift-b.test/").id
+        val preA = core.openUrl(space, "https://pre-a.test/").id
+        val preB = core.openUrl(space, "https://pre-b.test/").id
+        val preC = core.openUrl(space, "https://pre-c.test/").id
+        val partA = core.openUrl(space, "https://part-a.test/").id
+        val partB = core.openUrl(space, "https://part-b.test/").id
+        val partC = core.openUrl(space, "https://part-c.test/").id
+        val (changedA, changedB) = createSplit("partner-changed")
+        val changedC = core.openUrl(space, "https://changed-c.test/").id
+        observe()
+
+        val shiftedARow = checkNotNull(side.item(shiftedA))
+        val shiftedBRow = checkNotNull(side.item(shiftedB))
+        val before = checkNotNull(core.layout(changedA))
+        val divider = before.dividers.single()
+
+        split(movedA, movedB, stacked = false)
+        split(shiftedA, shiftedB, stacked = false)
+        split(preA, preB, stacked = false)
+        split(partA, partB, stacked = false)
+        split(
+            space,
+            checkNotNull(side.item(changedA)).pick(),
+            checkNotNull(side.item(changedC)).pick(),
+            stacked = true,
+            revision = before.revision,
+        )
+
+        core.relocate(movedA, DropTarget.SPACE, other)
+        core.relocate(movedB, DropTarget.SPACE, other)
+        core.placeRow(
+            shiftedARow.id,
+            shiftedARow.positionId,
+            space,
+            DropTarget.AFTER,
+            shiftedBRow.id,
+        )
+        core.splitTabs(preA, preC, true)
+        core.splitTabs(partB, partC, false)
+        core.setDivider(before.gridId, before.revision, divider.id, 35u, divider.vertical)
+        val preLayout = checkNotNull(core.layout(preA))
+        val partLayout = checkNotNull(core.layout(partB))
+        val latest = checkNotNull(core.layout(changedA))
+        finish()
+
+        assertNull(core.layout(movedA))
+        assertNull(core.layout(movedB))
+        assertNull(core.layout(shiftedA))
+        assertNull(core.layout(shiftedB))
+        assertEquals(preLayout.revision, core.layout(preA)?.revision)
+        assertEquals(listOf(preA, preC), core.paneIds(preA))
+        assertNull(core.layout(preB))
+        assertEquals(partLayout.revision, core.layout(partB)?.revision)
+        assertEquals(listOf(partB, partC), core.paneIds(partB))
+        assertNull(core.layout(partA))
+        assertEquals(latest.revision, core.layout(changedA)?.revision)
+        assertEquals(listOf(changedA, changedB), core.paneIds(changedA))
+        assertNull(core.layout(changedC))
+    }
+
+    @Test
+    fun splitWithPartnerPreservesVisibleStatePreexistingSplitsAndGuards() = window { finish ->
+        val space = side.spaceId
+        val first = core.openUrl(space, "https://split-first.test/").id
+        val second = core.openUrl(space, "https://split-second.test/").id
+        val kept = core.openUrl(space, "https://split-kept.test/").id
+        val bgFirst = core.openUrl(space, "https://split-bg-first.test/").id
+        val bgSecond = core.openUrl(space, "https://split-bg-second.test/").id
+        val sheetFirst = core.openUrl(space, "https://split-sheet-first.test/").id
+        val sheetSecond = core.openUrl(space, "https://split-sheet-second.test/").id
+        observe()
+
+        // Normal foreground completion focuses the target pane.
+        select(kept)
+        split(first, second, stacked = false)
+        drain()
+        assertEquals(first, selected)
+        assertEquals(listOf(first, second), core.paneIds(first))
+
+        // Already-split partners and mismatched split revisions are ignored without replacing
+        // splits.
+        val existing = checkNotNull(core.layout(first))
+        split(first, second, stacked = true)
+        split(kept, second, stacked = false)
+        split(
+            space,
+            checkNotNull(side.item(first)).pick(),
+            checkNotNull(side.item(kept)).pick(),
+            stacked = false,
+            revision = null,
+        )
+        split(
+            space,
+            checkNotNull(side.item(kept)).pick(),
+            checkNotNull(side.item(bgFirst)).pick(),
+            stacked = false,
+            revision = existing.revision,
+        )
+        drain()
+        assertEquals(existing.revision, core.layout(first)?.revision)
+        assertEquals(listOf(first, second), core.paneIds(first))
+        assertNull(core.layout(kept))
+
+        // Backgrounding after submission still persists without stealing focus, staging pages, or
+        // clearing marked tabs.
+        select(kept)
+        toggleMark(kept)
+        split(bgFirst, bgSecond, stacked = true)
+        foreground = false
+        drain()
+        assertEquals(listOf(bgFirst, bgSecond), core.paneIds(bgFirst))
+        assertEquals(kept, selected)
+        assertFalse(bgFirst in tabs)
+        assertFalse(bgSecond in tabs)
+        assertEquals(setOf(kept), selection.ids)
+
+        // Opening another sheet before completion keeps both the sheet and current focus.
+        foreground = true
+        select(kept)
+        split(sheetFirst, sheetSecond, stacked = false)
+        show(Card.New)
+        val openSheet = checkNotNull(sheet)
+        drain()
+        assertEquals(listOf(sheetFirst, sheetSecond), core.paneIds(sheetFirst))
+        assertSame(openSheet, sheet)
+        assertEquals(kept, selected)
+        assertFalse(sheetFirst in tabs)
+        assertFalse(sheetSecond in tabs)
+        dismiss()
+
+        // Background submissions, wrong-Space submissions, and Space switches drop unstarted edits.
+        val other = core.createSpace("Other")
+        val guardA = core.openUrl(space, "https://split-guard-a.test/").id
+        val guardB = core.openUrl(space, "https://split-guard-b.test/").id
+        observe()
+
+        foreground = false
+        split(guardA, guardB)
+        foreground = true
+        split(other, checkNotNull(side.item(guardA)).pick(), checkNotNull(side.item(guardB)).pick())
+        drain()
+        assertNull(core.layout(guardA))
+
+        split(guardA, guardB)
+        changeSpace(other)
+        assertEquals(other, side.spaceId)
+        finish()
+
+        assertNull(core.layout(guardA))
+        assertNull(core.layout(guardB))
+    }
 }

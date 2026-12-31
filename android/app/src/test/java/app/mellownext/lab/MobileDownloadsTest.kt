@@ -200,6 +200,7 @@ class MobileDownloadsTest {
     private suspend fun BrowserState.splitWithNeighbor(tab: MobileTab): String {
         wide = true
         val neighbor = core.openUrl(side.spaceId, "https://trail.example").id
+        observe()
         split(tab.id, neighbor)
         drain()
         assertEquals(listOf(tab.id, neighbor), panes)
