@@ -4221,6 +4221,183 @@ def exercise_finder_reorder(root, mixed):
         print("Enter did not submit the typed address after the last result closed.")
 
 
+def exercise_search_history(root, mixed):
+    from reader_test import ScreenReader
+
+    with (
+        site() as (base, visits, _),
+        private_display(root, 2, WIDTH) as (start, db),
+    ):
+        # The isolated AT-SPI bus reports the rows and the status line, so no
+        # step has to guess when a history read has landed.
+        reader = ScreenReader(start, root)
+        role = reader.roles
+        clients = []
+        for i in (1, 2):
+            process = start(
+                f"peer-{i}",
+                BIN / "mellow-desktop",
+                "--data",
+                root / f"db-{i}",
+                "--profile",
+                db / f"peer-{i}.mellow.json",
+            )
+            wait("window layout", lambda expected=i: len(windows(APP_ID)) == expected)
+            clients.append(process)
+        left, right = map(Window, clients)
+        time.sleep(0.35)
+        left.focus()
+        if mixed:
+            default_engine(True)
+        app = " · Mellow Next"
+        page, title = "/notes?step=3", "Review notes"
+        host = base.removeprefix("http://")
+        # Text typed into Finder by mistake must stay on the loopback site.
+        # A title is only typed after the reader has seen the history field.
+        by_address = host + "/notes?step"
+        # The typed address is the wizard's first page, which nothing here
+        # visits before the end. The visited page only shares its prefix.
+        in_finder = host + "/notes"
+        loads = 0
+
+        def typed(text):
+            checked("wtype", "-s", "90", "-d", "6", text, "-s", "60")
+
+        def press(*names):
+            for name in names:
+                checked("wtype", "-s", "80", "-k", name)
+
+        def history_sheet():
+            key("h", shift=True)
+            reader.control("Search history", role.ENTRY, reader.focused)
+
+        def finder():
+            key("t")
+            reader.control("Search or enter an address", role.ENTRY, reader.focused)
+
+        def status(text):
+            reader.wait(lambda nodes: any(name == text for name, _, _ in nodes))
+
+        def visit_rows(nodes):
+            # A history row is named after its title, site and time.
+            return sum(
+                kind == role.BUTTON and name.startswith(title + ", ")
+                for name, kind, _ in nodes
+            )
+
+        def suggestions(nodes):
+            return sum(kind == role.BUTTON and name == title for name, kind, _ in nodes)
+
+        def highlight(name):
+            def reached(nodes):
+                return any(
+                    n == name and kind == role.BUTTON and bits & (1 << reader.focused)
+                    for n, kind, bits in nodes
+                )
+
+            for _ in range(12):
+                try:
+                    reader.wait(reached, seconds=1.5)
+                    return
+                except TimeoutError:
+                    press("Down")
+            reader.wait(reached)
+
+        def opened():
+            nonlocal loads
+            loads += 1
+            left.title(title + app)
+            left.pixel(PLUM)
+            assert visits == {page: loads}, visits
+            # The visit is recorded once the load has succeeded.
+            time.sleep(0.4)
+
+        def close():
+            key("w")
+            left.title(EMPTY)
+
+        history_sheet()
+        status("No visits yet.")
+        press("Escape")
+
+        key("t", value=base + page)
+        opened()
+        close()
+
+        history_sheet()
+        typed(by_address)
+        reader.wait(lambda nodes: visit_rows(nodes) == 1)
+        press("Return")
+        opened()
+        close()
+        print("Search history found a closed tab by its address and opened it again.")
+
+        # Opening the result was a visit of its own. Words from the title
+        # match in any letter case and in any order.
+        history_sheet()
+        typed("NOTES review")
+        reader.wait(lambda nodes: visit_rows(nodes) == 2)
+        press("Down", "Return")
+        opened()
+        close()
+        print("Each visit to the same page has its own row in Search history.")
+
+        finder()
+        typed(in_finder)
+        reader.wait(lambda nodes: suggestions(nodes) == 1)
+        press("Down")
+        reader.control(title, role.BUTTON, reader.focused)
+        press("Return")
+        opened()
+        close()
+        print("Finder suggested the page once after three visits and opened it.")
+
+        # Leave the second device's results open while clearing the first.
+        # The second window has never loaded this address.
+        right.focus()
+        history_sheet()
+        typed("review notes")
+        reader.wait(lambda nodes: visit_rows(nodes) == 4)
+        right.title(EMPTY)
+        assert visits == {page: loads}, visits
+        left.focus()
+        key("h")
+        highlight("Clear history…")
+        press("Return")
+        highlight("Clear history")
+        press("Return")
+
+        status("No matching visits.")
+        reader.wait(lambda nodes: visit_rows(nodes) == 0)
+        right.focus()
+        press("Escape")
+        left.focus()
+        print("The other window showed all four visits and cleared them without loading the page.")
+
+        history_sheet()
+        status("No visits yet.")
+        typed(by_address)
+        status("No matching visits.")
+        # Enter has no row to open and never falls back to the typed text.
+        press("Return")
+        time.sleep(0.3)
+        press("Escape")
+        left.title(EMPTY)
+        assert visits == {page: loads}, visits
+
+        finder()
+        typed(in_finder)
+        # Twice the time Finder takes to follow a change in the history.
+        time.sleep(1.2)
+        assert not suggestions(reader.wait(bool))
+        # Only the typed address is left, so Down stays on it.
+        press("Down", "Return")
+        left.title("Field notes" + app)
+        left.pixel(GECKO if mixed else BLUE)
+        assert visits == {page: loads, "/notes": 1}, visits
+        print("After Clear history, neither Search history nor Finder offered the page.")
+
+
 def exercise_cleanup(root, mixed):
     with (
         site() as (base, visits, _),
@@ -8651,6 +8828,11 @@ if __name__ == "__main__":
         help="check Enter in Finder after a peer renames or closes the highlighted tab",
     )
     mode.add_argument(
+        "--search-history",
+        action="store_true",
+        help="find a closed tab in Search history and Finder, then clear the history",
+    )
+    mode.add_argument(
         "--cleanup", action="store_true", help="verify cleanup after a crash"
     )
     mode.add_argument(
@@ -8858,6 +9040,8 @@ if __name__ == "__main__":
             if args.switcher
             else exercise_finder_reorder
             if args.finder_reorder
+            else exercise_search_history
+            if args.search_history
             else exercise_cleanup
             if args.cleanup
             else exercise_stall
