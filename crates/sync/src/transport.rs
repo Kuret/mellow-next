@@ -22,6 +22,7 @@ mod checkpoint;
 mod dial;
 mod join;
 mod upload;
+mod visits;
 pub use join::join_trial;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;

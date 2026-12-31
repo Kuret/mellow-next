@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS local_state (
 CREATE TABLE IF NOT EXISTS visits (
     id TEXT PRIMARY KEY,
     sealed TEXT NOT NULL,
+    received INTEGER NOT NULL,
     pending INTEGER NOT NULL CHECK(pending IN (0,1,2))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS visits_waiting ON visits(pending) WHERE pending<>0;

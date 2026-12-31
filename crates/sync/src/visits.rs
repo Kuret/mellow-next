@@ -6,7 +6,7 @@ use mellow_wire::{Envelope, Header, Id, MAX_PAYLOAD, VERSION};
 use serde::{Deserialize, Serialize};
 use std::{
     ops::RangeInclusive,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -14,6 +14,8 @@ use unicode_normalization::UnicodeNormalization;
 pub(crate) struct Signal {
     revision: AtomicU64,
     pub(crate) outgoing: tokio::sync::Notify,
+    pub(crate) online: AtomicBool,
+    pub(crate) paused: AtomicBool,
 }
 
 impl Signal {
@@ -56,6 +58,23 @@ impl VisitQuery {
 }
 
 impl Client {
+    pub fn visits_connected(&self) -> bool {
+        self.shared.visits.online.load(Ordering::Acquire)
+    }
+
+    pub fn visits_paused(&self) -> bool {
+        self.shared.visits.paused.load(Ordering::Acquire)
+    }
+
+    pub fn visits_pending(&self) -> Result<bool> {
+        ensure!(self.shared.parent.is_none());
+        self.shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?
+            .visit_pending()
+    }
+
     pub fn visit_revision(&self) -> u64 {
         self.shared.visits.revision.load(Ordering::Acquire)
     }

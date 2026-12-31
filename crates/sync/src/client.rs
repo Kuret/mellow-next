@@ -183,7 +183,7 @@ impl Shared {
 pub struct Client {
     pub(crate) shared: Arc<Shared>,
     pub(crate) visit_task: OnceLock<JoinHandle<()>>,
-    online: watch::Sender<bool>,
+    pub(crate) online: watch::Sender<bool>,
     edit_scope: watch::Sender<()>,
     task: JoinHandle<()>,
 }

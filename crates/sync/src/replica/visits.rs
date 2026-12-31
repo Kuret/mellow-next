@@ -1,5 +1,6 @@
 //! The ordinary journal and history share the profile writer, encryption
 //! boundary and lock lifetime. Neither timeline is part of the other.
+mod stream;
 use super::{Id, LocalRecords, OptionalExtension, Replica, Revision, Seq, params};
 use crate::{VisitQuery, VisitRecord, visits::searchable};
 use anyhow::{Context, Result, ensure};
@@ -16,6 +17,9 @@ const SLICE: usize = 64;
 #[derive(Default, Serialize, Deserialize)]
 struct Progress {
     received: Seq,
+    // Hide an unfinished replay from search. A later clear in the same
+    // backlog may have already removed those visits on other devices.
+    verified: Seq,
     #[serde(default)]
     tip: Option<[u8; 32]>,
     delivery: Revision,
@@ -27,6 +31,7 @@ struct Progress {
     /// No client needs an unbounded set of deleted URLs to enforce this.
     cleared: i64,
     send_clear: bool,
+    sweep: Option<i64>,
 }
 
 fn now() -> Result<i64> {
@@ -53,6 +58,7 @@ impl Progress {
     fn clear(&mut self, now: i64, paired: bool) {
         self.cleared = now.max(self.latest).max(self.cleared);
         self.send_clear = paired;
+        self.sweep = None;
     }
 }
 
@@ -60,26 +66,28 @@ impl Progress {
 pub(super) struct Index {
     // All searchable text disappears with Unlocked. Avoid a plaintext SQL
     // index, including in the database's journal and temporary files.
-    records: BTreeMap<(i64, Id), (VisitRecord, String)>,
+    records: BTreeMap<(i64, Id), (VisitRecord, String, Seq)>,
     after: i64,
     ready: bool,
 }
 
 impl Index {
-    fn insert(&mut self, item: VisitRecord) {
+    fn insert(&mut self, item: VisitRecord, received: Seq) {
         let search = searchable(&item.title, &item.url);
-        self.records.insert((item.micros, item.id), (item, search));
+        self.records
+            .insert((item.micros, item.id), (item, search, received));
     }
 
     fn build(&mut self, db: &LocalRecords<'_>) -> Result<()> {
         let mut stmt = db.db.prepare_cached(
-            "SELECT rowid, id, sealed FROM visits WHERE rowid>? ORDER BY rowid LIMIT ?",
+            "SELECT rowid, id, sealed, received FROM visits WHERE rowid>? ORDER BY rowid LIMIT ?",
         )?;
         let mut rows = stmt.query(params![self.after, SLICE])?;
         let mut read = 0;
         while let Some(row) = rows.next()? {
-            let item = db.open_visit(row.get(1)?, row.get(2)?)?;
-            self.insert(item);
+            let seq = row.get(3)?;
+            let item = db.open_visit(row.get(1)?, row.get(2)?, seq)?;
+            self.insert(item, seq);
             self.after = row.get(0)?;
             read += 1;
         }
@@ -93,24 +101,30 @@ impl Index {
         before: Option<(i64, Id)>,
         limit: usize,
         distinct: bool,
+        progress: &Progress,
     ) -> Vec<VisitRecord> {
         let mut seen = HashSet::new();
         self.records
             .range(..before.unwrap_or((i64::MAX, Id::max())))
             .rev()
-            .filter(|(_, (item, text))| {
-                query.accepts(text) && (!distinct || seen.insert(item.url.as_str()))
+            .filter(|(_, (item, text, seq))| {
+                *seq <= progress.verified
+                    && item.micros > progress.cleared
+                    && query.accepts(text)
+                    && (!distinct || seen.insert(item.url.as_str()))
             })
             .take(limit)
-            .map(|(_, (item, _))| item.clone())
+            .map(|(_, (item, _, _))| item.clone())
             .collect()
     }
 }
 
 impl LocalRecords<'_> {
-    fn open_visit(&self, id: String, sealed: String) -> Result<VisitRecord> {
+    fn open_visit(&self, id: String, sealed: String, seq: Seq) -> Result<VisitRecord> {
         let id = id.parse::<Id>()?;
-        let item: VisitRecord = self.key.open(("visit", 1, self.binding, id), &sealed)?;
+        let item: VisitRecord = self
+            .key
+            .open(("visit", 1, self.binding, id, seq), &sealed)?;
         ensure!(item.id == id);
         Ok(item)
     }
@@ -118,23 +132,25 @@ impl LocalRecords<'_> {
     fn visit(&self, id: Id) -> Result<Option<VisitRecord>> {
         let mut find = self
             .db
-            .prepare_cached("SELECT id, sealed FROM visits WHERE id=?")?;
+            .prepare_cached("SELECT id, sealed, received FROM visits WHERE id=?")?;
         let pair = find
-            .query_row([id.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row([id.to_string()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .optional()?;
-        pair.map(|(id, sealed)| self.open_visit(id, sealed))
+        pair.map(|(id, sealed, seq)| self.open_visit(id, sealed, seq))
             .transpose()
     }
 
-    fn put_visit(&self, item: &VisitRecord, pending: bool) -> Result<()> {
+    fn put_visit(&self, item: &VisitRecord, pending: bool, seq: Seq) -> Result<()> {
         item.validate()?;
-        let sealed = self.key.seal(("visit", 1, self.binding, item.id), item)?;
+        let sealed = self
+            .key
+            .seal(("visit", 1, self.binding, item.id, seq), item)?;
         self.db
             .prepare_cached(
-                "INSERT INTO visits(id,sealed,pending) VALUES(?,?,?)
-             ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed, pending=excluded.pending",
+                "INSERT INTO visits(id,sealed,pending,received) VALUES(?,?,?,?)
+             ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed, pending=excluded.pending, received=excluded.received",
             )?
-            .execute(params![item.id.to_string(), sealed, pending])?;
+            .execute(params![item.id.to_string(), sealed, pending, seq])?;
         Ok(())
     }
 }
@@ -166,19 +182,19 @@ impl Replica {
                 url,
                 title,
             };
-            db.put_visit(&item, paired)?;
+            db.put_visit(&item, paired, 0)?;
             Ok(item)
         })?;
         let id = item.id;
-        self.index_change(item);
+        self.index_change(item, 0);
         Ok(id)
     }
 
-    fn index_change(&mut self, item: VisitRecord) {
+    fn index_change(&mut self, item: VisitRecord, seq: Seq) {
         if let Some(state) = self.state.as_mut()
             && (state.visits.ready || state.visits.after != 0)
         {
-            state.visits.insert(item);
+            state.visits.insert(item, seq);
         }
     }
 
@@ -186,12 +202,12 @@ impl Replica {
         let Some(mut item) = self.records()?.visit(id)? else {
             return Ok(false);
         };
-        if item.title == title {
+        if item.title == title || item.micros <= self.read_local::<Progress>(PROGRESS)?.cleared {
             return Ok(false);
         }
         item.title = title;
-        self.records()?.put_visit(&item, paired)?;
-        self.index_change(item);
+        self.records()?.put_visit(&item, paired, 0)?;
+        self.index_change(item, 0);
         Ok(true)
     }
 
@@ -224,10 +240,17 @@ impl Replica {
                 key: &state.key,
             })?;
         }
-        Ok(state
-            .visits
-            .ready
-            .then(|| state.visits.matching(query, before, limit, distinct)))
+        if !state.visits.ready {
+            return Ok(None);
+        }
+        let progress = self.read_local::<Progress>(PROGRESS)?;
+        Ok(Some(
+            self.state
+                .as_ref()
+                .context("Locked.")?
+                .visits
+                .matching(query, before, limit, distinct, &progress),
+        ))
     }
 }
 
@@ -325,6 +348,84 @@ mod tests {
         assert!(search(&mut db, "", None, false)?.is_empty());
         drop(db);
         assert!(search(&mut open()?, "", None, false)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn lost_receipts_retry_exactly_once_and_never_resurrect_a_cleared_visit() -> Result<()> {
+        use crate::devices::KeyHistory;
+        use mellow_wire::{Entry, Stop};
+        let dir = tempfile::tempdir()?;
+        let key = Key::generate().encode();
+        let a = binding();
+        let b = Binding {
+            device: Id::new_v4(),
+            ..a
+        };
+        let origin = || Replica::open(&dir.path().join("a"), a, Key::decode(&key)?);
+        let other = || Replica::open(&dir.path().join("b"), b, Key::decode(&key)?);
+        let keys = KeyHistory::default();
+        let mut writer = origin()?;
+        let mut reader = other()?;
+        let addr = "https://birch.test/".to_owned();
+        let id = writer.add_visit(addr.clone(), "First".into(), true)?;
+        let first = Entry {
+            seq: 1,
+            envelope: writer.visit_upload(&keys)?.unwrap(),
+        };
+        drop(writer);
+        let mut writer = origin()?;
+        assert_eq!(writer.visit_upload(&keys)?.unwrap(), first.envelope);
+        writer.retitle_visit(id, "Final".into(), true)?;
+        let apply = |db: &mut Replica, e: &Entry, ready| {
+            db.receive_visits(&mut [e.clone()], &keys, ready).unwrap()
+        };
+        apply(&mut writer, &first, true);
+        assert!(writer.visit_pending()?);
+        let title = Entry {
+            seq: 2,
+            envelope: writer.visit_upload(&keys)?.unwrap(),
+        };
+        assert_eq!(title.envelope.header.counter, 2);
+        apply(&mut reader, &first, false);
+        assert!(search(&mut reader, "", None, false)?.is_empty());
+        drop(reader);
+        let mut reader = other()?;
+        assert!(search(&mut reader, "", None, false)?.is_empty());
+        let mut swapped = first.clone();
+        swapped.envelope.header.op = Id::new_v4();
+        assert_eq!(
+            reader.receive_visits(&mut [swapped], &keys, false),
+            Err(Stop::Rollback)
+        );
+        assert_eq!(reader.visit_position()?.1, 1);
+        apply(&mut reader, &first, false);
+        apply(&mut reader, &title, false);
+        assert!(search(&mut reader, "", None, false)?.is_empty());
+        assert!(reader.visit_head(2)?);
+        let page = search(&mut reader, "", None, false)?;
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].title, "Final");
+        writer.clear_visits(2..=3, true)?;
+        assert_eq!(writer.visit_upload(&keys)?.unwrap(), title.envelope);
+        apply(&mut writer, &title, true);
+        assert!(search(&mut writer, "", None, false)?.is_empty());
+        let clear = Entry {
+            seq: 3,
+            envelope: writer.visit_upload(&keys)?.unwrap(),
+        };
+        apply(&mut writer, &clear, true);
+        apply(&mut reader, &clear, true);
+        assert!(!writer.visit_pending()?);
+        assert!(search(&mut reader, "", None, false)?.is_empty());
+        assert!(!writer.retitle_visit(id, "Late".into(), true)?);
+        let fresh = writer.add_visit(addr, "New".into(), true)?;
+        let next = Entry {
+            seq: 4,
+            envelope: writer.visit_upload(&keys)?.unwrap(),
+        };
+        apply(&mut reader, &next, true);
+        assert_eq!(search(&mut reader, "", None, false)?[0].id, fresh);
         Ok(())
     }
 

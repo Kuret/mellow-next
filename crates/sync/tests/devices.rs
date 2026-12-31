@@ -575,3 +575,5 @@ mod join;
 mod restore_tests;
 #[path = "devices/resume.rs"]
 mod resume;
+#[path = "devices/visits.rs"]
+mod visits;
