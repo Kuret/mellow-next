@@ -1,5 +1,6 @@
 package app.mellownext.lab
 
+import app.mellownext.core.Action
 import app.mellownext.core.Session
 import app.mellownext.core.Sidebar
 import app.mellownext.core.Visit
@@ -68,6 +69,17 @@ object LabPeer {
                             !row.recovered &&
                             row.url == original.url &&
                             row.title == fields[3]
+                    }
+                }
+                "engine", "check-engine" -> {
+                    val tab = visits.getValue(fields[1])
+                    if (fields[0] == "engine") perform(Action.TAB_ENGINE, tab.id, fields[2])
+                    await { home ->
+                        home.rows
+                            .singleOrNull { it.id == tab.id }
+                            ?.let {
+                                it.tabEngine == fields[2] && it.requested == fields[2]
+                            } == true
                     }
                 }
                 "gone" -> {

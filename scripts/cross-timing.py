@@ -141,6 +141,8 @@ def launch(root, start, env, args):
     windows = [new_window([], win)]
     desktops = 3 if args.handoff else args.clients
     for i in range(2, desktops + 1):
+        # The handoff's third desktop has no Gecko helper. Nothing else differs.
+        missing = args.handoff and i == 3
         child = start(
             f"peer-{i}",
             BIN / "mellow-desktop",
@@ -148,6 +150,7 @@ def launch(root, start, env, args):
             root / f"store-{i}",
             "--profile",
             profiles / f"peer-{i}.mellow.json",
+            env=dict(os.environ, MELLOW_GECKO=str(root / "no-gecko")) if missing else None,
         )
         windows.append(new_window(windows, child))
     return windows, relay

@@ -78,7 +78,7 @@ def confirmed(root, edit, position):
 def agree(root, count, *, swift_offline=False):
     # Windows closes, the two Linux windows move and rename, Kotlin creates,
     # and Swift contributes the offline rename only after it reconnects.
-    authors = [4, 4, 4, 4, 4, 2, 3, 1, 4, 4, 2, 3, 1, 5][:count]
+    authors = [4, 4, 4, 4, 4, 2, 3, 1, 4, 4, 2, 3, 1, 5, 4, 4, 4][:count]
     stores = [root / "wine/drive_c/Profile1", *(root / f"store-{n}" for n in range(2, 6))]
     if swift_offline:
         stores.pop()
@@ -223,4 +223,39 @@ def exercise(root, article, focus, title, key, finder, trace):
             row = dict(swift_offline=offline, operations=count, page_requests=fetches)
             readings.append(row)
             print(json.dumps(row), file=trace, flush=True)
+        readings.append(engines(base, loads, phone, focus, press, shown, lambda: agree(root, 17)))
+        print(json.dumps(readings[-1]), file=trace, flush=True)
         return readings
+
+
+def engines(base, loads, phone, focus, press, shown, settled):
+    # Only the phone writes: an open, its rename and one Gecko preference.
+    # Every replica holds the preference before any desktop starts a page,
+    # and each desktop loads alone, so the order of the user agents names
+    # the desktop. The last one was started without a Gecko helper.
+    phone(f"open {base}/trail-4 Compass")
+    phone("engine Compass Gecko")
+    settled()
+    expected = ["Gecko", "Gecko", "Chromium"]
+
+    def seen():
+        return [engine for n, engine in loads if n == 4]
+
+    assert not seen(), loads
+    for index in range(3):
+        focus(index)
+        press("ctrl+2")
+        shown(index, "Compass")
+        try:
+            wait_for(lambda: len(seen()) > index, seconds=45)
+        except TimeoutError:
+            raise AssertionError("No page request", index, seen())
+        assert seen() == expected[: index + 1], (index, seen())
+    # The fallback is local. No desktop wrote an edit, and the preference
+    # the phone reads back is still Gecko.
+    time.sleep(1)
+    settled()
+    phone("check-engine Compass Gecko")
+    settled()
+    assert seen() == expected, seen()
+    return dict(engine_preference="Gecko", page_engines=seen(), operations=17)

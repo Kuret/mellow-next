@@ -15,6 +15,7 @@ with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
 SWIFT = 5
 ONLINE = [4, 4, 4, 4, 4, 2, 3, 1]
 OFFLINE = [*ONLINE, 4, 4, 2, 3, 1, SWIFT]
+FALLBACK = [*OFFLINE, 4, 4, 4]
 
 
 def once(test, seconds=10):
@@ -73,10 +74,10 @@ class JournalAgreement(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, reason):
             handoff_test.agree(self.root, count, **options)
 
-    def test_accepts_every_checkpoint_of_both_rounds(self):
-        for count in (3, 5, len(ONLINE), len(OFFLINE)):
+    def test_accepts_every_checkpoint_of_the_handoff(self):
+        for count in (3, 5, len(ONLINE), len(OFFLINE), len(FALLBACK)):
             with self.subTest(count=count):
-                self.write(OFFLINE[:count])
+                self.write(FALLBACK[:count])
                 handoff_test.agree(self.root, count)
 
     def disconnect(self, count):
