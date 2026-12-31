@@ -329,6 +329,106 @@ async fn changed_old_tip_still_pauses_before_installing_a_good_checkpoint() {
     assert_eq!(writes, 0);
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_expired_prefix_keeps_the_returning_devices_work() {
+    let (dir, desktop) = setup().await;
+    let phone = desktop.add(&dir).await;
+    let me = &phone.client;
+    let peer = &desktop.client;
+    let file = dir.path().join(phone.id().to_string());
+    me.edit(page()).unwrap();
+    settled(peer, 1).await;
+    peer.edit(page()).unwrap();
+    settled(me, 2).await;
+    settled(peer, 2).await;
+    offline(me).await;
+    let tab = Id::new_v4();
+    let unsent = me.edit(opened(tab, "unsent")).unwrap();
+    for seq in 3..=5 {
+        peer.edit(page()).unwrap();
+        settled(peer, seq).await;
+    }
+
+    let relay = Db::open(dir.path().join("relay.sqlite")).unwrap();
+    let scope = desktop.profile.binding.stream.scope.to_string();
+    // The phone's cursor is 2. Its overlap and the edit before it are gone.
+    let removed = relay
+        .execute("DELETE FROM log WHERE scope=? AND seq<=2", [&scope])
+        .unwrap();
+    assert_eq!(removed, 2);
+
+    let outbox = || -> Vec<u8> {
+        Db::open(&file)
+            .unwrap()
+            .query_row(
+                "SELECT envelope FROM journal WHERE op=? AND seq IS NULL AND receipt IS NULL",
+                [unsent.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    let sealed = outbox();
+    let model = me.snapshot().model.clone();
+    assert!(model.as_ref().unwrap().tab(tab).is_some());
+    let kept = |client: &Client| {
+        let now = client.snapshot();
+        assert_eq!((now.received, now.applied, now.pending), (2, 2, 1));
+        assert_eq!(now.model, model);
+        assert_eq!(now.last_edit, Some(unsent));
+        assert_eq!(outbox(), sealed);
+        let sent: usize = relay
+            .query_row(
+                "SELECT count(*) FROM log WHERE op=?",
+                [unsent.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(sent, 0);
+    };
+    let expired = |s: &Snapshot| s.connection == Connection::Paused(Stop::Expired);
+    for _ in 0..2 {
+        me.set_online(true);
+        until(me, expired).await;
+        kept(me);
+        offline(me).await;
+    }
+
+    // A device at the head only needs the row it already has.
+    offline(peer).await;
+    peer.set_online(true);
+    until(peer, |s| s.connection == Connection::Connected).await;
+    assert_eq!(peer.snapshot().applied, 5);
+    peer.edit(page()).unwrap();
+    settled(peer, 6).await;
+    assert!(peer.snapshot().model.as_ref().unwrap().tab(tab).is_none());
+
+    drop(phone.client);
+    let reopened = Client::start_borrowed(&file, &phone.profile, false).unwrap();
+    reopened.enable_personal(&phone.profile, None).unwrap();
+    kept(&reopened);
+    reopened.set_online(true);
+    until(&reopened, expired).await;
+    kept(&reopened);
+
+    // Peer::start waits for Connected, which a new device can't reach here.
+    let (mut invite, mut joining) = desktop.invite().await;
+    joining.advance().await.unwrap();
+    invite.advance(&desktop.profile).await.unwrap();
+    let profile = joining.finish().unwrap();
+    let path = dir.path().join(profile.binding.device.to_string());
+    let fresh = Client::start_borrowed(&path, &profile, false).unwrap();
+    fresh
+        .enable_personal(&profile, Some(joining.history().unwrap()))
+        .unwrap();
+    let empty = fresh.snapshot().model.clone();
+    fresh.set_online(true);
+    until(&fresh, expired).await;
+    assert_eq!(
+        (fresh.snapshot().received, fresh.snapshot().applied),
+        (0, 0)
+    );
+    assert_eq!(fresh.snapshot().model, empty);
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn first_sync_can_be_followed_by_two_gaps_and_recovery_across_the_tail() {
     let (dir, desktop) = setup().await;
     let stream = desktop.profile.binding.stream;
