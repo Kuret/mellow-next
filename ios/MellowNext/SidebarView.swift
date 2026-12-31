@@ -449,7 +449,9 @@ struct SidebarView: View {
           Button("New Space", systemImage: "plus") { browser.sheet = .createSpace }
         }
         AccessControls(browser: browser)
-        Button("Rename Space", systemImage: "pencil") { browser.sheet = .renameSpace }
+        Button("Rename Space", systemImage: "pencil") {
+          browser.sheet = .renameSpace(browser.side.spaceId)
+        }
         EngineChoice(
           browser: browser, action: .spaceEngine, target: browser.side.spaceId,
           value: browser.side.spaceEngine)

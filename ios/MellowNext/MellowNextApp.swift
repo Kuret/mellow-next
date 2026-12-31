@@ -93,11 +93,26 @@ final class Lab: ObservableObject {
   func edit(_ action: Action, _ id: String = "", value: String = "") {
     guard !covered, let session else { return }
     touch()
+    let rename: RenameTicket?
+    do {
+      rename = action == .rename ? try session.beginRename(space: false, target: id) : nil
+    } catch {
+      message = (error as? LabError)?.userMessage ?? "Could not save this edit."
+      return
+    }
     writes.async { [weak self] in
-      let result = Result { try session.perform(action: action, selected: id, value: value) }
+      let result = Result {
+        if let rename {
+          try rename.save(title: value)
+        } else {
+          _ = try session.perform(action: action, selected: id, value: value)
+        }
+      }
       DispatchQueue.main.async { [weak self] in
         guard let self, self.session === session, !self.covered else { return }
-        if case .failure = result { self.message = "Could not save this edit." }
+        if case .failure(let error) = result {
+          self.message = (error as? LabError)?.userMessage ?? "Could not save this edit."
+        }
         self.refresh()
       }
     }

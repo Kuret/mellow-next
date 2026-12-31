@@ -221,11 +221,11 @@ private struct EditName: View {
   func submit() {
     let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
     let space = browser.side.spaceId
-    guard !title.isEmpty else { return }
+    guard browser.sheet == panel, !title.isEmpty else { return }
     switch panel {
     case .createSpace: browser.newSpace(title)
     case .createIsolated: browser.access?.open(nil, title: title, from: browser)
-    case .renameSpace: browser.write { try $0.renameSpace(space: space, title: title) }
+    case .renameSpace(let id): browser.rename(space: true, target: id, title: title)
     case .rename(let id): browser.edit(.rename, id, title)
     case .newFolder: browser.edit(.newFolder, space, title)
     case .subfolder(let parent): browser.createFolder(title, under: parent)
@@ -260,7 +260,10 @@ private struct EditName: View {
       }
     }
     .onAppear {
-      if panel == .renameSpace { name = browser.side.spaceName }
+      if case .renameSpace(let id) = panel {
+        name = id == browser.side.spaceId
+          ? browser.side.spaceName : browser.side.spaces.first { $0.id == id }?.label ?? ""
+      }
       if case .rename(let id) = panel { name = browser.side.item(id)?.title ?? "" }
       focus = true
     }

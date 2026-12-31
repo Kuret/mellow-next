@@ -439,6 +439,7 @@ func exerciseBrowser() async throws {
   try await exerciseRemovingPanes()
   try await exerciseSplitFocus()
   try await exerciseAddressTarget()
+  try await exerciseQueuedRename()
   try await exerciseNewTabSpace()
   try await exerciseTabPositions()
   try await exerciseInPageHistory()
@@ -1248,6 +1249,86 @@ private func exerciseAddressTarget() async throws {
   await browser.drain()
   openedFresh(besides: [a, b])
   precondition(session.currentVisit(tab: a)?.url == "https://lake.test/a")
+}
+
+@MainActor
+private func exerciseQueuedRename() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
+  let space = session.sidebar().spaceId
+  let tab = try session.openUrl(space: space, url: "https://lake.test/").id
+  let neighbor = try session.openUrl(space: space, url: "https://ridge.test/").id
+  let folder = try session.perform(action: .newFolder, selected: space, value: "Reports")
+  try session.splitTabs(first: tab, second: neighbor, stacked: false)
+
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  browser.wide = true
+  for (target, kind) in [(tab, "tab"), (folder, "folder"), (space, "Space")] {
+    let isSpace = target == space
+    func submit(_ title: String) {
+      if isSpace {
+        browser.rename(space: true, target: target, title: title)
+      } else {
+        browser.edit(.rename, target, title)
+      }
+    }
+    func name(in side: Sidebar) -> String? {
+      isSpace ? side.spaceName : side.item(target)?.title
+    }
+
+    browser.select(tab)
+    await browser.drain()
+    precondition(browser.selected == tab && browser.panes == [tab, neighbor])
+    let active = browser.active!
+    let kept = browser.pages[neighbor]!
+
+    // Both tickets are captured before the first one can save.
+    submit("First local name")
+    submit("Second local name")
+    await browser.drain()
+    precondition(
+      name(in: session.workspace(space: space)) == "Second local name",
+      "The second local \(kind) rename was lost")
+    precondition(name(in: browser.side) == "Second local name" && browser.message == nil)
+    precondition(browser.selected == tab && browser.active === active)
+
+    // The writer's MainActor task can't start until this test suspends.
+    submit("Queued name")
+    if isSpace {
+      try session.renameSpace(space: target, title: "Peer name")
+    } else {
+      _ = try session.perform(action: .rename, selected: target, value: "Peer name")
+    }
+    browser.select(neighbor, keepingPair: true)
+    await browser.drain()
+
+    precondition(browser.selected == neighbor && browser.active === kept)
+    precondition(browser.panes == [tab, neighbor])
+    precondition(
+      name(in: session.workspace(space: space)) == "Peer name",
+      "The queued \(kind) rename overwrote the peer's name")
+    precondition(name(in: browser.side) == "Peer name")
+    precondition(browser.message == "The name changed. Review the current name and try again.")
+
+    browser.message = nil
+    submit("Retried name")
+    await browser.drain()
+    precondition(name(in: browser.side) == "Retried name" && browser.message == nil)
+  }
+
+  let other = try session.createSpace(title: "Other")
+  let otherTab = try session.openUrl(space: other, url: "https://pine.test/").id
+  await browser.drain()
+  browser.rename(space: true, target: space, title: "Original Space")
+  browser.choose(other)
+  browser.select(otherTab)
+  let active = browser.active!
+  await browser.drain()
+  precondition(session.workspace(space: space).spaceName == "Original Space")
+  precondition(browser.side.spaceId == other && browser.side.spaceName == "Other")
+  precondition(browser.selected == otherTab && browser.active === active && browser.message == nil)
 }
 
 // A New tab editor keeps the Space it opened in. A peer can move the page
@@ -3152,9 +3233,10 @@ private func exerciseSpaceKeys() async throws {
   // A window behind the current one cannot switch, and an editor keeps its Space.
   ordinary.stepSpace()
   precondition(access.current === journal && ordinary.activeSpace == home)
-  journal.sheet = .renameSpace
+  let rename = Panel.renameSpace(journal.side.spaceId)
+  journal.sheet = rename
   journal.stepSpace()
-  precondition(access.current === journal && journal.sheet == .renameSpace)
+  precondition(access.current === journal && journal.sheet == rename)
   journal.sheet = nil
   journal.message = "Read this first."
   journal.stepSpace()
@@ -3319,6 +3401,22 @@ private func exerciseLockRequest() async throws {
 
 /// Saves a command for real, then holds its result until the test lets go.
 private final class HeldSession: Session, @unchecked Sendable {
+  private final class HeldRename: RenameTicket, @unchecked Sendable {
+    private var session: HeldSession?
+
+    convenience init(_ ticket: RenameTicket, session: HeldSession) {
+      self.init(unsafeFromHandle: ticket.uniffiCloneHandle())
+      self.session = session
+    }
+
+    override func save(title: String) throws {
+      guard let session else { preconditionFailure() }
+      session.begin()
+      try super.save(title: title)
+      session.hold(())
+    }
+  }
+
   private let state = NSLock()
   private let gate = DispatchSemaphore(value: 0)
   private var armed = false
@@ -3351,6 +3449,10 @@ private final class HeldSession: Session, @unchecked Sendable {
   override func perform(action: Action, selected: String, value: String) throws -> String {
     begin()
     return hold(try super.perform(action: action, selected: selected, value: value))
+  }
+
+  override func beginRename(space: Bool, target: String) throws -> RenameTicket {
+    HeldRename(try super.beginRename(space: space, target: target), session: self)
   }
 
   override func openUrl(space: String, url: String) throws -> Visit {

@@ -6,7 +6,8 @@ import Observation
 #endif
 
 enum Panel: Hashable, Identifiable {
-  case newFolder, createSpace, createIsolated, renameSpace
+  case newFolder, createSpace, createIsolated
+  case renameSpace(String)
   case newTab(String)
   case location(String)
   case subfolder(String)
@@ -604,7 +605,22 @@ final class Browsing {
   }
 
   func edit(_ action: Action, _ id: String, _ value: String = "") {
-    write { try $0.perform(action: action, selected: id, value: value) }
+    if action == .rename {
+      rename(space: false, target: id, title: value)
+    } else {
+      write { try $0.perform(action: action, selected: id, value: value) }
+    }
+  }
+
+  func rename(space: Bool, target: String, title: String) {
+    guard live else { return }
+    do {
+      let ticket = try session.beginRename(space: space, target: target)
+      write { _ in try ticket.save(title: title) }
+    } catch {
+      message = (error as? LabError)?.userMessage ?? "Couldn’t save this change. Try again."
+      refresh()
+    }
   }
 
   private func persist() {
