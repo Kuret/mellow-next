@@ -595,6 +595,7 @@ struct BindingSmoke {
       } else {
         try PropertyListEncoder().encode(observed).write(to: path, options: .atomic)
         precondition(after == .closeApp && erased.isEmpty)
+        try await checkSimulatorStore(directory, manual: ids)
         let fresh = SiteCheckStore(parent: directory)
         let old = SiteCheckStore(
           parent: directory, process: UUID(), now: { Date().addingTimeInterval(1801) })
@@ -613,6 +614,33 @@ struct BindingSmoke {
           } catch SiteCheckError.restart {}
         }
       }
+    }
+
+    @MainActor
+    private static func checkSimulatorStore(_ directory: URL, manual: [UUID]) async throws {
+      let run = SiteCheckStore(parent: directory, simulatorRun: .start)
+      let restart = SiteCheckStore(parent: directory, simulatorRun: .reopen, process: UUID())
+      let before = try await run.prepare { _ in preconditionFailure() }
+      precondition(before == .start)
+      do {
+        _ = try await restart.prepare { _ in preconditionFailure() }
+        preconditionFailure("An automatic check used a manual receipt")
+      } catch SiteCheckError.restart {}
+      var automatic = Set<UUID>()
+      try await run.run(.save, erase: { _ in preconditionFailure() }) {
+        automatic.insert($0.browser.dataStore!)
+      }
+      precondition(automatic.count == 4 && automatic.isDisjoint(with: manual))
+      let ready = try await restart.prepare { _ in preconditionFailure() }
+      precondition(ready == .ready)
+      // Simulate quitting Xcode before the second launch. A new test must
+      // collect its own stores and leave the manual check ready to verify.
+      let reset = try await run.prepare { precondition(automatic.remove($0) != nil) }
+      precondition(reset == .start && automatic.isEmpty)
+      let untouched = try await SiteCheckStore(parent: directory, process: UUID()).prepare {
+        _ in preconditionFailure()
+      }
+      precondition(untouched == .ready)
     }
 
     @MainActor

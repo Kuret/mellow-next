@@ -37,6 +37,16 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "886B06DA3C5FEC62BEAB3745"
+               BuildableName = "MellowSimulatorTests.xctest"
+               BlueprintName = "MellowSimulatorTests"
+               ReferencedContainer = "container:MellowNext.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

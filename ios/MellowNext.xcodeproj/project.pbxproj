@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		7DDD0B294F4E6C91355D5335 /* SiteChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F9B88239C178BC4A364EAD5 /* SiteChecks.swift */; };
+		00AA8C1DE96A5ACE2D0B685F /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5BA7AA7203447951EA6842A /* Foundation.framework */; };
 		0CA0A193B739A7EF378438B0 /* BrowserPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03A6646CB05F02F4CC701F95 /* BrowserPanels.swift */; };
 		0D534EC456783047235A7C5B /* ZenPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AAD4881F0F27A94EFC4CDB /* ZenPanel.swift */; };
 		1706C6A11DDF20B547FC2D7C /* SiteDataCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE6E47C133173A16746BC263 /* SiteDataCheck.swift */; };
@@ -59,6 +61,16 @@
 		FDAE04A7EE8A5FA62EA83C6C /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA873D9B59317B380988ADAA /* Appearance.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		7BA55EF34D3AEAD0FA8EDED4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5F9EB77B67D79D0DC7B1AC5B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9D6FEECD0EC402F3CB28B4CF;
+			remoteInfo = MellowNext;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		03A6646CB05F02F4CC701F95 /* BrowserPanels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserPanels.swift; sourceTree = "<group>"; };
 		09A1B11E2346D07887351263 /* LocalTabCopy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocalTabCopy.swift; sourceTree = "<group>"; };
@@ -72,6 +84,7 @@
 		3D63F300464E77DFD9A0AAE9 /* UploadCopies.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UploadCopies.swift; sourceTree = "<group>"; };
 		4687C9B214AACFD9D3E7CFE5 /* TabDrag.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TabDrag.swift; sourceTree = "<group>"; };
 		4ED03A9F9CF629A20ED59F70 /* SiteQuestionView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteQuestionView.swift; sourceTree = "<group>"; };
+		4F15AD38E2BFFAA09C0CE7AA /* MellowSimulatorTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MellowSimulatorTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		542013C742C8B51CCA896141 /* SiteCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteCapture.swift; sourceTree = "<group>"; };
 		57FF3B1DBEE4854A6F09C0C4 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6841C0C648906EF20E47BAE0 /* UploadView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UploadView.swift; sourceTree = "<group>"; };
@@ -81,6 +94,7 @@
 		7869C499AD52823645875F58 /* easyprivacy.txt.gz */ = {isa = PBXFileReference; includeInIndex = 1; name = easyprivacy.txt.gz; path = ../../crates/blocking/data/easyprivacy.txt.gz; sourceTree = "<group>"; };
 		8D8156754388FE2E77420CBC /* WebCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebCapture.swift; sourceTree = "<group>"; };
 		8F09EFF893035A593CCB6296 /* DeviceSetupView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceSetupView.swift; sourceTree = "<group>"; };
+		8F9B88239C178BC4A364EAD5 /* SiteChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SiteChecks.swift; sourceTree = "<group>"; };
 		9383CE8D4C245648D16F6761 /* NOTICE.txt */ = {isa = PBXFileReference; includeInIndex = 1; name = NOTICE.txt; path = ../../crates/blocking/data/NOTICE.txt; sourceTree = "<group>"; };
 		9B341F59C6A8444F3157B6AF /* WebDownloads.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WebDownloads.swift; sourceTree = "<group>"; };
 		9E968E31E1C87A716085E1B0 /* PasswordView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PasswordView.swift; sourceTree = "<group>"; };
@@ -115,6 +129,14 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		013E115E309492B08859675C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				00AA8C1DE96A5ACE2D0B685F /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		FC7A32BE2B30FF2A811F35AD /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -138,8 +160,18 @@
 			isa = PBXGroup;
 			children = (
 				B187ED38FB4896AC84067B72 /* MellowNext.app */,
+				4F15AD38E2BFFAA09C0CE7AA /* MellowSimulatorTests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		44AEE5B8BE1A93AB20C62504 /* SimulatorTests */ = {
+			isa = PBXGroup;
+			children = (
+				8F9B88239C178BC4A364EAD5 /* SiteChecks.swift */,
+			);
+			name = SimulatorTests;
+			path = SimulatorTests;
 			sourceTree = "<group>";
 		};
 		4C9957DAA57DB18BC1D343ED /* iOS */ = {
@@ -157,6 +189,7 @@
 				0752634AF5F47A43FC4B82C8 /* Frameworks */,
 				E80AE8ED567C786118629848 /* MellowNext */,
 				D48A2F022326BAFE785118AC /* MellowCore.swift */,
+				44AEE5B8BE1A93AB20C62504 /* SimulatorTests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -220,6 +253,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		886B06DA3C5FEC62BEAB3745 /* MellowSimulatorTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 413B433A20B3D88A35F22751 /* Build configuration list for PBXNativeTarget "MellowSimulatorTests" */;
+			buildPhases = (
+				423BA5A6A0587D4DDD4810D5 /* Sources */,
+				013E115E309492B08859675C /* Frameworks */,
+				07E80BB6AECD0778F59F4411 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C157F2FD53AB55EC26D733D2 /* PBXTargetDependency */,
+			);
+			name = MellowSimulatorTests;
+			productName = MellowSimulatorTests;
+			productReference = 4F15AD38E2BFFAA09C0CE7AA /* MellowSimulatorTests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		9D6FEECD0EC402F3CB28B4CF /* MellowNext */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 09D4E445248B3E47D9678FAE /* Build configuration list for PBXNativeTarget "MellowNext" */;
@@ -246,6 +297,12 @@
 			attributes = {
 				LastSwiftUpdateCheck = 1600;
 				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					886B06DA3C5FEC62BEAB3745 = {
+						CreatedOnToolsVersion = 16.3;
+						TestTargetID = 9D6FEECD0EC402F3CB28B4CF;
+					};
+				};
 			};
 			buildConfigurationList = 39FEE3C80E60F73EAFCAA9A2 /* Build configuration list for PBXProject "MellowNext" */;
 			compatibilityVersion = "Xcode 3.2";
@@ -263,11 +320,19 @@
 			projectRoot = "";
 			targets = (
 				9D6FEECD0EC402F3CB28B4CF /* MellowNext */,
+				886B06DA3C5FEC62BEAB3745 /* MellowSimulatorTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		07E80BB6AECD0778F59F4411 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		521CF68286047F7535CB28A4 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -312,6 +377,14 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		423BA5A6A0587D4DDD4810D5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7DDD0B294F4E6C91355D5335 /* SiteChecks.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D5DFD1012D3192BF3A281195 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -361,6 +434,15 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C157F2FD53AB55EC26D733D2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = MellowNext;
+			target = 9D6FEECD0EC402F3CB28B4CF /* MellowNext */;
+			targetProxy = 7BA55EF34D3AEAD0FA8EDED4 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		35C0992A5F0599B6B5F0B80E /* Release */ = {
@@ -498,6 +580,36 @@
 			};
 			name = Release;
 		};
+		7EB928ECE51DE22D413C2D17 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.mellownext.SimulatorTests;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = MellowNext;
+			};
+			name = Debug;
+		};
+		8705775755532CC3BA56DC4B /* SiteCheck */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.mellownext.SimulatorTests;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = MellowNext;
+			};
+			name = SiteCheck;
+		};
 		A38B2536868B8AD4F7ACFB8A /* SiteCheck */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -538,6 +650,21 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = SiteCheck;
+		};
+		A8C8DB50D85AC978E0637411 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.mellownext.SimulatorTests;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = MellowNext;
+			};
+			name = Release;
 		};
 		DB4418FC9FFE3698FDBD5E33 /* SiteCheck */ = {
 			isa = XCBuildConfiguration;
@@ -680,6 +807,16 @@
 				FC2BD71FD5FFF91E0EA3366B /* Debug */,
 				53642D3841963B8095F9AD4B /* Release */,
 				DB4418FC9FFE3698FDBD5E33 /* SiteCheck */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		413B433A20B3D88A35F22751 /* Build configuration list for PBXNativeTarget "MellowSimulatorTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A8C8DB50D85AC978E0637411 /* Release */,
+				7EB928ECE51DE22D413C2D17 /* Debug */,
+				8705775755532CC3BA56DC4B /* SiteCheck */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -482,14 +482,23 @@
     @State private var icons = 0
     @State private var total = 20
     @State private var status = "Preparing the local site…"
-    @State private var result: String?
+    @State private var result: SiteCheckStore.Action?
     @State private var running = false
     @State private var phase: SiteCheckPhase?
     @State private var failure: String?
     @State private var started = false
     @State private var report: String?
     @State private var copied = false
-    private let store = SiteCheckStore(parent: .applicationSupportDirectory)
+    private let store: SiteCheckStore = {
+      #if targetEnvironment(simulator)
+        let run = ProcessInfo.processInfo.environment["MELLOW_SITE_CHECK_RUN"]
+        return SiteCheckStore(
+          parent: .applicationSupportDirectory,
+          simulatorRun: run.flatMap(SiteCheckStore.SimulatorRun.init(rawValue:)))
+      #else
+        return SiteCheckStore(parent: .applicationSupportDirectory)
+      #endif
+    }()
 
     var body: some View {
       NavigationStack {
@@ -499,8 +508,10 @@
           if visit > 0 {
             ProgressView(value: Double(visit), total: Double(total))
             Text(status).monospacedDigit()
+              .accessibilityIdentifier("site-check.visits.\(visit)-of-\(total)")
             Text("Test icon loaded in \(icons) of \(total) tabs.")
               .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+              .accessibilityIdentifier("site-check.icons.\(icons)-of-\(total)")
           } else if running {
             ProgressView(status)
           }
@@ -515,9 +526,11 @@
                 if let failure {
                   Label(failure, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
+                    .accessibilityIdentifier("site-check.failure")
                 } else if let result {
-                  Label(result, systemImage: "checkmark.circle")
+                  Label(storageResult(result), systemImage: "checkmark.circle")
                     .foregroundStyle(.green)
+                    .accessibilityIdentifier("site-check.result.\(result.rawValue)")
                 }
                 if let form {
                   switch form {
@@ -526,6 +539,7 @@
                       "Back kept the original receipt on this device. Forward shared the separate visit to the same address.",
                       systemImage: "checkmark.circle"
                     ).foregroundStyle(.green)
+                      .accessibilityIdentifier("site-check.form.passed")
                   case .success(.sharedResult):
                     Text(
                       "The engine marked the receipt for sharing or the shared tab changed during the form check."
@@ -542,7 +556,9 @@
                   switch filters {
                   case .success(let report):
                     LabeledContent("Page requests", value: filterOutcome(report.scripts))
+                      .accessibilityIdentifier("site-check.page.\(filterOutcome(report.scripts))")
                     LabeledContent("Service worker requests", value: filterOutcome(report.worker))
+                      .accessibilityIdentifier("site-check.worker.\(filterOutcome(report.worker))")
                   case .failure(let error):
                     Text("Blocking check failed. \(checkExplanation(error))")
                       .foregroundStyle(.orange)
@@ -610,7 +626,9 @@
         return
       }
       do {
-        phase = try store.phase()
+        phase = try await store.prepare { id in
+          try await Browsing.removeWebKitStore(id)
+        }
         if phase == .start { await run(.regular) }
       } catch {
         failure = checkExplanation(error)
@@ -660,7 +678,7 @@
           }
           if sample.receivedIcon { icons += 1 }
         }
-        result = storageResult(action)
+        result = action
         status = "Site data check complete"
       } catch {
         storageFailure = error

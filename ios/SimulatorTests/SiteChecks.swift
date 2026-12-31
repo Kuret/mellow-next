@@ -1,0 +1,67 @@
+import XCTest
+
+/// The SiteCheck scheme installs a separate app. Its automated checks have
+/// their own receipt, even when a manual restart check is pending.
+final class SiteChecks: XCTestCase {
+  @MainActor
+  func testWebKitAcrossRelaunch() async throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchEnvironment["MELLOW_SITE_CHECK_RUN"] = "start"
+    app.launch()
+
+    func has(_ id: String) -> Bool {
+      app.descendants(matching: .any).matching(identifier: "site-check.\(id)").firstMatch.exists
+    }
+
+    func finish(_ action: String, visits: Int, timeout: TimeInterval) {
+      let expected = "site-check.result.\(action)"
+      let done = app.descendants(matching: .any).matching(
+        NSPredicate(format: "identifier == %@ OR identifier == %@", expected, "site-check.failure")
+      ).firstMatch
+      XCTAssertTrue(done.waitForExistence(timeout: timeout), app.debugDescription)
+      XCTAssertEqual(done.identifier, expected, app.debugDescription)
+      XCTAssertTrue(has("visits.\(visits)-of-\(visits)"), app.debugDescription)
+      // The icon and content checks report their own failures. A failure
+      // here must not prevent collecting the restart result.
+      continueAfterFailure = true
+      XCTAssertTrue(has("icons.\(visits)-of-\(visits)"), app.debugDescription)
+      continueAfterFailure = false
+    }
+
+    func tap(_ title: String) {
+      let button = app.buttons[title]
+      XCTAssertTrue(button.waitForExistence(timeout: 30), app.debugDescription)
+      button.tap()
+    }
+
+    finish("regular", visits: 20, timeout: 960)
+    continueAfterFailure = true
+    XCTAssertTrue(has("form.passed"), app.debugDescription)
+    XCTAssertTrue(has("page.Blocked"), app.debugDescription)
+    // An unavailable worker is a separate outcome, never proof of blocking.
+    if has("worker.Unavailable") {
+      let note = XCTAttachment(string: "Service worker requests · Unavailable")
+      note.lifetime = .keepAlways
+      add(note)
+    } else {
+      XCTAssertTrue(has("worker.Blocked"), app.debugDescription)
+    }
+    continueAfterFailure = false
+
+    tap("Save test data")
+    finish("save", visits: 5, timeout: 240)
+    XCUIDevice.shared.press(.home)
+    XCTAssertTrue(
+      app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+    // Let WebKit flush persistent site data after the scene goes inactive.
+    try await Task.sleep(for: .seconds(3))
+    app.terminate()
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+
+    app.launchEnvironment["MELLOW_SITE_CHECK_RUN"] = "reopen"
+    app.launch()
+    tap("Check saved data")
+    finish("verify", visits: 5, timeout: 420)
+  }
+}

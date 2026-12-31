@@ -10,7 +10,8 @@
   /// before any request can refresh the data it is supposed to verify.
   @MainActor
   final class SiteCheckStore {
-    enum Action { case regular, save, verify, discard }
+    enum Action: String { case regular, save, verify, discard }
+    enum SimulatorRun: String { case start, reopen }
 
     private struct Receipt: Codable {
       let process: UUID
@@ -23,14 +24,20 @@
     private let process: UUID
     private let now: () -> Date
     private let directory: URL
+    private let simulatorRun: SimulatorRun?
     private let files = FileManager.default
     private var path: URL { directory.appendingPathComponent("pending.plist") }
     private var pending: Receipt?
 
-    init(parent: URL, process: UUID? = nil, now: @escaping () -> Date = Date.init) {
+    init(
+      parent: URL, simulatorRun: SimulatorRun? = nil, process: UUID? = nil,
+      now: @escaping () -> Date = Date.init
+    ) {
       self.process = process ?? Self.launch
       self.now = now
-      self.directory = parent.appendingPathComponent("MellowSiteTests", isDirectory: true)
+      self.simulatorRun = simulatorRun
+      let folder = simulatorRun == nil ? "MellowSiteTests" : "MellowSimulatorTests"
+      self.directory = parent.appendingPathComponent(folder, isDirectory: true)
     }
 
     private func read() throws -> Receipt? {
@@ -64,6 +71,21 @@
     func phase() throws -> SiteCheckPhase {
       guard !Self.inUse else { throw SiteCheckError.busy }
       return try phase(of: read())
+    }
+
+    /// Reclaim an interrupted UI test on the next run. Its receipt must stay
+    /// separate from any restart check the user left in progress.
+    func prepare(erase: @escaping (UUID) async throws -> Void) async throws -> SiteCheckPhase {
+      let current = try phase()
+      switch simulatorRun {
+      case .start where current != .start:
+        try await run(.discard, erase: erase) { _ in throw SiteCheckError.cleanup }
+        return try phase()
+      case .reopen where current != .ready:
+        throw SiteCheckError.restart
+      default:
+        return current
+      }
     }
 
     private func begin() throws {
