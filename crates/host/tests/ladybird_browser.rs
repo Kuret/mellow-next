@@ -793,6 +793,34 @@ fn saved_site_data_survives_a_restart_until_erased() -> Result<()> {
 }
 
 #[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn clearing_one_saved_space_keeps_the_other_signed_in() -> Result<()> {
+    let site = serve(STORAGE)?;
+    let dir = tempfile::tempdir()?;
+    // Both stores are below a real user-style path. A fallback to a
+    // global profile would either share a login or lose it on restart.
+    let root = dir.path().join("Zoë García").join("Mellow Next");
+    std::fs::create_dir_all(&root)?;
+    let owner = mellow_model::Id::new_v4();
+    let first = mellow_sites::Store::reserve(&root, owner)?;
+    let second = mellow_sites::Store::reserve(&root, mellow_model::Id::new_v4())?;
+    let mut a = SiteData::saved(first.clone());
+    let mut b = SiteData::saved(second.clone());
+    let save = format!("{}save", site.url);
+    let signed_in = tab(&mut a, &save, "state-1111")?;
+    let other = tab(&mut b, &site.url, "state-0000")?;
+    let also_signed_in = tab(&mut b, &save, "state-1111")?;
+    drop((signed_in, a));
+    first.erase()?;
+    let mut replacement = SiteData::saved(mellow_sites::Store::reserve(&root, owner)?);
+    drop(tab(&mut replacement, &site.url, "state-0000")?);
+    drop(tab(&mut b, &site.url, "state-1110")?);
+    drop((other, also_signed_in, b));
+    drop(tab(&mut SiteData::saved(second), &site.url, "state-1100")?);
+    Ok(())
+}
+
+#[test]
 fn protected_spaces_refuse_ladybird() -> Result<()> {
     let binary = std::env::current_exe()?;
     let mut profile = SiteData::restricted(None);
