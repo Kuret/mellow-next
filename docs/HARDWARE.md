@@ -209,6 +209,8 @@ On Android use **Install uBO** in an ordinary GeckoView session. It downloads th
 
 Start [the two-minute check](PERSONAL-SYNC.md#check-when-other-devices-draw-an-edit) on five devices in the same ordinary Space. Keep the same tab visible on every screen. Take turns renaming the tab. Check that the new name appears on the tab row in all four other sidebars. A timing reply confirms that the sidebar drew the revision number. It can arrive even if the tab row is scrolled out of view. On the device where you renamed the tab, open **Check sync timing** and wait for **4 of 4 replied**. Close the **Sidebar timing** view before another device takes its turn.
 
+Use build `92e54d48bfe5` or later for Android sidebar timing. Earlier builds could send a timing reply while a dialog covered the sidebar. On Android, keep the Mellow Next window focused. If a dialog covers the sidebar, the reply should wait until the dialog closes. In split screen, tap the Mellow Next window to give it keyboard focus before the next edit.
+
 Hide one sidebar. On another device, rename the tab again. On that device, open **Check sync timing** and look for **3 of 4 replied** with no **Slowest** time. Reveal that sidebar before the next edit and wait for **4 of 4 replied**. Stop the check on the device whose sidebar you just revealed. On another device, rename the tab and look for **3 of 3 replied**. Choose **Copy timing report** before the timer runs out.
 
 ### Measure what the user sees
@@ -261,7 +263,7 @@ The report gives lower and upper bounds for the time to the last peer, in micros
 For a fixed camera shot, `suggest` can mark when each sidebar reaches a state you recorded earlier. You still mark the initiating gesture. Use the manual method above for one-off changes.
 
 1. Before the timed edits, record each expected result for at least three steady frames on every device. For example, open a tab, wait, then close it and wait again. Pick a reference frame at the end of each pause. Repeat the same actions for the timed run. Keep the camera and screens still.
-2. Choose a small area on each device where the result will appear. For an open and close test, use the row where **New tab** appears only while the test tab is open. Avoid pointers, moving images and the sender’s finger. Matching uses brightness, so pick a change in text or shape that is visible in grayscale.
+2. Choose a small area on each device where the result will appear. For an open and close test, choose the row the test tab occupies. Keep the tab list short enough that it does not scroll. On phones and tablets, **New tab** stays in place. On desktop, **New tab** moves down as tabs are added, until the tab list fills the sidebar. Avoid pointers, moving images and the sender’s finger. Matching uses brightness, so pick a change in text or shape that is visible in grayscale.
 3. Check the yellow boxes with `view`. Give each area in device order as the left edge, top edge, width and height in video pixels. Use at least 32 × 12 pixels per area. Each area must be inside the picture and separate from the others.
 
 ```sh
