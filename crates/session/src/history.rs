@@ -3,11 +3,16 @@
 use crate::{LabError, Recent, Session, navigation::clean_title};
 use mellow_address::{contains_device_code, page};
 use mellow_model::Id;
-use mellow_sync::{VisitQuery, VisitRecord};
+use mellow_sync::{VisitQuery, VisitRecord, VisitStart};
 use std::collections::HashSet;
 
 const HISTORY: u32 = 2;
 const LOCAL_LIMIT: usize = 250;
+
+pub(super) enum PendingVisit {
+    Ordinary(VisitStart),
+    Local,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct HistoryVisit {
@@ -58,7 +63,31 @@ impl Session {
         self.client.read_local(HISTORY).unwrap_or_default()
     }
 
-    pub(super) fn record_page(&self, url: &str, title: &str) -> Result<Option<Id>, LabError> {
+    pub(super) fn begin_page(&self) -> Result<Option<PendingVisit>, LabError> {
+        self.require_unlocked()?;
+        if !self.preferences().remember_history {
+            return Ok(None);
+        }
+        if self.is_isolated() {
+            return Ok(Some(PendingVisit::Local));
+        }
+        let start = self.client.begin_visit().map_err(|_| LabError::Save)?;
+        Ok(Some(PendingVisit::Ordinary(start)))
+    }
+
+    fn record_page(&self, url: &str, title: &str) -> Result<Option<Id>, LabError> {
+        let Some(start) = self.begin_page()? else {
+            return Ok(None);
+        };
+        self.finish_page(start, url, title)
+    }
+
+    pub(super) fn finish_page(
+        &self,
+        start: PendingVisit,
+        url: &str,
+        title: &str,
+    ) -> Result<Option<Id>, LabError> {
         self.require_unlocked()?;
         if !self.preferences().remember_history {
             return Ok(None);
@@ -68,12 +97,14 @@ impl Session {
         if title.is_empty() || contains_device_code(&title) {
             title = entry.host.clone();
         }
-        if !self.is_isolated() {
+        if let PendingVisit::Ordinary(start) = start {
             return self
                 .client
-                .record_visit(entry.url, title)
-                .map(Some)
+                .finish_visit(start, entry.url, title)
                 .map_err(|_| LabError::Save);
+        }
+        if !self.is_isolated() {
+            return Ok(None);
         }
         self.client
             .update_local(HISTORY, |history: &mut Vec<Recent>| {

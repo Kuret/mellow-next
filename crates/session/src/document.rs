@@ -29,7 +29,7 @@ pub struct Document {
     pub private_result: bool,
     /// The displayed GET address never reached storage, so no tab has it.
     unsaved: bool,
-    record: bool,
+    record: Option<crate::history::PendingVisit>,
     recorded: Option<Id>,
     may_cache_icon: bool,
 }
@@ -48,7 +48,7 @@ impl Document {
             following: false,
             private_result: false,
             unsaved: false,
-            record: false,
+            record: None,
             recorded: None,
             may_cache_icon: false,
         }
@@ -68,7 +68,7 @@ impl Document {
             following: false,
             private_result: true,
             unsaved: false,
-            record: false,
+            record: None,
             recorded: None,
             may_cache_icon: false,
         }
@@ -189,7 +189,7 @@ impl Document {
                     // and drafts, but never republish from the old load.
                     visit.navigation_id = revision;
                     self.following = true;
-                    self.record = false;
+                    self.record = None;
                     self.recorded = None;
                     self.may_cache_icon = false;
                 }
@@ -235,7 +235,7 @@ impl Document {
     }
     pub fn detach(&mut self) {
         self.visit = None;
-        self.record = false;
+        self.record = None;
         self.recorded = None;
         self.may_cache_icon = false;
     }
@@ -257,6 +257,12 @@ impl Document {
             return;
         };
         if self.url != dest.url {
+            // A second navigation can replace a visible document while one
+            // of its resources is still loading. Account for the previous
+            // committed address before advancing the tab's revision.
+            if !core.is_isolated() {
+                self.loaded(core, true);
+            }
             // Mobile engines can deliver method proof after the initial address.
             // A second report of that same address must not erase intervening input.
             self.dirty = false;
@@ -285,40 +291,41 @@ impl Document {
         // A same-document change can arrive before the first finish event.
         // The script is running in the committed document. Count that page
         // before arming the new address, provided the old tab is still current.
-        if allowed && self.record {
+        if allowed && self.record.is_some() {
             self.loaded(core, true);
         }
         self.url = dest.url;
-        self.publish(core, allowed);
         // A History API call need not trigger another title notification.
-        if self.record
+        if self.publish(core, allowed)
             && let Some(v) = &self.visit
         {
             let _ = core.describe(v.id.clone(), v.navigation_id.clone(), self.title.clone());
         }
     }
 
-    fn publish(&mut self, core: &Session, share: bool) {
+    fn publish(&mut self, core: &Session, share: bool) -> bool {
         self.has_commit = true;
         self.private_result = !share;
-        self.record = false;
+        self.record = None;
         self.recorded = None;
         self.may_cache_icon = false;
         if !share || self.following {
             self.unsaved = false;
-            return;
+            return false;
         }
-        let Some(v) = &self.visit else { return };
+        let Some(v) = &self.visit else { return false };
         match core.navigate(v.id.clone(), v.navigation_id.clone(), self.url.clone()) {
             Ok(next) => {
                 self.visit = Some(next);
                 self.unsaved = false;
-                self.record = true;
+                self.record = core.begin_page().ok().flatten();
                 self.may_cache_icon = true;
+                return true;
             }
             Err(LabError::Save) => self.unsaved = true,
             Err(_) => {}
         }
+        false
     }
 
     /// Cache at most one icon per committed navigation. A changing favicon
@@ -362,13 +369,16 @@ impl Document {
         }
     }
     pub fn loaded(&mut self, core: &Session, success: bool) {
-        if std::mem::take(&mut self.record)
+        if let Some(start) = self.record.take()
             && success
             && let Some(v) = &self.visit
             && v.url == self.url
             && core.current_visit(v.id.clone()).as_ref() == Some(v)
         {
-            self.recorded = core.record_page(&self.url, &self.title).ok().flatten();
+            self.recorded = core
+                .finish_page(start, &self.url, &self.title)
+                .ok()
+                .flatten();
         }
     }
 }
@@ -543,6 +553,63 @@ mod tests {
         assert!(core.recent().is_empty());
     }
     #[test]
+    fn history_uses_commit_order_and_drops_visits_cleared_during_a_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let mut a = tab(&core);
+        let mut b = tab(&core);
+        a.committed(&core, "https://slow.example/".into(), true);
+        b.committed(&core, "https://quick.example/".into(), true);
+        b.loaded(&core, true);
+        a.loaded(&core, true);
+        let rows = core.recent();
+        assert_eq!(rows[0].url, b.url);
+        assert_eq!(rows[1].url, a.url);
+        a.committed(&core, a.url.clone(), true);
+        b.committed(&core, b.url.clone(), true);
+        core.clear_history().unwrap();
+        a.loaded(&core, true);
+        b.committed(&core, "https://fresh.example/".into(), true);
+        b.loaded(&core, true);
+        let rows = core.recent();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].url, b.url);
+
+        let mut settings = core.preferences();
+        settings.remember_history = false;
+        core.save_preferences(settings.clone()).unwrap();
+        a.committed(&core, a.url.clone(), true);
+        settings.remember_history = true;
+        core.save_preferences(settings).unwrap();
+        a.loaded(&core, true);
+        assert_eq!(core.recent().len(), 1);
+        assert_eq!(core.recent()[0].url, b.url);
+    }
+
+    #[test]
+    fn leaving_a_displayed_page_before_it_finishes_keeps_its_visit() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Session::desktop(dir.path(), None).unwrap();
+        let mut a = tab(&core);
+        let start = a.url.clone();
+        let next = "https://second.example/";
+        // A slow resource keeps the first page loading. A link leaves it.
+        a.committed(&core, start.clone(), true);
+        a.title_changed(&core, &start, "Still loading".into());
+        a.committed(&core, next.into(), true);
+        a.loaded(&core, true);
+        let entries = core.history_page(String::new(), String::new(), 10).entries;
+        let urls: Vec<_> = entries.iter().map(|e| e.url.as_str()).collect();
+        assert_eq!(urls, [next, start.as_str()]);
+        // A failed page still leaves nothing behind.
+        a.committed(&core, "https://failed.example/".into(), true);
+        a.loaded(&core, false);
+        a.committed(&core, next.into(), true);
+        a.loaded(&core, true);
+        let page = core.history_page("failed".into(), String::new(), 10);
+        assert!(page.entries.is_empty());
+    }
+    #[test]
     fn a_followed_redirect_cannot_navigate_the_originating_device() {
         let dir = tempfile::tempdir().unwrap();
         let core = Session::desktop(dir.path(), None).unwrap();
@@ -609,7 +676,9 @@ mod tests {
             (row.url.as_str(), row.title.as_str()),
             ("https://first.example/", "Start")
         );
-        assert!(core.recent().is_empty());
+        let visits = core.recent();
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].url, "https://first.example/");
         db.execute_batch("DROP TRIGGER full").unwrap();
         page.committed(&core, page.url.clone(), true);
         assert_eq!(core.sidebar().rows[0].url, page.url);
@@ -641,7 +710,9 @@ mod tests {
         assert!(page.should_follow() && !page.was_replaced());
         assert_eq!(page.url, "https://second.example/late");
         assert_eq!(core.sidebar().rows[0].url, "https://peer.example/");
-        assert!(core.recent().is_empty());
+        let visits = core.recent();
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0].url, "https://first.example/");
 
         let space = page.recovery_space(&core).unwrap();
         assert!(matches!(
