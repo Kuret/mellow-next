@@ -77,7 +77,7 @@ private struct Finder: View {
   let browser: Browsing
   let panel: Panel
   @State private var input = ""
-  @State private var recent = [Recent]()
+  @State private var history = HistoryReader()
   @FocusState private var focus: Bool
   @Environment(\.look) private var look
 
@@ -177,12 +177,9 @@ private struct Finder: View {
               }
             }
           }
-          let visits = recent.filter {
-            input.isEmpty || $0.title.localizedCaseInsensitiveContains(input)
-              || $0.url.localizedCaseInsensitiveContains(input)
-          }
+          let visits = history.suggestions
           if !visits.isEmpty {
-            Section("Recent on this device") {
+            Section("History") {
               ForEach(visits.prefix(6), id: \.url) { visit in
                 Button {
                   browser.submit(visit.url, in: original, space: space)
@@ -205,8 +202,14 @@ private struct Finder: View {
       if let original {
         input = browser.pages[original]?.url ?? browser.side.item(original)?.url ?? ""
       }
-      recent = browser.session.recent()
       focus = true
+    }
+    // A change on another device can arrive while the Finder is open.
+    .task(id: input) {
+      while !Task.isCancelled && !input.hasPrefix(">") {
+        history.suggest(input, limit: 6, in: browser)
+        try? await Task.sleep(for: .seconds(1))
+      }
     }
   }
 }
@@ -351,7 +354,14 @@ private struct PreferencesView: View {
           browser: browser, action: .globalEngine, target: "", value: browser.side.globalEngine)
         LabeledContent("On this device", value: WebKitRuntime.current)
         Label("Ad and tracker blocking", systemImage: "shield")
-        Toggle("Remember recent visits", isOn: value(\.rememberHistory))
+        Toggle("Remember visits", isOn: value(\.rememberHistory))
+        Text(
+          browser.separate
+            ? "Visits in this Space stay on this device."
+            : (browser.side.paired
+              ? "New visits recorded in ordinary Spaces on this device sync to your linked devices. Earlier visits stay on this device."
+              : "Visits stay on this device.")
+        ).font(.footnote).foregroundStyle(.secondary)
         if browser.protectedSpace {
           let saved = browser.dataStore != nil
           Toggle(
@@ -410,11 +420,17 @@ private struct PreferencesView: View {
             )
           }
         Button("Clear history", role: .destructive) { question = true }
-          .confirmationDialog(
-            "Clear visits, recently closed tabs, offline addresses and saved site icons on this device?",
-            isPresented: $question
-          ) {
+          .confirmationDialog("Clear history?", isPresented: $question, titleVisibility: .visible) {
             Button("Clear history", role: .destructive) { browser.clearHistory() }
+            Button("Cancel", role: .cancel) {}
+          } message: {
+            Text(
+              browser.separate
+                ? "This clears visits, recently closed tabs, offline addresses and saved site icons in this Space on this device."
+                : (browser.side.paired
+                  ? "Visits in ordinary Spaces will be cleared on linked devices when they sync. This also clears earlier visits, recently closed tabs, offline addresses and saved site icons on this device. Encrypted copies on the sync server and in backups may remain."
+                  : "This clears visits, recently closed tabs, offline addresses and saved site icons on this device.")
+            )
           }
       }
       Section {
@@ -579,6 +595,138 @@ private struct EditReviewLink: View {
   }
 }
 
+private struct HistoryList: View {
+  let browser: Browsing
+  @State private var query = ""
+  @State private var reader = HistoryReader()
+  @Environment(\.look) private var look
+
+  private struct Day: Identifiable {
+    let id: String
+    let name: String?
+    var visits: [HistoryVisit]
+  }
+
+  // Visits arrive newest first. An isolated Space keeps no visit times. An
+  // ordinary profile has none for visits from before they synced, which
+  // come last.
+  private var days: [Day] {
+    let calendar = Calendar.current
+    var result = [Day]()
+    var current: Date?
+    for visit in reader.visits {
+      let start =
+        visit.visitedMs > 0
+        ? calendar.startOfDay(for: Date(timeIntervalSince1970: Double(visit.visitedMs) / 1000))
+        : Date.distantPast
+      if start == current, !result.isEmpty {
+        result[result.count - 1].visits.append(visit)
+        continue
+      }
+      current = start
+      let name: String? =
+        if visit.visitedMs <= 0 {
+          browser.separate ? nil : "Earlier on this device"
+        } else if calendar.isDateInToday(start) {
+          "Today"
+        } else if calendar.isDateInYesterday(start) {
+          "Yesterday"
+        } else {
+          start.formatted(date: .complete, time: .omitted)
+        }
+      result.append(Day(id: visit.id, name: name, visits: [visit]))
+    }
+    return result
+  }
+
+  private func savedButtons(_ tabs: [SavedTab]) -> some View {
+    ForEach(tabs, id: \.token) { tab in
+      Button {
+        browser.restore(token: tab.token)
+      } label: {
+        VStack(alignment: .leading, spacing: 5) {
+          Text(tab.title).font(.body).lineLimit(1)
+          Text(tab.url).font(.caption).foregroundStyle(look.sub).lineLimit(2)
+        }
+      }
+    }
+  }
+
+  private func row(_ visit: HistoryVisit) -> some View {
+    Button {
+      browser.submit(visit.url)
+    } label: {
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        VStack(alignment: .leading, spacing: 5) {
+          Text(visit.title).font(.body).lineLimit(1)
+          Text(visit.url).font(.caption).foregroundStyle(look.sub).lineLimit(1)
+        }
+        if visit.visitedMs > 0 {
+          Spacer(minLength: 0)
+          Text(
+            Date(timeIntervalSince1970: Double(visit.visitedMs) / 1000)
+              .formatted(date: .omitted, time: .shortened)
+          ).font(.caption).monospacedDigit().foregroundStyle(look.sub)
+        }
+      }
+    }
+  }
+
+  var body: some View {
+    let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let saved = searching ? [] : browser.session.savedTabs(space: browser.side.spaceId)
+    let offline = saved.filter { $0.offline }
+    let closed = saved.filter { !$0.offline }
+    List {
+      if !searching { EditReviewLink(browser: browser) }
+      if !offline.isEmpty {
+        Section {
+          savedButtons(offline)
+        } header: {
+          Text("Offline addresses")
+        } footer: {
+          Text("Another device changed the same tab. Choose an address to open it in a new tab.")
+        }
+      }
+      if !closed.isEmpty {
+        NavigationLink {
+          List { savedButtons(closed) }.navigationTitle("Recently closed")
+        } label: {
+          Label("Recently closed", systemImage: "arrow.uturn.backward")
+        }
+      }
+      ForEach(days) { day in
+        Section {
+          ForEach(day.visits, id: \.id) { row($0) }
+        } header: {
+          if let name = day.name { Text(name) }
+        }
+      }
+      if reader.loading {
+        ProgressView().frame(maxWidth: .infinity)
+      } else if reader.more {
+        // Scrolling here loads the next page. The button does the same from a keyboard.
+        Button("Show older visits", systemImage: "clock.arrow.circlepath") {
+          reader.older(in: browser)
+        }
+        .onAppear { reader.older(in: browser) }
+      } else if reader.visits.isEmpty {
+        Text(searching ? "No visits match your search." : "No visits yet.")
+          .foregroundStyle(.secondary)
+      }
+    }
+    .searchable(text: $query, prompt: "Search history")
+    .autocorrectionDisabled().textInputAutocapitalization(.never)
+    // Clearing history or a visit on another device changes the list while it is open.
+    .task(id: query) {
+      while !Task.isCancelled {
+        reader.show(query, in: browser)
+        try? await Task.sleep(for: .seconds(1))
+      }
+    }
+  }
+}
+
 struct BrowserPanels: View {
   let browser: Browsing
   let panel: Panel
@@ -689,7 +837,13 @@ struct BrowserPanels: View {
           }
         }
       } footer: {
-        Text("Tab addresses, names and layout sync. History and sign-ins stay on this device.")
+        Text(
+          !linked
+            ? "Tabs, visits and sign-ins stay on this device."
+            : (browser.separate
+              ? "Tab addresses, names and layout sync. Visits and sign-ins stay on this device."
+              : "Tab addresses, names and layout sync. New visits in ordinary Spaces also sync. Earlier visits and sign-ins stay on this device.")
+        )
       }
     }
     .disabled(switching).interactiveDismissDisabled(switching)
@@ -813,19 +967,6 @@ struct BrowserPanels: View {
     }
   }
 
-  private func savedButtons(_ tabs: [SavedTab]) -> some View {
-    ForEach(tabs, id: \.token) { tab in
-      Button {
-        browser.restore(token: tab.token)
-      } label: {
-        VStack(alignment: .leading, spacing: 5) {
-          Text(tab.title).font(.body).lineLimit(1)
-          Text(tab.url).font(.caption).foregroundStyle(look.sub).lineLimit(2)
-        }
-      }
-    }
-  }
-
   @ViewBuilder private var bodyPanel: some View {
     switch panel {
     case .newTab, .location: Finder(browser: browser, panel: panel)
@@ -886,41 +1027,7 @@ struct BrowserPanels: View {
         )
         Button("Lock Space", role: .destructive) { browser.confirmLock() }
       }
-    case .history:
-      let visits = browser.session.recent()
-      let saved = browser.session.savedTabs(space: browser.side.spaceId)
-      let offline = saved.filter { $0.offline }
-      let closed = saved.filter { !$0.offline }
-      List {
-        EditReviewLink(browser: browser)
-        if !offline.isEmpty {
-          Section {
-            savedButtons(offline)
-          } header: {
-            Text("Offline addresses")
-          } footer: {
-            Text("Another device changed the same tab. Choose an address to open it in a new tab.")
-          }
-        }
-        if !closed.isEmpty {
-          NavigationLink {
-            List { savedButtons(closed) }.navigationTitle("Recently closed")
-          } label: {
-            Label("Recently closed", systemImage: "arrow.uturn.backward")
-          }
-        }
-        if visits.isEmpty { Text("No recent visits on this device.") }
-        ForEach(visits, id: \.url) { visit in
-          Button {
-            browser.submit(visit.url)
-          } label: {
-            VStack(alignment: .leading, spacing: 5) {
-              Text(visit.title).font(.body).lineLimit(1)
-              Text(visit.url).font(.caption).foregroundStyle(look.sub).lineLimit(1)
-            }
-          }
-        }
-      }
+    case .history: HistoryList(browser: browser)
     }
   }
 

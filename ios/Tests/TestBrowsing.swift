@@ -448,6 +448,7 @@ func exerciseBrowser() async throws {
   try await exerciseSplitWith()
   try await exerciseInPageHistory()
   try await exerciseSiteIcons()
+  try await exerciseHistoryReader()
   try await exercisePageLinks()
   try await exerciseSiteQuestions()
   try await exerciseCapturePermissions()
@@ -1911,6 +1912,100 @@ private func exerciseSiteIcons() async throws {
   restored.icons.receive(encoded, request: active, in: restored)
   await restored.drain()
   precondition(session.savedIcons().isEmpty && restored.icons.lookup(restored.row!) == nil)
+}
+
+@MainActor
+private func exerciseHistoryReader() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let lake = "https://lake.test/shore"
+  let trail = "https://trail.test/ridge"
+
+  func visit(_ url: String, title: String) async {
+    browser.submit(url)
+    await browser.drain()
+    guard let page = browser.active else { fatalError("Missing page") }
+    browser.commit(page, url: url, share: true)
+    browser.finished(page, title: title, success: true)
+    await browser.drain()
+  }
+
+  func stored(_ query: String = "") -> [HistoryVisit] {
+    session.historyPage(query: query, before: "", limit: 100).entries
+  }
+
+  await visit(lake, title: "Lake")
+  await visit(trail, title: "Trail")
+  await visit(lake, title: "Lake")
+  let full = stored()
+  precondition(full.filter { $0.url == lake }.count > 1 && full.contains { $0.url == trail })
+
+  // History lists a repeat visit again. The Finder offers each address once.
+  let reader = HistoryReader(page: 2)
+  reader.show("", in: browser)
+  precondition(reader.loading && reader.visits.isEmpty)
+  await reader.drain()
+  precondition(reader.visits == Array(full.prefix(2)) && reader.more)
+  for _ in full where reader.more {
+    reader.older(in: browser)
+    reader.older(in: browser)
+    await reader.drain()
+  }
+  precondition(reader.visits == full && !reader.more)
+  let finder = HistoryReader()
+  finder.suggest(" ", limit: 6, in: browser)
+  await finder.drain()
+  precondition(finder.suggestions.map(\.url) == [lake, trail])
+  finder.suggest("RIDGE trail", limit: 6, in: browser)
+  precondition(finder.suggestions.map(\.url) == [trail] && finder.loading)
+  await finder.drain()
+  precondition(finder.suggestions.map(\.url) == [trail])
+
+  // Rows that no longer fit leave at once. Only the last query is answered.
+  reader.show("lake", in: browser)
+  precondition(!reader.visits.isEmpty && reader.visits.allSatisfy { $0.url == lake })
+  precondition(reader.loading && !reader.more)
+  reader.show("Trail  TEST", in: browser)
+  precondition(reader.visits.isEmpty)
+  await reader.drain()
+  let found = stored("Trail  TEST")
+  precondition(!found.isEmpty && found.allSatisfy { $0.url == trail })
+  precondition(reader.visits == Array(found.prefix(2)))
+  reader.show(" Trail  TEST ", in: browser)
+  precondition(!reader.loading)
+
+  // A new visit reloads an open list without losing the reader's place.
+  reader.show("", in: browser)
+  await reader.drain()
+  reader.older(in: browser)
+  await reader.drain()
+  let reached = reader.visits.count
+  precondition(reached > 2)
+  await visit(trail, title: "Trail")
+  let grown = stored()
+  precondition(grown.count > full.count)
+  reader.show("", in: browser)
+  await reader.drain()
+  precondition(reader.visits == Array(grown.prefix(reached)) && reader.more)
+
+  // A reply that arrives after the list was cleared is dropped.
+  reader.older(in: browser)
+  reader.clear()
+  await reader.drain()
+  precondition(reader.visits.isEmpty && !reader.more && !reader.loading)
+  reader.show("", in: browser)
+  await reader.drain()
+  precondition(!reader.visits.isEmpty)
+  browser.clearHistory()
+  await browser.drain()
+  reader.show("", in: browser)
+  await reader.drain()
+  finder.suggest("", limit: 6, in: browser)
+  await finder.drain()
+  precondition(reader.visits.isEmpty && !reader.more && finder.suggestions.isEmpty)
 }
 
 @MainActor

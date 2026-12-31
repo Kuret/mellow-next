@@ -227,6 +227,139 @@ extension Layout {
   }
 }
 
+/// Visit reads for the History sheet and the Finder. A long history can take
+/// a while to search, so every read runs off the main actor, one at a time.
+/// A reply is shown only if no later query, Space, lock or history edit
+/// replaced its request.
+@MainActor @Observable
+final class HistoryReader {
+  private struct Key: Equatable {
+    let query: String
+    let space: String
+    let revision: UInt64
+
+    func accepts(_ fields: String...) -> Bool {
+      let text = fields.joined(separator: "\n")
+      return query.split(whereSeparator: \.isWhitespace).allSatisfy {
+        text.localizedCaseInsensitiveContains($0)
+      }
+    }
+  }
+
+  private(set) var visits = [HistoryVisit]()
+  private(set) var suggestions = [Recent]()
+  private(set) var more = false
+  private(set) var loading = false
+  @ObservationIgnored private let page: UInt32
+  @ObservationIgnored private var key: Key?
+  @ObservationIgnored private var next = ""
+  @ObservationIgnored private var generation: UInt64 = 0
+  @ObservationIgnored private var reading: Task<Void, Never>?
+
+  init(page: UInt32 = 50) {
+    self.page = min(100, max(1, page))
+  }
+
+  func clear() {
+    generation &+= 1
+    key = nil
+    next = ""
+    visits = []
+    suggestions = []
+    more = false
+    loading = false
+  }
+
+  func drain() async {
+    while loading { await reading?.value }
+  }
+
+  /// Call again whenever the query may have changed and while the list stays
+  /// open. Nothing is read unless the query, Space or history changed.
+  func show(_ text: String, in browser: Browsing) {
+    guard let key = changed(text, in: browser) else { return }
+    let fresh = key.query != self.key?.query || key.space != self.key?.space
+    // After an edit elsewhere, keep as many rows as the reader had reached.
+    let wanted = fresh ? Int(page) : max(Int(page), visits.count)
+    if fresh {
+      // Until the reply arrives, show only the rows the new query still fits.
+      visits = visits.filter { key.accepts($0.title, $0.url, $0.host) }
+      more = false
+    }
+    self.key = key
+    let session = browser.session
+    read({
+      var entries = [HistoryVisit]()
+      var before = ""
+      repeat {
+        let limit = UInt32(min(100, wanted - entries.count))
+        let part = session.historyPage(query: key.query, before: before, limit: limit)
+        entries += part.entries
+        before = part.entries.isEmpty ? "" : part.next
+      } while !before.isEmpty && entries.count < wanted
+      return HistoryPage(entries: entries, next: before)
+    }) { [weak self] result in
+      self?.visits = result.entries
+      self?.next = result.next
+      self?.more = !result.next.isEmpty
+    }
+  }
+
+  func older(in browser: Browsing) {
+    guard more, !loading, let key, !browser.side.locked else { return }
+    let session = browser.session
+    let before = next
+    let limit = page
+    read({ session.historyPage(query: key.query, before: before, limit: limit) }) {
+      [weak self] result in
+      guard let self else { return }
+      visits += result.entries
+      next = result.entries.isEmpty ? "" : result.next
+      more = !next.isEmpty
+    }
+  }
+
+  func suggest(_ text: String, limit: UInt32, in browser: Browsing) {
+    guard let key = changed(text, in: browser) else { return }
+    suggestions = suggestions.filter { key.accepts($0.title, $0.url, $0.host) }
+    self.key = key
+    let session = browser.session
+    read({ session.historySuggestions(query: key.query, limit: limit) }) { [weak self] result in
+      self?.suggestions = result
+    }
+  }
+
+  private func changed(_ text: String, in browser: Browsing) -> Key? {
+    guard !browser.side.locked else {
+      clear()
+      return nil
+    }
+    let key = Key(
+      query: text.trimmingCharacters(in: .whitespacesAndNewlines), space: browser.side.spaceId,
+      revision: browser.session.historyRevision())
+    return key == self.key ? nil : key
+  }
+
+  // Core reads cannot be cancelled. Waiting for the one in flight keeps fast
+  // typing from stacking searches, and the requests in between are skipped.
+  private func read<T: Sendable>(
+    _ work: @escaping @Sendable () -> T, then: @escaping (T) -> Void
+  ) {
+    generation &+= 1
+    let mine = generation
+    let previous = reading
+    loading = true
+    reading = Task { [weak self] in
+      await previous?.value
+      guard self?.generation == mine else { return }
+      let value = await Task.detached(priority: .userInitiated) { work() }.value
+      guard let self, generation == mine else { return }
+      loading = false
+      then(value)
+    }
+  }
+}
+
 /// One serial write stream for user commands and callbacks. The shell can
 /// continue presenting frames while SQLite commits or a new page starts.
 @MainActor @Observable
