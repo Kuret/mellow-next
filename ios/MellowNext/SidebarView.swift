@@ -129,7 +129,7 @@ private struct TabCommands: View {
         if item.split, let split = browser.session.layout(tab: item.id) {
           let nested = split.panes.count > 2
           Button(nested ? "Swap with next pane" : "Swap panes", systemImage: "arrow.left.arrow.right") {
-            browser.edit(.swap, item.id)
+            browser.swapPane(split, tab: item.id)
           }
           if nested {
             Button("Remove tab from split", systemImage: "arrow.up.right") {

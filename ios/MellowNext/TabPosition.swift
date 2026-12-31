@@ -149,6 +149,12 @@ extension Browsing {
     }
   }
 
+  func swapPane(_ split: Layout, tab: String) {
+    write { core in
+      try core.swapPane(grid: split.gridId, expected: split.revision, tab: tab)
+    }
+  }
+
   func removeSplit(_ split: Layout, only tab: String? = nil) {
     write { core in
       if let tab {

@@ -998,6 +998,7 @@ private func exerciseSplitFocus() async throws {
     let (right, rightView) = load(b)
     await browser.drain()
     precondition(browser.panes == [a, b] && browser.selected == b)
+    let stale = session.layout(tab: a)!
     try resize(0, to: 30, stacked: false)
     precondition(browser.panes == [a, b] && browser.selected == b)
     precondition(browser.layout?.revision == session.layout(tab: b)?.revision)
@@ -1010,10 +1011,18 @@ private func exerciseSplitFocus() async throws {
     precondition(browser.pages[a] === left && browser.active === right)
     precondition(leftView.requests == 0 && rightView.requests == 0)
 
-    // A swap of the two visible panes shows them in their new order.
-    _ = try session.perform(action: .swap, selected: a, value: "")
-    browser.refresh()
-    precondition(browser.panes == [b, a] && browser.selected == b)
+    let fresh = session.layout(tab: a)!
+    precondition(fresh.gridId == stale.gridId && fresh.revision != stale.revision)
+    browser.swapPane(stale, tab: a)
+    await browser.drain()
+    precondition(browser.message != nil && session.layout(tab: a)?.revision == fresh.revision)
+    precondition(browser.panes == [a, b] && browser.selected == b)
+    browser.message = nil
+
+    browser.swapPane(fresh, tab: a)
+    await browser.drain()
+    precondition(browser.message == nil && browser.panes == [b, a] && browser.selected == b)
+    precondition(browser.pages[a] === left && browser.active === right)
     // A selection in the sidebar asks for that tab's own pair.
     browser.select(a)
     precondition(browser.panes == [a, c])
