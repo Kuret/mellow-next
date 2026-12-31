@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/.cargo/bin:$PATH"
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+# Rust invokes macOS build scripts as well as an iOS compiler. Let the
+# target triple select the SDK and compiler for each invocation.
+unset SDKROOT MACOSX_DEPLOYMENT_TARGET CC CXX LD AR
 
 case "$PLATFORM_NAME" in
   iphoneos) triple=aarch64-apple-ios ;;
@@ -15,7 +18,7 @@ case "$PLATFORM_NAME" in
 esac
 out="target/generated/ios"
 (
-  unset SDKROOT IPHONEOS_DEPLOYMENT_TARGET MACOSX_DEPLOYMENT_TARGET CC CXX LD AR
+  unset IPHONEOS_DEPLOYMENT_TARGET
   export CARGO_TARGET_DIR="$PWD/target/swift-smoke/host"
   cargo build --locked -p mellow-session -p mellow-bindgen --features mellow-session/apple-webkit
   "$CARGO_TARGET_DIR/debug/mellow-bindgen" generate --library "$CARGO_TARGET_DIR/debug/libmellow_session.dylib" \
