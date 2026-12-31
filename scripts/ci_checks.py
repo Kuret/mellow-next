@@ -12,12 +12,64 @@ SCOPE = (
     (
         (
             "crates/ladybird-browser/",
+            "crates/host/tests/ladybird_browser.rs",
             "scripts/windows-ladybird.py",
             "scripts/tests/test_windows_ladybird.py",
         ),
         ("ladybird",),
     ),
-    (("crates/surface/", "crates/host/"), DESKTOP | {"ladybird"}),
+    (("crates/host/tests/",), ()),
+    (
+        ("crates/surface/", "crates/host/", "helpers/gecko/prefs.js"),
+        DESKTOP | {"ladybird"},
+    ),
+    # The lab embeds these guides. Other documentation changes need no build.
+    (
+        (
+            "docs/APPLE.md",
+            "docs/BROWSER.md",
+            "docs/PERSONAL-SYNC.md",
+            "scripts/install-relay-command.sh.in",
+        ),
+        ("core",),
+    ),
+    (("scripts/ci_checks.py", "scripts/tests/test_ci_checks.py"), ALL),
+    (
+        (
+            "scripts/tests/prior_gecko.py",
+            "helpers/gecko/build.py",
+            "helpers/gecko/protection.js",
+        ),
+        DESKTOP,
+    ),
+    (("crates/relay/",), DESKTOP | {"core"}),
+    (("crates/sync/tests/",), ("core",)),
+    (
+        (
+            "crates/sync/",
+            "crates/session/",
+            "crates/wire/",
+            "crates/zen/",
+            "crates/version/",
+            "crates/blocking/",
+        ),
+        ALL - {"ladybird"},
+    ),
+    (
+        (
+            "crates/desktop/src/page/webkit/policy.rs",
+            "crates/desktop/src/page/webkit/mod.rs",
+        ),
+        DESKTOP,
+    ),
+    (
+        (
+            "helpers/ladybird/example.html",
+            "helpers/ladybird/guide-check.html",
+            "helpers/ladybird/guide-policy.txt",
+        ),
+        ("macos",),
+    ),
     (
         (
             "docs/",
@@ -26,6 +78,25 @@ SCOPE = (
             "android/",
             "scripts/android-",
             "crates/android-update/",
+            "vendor/gpui_renderer_wgpu/",
+            "helpers/cef/",
+            "helpers/gecko/",
+            "helpers/ladybird/",
+            "ios/Tests/",
+            "scripts/tests/",
+            "scripts/linux-",
+            "scripts/browser-",
+            "scripts/browser_stages.py",
+            "scripts/cross-timing.py",
+            "scripts/handoff_",
+            "scripts/desktop-lab.",
+            "scripts/test-swift.sh",
+            "scripts/macos-",
+            "scripts/check-macos.py",
+            "scripts/windows-",
+            "scripts/sign-",
+            "scripts/release_",
+            "artwork/Info.plist",
         ),
         (),
     ),
@@ -35,15 +106,12 @@ SCOPE = (
             "scripts/ios-",
             "scripts/test-ios-simulator.sh",
             ".github/workflows/ios-simulator.yml",
-            "scripts/test-swift.sh",
             "crates/bindgen/",
         ),
         ("ios",),
     ),
     (
         (
-            "scripts/windows-",
-            "scripts/desktop-lab.ps1",
             "vendor/gpui_platform_windows/",
             "vendor/gpui_renderer_d3d11/",
             "artwork/windows.rc",
@@ -53,10 +121,8 @@ SCOPE = (
     ),
     (
         (
-            "scripts/macos-",
-            "scripts/check-macos.py",
-            "scripts/sign-macos.py",
-            "artwork/Info.plist",
+            "crates/desktop/src/page/apple_cleanup.rs",
+            "crates/desktop/src/browser/apple.rs",
             "crates/desktop/src/page/apple/",
             "crates/desktop/src/page/webkit/",
             "crates/desktop/src/page/comparison/macos/",
@@ -67,14 +133,13 @@ SCOPE = (
         (
             "crates/desktop/",
             "crates/downloads/",
-            "helpers/cef/",
-            "helpers/gecko/",
-            "helpers/ladybird/",
-            "scripts/desktop-lab.sh",
+            "crates/update/",
+            "artwork/lucide/",
+            "artwork/mellow.svg",
         ),
         DESKTOP,
     ),
-    (("crates/relay/", "crates/lab/"), ("core",)),
+    (("crates/lab/",), ("core",)),
     (("crates/wayland/", "helpers/webkit/", "vendor/gpui_platform_linux/"), ()),
 )
 

@@ -16,8 +16,9 @@ class CheckSelection(unittest.TestCase):
         self.assertEqual(
             ci.checks(["crates/desktop/src/page/webkit/navigation.rs"]), {"macos"}
         )
-        self.assertEqual(ci.checks(["scripts/windows-cross.sh"]), {"windows"})
-        self.assertEqual(ci.checks(["docs/BROWSER.md", "README.md"]), set())
+        self.assertEqual(ci.checks(["artwork/windows.rc"]), {"windows"})
+        self.assertEqual(ci.checks(["scripts/windows-cross.sh"]), set())
+        self.assertEqual(ci.checks(["docs/HARDWARE.md", "README.md"]), set())
 
     def test_optional_windows_engine(self):
         for path in [
@@ -33,17 +34,46 @@ class CheckSelection(unittest.TestCase):
         for path in [
             "Cargo.lock",
             "crates/model/src/lib.rs",
-            "crates/session/src/lib.rs",
-            "crates/sync/src/lib.rs",
+            "crates/sites/src/lib.rs",
             "crates/new/Cargo.toml",
             ".github/workflows/checks.yml",
         ]:
             with self.subTest(path=path):
                 self.assertEqual(ci.checks([path]), ci.ALL)
 
+    def test_compiled_inputs(self):
+        for name in ("sync", "session", "blocking", "wire", "version", "zen"):
+            self.assertEqual(
+                ci.checks([f"crates/{name}/src/lib.rs"]), ci.ALL - {"ladybird"}
+            )
+        self.assertEqual(ci.checks(["crates/sync/tests/devices/visits.rs"]), {"core"})
+        self.assertEqual(ci.checks(["scripts/tests/prior_gecko.py"]), ci.DESKTOP)
+        self.assertEqual(ci.checks(["helpers/ladybird/example.html"]), {"macos"})
+        # Session tests build the relay on both desktop runners.
+        self.assertLessEqual(
+            {"core", "windows", "macos"}, ci.checks(["crates/relay/src/lib.rs"])
+        )
+        # The WebKit policy tests also compile on Windows.
+        self.assertIn(
+            "windows", ci.checks(["crates/desktop/src/page/webkit/policy.rs"])
+        )
+        # The Linux lab embeds these documents.
+        for name in ("APPLE", "BROWSER", "PERSONAL-SYNC"):
+            self.assertIn("core", ci.checks([f"docs/{name}.md"]))
+
+    def test_local_only(self):
+        for path in [
+            "vendor/gpui_renderer_wgpu/src/shaders.wgsl",
+            "helpers/cef/src/main.rs",
+            "scripts/linux-package.sh",
+            "scripts/test-swift.sh",
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(ci.checks([path]), set())
+
     @patch("ci_checks.subprocess.check_output")
     def test_whole_push(self, diff):
-        diff.return_value = b"docs/guide.md\0" * 350 + b"ios/old\0scripts/windows-new\0"
+        diff.return_value = b"docs/guide.md\0" * 350 + b"ios/old\0artwork/windows.rc\0"
         self.assertEqual(ci.pushed("1" * 40), {"ios", "windows"})
         self.assertIn("--no-renames", diff.call_args.args[0])
         self.assertIn("1" * 40, diff.call_args.args[0])
