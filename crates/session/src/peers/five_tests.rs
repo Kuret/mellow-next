@@ -1,5 +1,5 @@
 use super::{five, wait_for};
-use crate::{Action, DropTarget, LabError, Session};
+use crate::{Action, DropTarget, LabError, Layout, Session};
 use mellow_model::{Adapter, Blocking, Engine, Requirements, resolve};
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -533,6 +533,169 @@ fn two_offline_undos_restore_a_closed_split_once_when_linux_returns_first() {
 #[test]
 fn two_offline_undos_restore_a_closed_split_once_when_windows_returns_first() {
     two_offline_undos_of_a_closed_split(false);
+}
+
+fn two_offline_swaps_of_the_same_split(linux_first: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_runtime, task, peers) = five(dir.path());
+    let [fold, linux, macos, windows, ios] = &peers;
+    let [map, notes, table] = ["Map", "Notes", "Table"].map(|name| {
+        let tab = fold
+            .open_url(String::new(), format!("https://swap.test/{name}"))
+            .unwrap();
+        fold.perform(Action::Rename, tab.id.clone(), name.into())
+            .unwrap();
+        tab.id
+    });
+    fold.split_tabs(map.clone(), notes.clone(), false).unwrap();
+    fold.split_tabs(notes.clone(), table.clone(), true).unwrap();
+    let initial = fold.layout(map.clone()).unwrap();
+    let at_revision = |peer: &Session, revision: &str| {
+        peer.layout(map.clone())
+            .is_some_and(|layout| layout.revision == revision)
+    };
+    settle(&peers, "the shared split", || {
+        peers
+            .iter()
+            .all(|peer| at_revision(peer, &initial.revision))
+    });
+    agree(&peers);
+    let start = fold.sidebar().sequence;
+
+    for peer in [linux, windows, ios] {
+        peer.set_online(false);
+    }
+    wait_for("the two editors and iOS to go offline", || {
+        [linux, windows, ios]
+            .iter()
+            .all(|peer| !peer.sidebar().connected)
+    });
+    let swap = |peer: &Session, tab: &str| {
+        peer.swap_pane(
+            initial.grid_id.clone(),
+            initial.revision.clone(),
+            tab.into(),
+        )
+        .unwrap();
+        assert_eq!(peer.sidebar().pending, 1);
+        peer.layout(map.clone()).unwrap()
+    };
+    let linux_swap = swap(linux, &map);
+    let windows_swap = swap(windows, &notes);
+    assert_ne!(linux_swap.revision, windows_swap.revision);
+    let tabs = |layout: &Layout| -> Vec<String> {
+        layout.panes.iter().map(|pane| pane.tab.clone()).collect()
+    };
+    assert_eq!(
+        tabs(&linux_swap),
+        [notes.clone(), map.clone(), table.clone()]
+    );
+    assert_eq!(
+        tabs(&windows_swap),
+        [map.clone(), table.clone(), notes.clone()]
+    );
+    assert!(at_revision(fold, &initial.revision));
+
+    let linux_edit = (linux, &linux_swap, "3 panes · Notes · Map · Table");
+    let windows_edit = (windows, &windows_swap, "3 panes · Map · Table · Notes");
+    let ((first, winning, current), (second, losing, mine)) = if linux_first {
+        (linux_edit, windows_edit)
+    } else {
+        (windows_edit, linux_edit)
+    };
+    let slots = |layout: &Layout| -> Vec<_> {
+        layout
+            .panes
+            .iter()
+            .chain(&layout.dividers)
+            .map(|r| {
+                (
+                    r.id.clone(),
+                    r.left,
+                    r.top,
+                    r.width,
+                    r.height,
+                    r.vertical,
+                    r.first_percent,
+                )
+            })
+            .collect()
+    };
+    let assert_layout = |peer: &Session, expected: &Layout| {
+        let layout = peer.layout(map.clone()).unwrap();
+        assert_eq!(layout.grid_id, initial.grid_id);
+        assert_eq!(tabs(&layout), tabs(expected));
+        assert_eq!(slots(&layout), slots(&initial));
+    };
+
+    first.set_online(true);
+    let present = [fold.clone(), macos.clone(), first.clone()];
+    settle(&present, "the first swap to be accepted", || {
+        present.iter().all(|peer| {
+            peer.sidebar().sequence == start + 1 && at_revision(peer, &winning.revision)
+        })
+    });
+    agree(&present);
+    assert!(at_revision(second, &losing.revision));
+
+    second.set_online(true);
+    let present = [fold.clone(), macos.clone(), first.clone(), second.clone()];
+    settle(&present, "both swaps to reach the log", || {
+        present
+            .iter()
+            .all(|peer| peer.sidebar().sequence == start + 2)
+    });
+    assert!(at_revision(ios, &initial.revision));
+    ios.set_online(true);
+    settle(&peers, "iOS to catch up with both swaps", || {
+        peers
+            .iter()
+            .all(|peer| peer.sidebar().sequence == start + 2)
+    });
+    for peer in &peers {
+        assert!(at_revision(peer, &winning.revision));
+        assert_layout(peer, winning);
+        let reviews = peer.edit_reviews(String::new());
+        if Arc::ptr_eq(peer, second) {
+            assert_eq!(peer.sidebar().conflicts, 1);
+            let [review] = reviews.as_slice() else {
+                panic!("expected one split review, got {reviews:?}");
+            };
+            assert_eq!(review.token, losing.revision);
+            assert_eq!(review.kind, "Split layout");
+            assert_eq!(review.blocked, None);
+            assert_eq!(review.current.lines().next(), Some(current));
+            assert_eq!(review.mine.lines().next(), Some(mine));
+        } else {
+            assert_eq!(peer.sidebar().conflicts, 0);
+            assert!(reviews.is_empty());
+        }
+    }
+
+    let review = second.edit_reviews(String::new()).remove(0);
+    second.resolve_edit(review, true).unwrap();
+    let applied = second.layout(map.clone()).unwrap();
+    assert_ne!(applied.revision, losing.revision);
+    settle(&peers, "the reviewed swap to be applied", || {
+        peers.iter().all(|peer| {
+            peer.sidebar().sequence == start + 3 && at_revision(peer, &applied.revision)
+        })
+    });
+    for peer in &peers {
+        assert_layout(peer, losing);
+        assert!(peer.edit_reviews(String::new()).is_empty());
+    }
+    task.abort();
+}
+
+#[test]
+fn two_offline_swaps_converge_when_linux_returns_first() {
+    two_offline_swaps_of_the_same_split(true);
+}
+
+#[test]
+fn two_offline_swaps_converge_when_windows_returns_first() {
+    two_offline_swaps_of_the_same_split(false);
 }
 
 /// A stand-in for the engines each device could offer, in fallback order.
