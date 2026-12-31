@@ -745,6 +745,19 @@ impl Browser {
                         .gap(),
                     );
                 }
+                if matches!(action, Edit::TabEngine)
+                    && let Some(row) = self.ladybird_source(id)
+                {
+                    v.push(
+                        Item::new(
+                            "flask-conical",
+                            "Try in Ladybird",
+                            Op::TryLadybird(id.clone(), row.navigation_id.clone()),
+                        )
+                        .gap()
+                        .hint("Experimental"),
+                    );
+                }
             }
             SidebarTiming => {
                 if let Some(check) = self.core.sidebar_check() {

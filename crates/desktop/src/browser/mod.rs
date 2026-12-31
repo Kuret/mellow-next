@@ -62,7 +62,7 @@ use mellow_desktop::{
     engine_check::{Checks, State as CheckState},
     incoming::Inbox,
     layout::{self, Pos, Rect, rect},
-    page::{Adapters, Page, PageLink, Signal},
+    page::{Adapters, Page, PageLink, Signal, ladybird},
 };
 use mellow_host::{BlockerPanel, Button as WebButton, Edit as WebEdit, Input, WebAction as Web};
 use mellow_session::{

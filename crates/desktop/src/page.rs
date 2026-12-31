@@ -21,6 +21,7 @@ mod health;
 mod holding;
 pub use download::{Download, Publication};
 mod inspector;
+pub mod ladybird;
 mod login;
 pub use login::SignIn;
 mod reader;
@@ -217,7 +218,7 @@ fn cursor(pointer: Pointer) -> CursorStyle {
 }
 
 fn describe_failure(engine: &str, code: i32) -> String {
-    if matches!(engine, "Gecko" | "WebKit") {
+    if matches!(engine, "Gecko" | "WebKit" | "Ladybird") {
         return format!("{engine} couldn’t load this page. Check the address and your connection.");
     }
     match code {
@@ -514,6 +515,27 @@ impl Page {
         } else {
             (launch(storage), None)
         };
+        Self::assemble(
+            document,
+            engine,
+            ublock,
+            bounds,
+            size,
+            result,
+            #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+            native,
+        )
+    }
+
+    fn assemble(
+        document: Document,
+        engine: &'static str,
+        ublock: bool,
+        bounds: Bounds<Pixels>,
+        size: Size,
+        result: Result<Box<dyn Host>, String>,
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))] native: Option<apple::Tab>,
+    ) -> Self {
         let (host, failure) = match result {
             Ok(host) => (Some(host), None),
             Err(message) => (None, Some(message)),

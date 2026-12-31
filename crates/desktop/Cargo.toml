@@ -7,6 +7,9 @@ publish.workspace = true
 [features]
 # Opt-in experiment. Leave the stock Windows package unchanged.
 windows-ubo = ["mellow-host/windows-ubo"]
+# Also builds on Linux for development. MELLOW_LADYBIRD_BROWSER must name
+# the helper too. Without both, the engine menu has no Ladybird entry.
+windows-ladybird = ["mellow-host/windows-ladybird"]
 # The native target accepts only a built-in guide. The Linux site lab
 # can use a developer's files inside a private network namespace.
 ladybird-guide = ["native-webkit"]

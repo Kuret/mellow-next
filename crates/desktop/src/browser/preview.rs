@@ -7,6 +7,9 @@ pub(super) const KEY: &str = "preview";
 pub(super) struct Preview {
     pub(super) previous: String,
     pub(super) activate: bool,
+    /// Decided when the pane opens. Trying again after a crash stays in
+    /// Ladybird, and an outside link never starts there.
+    ladybird: bool,
 }
 
 impl Browser {
@@ -30,6 +33,51 @@ impl Browser {
         let Some(link) = self.inbox.receive() else {
             return;
         };
+        self.show_preview(link, false, cx);
+    }
+
+    /// The tab itself keeps its page and engine. Only the address of an
+    /// ordinary tab on display can open, never one the engine hasn't confirmed.
+    pub(super) fn ladybird_source(&self, id: &str) -> Option<&Row> {
+        if ladybird::configured().is_none()
+            || self.core.is_isolated()
+            || self.sidebar.locked
+            || self.importing
+            || self.linked.is_some()
+            || self.preview.is_some()
+        {
+            return None;
+        }
+        let row = self.row(id)?;
+        let address = self.pages.get(id)?.settled_address()?;
+        (address == row.url).then_some(row)
+    }
+
+    pub(super) fn try_ladybird(&mut self, id: &str, revision: &str, cx: &mut Cx) {
+        if self.revision != self.core.revision() {
+            self.update_side(cx);
+        }
+        // A redirect, a form or another device can change the tab while
+        // the menu is open.
+        let Some(dest) = self
+            .ladybird_source(id)
+            .filter(|row| row.navigation_id == revision)
+            .and_then(|row| mellow_address::page(&row.url))
+        else {
+            self.tell("This tab changed. Choose Try in Ladybird again.");
+            return;
+        };
+        self.mouse_page = None;
+        self.resize = None;
+        self.selection.clear();
+        self.show_preview(dest, true, cx);
+    }
+
+    pub(super) fn in_ladybird(&self) -> bool {
+        self.preview.as_ref().is_some_and(|p| p.ladybird)
+    }
+
+    fn show_preview(&mut self, link: mellow_address::Destination, ladybird: bool, cx: &mut Cx) {
         // A native video can cover the GPUI window and delay its next
         // render. Dismiss it when Preview takes over the current page.
         if let Some(page) = self.page_mut() {
@@ -43,14 +91,20 @@ impl Browser {
         self.layout = None;
         self.preview = Some(Preview {
             previous: std::mem::replace(&mut self.active, KEY.into()),
-            activate: true,
+            activate: !ladybird,
+            ladybird,
         });
         self.spawn_preview(link);
         cx.notify();
     }
 
     fn spawn_preview(&mut self, dest: mellow_address::Destination) {
-        let page = Page::preview(dest, &self.sidebar.global_engine, self.content, self.scale);
+        let page = if self.in_ladybird() {
+            let helper = ladybird::configured();
+            Page::ladybird(dest, helper.as_deref(), self.content, self.scale)
+        } else {
+            Page::preview(dest, &self.sidebar.global_engine, self.content, self.scale)
+        };
         self.pages.insert(KEY.into(), page);
     }
 
@@ -80,8 +134,9 @@ impl Browser {
         cx.notify();
     }
 
+    /// The only address Keep can save. Nothing Ladybird reports leaves its pane.
     pub(super) fn preview_address(&self) -> Option<&str> {
-        self.preview.as_ref()?;
+        self.preview.as_ref().filter(|p| !p.ladybird)?;
         self.pages.get(KEY)?.detached_address()
     }
 
@@ -120,6 +175,7 @@ impl Browser {
 
     pub(super) fn preview_rail(&self, cx: &mut Cx) -> Div {
         let p = self.theme;
+        let ladybird = self.in_ladybird();
         let keep = self.preview_address().map(str::to_owned);
         let ready = keep.is_some();
         let title = self
@@ -127,7 +183,9 @@ impl Browser {
             .map(|p| p.document.title.clone())
             .unwrap_or_default();
         let engine = self.page().map(Page::engine_label).unwrap_or_default();
-        let note = if self
+        let note = if ladybird {
+            "Ladybird is experimental and has no ad blocker here. Don’t sign in or enter personal data. This page stays out of history and sync."
+        } else if self
             .page()
             .is_some_and(|p| !p.loading && p.document.private_result && p.failure.is_none())
         {
@@ -147,8 +205,15 @@ impl Browser {
                     .gap(px(8.))
                     .text_color(p.accent)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(icon("eye", 16.).text_color(p.accent))
-                    .child("Preview"),
+                    .child(
+                        icon(if ladybird { "flask-conical" } else { "eye" }, 16.)
+                            .text_color(p.accent),
+                    )
+                    .child(if ladybird {
+                        "Ladybird Preview"
+                    } else {
+                        "Preview"
+                    }),
             )
             .child(
                 div()
@@ -231,16 +296,18 @@ impl Browser {
                         cx,
                     )),
             )
-            .child(button(
-                "keep-url",
-                "folder-input",
-                "Keep…",
-                keep.map(|url| Op::Menu(Panel::Keep(url)))
-                    .unwrap_or(Op::Disabled),
-                true,
-                ready,
-                cx,
-            ))
+            .when(!ladybird, |rail| {
+                rail.child(button(
+                    "keep-url",
+                    "folder-input",
+                    "Keep…",
+                    keep.map(|url| Op::Menu(Panel::Keep(url)))
+                        .unwrap_or(Op::Disabled),
+                    true,
+                    ready,
+                    cx,
+                ))
+            })
             .child(button(
                 "dismiss-preview",
                 "x",

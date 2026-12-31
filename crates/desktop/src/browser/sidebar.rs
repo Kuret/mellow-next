@@ -294,7 +294,8 @@ impl Browser {
             .border_color(p.border)
             .px(px(4.))
             .gap(px(2.));
-        if host.is_some() {
+        // Ladybird has no blocker here, so never show a shield for it.
+        if host.is_some() && !self.in_ladybird() {
             row = row.child(
                 self.tool(
                     "protect",
