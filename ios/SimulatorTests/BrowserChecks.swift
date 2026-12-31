@@ -110,12 +110,17 @@ final class BrowserChecks: XCTestCase {
       see(app.navigationBars["Split with"])
       see(app.buttons["Side by side"])
       see(app.buttons["Stacked"])
-      let partner = app.collectionViews.buttons.matching(
+      // The sidebar behind the sheet also lists both fixture titles.
+      let choices = app.collectionViews.containing(
+        NSPredicate(format: "label == %@", "Side by side")
+      ).firstMatch
+      see(choices)
+      let partner = choices.buttons.matching(
         NSPredicate(format: "label CONTAINS %@", "Fixture two")
       ).firstMatch
       see(partner)
       XCTAssertFalse(
-        app.collectionViews.buttons.matching(
+        choices.buttons.matching(
           NSPredicate(format: "label CONTAINS %@", "Fixture one")
         ).firstMatch.exists)
       partner.tap()
