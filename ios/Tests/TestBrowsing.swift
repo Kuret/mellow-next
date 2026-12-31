@@ -1277,6 +1277,13 @@ private func exerciseQueuedRename() async throws {
     func name(in side: Sidebar) -> String? {
       isSpace ? side.spaceName : side.item(target)?.title
     }
+    func changeName(_ title: String) throws {
+      if isSpace {
+        try session.renameSpace(space: target, title: title)
+      } else {
+        _ = try session.perform(action: .rename, selected: target, value: title)
+      }
+    }
 
     browser.select(tab)
     await browser.drain()
@@ -1296,11 +1303,7 @@ private func exerciseQueuedRename() async throws {
 
     // The writer's MainActor task can't start until this test suspends.
     submit("Queued name")
-    if isSpace {
-      try session.renameSpace(space: target, title: "Peer name")
-    } else {
-      _ = try session.perform(action: .rename, selected: target, value: "Peer name")
-    }
+    try changeName("Peer name")
     browser.select(neighbor, keepingPair: true)
     await browser.drain()
 
@@ -1316,6 +1319,30 @@ private func exerciseQueuedRename() async throws {
     submit("Retried name")
     await browser.drain()
     precondition(name(in: browser.side) == "Retried name" && browser.message == nil)
+
+    browser.openRename(space: isSpace, target: target)
+    guard case .rename(let editor) = browser.sheet else { fatalError("Missing \(kind) editor") }
+    precondition(editor.title == "Retried name")
+    try changeName("Changed while editing")
+    browser.refresh()
+    precondition(browser.sheet == .rename(editor))
+    precondition(name(in: browser.side) == "Changed while editing")
+    browser.submitRename(editor, title: "Stale editor name")
+    precondition(browser.sheet == nil)
+    await browser.drain()
+    precondition(name(in: session.workspace(space: space)) == "Changed while editing")
+    precondition(browser.message == "The name changed. Review the current name and try again.")
+
+    browser.message = nil
+    browser.openRename(space: isSpace, target: target)
+    guard case .rename(let fresh) = browser.sheet else { fatalError("Missing fresh \(kind) editor") }
+    precondition(fresh.title == "Changed while editing")
+    browser.submitRename(editor, title: "Stale editor name")
+    precondition(browser.sheet == .rename(fresh))
+    browser.submitRename(fresh, title: "Fresh editor name")
+    await browser.drain()
+    precondition(name(in: session.workspace(space: space)) == "Fresh editor name")
+    precondition(name(in: browser.side) == "Fresh editor name" && browser.message == nil)
   }
 
   let other = try session.createSpace(title: "Other")
@@ -3233,10 +3260,10 @@ private func exerciseSpaceKeys() async throws {
   // A window behind the current one cannot switch, and an editor keeps its Space.
   ordinary.stepSpace()
   precondition(access.current === journal && ordinary.activeSpace == home)
-  let rename = Panel.renameSpace(journal.side.spaceId)
-  journal.sheet = rename
+  journal.openRename(space: true, target: journal.side.spaceId)
+  guard case .rename(let rename) = journal.sheet else { fatalError("Missing Space editor") }
   journal.stepSpace()
-  precondition(access.current === journal && journal.sheet == rename)
+  precondition(access.current === journal && journal.sheet == .rename(rename))
   journal.sheet = nil
   journal.message = "Read this first."
   journal.stepSpace()

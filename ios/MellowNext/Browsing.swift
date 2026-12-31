@@ -7,13 +7,12 @@ import Observation
 
 enum Panel: Hashable, Identifiable {
   case newFolder, createSpace, createIsolated
-  case renameSpace(String)
   case newTab(String)
   case location(String)
   case subfolder(String)
   case group(TabPickup)
   case position(TabPickup, Bool)
-  case rename(String)
+  case rename(RenameEditor)
   case settings, history, find, keep, sync, protections, importZen, beforeImport, copyLocal
   case split(String)
   case move(String)
@@ -23,6 +22,21 @@ enum Panel: Hashable, Identifiable {
   case confirmClose(CloseReview)
   case confirmLock
   var id: Panel { self }
+}
+
+final class RenameEditor: Hashable {
+  let space: Bool
+  let title: String
+  fileprivate let ticket: RenameTicket
+
+  fileprivate init(space: Bool, title: String, ticket: RenameTicket) {
+    self.space = space
+    self.title = title
+    self.ticket = ticket
+  }
+
+  static func == (left: RenameEditor, right: RenameEditor) -> Bool { left === right }
+  func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
 
 // Held by WebKit until it dismisses a link menu. Keep the sender and browser
@@ -612,15 +626,48 @@ final class Browsing {
     }
   }
 
+  func openRename(space: Bool, target: String) {
+    guard let ticket = renameTicket(space: space, target: target) else { return }
+    // The last rendered sidebar can predate an edit already in the session.
+    let current = session.workspace(space: side.spaceId)
+    let title: String?
+    if space {
+      title = target == current.spaceId
+        ? current.spaceName : current.spaces.first { $0.id == target }?.name
+    } else {
+      title = current.item(target)?.title
+    }
+    guard let title else {
+      refresh()
+      return
+    }
+    sheet = .rename(RenameEditor(space: space, title: title, ticket: ticket))
+  }
+
+  func submitRename(_ editor: RenameEditor, title: String) {
+    guard sheet == .rename(editor) else { return }
+    saveRename(editor.ticket, title: title)
+    sheet = nil
+  }
+
   func rename(space: Bool, target: String, title: String) {
-    guard live else { return }
+    guard let ticket = renameTicket(space: space, target: target) else { return }
+    saveRename(ticket, title: title)
+  }
+
+  private func renameTicket(space: Bool, target: String) -> RenameTicket? {
+    guard live else { return nil }
     do {
-      let ticket = try session.beginRename(space: space, target: target)
-      write { _ in try ticket.save(title: title) }
+      return try session.beginRename(space: space, target: target)
     } catch {
       message = (error as? LabError)?.userMessage ?? "Couldn’t save this change. Try again."
       refresh()
+      return nil
     }
+  }
+
+  private func saveRename(_ ticket: RenameTicket, title: String) {
+    write { _ in try ticket.save(title: title) }
   }
 
   private func persist() {

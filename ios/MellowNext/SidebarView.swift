@@ -108,7 +108,9 @@ private struct TabCommands: View {
         browser.sheet = .subfolder(item.id)
       }
     }
-    Button("Rename", systemImage: "pencil") { browser.sheet = .rename(item.id) }
+    Button("Rename", systemImage: "pencil") {
+      browser.openRename(space: false, target: item.id)
+    }
     if !item.folder {
       Button("Select tabs", systemImage: "checkmark.circle") { browser.mark(item) }
       Button(
@@ -450,7 +452,7 @@ struct SidebarView: View {
         }
         AccessControls(browser: browser)
         Button("Rename Space", systemImage: "pencil") {
-          browser.sheet = .renameSpace(browser.side.spaceId)
+          browser.openRename(space: true, target: browser.side.spaceId)
         }
         EngineChoice(
           browser: browser, action: .spaceEngine, target: browser.side.spaceId,

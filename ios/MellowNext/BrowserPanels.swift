@@ -47,8 +47,7 @@ extension Panel {
     case .position(_, let inside): inside ? "Add to folder" : "Choose position"
     case .createSpace: "New Space"
     case .createIsolated: "New isolated Space"
-    case .renameSpace: "Rename Space"
-    case .rename: "Rename"
+    case .rename(let editor): editor.space ? "Rename Space" : "Rename"
     case .settings: "Settings"
     case .history: "History"
     case .find: "Find on page"
@@ -225,8 +224,9 @@ private struct EditName: View {
     switch panel {
     case .createSpace: browser.newSpace(title)
     case .createIsolated: browser.access?.open(nil, title: title, from: browser)
-    case .renameSpace(let id): browser.rename(space: true, target: id, title: title)
-    case .rename(let id): browser.edit(.rename, id, title)
+    case .rename(let editor):
+      browser.submitRename(editor, title: title)
+      return
     case .newFolder: browser.edit(.newFolder, space, title)
     case .subfolder(let parent): browser.createFolder(title, under: parent)
     case .group(let pickup): browser.group(pickup, title: title)
@@ -260,11 +260,7 @@ private struct EditName: View {
       }
     }
     .onAppear {
-      if case .renameSpace(let id) = panel {
-        name = id == browser.side.spaceId
-          ? browser.side.spaceName : browser.side.spaces.first { $0.id == id }?.label ?? ""
-      }
-      if case .rename(let id) = panel { name = browser.side.item(id)?.title ?? "" }
+      if case .rename(let editor) = panel { name = editor.title }
       focus = true
     }
   }
@@ -849,7 +845,7 @@ struct BrowserPanels: View {
   @ViewBuilder private var bodyPanel: some View {
     switch panel {
     case .newTab, .location: Finder(browser: browser, panel: panel)
-    case .newFolder, .subfolder, .group, .createSpace, .createIsolated, .renameSpace, .rename:
+    case .newFolder, .subfolder, .group, .createSpace, .createIsolated, .rename:
       EditName(browser: browser, panel: panel)
     case .settings: PreferencesView(browser: browser, lab: lab)
     case .sync: sync
