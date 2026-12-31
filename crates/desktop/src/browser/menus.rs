@@ -1250,6 +1250,14 @@ impl Browser {
                     .danger(),
                 );
             }
+            ReturnToStart(step) => {
+                v.push(Item::new("x", "Cancel", Op::Disabled));
+                v.push(Item::new(
+                    "house",
+                    "Return to start",
+                    Op::Linked(linked::Control::ConfirmReturn(*step)),
+                ));
+            }
             DiscardComparison(reset) => {
                 v.push(Item::new("x", "Cancel", Op::Disabled));
                 v.push(
@@ -1419,6 +1427,10 @@ impl Browser {
             LeaveTestPage(_) => (
                 "Leave the test page?",
                 "You may lose edits in this pane. The other pages will stay open.",
+            ),
+            ReturnToStart(_) => (
+                "Return to the starting page?",
+                "Each pane will reopen the starting address and keep its own cookies. You may lose unsaved edits. Input stays separate until you link it again.",
             ),
             DiscardComparison(reset) => (
                 if *reset {
@@ -1660,7 +1672,7 @@ impl Browser {
             ConfirmMove(_) | ConfirmClose(_) => 370.,
             Page(link, ..) if !link.url.is_empty() => 330.,
             Protection | Destination(_) | LinkedEngines(..) | LinkedSetup(..)
-            | LeaveTestPage(_) | DiscardComparison(_) => 336.,
+            | LeaveTestPage(_) | ReturnToStart(_) | DiscardComparison(_) => 336.,
             Media(_) | Passwords(_) => 370.,
             #[cfg(any(windows, target_os = "linux"))]
             WebLinks(_) => 358.,

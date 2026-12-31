@@ -414,6 +414,26 @@ impl Network {
         Ok(())
     }
 
+    pub(in crate::page) fn load(&self, view: &WKWebView, address_str: &str) -> Option<()> {
+        let state = self.delegate.ivars();
+        if self.preparing_filters()
+            || state.failed.get()
+            || state.closed.get()
+            || !state.site.contains(address_str)
+        {
+            return None;
+        }
+        let url = NSURL::URLWithString(&NSString::from_str(address_str))?;
+        if address(&url)? != address_str {
+            return None;
+        }
+        // SAFETY: A validated web GET on this delegate’s main-thread view.
+        unsafe {
+            view.loadRequest(&NSURLRequest::requestWithURL(&url))?;
+        }
+        Some(())
+    }
+
     pub(in crate::page) fn preparing_filters(&self) -> bool {
         self.pending.is_some()
     }

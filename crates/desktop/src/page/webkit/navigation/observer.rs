@@ -6,9 +6,7 @@ use mellow_host::WebEvent;
 use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
 };
-use objc2_foundation::{
-    MainThreadMarker, NSObject, NSObjectProtocol, NSString, NSURL, NSURLRequest,
-};
+use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString};
 use objc2_web_kit::{
     WKAudiovisualMediaTypes, WKContentWorld, WKScriptMessage, WKScriptMessageHandler,
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
@@ -154,26 +152,6 @@ impl Network {
             } else {
                 self.content.removeContentRuleList(list);
             }
-        }
-        Some(())
-    }
-
-    pub(in crate::page) fn load(&self, view: &WKWebView, address_str: &str) -> Option<()> {
-        let state = self.delegate.ivars();
-        if self.preparing_filters()
-            || state.tab.is_none()
-            || state.closed.get()
-            || !state.site.contains(address_str)
-        {
-            return None;
-        }
-        let url = NSURL::URLWithString(&NSString::from_str(address_str))?;
-        if address(&url)? != address_str {
-            return None;
-        }
-        // SAFETY: A validated web GET on this tab’s main-thread view.
-        unsafe {
-            view.loadRequest(&NSURLRequest::requestWithURL(&url))?;
         }
         Some(())
     }

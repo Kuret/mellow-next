@@ -67,6 +67,7 @@ pub(super) enum Panel {
     LinkedEngines(String, String),
     LinkedSetup(String, String, Adapters),
     DiscardComparison(bool),
+    ReturnToStart(linked::ReturnStep),
     LeaveTestPage(linked::HistoryStep),
     ComparisonUnavailable,
     Keep(String),

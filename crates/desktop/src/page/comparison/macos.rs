@@ -369,6 +369,17 @@ impl NativePane {
     pub(super) fn web(&self, action: &Web) {
         match action {
             Web::Compare(q) => self.inspect(*q),
+            #[cfg(feature = "mac-webkit")]
+            Web::Load(url) if !self.embedded() => {
+                if self
+                    .network
+                    .as_ref()
+                    .and_then(|n| n.load(&self.view, url))
+                    .is_none()
+                {
+                    self.failed.store(true, Ordering::Release);
+                }
+            }
             Web::Back | Web::Forward if !self.embedded() && self.current() => {
                 // SAFETY: Stay in this view's private list. The network
                 // delegate still validates each navigation.

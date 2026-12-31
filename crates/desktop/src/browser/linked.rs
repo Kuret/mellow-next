@@ -2,8 +2,8 @@
 //! split and engine profiles remain intact until the comparison is closed.
 use super::*;
 mod inspect;
-pub(super) use mellow_desktop::page::comparison::HistoryStep;
 use mellow_desktop::page::comparison::{Comparison, PageSize, Pane};
+pub(super) use mellow_desktop::page::comparison::{HistoryStep, ReturnStep};
 use mellow_host::compare::{Key, Reason};
 
 #[derive(Clone, Copy, Debug)]
@@ -14,6 +14,8 @@ pub(super) enum Control {
     Resume,
     History(bool),
     Leave(HistoryStep),
+    Return,
+    ConfirmReturn(ReturnStep),
     Retry(usize),
     Sample,
     Reset(bool),
@@ -75,6 +77,19 @@ fn status(scene: &Comparison) -> String {
     if let Some(stop) = scene.stopped() {
         let engine = scene.panes[stop.pane].engine;
         match stop.reason {
+            Reason::Page | Reason::Paused if scene.panes.iter().any(|p| p.loading) => {
+                "Waiting for the pages to load…".into()
+            }
+            Reason::Page | Reason::Paused if !scene.can_link() && scene.return_step().is_some() => {
+                if scene.panes.iter().all(Pane::ready) {
+                    "The addresses differ. Choose Return to start to reopen the starting address in every pane.".into()
+                } else {
+                    "These pages can’t be linked. Choose Return to start. Each pane keeps its own cookies.".into()
+                }
+            }
+            Reason::Page if scene.can_link() => {
+                "The addresses match again. You can link input.".into()
+            }
             Reason::Page => "The pages went to different addresses.".into(),
             Reason::Focus => format!("{engine} focused a different control."),
             Reason::Layout => format!("The control moved or is covered in {engine}."),
@@ -221,6 +236,12 @@ impl Browser {
                 }
             }
             Control::Leave(step) => scene.travel(step),
+            Control::Return => {
+                if let Some(step) = scene.return_step() {
+                    self.popup(Panel::ReturnToStart(step), at);
+                }
+            }
+            Control::ConfirmReturn(step) => scene.return_to_start(step),
             Control::Pause => scene.separate(),
             Control::Sample => scene.toggle_sample(),
             Control::Lead { pane, was_linked } => scene.choose_leader(pane, was_linked),
@@ -466,6 +487,9 @@ impl Browser {
                 )
             })
             .child(action.bg(p.field))
+            .when(scene.return_step().is_some(), |el| {
+                el.child(self.comparison_button("house", "Return to start", Control::Return, cx))
+            })
             .child(
                 hbox()
                     .justify_center()

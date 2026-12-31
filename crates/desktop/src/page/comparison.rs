@@ -45,6 +45,13 @@ pub struct HistoryStep {
     pub edited: bool,
 }
 
+/// The confirmation covers the pages the user saw when they opened it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReturnStep {
+    comparison: Instant,
+    entries: [u64; 4],
+}
+
 pub struct Pane {
     pub engine: &'static str,
     #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
@@ -545,6 +552,48 @@ impl Comparison {
     }
     pub fn can_link(&self) -> bool {
         self.panes.iter().all(Pane::ready) && self.diverged().is_none()
+    }
+
+    pub fn return_step(&self) -> Option<ReturnStep> {
+        if self.linked()
+            || self.inspecting()
+            || self.pressed.is_some()
+            || self.engines.supports("Ladybird")
+            || self
+                .panes
+                .iter()
+                .any(|pane| pane.loading || !pane.presented())
+        {
+            return None;
+        }
+        let mut entries = [0; 4];
+        for (i, pane) in self.panes.iter().enumerate() {
+            *entries.get_mut(i)? = pane.entry;
+        }
+        Some(ReturnStep {
+            comparison: self.start,
+            entries,
+        })
+    }
+
+    /// Keep each test profile. Reissue only the starting GET, never a form,
+    /// the current leader's address or a redirect from one of the panes.
+    pub fn return_to_start(&mut self, step: ReturnStep) {
+        if self.return_step() != Some(step) {
+            return;
+        }
+        self.separate();
+        self.focus = self.leader();
+        self.pointer = None;
+        self.char_key = None;
+        self.mismatch = None;
+        for pane in &mut self.panes {
+            pane.port.reset();
+            pane.text_focus.reset();
+            pane.loading = true;
+            pane.shared = false;
+            pane.web(Web::Load(self.original.clone()));
+        }
     }
     pub fn interactive(&self, pane: usize) -> bool {
         if self.inspecting() {
@@ -1306,6 +1355,62 @@ mod tests {
             pointer: None,
         };
         (scene, hosts)
+    }
+
+    #[test]
+    fn returning_reuses_each_host_without_replaying_a_redirect_or_a_form() {
+        let (mut scene, hosts) = test_scene(true);
+        assert!(scene.return_step().is_none());
+        scene.panes[0].url = "https://example.test/receipt".into();
+        scene.panes[0].edited = true;
+        scene.panes[0].shared = false;
+        scene.panes[1].url = "https://other.test/callback".into();
+        scene.pause(1, Reason::Page);
+        assert!(!scene.can_link());
+        let stale = scene.return_step().unwrap();
+        scene.panes[1].entry += 1;
+        scene.return_to_start(stale);
+        assert!(hosts.iter().all(|h| h.take_web().is_empty()));
+        let step = scene.return_step().unwrap();
+        scene.return_to_start(step);
+        scene.return_to_start(step);
+        assert!(!scene.waiting());
+        assert!(!scene.linked());
+        assert!(scene.return_step().is_none());
+        for host in &hosts {
+            assert!(matches!(host.take_web().as_slice(),
+                [Web::Load(url)] if url == "https://example.test/"));
+        }
+        for pane in &mut scene.panes {
+            pane.url = scene.original.clone();
+            pane.loading = false;
+        }
+        scene.resume(0);
+        assert!(!scene.linked());
+        for pane in &mut scene.panes {
+            pane.shared = true;
+        }
+        assert!(scene.can_link());
+        assert!(!scene.linked());
+        scene.resume(1);
+        assert!(scene.linked());
+        assert_eq!(scene.leader(), 1);
+    }
+
+    #[test]
+    fn returning_needs_idle_live_panes() {
+        let (mut scene, _) = test_scene(true);
+        scene.separate();
+        scene.pressed = Some(0);
+        assert!(scene.return_step().is_none());
+        scene.pressed = None;
+        scene.panes[0].failed = true;
+        assert!(scene.return_step().is_none());
+        scene.panes[0].failed = false;
+        scene.panes[1].loading = true;
+        assert!(scene.return_step().is_none());
+        scene.panes[1].loading = false;
+        assert!(scene.return_step().is_some());
     }
 
     #[test]
