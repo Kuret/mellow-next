@@ -30,6 +30,7 @@ mac-webkit-tabs = [
 # A separate opt-in for disposable WebKit comparisons in the Mac app.
 mac-webkit = [
   "native-webkit", "dep:mellow-blocking",
+  "objc2-web-kit/WKHTTPCookieStore",
   "objc2-app-kit/NSApplication", "objc2-foundation/NSRunLoop", "objc2-foundation/NSDate",
   "objc2-foundation/NSStream", "objc2-foundation/NSURLResponse",
   "objc2-web-kit/WKNavigationDelegate", "objc2-web-kit/WKNavigationAction", "objc2-web-kit/WKNavigationResponse",

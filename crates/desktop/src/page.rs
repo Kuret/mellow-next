@@ -8,6 +8,8 @@ pub use apple::{Storage, check_webkit_tabs};
 pub use apple_cleanup::remove_named;
 #[cfg(not(all(target_os = "macos", feature = "mac-webkit-tabs")))]
 pub use mellow_host::SiteData as Storage;
+#[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+pub use webkit::cookies::finish_cookie_writes;
 
 #[cfg(any(test, all(target_os = "macos", feature = "mac-webkit-tabs")))]
 mod native;

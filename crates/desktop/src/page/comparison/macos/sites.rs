@@ -6,6 +6,7 @@ use super::{
     WKWebsiteDataStore, navigation::Network,
 };
 use crate::engine_check::{restart::Check, storage::Visit};
+use crate::page::webkit::cookies::{Watch, finish_cookie_writes};
 use mellow_probe::Probe;
 use objc2::{MainThreadOnly, rc::autoreleasepool};
 use objc2_app_kit::NSApplication;
@@ -171,6 +172,7 @@ fn worker_run(stores: &Stores, port: u16) -> Result<()> {
     let (_runtime, site) = serve(port)?;
     autoreleasepool(|_| -> Result<()> {
         let saved = [stores.open(0)?, stores.open(1)?, stores.open(2)?];
+        let _watches = saved.each_ref().map(|store| Watch::new(stores.mtm, store));
         for (i, store) in saved.iter().enumerate() {
             visit(stores.mtm, &site, store, i as u8, Visit::Fresh, i == 0)?;
         }
@@ -191,7 +193,11 @@ fn worker_run(stores: &Stores, port: u16) -> Result<()> {
         }
         Ok(())
     })?;
-    stores.expect([true; 3])
+    stores.expect([true; 3])?;
+    if !finish_cookie_writes() {
+        return Err("WebKit sent no cookie change notification.");
+    }
+    Ok(())
 }
 
 fn reopen(stores: &Stores, port: u16) -> Result<()> {

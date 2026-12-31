@@ -1,6 +1,8 @@
 //! Shared WebKit platform code. A tab and a linked comparison each
 //! own a delegate, view configuration and navigation policy.
 #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
+pub(super) mod cookies;
+#[cfg(all(target_os = "macos", feature = "mac-webkit"))]
 pub(super) mod navigation;
 #[cfg(any(test, all(target_os = "macos", feature = "mac-webkit")))]
 mod policy;

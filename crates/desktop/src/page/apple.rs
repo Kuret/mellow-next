@@ -2,6 +2,7 @@
 //! the AppKit thread, including the last reference after a Space is locked.
 mod tab;
 pub(super) use super::apple_cleanup::available;
+use super::webkit::cookies::Watch;
 use anyhow::{Result, ensure};
 use mellow_host::SiteData;
 use mellow_sites::{Lease, Store};
@@ -23,6 +24,7 @@ pub struct Storage {
 }
 
 pub struct Partition {
+    _watch: Option<Watch>,
     pub data: Retained<WKWebsiteDataStore>,
     _lease: Option<Lease>,
 }
@@ -72,6 +74,7 @@ impl Storage {
                 "WebKit couldn’t open this Space’s site data."
             );
             Partition {
+                _watch: Some(Watch::new(mtm, &data)),
                 data,
                 _lease: Some(lease),
             }
@@ -82,7 +85,11 @@ impl Storage {
                 unsafe { !data.isPersistent() && data.identifier().is_none() },
                 "WebKit couldn’t open temporary site data."
             );
-            Partition { data, _lease: None }
+            Partition {
+                _watch: None,
+                data,
+                _lease: None,
+            }
         };
         let shared = Rc::new(partition);
         self.native = Some(shared.clone());

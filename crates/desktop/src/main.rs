@@ -280,6 +280,8 @@ fn run() -> Result<()> {
                     let result = result.clone();
                     async move {
                         mellow_host::wait_for_renderers(Duration::from_secs(8));
+                        #[cfg(feature = "mac-webkit-tabs")]
+                        mellow_desktop::page::finish_cookie_writes();
                         if let Some(error) = result.take() {
                             report(&error);
                             std::process::exit(1);
