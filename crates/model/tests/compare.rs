@@ -83,42 +83,76 @@ fn reject(mut m: Model, pair: Comparison) {
 #[test]
 fn new_engine_edits_keep_a_legacy_choice_even_in_a_join_checkpoint() {
     use serde_json::{from_value, to_value};
-    for engine in [Engine::Ladybird, Engine::ChromiumUblock] {
-        let (mut model, mut pair) = initial();
-        pair.engine = engine;
-        let tab = pair.copy;
-        let comparison = Command::Compare(pair);
-        let json = to_value(&comparison).unwrap();
-        assert_eq!(json["Compare"]["engine"], "Chromium");
-        assert_eq!(from_value::<Command>(json).unwrap(), comparison);
-        model.apply(Id::new_v4(), &comparison).unwrap();
-        let change = Command::Engine {
-            target: Target::Global,
-            prior: HOME,
-            requested: Some(engine),
-        };
-        let mut json = to_value(&change).unwrap();
-        assert_eq!(json["Engine"]["requested"], "Chromium");
-        assert_eq!(from_value::<Command>(json.clone()).unwrap(), change);
-        json["Engine"]["adapter"] = "UnknownFutureChoice".into();
+    let engine = Engine::Ladybird;
+    let (mut model, mut pair) = initial();
+    pair.engine = engine;
+    let tab = pair.copy;
+    let comparison = Command::Compare(pair);
+    let json = to_value(&comparison).unwrap();
+    assert_eq!(json["Compare"]["engine"], "Chromium");
+    assert_eq!(from_value::<Command>(json).unwrap(), comparison);
+    model.apply(Id::new_v4(), &comparison).unwrap();
+    let change = Command::Engine {
+        target: Target::Global,
+        prior: HOME,
+        requested: Some(engine),
+    };
+    let mut json = to_value(&change).unwrap();
+    assert_eq!(json["Engine"]["requested"], "Chromium");
+    assert_eq!(from_value::<Command>(json.clone()).unwrap(), change);
+    json["Engine"]["adapter"] = "UnknownFutureChoice".into();
+    assert!(matches!(
+        from_value::<Command>(json).unwrap(),
+        Command::Engine {
+            requested: Some(Engine::Chromium),
+            ..
+        }
+    ));
+    model.apply(Id::new_v4(), &change).unwrap();
+    let checkpoint = to_value(&model).unwrap();
+    assert_eq!(checkpoint["global"]["value"], "Chromium");
+    assert_eq!(
+        checkpoint["nodes"][tab.to_string()]["item"]["Tab"]["engine"]["value"],
+        "Chromium"
+    );
+    let joined = from_value::<Model>(checkpoint).unwrap();
+    assert_eq!(joined, model);
+    assert_eq!(joined.requested(tab), Some(engine));
+    model.validate().unwrap();
+}
+
+// Recorded with the last build that had two Chromium engines.
+#[test]
+fn the_former_second_chromium_choice_loads_as_chromium() {
+    use serde_json::{Value, from_value, to_string};
+    let recorded: Value = serde_json::from_str(include_str!("data/chromium-ubo.json")).unwrap();
+    assert!(recorded.to_string().contains("ChromiumUblock"));
+    let model: Model = from_value(recorded["checkpoint"].clone()).unwrap();
+    model.validate().unwrap();
+    assert_eq!(model.global.value, Some(Engine::Chromium));
+    assert_eq!(model.spaces[&HOME].engine.value, Some(Engine::Chromium));
+    let copy = Id::from_u128(20);
+    assert_eq!(
+        model.tab(copy).unwrap().engine.value,
+        Some(Engine::Chromium)
+    );
+    // The next write is what both this build and older ones call Chromium.
+    let next = to_string(&model).unwrap();
+    assert!(!next.contains("adapter"));
+    assert_eq!(serde_json::from_str::<Model>(&next).unwrap(), model);
+    for command in recorded["commands"].as_array().unwrap() {
+        let command: Command = from_value(command.clone()).unwrap();
         assert!(matches!(
-            from_value::<Command>(json).unwrap(),
-            Command::Engine {
+            &command,
+            Command::Compare(Comparison {
+                engine: Engine::Chromium,
+                ..
+            }) | Command::Engine {
                 requested: Some(Engine::Chromium),
                 ..
             }
         ));
-        model.apply(Id::new_v4(), &change).unwrap();
-        let checkpoint = to_value(&model).unwrap();
-        assert_eq!(checkpoint["global"]["value"], "Chromium");
-        assert_eq!(
-            checkpoint["nodes"][tab.to_string()]["item"]["Tab"]["engine"]["value"],
-            "Chromium"
-        );
-        let joined = from_value::<Model>(checkpoint).unwrap();
-        assert_eq!(joined, model);
-        assert_eq!(joined.requested(tab), Some(engine));
-        model.validate().unwrap();
+        assert!(!to_string(&command).unwrap().contains("adapter"));
     }
 }
 

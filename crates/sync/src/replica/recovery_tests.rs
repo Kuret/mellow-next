@@ -670,3 +670,53 @@ fn reconnect_preserves_a_new_local_navigation_before_a_late_close() {
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].url, "https://sample.test/during-replay");
 }
+
+/// Written by the last build that had a second Chromium engine: a
+/// checkpoint, confirmed and unsent edits, and a closed tab, all naming it.
+#[test]
+fn a_database_naming_the_former_chromium_engine_still_opens() {
+    use mellow_model::{Engine, Target};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("replica.sqlite");
+    let recorded = include_bytes!("recovery_tests/chromium-ubo.sqlite");
+    std::fs::write(&path, recorded).unwrap();
+    let id = Id::from_u128;
+    let binding = Binding {
+        stream: Stream {
+            server: id(1),
+            scope: id(2),
+            epoch: id(3),
+        },
+        device: id(4),
+    };
+    let open = || Replica::open(&path, binding, Key::decode(&"A".repeat(43)).unwrap()).unwrap();
+    let mut replica = open();
+    assert_eq!(
+        (replica.applied(), replica.pending_count().unwrap()),
+        (6, 3)
+    );
+    let chromium = Some(Engine::Chromium);
+    let model = replica.view().unwrap();
+    assert_eq!(model.global.value, chromium);
+    assert_eq!(model.spaces[&HOME].engine.value, chromium);
+    assert_eq!(model.requested(id(20)), chromium);
+    let closed = replica.read_local::<Vec<ClosedTab>>(CLOSED).unwrap();
+    assert!(closed.iter().any(|tab| tab.engine == chromium));
+    // The unsent edits keep their recorded bytes. A peer accepts them.
+    for (index, envelope) in replica.pending().unwrap().into_iter().enumerate() {
+        let seq = 7 + index as Seq;
+        replica.receive(Entry { seq, envelope }).unwrap();
+    }
+    let prior = replica.view().unwrap().global.revision;
+    replica
+        .local(Command::Engine {
+            target: Target::Global,
+            prior,
+            requested: Some(Engine::Gecko),
+        })
+        .unwrap();
+    let expected = replica.snapshot().unwrap();
+    replica.checkpoint().unwrap();
+    drop(replica);
+    assert_eq!(open().view(), Some(expected.as_ref()));
+}

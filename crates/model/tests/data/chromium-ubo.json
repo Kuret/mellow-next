@@ -1,0 +1,140 @@
+{
+ "checkpoint": {
+  "global": {
+   "value": "Chromium",
+   "revision": "98863028-3c38-4096-94ea-bf05f5b4e080",
+   "adapter": "ChromiumUblock"
+  },
+  "essentials": [],
+  "spaces": {
+   "00000000-0000-0000-0000-000000000000": {
+    "name": {
+     "value": "Personal",
+     "revision": "00000000-0000-0000-0000-000000000000"
+    },
+    "engine": {
+     "value": "Chromium",
+     "revision": "0b228dad-3a5d-4051-ad15-4879791f6914",
+     "adapter": "ChromiumUblock"
+    },
+    "roots": [
+     "00000000-0000-0000-0000-00000000000a",
+     "00000000-0000-0000-0000-000000000014"
+    ],
+    "recovered": []
+   }
+  },
+  "space_order": [],
+  "protected": [],
+  "nodes": {
+   "00000000-0000-0000-0000-00000000000a": {
+    "title": {
+     "value": "Shortlist",
+     "revision": "c6099e5c-b730-48e6-936b-3940d6c6b825"
+    },
+    "parent": {
+     "value": {
+      "Root": "00000000-0000-0000-0000-000000000000"
+     },
+     "revision": "c6099e5c-b730-48e6-936b-3940d6c6b825"
+    },
+    "item": {
+     "Tab": {
+      "page_title": null,
+      "renamed": false,
+      "url": {
+       "value": "https://sample.test/",
+       "revision": "c6099e5c-b730-48e6-936b-3940d6c6b825"
+      },
+      "engine": {
+       "value": null,
+       "revision": "c6099e5c-b730-48e6-936b-3940d6c6b825"
+      }
+     }
+    }
+   },
+   "00000000-0000-0000-0000-000000000014": {
+    "title": {
+     "value": "Shortlist",
+     "revision": "e16f378a-3050-4362-8922-b31ba936c940"
+    },
+    "parent": {
+     "value": {
+      "Root": "00000000-0000-0000-0000-000000000000"
+     },
+     "revision": "e16f378a-3050-4362-8922-b31ba936c940"
+    },
+    "item": {
+     "Tab": {
+      "page_title": null,
+      "renamed": false,
+      "url": {
+       "value": "https://sample.test/",
+       "revision": "e16f378a-3050-4362-8922-b31ba936c940"
+      },
+      "engine": {
+       "value": "Chromium",
+       "revision": "e16f378a-3050-4362-8922-b31ba936c940",
+       "adapter": "ChromiumUblock"
+      }
+     }
+    }
+   }
+  },
+  "grids": {
+   "00000000-0000-0000-0000-000000000015": {
+    "space": "00000000-0000-0000-0000-000000000000",
+    "revision": "e16f378a-3050-4362-8922-b31ba936c940",
+    "tree": {
+     "Split": {
+      "divider": "00000000-0000-0000-0000-000000000016",
+      "axis": "Horizontal",
+      "first_percent": 50,
+      "first": {
+       "Tab": {
+        "pane": "00000000-0000-0000-0000-000000000017",
+        "tab": "00000000-0000-0000-0000-00000000000a"
+       }
+      },
+      "second": {
+       "Tab": {
+        "pane": "00000000-0000-0000-0000-000000000018",
+        "tab": "00000000-0000-0000-0000-000000000014"
+       }
+      }
+     }
+    }
+   }
+  },
+  "closed": [
+   "00000000-0000-0000-0000-00000000001e",
+   "00000000-0000-0000-0000-00000000001f"
+  ]
+ },
+ "commands": [
+  {
+   "Compare": {
+    "source": "00000000-0000-0000-0000-00000000000a",
+    "navigation": "c6099e5c-b730-48e6-936b-3940d6c6b825",
+    "space": "00000000-0000-0000-0000-000000000000",
+    "copy": "00000000-0000-0000-0000-000000000014",
+    "engine": "Chromium",
+    "adapter": "ChromiumUblock",
+    "grid": "00000000-0000-0000-0000-000000000015",
+    "prior": null,
+    "divider": "00000000-0000-0000-0000-000000000016",
+    "original_pane": "00000000-0000-0000-0000-000000000017",
+    "new_pane": "00000000-0000-0000-0000-000000000018",
+    "axis": "Horizontal"
+   }
+  },
+  {
+   "Engine": {
+    "target": "Global",
+    "prior": "00000000-0000-0000-0000-000000000000",
+    "requested": "Chromium",
+    "adapter": "ChromiumUblock"
+   }
+  }
+ ]
+}

@@ -6,7 +6,6 @@ pub enum Engine {
     Chromium,
     WebKit,
     Ladybird,
-    ChromiumUblock,
 }
 
 impl Engine {
@@ -16,20 +15,13 @@ impl Engine {
             Self::Chromium => "Chromium",
             Self::WebKit => "WebKit",
             Self::Ladybird => "Ladybird",
-            Self::ChromiumUblock => "Chromium + uBO",
         }
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        [
-            Self::Gecko,
-            Self::Chromium,
-            Self::WebKit,
-            Self::Ladybird,
-            Self::ChromiumUblock,
-        ]
-        .into_iter()
-        .find(|engine| engine.name() == name)
+        [Self::Gecko, Self::Chromium, Self::WebKit, Self::Ladybird]
+            .into_iter()
+            .find(|engine| engine.name() == name)
     }
 }
 

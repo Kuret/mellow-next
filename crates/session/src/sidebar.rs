@@ -266,7 +266,7 @@ fn next(current: Option<Engine>) -> Option<Engine> {
         None => Some(Engine::Chromium),
         Some(Engine::Chromium) => Some(Engine::Gecko),
         Some(Engine::Gecko) => Some(Engine::WebKit),
-        Some(Engine::WebKit | Engine::Ladybird | Engine::ChromiumUblock) => None,
+        Some(Engine::WebKit | Engine::Ladybird) => None,
     }
 }
 

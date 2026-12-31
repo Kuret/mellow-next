@@ -1,6 +1,8 @@
 //! An unknown Engine stops older clients' entire tab stream. Keep the
 //! original keys and revisions in edits, undo records and join checkpoints.
 //! Previous clients see Chromium. New readers prefer a recognized adapter.
+//! Builds with two Chromium engines wrote the second one as Chromium with a
+//! `ChromiumUblock` adapter. It now reads as an unknown one, so Chromium.
 use super::Engine;
 use crate::{Field, Revision};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -8,7 +10,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[derive(Serialize, Deserialize)]
 enum Specific {
     Ladybird,
-    ChromiumUblock,
     #[serde(other)]
     Unknown,
 }
@@ -16,7 +17,6 @@ enum Specific {
 fn encode(value: Option<Engine>) -> (Option<Engine>, Option<Specific>) {
     match value {
         Some(Engine::Ladybird) => (Some(Engine::Chromium), Some(Specific::Ladybird)),
-        Some(Engine::ChromiumUblock) => (Some(Engine::Chromium), Some(Specific::ChromiumUblock)),
         _ => (value, None),
     }
 }
@@ -24,7 +24,6 @@ fn encode(value: Option<Engine>) -> (Option<Engine>, Option<Specific>) {
 fn decode(value: Option<Engine>, adapter: Option<Specific>) -> Option<Engine> {
     match (value, adapter) {
         (Some(Engine::Chromium), Some(Specific::Ladybird)) => Some(Engine::Ladybird),
-        (Some(Engine::Chromium), Some(Specific::ChromiumUblock)) => Some(Engine::ChromiumUblock),
         _ => value,
     }
 }

@@ -667,7 +667,7 @@ mod tests {
     #[test]
     fn a_reopened_split_keeps_the_windows_engine_on_either_peer() {
         restore_on_linked_device(false, "Ladybird");
-        restore_on_linked_device(true, "Chromium + uBO");
+        restore_on_linked_device(true, "Ladybird");
     }
 
     fn restore_on_linked_device(remote: bool, engine: &str) {

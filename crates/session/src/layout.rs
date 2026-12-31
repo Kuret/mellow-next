@@ -382,9 +382,9 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let s = Session::desktop(d.path(), None).unwrap();
         let a = s.open_url("".into(), "https://lake.test/".into()).unwrap();
-        s.perform(Action::GlobalEngine, "".into(), "Chromium + uBO".into())
+        s.perform(Action::GlobalEngine, "".into(), "Chromium".into())
             .unwrap();
-        assert_eq!(s.sidebar().rows[0].requested, "Chromium + uBO");
+        assert_eq!(s.sidebar().rows[0].requested, "Chromium");
         let b = s
             .compare_tab(a.id, a.navigation_id, "Ladybird".into(), false)
             .unwrap();
@@ -397,7 +397,7 @@ mod tests {
         let s = Session::desktop(d.path(), None).unwrap();
         s.reopen("".into()).unwrap();
         assert_eq!(s.sidebar().rows[1].tab_engine, "Ladybird");
-        assert_eq!(s.sidebar().rows[0].requested, "Chromium + uBO");
+        assert_eq!(s.sidebar().rows[0].requested, "Chromium");
     }
 
     #[test]
