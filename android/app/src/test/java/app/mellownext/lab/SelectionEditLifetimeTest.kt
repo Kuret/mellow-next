@@ -71,6 +71,93 @@ class SelectionEditLifetimeTest {
     }
 
     @Test
+    fun finishingSavesMenuMovesToASpaceAndInAndOutOfEssentials() = window { finish ->
+        val space = side.spaceId
+        val other = core.createSpace("Travel")
+        val (left, right, added, removed) = openTabs("left", "right", "added", "removed")
+        core.splitTabs(left.id, right.id, false)
+        core.relocate(removed.id, DropTarget.ESSENTIALS, "")
+        observe()
+
+        move(checkNotNull(side.item(left.id)), space, DropTarget.SPACE, other)
+        move(checkNotNull(side.item(added.id)), space, DropTarget.ESSENTIALS)
+        move(checkNotNull(side.item(removed.id)), space, DropTarget.SPACE, space)
+        assertNotNull(core.layout(left.id))
+        finish()
+
+        assertEquals(listOf(left.id), core.workspace(other).rows.map { it.id })
+        assertEquals(listOf(right.id, removed.id), core.workspace(space).rows.map { it.id })
+        assertEquals(listOf(added.id), core.sidebar().essentials.map { it.id })
+        assertNull(core.layout(left.id))
+        assertNull(core.layout(right.id))
+    }
+
+    @Test
+    fun finishingRejectsMenuMovesIfTheirSourcesMoved() = window { finish ->
+        val space = side.spaceId
+        val other = core.createSpace("Travel")
+        val folder = core.folderWithTabs(space, "", "Reading", emptyList())
+        val (away, added, removed) = openTabs("away", "added", "removed")
+        core.relocate(removed.id, DropTarget.ESSENTIALS, "")
+        observe()
+
+        move(away, space, DropTarget.SPACE, other)
+        move(added, space, DropTarget.ESSENTIALS)
+        move(checkNotNull(side.item(removed.id)), space, DropTarget.SPACE, space)
+        core.relocate(away.id, DropTarget.INSIDE, folder)
+        core.relocate(added.id, DropTarget.INSIDE, folder)
+        core.relocate(removed.id, DropTarget.SPACE, other)
+        finish()
+
+        val inside = core.workspace(space).rows.filter { it.parentId == folder }
+        assertEquals(listOf(away.id, added.id), inside.map { it.id })
+        assertEquals(listOf(removed.id), core.workspace(other).rows.map { it.id })
+        assertTrue(core.sidebar().essentials.isEmpty())
+    }
+
+    @Test
+    fun aMenuMoveCannotLeaveALockedOrDifferentSpace() = window { finish ->
+        val space = side.spaceId
+        val other = core.createSpace("Travel")
+        val (tab) = openTabs("tab")
+        move(tab, other, DropTarget.ESSENTIALS)
+        drain()
+        assertEquals(listOf(tab.id), core.workspace(space).rows.map { it.id })
+
+        move(tab, space, DropTarget.SPACE, other)
+        core.lock()
+        finish()
+        core.unlock()
+
+        assertEquals(listOf(tab.id), core.workspace(space).rows.map { it.id })
+        assertTrue(core.workspace(other).rows.isEmpty())
+        assertTrue(core.sidebar().essentials.isEmpty())
+    }
+
+    @Test
+    fun aMenuMoveKeepsTheSelectedAndMarkedTabs() = window {
+        val space = side.spaceId
+        val (kept, moved) = openTabs("kept", "moved")
+        select(kept.id)
+        drain()
+        toggleMark(kept.id)
+        move(moved, space, DropTarget.ESSENTIALS)
+        drain()
+
+        assertEquals(listOf(moved.id), side.essentials.map { it.id })
+        assertEquals(kept.id, selected)
+        assertEquals(setOf(kept.id), selection.ids)
+
+        // Moving the selected page takes the sidebar along, as before.
+        val other = core.createSpace("Travel")
+        observe()
+        move(checkNotNull(side.item(kept.id)), space, DropTarget.SPACE, other)
+        drain()
+        assertEquals(other, side.spaceId)
+        assertEquals(kept.id, selected)
+    }
+
+    @Test
     fun aQueuedRowMoveInvalidatesTheEntireLaterBatch() = window { finish ->
         val space = side.spaceId
         val other = core.createSpace("Travel")

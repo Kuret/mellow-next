@@ -1428,6 +1428,12 @@ internal class BrowserState(
         acceptPlacement(WindowEdit.PlaceRow(space, item.id, item.positionId, placement, anchor))
     }
 
+    // Menu moves keep the marked tabs and folded folders. observe() follows the selected page.
+    fun move(item: Row, space: String, placement: DropTarget, anchor: String = "") {
+        dismiss()
+        accept(WindowEdit.PlaceRow(space, item.id, item.positionId, placement, anchor))
+    }
+
     fun mutate(block: Session.() -> Unit) {
         dismiss()
         queue { withContext(io) { core.block() } }

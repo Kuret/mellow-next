@@ -540,10 +540,10 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Option(R.drawable.ic_arrow_down, "Choose position…") {
                         state.show(Card.Position, id)
                     }
-                    Option(R.drawable.ic_corner_left_up, "Top level of ${side.spaceName}") {
-                        state.mutate { relocate(id, DropTarget.SPACE, side.spaceId) }
-                    }
                     if (item != null) {
+                        Option(R.drawable.ic_corner_left_up, "Top level of ${side.spaceName}") {
+                            state.move(item, side.spaceId, DropTarget.SPACE, side.spaceId)
+                        }
                         val folders =
                             remember(item, side.rows) {
                                 val excluded = side.descendants(item)
@@ -559,9 +559,9 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     }
                     Divider()
                     side.spaces.forEachIndexed { index, space ->
-                        if (space.id != side.spaceId)
+                        if (item != null && space.id != side.spaceId)
                             Option(marker(index), space.name) {
-                                state.mutate { relocate(id, DropTarget.SPACE, space.id) }
+                                state.move(item, side.spaceId, DropTarget.SPACE, space.id)
                             }
                     }
                     if (item?.folder == false) {
@@ -964,13 +964,8 @@ private fun TabActions(state: BrowserState, id: String) {
                 R.drawable.ic_layout_grid,
                 if (tile) "Remove from Essentials" else "Add to Essentials",
             ) {
-                state.mutate {
-                    relocate(
-                        id,
-                        if (tile) DropTarget.SPACE else DropTarget.ESSENTIALS,
-                        side.spaceId,
-                    )
-                }
+                if (tile) state.move(item, side.spaceId, DropTarget.SPACE, side.spaceId)
+                else state.move(item, side.spaceId, DropTarget.ESSENTIALS)
             }
         }
         if (item.folder)

@@ -1695,6 +1695,44 @@ class MobileWindowTest {
         }
 
     @Test
+    fun menuMovesRejectATabThatMovedWhileTheMenuWasOpen() = window {
+        val space = side.spaceId
+        val folder = side.rows.single { it.title == "Inspiration" }.id
+        val paper = side.rows.single { it.title == "The Paris Review" }.id
+        val docs = side.rows.single { it.title == "Firefox Source Docs" }.id
+        val tile = side.essentials.first().id
+        val travel = side.spaces.single { it.name == "Travel" }.id
+        fun choose(id: String, card: Card, option: String, change: () -> Unit) {
+            compose.runOnIdle { show(card, id) }
+            compose.onNodeWithText(option).performScrollTo()
+            compose.runOnIdle { change() }
+            compose.onNodeWithText(option).performClick()
+            compose.runOnIdle {
+                runBlocking { drain() }
+                assertNotNull(message)
+                assertNull(sheet)
+                message = null
+            }
+        }
+
+        choose(paper, Card.Tab, "Add to Essentials") {
+            core.relocate(paper, DropTarget.INSIDE, folder)
+        }
+        choose(docs, Card.Move, "Travel") { core.relocate(docs, DropTarget.INSIDE, folder) }
+        choose(paper, Card.Move, "Top level of ${side.spaceName}") {
+            core.relocate(paper, DropTarget.AFTER, docs)
+        }
+        choose(tile, Card.Tab, "Remove from Essentials") {
+            core.relocate(tile, DropTarget.SPACE, travel)
+        }
+
+        val rows = core.workspace(space).rows
+        assertEquals(folder, rows.single { it.id == paper }.parentId)
+        assertEquals(folder, rows.single { it.id == docs }.parentId)
+        assertEquals(listOf(tile), core.workspace(travel).rows.map { it.id })
+    }
+
+    @Test
     fun updateEntryOnlyAppearsInADirectReleaseBuild() = window {
         compose.runOnIdle { show(Card.Settings) }
         val entry = compose.onNodeWithText("Browser updates")
