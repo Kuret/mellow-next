@@ -103,6 +103,19 @@ async function call(){
 }
 addEventListener('keydown',e=>{if(e.key==="Enter"&&!e.ctrlKey&&!e.metaKey){e.preventDefault();call()}})
 </script>"""
+PICKER = """<!doctype html><title>Picker target</title>
+<style>body{margin:0;background:#1470d0}
+#target{position:absolute;background:#d06a10;left:30px;top:50px;width:312px;height:135px}</style>
+<div id=target></div>
+<script>
+const element = document.getElementById("target");
+const timer = setInterval(() => {
+    if (getComputedStyle(element).display === "none") {
+        clearInterval(timer);
+        document.title = "Target hidden";
+    }
+}, 50);
+</script>"""
 JOURNAL = f"""<!doctype html>
 <title>Lake journal</title>
 <link rel="icon" type="image/png" href="/mark.png">
@@ -699,6 +712,8 @@ def site(
                 "/practice": PRACTICE,
                 "/another": CHANGED,
                 "/call": CALL,
+                "/picker": PICKER,
+                "/neighbor": PICKER.replace("Picker target", "Neighbor").replace("1470d0", PLUM),
                 "/lake": JOURNAL,
                 "/lake?west": JOURNAL.replace("Lake journal", "West shore"),
                 "/ridge": RIDGE,
@@ -3136,12 +3151,91 @@ def shell_environment(base, ladybird):
     return shell
 
 
+def exercise_ubo_picker(window, send, base, visits):
+    # Match the 720x900 viewport in host/tests/web.rs::apply_picker. The
+    # right pane ends seven pixels inside the window, below the same inset.
+    rect = window.get()["rect"]
+    right = rect["width"] - 7 - 720
+    origin = rect["x"] + right
+
+    def move(x, y):
+        send(f"move {origin + x} {7 + y} {2 * rect['width']} {rect['height']}")
+
+    def click(x, y):
+        move(x, y)
+        send("press")
+        send("release")
+
+    def grab(x, y, w, h):
+        geometry = f"{origin + x},{7 + y} {w}x{h}"
+        return checked("grim", "-g", geometry, "-t", "ppm", "-").split(b"\n", 3)[3]
+
+    # Different loopback hosts keep the cosmetic rule local to its site.
+    key("t", value=base + "/picker")
+    window.title("Picker target · Mellow Next")
+    key("t", value=base.replace("127.0.0.1", "localhost") + "/neighbor")
+    window.title("Neighbor · Mellow Next")
+    key("s", shift=True, value="Picker target")
+    window.pixel(PLUM, x=650)
+    window.pixel("d06a10", x=320, y=117)
+    window.pixel("d06a10", x=right + 85, y=117)
+    click(400, 200)
+    window.title("Picker target · Mellow Next")
+
+    def neighbor():
+        return grab(-710, 15, 690, 870)
+
+    before = neighbor()
+
+    def tools():
+        # Both compact and expanded popups have the same five icons.
+        red = grab(460, 260, 260, 140)[::3]
+        for y in range(140):
+            row = red[y * 260:(y + 1) * 260]
+            if row[10] > 160 and all(
+                min(row[x - 10:x + 11]) < 70 for x in (33, 83, 134, 185, 235)
+            ):
+                return 260 + y
+
+    key("t", value="> open ublock origin")
+    y = wait_for(tools, seconds=15)
+    assert neighbor() == before
+    click(543, y)
+
+    # The dimmed picker can paint before it starts accepting motion.
+    x = 100
+
+    def highlighted():
+        nonlocal x
+        x = 100 if x == 180 else x + 1
+        move(x, 100)
+        corner = grab(15, 20, 1, 1)
+        return 50 < corner[2] < 170 and corner[0] < 30 and grab(85, 110, 1, 1)[0] > 125
+
+    wait("picker highlight", highlighted)
+    assert neighbor() == before
+    click(116, 110)
+    wait(
+        "Create button",
+        lambda: grab(340, 740, 1, 1)[0] > 230 and grab(654, 824, 1, 1)[0] < 80,
+    )
+    click(682, 832)
+    window.title("Target hidden · Mellow Next")
+    window.pixel("1470d0", x=right + 85, y=117)
+    assert neighbor() == before
+    assert visits["/neighbor"] == visits["/picker"] == 1, visits
+    print("The uBlock Origin picker hid the selected element. The other pane stayed unchanged.")
+
+
 def exercise_pointer(
     root, mixed, links=False, fullscreen=False, groups=False, undo_on_peer=False, linked=False,
-    stale_move=False,
+    stale_move=False, picker=False,
     three=False, four=False, webkit=False, ladybird=False, retry_pane=None, history=False,
 ):
     width = 1820 if four else 1430 if three else WIDTH
+    # Default sidebar, two panes, divider and outer inset.
+    if picker:
+        width = 232 + 2 * 720 + 6 + 7
     binary = ROOT / "target/debug/examples/smoke-pointer"
     if not binary.is_file():
         raise SystemExit(
@@ -3156,7 +3250,7 @@ def exercise_pointer(
     )
     with (
         server(leave_page=change, webkit=webkit) as (base, visits, requests),
-        private_display(root, 2, width) as (start, db),
+        private_display(root, 2, width, height=914 if picker else 760) as (start, db),
     ):
         pointer = start("pointer", binary, root, stdin=sp.PIPE)
         wait(
@@ -3203,6 +3297,9 @@ def exercise_pointer(
         left, right = (Window(client, width) for client in clients)
         time.sleep(0.35)
         left.focus()
+        if picker:
+            default_engine(True)
+            return exercise_ubo_picker(left, send, base, visits)
         if mixed or webkit:
             default_engine(mixed, webkit=webkit)
         if three or four:
@@ -8212,6 +8309,9 @@ if __name__ == "__main__":
         "--links", action="store_true", help="open page links in two live windows"
     )
     mode.add_argument(
+        "--ubo-picker", action="store_true", help="Gecko split-pane picker"
+    )
+    mode.add_argument(
         "--organize", action="store_true", help="drag tabs in two live windows"
     )
     mode.add_argument(
@@ -8389,7 +8489,10 @@ if __name__ == "__main__":
         cli.error("Use scripts/ladybird-window.sh to include Ladybird.")
     if (args.webkit or args.three_engines or args.four_engines) and not os.getenv("MELLOW_WEBKIT"):
         raise SystemExit("Set MELLOW_WEBKIT to the WebKitGTK helper.")
-    if (args.mixed or args.profile_rollback or args.linked or args.linked_history or args.retry_pane or args.three_engines or args.four_engines) and not (
+    if (
+        args.mixed or args.ubo_picker or args.profile_rollback or args.linked
+        or args.linked_history or args.retry_pane or args.three_engines or args.four_engines
+    ) and not (
         os.getenv("MELLOW_GECKO") or (BIN / "gecko/firefox").is_file()
     ):
         raise SystemExit("Set MELLOW_GECKO to the private Gecko renderer.")
@@ -8406,6 +8509,7 @@ if __name__ == "__main__":
             if args.link or args.change_server
             else partial(
                 exercise_pointer,
+                picker=args.ubo_picker,
                 links=args.links,
                 fullscreen=args.fullscreen,
                 groups=args.groups,
@@ -8420,6 +8524,7 @@ if __name__ == "__main__":
                 ladybird=args.ladybird,
             )
             if args.organize
+            or args.ubo_picker
             or args.links
             or args.fullscreen
             or args.groups
