@@ -89,7 +89,7 @@ private struct TestPage: UIViewRepresentable {
 
     func webView(
       _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
       let url = navigationAction.request.url
       decisionHandler(url == allowed || url?.absoluteString == "about:blank" ? .allow : .cancel)
