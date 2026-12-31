@@ -4,7 +4,16 @@ use mellow_host::{ComparisonPort, compare::*};
 use std::collections::VecDeque;
 
 fn chromium(url: &str) -> Result<Tab> {
-    let host = mellow_host::compare_chromium(url.into(), Size::new(720, 460))?;
+    let launch = mellow_host::compare_chromium;
+    // The full-extension check also installs stock CEF in the sandbox
+    // to check profile separation. Pick the requested engine explicitly.
+    #[cfg(all(feature = "extension-tests", any(target_os = "linux", windows)))]
+    let launch = if env::var_os("MELLOW_CEF_UBO").is_some() {
+        mellow_host::compare_chromium_ubo
+    } else {
+        launch
+    };
+    let host = launch(url.into(), Size::new(720, 460))?;
     assert!(!host.can_inspect());
     assert!(!host.can_request_capture());
     Ok(Tab { host, seen: vec![] })

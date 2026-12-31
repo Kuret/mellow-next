@@ -7,6 +7,9 @@ helper=$(realpath -e "${MELLOW_CEF_UBO:-target/cef-ubo/bundle/mellowcef}")
 test -x "$helper"
 bundle=$(dirname "$helper")
 test -f "$bundle/mellow-ublock/manifest.json"
+stock=$(realpath -e "${MELLOW_CEF_OSR:-target/cef/debug/mellowcef}")
+test -x "$stock"
+test "$stock" != "$helper"
 testbin=$(
     cargo test -p mellow-host --locked --test web --features extension-tests \
         --no-run --message-format=json-render-diagnostics \
@@ -15,7 +18,9 @@ testbin=$(
 test -x "$testbin"
 # The second mount simulates extracting the next release in a new directory.
 fixtures=(--ro-bind "$bundle" /tmp/new-engine
-    --setenv MELLOW_CEF_REPLACEMENT /tmp/new-engine/mellowcef)
+    --setenv MELLOW_CEF_REPLACEMENT /tmp/new-engine/mellowcef
+    --ro-bind "$(dirname "$stock")" "$(dirname "$stock")"
+    --setenv MELLOW_CEF_OSR "$stock")
 suites=(chromium_ubo)
 if [[ -n ${MELLOW_GECKO:-} ]]; then
     gecko=$(realpath -e "$MELLOW_GECKO")
