@@ -287,9 +287,11 @@ class EngineFallback(unittest.TestCase):
             "This preference follows the tab to your other devices.",
             "",
         ):
-            with self.subTest(words):
-                with self.assertRaisesRegex(AssertionError, "did not show Gecko as the requested engine"):
-                    self.run_engines(words)
+            with (
+                self.subTest(words),
+                self.assertRaisesRegex(AssertionError, "did not show Gecko as the requested engine"),
+            ):
+                self.run_engines(words)
 
 
 if __name__ == "__main__":

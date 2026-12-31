@@ -206,7 +206,7 @@ def exercise(root, article, focus, title, key, finder, trace, panel, *, rotated=
             focus(closer)
             press("ctrl+shift+Page_Down", "ctrl+1")
             shown(closer, "Harbor")
-            wait_for(lambda: sum(n == number for n, _ in loads) >= 3, seconds=30)
+            wait_for(lambda page=number: sum(n == page for n, _ in loads) >= 3, seconds=30)
             press("ctrl+w")
             phone("gone Voyage")
             for index in range(3):
@@ -236,7 +236,7 @@ def exercise(root, article, focus, title, key, finder, trace, panel, *, rotated=
                 confirmed(root, edit, count)
             fetches = sum(n == number for n, _ in loads)
             assert fetches == 3, loads
-            row = dict(swift_offline=offline, operations=count, page_requests=fetches)
+            row = {"swift_offline": offline, "operations": count, "page_requests": fetches}
             if rotated:
                 row["rotated"] = True
             readings.append(row)
@@ -269,7 +269,7 @@ def engines(base, loads, phone, focus, press, shown, settled, panel):
         press("ctrl+2")
         shown(index, "Compass")
         try:
-            wait_for(lambda: len(seen()) > index, seconds=45)
+            wait_for(lambda i=index: len(seen()) > i, seconds=45)
         except TimeoutError:
             raise AssertionError("No page request", index, seen())
         assert seen() == expected[: index + 1], (index, seen())
@@ -293,4 +293,9 @@ def engines(base, loads, phone, focus, press, shown, settled, panel):
     phone("check-engine Compass Gecko")
     settled()
     assert seen() == expected, seen()
-    return dict(engine_preference="Gecko", page_engines=seen(), fallback_requested="Gecko", operations=17)
+    return {
+        "engine_preference": "Gecko",
+        "page_engines": seen(),
+        "fallback_requested": "Gecko",
+        "operations": 17,
+    }
