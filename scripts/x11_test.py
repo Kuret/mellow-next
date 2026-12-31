@@ -545,6 +545,14 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             key("Escape")
             choose(1)
             wait_for(lambda: read_title() == title)
+            previous = visits.copy()
+            key("ctrl+e")
+            choose(5)
+            choose(1)
+            wait_for(lambda: read_title().startswith(b"Compare engines"), 12)
+            checks["check_fresh_comparison"](visits, previous)
+            key("Escape")
+            wait_for(lambda: read_title() == title)
             print(
                 "Compared Chromium and Gecko through a hover, click, drag, scroll, mismatch and independent input."
             )

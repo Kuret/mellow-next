@@ -393,17 +393,20 @@ def site(
             if self.path.startswith("/observe/"):
                 visits[self.path] += 1
                 self.send_response(204)
-                # An independent login per engine. No script can copy this
-                # cookie, and both must still be present after Return to start.
+                # Each engine gets a session cookie and a longer-lived one.
+                # Return to start keeps both. A new comparison must get neither.
                 if comparison_sessions:
                     event = re.fullmatch(r"/observe/([01])/(click|ready)", self.path)
                     if event:
                         lane, action = event.groups()
+                        session, remember = f"test_session={lane}", f"test_remember={lane}"
                         if action == "click":
-                            self.send_header(
-                                "Set-Cookie", f"test_session={lane}; HttpOnly; Path=/; SameSite=Lax"
-                            )
-                        elif self.headers.get("Cookie") == f"test_session={lane}":
+                            flags = "HttpOnly; Path=/; SameSite=Lax"
+                            self.send_header("Set-Cookie", f"{session}; {flags}")
+                            self.send_header("Set-Cookie", f"{remember}; Max-Age=3600; {flags}")
+                        elif not (cookies := self.headers.get("Cookie")):
+                            visits[f"/observe/{lane}/signed-out"] += 1
+                        elif set(cookies.split("; ")) == {session, remember}:
                             visits[f"/observe/{lane}/signed-in"] += 1
                 self.end_headers()
                 return
@@ -2657,6 +2660,19 @@ def choose_pair():
         comparison_item(5)
 
 
+def check_fresh_comparison(visits, previous):
+    # Count the new requests, not the initial signed-out pages from the
+    # original tab or the previous comparison. Keep cookie values out of logs.
+    def both_signed_out():
+        return all(
+            visits[path] == previous[path] + 1
+            for path in ("/observe/0/signed-out", "/observe/1/signed-out")
+        )
+
+    wait_for(both_signed_out, 25)
+    assert visits["/compare"] == previous["/compare"] + 2
+
+
 def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, history=None):
     bounds = left.get()["rect"]
     height = bounds["height"]
@@ -2775,6 +2791,13 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             )
             checked("wtype", "-k", "Escape", "-s", "160")
             comparison_item(1)
+            left.title(title)
+            previous = visits.copy()
+            choose_pair()
+            comparison_item(2 if mixed else 1)
+            left.title("Compare engines · Mellow Next")
+            check_fresh_comparison(visits, previous)
+            checked("wtype", "-k", "Escape")
             left.title(title)
             right.focus()
             key("1")
