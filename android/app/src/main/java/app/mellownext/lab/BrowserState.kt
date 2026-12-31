@@ -58,6 +58,11 @@ internal enum class Card {
     KeepSites,
 }
 
+// A fresh identity for each opening, even if the target and title are unchanged.
+internal class RenameDraft(private var ticket: RenameTicket?) {
+    fun take() = ticket.also { ticket = null }
+}
+
 internal data class Sheet(
     val card: Card,
     val id: String = "",
@@ -71,6 +76,7 @@ internal data class Sheet(
     // The ordinary Space where New tab was opened. The page behind the sheet
     // can take the sidebar to another Space before the address is submitted.
     val space: String? = null,
+    val rename: RenameDraft? = null,
 )
 
 internal data class EngineRequest(
@@ -179,6 +185,7 @@ internal class BrowserState(
     var sheet: Sheet?
         get() = shownSheet
         set(value) {
+            if (shownSheet?.rename !== value?.rename) shownSheet?.rename?.take()?.close()
             shownSheet = value
             sheetChanges++
         }
@@ -745,6 +752,7 @@ internal class BrowserState(
         if (!reviewing) {
             current?.links?.reset()
             if (kind == Card.Tab && id in selection.ids) showSelection()
+            else if (kind == Card.Rename || kind == Card.RenameSpace) showRename(kind, id)
             else sheet = Sheet(kind, id, hint, space = newTabSpace(kind))
         }
     }
@@ -1461,17 +1469,50 @@ internal class BrowserState(
         rename(id, title, isSpace = true)
     }
 
-    private fun rename(id: String, title: String, isSpace: Boolean) {
-        if (!active || detached() || side.locked) return
-        val edit =
-            try {
-                WindowEdit.Rename(core, id, title, isSpace)
-            } catch (e: LabException) {
-                message = e.message ?: "Couldn’t save this edit."
-                observe()
-                return
-            }
-        accept(edit) { if (!isSpace) update() }
+    private fun beginRename(id: String, isSpace: Boolean): RenameTicket? {
+        if (!active || detached() || side.locked) return null
+        return try {
+            core.beginRename(isSpace, id)
+        } catch (e: LabException) {
+            dismiss()
+            message = e.message ?: "Couldn’t save this edit."
+            observe()
+            null
+        }
+    }
+
+    private fun showRename(kind: Card, id: String) {
+        if (!foreground) return
+        val isSpace = kind == Card.RenameSpace
+        val ticket = beginRename(id, isSpace) ?: return
+        // Refresh after taking the ticket so the field never starts from an older sidebar.
+        observe()
+        val name =
+            if (isSpace) side.spaces.firstOrNull { it.id == id }?.name else side.item(id)?.title
+        if (name == null) {
+            ticket.close()
+            dismiss()
+            return
+        }
+        sheet = Sheet(kind, id, name, rename = RenameDraft(ticket))
+    }
+
+    fun submitRename(editor: Sheet, title: String) {
+        if (sheet !== editor || !foreground) return
+        if (!active || detached() || side.locked) return dismiss()
+        val ticket = editor.rename?.take() ?: return
+        dismiss()
+        rename(editor.id, title, editor.card == Card.RenameSpace, ticket)
+    }
+
+    private fun rename(
+        id: String,
+        title: String,
+        isSpace: Boolean,
+        ticket: RenameTicket? = beginRename(id, isSpace),
+    ) {
+        if (ticket == null) return
+        accept(WindowEdit.Rename(ticket, id, title)) { if (!isSpace) update() }
     }
 
     fun comparison(id: String): Engine? {

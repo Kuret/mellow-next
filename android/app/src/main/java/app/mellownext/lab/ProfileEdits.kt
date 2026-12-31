@@ -109,12 +109,16 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
     }
 
     class Rename(
-        core: Session,
+        private val ticket: RenameTicket,
         private val id: String,
         private val title: String,
-        isSpace: Boolean = false,
     ) : WindowEdit() {
-        private val ticket = core.beginRename(isSpace, id)
+        constructor(
+            core: Session,
+            id: String,
+            title: String,
+            isSpace: Boolean = false,
+        ) : this(core.beginRename(isSpace, id), id, title)
 
         override fun write(core: Session): String {
             ticket.use { it.save(title) }

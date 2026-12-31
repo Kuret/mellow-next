@@ -26,7 +26,6 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.mellownext.core.Action
 import app.mellownext.core.Recent
 import app.mellownext.core.SavedTab
 import app.mellownext.core.address
@@ -110,8 +109,8 @@ internal fun BrowserState.suggestions(
                 when (sheet.card) {
                     Card.NewSpace -> createSpace(query)
                     Card.NewFolder -> createFolder(sheet.id, query, sheet.batch?.tabs.orEmpty())
-                    Card.RenameSpace -> renameSpace(sheet.id, query)
-                    Card.Rename -> action(Action.RENAME, sheet.id, query)
+                    Card.RenameSpace,
+                    Card.Rename -> submitRename(sheet, query)
                     else -> Unit
                 }
             }
@@ -316,8 +315,6 @@ internal fun MobileFinder(
                 sheet.hint.ifEmpty {
                     state.tabs[sheet.id]?.url ?: state.side.item(sheet.id)?.url.orEmpty()
                 }
-            Card.Rename -> state.side.item(sheet.id)?.title.orEmpty()
-            Card.RenameSpace -> state.side.spaceName
             else -> sheet.hint
         }
     val hint =

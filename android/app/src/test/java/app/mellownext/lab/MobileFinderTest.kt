@@ -57,6 +57,71 @@ class MobileFinderTest {
     }
 
     @Test
+    fun renameKeepsTheOpeningRevisionUntilTheUserReopensTheField() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val profiles = BrowserProfiles(activity.get().applicationContext, testStore())
+        profiles.open().use { core ->
+            val home = core.sidebar().spaceId
+            val tab = core.openUrl(home, "https://rename.test/").id
+            val folderId = core.perform(Action.NEW_FOLDER, "", "Folder")
+            val state = BrowserState(core, profiles = false)
+            state.profileEdits = profiles.edits
+            try {
+                activity.get().setContent {
+                    MellowTheme("Mist") {
+                        Surface { state.sheet?.let { MobileFinder(state, it) } }
+                    }
+                }
+                val field = compose.onNode(hasSetTextAction())
+                fun checkRename(card: Card, id: String) {
+                    fun change(name: String) {
+                        if (card == Card.RenameSpace) core.renameSpace(id, name)
+                        else core.perform(Action.RENAME, id, name)
+                    }
+                    fun name() =
+                        if (card == Card.RenameSpace) core.sidebar().spaceName
+                        else core.sidebar().item(id)?.title
+
+                    compose.runOnIdle {
+                        change("Original")
+                        state.show(card, id)
+                    }
+                    field.assertIsFocused().assertTextContains("Original")
+                    field.performTextReplacement("Draft")
+                    compose.runOnIdle {
+                        change("Peer")
+                        state.observe()
+                    }
+                    field.assertIsFocused().assertTextContains("Draft")
+                    field.performImeAction()
+                    compose.runOnIdle {
+                        runBlocking { state.drain() }
+                        assertNull(state.sheet)
+                        assertEquals("Peer", name())
+                        assertNotNull(state.message)
+                        state.message = null
+                        state.show(card, id)
+                    }
+                    field.assertIsFocused().assertTextContains("Peer")
+                    field.performTextReplacement("Retry")
+                    field.performImeAction()
+                    compose.runOnIdle {
+                        runBlocking { state.drain() }
+                        assertEquals("Retry", name())
+                        assertNull(state.message)
+                    }
+                }
+                checkRename(Card.Rename, tab)
+                checkRename(Card.Rename, folderId)
+                checkRename(Card.RenameSpace, home)
+            } finally {
+                activity.pause().stop().destroy()
+                state.close()
+            }
+        }
+    }
+
+    @Test
     fun highlightFollowsTabAcrossReorder() {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         Session.open(folder.newFolder().path, null).use { core ->
@@ -181,7 +246,9 @@ class MobileFinderTest {
                 }
             try {
                 activity.get().setContent {
-                    MellowTheme("Mist") { Surface { MobileFinder(state, Sheet(Card.Position, source)) } }
+                    MellowTheme("Mist") {
+                        Surface { MobileFinder(state, Sheet(Card.Position, source)) }
+                    }
                 }
                 val field = compose.onNode(hasSetTextAction())
                 field.performTextInput("docs")
