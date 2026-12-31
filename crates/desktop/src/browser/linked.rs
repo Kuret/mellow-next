@@ -289,8 +289,17 @@ impl Browser {
         } else {
             format!("Lead with {}", pane.engine)
         };
+        // A pause between pointer down and up must not turn a leader
+        // change into a request to resume input on diverging pages.
+        let control = if pane.failed {
+            "comparison-retry"
+        } else if scene.linked() {
+            "comparison-engine"
+        } else {
+            "comparison-relink"
+        };
         let mut row = vbox()
-            .id(("comparison-engine", i))
+            .id((control, i))
             .role(Role::Button)
             .aria_label(title)
             .w_full()

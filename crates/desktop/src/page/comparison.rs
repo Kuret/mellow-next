@@ -588,7 +588,13 @@ impl Comparison {
         self.replay.separate();
     }
     pub fn resume(&mut self, leader: usize) {
-        if self.inspecting() || self.pressed.is_some() || !self.can_link() {
+        // A release can be waiting on the other panes after the physical
+        // button is up. Switching leaders would discard it with the probes.
+        if self.inspecting()
+            || self.pressed.is_some()
+            || !self.can_link()
+            || self.linked() && !self.replay.settled()
+        {
             return;
         }
         self.pause(self.leader(), Reason::Paused);
@@ -1524,6 +1530,63 @@ mod tests {
                 reason: Reason::Page,
             })
         );
+    }
+
+    #[test]
+    fn leader_switch_preserves_a_released_click_with_pending_probes() {
+        use mellow_host::compare::{Purpose, Reply, Sample, Target};
+
+        let (mut scene, hosts) = test_scene(true);
+        let at = scene.panes[0].bounds.center();
+        scene.press(0, at);
+        scene.release(at);
+        assert!(scene.pressed.is_none());
+        assert!(!scene.replay.settled());
+
+        scene.resume(1);
+        assert_eq!(scene.leader(), 0);
+        assert!(scene.linked());
+
+        for purpose in [Purpose::Press, Purpose::Release] {
+            for (pane, host) in hosts.iter().enumerate() {
+                let sent = host.take_web();
+                let probe = match (purpose, sent.as_slice()) {
+                    (Purpose::Press, [Web::Compare(probe)]) => probe,
+                    (Purpose::Release, [Web::Click { down: true, .. }, Web::Compare(probe)]) => {
+                        probe
+                    }
+                    _ => panic!("unexpected delivery in pane {pane}: {sent:?}"),
+                };
+                assert_eq!(probe.purpose, purpose);
+                let reply = Reply::Hit {
+                    id: probe.id,
+                    result: Ok(Sample {
+                        at: probe.at,
+                        target: Target {
+                            page: [1, 2],
+                            node: [3, 4],
+                            focus: [5, 6],
+                            within: probe.at,
+                            offset: 0,
+                            anchor: None,
+                            outer: None,
+                        },
+                    }),
+                };
+                let now = scene.now();
+                let commands = scene.replay.answer(now, pane, reply);
+                scene.apply(commands);
+            }
+        }
+        for host in &hosts {
+            assert!(matches!(
+                host.take_web().as_slice(),
+                [Web::Click { down: false, .. }]
+            ));
+        }
+        assert!(scene.replay.settled());
+        scene.resume(1);
+        assert_eq!(scene.leader(), 1);
     }
 
     #[test]
