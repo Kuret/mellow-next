@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build Mellow Checks and run its UI tests on one installed iPhone simulator.
-# Needs an Apple Silicon Mac. Keep this compatible with the system's Bash 3.2.
+# Keep this compatible with the system's Bash 3.2.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -8,7 +8,6 @@ export PATH="$HOME/.cargo/bin:$PATH"
 unset CARGO_TARGET_DIR CARGO_BUILD_TARGET
 export CARGO_INCREMENTAL=0
 
-triple=aarch64-apple-ios-sim
 out="$PWD/target/ios-simulator"
 
 fail() {
@@ -33,7 +32,7 @@ prepare() {
     --component clippy --target "$triple" --no-self-update
 }
 
-# Print the ID and name of one iPhone. Use the newest runtime that
+# Print the ID and name of one iPhone Simulator. Use the newest runtime that
 # the selected SDK supports. Never create a device or download a runtime.
 pick() {
   xcrun simctl list devices available --json | python3 -c '
@@ -68,7 +67,7 @@ xcode() {
     -project ios/MellowNext.xcodeproj -scheme MellowSiteChecks -configuration SiteCheck \
     -destination "platform=iOS Simulator,id=$udid" -destination-timeout 120 \
     -derivedDataPath "$out/DerivedData" \
-    ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+    ARCHS="$arch" ONLY_ACTIVE_ARCH=YES
 }
 
 run_tests() {
@@ -86,7 +85,13 @@ case "$action" in
   prepare | build | test | all) ;;
   *) fail "Usage: $0 [prepare|build|test|all]" ;;
 esac
-[[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || fail "Use an Apple Silicon Mac."
+[[ $(uname -s) == Darwin ]] || fail "Run this script on a Mac."
+arch=$(uname -m)
+case "$arch" in
+  arm64) triple=aarch64-apple-ios-sim ;;
+  x86_64) triple=x86_64-apple-ios ;;
+  *) fail "Unsupported Mac processor $arch" ;;
+esac
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
 # A substitution inside read would hide a failed lookup.
 device=$(pick)

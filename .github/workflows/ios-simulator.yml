@@ -3,6 +3,12 @@ name: iOS Simulator checks
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      architecture:
+        description: Mac processor
+        type: choice
+        options: [Apple Silicon, Intel]
+        default: Apple Silicon
 
 permissions:
   contents: read
@@ -15,8 +21,8 @@ jobs:
   site-checks:
     name: MellowSiteChecks on one iPhone simulator
     if: github.event.repository.private == false
-    # The standard ARM64 runner. The large and xlarge labels are always billed.
-    runs-on: macos-26
+    # Keep both choices on standard hosted runners.
+    runs-on: ${{ inputs.architecture == 'Intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 75
     env:
       CARGO_BUILD_JOBS: "3"
