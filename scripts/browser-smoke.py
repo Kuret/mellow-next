@@ -2218,7 +2218,7 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
         assert not notice()
         assert visits == {"/lake": 2, "/ridge": 2}, visits
         print(
-            "The open Move to menu kept the new split intact. Reopening the menu let the tab move."
+            "The open Move to menu left the new split intact. Reopening the menu let the tab move."
         )
         return
 
@@ -8352,7 +8352,7 @@ def exercise_engine_inheritance(root, _mixed):
         right.title(west)
         settled(2, 3)
         print(
-            "Chromium is the global default and Gecko the Space default. One tab's Chromium override ran beside its Gecko neighbor in both windows."
+            "Chromium is the global default and Gecko the Space default. One tab with a Chromium override sat beside its Gecko neighbor in both windows."
         )
 
         # Each choice restarts only the tab it names. The peer's copy of
@@ -8455,7 +8455,7 @@ def exercise_engine_inheritance(root, _mixed):
         panes(left, GECKO, GECKO)
         settled(4, 11)
         print(
-            "After a restart each tab opened once in its inherited engine. The moved tab then followed a new global default."
+            "After a restart, each tab opened once in its inherited engine. The moved tab then followed a new global default."
         )
 
 
@@ -8488,7 +8488,7 @@ if __name__ == "__main__":
         "--links", action="store_true", help="open page links in two live windows"
     )
     mode.add_argument(
-        "--ubo-picker", action="store_true", help="Gecko split-pane picker"
+        "--ubo-picker", action="store_true", help="hide an element with the uBlock Origin picker in a Gecko split pane"
     )
     mode.add_argument(
         "--organize", action="store_true", help="drag tabs in two live windows"
@@ -8648,7 +8648,7 @@ if __name__ == "__main__":
     cli.add_argument(
         "--stale-move",
         action="store_true",
-        help="check that an open Move to menu respects a new split on another device",
+        help="check that an open Move to menu cannot break a new split from another device",
     )
     args = cli.parse_args()
     if args.undo_on_peer and not args.groups:
