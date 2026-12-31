@@ -15,6 +15,24 @@ use std::{
 
 const TIMEOUT: Duration = Duration::from_secs(12);
 
+// Keep only known protocol error codes. A WebDriver message or stack trace
+// can contain arbitrary page text, input or an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rejected {
+    Timeout,
+    WindowClosed,
+    Action,
+    Other,
+}
+
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "WebDriver {self:?}")
+    }
+}
+
+impl std::error::Error for Rejected {}
+
 struct Server(Child);
 
 impl Drop for Server {
@@ -120,7 +138,15 @@ fn response(reader: &mut impl BufRead, limit: usize) -> Result<Value> {
     let mut headers = (&mut *reader).take(8192);
     let mut line = String::new();
     headers.read_line(&mut line)?;
-    ensure!(line == "HTTP/1.1 200 OK\r\n");
+    let ok = line == "HTTP/1.1 200 OK\r\n";
+    if !ok {
+        let code = line
+            .strip_prefix("HTTP/1.1 ")
+            .and_then(|s| s.split_once(' '))
+            .context("status")?
+            .0;
+        ensure!(code.len() == 3 && (400..600).contains(&code.parse::<u16>()?));
+    }
     let mut length = None;
     loop {
         line.clear();
@@ -140,13 +166,26 @@ fn response(reader: &mut impl BufRead, limit: usize) -> Result<Value> {
     let mut bytes = vec![0; count];
     reader.read_exact(&mut bytes)?;
     let mut reply: Value = serde_json::from_slice(&bytes)?;
-    Ok(reply.get_mut("value").context("value")?.take())
+    let value = reply.get_mut("value").context("value")?.take();
+    if !ok {
+        return Err(match value["error"].as_str().context("driver error")? {
+            "timeout" => Rejected::Timeout,
+            "no such window" => Rejected::WindowClosed,
+            "move target out of bounds" | "element not interactable" | "unexpected alert open" => {
+                Rejected::Action
+            }
+            _ => Rejected::Other,
+        }
+        .into());
+    }
+    Ok(value)
 }
 
 pub struct Driver {
     pipe: BufReader<TcpStream>,
     port: u16,
     path: String,
+    window: String,
     _server: Server,
 }
 
@@ -164,13 +203,14 @@ impl Driver {
             pipe: BufReader::new(stream),
             port,
             path: "/session".into(),
+            window: String::new(),
             _server: server,
         };
         let session = driver.post(
             "",
             json!({"capabilities":{"alwaysMatch":{
                 "pageLoadStrategy":"eager","unhandledPromptBehavior":"dismiss",
-                "timeouts":{"pageLoad":9000,"script":3000,"implicit":0}
+                "timeouts":{"pageLoad":2500,"script":3000,"implicit":0}
             }}}),
         )?;
         driver.pipe.get_mut().set_read_timeout(Some(TIMEOUT))?;
@@ -183,6 +223,12 @@ impl Driver {
         );
         driver.path.push('/');
         driver.path.push_str(id);
+        driver.window = driver
+            .get("/window")?
+            .as_str()
+            .context("window")?
+            .to_owned();
+        ensure!(!driver.window.is_empty());
         Ok(driver)
     }
 
@@ -216,6 +262,33 @@ impl Driver {
         self.send("DELETE", "/actions", &[])?;
         Ok(())
     }
+
+    /// Only the window created with the session may send or receive input.
+    /// Close popups and reselect that original window before taking a frame.
+    pub fn close_popups(&mut self) -> Result<bool> {
+        let handles = self.get("/window/handles")?;
+        let handles = handles.as_array().context("windows")?;
+        ensure!(handles.iter().any(|h| h == &self.window) && handles.len() <= 8);
+        if handles.len() == 1 {
+            return Ok(false);
+        }
+        for handle in handles {
+            let handle = handle.as_str().context("window")?;
+            if handle == self.window {
+                continue;
+            }
+            let closed = self
+                .post("/window", json!({"handle":handle}))
+                .and_then(|_| self.send("DELETE", "/window", &[]));
+            if let Err(error) = closed
+                && error.downcast_ref::<Rejected>() != Some(&Rejected::WindowClosed)
+            {
+                return Err(error);
+            }
+        }
+        self.post("/window", json!({"handle":self.window}))?;
+        Ok(true)
+    }
     pub fn close(mut self) {
         let _ = self
             .pipe
@@ -240,6 +313,20 @@ mod tests {
             assert!(port(bad).is_err());
         }
     }
+    #[test]
+    fn a_rejected_command_leaves_the_next_response_readable() {
+        let body = r#"{"value":{"error":"timeout","message":"private page text"}}"#;
+        let replies = format!(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\n\r\n{body}HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{{\"value\":2}}",
+            body.len()
+        );
+        let mut stream = replies.as_bytes();
+        let error = response(&mut stream, 200).unwrap_err();
+        assert_eq!(error.downcast_ref::<Rejected>(), Some(&Rejected::Timeout));
+        assert!(!format!("{error:#}").contains("private"));
+        assert_eq!(response(&mut stream, 11).unwrap(), json!(2));
+    }
+
     #[test]
     fn read_one_bounded_response_at_a_time() {
         let ok = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"value\":2}";

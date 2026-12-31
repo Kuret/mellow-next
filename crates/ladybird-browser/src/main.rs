@@ -7,7 +7,7 @@ mod input;
 mod pixels;
 
 use anyhow::{Context, Result, ensure};
-use driver::Driver;
+use driver::{Driver, Rejected};
 use mellow_surface::{Control, Input, Packet, Size, WebAction, WebEvent, unsafe_text, web_url};
 use serde_json::json;
 use std::{
@@ -78,6 +78,7 @@ struct View {
     location: Location,
     last: Option<String>,
     frozen: bool,
+    waiting: Option<Instant>,
 }
 
 impl View {
@@ -96,6 +97,20 @@ impl View {
     fn navigate(&mut self, action: WebAction) -> Result<()> {
         self.input.release(&mut self.driver)?;
         self.location.loading(true)?;
+        self.waiting = None;
+        self.last = None;
+        match self.send_navigation(action) {
+            Err(error) if error.downcast_ref::<Rejected>() == Some(&Rejected::Timeout) => {
+                // The driver stopped waiting for DOMContentLoaded. The engine
+                // can still finish the request, so resume painting and pulses.
+                self.waiting = Some(Instant::now() + Duration::from_secs(30));
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    fn send_navigation(&mut self, action: WebAction) -> Result<()> {
         let old = &mut self.location;
         match action {
             WebAction::Load(url) => {
@@ -122,7 +137,6 @@ impl View {
             }
             _ => unreachable!(),
         }
-        self.last = None;
         if let Some(url) = self.driver.get("/url")?.as_str().filter(|s| web_url(s))
             && old.url == url
         {
@@ -139,10 +153,20 @@ impl View {
     fn paint(&mut self) -> Result<()> {
         // The stock driver enables popups. Never leave a second page running
         // unseen, nor switch Mellow to a page that opened its own window.
-        let handles = self.driver.get("/window/handles")?;
-        ensure!(handles.as_array().is_some_and(|x| x.len() == 1));
+        if self.driver.close_popups()? {
+            event(WebEvent::Refused)?;
+        }
         let before = self.driver.get("/url")?;
         let url = before.as_str().context("address")?;
+        if let Some(until) = self.waiting {
+            if self.location.url.is_empty() && url == "about:blank" && Instant::now() < until {
+                return Ok(());
+            }
+            if self.location.url != url || Instant::now() >= until {
+                self.waiting = None;
+                self.location.loading(false)?;
+            }
+        }
         ensure!(web_url(url));
         let title = self.driver.get("/title")?;
         let picture = self.driver.get("/screenshot")?;
@@ -223,6 +247,7 @@ fn run() -> Result<()> {
         location: Location::default(),
         last: None,
         frozen: false,
+        waiting: None,
     };
     view.resize(size)?;
     view.navigate(WebAction::Load(url))?;
@@ -244,7 +269,14 @@ fn run() -> Result<()> {
                     }
                     active = Instant::now() + Duration::from_millis(750);
                 }
-                view.control(command)?;
+                if let Err(error) = view.control(command) {
+                    if error.downcast_ref::<Rejected>() != Some(&Rejected::Action) {
+                        return Err(error);
+                    }
+                    view.driver.release()?;
+                    view.input = input::Input::default();
+                    event(WebEvent::InputInterrupted)?;
+                }
             }
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => (),
