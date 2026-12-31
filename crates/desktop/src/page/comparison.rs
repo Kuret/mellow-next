@@ -587,6 +587,13 @@ impl Comparison {
         self.pause(self.leader(), Reason::Paused);
         self.replay.separate();
     }
+    pub fn choose_leader(&mut self, pane: usize, was_linked: bool) {
+        // The last painted row can still receive a click after a mismatch.
+        if self.linked() == was_linked {
+            self.resume(pane);
+        }
+    }
+
     pub fn resume(&mut self, leader: usize) {
         // A release can be waiting on the other panes after the physical
         // button is up. Switching leaders would discard it with the probes.
@@ -1533,6 +1540,20 @@ mod tests {
     }
 
     #[test]
+    fn a_leader_click_before_a_mismatch_cannot_resume_input() {
+        let (mut scene, _) = test_scene(true);
+        assert!(scene.linked());
+        scene.pause(1, Reason::Control);
+        assert!(scene.can_link());
+        scene.choose_leader(1, true);
+        assert_eq!(scene.stopped().unwrap().reason, Reason::Control);
+        assert_eq!(scene.leader(), 0);
+        scene.choose_leader(1, false);
+        assert!(scene.linked());
+        assert_eq!(scene.leader(), 1);
+    }
+
+    #[test]
     fn leader_switch_preserves_a_released_click_with_pending_probes() {
         use mellow_host::compare::{Purpose, Reply, Sample, Target};
 
@@ -1704,5 +1725,110 @@ mod tests {
                 assert!(host.take_inputs().is_empty());
             }
         }
+    }
+
+    #[test]
+    fn leader_guard_clears_after_hover_wheel_keyboard_and_timeout() {
+        use mellow_host::compare::{Probe, Reply, Sample, Target};
+
+        // Answer the outstanding probe in the leader, then in the follower.
+        fn confirm(scene: &mut Comparison, hosts: &[RecordedHost; 2]) -> usize {
+            let mut answered = 0;
+            let leader = scene.leader();
+            for pane in [leader, 1 - leader] {
+                let probe: Option<Probe> =
+                    hosts[pane].take_web().iter().find_map(|sent| match sent {
+                        Web::Compare(probe) => Some(*probe),
+                        _ => None,
+                    });
+                let Some(probe) = probe else { continue };
+                let reply = Reply::Hit {
+                    id: probe.id,
+                    result: Ok(Sample {
+                        at: probe.at,
+                        target: Target {
+                            page: [1, 2],
+                            node: [3, 4],
+                            focus: [5, 6],
+                            within: probe.at,
+                            offset: 0,
+                            anchor: None,
+                            outer: None,
+                        },
+                    }),
+                };
+                let now = scene.now();
+                let commands = scene.replay.answer(now, pane, reply);
+                scene.apply(commands);
+                answered += 1;
+            }
+            answered
+        }
+        // What poll() does once the clock has moved on.
+        fn later(scene: &mut Comparison, ms: u64) {
+            scene.start = scene.start.checked_sub(Duration::from_millis(ms)).unwrap();
+            let commands = scene.replay.tick(scene.now());
+            scene.apply(commands);
+        }
+        fn refused(scene: &mut Comparison) {
+            let leader = scene.leader();
+            assert!(!scene.replay.settled());
+            scene.resume(1 - leader);
+            assert_eq!(scene.leader(), leader);
+            assert!(scene.linked());
+        }
+
+        let (mut scene, hosts) = test_scene(true);
+        let at = scene.panes[0].bounds.center();
+
+        // A hover probe is outstanding while the pointer crosses the page.
+        scene.motion(at);
+        refused(&mut scene);
+        assert_eq!(confirm(&mut scene, &hosts), 2);
+        assert!(scene.replay.settled());
+
+        // A wheel holds the guard through both scroll corrections.
+        scene.scroll(0, at, 0, 80);
+        refused(&mut scene);
+        assert_eq!(confirm(&mut scene, &hosts), 2);
+        refused(&mut scene);
+        later(&mut scene, 300);
+        refused(&mut scene);
+        assert_eq!(confirm(&mut scene, &hosts), 2);
+        refused(&mut scene);
+        later(&mut scene, 250);
+        assert_eq!(confirm(&mut scene, &hosts), 2);
+        assert!(scene.replay.settled());
+        assert!(scene.linked());
+
+        // A navigation key waits for both pages like a click.
+        scene.navigate_key(Key::Tab);
+        refused(&mut scene);
+        assert_eq!(confirm(&mut scene, &hosts), 2);
+        assert!(scene.replay.settled());
+
+        // With everything answered the leader changes at once.
+        scene.resume(1);
+        assert_eq!(scene.leader(), 1);
+        assert!(scene.linked());
+        for host in &hosts {
+            host.take_web();
+        }
+
+        // A page that never answers ends the guard with the replay.
+        let at = scene.panes[1].bounds.center();
+        scene.motion(at);
+        refused(&mut scene);
+        later(&mut scene, 700);
+        assert_eq!(
+            scene.stopped(),
+            Some(Stopped {
+                pane: 1,
+                reason: Reason::Timeout,
+            })
+        );
+        scene.resume(0);
+        assert!(scene.linked());
+        assert_eq!(scene.leader(), 0);
     }
 }

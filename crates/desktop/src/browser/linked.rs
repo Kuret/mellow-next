@@ -9,7 +9,7 @@ use mellow_host::compare::{Key, Reason};
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Control {
     Pause,
-    Lead(usize),
+    Lead { pane: usize, was_linked: bool },
     Select(usize),
     Resume,
     History(bool),
@@ -223,7 +223,7 @@ impl Browser {
             Control::Leave(step) => scene.travel(step),
             Control::Pause => scene.separate(),
             Control::Sample => scene.toggle_sample(),
-            Control::Lead(i) => scene.resume(i),
+            Control::Lead { pane, was_linked } => scene.choose_leader(pane, was_linked),
             Control::Select(i) => scene.select_pane(i),
             Control::Resume => scene.resume(scene.leader()),
             Control::Retry(i) => scene.retry_failed(i, cx),
@@ -326,7 +326,10 @@ impl Browser {
         let command = if pane.failed {
             Some(Control::Retry(i))
         } else if scene.can_link() && (!scene.linked() || !leading) {
-            Some(Control::Lead(i))
+            Some(Control::Lead {
+                pane: i,
+                was_linked: scene.linked(),
+            })
         } else {
             None
         };
@@ -678,8 +681,15 @@ impl Browser {
                     // A mismatch may arrive between pointer down and up.
                     if select {
                         this.run(Op::Linked(Control::Select(i)), w, cx);
-                    } else if this.linked.as_deref().is_some_and(Comparison::linked) {
-                        this.run(Op::Linked(Control::Lead(i)), w, cx);
+                    } else {
+                        this.run(
+                            Op::Linked(Control::Lead {
+                                pane: i,
+                                was_linked: true,
+                            }),
+                            w,
+                            cx,
+                        );
                     }
                 }));
         } else {
