@@ -2083,7 +2083,7 @@ def exercise_fullscreen(
     print("A remote navigation and close each ended full screen. The other pane stayed loaded.")
 
 
-def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
+def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_move=False):
     rect = left.get()["rect"]
     color = GECKO if mixed else BLUE
 
@@ -2130,6 +2130,82 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer):
             checked("wtype", "-k", "Escape", "-s", "140")
         send("release")
         time.sleep(0.32)
+
+    if stale_move:
+        lake, ridge = "Lake journal · Mellow Next", "Marble Ridge · Mellow Next"
+
+        def move_to_space(choose):
+            # The active tab's menu, "Move to…", then the second Space.
+            checked(
+                "wtype", "-s", "80", "-M", "shift", "-k", "F10", "-m", "shift", "-s", "100",
+                *(["-k", "Down", "-s", "50"] * 4), "-k", "Return", "-s", "175",
+                "-k", "Down", "-s", "80", *(["-k", "Return"] if choose else []),
+            )
+
+        def notice():
+            # The top padding of the notice at the bottom of the left window.
+            x = left.get()["rect"]["x"] + WIDTH // 2 - 40
+            ppm = checked("grim", "-g", f"{x},{rect['height'] - 60} 80x6", "-t", "ppm", "-")
+            return ppm.count(bytes.fromhex("222633")) >= 300
+
+        def split_everywhere(y):
+            for window in (left, right):
+                window.pixel(color, x=380, y=y)
+                window.pixel(PLUM, x=790, y=y)
+
+        for path, title, shade in [("/lake", lake, color), ("/ridge", ridge, PLUM)]:
+            key("t", value=base + path)
+            left.title(title)
+            left.pixel(shade)
+        key("n", shift=True, value="Field notes")
+        left.title(EMPTY)
+        key("Page_Up", shift=True)
+        left.title(ridge)
+        wait("journal in the first row", lambda: left.has_site_icon(126, 26))
+        key("1")
+        left.title(lake)
+        left.pixel(color, x=790)
+        # The peer selects the journal first. That proves it has the rows
+        # and changes nothing the open menu could notice.
+        right.focus()
+        rect = right.get()["rect"]
+        tap(0)
+        right.title(lake)
+        left.focus()
+        move_to_space(choose=False)
+        assert not notice()
+        right.focus()
+        tap(1, "shift")
+        menu(1, 0)
+        # Sample below the open menu, as the pane swap further down does.
+        split_everywhere(rect["height"] - 70)
+        assert visits == {"/lake": 2, "/ridge": 2}, visits
+
+        # The menu opened on an ordinary tab. Its Enter must not take the
+        # journal out of a split this window never offered to break.
+        left.focus()
+        checked("wtype", "-s", "80", "-k", "Return")
+        wait("refusal of the stale move", notice)
+        time.sleep(0.6)
+        split_everywhere(140)
+        for window in (left, right):
+            assert window.get()["name"] == lake
+
+        # A menu opened on the split tab is a deliberate choice.
+        wait("notice gone", lambda: not notice())
+        move_to_space(choose=True)
+        for window in (left, right):
+            window.title(lake)
+            window.pixel(color, x=380)
+            window.pixel(color, x=790)
+        wait("journal alone in the second Space", lambda: not left.has_site_icon(162, 26))
+        assert left.has_site_icon(126, 26)
+        assert not notice()
+        assert visits == {"/lake": 2, "/ridge": 2}, visits
+        print(
+            "The open Move to menu kept the new split intact. Reopening the menu let the tab move."
+        )
+        return
 
     key("n", value="Trails")
     for path, title, shade in [
@@ -3062,6 +3138,7 @@ def shell_environment(base, ladybird):
 
 def exercise_pointer(
     root, mixed, links=False, fullscreen=False, groups=False, undo_on_peer=False, linked=False,
+    stale_move=False,
     three=False, four=False, webkit=False, ladybird=False, retry_pane=None, history=False,
 ):
     width = 1820 if four else 1430 if three else WIDTH
@@ -3133,7 +3210,9 @@ def exercise_pointer(
         if linked or retry_pane or history:
             return exercise_linked(left, right, send, base, visits, mixed, retry_pane, gate)
         if groups:
-            return exercise_groups(left, right, send, base, visits, mixed, undo_on_peer)
+            return exercise_groups(
+                left, right, send, base, visits, mixed, undo_on_peer, stale_move
+            )
         if fullscreen:
             exercise_fullscreen(
                 left, right, send, base, visits, requests, clients, mixed, webkit, finish_video_frame,
@@ -8282,9 +8361,16 @@ if __name__ == "__main__":
         action="store_true",
         help="reopen the closed selection in the second window",
     )
+    cli.add_argument(
+        "--stale-move",
+        action="store_true",
+        help="check that an open Move to menu respects a new split on another device",
+    )
     args = cli.parse_args()
     if args.undo_on_peer and not args.groups:
         cli.error("Use --undo-on-peer with --groups.")
+    if args.stale_move and not args.groups:
+        cli.error("Use --stale-move with --groups.")
     if args.webkit and (
         args.mixed or not any(
             (args.preedit, args.fullscreen, args.device_sites, args.downloads, args.uploads, args.tools, args.reader, args.form_redirect)
@@ -8324,6 +8410,7 @@ if __name__ == "__main__":
                 fullscreen=args.fullscreen,
                 groups=args.groups,
                 undo_on_peer=args.undo_on_peer,
+                stale_move=args.stale_move,
                 linked=args.linked,
                 history=args.linked_history,
                 retry_pane=args.retry_pane,
