@@ -101,6 +101,28 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
             core.folderWithTabs(source, parent, title, picks.map { TabPick(it.first, it.second) })
     }
 
+    class SplitAt(
+        private val source: String,
+        tabs: List<TabPick>,
+        target: TabPick,
+        private val revision: String?,
+        private val edge: SplitEdge,
+    ) : WindowEdit(source) {
+        private val picks = tabs.map { it.id to it.positionId }
+        private val pane = target.id to target.positionId
+
+        override fun write(core: Session): String {
+            core.splitAt(
+                source,
+                picks.map { TabPick(it.first, it.second) },
+                TabPick(pane.first, pane.second),
+                revision,
+                edge,
+            )
+            return pane.first
+        }
+    }
+
     class PlaceRow(
         private val source: String,
         private val id: String,

@@ -1387,7 +1387,17 @@ internal class BrowserState(
         acceptPlacement(WindowEdit.Folder(space, destination, title, picks))
     }
 
-    private fun acceptPlacement(edit: WindowEdit) {
+    fun dropOnPane(batch: TabBatch, pane: PaneTarget, revision: String?) {
+        if (!foreground) return
+        val previous = selected
+        val added = batch.tabs.first { it.id != pane.tab.id }.id
+        val edit = WindowEdit.SplitAt(batch.space, batch.tabs, pane.tab, revision, pane.edge)
+        acceptPlacement(edit) { target ->
+            if (foreground && selected == previous) select(if (wide) target else added)
+        }
+    }
+
+    private fun acceptPlacement(edit: WindowEdit, finish: (String) -> Unit = ::revealRow) {
         val space = edit.space
         if (space != side.spaceId || side.locked) return
         dismiss()
@@ -1395,7 +1405,7 @@ internal class BrowserState(
             update()
             if (space == side.spaceId && !side.locked) {
                 selection.clear()
-                revealRow(id)
+                finish(id)
             }
         }
     }

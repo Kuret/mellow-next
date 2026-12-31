@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import app.mellownext.core.Layout
+import app.mellownext.core.SplitEdge
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -68,6 +69,39 @@ class SplitEditLifetimeTest {
 
         assertEquals(65u.toUByte(), core.layout(left)?.dividers?.single()?.firstPercent)
         assertEquals(listOf(second, first), core.paneIds(first))
+    }
+
+    @Test
+    fun finishingSavesTheReleasedPaneDropWithItsOriginalPicks() = window { finish ->
+        val space = side.spaceId
+        val target = core.openUrl(space, "https://target.test/").id
+        val added = core.openUrl(space, "https://added.test/").id
+        observe()
+        val picks = mutableListOf(checkNotNull(side.item(added)).pick())
+        val pane = PaneTarget(checkNotNull(side.item(target)).pick(), SplitEdge.LEFT)
+        dropOnPane(TabBatch(space, picks), pane, null)
+        picks.clear()
+        assertNull(core.layout(target))
+        finish()
+
+        assertEquals(listOf(added, target), core.paneIds(target))
+    }
+
+    @Test
+    fun finishingRejectsAPaneDropIfTheGridChangedAfterRelease() = window { finish ->
+        val (left, right) = createSplit("drop")
+        val added = core.openUrl(side.spaceId, "https://added.test/").id
+        observe()
+        val grid = checkNotNull(core.layout(left))
+        val divider = grid.dividers.single()
+        val batch = TabBatch(side.spaceId, listOf(checkNotNull(side.item(added)).pick()))
+        val pane = PaneTarget(checkNotNull(side.item(left)).pick(), SplitEdge.LEFT)
+        dropOnPane(batch, pane, grid.revision)
+        core.setDivider(grid.gridId, grid.revision, divider.id, 35u, divider.vertical)
+        finish()
+
+        assertEquals(listOf(left, right), core.paneIds(left))
+        assertNull(core.layout(added))
     }
 
     @Test

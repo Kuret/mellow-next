@@ -98,16 +98,7 @@ internal class PaneDrag {
     fun release(state: BrowserState) {
         val batch = held ?: return
         val pane = target ?: return
-        val prior = revision
-        val active = state.selected
-        val added = batch.tabs.first { it.id != pane.tab.id }.id
-        state.editTabs(
-            batch.space,
-            { splitAt(batch.space, batch.tabs, pane.tab, prior, pane.edge) },
-        ) {
-            if (state.foreground && state.selected == active)
-                state.select(if (state.wide) pane.tab.id else added)
-        }
+        state.dropOnPane(batch, pane, revision)
     }
 }
 
