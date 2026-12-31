@@ -119,6 +119,20 @@ class MacCef(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sandbox"):
             cef["stage"](self.root, self.sdk, self.bins)
 
+    @patch.object(sp, "check_output", return_value="x86_64 arm64\n")
+    @patch.object(sp, "run")
+    def test_verify_each_slice_of_every_universal_binary(self, run, _archs):
+        cef["stage"](self.root, self.sdk, self.bins)
+        checked = {}
+        for call in run.call_args_list:
+            tool, path, flag, arch = call.args[0]
+            self.assertEqual((tool, flag), ("lipo", "-verify_arch"))
+            self.assertTrue(call.kwargs["check"])
+            checked.setdefault(path, []).append(arch)
+        self.assertEqual(len(checked), 4)
+        for archs in checked.values():
+            self.assertEqual(archs, ["x86_64", "arm64"])
+
     @patch.object(sp, "check_output", return_value="arm64")
     @patch.object(sp, "run", side_effect=sp.CalledProcessError(1, ["lipo"]))
     def test_mixed_architectures_stop_packaging(self, run, _archs):

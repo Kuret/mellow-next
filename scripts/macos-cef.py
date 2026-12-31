@@ -100,7 +100,8 @@ def stage(directory, framework, binaries):
     for path in [version / FRAMEWORK, *libraries, binaries["mellowcef_helper"]]:
         if not path.is_file() or path.is_symlink():
             raise ValueError(f"Expected a regular CEF binary at {path}.")
-        sp.run(["lipo", path, "-verify_arch", *archs], check=True)
+        for arch in archs:
+            sp.run(["lipo", path, "-verify_arch", arch], check=True)
 
     helpers = []
     for role in ROLES:
