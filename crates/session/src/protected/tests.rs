@@ -20,7 +20,7 @@ fn scan_for(dir: &Path, markers: &[&str]) {
         if path.is_dir() {
             scan_for(&path, markers);
         } else {
-            let bytes = match fs::read(&path) {
+            let bytes = match crate::tests::profile_bytes(&path) {
                 Ok(bytes) => bytes,
                 // The last SQLite connection may unlink its transient files
                 // between read_dir and read as the sync task shuts down.

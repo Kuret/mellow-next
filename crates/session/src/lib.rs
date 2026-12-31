@@ -502,6 +502,16 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    // Windows refuses even an EOF read on a file with an exclusive writer
+    // lock. Check the lease is actually empty, and scan every data file.
+    pub(crate) fn profile_bytes(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        if path.extension().is_some_and(|ext| ext == "sqlite-writer") {
+            assert_eq!(path.metadata()?.len(), 0);
+            return Ok(Vec::new());
+        }
+        std::fs::read(path)
+    }
+
     use super::*;
     #[test]
     fn restart_check_requires_the_same_local_origin_in_a_disposable_session() {

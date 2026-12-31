@@ -189,7 +189,7 @@ fn imported_tabs_stay_unloaded_and_recovery_never_overwrites_current_data() {
         if entry.path() == src {
             continue;
         }
-        let bytes = std::fs::read(entry.path()).unwrap();
+        let bytes = crate::tests::profile_bytes(&entry.path()).unwrap();
         for secret in [
             "do not persist this",
             "lake.test",

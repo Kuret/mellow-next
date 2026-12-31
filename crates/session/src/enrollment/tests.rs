@@ -59,7 +59,7 @@ fn no_secrets(dir: &Path, keys: &[&str]) {
             no_secrets(&path, keys);
             continue;
         }
-        let data = fs::read(path).unwrap();
+        let data = crate::tests::profile_bytes(&path).unwrap();
         for key in keys {
             assert!(!data.windows(key.len()).any(|s| s == key.as_bytes()));
         }

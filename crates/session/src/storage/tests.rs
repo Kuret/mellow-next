@@ -84,7 +84,7 @@ fn managed_files_and_their_temporary_copies_never_contain_device_secrets() {
     let keys = vault.keys.lock().unwrap();
     assert_eq!(keys.len(), 2);
     for file in fs::read_dir(dir.path()).unwrap().flatten() {
-        let data = fs::read(file.path()).unwrap();
+        let data = crate::tests::profile_bytes(&file.path()).unwrap();
         for secret in [
             &incoming.token,
             &incoming.key,
