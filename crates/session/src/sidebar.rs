@@ -398,15 +398,7 @@ pub fn build(
                 .iter()
                 .find(|(_, grid)| grid.tree.contains(id))
                 .ok_or(LabError::Pair)?;
-            let mut tree = old.tree.clone();
-            let mut order = Vec::new();
-            tree.visit(&mut |item| order.push(item));
-            let index = order
-                .iter()
-                .position(|tab| *tab == id)
-                .ok_or(LabError::Pair)?;
-            let other = order[(index + 1) % order.len()];
-            swap_tabs(&mut tree, id, other);
+            let tree = swap_next(&old.tree, id)?;
             Command::Grid {
                 id: *grid,
                 space: old.space,
@@ -494,6 +486,21 @@ pub fn build(
     };
     Ok((id, cmd))
 }
+
+/// Use the next tab in sidebar pane order, wrapping at the end.
+pub(super) fn swap_next(tree: &Pane, tab: Id) -> Result<Pane, LabError> {
+    let mut order = Vec::new();
+    tree.visit(&mut |item| order.push(item));
+    let index = order
+        .iter()
+        .position(|id| *id == tab)
+        .ok_or(LabError::Pair)?;
+    let other = order[(index + 1) % order.len()];
+    let mut next = tree.clone();
+    swap_tabs(&mut next, tab, other);
+    Ok(next)
+}
+
 // Preserve each pane's identity, orientation and proportions. Only the two
 // referenced tabs change, and the complete grid has a single prior revision.
 fn swap_tabs(tree: &mut Pane, a: Id, b: Id) {

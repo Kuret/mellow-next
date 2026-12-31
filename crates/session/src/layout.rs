@@ -316,6 +316,14 @@ impl Session {
         Ok(())
     }
 
+    /// Swap only the neighbors the menu was showing when the user chose it.
+    pub fn swap_pane(&self, grid: String, expected: String, tab: String) -> Result<(), LabError> {
+        let tab = tab.parse().map_err(|_| LabError::Tab)?;
+        self.revise_grid(grid, expected, |tree| {
+            crate::sidebar::swap_next(tree, tab).map(Some)
+        })
+    }
+
     /// Take one pane out of a split and keep its tab open. A split of two
     /// ends, as one pane is not a layout. Reject it if a peer changed that grid.
     pub fn detach_pane(&self, grid: String, expected: String, tab: String) -> Result<(), LabError> {
@@ -453,6 +461,41 @@ mod tests {
         s.relocate(a, DropTarget::Essentials, String::new())
             .unwrap();
         assert!(s.layout(b).is_none());
+    }
+
+    #[test]
+    fn a_swap_cannot_pick_up_a_neighbor_added_after_the_menu_opened() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Session::desktop(d.path(), None).unwrap();
+        let [a, b, c] = tabs(&s);
+        s.split_tabs(a.clone(), b.clone(), false).unwrap();
+        let original = s.layout(a.clone()).unwrap();
+        let swap = |l: &Layout, tab: &str| {
+            s.swap_pane(l.grid_id.clone(), l.revision.clone(), tab.to_owned())
+        };
+        assert!(matches!(swap(&original, &c), Err(LabError::Pair)));
+        s.split_tabs(a.clone(), c.clone(), true).unwrap();
+        let updated = s.layout(a.clone()).unwrap();
+        let pending = s.sidebar().pending;
+        assert!(matches!(swap(&original, &a), Err(LabError::Changed)));
+        assert_eq!(s.sidebar().pending, pending);
+        assert_eq!(s.layout(a.clone()).unwrap().revision, updated.revision);
+        swap(&updated, &a).unwrap();
+        let flipped = s.layout(a.clone()).unwrap();
+        assert_eq!(
+            flipped.panes.iter().map(|p| &p.tab).collect::<Vec<_>>(),
+            [&c, &a, &b]
+        );
+        for (now, before) in flipped.panes.iter().zip(&updated.panes) {
+            assert_eq!(now.id, before.id);
+        }
+        assert!(matches!(swap(&updated, &a), Err(LabError::Changed)));
+        swap(&flipped, &b).unwrap();
+        let wrapped = s.layout(a.clone()).unwrap();
+        assert_eq!(
+            wrapped.panes.iter().map(|p| &p.tab).collect::<Vec<_>>(),
+            [&b, &a, &c]
+        );
     }
 
     #[test]
