@@ -973,3 +973,93 @@ fn a_focus_retry_does_not_discard_a_late_refusal() {
         );
     }
 }
+
+// The shell refuses a leader change while `settled()` is false. Every way
+// of leaving that state must be bounded by the clock alone, or the control
+// would stay inert on a page that stopped answering.
+#[test]
+fn an_unanswered_gesture_cannot_keep_the_replay_unsettled() {
+    for (gesture, silent) in [
+        (Action::Motion, 0),
+        (Action::Motion, 1),
+        (Action::Wheel { dx: 0, dy: 80 }, 0),
+        (Action::Wheel { dx: 0, dy: 80 }, 1),
+        (Action::Navigation(Key::Tab), 0),
+        (Action::Navigation(Key::Tab), 1),
+        (Action::Press, 0),
+        (Action::Press, 1),
+    ] {
+        let mut r = Replay::new(2, 0).unwrap();
+        let first = inspect(&r.input(0, 0, action(gesture)), 0);
+        let late = if silent == 0 {
+            first
+        } else {
+            inspect(&r.answer(1, 0, ok(first, HERE)), 1)
+        };
+        assert!(!r.settled(), "{gesture:?}");
+        assert!(r.tick(650).is_empty());
+        assert_eq!(r.stopped(), None, "{gesture:?}");
+        assert!(!r.settled());
+        // Nothing was delivered, so there is no button to cancel.
+        assert!(r.tick(651).is_empty());
+        assert_eq!(
+            r.stopped(),
+            Some(Stopped {
+                pane: silent,
+                reason: Reason::Timeout
+            }),
+            "{gesture:?}"
+        );
+        assert!(r.settled());
+        assert!(r.answer(652, silent, ok(late, HERE)).is_empty());
+        assert!(r.settled());
+    }
+}
+
+#[test]
+fn an_idle_wheel_settles_by_the_clock_even_without_a_correction() {
+    let wheel = Action::Wheel { dx: 0, dy: 80 };
+
+    // The window was hidden past the correction. Nothing is asked.
+    let mut r = Replay::new(2, 0).unwrap();
+    assert_eq!(cycle(&mut r, 0, wheel, Purpose::ScrollY), sent(wheel));
+    assert!(!r.settled());
+    assert!(r.tick(7 + 240 + 651).is_empty());
+    assert!(r.settled());
+    assert_eq!(r.stopped(), None);
+
+    // The correction was asked and never answered.
+    let mut r = Replay::new(2, 0).unwrap();
+    assert_eq!(cycle(&mut r, 0, wheel, Purpose::ScrollY), sent(wheel));
+    assert_eq!(inspect(&r.tick(250), 0).purpose, Purpose::MeasureY);
+    assert!(r.tick(900).is_empty());
+    assert!(!r.settled());
+    assert!(r.tick(901).is_empty());
+    assert_eq!(
+        r.stopped(),
+        Some(Stopped {
+            pane: 0,
+            reason: Reason::Timeout
+        })
+    );
+    assert!(r.settled());
+}
+
+#[test]
+fn only_a_held_button_keeps_the_replay_unsettled_without_a_deadline() {
+    let mut r = Replay::new(2, 0).unwrap();
+    assert_eq!(
+        cycle(&mut r, 0, Action::Press, Purpose::Press),
+        sent(Action::Press)
+    );
+    // The shell tracks the physical button and must cancel on its own.
+    assert!(r.tick(100_000).is_empty());
+    assert_eq!(r.stopped(), None);
+    assert!(!r.settled());
+    assert_eq!(
+        cycle(&mut r, 100_000, Action::Release, Purpose::Release),
+        sent(Action::Release)
+    );
+    assert!(r.settled());
+    assert_eq!(r.stopped(), None);
+}
