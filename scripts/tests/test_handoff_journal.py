@@ -74,6 +74,39 @@ class JournalAgreement(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, reason):
             handoff_test.agree(self.root, count, **options)
 
+    def record_visits(self):
+        self.write(ONLINE)
+        for client in range(1, 6):
+            with closing(sqlite3.connect(self.folder(client) / "test.sqlite")) as db, db:
+                db.execute("CREATE TABLE visits(id TEXT PRIMARY KEY, pending INTEGER, sealed TEXT)")
+                # Different ciphertext and insertion order, same three visits.
+                ids = ["a", "b", "c"] if client % 2 else ["c", "a", "b"]
+                db.executemany(
+                    "INSERT INTO visits VALUES (?, 0, ?)",
+                    [(visit, f"ciphertext-{client}-{visit}") for visit in ids],
+                )
+
+    def test_visit_ids_match_across_encrypted_stores(self):
+        self.record_visits()
+        handoff_test.agree_visits(self.root, 3)
+        with self.assertRaisesRegex(AssertionError, "Visit counts"):
+            handoff_test.agree_visits(self.root, 4)
+        self.change(SWIFT, "UPDATE visits SET id = 'x' WHERE id = 'a'")
+        with self.assertRaisesRegex(AssertionError, "distinct histories"):
+            handoff_test.agree_visits(self.root, 3)
+
+    def test_pending_visits_do_not_count_as_synced(self):
+        self.record_visits()
+        for client in range(1, 6):
+            self.change(client, "UPDATE visits SET pending = 1 WHERE id = 'b'")
+        with self.assertRaisesRegex(AssertionError, "pending"):
+            handoff_test.agree_visits(self.root, 3)
+        for client in range(1, 6):
+            self.change(client, "UPDATE visits SET pending = 0 WHERE id = 'b'")
+        self.change(2, "UPDATE visits SET pending = 2 WHERE id = 'a'")
+        with self.assertRaisesRegex(AssertionError, "pending"):
+            handoff_test.agree_visits(self.root, 3)
+
     def test_accepts_every_checkpoint_of_the_handoff(self):
         for count in (3, 5, len(ONLINE), len(OFFLINE), len(FALLBACK)):
             with self.subTest(count=count):

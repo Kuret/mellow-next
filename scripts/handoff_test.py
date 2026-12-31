@@ -38,16 +38,25 @@ def peer(root, number, command):
                 child.kill()
 
 
+def client_stores(root):
+    return [root / "wine/drive_c/Profile1", *(root / f"store-{n}" for n in range(2, 6))]
+
+
+def read_rows(folder, statement):
+    (path,) = folder.glob("*.sqlite")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        return db.execute(statement).fetchall()
+
+
 def journal(folder):
     # The relay never sees the tab metadata. Compare just the durable operation
     # ids and order on the five disposable replicas, including unconfirmed edits.
     # Those have no sequence yet and follow the confirmed ones in author order.
-    (path,) = folder.glob("*.sqlite")
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-        return db.execute(
-            "SELECT seq, op, local_counter, receipt FROM journal"
-            " ORDER BY seq IS NULL, seq, local_counter"
-        ).fetchall()
+    return read_rows(
+        folder,
+        "SELECT seq, op, local_counter, receipt FROM journal"
+        " ORDER BY seq IS NULL, seq, local_counter",
+    )
 
 
 def unsent(root, before):
@@ -60,7 +69,7 @@ def unsent(root, before):
     mine = 1 + sum(local is not None for _, _, local, _ in before)
     if (seq, counter, receipt) != (None, mine, None):
         raise AssertionError("Unexpected offline edit", rows[-1], mine)
-    for store in [root / "wine/drive_c/Profile1", *(root / f"store-{n}" for n in range(2, 5))]:
+    for store in client_stores(root)[:-1]:
         if any(other == op for _, other, _, _ in journal(store)):
             raise AssertionError("The offline edit reached another client", store.name, op)
     return rows[-1]
@@ -83,7 +92,7 @@ def agree(root, count, *, swift_offline=False, rotated=False):
     else:
         authors = [4, 4, 4, 4, 4, 2, 3, 1, 4, 4, 2, 3, 1, 5, 4, 4, 4]
     authors = authors[:count]
-    stores = [root / "wine/drive_c/Profile1", *(root / f"store-{n}" for n in range(2, 6))]
+    stores = client_stores(root)
     if swift_offline:
         stores.pop()
 
@@ -112,6 +121,33 @@ def agree(root, count, *, swift_offline=False, rotated=False):
         counters = [counter for _, counter in local]
         if counters != list(range(1, len(expected) + 1)):
             raise AssertionError("Unexpected author counters", client, counters)
+
+
+def agree_visits(root, count):
+    # The desktop clients each load the same address once per round.
+    # The other two receive the visits without loading the page. Local
+    # ciphertext differs, so compare only visit IDs and upload status.
+    def visits(folder):
+        return read_rows(folder, "SELECT id, pending FROM visits ORDER BY id")
+
+    def converged():
+        rows = [visits(store) for store in stores]
+        return (
+            len(rows[0]) == count
+            and not any(pending for _, pending in rows[0])
+            and all(row == rows[0] for row in rows[1:])
+        )
+
+    stores = client_stores(root)
+    try:
+        wait_for(converged, seconds=15)
+    except TimeoutError:
+        rows = [visits(store) for store in stores]
+        raise AssertionError(
+            "Visit counts", [len(row) for row in rows], "expected", count,
+            "pending", [sum(bool(pending) for _, pending in row) for row in rows],
+            "distinct histories", len({tuple(row) for row in rows}),
+        ) from None
 
 
 def shows_fallback(words):
@@ -263,11 +299,13 @@ def exercise(root, article, focus, window_name, key, finder, trace, panel, sideb
                 row["rotated"] = True
             readings.append(row)
             print(json.dumps(row), file=trace, flush=True)
+        agree_visits(root, 6 if rotated else 9)
         if rotated:
             return readings
         readings.append(
             engines(base, loads, phone, focus, press, shown, lambda: agree(root, 17), panel, sidebar)
         )
+        agree_visits(root, 12)
         print(json.dumps(readings[-1]), file=trace, flush=True)
         return readings
 
