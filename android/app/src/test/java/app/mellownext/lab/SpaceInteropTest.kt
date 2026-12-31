@@ -339,6 +339,10 @@ class SpaceInteropTest {
             opener.createNamedProtected(opener.beginProtected(), spaceName, password).retain()
         val publicAnchor = opener.openUrl("", "https://quay.test/anchor")
         val protectedAnchor = protected.openUrl("", "https://ferry-ledger.test/anchor")
+        opener.rememberVisit(publicAnchor.id, publicAnchor.navigationId)
+        protected.rememberVisit(protectedAnchor.id, protectedAnchor.navigationId)
+        assertEquals(publicAnchor.url, opener.recent().single().url)
+        assertEquals(protectedAnchor.url, protected.recent().single().url)
         val entry = opener.protectedSpaces().single()
         waitFor("protected directory on Kotlin") {
             roots.all { it.protectedSpaces().singleOrNull() == entry }
@@ -423,8 +427,21 @@ class SpaceInteropTest {
                 protectedTab.id to "Ferry manifest",
                 protectedAnchor.id to "Night crossing",
             )
-        stage("renamed", listOf(publicTab, publicAnchor), listOf(protectedTab, protectedAnchor), names)
+        stage(
+            "renamed",
+            listOf(publicTab, publicAnchor),
+            listOf(protectedTab, protectedAnchor),
+            names,
+        )
 
+        waitFor("repeat visits written from Swift") {
+            roots.all { root ->
+                val visits = root.historyPage("MAP handoff", "", 4u).entries
+                visits.map { it.url } == listOf(publicTab.url, publicTab.url) &&
+                    visits.all { it.visitedMs > 0L } &&
+                    visits[0].id != visits[1].id
+            }
+        }
         closer.closeTab(publicTab.id)
         children[2].closeTab(protectedTab.id)
         proceed()
@@ -432,8 +449,19 @@ class SpaceInteropTest {
         roots.forEach { assertNull(it.currentVisit(publicTab.id)) }
         children.forEach { assertNull(it.currentVisit(protectedTab.id)) }
 
+        val timeline = opener.historyPage("", "", 10u)
+        assertEquals(3, timeline.entries.size)
+        roots.forEach { root ->
+            assertEquals(timeline, root.historyPage("", "", 10u))
+            assertEquals(publicTab.url, root.historySuggestions("map", 5u).single().url)
+            assertTrue(root.historySuggestions("ferry-ledger", 5u).isEmpty())
+        }
+        closer.clearHistory()
         proceed()
         late.expect("reopened $head")
+        waitFor("the linked history clear") { roots.all { it.recent().isEmpty() } }
+        assertEquals(protectedAnchor.url, protected.recent().single().url)
+        children.drop(1).forEach { assertTrue(it.recent().isEmpty()) }
         late.proceed()
         listOf(editor, late).forEach { it.complete() }
     }

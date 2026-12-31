@@ -356,6 +356,11 @@ struct BindingSmoke {
     }
 
     waitFor("protected directory") { root.protectedSpaces().count == 1 }
+    waitFor("ordinary history from Kotlin") {
+      root.historyPage(query: "ANCHOR quay", before: "", limit: 2).entries.map(\.url) == [
+        publicAnchor
+      ]
+    }
     let entry = root.protectedSpaces()[0]
     func unlock() throws -> Session {
       try root.openProtected(
@@ -371,6 +376,11 @@ struct BindingSmoke {
           && side.rows.allSatisfy { $0.title == (titles[$0.url] ?? $0.host) }
       }
       precondition(side.essentials.isEmpty)
+      if peer.isIsolated() {
+        precondition(peer.recent().isEmpty)
+      } else {
+        precondition(peer.historySuggestions(query: "ferry-ledger", limit: 1).isEmpty)
+      }
       for row in side.rows {
         precondition(
           peer.currentVisit(tab: row.id)
@@ -439,6 +449,16 @@ struct BindingSmoke {
         _ = try secret.perform(action: .rename, selected: anchor.id, value: "Night crossing")
       }
 
+      if !late {
+        let row = root.sidebar().rows.first { $0.id == rootTab }!
+        for _ in 0..<2 { try root.rememberVisit(tab: row.id, expected: row.navigationId) }
+      }
+      waitFor("two ordinary visits while the protected Space is locked") {
+        let visits = root.historyPage(query: "map handoff", before: "", limit: 3).entries
+        return visits.map(\.url) == [publicTab, publicTab] && visits[0].id != visits[1].id
+          && visits.allSatisfy { $0.visitedMs > 0 }
+      }
+      precondition(root.historySuggestions(query: "map", limit: 5).map(\.url) == [publicTab])
       try stage(
         "renamed", [publicTab, publicAnchor], [protectedTab, protectedAnchor],
         titles: [
@@ -447,6 +467,9 @@ struct BindingSmoke {
       try stage(
         "closed", [publicAnchor], [protectedAnchor], titles: [protectedAnchor: "Night crossing"])
       precondition(root.currentVisit(tab: rootTab) == nil)
+      waitFor("ordinary history clear") {
+        root.historyPage(query: "", before: "", limit: 5).entries.isEmpty
+      }
       if let secretTab { precondition(secret.currentVisit(tab: secretTab) == nil) }
       return anchor
     }
