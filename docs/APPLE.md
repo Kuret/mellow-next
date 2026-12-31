@@ -17,6 +17,8 @@ Use a test account and a second device with the same tab open. Submit a slow tes
 
 Type a draft, start loading a slow page and tap **Stop** before the new page appears. On a page with a draft, start a download that leaves the form on screen. In both cases, close the tab on the other device. Look for the draft in **Recovered**.
 
+In a passwordless isolated Space, open a test download, tap **Download**, then tap **Save to Files…** when the transfer finishes. Leave the app with the Files picker open, then return. If the picker closed, the file should still be ready to save. Save it and verify its contents in the Files app. Repeat, then choose **Cancel** instead of saving. If a link arrives while the file is waiting to be saved, check that Preview waits until you save or cancel.
+
 With VoiceOver, check that you can identify the selected tab, a selected Essential and whether a folder is expanded. In a protected Space, type a draft and choose **Lock Space**. Choose **Cancel** and check the draft. Choose **Lock Space** again and leave the app. The Space should lock immediately.
 
 On iPad, use **⌘⇧Page Up** and **⌘⇧Page Down** to cycle between two open Spaces. Open a sheet and check that **⌘T** and the Space shortcuts leave it open.

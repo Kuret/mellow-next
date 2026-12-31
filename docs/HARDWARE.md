@@ -9,8 +9,10 @@ For a personal relay, [link five regular browser builds](PERSONAL-SYNC.md) and s
 1. On the private downloads page, choose **Personal builds**. Use one build for the whole run. Keep the two-device Windows and Android downloads for a separate test.
 2. On the Fold, install `Mellow-Next-Personal.apk`. On Linux, extract `Mellow-Next-Linux-x64.tar.gz`. On Windows, extract `Mellow-Next-Personal-Windows.zip`. On a Mac, [build the Mac app and the iPhone app](APPLE.md) from `Mellow-Next-Apple-source.zip` and `Mellow-Next-iOS.zip`.
 3. [Connect the first browser](PERSONAL-SYNC.md#connect-the-first-browser) to a private relay. [Add the other four](PERSONAL-SYNC.md#add-a-phone-or-computer) one at a time. Use fresh profiles and a test page with no personal information.
-4. [Pass one tab between all five](#run-the-handoff). Repeat with the iPhone offline, change another tab on the iPhone and reconnect. Record any missing, duplicated or misplaced tabs.
-5. [Check sidebar replies](#check-sidebar-replies). Record the build, OS versions, network and slowest reply. Check the new name on each sidebar too. A reply alone only confirms that the sidebar drew the revision number.
+4. [Pass a tab between all five devices](#run-the-handoff). On the iPhone, choose **Sync → Work offline**. Pass a new tab among the other devices. On the iPhone, move a different tab into a folder, give it a unique name and check that **Pending** in **Sync** is above zero. Close another tab on an online device. Choose **Reconnect** on the iPhone. Wait for **Pending** to reach zero. All five devices should show the same tab order, one copy of the renamed tab in its folder and no copy of the closed tab.
+5. Repeat with a protected Space locked on one device, then with an engine that one device lacks. Unlock the Space to check its tabs. Check that the fallback left the shared engine choice unchanged.
+6. [Check sidebar replies](#check-sidebar-replies). Film the gesture and the receiving sidebars together. Choose **Copy timing report** on each sender before the two-minute check ends. A reply can arrive even if the changed tab is off screen. Record the build, OS versions and network.
+7. Save the [Fold](#run-the-android-checks-together) and [iPhone](APPLE.md#check-site-data-on-iphone-or-ipad) results from **Mellow Checks** separately. Those checks use local pages and temporary profiles.
 
 ## Set up the relay
 
