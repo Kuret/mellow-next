@@ -2,7 +2,9 @@
 #![cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
 
 use anyhow::{Result, ensure};
-use mellow_host::{Button, Host, Input, SiteData, Size, WebAction, WebEvent, browse_ladybird};
+use mellow_host::{
+    Button, Edit, Host, Input, SiteData, Size, WebAction, WebEvent, browse_ladybird,
+};
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
@@ -376,6 +378,60 @@ fn tab(data: &mut SiteData, url: &str, expected: &str) -> Result<Box<dyn Host>> 
         false
     })?;
     Ok(host)
+}
+
+#[test]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn cut_only_a_visible_selection_and_never_report_a_password() -> Result<()> {
+    let site = serve(
+        r#"<!doctype html><title>state-ready</title><style>*{margin:0}
+        input{display:block;width:300px;height:90px}</style>
+        <input value="Sample words" oninput="document.title='state-text-'+this.value">
+        <input type="password" value="hidden-sample" onfocus="document.title='state-password'">
+        <script>document.addEventListener('keydown', e => {
+          if (e.key === 'm') document.title = 'state-command';
+        })</script>"#,
+    )?;
+    let mut profile = SiteData::default();
+    let mut host = tab(&mut profile, &site.url, "state-ready")?;
+    host.web(WebAction::Text("m".into()));
+    until(&*host, |event| {
+        assert_ne!(event, &WebEvent::Edited);
+        titled(event, "state-command")
+    })?;
+    click(&mut *host);
+    host.web(WebAction::Edit(Edit::SelectAll));
+    until(
+        &*host,
+        |event| matches!(event, WebEvent::Selection(s) if s == "Sample words"),
+    )?;
+    host.web(WebAction::Edit(Edit::Copy));
+    host.web(WebAction::Edit(Edit::Cut));
+    until(&*host, |e| titled(e, "state-text-"))?;
+    host.web(WebAction::Key {
+        code: 9,
+        down: true,
+        modifiers: 0,
+        text: String::new(),
+    });
+    host.web(WebAction::Key {
+        code: 9,
+        down: false,
+        modifiers: 0,
+        text: String::new(),
+    });
+    until(&*host, |event| {
+        assert!(!matches!(event, WebEvent::Selection(s) if !s.is_empty()));
+        titled(event, "state-password")
+    })?;
+    host.web(WebAction::Edit(Edit::SelectAll));
+    host.web(WebAction::Edit(Edit::Copy));
+    let pulse = std::num::NonZeroU32::MIN;
+    host.pulse(pulse, true);
+    until(&*host, |e| {
+        assert!(!matches!(e, WebEvent::Selection(s) if !s.is_empty()));
+        matches!(e, WebEvent::Pulse(id) if *id == pulse)
+    })
 }
 
 #[test]

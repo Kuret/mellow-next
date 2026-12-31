@@ -62,6 +62,13 @@ fn mapped(code: u16, text: &str, modifiers: u32) -> Option<char> {
 }
 
 impl Input {
+    pub fn cut(&mut self, driver: &mut Window<'_>) -> Result<()> {
+        let mut keys = Vec::new();
+        self.set_modifiers(0, &mut keys);
+        keys.extend([key('\u{e017}', true), key('\u{e017}', false)]);
+        keyboard(driver, keys)
+    }
+
     pub fn motion(&mut self, driver: &mut Window<'_>, size: Size, x: f64, y: f64) -> Result<()> {
         self.x = (x as i32).clamp(0, size.width() as i32 - 1);
         self.y = (y as i32).clamp(0, size.height() as i32 - 1);

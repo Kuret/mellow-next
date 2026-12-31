@@ -4,7 +4,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use mellow_surface::{
-    Control, Input, Packet, ProfileReply, Size, ViewId, WebAction as W, WebEvent as E,
+    Control, Edit, Input, MAX_TEXT, Packet, ProfileReply, Size, ViewId, WebAction as W,
+    WebEvent as E,
     compare::{Reason, Reply},
     web_url,
 };
@@ -34,6 +35,7 @@ pub struct View {
     css: Size,
     zoom: u16,
     state: State,
+    selection: String,
     destination: String,
     frozen: bool,
     last: Option<Vec<u8>>,
@@ -62,6 +64,7 @@ impl View {
             css: size,
             zoom: 100,
             state: State::default(),
+            selection: String::new(),
             destination: url.clone(),
             frozen: false,
             last: None,
@@ -162,6 +165,7 @@ impl View {
                 same_document,
             })?;
             self.destination.clone_from(&state.url);
+            self.selection.clear();
             self.last = None;
         }
         if (changed || self.state.title != state.title) && !state.title.is_empty() {
@@ -211,6 +215,33 @@ impl View {
         Ok(())
     }
 
+    fn editor(
+        window: &mut crate::browser::Window<'_>,
+        selection: bool,
+    ) -> Result<serde_json::Value> {
+        match window.evaluate(&format!("{}({selection})", include_str!("editor.js"))) {
+            Ok(value) => Ok(value),
+            Err(error) if error.is::<Rejected>() => Ok(serde_json::Value::Null),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn select(&mut self, browser: &mut Browser) -> Result<()> {
+        if self.id.is_none() {
+            return Ok(());
+        }
+        let value = Self::editor(&mut browser.window(&self.context), true)?;
+        let text = value
+            .as_str()
+            .filter(|s| s.len() <= MAX_TEXT)
+            .unwrap_or_default();
+        if self.selection != text {
+            self.selection = text.to_owned();
+            self.event(E::Selection(self.selection.clone()))?;
+        }
+        Ok(())
+    }
+
     pub fn control(&mut self, browser: &mut Browser, ctl: Control) -> Result<()> {
         if !matches!(ctl, Control::Pulse { .. }) {
             if self.active < Instant::now() {
@@ -238,6 +269,19 @@ impl View {
                 self.loading(false)?;
             }
             Control::Web(W::Zoom(zoom)) => self.resize(browser, self.size, zoom)?,
+            Control::Web(W::Edit(edit @ (Edit::Copy | Edit::Cut))) if self.id.is_some() => {
+                // The shell owns the clipboard and copies its last selection
+                // synchronously. Never delete text a page selected since then.
+                if edit == Edit::Cut
+                    && !self.selection.is_empty()
+                    && Self::editor(&mut window, false)? == true
+                    && Self::editor(&mut window, true)?.as_str() == Some(&self.selection)
+                {
+                    self.input.cut(&mut window)?;
+                    self.event(E::Edited)?;
+                }
+                self.select(browser)?;
+            }
             Control::Web(W::Compare(probe)) => {
                 let reply = match window.evaluate(&probe.expression()) {
                     Ok(value) => value
@@ -260,13 +304,28 @@ impl View {
                         ..
                     } => matches!(*code, 8 | 46) || !text.is_empty(),
                     W::Text(s) | W::Paste(s) | W::CommitComposition(s) => !s.is_empty(),
-                    W::Edit(mellow_surface::Edit::Undo | mellow_surface::Edit::Redo) => true,
+                    W::Edit(Edit::Undo | Edit::Redo) => true,
                     _ => false,
                 };
+                let selection = matches!(
+                    web,
+                    W::Click { down: false, .. }
+                        | W::Key { down: false, .. }
+                        | W::Edit(_)
+                        | W::Text(_)
+                        | W::CommitComposition(_)
+                        | W::Paste(_)
+                );
+                let edit = edit && Self::editor(&mut window, false)? != false;
                 if !self.input.handle(&mut window, web)? {
                     self.event(E::Refused)?;
-                } else if edit {
-                    self.event(E::Edited)?;
+                } else {
+                    if edit {
+                        self.event(E::Edited)?;
+                    }
+                    if selection {
+                        self.select(browser)?;
+                    }
                 }
             }
             Control::Freeze(state) => {
