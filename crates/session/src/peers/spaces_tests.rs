@@ -58,15 +58,21 @@ fn settle(group: &[&Session], what: &str, ready: impl Fn() -> bool) {
 fn agree(group: &[&Session]) {
     let first = group[0].sidebar();
     let rows = placed(group[0]);
-    for peer in group {
-        let side = peer.sidebar();
-        assert_eq!(placed(peer), rows);
-        assert_eq!(side.space_name, first.space_name);
-        assert_eq!(side.sequence, first.sequence);
-        assert_eq!(side.conflicts, 0);
-        assert_eq!(side.pending, 0);
-        assert!(side.connected && !side.locked);
-    }
+    // Reopening a parked child can restart its live connection after settle.
+    wait_for("all peers to be connected", || {
+        let mut connected = true;
+        for peer in group {
+            let side = peer.sidebar();
+            assert_eq!(placed(peer), rows);
+            assert_eq!(side.space_name, first.space_name);
+            assert_eq!(side.sequence, first.sequence);
+            assert_eq!(side.conflicts, 0);
+            assert_eq!(side.pending, 0);
+            assert!(!side.locked);
+            connected &= side.connected;
+        }
+        connected
+    });
 }
 
 fn unlock(root: &Session, space: &str) -> Arc<Session> {
