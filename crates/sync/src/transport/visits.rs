@@ -1,6 +1,8 @@
 //! An ordinary browser has one optional second subscription. It has no
 //! sidebar checkpoints, device timing replies, or renderer dependencies.
-use super::{Connection, IO, Profile, Reply, Request, Shared, VERSION, authenticated, send};
+use super::{
+    Connection, IO, Profile, Reply, Request, Shared, VERSION, WAKE_REPLY, authenticated, send,
+};
 use crate::{Client, Snapshot, continuity::Check};
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::StreamExt;
@@ -10,8 +12,8 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::watch,
-    time::{sleep, timeout},
+    sync::{Notify, watch},
+    time::{Instant, sleep, timeout_at},
 };
 use tokio_tungstenite::tungstenite::Message;
 
@@ -84,12 +86,20 @@ async fn run(
         }
         route.borrow_and_update();
         resume.borrow_and_update();
+        let probe = Notify::new();
+        // Wake a connected reader in place. A handshake or a retry that
+        // started before sleep can be abandoned immediately.
+        let wake = async {
+            while resume.changed().await.is_ok() && shared.visits.online.load(Ordering::Acquire) {
+                probe.notify_one();
+            }
+        };
         let lost = async {
             tokio::select! {
                 _ = online.changed() => (),
                 _ = switching.changed() => (),
                 _ = route.changed() => (),
-                _ = resume.changed() => (),
+                _ = wake => (),
                 _ = scope.changed() => (),
                 _ = access.wait_for(|state| *state != Check::Ready) => (),
                 _ = scene.wait_for(|view| !running(view)) => (),
@@ -98,7 +108,7 @@ async fn run(
         let attempt = async {
             let account = shared.account.get();
             let known = account.map(|a| a.history().revision());
-            let result = connected(&shared, &profile).await;
+            let result = connected(&shared, &profile, &probe).await;
             if shared.visits.online.swap(false, Ordering::AcqRel) {
                 delay = 200;
             }
@@ -127,7 +137,7 @@ async fn run(
     }
 }
 
-async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
+async fn connected(shared: &Shared, profile: &Profile, probe: &Notify) -> Result<Stop> {
     let Some(mut socket) = authenticated(&profile.endpoint, "/v1/live", &profile.token).await?
     else {
         return Ok(Stop::Access);
@@ -172,6 +182,8 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
     let mut ready = false;
     let mut pending = None;
     let mut pump = false;
+    let mut deadline = Instant::now() + IO;
+    let mut checking = false;
     loop {
         if pump && ready && pending.is_none() {
             // A partial clear must be durable before an older unsent
@@ -187,9 +199,22 @@ async fn connected(shared: &Shared, profile: &Profile) -> Result<Stop> {
             pump = false;
         }
         let batch = tokio::select! {
-            _=shared.visits.outgoing.notified(), if ready && pending.is_none()=>{pump=true;continue;}
-            data=timeout(IO,reader.next())=>data?.context("Connection closed.")?,
+            _ = probe.notified(), if ready && !checking => {
+                // Use the same wake budget as the sidebar. A burst of
+                // foreground notifications must not extend the deadline.
+                deadline = deadline.min(Instant::now() + WAKE_REPLY);
+                checking = true;
+                timeout_at(deadline, send(reader.get_mut(), Request::Ping)).await??;
+                continue;
+            }
+            _ = shared.visits.outgoing.notified(), if ready && pending.is_none() => {
+                pump = true;
+                continue;
+            }
+            data = timeout_at(deadline, reader.next()) => data?.context("Connection closed.")?,
         };
+        deadline = Instant::now() + IO;
+        checking = false;
         let mut group = Vec::<Entry>::new();
         for message in batch {
             let reply = match message? {
