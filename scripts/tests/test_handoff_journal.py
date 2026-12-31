@@ -80,6 +80,15 @@ class JournalAgreement(unittest.TestCase):
                 self.write(FALLBACK[:count])
                 handoff_test.agree(self.root, count)
 
+    def test_rotated_round_requires_swift_to_open_and_windows_to_move(self):
+        authors = [4, 4, 4, 5, 5, 1, 2, 3]
+        for count in (3, 5, 8):
+            self.write(authors[:count])
+            handoff_test.agree(self.root, count, rotated=True)
+        self.write(ONLINE)
+        with self.assertRaisesRegex(AssertionError, "Unexpected local operations"):
+            handoff_test.agree(self.root, 8, rotated=True)
+
     def disconnect(self, count):
         """Leave Swift at eight operations and one edit; the others reach count."""
         self.write(OFFLINE[:count])
@@ -279,7 +288,7 @@ class EngineFallback(unittest.TestCase):
             "",
         ):
             with self.subTest(words):
-                with self.assertRaisesRegex(AssertionError, "did not show the Gecko request"):
+                with self.assertRaisesRegex(AssertionError, "did not show Gecko as the requested engine"):
                     self.run_engines(words)
 
 

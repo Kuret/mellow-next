@@ -36,6 +36,15 @@ object LabPeer {
                     visits[fields[2]] = tab
                     await { true }
                 }
+                "observe" -> {
+                    await { home ->
+                        val row = home.rows.singleOrNull { it.url == fields[1] }
+                        val visit = row?.let { currentVisit(it.id) } ?: return@await false
+                        if (visit.url != fields[1] || row.title != fields[2]) return@await false
+                        visits[fields[2]] = visit
+                        true
+                    }
+                }
                 "space" -> {
                     createSpace(fields[1])
                     await { true }
@@ -71,7 +80,8 @@ object LabPeer {
                             row.title == fields[3]
                     }
                 }
-                "engine", "check-engine" -> {
+                "engine",
+                "check-engine" -> {
                     val tab = visits.getValue(fields[1])
                     if (fields[0] == "engine") perform(Action.TAB_ENGINE, tab.id, fields[2])
                     await { home ->

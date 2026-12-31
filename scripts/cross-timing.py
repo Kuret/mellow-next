@@ -142,7 +142,7 @@ def launch(root, start, env, args):
     desktops = 3 if args.handoff else args.clients
     for i in range(2, desktops + 1):
         # The handoff's third desktop has no Gecko helper. Nothing else differs.
-        missing = args.handoff and i == 3
+        missing = args.handoff == "usual" and i == 3
         child = start(
             f"peer-{i}",
             BIN / "mellow-desktop",
@@ -307,7 +307,10 @@ def trial(root, args, trace, traffic):
                 def panel(n):
                     return engine_panel(connection, windows[n])
 
-                return exercise(root, article, focus, title, key, finder, trace, panel)
+                return exercise(
+                    root, article, focus, title, key, finder, trace, panel,
+                    rotated=args.handoff == "rotated",
+                )
             if args.engine == "Gecko":
                 focus(0)
                 finder("> default engine")
@@ -393,8 +396,12 @@ def main():
         "--check-replies", action="store_true", help="Read each sidebar timing result"
     )
     workload.add_argument(
-        "--handoff", action="store_true",
+        "--handoff", action="store_const", const="usual",
         help="Run the five-client handoff with Kotlin and Swift peers",
+    )
+    workload.add_argument(
+        "--handoff-rotated", dest="handoff", action="store_const", const="rotated",
+        help="Swift opens the tab, Windows moves it, then one Linux window renames it and the other closes it",
     )
     workload.add_argument("--resume", type=int)
     workload.add_argument("--upload", type=int)

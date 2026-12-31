@@ -92,6 +92,15 @@ struct BindingSmoke {
             !$0.folder && !$0.recovered && $0.title == words[2] && $0.url == words[3]
           }
         }
+      case ("open", 3):
+        let tab = try peer.openUrl(space: "", url: words[1])
+        let ticket = try peer.beginRename(space: false, target: tab.id)
+        try ticket.save(title: words[2])
+        try waitFor { home in
+          live(home) && home.rows.contains {
+            $0.id == tab.id && $0.title == words[2] && $0.url == words[1]
+          }
+        }
       case ("offline", 1):
         peer.setOnline(online: false)
         try waitFor { !$0.connected && $0.status == "Offline" }

@@ -75,10 +75,14 @@ def confirmed(root, edit, position):
         raise AssertionError("Unexpected confirmation", edit, position, rows)
 
 
-def agree(root, count, *, swift_offline=False):
-    # Windows closes, the two Linux windows move and rename, Kotlin creates,
-    # and Swift contributes the offline rename only after it reconnects.
-    authors = [4, 4, 4, 4, 4, 2, 3, 1, 4, 4, 2, 3, 1, 5, 4, 4, 4][:count]
+def agree(root, count, *, swift_offline=False, rotated=False):
+    # Both runs start with a Space and a named reference tab from Kotlin.
+    # Each handoff then opens and names a tab, moves it, renames it and closes it.
+    if rotated:
+        authors = [4, 4, 4, 5, 5, 1, 2, 3]
+    else:
+        authors = [4, 4, 4, 4, 4, 2, 3, 1, 4, 4, 2, 3, 1, 5, 4, 4, 4]
+    authors = authors[:count]
     stores = [root / "wine/drive_c/Profile1", *(root / f"store-{n}" for n in range(2, 6))]
     if swift_offline:
         stores.pop()
@@ -87,6 +91,7 @@ def agree(root, count, *, swift_offline=False):
         rows = [journal(store) for store in stores]
         return (
             len(rows[0]) == count
+            and len({entry[1] for entry in rows[0]}) == count
             and all(
                 [entry[:2] for entry in row] == [entry[:2] for entry in rows[0]]
                 for row in rows[1:]
@@ -115,7 +120,7 @@ def shows_fallback(words):
     return "runninginchromium" in line and "requestedengineisgecko" in line
 
 
-def exercise(root, article, focus, title, key, finder, trace, panel):
+def exercise(root, article, focus, title, key, finder, trace, panel, *, rotated=False):
     base, loads = article
     java = [
         "java",
@@ -125,7 +130,7 @@ def exercise(root, article, focus, title, key, finder, trace, panel):
         "app.mellownext.lab.LabPeer",
     ]
     swift = [ROOT / "target/swift-smoke/smoke", "--peer"]
-    windows, mover, editor = range(3)
+    mover, editor, closer = (0, 1, 2) if rotated else (1, 2, 0)
 
     def shown(index, label):
         expected = label + " · Mellow Next" if label else "Mellow Next"
@@ -153,7 +158,8 @@ def exercise(root, article, focus, title, key, finder, trace, panel):
             shown(index, "Ledger")
         wait_for(lambda: len(loads) >= 3, seconds=30)
         readings = []
-        for number, offline in [(2, False), (3, True)]:
+        rounds = [(2, False)] if rotated else [(2, False), (3, True)]
+        for number, offline in rounds:
             if offline:
                 before = journal(root / "store-5")
                 if len(before) != 8:
@@ -162,11 +168,15 @@ def exercise(root, article, focus, title, key, finder, trace, panel):
                 watch("rename Ledger Logbook")
                 edit = unsent(root, before)
             url = f"{base}/trail-{number}"
-            phone(f"open {url} Voyage")
+            if rotated:
+                watch(f"open {url} Voyage")
+                phone(f"observe {url} Voyage")
+            else:
+                phone(f"open {url} Voyage")
             phone("check home Voyage Voyage")
             if not offline:
                 watch(f"check home Voyage {url}")
-            agree(root, 10 if offline else 5, swift_offline=offline)
+            agree(root, 10 if offline else 5, swift_offline=offline, rotated=rotated)
             for index in range(3):
                 shown(index, "Ledger")
             assert not any(n == number for n, _ in loads), loads
@@ -192,10 +202,10 @@ def exercise(root, article, focus, title, key, finder, trace, panel):
                 watch(f"check Survey Harbor {url}")
             shown(mover, "Harbor")
             shown(editor, "Harbor")
-            shown(windows, "Ledger")
-            focus(windows)
+            shown(closer, "Ledger")
+            focus(closer)
             press("ctrl+shift+Page_Down", "ctrl+1")
-            shown(windows, "Harbor")
+            shown(closer, "Harbor")
             wait_for(lambda: sum(n == number for n, _ in loads) >= 3, seconds=30)
             press("ctrl+w")
             phone("gone Voyage")
@@ -221,14 +231,18 @@ def exercise(root, article, focus, title, key, finder, trace, panel):
             # One Space, two edits per open, a move, a rename and a close.
             # The offline phone contributes one further rename on reconnect.
             count = 14 if offline else 8
-            agree(root, count)
+            agree(root, count, rotated=rotated)
             if offline:
                 confirmed(root, edit, count)
             fetches = sum(n == number for n, _ in loads)
             assert fetches == 3, loads
             row = dict(swift_offline=offline, operations=count, page_requests=fetches)
+            if rotated:
+                row["rotated"] = True
             readings.append(row)
             print(json.dumps(row), file=trace, flush=True)
+        if rotated:
+            return readings
         readings.append(
             engines(base, loads, phone, focus, press, shown, lambda: agree(root, 17), panel)
         )
@@ -271,7 +285,7 @@ def engines(base, loads, phone, focus, press, shown, settled, panel):
     try:
         wait_for(explained, seconds=15)
     except TimeoutError:
-        raise AssertionError("The third window did not show the Gecko request", words[-1:])
+        raise AssertionError("The third window did not show Gecko as the requested engine", words[-1:])
     # The fallback is local. No desktop wrote an edit, and the preference
     # the phone reads back is still Gecko.
     time.sleep(1)
