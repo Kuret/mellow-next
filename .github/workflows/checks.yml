@@ -75,9 +75,11 @@ jobs:
         with:
           persist-credentials: false
       - run: >-
-          cargo test --locked --lib --bins
+          cargo test --locked --lib --bins --features mellow-desktop/windows-ladybird
           -p mellow-desktop -p mellow-host -p mellow-sites -p mellow-session
           -p mellow-downloads -p mellow-surface -- --test-threads=3
+
+      - run: cargo test --locked -p mellow-host --features windows-ladybird --test ladybird_browser
 
   macos:
     name: Mac desktop
