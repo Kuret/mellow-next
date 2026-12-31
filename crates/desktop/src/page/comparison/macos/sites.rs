@@ -9,7 +9,7 @@ use crate::engine_check::{restart::Check, storage::Visit};
 use mellow_probe::Probe;
 use objc2::{MainThreadOnly, rc::autoreleasepool};
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{NSArray, NSDate, NSError, NSRunLoop, NSUUID};
+use objc2_foundation::{NSArray, NSDate, NSRunLoop, NSUUID};
 use std::{
     cell::Cell,
     process::{Command, ExitCode},
@@ -143,32 +143,17 @@ impl Stores {
     }
 
     fn remove(&self, index: usize) -> Result<()> {
-        let start = Instant::now();
-        loop {
-            let answer = Rc::new(Cell::new(None));
-            let send = answer.clone();
-            let done = RcBlock::new(move |error: *mut NSError| send.set(Some(error.is_null())));
-            // SAFETY: The caller has dropped all WKWebViews and stores using
-            // this identifier. No identifier supplied by a user is erased.
-            unsafe {
-                WKWebsiteDataStore::removeDataStoreForIdentifier_completionHandler(
-                    &self.names[index],
-                    &done,
-                    self.mtm,
-                )
-            };
-            if reply(&answer)? {
-                return Ok(());
-            }
-            // WebKit can still be releasing the last view asynchronously.
-            if start.elapsed() >= Duration::from_secs(5) {
-                return Err("WebKit couldn’t remove a test store.");
-            }
-            let retry = Instant::now();
-            while retry.elapsed() < Duration::from_millis(150) {
-                pump();
-            }
+        // Exercise the same purge and release sequence as Clear site data.
+        // Only the parent's fresh, reserved test identifiers can reach here.
+        let id = mellow_model::Id::from_bytes(self.names[index].as_bytes());
+        let job = std::thread::spawn(move || crate::page::remove_named(id));
+        while !job.is_finished() {
+            pump();
         }
+        job.join()
+            .ok()
+            .and_then(|result| result.ok())
+            .ok_or("WebKit couldn’t remove a test store.")
     }
 
     fn cleanup(&self) -> Result<()> {
