@@ -64,13 +64,6 @@ internal fun BrowserState.showSelection() {
     if (!reviewing) sheet = Sheet(Card.Selected, batch.tabs.first().id, batch = batch)
 }
 
-internal fun BrowserState.splitSelected(batch: TabBatch, stacked: Boolean) {
-    editTabs(batch.space, { splitSelected(batch.space, batch.tabs, stacked) }) { first ->
-        val focus = selected.takeIf { it in batch.ids } ?: first
-        if (foreground) select(focus)
-    }
-}
-
 @Composable
 internal fun SelectedActions(state: BrowserState, batch: TabBatch) {
     val count = batch.tabs.size

@@ -1363,28 +1363,19 @@ internal class BrowserState(
         }
     }
 
-    internal fun <T> editTabs(
-        space: String,
-        operation: Session.() -> T,
-        finish: (T) -> Unit = {},
-    ) {
-        if (space != side.spaceId || side.locked) return
-        dismiss()
-        queue {
-            if (space != side.spaceId || side.locked) return@queue
-            val result = withContext(io) { core.operation() }
-            update()
-            if (space == side.spaceId && !side.locked) {
-                selection.clear()
-                finish(result)
-            }
-        }
-    }
-
     fun createFolder(parent: String, title: String, picks: List<TabPick> = emptyList()) {
         val space = side.spaceId
         val destination = if (parent == space) "" else parent
         acceptPlacement(WindowEdit.Folder(space, destination, title, picks))
+    }
+
+    fun splitSelected(batch: TabBatch, stacked: Boolean) {
+        if (!foreground) return
+        val ids = batch.ids.toSet()
+        acceptPlacement(WindowEdit.SplitSelected(batch.space, batch.tabs, stacked)) { first ->
+            val focus = selected.takeIf { it in ids } ?: first
+            if (foreground) select(focus)
+        }
     }
 
     fun dropOnPane(batch: TabBatch, pane: PaneTarget, revision: String?) {
@@ -1644,6 +1635,25 @@ internal class BrowserState(
         if (!foreground || space != side.spaceId || side.item(tab)?.gridId != grid) return
         dismiss()
         accept(WindowEdit.SwapPane(space, tab, grid, revision))
+    }
+
+    fun detachPane(space: String, tab: String, grid: String, revision: String) {
+        if (
+            !foreground || space != side.spaceId || grid.isEmpty() || side.item(tab)?.gridId != grid
+        )
+            return
+        acceptPlacement(WindowEdit.DetachPane(space, tab, grid, revision)) {}
+    }
+
+    fun removeSplit(space: String, grid: String, revision: String) {
+        if (
+            !foreground ||
+                space != side.spaceId ||
+                grid.isEmpty() ||
+                side.rows.none { it.split && it.gridId == grid }
+        )
+            return
+        acceptPlacement(WindowEdit.RemoveSplit(space, grid, revision)) {}
     }
 
     fun split(first: String, second: String, stacked: Boolean = false) {

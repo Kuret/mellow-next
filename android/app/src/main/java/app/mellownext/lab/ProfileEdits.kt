@@ -85,6 +85,29 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
         }
     }
 
+    class DetachPane(
+        space: String,
+        private val tab: String,
+        private val grid: String,
+        private val revision: String,
+    ) : WindowEdit(space) {
+        override fun write(core: Session): String {
+            core.detachPane(grid, revision, tab)
+            return tab
+        }
+    }
+
+    class RemoveSplit(
+        space: String,
+        private val grid: String,
+        private val revision: String,
+    ) : WindowEdit(space) {
+        override fun write(core: Session): String {
+            core.removeSplit(grid, revision)
+            return ""
+        }
+    }
+
     class Rename(private val id: String, private val title: String) : WindowEdit() {
         override fun write(core: Session) = core.perform(Action.RENAME, id, title)
     }
@@ -99,6 +122,17 @@ internal sealed class WindowEdit(val space: String? = null, val handoff: Boolean
 
         override fun write(core: Session) =
             core.folderWithTabs(source, parent, title, picks.map { TabPick(it.first, it.second) })
+    }
+
+    class SplitSelected(
+        private val source: String,
+        tabs: List<TabPick>,
+        private val stacked: Boolean,
+    ) : WindowEdit(source) {
+        private val picks = tabs.map { it.id to it.positionId }
+
+        override fun write(core: Session): String =
+            core.splitSelected(source, picks.map { TabPick(it.first, it.second) }, stacked)
     }
 
     class SplitAt(

@@ -941,20 +941,14 @@ private fun TabActions(state: BrowserState, id: String) {
                         }
                         if (nested) {
                             Option(R.drawable.ic_arrow_up_right, "Remove tab from split") {
-                                state.editTabs(
-                                    side.spaceId,
-                                    { detachPane(split.gridId, split.revision, id) },
-                                )
+                                state.detachPane(side.spaceId, id, split.gridId, split.revision)
                             }
                         }
                         Option(
                             R.drawable.ic_x,
                             if (nested) "Remove entire split" else "Remove split",
                         ) {
-                            state.editTabs(
-                                side.spaceId,
-                                { removeSplit(split.gridId, split.revision) },
-                            )
+                            state.removeSplit(side.spaceId, split.gridId, split.revision)
                         }
                     }
                 }
