@@ -72,6 +72,12 @@ def plan(found, tabs):
             "WebKit",
             peer,
         )
+    if found["Chromium"] and found["WebKit"] and found["Gecko"]:
+        add(
+            "Three-engine comparison",
+            [COMPARISON, "Chromium,WebKit,Gecko", "100"],
+            300,
+        )
     return rows
 
 

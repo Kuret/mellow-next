@@ -28,12 +28,13 @@ printf '%s\\t%s\\t%s\\t%s\\n' "$HOME" "$TMPDIR" "${MELLOW_GECKO-unset}" "$CFFIXE
 mkdir "$TMPDIR/profile"
 if [ "$1" = --check-webkit-comparison ]; then
     leaders=$(echo "$2" | tr , ' ')
+    panes=$(echo "$leaders" | awk '{ print NF }')
     if [ -e "$here/leaders" ]; then
         leaders=$(cat "$here/leaders")
         [ "$leaders" ] || exit 0
     fi
     for engine in $leaders; do
-        echo "$engine led all 2 panes through a hover, a click and scrolling in both directions."
+        echo "$engine led all $panes panes through a hover, a click and scrolling in both directions."
     done
 fi
 echo "Report for $*"
@@ -53,6 +54,7 @@ TABS = "--check-webkit-tabs"
 SITES = "--check-webkit-sites"
 CHROMIUM = "--check-webkit-comparison Chromium,WebKit 100"
 GECKO = "--check-webkit-comparison WebKit,Gecko 100"
+THREE = "--check-webkit-comparison Chromium,WebKit,Gecko 100"
 
 
 class CheckMac(unittest.TestCase):
@@ -122,11 +124,11 @@ class CheckMac(unittest.TestCase):
         self.app = Path("Mellow Next.app")
         status, output = self.run_checks()
         self.assertEqual(status, 0, output)
-        self.assertEqual(self.calls(), [RENDERERS, TABS, SITES, CHROMIUM, GECKO])
+        self.assertEqual(self.calls(), [RENDERERS, TABS, SITES, CHROMIUM, GECKO, THREE])
         self.assertIn("Mellow Next 1.2.3 · 0123456789ab", output)
         self.assertIn("This build includes Chromium, Gecko, WebKit.", output)
         self.assertIn(f"Report for {CHROMIUM}", output)
-        self.assertTrue(output.endswith("5 passed, 0 failed, 0 skipped\n"), output)
+        self.assertTrue(output.endswith("6 passed, 0 failed, 0 skipped\n"), output)
         homes = set()
         for line in (self.bin / "used").read_text().splitlines():
             home, temp, override, foundation_home = line.split("\t")
@@ -135,7 +137,7 @@ class CheckMac(unittest.TestCase):
             for folder in (home, temp):
                 self.assertEqual(Path(folder).parents[1], self.scratch)
             homes.add(home)
-        self.assertEqual(len(homes), 5)
+        self.assertEqual(len(homes), 6)
 
     def test_one_engine_skips_the_checks_that_need_more(self):
         self.build("Chromium")
@@ -278,7 +280,7 @@ class CheckMac(unittest.TestCase):
         everything = dict.fromkeys(["Chromium", "Gecko", "WebKit"], True)
         nothing = dict.fromkeys(everything, False)
         rows = checks["plan"](everything, True) + checks["plan"](nothing, False)
-        self.assertEqual(len(rows), 11)
+        self.assertEqual(len(rows), 12)
         for _, args, _, _ in rows:
             self.assertIn(f'"{args[0]}"', desktop)
         guide = (ROOT / "crates/desktop/src/page/comparison/guide.rs").read_text()
