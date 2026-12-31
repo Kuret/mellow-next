@@ -195,6 +195,43 @@ class SelectionEditLifetimeTest {
     }
 
     @Test
+    fun aPeerSplitOfOneSelectedTabRejectsTheEntireBatchMoveToEssentials() = window { finish ->
+        val space = side.spaceId
+        val (left, right, companion) = openTabs("left", "right", "companion")
+        assertNull(core.layout(left.id))
+        assertNull(core.layout(right.id))
+
+        toggleMark(left.id)
+        toggleMark(right.id)
+        showSelection()
+        val batch = checkNotNull(sheet?.batch)
+        assertEquals(listOf(left.id, right.id), batch.tabs.map { it.id })
+        assertEquals(listOf("", ""), batch.tabs.map { it.gridId })
+
+        place(batch, DropTarget.ESSENTIALS, "")
+        assertTrue(core.sidebar().essentials.isEmpty())
+
+        core.splitTabs(left.id, companion.id, false)
+        val layout = checkNotNull(core.layout(left.id))
+        batch.tabs.first().gridId = layout.gridId
+        val rows = core.workspace(space).rows
+        assertEquals(left.positionId, rows.single { it.id == left.id }.positionId)
+        assertEquals(right.positionId, rows.single { it.id == right.id }.positionId)
+        assertNull(core.layout(right.id))
+        finish()
+
+        assertEquals(layout, core.layout(left.id))
+        assertEquals(layout.gridId, core.layout(companion.id)?.gridId)
+        assertNull(core.layout(right.id))
+        assertEquals(
+            listOf(left.id, right.id, companion.id),
+            core.workspace(space).rows.map { it.id },
+        )
+        assertTrue(core.sidebar().essentials.isEmpty())
+        assertTrue(tabs.isEmpty())
+    }
+
+    @Test
     fun finishingAppliesTheReviewedCloseAndTheExactHistoryRestore() = window { finish ->
         val space = side.spaceId
         val (left, right, history, kept) = openTabs("left", "right", "history", "kept")
