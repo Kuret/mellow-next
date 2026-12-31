@@ -270,7 +270,24 @@ fn visit(
                     return Err("WebKit refused the test page.");
                 }
                 let counters = site.counters(id).ok_or("Test page unavailable.")?;
-                if expected.observed(counters)? && network.ready() {
+                // A failed read has already overwritten the test data. Report
+                // the first observation without retrying or logging any values.
+                let observed = expected.observed(counters).inspect_err(|_| {
+                    eprintln!(
+                        "WebKit · slot={slot} visit={expected:?} page={} control={} ready={} \
+                         stored={} fresh={} restored={} reused_tab={} reused_session={} leaks={}",
+                        counters.page,
+                        counters.control,
+                        counters.ready,
+                        counters.stored,
+                        counters.fresh,
+                        counters.restored,
+                        counters.reused_tab,
+                        counters.reused_session,
+                        counters.leaks,
+                    );
+                })?;
+                if observed && network.ready() {
                     if network.committed(&view).as_deref() != Some(&address) {
                         return Err("The test page changed address.");
                     }

@@ -3,7 +3,7 @@
 use mellow_host::OpeningStatus;
 use mellow_probe::Counters;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Visit {
     Fresh,
     Reloaded,
