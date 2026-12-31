@@ -258,7 +258,7 @@ fn main() {
     if let Err(error) = run() {
         // Never log page addresses, titles, user input, or WebDriver replies.
         #[cfg(debug_assertions)]
-        eprintln!("Ladybird adapter stopped. {error}");
+        eprintln!("Ladybird adapter stopped. {error:#}");
         let _ = error;
         std::process::exit(1);
     }

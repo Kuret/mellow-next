@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# Only for the loopback fixture on a disposable hosted runner.
+fixture-log = []
+
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true

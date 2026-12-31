@@ -63,11 +63,15 @@ fn start() -> Result<(Server, u16)> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    #[cfg(all(feature = "fixture-log", debug_assertions))]
+    command.stderr(Stdio::inherit());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         // CREATE_NO_WINDOW. The driver stays in the renderer's job.
-        command.creation_flags(0x0800_0000);
+        command
+            .arg("--force-cpu-painting")
+            .creation_flags(0x0800_0000);
     }
     #[cfg(target_os = "linux")]
     {
@@ -141,10 +145,12 @@ pub struct Driver {
 
 impl Driver {
     pub fn open() -> Result<Self> {
-        let (server, port) = start()?;
+        let (server, port) = start().context("driver startup")?;
         let socket = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let stream = TcpStream::connect_timeout(&socket, TIMEOUT)?;
-        stream.set_read_timeout(Some(TIMEOUT))?;
+        let stream = TcpStream::connect_timeout(&socket, TIMEOUT).context("driver connection")?;
+        // The driver gives the browser 30 seconds to open its first window.
+        // Only the initial session request can outlast the normal deadline.
+        stream.set_read_timeout(Some(Duration::from_secs(33)))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
         stream.set_nodelay(true)?;
         let mut driver = Self {
@@ -160,6 +166,7 @@ impl Driver {
                 "timeouts":{"pageLoad":9000,"script":3000,"implicit":0}
             }}}),
         )?;
+        driver.pipe.get_mut().set_read_timeout(Some(TIMEOUT))?;
         ensure!(session["capabilities"]["browserName"] == "ladybird");
         let id = session["sessionId"].as_str().context("session")?;
         ensure!(
@@ -187,7 +194,9 @@ impl Driver {
         } else {
             1 << 20
         };
-        response(&mut self.pipe, limit)
+        // Only the operation name is safe to log. Keep session IDs, payloads
+        // and response bodies private even when the driver reports an error.
+        response(&mut self.pipe, limit).with_context(|| format!("{method} /session{action}"))
     }
 
     pub fn get(&mut self, action: &str) -> Result<Value> {

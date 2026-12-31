@@ -73,7 +73,8 @@ def main():
         subprocess.run(["cargo", *parts], cwd=ROOT, env=env, check=True)
 
     cargo("test", "--locked", "-p", "mellow-ladybird-browser")
-    cargo("build", "--locked", "-p", "mellow-ladybird-browser")
+    log = ["--features", "fixture-log"] if args.github_runner else []
+    cargo("build", "--locked", "-p", "mellow-ladybird-browser", *log)
     helper = target / "debug" / "mellow-ladybird-browser.exe"
     env.update(MELLOW_LADYBIRD_DRIVER=str(driver), MELLOW_LADYBIRD_BROWSER=str(helper))
     cargo(
