@@ -119,8 +119,7 @@ impl Stores {
             let all = unsafe { all.as_ref() };
             send.set(Some(names.each_ref().map(|id| all.containsObject(id))));
         });
-        // SAFETY: macOS 14+ and the block owns all callback state.
-        unsafe { WKWebsiteDataStore::fetchAllDataStoreIdentifiers(&done, self.mtm) };
+        crate::page::apple_cleanup::list_stores(self.mtm, &done);
         reply(&answer)
     }
 

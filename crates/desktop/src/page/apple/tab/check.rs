@@ -14,7 +14,6 @@ use mellow_sites::Store;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSArray, NSDate, NSRunLoop, NSString, NSUUID};
-use objc2_web_kit::WKWebsiteDataStore;
 use std::{
     cell::Cell,
     process::ExitCode,
@@ -82,8 +81,7 @@ fn present(mtm: MainThreadMarker, id: Id) -> Result<bool> {
         // SAFETY: WebKit lends the array only for this main-thread reply.
         out.set(Some(unsafe { known.as_ref() }.containsObject(&name)));
     });
-    // SAFETY: Called on macOS 14+ with only owned callback state.
-    unsafe { WKWebsiteDataStore::fetchAllDataStoreIdentifiers(&done, mtm) };
+    crate::page::apple_cleanup::list_stores(mtm, &done);
     let start = Instant::now();
     loop {
         if let Some(value) = state.get() {

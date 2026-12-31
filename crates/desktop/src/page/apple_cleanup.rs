@@ -1,5 +1,5 @@
 //! A build without experimental tabs must still be able to finish an
-//! earlier Clear site data operation. This module creates no view or store.
+//! earlier Clear site data operation. Never open a named store to inspect it.
 use anyhow::{Context, Result, ensure};
 use block2::RcBlock;
 use mellow_model::Id;
@@ -9,7 +9,10 @@ use objc2_foundation::{
 use objc2_web_kit::WKWebsiteDataStore;
 use std::{
     ptr::NonNull,
-    sync::mpsc::{SyncSender, sync_channel},
+    sync::{
+        Once,
+        mpsc::{SyncSender, sync_channel},
+    },
     time::{Duration, Instant},
 };
 
@@ -21,6 +24,22 @@ pub(super) fn available() -> bool {
         && NSBundle::mainBundle()
             .bundleIdentifier()
             .is_some_and(|id| id.to_string() == "app.mellownext")
+}
+
+/// Listing stores can be the first WebKit call after a restart. On macOS
+/// 27.2 that call dispatches its reply to an uninitialized WebKit run loop.
+/// Initialize WebKit on the main thread without touching any saved data.
+pub(super) fn list_stores(
+    mtm: MainThreadMarker,
+    done: &block2::DynBlock<dyn Fn(NonNull<NSArray<NSUUID>>)>,
+) {
+    static START: Once = Once::new();
+    START.call_once(|| {
+        // SAFETY: A memory-only store is valid on the app's main thread.
+        drop(unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) });
+    });
+    // SAFETY: The caller runs on macOS 14+ and WebKit copies the block.
+    unsafe { WKWebsiteDataStore::fetchAllDataStoreIdentifiers(done, mtm) };
 }
 
 /// The caller holds the exclusive filesystem lease on a worker thread.
@@ -84,8 +103,5 @@ fn remove(mtm: MainThreadMarker, id: Id, until: Instant, output: SyncSender<bool
             WKWebsiteDataStore::removeDataStoreForIdentifier_completionHandler(&name, &done, mtm);
         }
     });
-    // SAFETY: Called on the main queue on macOS 14 or newer.
-    unsafe {
-        WKWebsiteDataStore::fetchAllDataStoreIdentifiers(&list, mtm);
-    }
+    list_stores(mtm, &list);
 }
