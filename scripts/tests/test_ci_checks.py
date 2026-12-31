@@ -1,0 +1,47 @@
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import ci_checks as ci
+
+
+class CheckSelection(unittest.TestCase):
+    def test_mobile_and_desktop(self):
+        self.assertEqual(ci.checks(["ios/MellowNext/Browsing.swift"]), {"ios"})
+        self.assertEqual(
+            ci.checks(["crates/desktop/src/page.rs"]), {"windows", "macos"}
+        )
+        self.assertEqual(
+            ci.checks(["crates/desktop/src/page/webkit/navigation.rs"]), {"macos"}
+        )
+        self.assertEqual(ci.checks(["scripts/windows-cross.sh"]), {"windows"})
+        self.assertEqual(ci.checks(["docs/BROWSER.md", "README.md"]), set())
+
+    def test_shared_contracts(self):
+        for path in [
+            "Cargo.lock",
+            "crates/model/src/lib.rs",
+            "crates/session/src/lib.rs",
+            "crates/sync/src/lib.rs",
+            "crates/new/Cargo.toml",
+            ".github/workflows/checks.yml",
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(ci.checks([path]), ci.ALL)
+
+    @patch("ci_checks.subprocess.check_output")
+    def test_whole_push(self, diff):
+        diff.return_value = b"docs/guide.md\0" * 350 + b"ios/old\0scripts/windows-new\0"
+        self.assertEqual(ci.pushed("1" * 40), {"ios", "windows"})
+        self.assertIn("--no-renames", diff.call_args.args[0])
+        self.assertIn("1" * 40, diff.call_args.args[0])
+
+    @patch("ci_checks.subprocess.check_output")
+    def test_missing_base(self, diff):
+        self.assertEqual(ci.pushed("0" * 40), ci.ALL)
+        self.assertEqual(ci.pushed(None), ci.ALL)
+        diff.assert_not_called()
+        diff.side_effect = ci.subprocess.CalledProcessError(1, ["git"])
+        self.assertEqual(ci.pushed("2" * 40), ci.ALL)

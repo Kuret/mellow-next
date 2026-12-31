@@ -1,0 +1,106 @@
+name: Check Mellow
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      checks:
+        description: Run all checks or select a platform
+        type: choice
+        default: all
+        options: [all, core, windows, macos, ios]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  select:
+    name: Choose checks
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.scope.outputs.core }}
+      windows: ${{ steps.scope.outputs.windows }}
+      macos: ${{ steps.scope.outputs.macos }}
+      ios: ${{ steps.scope.outputs.ios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: python3 -m unittest discover -s scripts/tests -p test_ci_checks.py
+      - id: scope
+        env:
+          CHECKS: ${{ inputs.checks }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 scripts/ci_checks.py
+
+  core:
+    name: Check shared Rust core
+    needs: select
+    if: needs.select.outputs.core == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    concurrency:
+      group: core-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          cargo test --locked --lib --bins \
+            -p mellow-address -p mellow-blocking -p mellow-compare -p mellow-model \
+            -p mellow-wire -p mellow-relay -p mellow-sync -p mellow-session \
+            -p mellow-lab -p mellow-probe -p mellow-zen -- --test-threads=3
+          cargo test --locked -p mellow-sync --test devices -- --test-threads=3
+
+  windows:
+    name: Windows desktop
+    needs: select
+    if: needs.select.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    concurrency:
+      group: windows-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: >-
+          cargo test --locked --lib --bins
+          -p mellow-desktop -p mellow-host -p mellow-sites -p mellow-session
+          -p mellow-downloads -p mellow-surface -- --test-threads=3
+
+  macos:
+    name: Mac desktop
+    needs: select
+    if: needs.select.outputs.macos == 'true'
+    runs-on: macos-26
+    timeout-minutes: 60
+    concurrency:
+      group: macos-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: >-
+          cargo test --locked --lib --bins --features mellow-desktop/mac-webkit-tabs
+          -p mellow-desktop -p mellow-host -p mellow-sites -p mellow-session
+          -p mellow-downloads -p mellow-surface -- --test-threads=3
+
+  ios:
+    needs: select
+    if: needs.select.outputs.ios == 'true'
+    uses: ./.github/workflows/ios-simulator.yml
