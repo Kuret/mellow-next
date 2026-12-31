@@ -8,7 +8,7 @@ Run focused tests during development. Use Linux for the [Android builds](#mobile
 
 On a public repository, [Check Mellow](../.github/workflows/checks.yml) compares the whole push to `master` and runs the checks selected by [the changed paths](../scripts/ci_checks.py). Shared session code runs on Linux, Windows, macOS and the iPhone Simulator. App-only Swift changes run the Simulator. Most documentation changes skip the platform jobs. The Linux lab embeds `docs/APPLE.md`, `docs/BROWSER.md` and `docs/PERSONAL-SYNC.md`, so editing any of them runs the core checks. Unknown paths run every check.
 
-Before a release, open **Actions → Check Mellow → Run workflow**, select `master` and choose **all**. Choose **core**, **macos**, **ios** or **ladybird** to repeat one check. Choose **windows** to run both the Windows desktop and Ladybird jobs. The desktop jobs run Rust tests on Windows x64 and Intel macOS. The Ladybird job tests the stock Ladybird Windows alpha. The [Simulator job](../.github/workflows/ios-simulator.yml) runs the iPhone UI tests on Apple Silicon. These jobs use standard GitHub-hosted runners and publish no packages. Still test the assembled apps and the [five-device handoff](HARDWARE.md) before release.
+Before a release, open **Actions → Check Mellow → Run workflow**, select `master` and choose **all**. Choose **core**, **macos**, **ios** or **ladybird** to repeat one check. Choose **windows** to run both the Windows desktop and Ladybird jobs. The desktop jobs run Rust tests on Windows x64 and Intel macOS. The Ladybird job tests the stock Ladybird Windows alpha. The [Simulator job](../.github/workflows/ios-simulator.yml) runs the iPhone UI tests. These jobs use standard GitHub-hosted runners and publish no packages. Still test the assembled apps and the [five-device handoff](HARDWARE.md) before release.
 
 ## Core and relay
 
@@ -527,7 +527,7 @@ The [linked input test](../android/app/src/deviceCheck/kotlin/app/mellownext/lab
 
 ### Apple builds
 
-The [iOS Simulator checks](../.github/workflows/ios-simulator.yml) use Apple Silicon by default. If Apple Silicon runners are busy, choose **Actions → iOS Simulator checks → Run workflow → Mac processor → Intel**. Both choices use standard GitHub-hosted runners and test one iPhone Simulator. On a Mac, `scripts/test-ios-simulator.sh` selects the matching Rust target and Xcode architecture.
+The [iOS Simulator checks](../.github/workflows/ios-simulator.yml) use Intel by default. To test on Apple Silicon, choose **Actions → iOS Simulator checks → Run workflow → Mac processor → Apple Silicon**. Both choices use standard GitHub-hosted runners and test one iPhone Simulator. On a Mac, `scripts/test-ios-simulator.sh` selects the matching Rust target and Xcode architecture.
 
 **iOS and iPadOS** · Use Xcode 16.3 or later on a Mac with the iOS 18.4 SDK or newer. Run `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`. On an Intel Mac, also add `x86_64-apple-ios`. Open `ios/MellowNext.xcodeproj`, select the **MellowNext** scheme, choose an iPhone, iPad or Simulator destination and build for iOS 17 or later. For a physical device, choose your signing team and a unique bundle identifier. A [Personal Team](APPLE.md#iphone-or-ipad) works for short tests. For the Simulator, leave the team blank. Run `scripts/test-ios-simulator.sh` on a Mac with an installed iPhone Simulator to build **Mellow Checks** and run both [UI tests](APPLE.md#run-the-simulator-tests). The first build generates Swift bindings, a module map and the Rust static library.
 

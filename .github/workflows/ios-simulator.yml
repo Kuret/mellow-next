@@ -7,8 +7,8 @@ on:
       architecture:
         description: Mac processor
         type: choice
-        options: [Apple Silicon, Intel]
-        default: Apple Silicon
+        options: [Intel, Apple Silicon]
+        default: Intel
 
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
     name: MellowSiteChecks on one iPhone simulator
     if: github.event.repository.private == false
     # Keep both choices on standard hosted runners.
-    runs-on: ${{ inputs.architecture == 'Intel' && 'macos-26-intel' || 'macos-26' }}
+    runs-on: ${{ inputs.architecture == 'Apple Silicon' && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 75
     env:
       CARGO_BUILD_JOBS: "3"
