@@ -1177,17 +1177,32 @@ final class Browsing {
       await clearRetiredSites { old in try await Self.removeWebKitStore(old) }
     }
 
+    // Removing only the identifier can leave persistent cookies. Release
+    // this store before asking WebKit to remove its identifier.
+    private static func purgeWebKitStore(_ old: UUID) async throws {
+      let store = WKWebsiteDataStore(forIdentifier: old)
+      guard store.isPersistent, store.identifier == old else { throw CocoaError(.fileWriteUnknown) }
+      await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    }
+
     static func removeWebKitStore(_ old: UUID) async throws {
-      // Never call a global clear. Even a failed deletion must leave a
-      // sibling Space's cookies, history and service workers alone.
-      for delay in [0, 150, 650] {
-        if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+      // Start WebKit on the main actor before its first store listing.
+      _ = WKWebsiteDataStore.nonPersistent()
+      // Opening a missing UUID would recreate an already deleted store.
+      guard await WKWebsiteDataStore.allDataStoreIdentifiers.contains(old) else { return }
+      try Task.checkCancellation()
+      try await purgeWebKitStore(old)
+      let deadline = ContinuousClock.now + .seconds(30)
+      while true {
+        try Task.checkCancellation()
         do {
           try await WKWebsiteDataStore.remove(forIdentifier: old)
           return
         } catch {
-          if delay == 650 { throw error }
+          guard await WKWebsiteDataStore.allDataStoreIdentifiers.contains(old) else { return }
+          if ContinuousClock.now >= deadline { throw error }
         }
+        try await Task.sleep(for: .milliseconds(300))
       }
     }
   #endif
