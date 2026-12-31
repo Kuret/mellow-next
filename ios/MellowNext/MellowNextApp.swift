@@ -1,8 +1,19 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import WebKit
 
 @main
 struct MellowNextApp: App {
+  // WebKit can still be committing localStorage when the last Space closes.
+  // Register an unused, in-memory store before WebKit starts its network
+  // process so it can finish closing the last session. This store never
+  // receives a page, and locking still releases the Space's own store.
+  private static let networkLifetime = WKWebsiteDataStore.nonPersistent()
+
+  init() {
+    _ = Self.networkLifetime
+  }
+
   var body: some Scene {
     #if MELLOW_SITE_CHECK
       WindowGroup {
