@@ -105,8 +105,6 @@ pub(super) enum Op {
     Edit(Edit, String, String),
     SwitchEngine(SwitchRequest),
     Compare(String, String, String),
-    /// A tab and the navigation shown in its menu.
-    TryLadybird(String, String),
     StartComparison(String, String, Adapters, usize),
     Linked(linked::Control),
     KeepIsolated(String, String),
@@ -462,7 +460,6 @@ impl Browser {
                 | Op::CancelChecks
                 | Op::Menu(Panel::EngineChecks)
                 | Op::ChangeProfile
-                | Op::TryLadybird(..)
                 | Op::Protected(_) => return,
                 Op::ImportZen if self.core.is_protected() => return,
                 _ => {}
@@ -496,11 +493,6 @@ impl Browser {
                 Op::Lock | Op::Minimize | Op::ZoomWindow | Op::Exit | Op::Fullscreen
             )
         {
-            return;
-        }
-        if self.in_ladybird() && preview::unsupported(&op) {
-            self.tell(preview::UNAVAILABLE);
-            cx.notify();
             return;
         }
         if self.preview.is_some() && !self.preview_op(&op) {
@@ -903,7 +895,6 @@ impl Browser {
                     }
                 }
             }
-            Op::TryLadybird(id, revision) => self.try_ladybird(&id, &revision, cx),
             Op::Split(a, b, vertical) => {
                 // The list is live, but the tab it splits is the one chosen
                 // when the sheet opened, in the layout shown then.

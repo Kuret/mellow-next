@@ -251,11 +251,6 @@ impl Browser {
         false
     }
     fn clipboard(&mut self, cut: bool, cx: &mut Cx) {
-        if self.in_ladybird() {
-            self.tell(preview::UNAVAILABLE);
-            cx.notify();
-            return;
-        }
         if self.tools_clipboard_blocked() {
             return;
         }

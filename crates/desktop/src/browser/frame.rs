@@ -206,9 +206,6 @@ impl Browser {
         if self.linked.is_some() {
             return "Compare engines · Mellow Next".into();
         }
-        if self.in_ladybird() {
-            return "Ladybird Preview · Mellow Next".into();
-        }
         if self.preview.is_some() {
             return "Preview · Mellow Next".into();
         }

@@ -172,7 +172,7 @@ impl Browser {
                     .opacity(if forward { 1. } else { 0.45 }),
                 );
             if self.linked.is_none() {
-                row = row.child(if loading && !self.in_ladybird() {
+                row = row.child(if loading {
                     self.tool("stop", "x", "Stop loading", Op::Web(Web::Stop), cx)
                 } else {
                     self.tool(
@@ -294,8 +294,7 @@ impl Browser {
             .border_color(p.border)
             .px(px(4.))
             .gap(px(2.));
-        // Ladybird has no blocker here, so never show a shield for it.
-        if host.is_some() && !self.in_ladybird() {
+        if host.is_some() {
             row = row.child(
                 self.tool(
                     "protect",

@@ -745,19 +745,6 @@ impl Browser {
                         .gap(),
                     );
                 }
-                if matches!(action, Edit::TabEngine)
-                    && let Some(row) = self.ladybird_source(id)
-                {
-                    v.push(
-                        Item::new(
-                            "flask-conical",
-                            "Try in Ladybird",
-                            Op::TryLadybird(id.clone(), row.navigation_id.clone()),
-                        )
-                        .gap()
-                        .hint("Experimental"),
-                    );
-                }
             }
             SidebarTiming => {
                 if let Some(check) = self.core.sidebar_check() {
@@ -1067,16 +1054,14 @@ impl Browser {
                         .hint("Ctrl R"),
                 );
                 v.push(Item::new("link", "Copy page address", Op::Copy(self.url())));
-                if !self.in_ladybird() {
-                    v.push(
-                        Item::new("search", "Find in page", Show(Sheet::Find))
-                            .gap()
-                            .hint("Ctrl F"),
-                    );
-                    v.push(Item::new("minus", "Zoom out", Op::Zoom(-10)).hint("Ctrl −"));
-                    v.push(Item::new("plus", "Zoom in", Op::Zoom(10)).hint("Ctrl +"));
-                    v.push(Item::new("scan", "Reset zoom", Op::ResetZoom).hint("Ctrl 0"));
-                }
+                v.push(
+                    Item::new("search", "Find in page", Show(Sheet::Find))
+                        .gap()
+                        .hint("Ctrl F"),
+                );
+                v.push(Item::new("minus", "Zoom out", Op::Zoom(-10)).hint("Ctrl −"));
+                v.push(Item::new("plus", "Zoom in", Op::Zoom(10)).hint("Ctrl +"));
+                v.push(Item::new("scan", "Reset zoom", Op::ResetZoom).hint("Ctrl 0"));
                 if let Some(page) = self.page().filter(|p| p.can_inspect()) {
                     // GTK exposes the inspector's picker inside its frontend,
                     // but has no public API to select a node at a point.
