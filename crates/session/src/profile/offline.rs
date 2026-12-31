@@ -51,6 +51,11 @@ impl Session {
                 && binding.stream.scope != files.binding.stream.scope,
             "Expected an independent offline profile."
         );
+        // SQLite's NOFOLLOW also rejects aliases in the parent path (notably
+        // /var on Apple systems). Resolve the profile directory once, leaving
+        // the database and writer lease themselves subject to their checks.
+        #[cfg(unix)]
+        let dir = &dir.canonicalize()?;
         let path = dir.join(format!("{}.sqlite", binding.device));
         let lease = path.with_extension("sqlite-writer");
         ensure!(lease.symlink_metadata()?.is_file(), "Missing writer lease.");

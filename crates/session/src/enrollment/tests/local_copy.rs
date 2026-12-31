@@ -7,6 +7,31 @@ fn review(core: &Session, choice: u32) -> LocalReview {
     core.select_local_tabs(list.ticket, choice).unwrap()
 }
 
+#[cfg(unix)]
+#[test]
+fn an_aliased_profile_directory_does_not_authorize_an_aliased_database() {
+    use std::os::unix::fs::symlink;
+    let root = tempdir().unwrap();
+    let (_service, setup) = server(root.path());
+    // On Apple systems a path under /var can actually live under /private/var.
+    let alias = root.path().join("alias");
+    let profile = root.path().join("ordinary");
+    fs::create_dir(&profile).unwrap();
+    symlink(&profile, &alias).unwrap();
+    let local = Session::managed(&alias, Arc::new(MemoryStore::default())).unwrap();
+    let file = local.files.database();
+    let linked = start(&local, &setup);
+    drop(local);
+    linked.read_offline_tabs().unwrap();
+    let original = profile.join("original.sqlite");
+    fs::rename(&file, &original).unwrap();
+    symlink(&original, &file).unwrap();
+    assert!(matches!(
+        linked.read_offline_tabs(),
+        Err(LabError::LocalProfile)
+    ));
+}
+
 #[test]
 fn copying_a_local_space_preserves_structure_without_promoting_other_data() {
     let root = tempdir().unwrap();
