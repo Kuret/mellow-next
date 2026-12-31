@@ -732,7 +732,7 @@ struct BindingSmoke {
               throw SiteCheckError.cleanup
             }
           }
-        ) { _ in throw SiteCheckError.mismatch }
+        ) { _ in throw SiteCheckError.mismatch("ready=0") }
         preconditionFailure("A failed read passed verification")
       } catch SiteCheckError.cleanup {}
       let retry = try other.phase()
@@ -1105,6 +1105,13 @@ struct BindingSmoke {
         precondition(visit.accepts(evidence, requests: n))
         evidence.leaks = 1
         precondition(!visit.accepts(evidence, requests: n))
+        let failed = SiteCheckReport(
+          action: .regular, visit: visit.number, icons: 0,
+          failure: visit.mismatch(evidence, requests: n), form: nil, filters: nil
+        ).text(tablet: false, webKit: "WebKit")
+        precondition(failed.contains("visit=\(visit.number) request=\(n)"))
+        precondition(failed.contains("leaks=1 read=unreported"))
+        precondition(!failed.contains(visit.probe.url) && !failed.contains(visit.probe.id))
         evidence.leaks = 0
         evidence.reusedTab = 1 - evidence.reusedTab
         precondition(!visit.accepts(evidence, requests: n))

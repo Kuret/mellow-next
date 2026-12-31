@@ -72,10 +72,20 @@
         && value.stored == requests && value.leaks == 0 && value.fresh == fresh
         && value.restored == requests - fresh && value.reusedTab == requests - 1
     }
+
+    func mismatch(_ value: Evidence, requests: UInt32) -> SiteCheckError {
+      // Capture the first failed observation. Loading the page again would
+      // read the values that the failed visit just wrote.
+      .mismatch(
+        "visit=\(number) request=\(requests) ready=\(value.ready) stored=\(value.stored) "
+          + "fresh=\(value.fresh) restored=\(value.restored) reusedTab=\(value.reusedTab) "
+          + "reusedSession=\(value.reusedSession) leaks=\(value.leaks) \(value.storageDetails)")
+    }
   }
 
   enum SiteCheckError: Error {
-    case space, store, tab, page, timeout, forward, mismatch, cleanup, origin, busy, restart
+    case space, store, tab, page, timeout, forward, cleanup, origin, busy, restart
+    case mismatch(String)
   }
 
   private func filterOutcome(_ value: FilterOutcome) -> String {
@@ -99,7 +109,7 @@
     case .page: return "WebKit couldn’t load the test page."
     case .timeout: return "The page didn’t report its results within 45 seconds."
     case .forward: return "Couldn’t confirm that Forward shared the separate visit."
-    case .mismatch: return "The site data didn’t match the expected values."
+    case .mismatch(let details): return "The site data didn’t match the expected values.\n\(details)"
     case .cleanup: return "WebKit couldn’t remove a test store."
     case .origin: return "The local test site couldn’t reopen on the same port."
     case .busy: return "A check is already running in another window."
@@ -772,7 +782,7 @@
         else { throw SiteCheckError.page }
         if value.ready >= requests && !sample.page.loading {
           guard sample.accepts(value, requests: requests) else {
-            throw SiteCheckError.mismatch
+            throw sample.mismatch(value, requests: requests)
           }
           return
         }

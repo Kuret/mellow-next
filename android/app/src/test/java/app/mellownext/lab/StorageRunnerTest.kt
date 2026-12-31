@@ -21,6 +21,7 @@ class StorageRunnerTest {
             restored = 0u,
             reusedTab = 0u,
             reusedSession = 0u,
+            storageDetails = "read=unreported",
             cosmetic = 0u,
             engineMajor = 162u,
         )

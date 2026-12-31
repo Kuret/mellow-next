@@ -225,6 +225,7 @@ pub struct Evidence {
     pub restored: u32,
     pub reused_tab: u32,
     pub reused_session: u32,
+    pub storage_details: String,
     pub cosmetic: u32,
     pub engine_major: u32,
 }
@@ -490,6 +491,7 @@ impl Session {
             restored: counters.restored,
             reused_tab: counters.reused_tab,
             reused_session: counters.reused_session,
+            storage_details: counters.storage_details(),
             cosmetic: counters.cosmetic,
             engine_major: counters.engine_major,
         })
