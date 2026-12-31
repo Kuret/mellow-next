@@ -237,7 +237,11 @@ impl Browser {
             };
             return card.child(self.panel_message(
                 &id,
-                "This page isn’t responding. Mellow Next will keep waiting.",
+                if self.in_ladybird() {
+                    "Still waiting for Ladybird. You can dismiss Preview and try again."
+                } else {
+                    "This page isn’t responding. Mellow Next will keep waiting."
+                },
                 glyph,
                 action,
                 op,
