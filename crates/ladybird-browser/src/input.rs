@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 pub struct Input {
     x: i32,
     y: i32,
+    wheel: (f64, f64),
     buttons: u8,
     keys: BTreeMap<u16, char>,
     modifiers: u32,
@@ -70,9 +71,20 @@ impl Input {
         )
     }
 
-    pub fn scroll(&self, driver: &mut Driver, dx: f64, dy: f64) -> Result<()> {
+    fn wheel_step(&mut self, dx: f64, dy: f64) -> (i32, i32) {
+        let x = self.wheel.0 + dx;
+        let y = self.wheel.1 + dy;
+        self.wheel = (x - x.round(), y - y.round());
+        (x.round() as i32, y.round() as i32)
+    }
+
+    pub fn scroll(&mut self, driver: &mut Driver, dx: f64, dy: f64) -> Result<()> {
+        let (x, y) = self.wheel_step(dx, dy);
+        if (x, y) == (0, 0) {
+            return Ok(());
+        }
         let action = json!({"type":"scroll","origin":"viewport","duration":0,"x":self.x,"y":self.y,
-            "deltaX":dx.round() as i32,"deltaY":dy.round() as i32});
+            "deltaX":x,"deltaY":y});
         actions(
             driver,
             json!({"type":"wheel","id":"wheel","actions":[action]}),
@@ -93,6 +105,7 @@ impl Input {
             driver.release()?;
         }
         self.buttons = 0;
+        self.wheel = (0., 0.);
         self.keys.clear();
         self.modifiers = 0;
         Ok(())
@@ -143,12 +156,18 @@ impl Input {
                 }
             }
             WebAction::Text(text) | WebAction::Paste(text) | WebAction::CommitComposition(text) => {
-                if text.chars().count() > 512 || !text.chars().all(text_char) {
+                // A literal line feed inserts text. Sending WebDriver's Enter
+                // key instead could submit a form halfway through a paste.
+                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                if !text.chars().all(|c| text_char(c) || c == '\n') {
                     return Ok(false);
                 }
                 self.set_modifiers(0, &mut keys);
                 for c in text.chars() {
                     keys.extend([key(c, true), key(c, false)]);
+                    if keys.len() >= 512 {
+                        keyboard(driver, std::mem::take(&mut keys))?;
+                    }
                 }
             }
             WebAction::Edit(edit) => {
@@ -184,6 +203,18 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fractional_wheel_steps_survive_several_events() {
+        let mut input = Input::default();
+        let mut total = (0, 0);
+        for _ in 0..10 {
+            let (x, y) = input.wheel_step(-0.2, 0.3);
+            total.0 += x;
+            total.1 += y;
+        }
+        assert_eq!(total, (-2, 3));
+    }
+
     #[test]
     fn only_explicit_key_codes_can_press_special_keys() {
         assert_eq!(mapped(13, "\r", 0), Some('\u{e007}'));
