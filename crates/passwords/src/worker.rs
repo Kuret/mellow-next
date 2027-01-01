@@ -6,7 +6,7 @@ use mellow_session::{PasswordSettings, Session};
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -174,6 +174,7 @@ struct Job {
     request: Request,
     deadline: Instant,
     response: mpsc::Sender<Outcome>,
+    first_match: Option<Arc<OnceLock<String>>>,
     permit: Permit,
 }
 enum Task {
@@ -266,6 +267,7 @@ fn serve(binding: &Binding, control: &Control, rx: mpsc::Receiver<Task>) {
             request,
             deadline,
             response,
+            first_match,
             permit,
         }) = task
         else {
@@ -299,7 +301,7 @@ fn serve(binding: &Binding, control: &Control, rx: mpsc::Receiver<Task>) {
             if Instant::now() >= deadline {
                 return Err(Error::Timeout);
             }
-            panel.run(c, binding, control, request)
+            panel.run(c, binding, control, request, first_match.as_deref())
         })();
         if live && result.is_ok() {
             expires = Instant::now() + IDLE
@@ -323,6 +325,7 @@ struct Pending {
     deadline: Instant,
     write: bool,
     live: bool,
+    first_match: Option<Arc<OnceLock<String>>>,
     response: mpsc::Receiver<Outcome>,
 }
 #[derive(Default)]
@@ -389,6 +392,7 @@ impl Worker {
         let id = self.sequence.checked_add(1).ok_or(Error::Unavailable)?;
         self.sequence = id;
         let (response, rx) = mpsc::channel();
+        let first_match = opening.then(|| Arc::new(OnceLock::new()));
         let deadline = Instant::now() + LIMIT;
         let write = matches!(request, Request::Save { .. });
         let live = !matches!(request, Request::Search { .. } | Request::Matches { .. });
@@ -398,6 +402,7 @@ impl Worker {
                 request,
                 deadline,
                 response,
+                first_match: first_match.clone(),
                 permit,
             }))
             .is_err()
@@ -412,10 +417,23 @@ impl Worker {
             deadline,
             write,
             live,
+            first_match,
             response: rx,
         });
         Ok(id)
     }
+    /// Only a vault label. A progress update cannot select or authorize an item.
+    pub fn matching_vault(&mut self) -> Option<(u64, Uuid, String)> {
+        self.tick();
+        let pending = self.pending.as_mut()?;
+        let label = pending.first_match.as_ref()?.get()?.clone();
+        pending.first_match = None;
+        let slot = self.slots.get(&pending.account)?;
+        slot.control.check().ok()?;
+        slot.binding.current().ok()?;
+        Some((pending.id, pending.account, label))
+    }
+
     pub fn try_recv(&mut self) -> Option<(u64, Outcome)> {
         self.tick();
         if let Some((id, e)) = self.expired.take() {

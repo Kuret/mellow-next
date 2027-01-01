@@ -173,7 +173,7 @@ def sandbox(root, mode, engine, case):
     output = result.stdout.decode(errors="replace")
     for line in output.splitlines():
         if re.fullmatch(r"test [a-z0-9_:]+ \.\.\. (ok|FAILED)|test result: ok\. [0-9]+ passed;.*"
-                        r"|timing (early|late) n=20 open_ms=\d+ names_ms=\d+ get_ms=\d+"
+                        r"|timing (early|late) n=20 first_ms=\d+ open_ms=\d+ names_ms=\d+ get_ms=\d+"
                         r"|signin (guard|connector) passed|Error: private value in ordinary event", line):
             print(line)
     if result.returncode:

@@ -9,7 +9,13 @@ pub(super) struct Panel {
     vaults: Vec<String>,
 }
 
-fn refresh(c: &mut Client, binding: &Binding, control: &Control) -> Result<Load, Error> {
+fn refresh(
+    c: &mut Client,
+    binding: &Binding,
+    control: &Control,
+    dest: &Destination,
+    first_match: Option<&OnceLock<String>>,
+) -> Result<Load, Error> {
     let session = binding.current()?;
     let key = session
         .password_hint_key(&binding.space, binding.account)
@@ -17,7 +23,13 @@ fn refresh(c: &mut Client, binding: &Binding, control: &Control) -> Result<Load,
     drop(session);
     let mut index = hints::Index::default();
     control.check()?;
-    let load = c.load(|_, sites| {
+    let load = c.load(|vault, sites| {
+        if let Some(first) = first_match
+            && first.get().is_none()
+            && sites.iter().any(|site| policy::matches(site, dest))
+        {
+            let _ = first.set(vault.label.clone());
+        }
         if let Some(key) = &key {
             index.extend(key, sites)
         }
@@ -74,12 +86,13 @@ impl Panel {
         binding: &Binding,
         control: &Control,
         request: Request,
+        first_match: Option<&OnceLock<String>>,
     ) -> Outcome {
         match request {
             Request::Open { url } => {
                 let dest = policy::destination(&url).ok_or(Error::Invalid)?;
                 *self = Self::default();
-                let load = refresh(c, binding, control)?;
+                let load = refresh(c, binding, control, &dest, first_match)?;
                 self.vaults = load.vaults.iter().map(|v| v.id.clone()).collect();
                 control.check()?;
                 let page = c.matches(&dest, 0)?;

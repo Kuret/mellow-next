@@ -315,16 +315,31 @@ fn timed_vaults() {
         let id = account(&session, &format!("timing-{position}"));
         let mut worker = Worker::default();
         let mut opens = Vec::new();
+        let mut matches = Vec::new();
         let mut names = Vec::new();
         let mut reads = Vec::new();
         for _ in 0..20 {
             let start = Instant::now();
-            let Reply::Opened { page, load } =
-                perform(&mut worker, &session, id, open(SITE)).unwrap()
-            else {
-                panic!()
+            let seq = worker.send(session.clone(), "", id, open(SITE)).unwrap();
+            let mut first = None;
+            let (page, load) = loop {
+                if let Some((token, account, label)) = worker.matching_vault() {
+                    assert!(token == seq && id == account && label == "Fixture" && first.is_none());
+                    first = Some(start.elapsed());
+                }
+                if let Some((token, result)) = worker.try_recv() {
+                    assert_eq!(token, seq);
+                    let Reply::Opened { page, load } = result.unwrap() else {
+                        panic!()
+                    };
+                    break (page, load);
+                }
+                assert!(start.elapsed() < Duration::from_secs(8));
+                thread::sleep(Duration::from_millis(2));
             };
-            opens.push(start.elapsed());
+            let complete = start.elapsed();
+            matches.push(first.unwrap_or(complete));
+            opens.push(complete);
             assert!(!load.partial && load.vaults.len() == 2);
             assert_eq!(page.items.len(), 1);
             let item = page.items[0].reference.clone();
@@ -351,7 +366,8 @@ fn timed_vaults() {
             worker.dismiss();
         }
         println!(
-            "\ntiming {position} n=20 open_ms={} names_ms={} get_ms={}",
+            "\ntiming {position} n=20 first_ms={} open_ms={} names_ms={} get_ms={}",
+            p95(matches),
             p95(opens),
             p95(names),
             p95(reads)
