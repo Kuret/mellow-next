@@ -174,8 +174,8 @@ pub(super) type Files = WebKitRules;
 impl Files {
     pub(super) fn configure(&self, command: &mut Command) {
         command
-            .env(mellow_surface::RULES_DIR, &self.dir)
-            .env(mellow_surface::LIBRARY, &self.library);
+            .env(mellow_surface::RULES_DIR, native(&self.dir))
+            .env(mellow_surface::LIBRARY, native(&self.library));
     }
 
     fn from_ready(ready: &Ready, library: &Path) -> Result<Self> {
@@ -193,6 +193,11 @@ impl Files {
             _leases: vec![],
         })
     }
+}
+
+/// Windows accepts `/` in a path, but Gecko refuses to open one that has it.
+fn native(path: &Path) -> PathBuf {
+    path.components().collect()
 }
 
 fn managed(target: Target, installed: &Installed) -> Result<Files> {
@@ -248,7 +253,7 @@ fn installation() -> Result<&'static Installed> {
                 .get()
                 .map(|root| mellow_filters::Shipped {
                     lists: root.join("lists"),
-                    library: root.join("ublock/library.json"),
+                    library: root.join("ublock").join("library.json"),
                 })
                 .ok_or(error)
         })?;
@@ -631,6 +636,30 @@ mod tests {
         }
         .write(&mut bytes)?;
         prepared(&mut bytes.as_slice(), id)
+    }
+    #[cfg(windows)]
+    #[test]
+    fn helpers_get_paths_without_a_forward_slash() {
+        let files = Files {
+            dir: r"C:\Mellow\data/blocking".into(),
+            library: r"C:\Mellow\blocking\ublock/library.json".into(),
+            base: "a".repeat(64),
+            lists: vec![],
+            _leases: vec![],
+        };
+        let mut cmd = Command::new("helper");
+        files.configure(&mut cmd);
+        let given: Vec<_> = cmd
+            .get_envs()
+            .map(|(_, v)| v.unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(
+            given,
+            [
+                r"C:\Mellow\data\blocking",
+                r"C:\Mellow\blocking\ublock\library.json"
+            ]
+        );
     }
     #[test]
     fn protected_settings_only_enter_the_packet() -> Result<()> {

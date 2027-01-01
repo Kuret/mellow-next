@@ -174,7 +174,7 @@ pub fn shipped() -> anyhow::Result<Shipped> {
         .flatten()
         .map(|dir| Shipped {
             lists: dir.join("lists"),
-            library: dir.join("ublock/library.json"),
+            library: dir.join("ublock").join("library.json"),
         })
         .find(|found| found.lists.join("seed.json").is_file() && found.library.is_file())
         .ok_or_else(|| anyhow::anyhow!("The filter lists that came with Mellow Next are missing."))
