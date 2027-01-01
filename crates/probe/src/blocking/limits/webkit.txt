@@ -3,3 +3,7 @@ replacement/*: blocked | Content rules can block a request but not answer it.
 removeparam/*: unfiltered | Content rules can't change an address.
 csp/policy: unfiltered | Content rules can't change response headers.
 stop/page: requested | On Linux, WebKitGTK decides after it has sent the first request. Nothing of the answer is shown.
+
+# No fixture shows these. They follow from WebKit's own resource types:
+# - A beacon is of the type `other`, so a rule for everything but pings still blocks it.
+# - A rule with only $script doesn't block a worker's importScripts.
