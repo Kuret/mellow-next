@@ -865,6 +865,33 @@ impl Replay {
         (!grip.idle).then(|| draft(pane, Command::Cancel))
     }
 
+    /// The click went somewhere that is only known in the leading page.
+    /// Nobody else finishes it.
+    fn withdraw(&mut self, held: &Held, reason: Option<Reason>, out: &mut Out) {
+        let page = self.lanes[self.leader].place;
+        for pane in self.followers() {
+            let began = self.lanes[pane]
+                .grip
+                .is_some_and(|grip| grip.number == held.number);
+            if began {
+                out.extend(self.let_go(pane));
+            }
+            let lane = &mut self.lanes[pane];
+            let ours = |job: &Job| {
+                matches!(job, Job::Press(press) if press.number == held.number)
+                    || matches!(job, Job::Drag(_))
+            };
+            lane.asking.take_if(|(_, work)| ours(&work.job));
+            lane.queue.retain(|work| !ours(&work.job));
+            lane.owed.retain(|(_, press)| press.number != held.number);
+            // A press that came and went in both pages changes nothing. One
+            // that a page never had could have opened something in the other.
+            if let Some(reason) = reason.or((!began).then_some(Reason::Control)) {
+                lane.miss(page, reason);
+            }
+        }
+    }
+
     pub fn needs_decision(&self) -> bool {
         self.stopped.is_some_and(|s| s.reason != Reason::Paused)
     }
@@ -1429,6 +1456,15 @@ impl Replay {
         let Some(held) = &mut self.held else { return };
         held.moved |= at.x.abs_diff(held.at.x) > SLACK || at.y.abs_diff(held.at.y) > SLACK;
         let (from, touch, moved, local) = (held.at, held.touch, held.moved, held.local);
+        // A slider keeps what it does to itself. Anything else is on its way
+        // to another place, and nobody knows what lies there in another page.
+        let away = moved && !touch && !local && !held.area.contains(at);
+        held.local |= away;
+        if away {
+            let held = held.clone();
+            self.withdraw(&held, Some(Reason::Drag), out);
+        }
+        let local = local || away;
         out.push(if touch {
             slide(self.leader, from, at, false, None)
         } else {
@@ -1471,14 +1507,20 @@ impl Replay {
             // A link to another part of the page only scrolls it.
             self.scroll_page(now, at);
         }
+        // Let go beside the control, and the page takes the click back.
+        let away = !held.touch && !held.area.contains(at);
         if let Some((found, page)) = held.consent.clone()
             && !held.moved
+            && !away
         {
             self.consented = true;
             self.press(now, page, &found, held.number, true);
         }
         if held.local {
             return;
+        }
+        if away {
+            return self.withdraw(&held, None, out);
         }
         // A click stays on the control it began on, even if that control
         // moved under the pointer in one of the panes.

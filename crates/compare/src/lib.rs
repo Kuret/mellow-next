@@ -227,6 +227,16 @@ impl Area {
         })
     }
 
+    /// Less than a pixel beside it is rounding.
+    fn contains(self, at: Point) -> bool {
+        const EDGE: i32 = 64;
+        let [x, y, w, h] = self.0;
+        let inside = |v: u16, start: i32, size: i32| {
+            (start - EDGE..=start.saturating_add(size).saturating_add(EDGE)).contains(&v.into())
+        };
+        inside(at.x, x, w) && inside(at.y, y, h)
+    }
+
     /// The same part of another box. A drag keeps to the control it began
     /// on, even when that control has a different size elsewhere.
     fn carry(self, at: Point, to: Self) -> Point {
@@ -266,6 +276,8 @@ pub enum Reason {
     Interrupted,
     Timeout,
     Paused,
+    /// Something was dragged to another place on the page.
+    Drag,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

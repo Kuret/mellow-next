@@ -1604,6 +1604,28 @@ fn following_repeats_a_cookie_choice_once_it_is_a_whole_click() {
         assert!(lab.got(1).is_empty());
         lab.act(Action::Release);
         assert_eq!(lab.got(1), CLICK);
+        // Pulled away from the button, or let go beside it.
+        for at in [
+            Point {
+                x: HERE.x + 570,
+                ..HERE
+            },
+            THERE,
+        ] {
+            lab.act(Action::Press);
+            lab.input(Gesture {
+                at,
+                action: Action::Release,
+            });
+            lab.act(Action::Press);
+            lab.input(Gesture {
+                at: THERE,
+                action: Action::Motion,
+            });
+            lab.act(Action::Release);
+            lab.wait(6000);
+            assert!(lab.got(1).iter().all(|action| *action == Action::Motion));
+        }
     }
 }
 
@@ -1929,6 +1951,107 @@ fn a_press_that_says_nothing_about_its_surroundings_stays_in_front() {
     });
     lab.act(Action::Press);
     lab.act(Action::Release);
+    lab.wait(6000);
+    assert!(lab.got(1).is_empty());
+    assert_eq!(lab.replay.link(1), Link::LeftOut(Reason::Control));
+}
+
+#[test]
+fn a_drag_ends_in_the_others_when_it_leaves_the_control() {
+    let slide = |lab: &mut Lab, x: u16| {
+        lab.input(Gesture {
+            at: Point { x, ..HERE },
+            action: Action::Motion,
+        })
+    };
+    let wide = |_: usize, probe: &Probe| {
+        let Some(Reply::Hit {
+            id,
+            result: Ok(mut sample),
+        }) = same(0, probe)
+        else {
+            unreachable!()
+        };
+        sample.area = Area([0, 2000, 20_000, 600]);
+        Some(Reply::Hit {
+            id,
+            result: Ok(sample),
+        })
+    };
+    // A slider keeps the pointer.
+    let mut lab = Lab::new(2, wide);
+    lab.act(Action::Press);
+    slide(&mut lab, 9000);
+    slide(&mut lab, 19_000);
+    lab.input(Gesture {
+        at: Point { x: 19_000, ..HERE },
+        action: Action::Release,
+    });
+    let [down, .., up] = lab.got(1)[..] else {
+        panic!()
+    };
+    assert_eq!([down, up], CLICK);
+    assert_eq!(lab.replay.link(1), Link::Linked);
+    // A row on its way to another list. That list is somewhere else here.
+    let mut lab = Lab::new(2, wide);
+    lab.act(Action::Press);
+    slide(&mut lab, 9000);
+    slide(&mut lab, 30_000);
+    lab.input(Gesture {
+        at: Point { x: 30_000, ..HERE },
+        action: Action::Release,
+    });
+    lab.wait(6000);
+    let sent = lab.sent.iter().filter(|(pane, _)| *pane == 1);
+    let sent = sent.map(|(_, command)| command).collect::<Vec<_>>();
+    assert_eq!(sent.last(), Some(&&Command::Cancel));
+    assert!(!sent.iter().any(|command| matches!(
+        command,
+        Command::Deliver(Gesture {
+            action: Action::Release,
+            ..
+        })
+    )));
+    assert_eq!(lab.replay.link(1), Link::LeftOut(Reason::Drag));
+    lab.sent.clear();
+    lab.act(Action::Press);
+    lab.act(Action::Release);
+    lab.wait(6000);
+    assert!(lab.got(1).is_empty());
+}
+
+#[test]
+fn a_click_that_is_taken_back_beside_the_control_happens_nowhere() {
+    // Two pixels from its edge, and seven off it. Too little for a drag.
+    let beside = Point {
+        x: HERE.x + 570,
+        ..HERE
+    };
+    let mut lab = Lab::new(2, same);
+    lab.act(Action::Press);
+    assert_eq!(lab.got(1), [Action::Press]);
+    lab.input(Gesture {
+        at: beside,
+        action: Action::Release,
+    });
+    lab.wait(1000);
+    let sent = lab.sent.iter().filter(|(pane, _)| *pane == 1);
+    assert_eq!(
+        sent.map(|(_, command)| command).collect::<Vec<_>>(),
+        [&Command::Cancel]
+    );
+    // Both pages saw the button go down and nothing else.
+    assert_eq!(lab.replay.link(1), Link::Linked);
+    // This one never had it, and may not get it any more.
+    let mut lab = Lab::new(2, |pane, probe| {
+        (pane == 0).then(|| hit(probe.id, probe.at, target(5)))
+    });
+    lab.act(Action::Press);
+    lab.input(Gesture {
+        at: beside,
+        action: Action::Release,
+    });
+    lab.page = Box::new(same);
     lab.wait(6000);
     assert!(lab.got(1).is_empty());
     assert_eq!(lab.replay.link(1), Link::LeftOut(Reason::Control));

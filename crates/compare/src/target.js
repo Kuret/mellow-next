@@ -1439,12 +1439,27 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       }
       return { ...target, flags };
     }
+    // A picture can stick out of the link around it, and a switch out of its
+    // label. A click there is a click on the whole.
+    function reach(el, p, box) {
+      const leaf = purpose === "Press" && leafAt(p);
+      if (!leaf || leaf === el || !holds(el, leaf)) return box;
+      const part = leaf.getBoundingClientRect();
+      const left = Math.min(box.left, part.left);
+      const top = Math.min(box.top, part.top);
+      return {
+        left,
+        top,
+        width: Math.max(box.left + box.width, part.left + part.width) - left,
+        height: Math.max(box.top + box.height, part.top + part.height) - top,
+      };
+    }
     const found = (el, p, box, extra) => ({
       id,
       result: {
         Ok: {
           at: fractions(p),
-          area: extentOf(box),
+          area: extentOf(reach(el, p, box)),
           target: { ...report(el, p, box), ...extra },
           page: memory.page,
           beat: memory.beat,

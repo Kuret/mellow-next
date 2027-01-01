@@ -77,6 +77,7 @@ impl From<Reason> for ComparisonPause {
             Reason::Interrupted => Self::Interrupted,
             Reason::Timeout => Self::Timeout,
             Reason::Paused => Self::Paused,
+            Reason::Drag => Self::Control,
         }
     }
 }

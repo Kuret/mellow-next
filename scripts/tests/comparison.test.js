@@ -1116,3 +1116,8 @@ test("an unknown word, an id or a loose word beside it doesn't make a field know
     assert.equal(flags(h("input", { "aria-label": name })), SHARED, name);
 });
 
+test("a picture that sticks out of its link belongs to the link", () => {
+  const link = at([20, 100, 60, 20], h("a", { href: "/one" }, at([20, 40, 200, 140], h("img", { src: "/a.png" }))));
+  const { area } = page([h("main", {}, link)]).hit("Press", 150, 50).Ok;
+  assert.deepEqual(area.map((v) => Math.round((v * 1000) / 65535)), [20, 40, 200, 140]);
+});
