@@ -1,0 +1,14 @@
+name: Cargo dependencies
+description: Reuse Cargo downloads and compiled dependencies for one job and toolchain.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      with:
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/registry/index
+          ~/.cargo/git/db
+          target/debug
+          target/*-apple-*/release
+        key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'helpers/cef/Cargo.lock', '.github/workflows/*.yml') }}

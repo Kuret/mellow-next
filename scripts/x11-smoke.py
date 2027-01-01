@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from PIL import ImageGrab
-from wayland_test import BIN, ROOT, checked, wait_for, window_session
+from wayland_test import BIN, ROOT, checked, test_directory_prefix, wait_for, window_session
 from webgl_test import matches
 from x11_test import (
     check_following,
@@ -215,7 +215,7 @@ def main():
     if args.typing:
         # Windows and macOS never show Gecko's own windows. Take that path.
         os.environ["MELLOW_GECKO_WAYLAND"] = "0"
-    with tempfile.TemporaryDirectory(prefix="mellow-x11-") as work:
+    with tempfile.TemporaryDirectory(prefix=test_directory_prefix("mellow-x11-")) as work:
         root = Path(work).resolve()
         with window_session(root, keyring=True) as start:
             os.environ.update(
@@ -234,3 +234,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    print("Window check passed.")

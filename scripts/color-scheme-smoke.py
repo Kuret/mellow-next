@@ -23,6 +23,7 @@ from wayland_test import (
     checked,
     default_engine,
     headless_display,
+    test_directory_prefix,
     key,
     wait_for,
     window_session,
@@ -196,7 +197,7 @@ def main():
     parser.add_argument("--x11", action="store_true", help="use Xvfb and Openbox")
     args = parser.parse_args()
     with (
-        tempfile.TemporaryDirectory(prefix="mellow-browser-", ignore_cleanup_errors=True) as path,
+        tempfile.TemporaryDirectory(prefix=test_directory_prefix("mellow-browser-"), ignore_cleanup_errors=True) as path,
         site() as (base, seen),
     ):
         root = Path(path)
@@ -217,3 +218,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    print("Window check passed.")

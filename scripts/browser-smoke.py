@@ -9299,3 +9299,4 @@ if __name__ == "__main__":
             else exercise
         )
         run(Path(tmp), args.mixed)
+    print("Window check passed.")

@@ -18,7 +18,6 @@ export AR_x86_64_linux_android=llvm-ar
 export AR_aarch64_linux_android=llvm-ar
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
-command -v "$CC_x86_64_linux_android" >/dev/null || { echo "Install NDK 29 or set ANDROID_NDK_HOME." >&2; exit 1; }
 
 out=target/generated/android
 targets=(x86_64-linux-android:x86_64 aarch64-linux-android:arm64-v8a)
@@ -28,9 +27,13 @@ if [[ -n ${MELLOW_TRIAL:-} ]]; then
 elif [[ -n ${MELLOW_RELEASE_BUILD:-} ]]; then
     out=target/generated/android-channel
 fi
-cargo build --locked -p mellow-session -p mellow-bindgen -p mellow-android-update
-target/debug/mellow-bindgen generate --library "target/debug/${library/mellow_session/mellow_android_update}" --language kotlin --out-dir "$out/kotlin" --no-format
-target/debug/mellow-bindgen generate --library "target/debug/$library" --language kotlin --out-dir "$out/kotlin" --no-format
+if [[ ${1:-} != --jni ]]; then
+  cargo build --locked -p mellow-session -p mellow-bindgen -p mellow-android-update
+  target/debug/mellow-bindgen generate --library "target/debug/${library/mellow_session/mellow_android_update}" --language kotlin --out-dir "$out/kotlin" --no-format
+  target/debug/mellow-bindgen generate --library "target/debug/$library" --language kotlin --out-dir "$out/kotlin" --no-format
+fi
+if [[ ${1:-} == --bindings ]]; then exit 0; fi
+command -v "$CC_x86_64_linux_android" >/dev/null || { echo "Install NDK 29 or set ANDROID_NDK_HOME." >&2; exit 1; }
 for pair in "${targets[@]}"; do
   target=${pair%:*}
   abi=${pair#*:}

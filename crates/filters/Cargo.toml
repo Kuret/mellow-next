@@ -4,9 +4,42 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# For examples/lists.rs only.
+tools = []
+
+[[example]]
+name = "lists"
+required-features = ["tools"]
+
+# Starts itself again as the compiler process, so it has its own main.
+[[test]]
+name = "shipped"
+harness = false
+
 [dependencies]
 anyhow.workspace = true
+flate2 = "1"
+futures-util.workspace = true
+hex = "0.4"
+mellow-address.workspace = true
 mellow-blocking.workspace = true
 mellow-model.workspace = true
+rand.workspace = true
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tempfile.workspace = true
 tokio.workspace = true
+url.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+rustls.workspace = true
+webpki-roots = "1"
+
+[dev-dependencies]
+adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+rustls.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tokio-rustls.workspace = true

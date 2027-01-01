@@ -8,6 +8,7 @@ from an extracted Windows build and run under Wine."""
 import argparse
 import json
 import os
+import runpy
 import subprocess as sp
 import sys
 import tempfile
@@ -15,6 +16,7 @@ import time
 from pathlib import Path
 
 from wayland_test import ROOT, headless_display
+from release_jobs import disk
 
 WINDOWS = "x86_64-pc-windows-gnullvm"
 TOOLS = {
@@ -94,10 +96,14 @@ def settle(limit):
 
 def measure(engine, exe, windows):
     settle(int(os.environ.get("MELLOW_PACE_WAIT", "45")))
-    with tempfile.TemporaryDirectory(prefix="mellow-pace-") as work:
+    with tempfile.TemporaryDirectory(dir=disk(), prefix="mp-") as work:
         home = Path(work).resolve()
         with headless_display(home, 1280, 800):
             if windows:
+                if windows.is_file():
+                    folder = home / "kit"
+                    runpy.run_path(ROOT / "scripts/windows-smoke.py")["extract"](windows, folder)
+                    windows = folder
                 wine(windows, home)
             group = Path("/proc/self/cgroup").read_text().rpartition(":")[2].strip()
             counter = f"/sys/fs/cgroup{group}/cpu.stat"
@@ -121,9 +127,9 @@ def measure(engine, exe, windows):
     lines = [x[5:] for x in test.stdout.splitlines() if x.startswith("PACE ")]
     print("\n".join(lines))
     print(f"all processors     {busy:6.1%} busy", flush=True)
-    if test.returncode:
+    if test.returncode or not lines:
         print(test.stdout[-3000:], file=sys.stderr)
-    return test.returncode
+    return test.returncode or int(not lines)
 
 
 if __name__ == "__main__":
@@ -131,7 +137,7 @@ if __name__ == "__main__":
     parser.add_argument("engines", nargs="*", default=["chromium", "gecko"])
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument(
-        "--windows", type=Path, help="a folder with the Chromium and Gecko helpers for Windows"
+        "--windows", type=Path, help="a Windows ZIP or its extracted folder"
     )
     parser.add_argument(
         "--only", help="run only these parts, such as open,switch,scroll,answer"
@@ -152,6 +158,7 @@ if __name__ == "__main__":
         "leading. Ladybird takes part if MELLOW_LADYBIRD_BROWSER is set. "
         "--only takes text,images,list",
     )
+    parser.add_argument("--binary", type=Path)
     parser.add_argument("--inside", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:
@@ -166,9 +173,13 @@ if __name__ == "__main__":
         os.environ["MELLOW_PACE_TEST"] = "linked"
     if args.only:
         os.environ["MELLOW_PACE_ONLY"] = args.only
-    exe = binary(args.windows, args.linked)
+    exe = args.binary or binary(args.windows, args.linked)
     scope = ["systemd-run", "--user", "--scope", "--quiet"]
-    scope += ["-p", "CPUWeight=10000", sys.executable, __file__]
+    scope += ["-p", "CPUWeight=10000"]
+    if args.binary:
+        # The release runner already measures the job in a private scope.
+        scope = []
+    scope += [sys.executable, __file__]
     if args.windows:
         scope += ["--windows", args.windows.resolve()]
     failed = 0

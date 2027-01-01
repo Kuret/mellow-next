@@ -46,7 +46,7 @@ class CheckSelection(unittest.TestCase):
                 self.assertEqual(ci.checks([path]), ci.ALL)
 
     def test_compiled_inputs(self):
-        for name in ("sync", "session", "blocking", "wire", "version", "zen"):
+        for name in ("sync", "session", "wire", "version", "zen"):
             self.assertEqual(
                 ci.checks([f"crates/{name}/src/lib.rs"]), ci.ALL - {"ladybird"}
             )
@@ -71,16 +71,32 @@ class CheckSelection(unittest.TestCase):
             "helpers/cef/Cargo.lock",
             "helpers/cef/experimental/macos.patch",
             "helpers/cef/experimental/check-macos.sh",
-            "crates/host/tests/web/chromium_stock.rs",
             "scripts/macos-cef.py",
         ]:
             with self.subTest(path=path):
                 self.assertEqual(ci.checks([path]), {"macos"})
 
+    def test_engine_sources_and_mobile(self):
+        for path in ["helpers/gecko/profile.js", "crates/host/tests/web/chromium_stock.rs",
+                     "crates/host/tests/web/comparison.rs"]:
+            self.assertLessEqual({"core", "windows", "macos"}, ci.checks([path]))
+            self.assertIn("desktop", ci.select([path])[1])
+        self.assertEqual(ci.checks(["android/app/src/main/java/Tab.kt"]), {"android"})
+        self.assertTrue(ci.select(["new-engine/adapter"])[2])
+
+    def test_blocker_inputs(self):
+        for path in ["crates/blocking/src/lib.rs", "crates/filters/src/lib.rs",
+                     "crates/model/src/filters.rs", "resources/ublock/list.txt"]:
+            self.assertEqual(ci.checks([path]), ci.ALL - {"android"})
+        self.assertEqual(ci.checks(["crates/filters/catalog.json"]), {"core"})
+        for path, group in [("helpers/cef/src/client.rs", "chromium"),
+                            ("helpers/blocker-extension/manifest.json", "gecko"),
+                            ("crates/ladybird-browser/src/main.rs", "ladybird")]:
+            self.assertIn(group, ci.select([path])[1])
+
     def test_local_only(self):
         for path in [
             "vendor/gpui_renderer_wgpu/src/shaders.wgsl",
-            "helpers/cef/experimental/windows.py",
             "scripts/linux-package.sh",
             "scripts/test-swift.sh",
             "scripts/engine_updates.py",

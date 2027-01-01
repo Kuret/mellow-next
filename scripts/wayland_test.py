@@ -124,7 +124,8 @@ def sway(*args):
 
 def test_directory_prefix(name):
     # hyprctl's control socket includes a full revision plus a nonce.
-    return "h" if hyprland_test.requested() else name
+    # Keep Chromium below the Unix socket limit even under a per-job TMPDIR.
+    return "h" if hyprland_test.requested() or os.getenv("MELLOW_CHECK_TMP") else name
 
 
 def focus_window(pid):
@@ -259,6 +260,13 @@ def _start_sway(directory, width, height, start):
 
 @contextmanager
 def window_session(directory, *, keyring=False):
+    if os.getenv("MELLOW_CHECK_TMP") and os.getenv("MELLOW_BIN"):
+        # A longer path sends helper_parent() in host/pipe/temporary.rs to /tmp,
+        # outside this job. The cleanup check needs to observe the real leases.
+        socket = (directory / f"mellow-next-{os.geteuid()}" / "cef-XXXXXXXXXX"
+                  / "org.chromium.Chromium.XXXXXX/SingletonSocket")
+        if len(os.fsencode(socket)) >= 108:
+            raise ValueError(f"Choose a shorter MELLOW_CHECK_TMP for the display in {directory}")
     previous = os.environ.copy()
     children = []
 

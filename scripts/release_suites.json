@@ -1,0 +1,829 @@
+{
+  "defaults": {
+    "tier": "candidate",
+    "memory": 6,
+    "parallel": false,
+    "platform": "linux",
+    "groups": ["linux", "desktop"],
+    "artifacts": {},
+    "report": "rust",
+    "minimum": 1,
+    "seconds": 60
+  },
+  "artifacts": {
+    "win": {
+      "path": "target/dist/Mellow-Next-Windows.zip",
+      "ignore": ["credits/*", "Demo.cmd", "ladybird/*", "mellow-ladybird-browser.exe", "mellow-lab.exe", "mellow-relay.exe"]
+    },
+    "previous_win": {"path": "target/published/Mellow-Next-Windows.zip", "whole": true},
+    "tar": {
+      "path": "target/dist/Mellow-Next-Linux-x64.tar.gz",
+      "extract": "linux",
+      "ignore": [
+        "Mellow-Next/credits/*",
+        "Mellow-Next/firefox/*",
+        "Mellow-Next/firefox-policy.py",
+        "Mellow-Next/ublock.xpi",
+        "Mellow-Next/mellow-next.svg",
+        "Mellow-Next/PERSONAL-SYNC.md",
+        "Mellow-Next/mellow-desktop",
+        "Mellow-Next/mellow-lab",
+        "Mellow-Next/mellow-relay",
+        "Mellow-Next/mellow-rescue",
+        "Mellow-Next/mellow-sync",
+        "Mellow-Next/Mellow-Next",
+        "Mellow-Next/webkit/*"
+      ]
+    },
+    "previous_tar": {"path": "target/published/Mellow-Next-Linux-x64.tar.gz", "extract": "previous_linux"},
+    "relay": {"path": "target/dist/Mellow-Next-Relay-Linux-x64.tar.gz", "whole": true},
+    "checks": {"path": "target/dist/Mellow-Next-Checks.apk", "whole": true},
+    "apk": {"path": "android/app/build/outputs/apk/debug/app-debug.apk", "whole": true},
+    "apple": {"path": "target/dist/apple/Mellow-Next-Apple-source.zip", "whole": true},
+    "ios": {"path": "target/dist/apple/Mellow-Next-iOS.zip", "whole": true}
+  },
+  "inputs": {
+    "rust": [
+      "Cargo.toml",
+      "Cargo.lock",
+      "rust-toolchain.toml",
+      "crates/*",
+      "vendor/*",
+      "docs/APPLE.md",
+      "docs/BROWSER.md",
+      "docs/PERSONAL-SYNC.md",
+      "scripts/install-relay-command.sh.in"
+    ],
+    "host": [
+      "Cargo.toml",
+      "Cargo.lock",
+      "rust-toolchain.toml",
+      "crates/host/tests/*",
+      "crates/probe/*",
+      "crates/compare/*",
+      "crates/surface/*"
+    ],
+    "window": [
+      "scripts/*_test.py",
+      "scripts/tests/file_chooser.py",
+      "scripts/browser_stages.py",
+      "scripts/site_tls.py",
+      "scripts/camera_marks.py",
+      "crates/host/tests/web/*",
+      "crates/probe/*",
+      "crates/compare/*",
+      "crates/wayland/examples/*",
+      "artwork/*"
+    ],
+    "wine": [
+      "scripts/windows-smoke.py",
+      "scripts/windows-zip.py",
+      "scripts/windows-ladybird.py",
+      "scripts/windows-ubo.py",
+      "scripts/windows-*.sha256",
+      "scripts/wine_lanes.py",
+      "scripts/wayland_test.py",
+      "scripts/hyprland_test.py",
+      "helpers/cef/experimental/*",
+      "crates/surface/src/web.rs"
+    ],
+    "android": [
+      "Cargo.toml",
+      "Cargo.lock",
+      "rust-toolchain.toml",
+      "crates/*",
+      "vendor/*",
+      "docs/APPLE.md",
+      "docs/BROWSER.md",
+      "docs/PERSONAL-SYNC.md",
+      "scripts/install-relay-command.sh.in",
+      "android/*",
+      "scripts/android-*.py",
+      "scripts/android-core.sh",
+      "artwork/*",
+      "scripts/release_evidence.py"
+    ]
+  },
+  "profiles": {
+    "linux-host": {
+      "artifacts": {"tar": ["Mellow-Next/cef-ubo/*", "Mellow-Next/gecko/*"]},
+      "memory": 9,
+      "env": {
+        "MELLOW_BIN": "{linux}",
+        "MELLOW_CEF_OSR": "{linux}/cef-ubo/mellowcef",
+        "MELLOW_CEF_UBO": "{linux}/cef-ubo/mellowcef",
+        "MELLOW_GECKO": "{linux}/gecko/firefox"
+      }
+    },
+    "linux-window": {
+      "artifacts": {
+        "tar": [
+          "Mellow-Next/cef-ubo/*",
+          "Mellow-Next/gecko/*",
+          "Mellow-Next/mellow-desktop",
+          "Mellow-Next/mellow-lab",
+          "Mellow-Next/mellow-relay",
+          "Mellow-Next/Mellow-Next"
+        ]
+      },
+      "memory": 7,
+      "env": {"MELLOW_BIN": "{linux}"},
+      "report": "^Window check passed\\.$"
+    },
+    "wine-host": {
+      "platform": "windows",
+      "artifacts": {"win": ["cef-ubo/*", "gecko/*", "mellow-desktop.exe"]},
+      "groups": ["desktop", "windows"],
+      "memory": 10
+    }
+  },
+  "suites": {
+    "python": {
+      "command": "python3 -B -m unittest discover -s scripts/tests",
+      "inputs": ["scripts/*", "helpers/*", "rust", "artwork/*", ".github/*", "android/app/build.gradle.kts"],
+      "tier": "change",
+      "minimum": 370,
+      "report": "python",
+      "parallel": true,
+      "memory": 4,
+      "seconds": 19
+    },
+    "javascript": {
+      "command": "node --test --test-reporter=tap scripts/tests/*.test.js",
+      "inputs": ["scripts/tests/*.js", "crates/*", "helpers/*", "android/app/src/*", "ios/*"],
+      "tier": "change",
+      "minimum": 191,
+      "report": "node",
+      "parallel": true,
+      "memory": 3,
+      "seconds": 12
+    },
+    "compare": {
+      "command": "cargo test --locked -p mellow-compare",
+      "inputs": ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/compare/*"],
+      "tier": "change",
+      "minimum": 96,
+      "parallel": true,
+      "memory": 4,
+      "seconds": 7
+    },
+    "rust-units": {
+      "command": "cargo test --locked --lib --bins -p mellow-host -p mellow-address -p mellow-blocking -p mellow-filters -p mellow-model -p mellow-wire -p mellow-relay -p mellow-sync -p mellow-session -p mellow-lab -p mellow-probe -p mellow-zen -- --test-threads=3",
+      "inputs": ["rust"],
+      "tier": "change",
+      "memory": 10,
+      "minimum": 518,
+      "seconds": 104
+    },
+    "gecko-order": {
+      "command": "cargo test --locked -p mellow-host --lib gecko_waits_for_the_empty_document -- --ignored",
+      "inputs": ["rust", "scripts/tests/gecko-opening.js", "scripts/tests/gecko-window.js", "helpers/gecko/profile.js"],
+      "tier": "change",
+      "memory": 4,
+      "parallel": true,
+      "seconds": 1
+    },
+    "format": {
+      "command": "cargo fmt --all --check --verbose",
+      "inputs": ["rust"],
+      "report": "^rustfmt ",
+      "groups": ["core", "desktop", "android", "linux"],
+      "parallel": true,
+      "memory": 2
+    },
+    "clippy": {
+      "command": "cargo clippy --locked --workspace --all-targets -- -D warnings",
+      "inputs": ["rust", "artwork/*", "helpers/*"],
+      "report": "^ +Finished ",
+      "memory": 12,
+      "groups": ["core", "desktop", "android", "linux"]
+    },
+    "workspace": {
+      "command": "cargo test --locked --workspace",
+      "inputs": ["rust", "artwork/*", "helpers/*"],
+      "minimum": 614,
+      "memory": 12,
+      "groups": ["core", "desktop", "android", "linux"]
+    },
+    "cef-tests": {
+      "command": "cargo test --locked --manifest-path helpers/cef/Cargo.toml",
+      "inputs": ["helpers/cef/*", "rust"],
+      "env": {"CARGO_TARGET_DIR": "target/cef", "CEF_PATH": "{root}/target/cef/sdk"},
+      "uncached": true
+    },
+    "engine-lab": {
+      "command": "scripts/desktop-lab.sh cargo test --locked -p mellow-host --test engines -- --ignored --nocapture",
+      "inputs": ["rust", "helpers/cef/*", "scripts/desktop-lab.sh", "scripts/linux-engines.sh"],
+      "minimum": 3,
+      "uncached": true
+    },
+    "temporary-components": {
+      "command": "scripts/desktop-lab.sh cargo test --locked -p mellow-host --lib chromium_temporary_components -- --ignored",
+      "inputs": ["rust", "helpers/cef/*", "scripts/desktop-lab.sh", "scripts/linux-engines.sh"],
+      "uncached": true
+    },
+    "matcher": {
+      "command": "{binary} --ignored --test-threads 3 comparison:: consent:: linked_safety::",
+      "inputs": ["host"],
+      "binary": {"test": "web"},
+      "tier": "matcher",
+      "groups": ["matcher"],
+      "minimum": 71,
+      "profile": "linux-host"
+    },
+    "stock-matcher": {
+      "command": "scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignored --test-threads 3 comparison:: consent:: linked_safety::",
+      "inputs": ["rust", "helpers/cef/*", "scripts/desktop-lab.sh", "scripts/linux-engines.sh"],
+      "env": {"MELLOW_CEF_UBO": ""},
+      "tier": "nightly",
+      "minimum": 71,
+      "uncached": true
+    },
+    "linux-web": {
+      "command": "{binary} --ignored --skip https_document --skip browser_native_tools --skip browser_animation --skip comparison:: --skip consent:: --skip linked_safety:: --test-threads 3",
+      "inputs": ["host"],
+      "binary": {"test": "web"},
+      "minimum": 125,
+      "profile": "linux-host"
+    },
+    "linux-gecko-headless": {
+      "command": "{binary} --ignored gecko_ --test-threads 2 --skip https_document --skip browser_animation",
+      "inputs": ["host"],
+      "binary": {"test": "web"},
+      "env": {"MELLOW_GECKO_WAYLAND": "0"},
+      "tier": "nightly",
+      "minimum": 76,
+      "profile": "linux-host"
+    },
+    "linux-color": {
+      "command": "{binary} --ignored chromium_pane chromium_tabs chromium_protected chromium_starts chromium_ubo gecko_ --test-threads 2",
+      "inputs": ["host"],
+      "binary": {"test": "color_scheme"},
+      "minimum": 13,
+      "profile": "linux-host"
+    },
+    "linux-ubo": {
+      "command": "helpers/cef/experimental/check.sh",
+      "inputs": ["host", "helpers/cef/experimental/*"],
+      "env": {"MELLOW_CEF_OSR": "{root}/target/cef/debug/mellowcef"},
+      "uncached": true,
+      "minimum": 77,
+      "memory": 10,
+      "profile": "linux-host"
+    },
+    "linux-upgrade": {
+      "seconds": 50,
+      "command": "python3 scripts/linux-upgrade.py {previous_linux} {linux} {output}/upgrade",
+      "inputs": ["window", "scripts/linux-upgrade.py", "scripts/browser-smoke.py"],
+      "artifacts": {"tar": ["*"], "previous_tar": ["*"]},
+      "tier": "release",
+      "memory": 10,
+      "report": "^Upgrade passed[.]"
+    },
+    "windows-upgrade": {
+      "seconds": 101,
+      "command": "python3 scripts/windows-upgrade.py {previous_win} {win} {previous_linux}/mellow-relay {output}/upgrade-failure.png",
+      "inputs": ["wine", "window", "scripts/windows-upgrade.py", "scripts/windows-ui.py", "scripts/browser-smoke.py"],
+      "artifacts": {"win": ["*"], "previous_win": ["*"], "previous_tar": ["*"]},
+      "tier": "release",
+      "profile": "wine-host",
+      "report": "^Upgrade passed[.]"
+    },
+    "relay-upgrade": {
+      "command": "scripts/test-personal-sync.sh --direct 19456",
+      "inputs": ["rust", "scripts/test-personal-sync.sh"],
+      "env": {"MELLOW_SYNC_LAUNCHER": "{linux}/mellow-sync", "MELLOW_DRILL_PREVIOUS": "{previous_linux}/mellow-sync"},
+      "artifacts": {"tar": ["*"], "previous_tar": ["*"]},
+      "tier": "release",
+      "groups": ["core", "desktop"]
+    },
+    "sync-migration": {
+      "command": "cargo test --locked -p mellow-sync --features restore --test devices --test network -- --test-threads=3",
+      "inputs": ["rust"],
+      "groups": ["core", "desktop"],
+      "minimum": 2
+    },
+    "linux-pair": {
+      "command": "python3 scripts/cold_starts.py pair 1 --rate 3/130 --binary {binary} --logs {output}/starts",
+      "inputs": ["host", "scripts/cold_starts.py"],
+      "binary": {"test": "startup"},
+      "env": {"MELLOW_GECKO_WAYLAND": "0"},
+      "tier": "candidate",
+      "report": "^Clean start ",
+      "minimum": 1,
+      "timeout": 120,
+      "profile": "linux-host",
+      "seconds": 7
+    },
+    "linux-cold": {
+      "command": "python3 scripts/cold_starts.py pair 200 --rate 3/130 --binary {binary} --logs {output}/starts",
+      "inputs": ["host", "scripts/cold_starts.py"],
+      "binary": {"test": "startup"},
+      "env": {"MELLOW_GECKO_WAYLAND": "0"},
+      "tier": "nightly",
+      "report": "^Clean start ",
+      "minimum": 200,
+      "timeout": 7200,
+      "profile": "linux-host",
+      "seconds": 1374
+    },
+    "linux-pace": {
+      "command": "python3 scripts/pace.py --linked --binary {binary}",
+      "binary": {"test": "web", "features": "windows-ladybird", "release": true},
+      "inputs": ["host", "scripts/pace.py", "window"],
+      "tier": "nightly",
+      "report": "^.+ fps [|] gap p95 ",
+      "minimum": 2,
+      "profile": "linux-host",
+      "memory": 10
+    },
+    "wayland": {
+      "command": "python3 scripts/browser-smoke.py",
+      "inputs": ["window", "scripts/browser-smoke.py"],
+      "parallel": true,
+      "variants": {
+        "linux-mixed": {"args": "--mixed", "seconds": 39},
+        "linux-switcher": {"args": "--switcher", "seconds": 13},
+        "linux-history": {"args": "--history", "seconds": 9},
+        "linux-cached-draft": "--cached-draft",
+        "linux-finder-reorder": "--finder-reorder",
+        "linux-address-close": "--address-close",
+        "linux-new-tab-space": {"args": "--new-tab-space", "seconds": 10},
+        "linux-form-redirect": {"args": "--form-redirect", "seconds": 11},
+        "linux-form-redirect-mixed": {"args": "--form-redirect --mixed", "seconds": 14},
+        "linux-offline": {"args": "--offline", "seconds": 20},
+        "linux-sidebar-timing": {"args": "--sidebar-timing", "parallel": false, "tier": "nightly"},
+        "linux-zen-pair-mixed": "--zen-pair --mixed",
+        "linux-preedit": {"args": "--preedit", "parallel": false, "seconds": 5},
+        "linux-mixed-preedit": {"args": "--mixed --preedit", "parallel": false, "seconds": 7},
+        "linux-engine-checks": {"args": "--engine-checks", "tier": "release", "parallel": false, "seconds": 60},
+        "linux-profile-rollback": {"args": "--profile-rollback", "seconds": 9},
+        "linux-mixed-profile-rollback": "--mixed --profile-rollback",
+        "linux-reader": {"args": "--reader", "parallel": false},
+        "linux-mixed-reader": {"args": "--mixed --reader", "parallel": false},
+        "linux-organize": {"args": "--organize", "seconds": 10},
+        "linux-groups": {"args": "--groups", "seconds": 39},
+        "linux-groups-mixed-undo-on-peer": {"args": "--groups --mixed --undo-on-peer", "seconds": 42},
+        "linux-groups-stale-move": "--groups --stale-move",
+        "linux-engine-inheritance": {"args": "--engine-inheritance", "seconds": 30},
+        "linux-ubo-picker": {"args": "--ubo-picker", "seconds": 8},
+        "linux-linked": {"args": "--linked", "parallel": false, "seconds": 50},
+        "linux-mixed-linked": {"args": "--mixed --linked", "parallel": false, "seconds": 34},
+        "linux-linked-history": {"args": "--linked-history", "parallel": false, "seconds": 18},
+        "linux-mixed-linked-history": {"args": "--mixed --linked-history", "parallel": false, "seconds": 19},
+        "linux-retry-pane-chromium": {"args": "--retry-pane Chromium", "parallel": false, "seconds": 16},
+        "linux-retry-pane-gecko-mixed": {"args": "--retry-pane Gecko --mixed", "parallel": false, "seconds": 17},
+        "linux-fullscreen": {"args": "--fullscreen", "parallel": false, "seconds": 43},
+        "linux-links": {"args": "--links", "seconds": 17},
+        "linux-cleanup": "--cleanup",
+        "linux-login": {"args": "--login", "tier": "release", "parallel": false, "seconds": 43},
+        "linux-mixed-login": {"args": "--mixed --login", "tier": "release", "parallel": false, "seconds": 14},
+        "linux-capture": {"args": "--capture", "parallel": false, "seconds": 18},
+        "linux-mixed-capture": {"args": "--mixed --capture", "parallel": false},
+        "linux-uploads": {"args": "--uploads", "seconds": 17},
+        "linux-dialogs": {"args": "--dialogs", "seconds": 13},
+        "linux-downloads": {"args": "--downloads", "seconds": 12},
+        "linux-persistent": {"args": "--persistent", "seconds": 42},
+        "linux-device-sites": {"args": "--device-sites", "tier": "release", "parallel": false, "seconds": 71},
+        "linux-mixed-device-sites": {"args": "--mixed --device-sites", "tier": "release", "parallel": false, "seconds": 80},
+        "linux-mixed-history": {"args": "--mixed --history", "seconds": 12},
+        "linux-mixed-cached-draft": "--mixed --cached-draft",
+        "linux-mixed-finder-reorder": "--mixed --finder-reorder",
+        "linux-mixed-address-close": "--mixed --address-close",
+        "linux-mixed-new-tab-space": "--mixed --new-tab-space",
+        "linux-mixed-offline": "--mixed --offline",
+        "linux-mixed-switcher": "--mixed --switcher",
+        "linux-mixed-organize": "--mixed --organize",
+        "linux-mixed-groups": "--mixed --groups",
+        "linux-mixed-fullscreen": {"args": "--mixed --fullscreen", "parallel": false, "seconds": 26},
+        "linux-mixed-links": "--mixed --links",
+        "linux-mixed-cleanup": "--mixed --cleanup",
+        "linux-mixed-uploads": "--mixed --uploads",
+        "linux-mixed-dialogs": "--mixed --dialogs",
+        "linux-mixed-downloads": {"args": "--mixed --downloads", "seconds": 14},
+        "linux-mixed-tools": "--mixed --tools",
+        "linux-mixed-incoming": "--mixed --incoming",
+        "linux-mixed-zen": "--mixed --zen",
+        "linux-mixed-zen-private": "--mixed --zen-private",
+        "linux-mixed-large": "--mixed --large",
+        "linux-mixed-isolated": "--mixed --isolated",
+        "linux-mixed-protected": "--mixed --protected",
+        "linux-mixed-stall": {"args": "--mixed --stall", "parallel": false},
+        "linux-mixed-storage": "--mixed --storage",
+        "linux-mixed-persistent": {"args": "--mixed --persistent", "seconds": 49},
+        "linux-search-history": "--search-history",
+        "linux-mixed-search-history": "--mixed --search-history",
+        "linux-storage": "--storage",
+        "linux-tools": {"args": "--tools", "seconds": 9},
+        "linux-isolated": {"args": "--isolated", "seconds": 34},
+        "linux-protected": {"args": "--protected", "seconds": 24},
+        "linux-stall": {"args": "--stall", "parallel": false},
+        "linux-zen": "--zen",
+        "linux-zen-private": "--zen-private",
+        "linux-incoming": "--incoming",
+        "linux-large": "--large",
+        "linux-window": {"args": "", "tier": "release"},
+        "linux-packaged-ubo": {"args": "--packaged-ubo", "seconds": 20}
+      },
+      "retry_alone": true,
+      "examples": true,
+      "profile": "linux-window"
+    },
+    "headless": {
+      "command": "python3 scripts/browser-smoke.py",
+      "inputs": ["window", "scripts/browser-smoke.py"],
+      "env": {"MELLOW_GECKO_WAYLAND": "0"},
+      "tier": "nightly",
+      "retry_alone": true,
+      "examples": true,
+      "variants": {
+        "headless-mixed": {"args": "--mixed", "seconds": 38},
+        "headless-downloads": {"args": "--mixed --downloads", "seconds": 13},
+        "headless-uploads": {"args": "--mixed --uploads", "seconds": 19},
+        "headless-dialogs": {"args": "--mixed --dialogs", "seconds": 15},
+        "headless-ubo-picker": {"args": "--ubo-picker", "seconds": 9},
+        "headless-linked": {"args": "--mixed --linked", "seconds": 31},
+        "headless-linked-history": {"args": "--mixed --linked-history", "seconds": 18},
+        "headless-switcher": {"args": "--mixed --switcher", "seconds": 14},
+        "headless-history": {"args": "--mixed --history", "seconds": 11},
+        "headless-login": {"args": "--mixed --login", "seconds": 14},
+        "headless-tools": {"args": "--mixed --tools", "seconds": 13},
+        "headless-reader": {"args": "--mixed --reader", "seconds": 26},
+        "headless-protected": {"args": "--mixed --protected", "seconds": 35},
+        "headless-isolated": {"args": "--mixed --isolated", "seconds": 39},
+        "headless-fullscreen": {"args": "--mixed --fullscreen", "seconds": 35},
+        "headless-retry": {"args": "--retry-pane Gecko --mixed", "seconds": 16},
+        "headless-groups": {"args": "--groups --mixed", "seconds": 42},
+        "headless-cached-draft": {"args": "--mixed --cached-draft", "seconds": 10},
+        "headless-address-close": {"args": "--mixed --address-close", "seconds": 18},
+        "headless-incoming": {"args": "--mixed --incoming", "seconds": 63},
+        "headless-preedit": {"args": "--mixed --preedit", "seconds": 7}
+      },
+      "profile": "linux-window"
+    },
+    "x11": {
+      "command": "python3 scripts/x11-smoke.py",
+      "inputs": ["window", "scripts/x11-smoke.py"],
+      "variants": {"x11-typing": "--typing", "x11-following": "--following", "x11-linked": "--linked"},
+      "profile": "linux-window"
+    },
+    "color-windows": {
+      "command": "python3 scripts/color-scheme-smoke.py",
+      "inputs": ["window", "scripts/color-scheme-smoke.py"],
+      "variants": {"wayland-color": "", "x11-color": "--x11"},
+      "profile": "linux-window"
+    },
+    "webkit": {
+      "command": "python3 scripts/browser-smoke.py --webkit",
+      "inputs": ["window", "scripts/browser-smoke.py"],
+      "artifacts": {
+        "tar": [
+          "Mellow-Next/cef-ubo/*",
+          "Mellow-Next/gecko/*",
+          "Mellow-Next/mellow-desktop",
+          "Mellow-Next/mellow-lab",
+          "Mellow-Next/mellow-relay",
+          "Mellow-Next/Mellow-Next",
+          "Mellow-Next/webkit/*"
+        ]
+      },
+      "env": {"MELLOW_BIN": "{linux}", "MELLOW_WEBKIT": "{linux}/webkit/mellow-webkit"},
+      "report": "^Window check passed\\.$",
+      "memory": 7,
+      "variants": {"webkit-tools": "--tools", "webkit-downloads": "--downloads"}
+    },
+    "windows-general": {
+      "command": "python3 scripts/windows-smoke.py {win} --binary {binary} --lanes {lanes} --output {output}/windows --state {state}",
+      "inputs": ["wine", "host"],
+      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web"},
+      "report": "lanes",
+      "tier": "release",
+      "minimum": 193,
+      "seconds": 1869,
+      "serial": ["pace::", "sign_in::", "focus", "scrollbar", "receipt", "timing", "stalled_restart", "form_check", "post_redirect"],
+      "timeout": 5400,
+      "profile": "wine-host",
+      "memory": 10
+    },
+    "windows-color": {
+      "seconds": 178,
+      "command": "python3 scripts/windows-smoke.py {win} --binary {binary} --color-scheme",
+      "inputs": ["wine", "host"],
+      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "color_scheme"},
+      "minimum": 14,
+      "profile": "wine-host"
+    },
+    "windows-ubo": {
+      "seconds": 284,
+      "command": "python3 scripts/windows-smoke.py {win} --binary {binary} --ubo",
+      "inputs": ["wine", "host"],
+      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web", "features": "extension-tests"},
+      "minimum": 28,
+      "profile": "wine-host"
+    },
+    "windows-ui": {
+      "command": "python3 scripts/windows-ui.py {win}",
+      "inputs": ["wine", "window", "scripts/windows-ui.py"],
+      "report": "^Window check passed\\.$",
+      "variants": {
+        "windows-window": {"args": "", "tier": "release", "seconds": 32},
+        "windows-tools": {"args": "--tools --scale 1.5", "seconds": 9},
+        "windows-menu": {"args": "--menu --scale 1.5", "seconds": 46},
+        "windows-following": {"args": "--following", "seconds": 51},
+        "windows-typing": {"args": "--typing", "seconds": 97},
+        "windows-linked": {"args": "--linked --scale 1.5", "seconds": 50},
+        "windows-wheel": {"args": "--wheel --scale 1.5", "seconds": 35},
+        "windows-login": {"args": "--login --scale 1.5", "tier": "release", "seconds": 43},
+        "windows-registration": "--registration",
+        "windows-saved-setting": {"args": "--saved-setting", "seconds": 36},
+        "windows-engine-checks": {"args": "--engine-checks --scale 1.5", "tier": "release", "seconds": 84},
+        "windows-fullscreen-chromium": {"args": "--fullscreen Chromium --scale 1.5", "tier": "candidate"},
+        "windows-fullscreen-gecko": {"args": "--fullscreen Gecko --scale 1.5", "tier": "candidate"},
+        "windows-device-sites-chromium": {"args": "--device-sites Chromium --scale 1.5", "tier": "release", "seconds": 73},
+        "windows-device-sites-gecko": {"args": "--device-sites Gecko --scale 1.5", "tier": "release", "seconds": 72},
+        "windows-ubo-window": {"args": "--ubo --scale 1.5", "artifacts": {"win": ["*"]}, "seconds": 32}
+      },
+      "profile": "wine-host"
+    },
+    "windows-sites-sample": {
+      "seconds": 72,
+      "command": "python3 scripts/windows-ui.py {win} --device-sites Gecko --scale 1.5",
+      "inputs": ["wine", "window", "scripts/windows-ui.py"],
+      "tier": "nightly",
+      "report": "^Window check passed\\.$",
+      "variants": {"windows-sites-1": "", "windows-sites-2": "", "windows-sites-3": "", "windows-sites-4": "", "windows-sites-5": ""},
+      "profile": "wine-host"
+    },
+    "windows-sign-in": {
+      "command": "python3 scripts/windows-smoke.py {win} --binary {binary} --repeat 20 --filter",
+      "inputs": ["wine", "host"],
+      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web"},
+      "tier": "nightly",
+      "minimum": 20,
+      "profile": "wine-host",
+      "variants": {
+        "windows-sign-in": "browser_queued_sign_in_waits_for_focus",
+        "windows-ambiguous-button": "a_button_that_could_sign_in_or_pay_waits_in_every_engine",
+        "windows-password": "a_password_stays_private_while_it_is_shown_or_hidden_in_a_component"
+      }
+    },
+    "windows-wheel-lines": {
+      "command": "python3 scripts/windows-smoke.py {win} --binary {binary} --x11",
+      "inputs": ["wine", "host", "scripts/x11_test.py"],
+      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web"},
+      "tier": "nightly",
+      "profile": "wine-host",
+      "variants": {
+        "windows-distance-1": "--wheel-lines 1 --filter a_pane_of_a_comparison_moves_the_distance_it_is_told",
+        "windows-distance-3": "--wheel-lines 3 --filter a_pane_of_a_comparison_moves_the_distance_it_is_told",
+        "windows-distance-6": "--wheel-lines 6 --filter a_pane_of_a_comparison_moves_the_distance_it_is_told",
+        "windows-glide-1": "--wheel-lines 1 --filter a_wheel_glides_in_every_pane_and_ends_at_the_same_place",
+        "windows-glide-3": "--wheel-lines 3 --filter a_wheel_glides_in_every_pane_and_ends_at_the_same_place",
+        "windows-glide-6": "--wheel-lines 6 --filter a_wheel_glides_in_every_pane_and_ends_at_the_same_place"
+      }
+    },
+    "windows-pace": {
+      "command": "python3 scripts/pace.py --linked --only text --windows {win} --binary {binary}",
+      "inputs": ["wine", "host", "scripts/pace.py"],
+      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web", "features": "windows-ladybird", "release": true},
+      "tier": "nightly",
+      "report": "^.+ fps [|] gap p95 ",
+      "minimum": 2,
+      "profile": "wine-host"
+    },
+    "windows-starts": {
+      "command": "python3 scripts/windows-smoke.py {win} --binary {binary}",
+      "inputs": ["wine", "host"],
+      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "startup"},
+      "tier": "nightly",
+      "profile": "wine-host",
+      "variants": {
+        "windows-chromium-starts": "--starts 20",
+        "windows-gecko-starts": "--gecko-starts 20",
+        "windows-pair-starts": {"args": "--repeat 150 --filter pair_starts", "minimum": 150, "timeout": 7200}
+      }
+    },
+    "android-unit": {
+      "command": "python3 scripts/release_evidence.py android",
+      "inputs": ["android"],
+      "groups": ["android"],
+      "platform": "android",
+      "memory": 10,
+      "minimum": 520,
+      "discovered": 529,
+      "report": "android",
+      "seconds": 320
+    },
+    "android-lint": {
+      "command": "android/gradlew --no-daemon -p android :app:lintDebug",
+      "inputs": ["android"],
+      "groups": ["android"],
+      "platform": "android",
+      "memory": 10,
+      "report": "^BUILD SUCCESSFUL"
+    },
+    "hosted": {
+      "command": "python3 scripts/release_evidence.py hosted --commit {commit}",
+      "inputs": ["scripts/release_evidence.py", ".github/*"],
+      "tier": "release",
+      "platform": "github",
+      "report": "^Hosted checks passed ",
+      "uncached": true,
+      "memory": 1
+    },
+    "android-device": {
+      "command": "python3 scripts/release_evidence.py external --commit {commit} --report {evidence}/android-device.json --artifacts {apk} --tests upgrade launch sign-ins site-data schemes setting sync old-client",
+      "inputs": ["scripts/release_evidence.py"],
+      "artifacts": {"apk": ["*"]},
+      "tier": "release",
+      "platform": "android",
+      "report": "^Verified ",
+      "minimum": 8,
+      "uncached": true,
+      "memory": 1
+    },
+    "apple-launch": {
+      "command": "python3 scripts/release_evidence.py external --commit {commit} --report {evidence}/apple-launch.json --artifacts {apple} {ios} --tests macos-launch ios-launch",
+      "inputs": ["scripts/release_evidence.py"],
+      "artifacts": {"apple": ["*"], "ios": ["*"]},
+      "tier": "release",
+      "platform": "apple",
+      "report": "^Verified ",
+      "minimum": 2,
+      "uncached": true,
+      "memory": 1
+    },
+    "publish-dry-run": {
+      "command": "python3 scripts/release_evidence.py dry-run --artifacts {win} {apk} {tar} {relay} {apple} {ios} {checks}",
+      "inputs": ["scripts/release_evidence.py", "scripts/prepare-personal.sh", "scripts/release_linux.py", "wine"],
+      "artifacts": {"win": ["*"], "tar": ["*"], "relay": ["*"], "apple": ["*"], "ios": ["*"], "apk": ["*"], "checks": ["*"]},
+      "tier": "release",
+      "platform": "release",
+      "report": "^Mellow-Next-.*: OK$",
+      "minimum": 7,
+      "memory": 5
+    },
+    "linux-options": {
+      "profile": "linux-window",
+      "command": "python3 scripts/linux-options-smoke.py",
+      "inputs": ["window", "scripts/linux-options-smoke.py", "scripts/browser-smoke.py"],
+      "report": "^Restoring the runtime kept the original sign-in[.]"
+    }
+  },
+  "planned": {
+    "blocker-tier-0": {
+      "tier": "change",
+      "coverage": ["gate", "trust", "overlay", "catalog", "old-checkpoint", "native-wasm-parity"],
+      "inputs": ["crates/blocking/*", "crates/filters/*", "helpers/blocker-extension/*", "resources/ublock/*"],
+      "timeout": 120
+    },
+    "blocker-tier-1": {
+      "tier": "candidate",
+      "groups": ["chromium", "gecko", "webkit", "ladybird", "android", "ios"],
+      "inputs": ["crates/probe/*", "crates/host/tests/corpus/*"],
+      "coverage": ["loopback-site", "redirect", "worker", "service-worker", "frame", "about:blank", "popup", "removeparam", "scriptlet", "site-switch", "update-during-navigation"],
+      "timeout": 600
+    },
+    "blocker-tier-2": {
+      "tier": "release",
+      "inputs": ["crates/host/tests/corpus/*", "crates/probe/*"],
+      "coverage": ["corpus", "profile-upgrades", "budgets", "packaged-apps"],
+      "pages": 40,
+      "max_starts_per_engine": 20
+    }
+  },
+  "paths": [
+    [["crates/filters/catalog.json"], ["core"], ["core"]],
+    [
+      ["crates/blocking/", "crates/filters/", "crates/model/src/filters.rs", "resources/ublock/"],
+      ["core", "ios", "ladybird", "macos", "windows"],
+      ["*"]
+    ],
+    [["helpers/blocker-extension/"], ["core", "macos", "windows"], ["desktop", "gecko"]],
+    [["helpers/cef/"], ["macos"], ["desktop", "chromium"]],
+    [["helpers/webkit/"], [], ["linux", "webkit"]],
+    [["crates/ladybird-browser/"], ["ladybird", "windows"], ["desktop", "ladybird"]],
+    [
+      [
+        "crates/desktop/src/browser/installed_ladybird.rs",
+        "scripts/windows-ladybird.py",
+        "scripts/windows-ladybird.sha256",
+        "scripts/tests/test_windows_ladybird.py"
+      ],
+      ["ladybird", "windows"],
+      ["desktop"]
+    ],
+    [["crates/host/tests/color_scheme.rs"], ["core", "windows", "macos", "ladybird"], ["desktop"]],
+    [["crates/host/tests/ladybird_browser.rs"], ["ladybird"], ["desktop"]],
+    [
+      [
+        "scripts/desktop-lab.sh",
+        "scripts/macos-cef.py",
+        "scripts/macho.py",
+        "scripts/release_macos.py",
+        "scripts/sign-macos.py",
+        "scripts/windows-ubo.py"
+      ],
+      ["macos"],
+      ["desktop"]
+    ],
+    [["crates/host/tests/"], ["core", "macos", "windows"], ["desktop"]],
+    [["crates/surface/", "crates/host/"], ["ladybird", "macos", "windows"], ["desktop"]],
+    [
+      ["docs/APPLE.md", "docs/BROWSER.md", "docs/PERSONAL-SYNC.md", "scripts/install-relay-command.sh.in"],
+      ["core"],
+      ["core"]
+    ],
+    [
+      [
+        "scripts/ci_checks.py",
+        "scripts/tests/test_ci_checks.py",
+        "scripts/release_check.py",
+        "scripts/release_suites.json",
+        "scripts/release_jobs.py",
+        "scripts/wine_lanes.py"
+      ],
+      ["android", "core", "ios", "ladybird", "macos", "windows"],
+      ["*"]
+    ],
+    [["scripts/tests/prior_gecko.py"], ["macos", "windows"], ["desktop"]],
+    [["crates/relay/"], ["core", "macos", "windows"], ["desktop"]],
+    [["crates/sync/tests/"], ["core"], ["core"]],
+    [
+      ["crates/sync/", "crates/session/", "crates/wire/", "crates/zen/", "crates/version/"],
+      ["android", "core", "ios", "macos", "windows"],
+      ["*"]
+    ],
+    [
+      ["crates/desktop/src/page/webkit/policy.rs", "crates/desktop/src/page/webkit/mod.rs"],
+      ["macos", "windows"],
+      ["desktop"]
+    ],
+    [
+      ["helpers/ladybird/example.html", "helpers/ladybird/guide-check.html", "helpers/ladybird/guide-policy.txt"],
+      ["macos"],
+      ["desktop"]
+    ],
+    [["android/", "scripts/android-", "crates/android-update/"], ["android"], ["android"]],
+    [["helpers/gecko/", "scripts/tests/gecko-"], ["core", "macos", "windows", "ladybird"], ["desktop", "gecko"]],
+    [
+      ["scripts/tests/comparison", "crates/compare/"],
+      ["core", "macos", "windows", "ladybird", "ios", "android"],
+      ["matcher", "desktop", "android"]
+    ],
+    [["scripts/windows-"], [], ["windows"]],
+    [["scripts/linux-", "scripts/browser-", "scripts/x11", "scripts/wayland_test.py"], [], ["linux"]],
+    [["docs/", "README.md", ".gitignore"], [], []],
+    [
+      [
+        "vendor/gpui_renderer_wgpu/",
+        "helpers/ladybird/",
+        "ios/Tests/",
+        "scripts/tests/",
+        "scripts/browser_stages.py",
+        "scripts/cross-timing.py",
+        "scripts/handoff_",
+        "scripts/desktop-lab.",
+        "scripts/prepare-personal.sh",
+        "scripts/test-swift.sh",
+        "scripts/macos-",
+        "scripts/check-macos.py",
+        "scripts/sign-",
+        "scripts/release_",
+        "scripts/engine_updates.",
+        ".github/workflows/engine-updates.yml",
+        "artwork/Info.plist"
+      ],
+      [],
+      ["desktop"]
+    ],
+    [
+      ["ios/", "scripts/ios-", "scripts/test-ios-simulator.sh", ".github/workflows/ios-simulator.yml", "crates/bindgen/"],
+      ["ios"],
+      ["ios"]
+    ],
+    [
+      ["vendor/gpui_platform_windows/", "vendor/gpui_renderer_d3d11/", "artwork/windows.rc", "artwork/mellow.ico"],
+      ["windows"],
+      ["windows"]
+    ],
+    [
+      [
+        "crates/desktop/src/page/apple_cleanup.rs",
+        "crates/desktop/src/browser/apple.rs",
+        "crates/desktop/src/page/apple/",
+        "crates/desktop/src/page/webkit/",
+        "crates/desktop/src/page/comparison/macos/"
+      ],
+      ["macos"],
+      ["desktop"]
+    ],
+    [
+      ["crates/desktop/", "crates/downloads/", "crates/update/", "artwork/lucide/", "artwork/mellow.svg"],
+      ["macos", "windows"],
+      ["desktop"]
+    ],
+    [["crates/lab/"], ["core"], ["core"]],
+    [["crates/wayland/", "vendor/gpui_platform_linux/"], [], ["linux"]]
+  ]
+}

@@ -8,6 +8,7 @@ import runpy
 import shutil
 import subprocess as sp
 import tempfile
+from release_jobs import disk
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -1007,7 +1008,7 @@ if __name__ == "__main__":
         w, h = 1920, 1080
     else:
         w, h = round(1440 * args.scale), round(918 * args.scale)
-    with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
+    with tempfile.TemporaryDirectory(dir=disk(), prefix="mw-") as work:
         root = Path(work).resolve()
         (root / "home").mkdir(mode=0o700)
         with headless_display(root, w, h) as start:
@@ -1052,3 +1053,4 @@ if __name__ == "__main__":
                         (root / "peer-1").read_text(errors="replace"),
                         args.expect_pixels,
                     )
+    print("Window check passed.")

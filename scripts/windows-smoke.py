@@ -8,6 +8,7 @@ import os
 import re
 import runpy
 import shutil
+import signal
 import subprocess as sp
 import sys
 import tempfile
@@ -17,6 +18,8 @@ from pathlib import Path, PureWindowsPath
 from zipfile import ZipFile
 
 from wayland_test import ROOT, headless_display
+from release_jobs import STOP, disk
+import wine_lanes
 
 
 def test_binary(suite="web", *, extension=False):
@@ -55,7 +58,7 @@ def test_binary(suite="web", *, extension=False):
     return exe
 
 
-def run_tests(command, *, timeout, **options):
+def run_tests(command, *, timeout, report=None, **options):
     """Show the results as they come in, and keep them."""
     end = time.monotonic() + timeout
     with sp.Popen(command, stdout=sp.PIPE, **options) as tests:
@@ -63,12 +66,18 @@ def run_tests(command, *, timeout, **options):
         timer.start()
         try:
             lines = []
+            results = {}
+            previous = time.monotonic()
             for line in tests.stdout:
                 lines.append(line)
+                if report:
+                    previous = wine_lanes.record(line, previous, results)
                 sys.stdout.buffer.write(line)
                 sys.stdout.buffer.flush()
         finally:
             timer.cancel()
+            if report:
+                report.write_text(json.dumps(results, indent=2))
     if time.monotonic() >= end:
         raise sp.TimeoutExpired(command, timeout)
     return sp.CompletedProcess(command, tests.returncode, b"".join(lines))
@@ -159,6 +168,7 @@ def run(
     stock_ubo=None,
     ubo=False,
     stock_profile=None,
+    lane=None,
 ):
     home = directory / "home"
     home.mkdir(mode=0o700, exist_ok=x11)
@@ -195,12 +205,17 @@ def run(
     if "VK_DRIVER_FILES" in os.environ:
         env["VK_DRIVER_FILES"] = os.environ["VK_DRIVER_FILES"]
     try:
-        sp.run(["wineboot", "--init"], env=env, check=True, timeout=100)
-        # Let the first-run installer finish registry and service setup before
-        # the tests start in this new prefix.
-        sp.run(["wineserver", "-w"], env=env, check=True, timeout=60)
         folder = prefix / "drive_c/Mellow"
-        chromium = extract(archive, folder, compositor, ubo)
+        if lane and lane.template:
+            wine_lanes.clone(lane.template, directory)
+            chromium = (lane.template / "chromium").read_text()
+        else:
+            sp.run(["wineboot", "--init"], env=env, check=True, timeout=100)
+            sp.run(["wineserver", "-w"], env=env, check=True, timeout=60)
+            chromium = extract(archive, folder, compositor, ubo)
+            if lane and lane.prepare:
+                (directory / "chromium").write_text(chromium)
+                return
         # Most general tests open a page as Preview does, with the extension
         # off. Those about profiles and files open one as a tab does.
         env["MELLOW_CEF_OSR"] = rf"C:\Mellow\{chromium}\mellowcef.exe"
@@ -248,23 +263,38 @@ def run(
                             source.extract(name, folder / "stock")
                 env["MELLOW_CEF_OSR"] = r"C:\Mellow\stock\cef\mellowcef.exe"
                 filters = ["chromium_ubo::a_stock_profile_keeps_its_sign_ins_and_gains_ublock"]
-        tests = run_tests(
-            [
-                "wine",
-                r"C:\Mellow\test.exe",
-                *filters,
-                *(["--exact"] if stock_ubo or ubo else []),
-                "--ignored",
-                "--nocapture",
-                "--test-threads=1",
-                *(part for name in skipped for part in ("--skip", name)),
-            ],
-            cwd=folder,
-            env=env,
-            # 158 of the 172 general tests took 24 minutes on a busy host.
-            timeout=2400 if starts is None else 60 + starts * 45,
-        )
-        check_results(tests, filters if stock_ubo or ubo else [])
+        if lane and lane.list_tests:
+            sp.run(["wine", r"C:\Mellow\test.exe", "--list", "--ignored",
+                    *(part for name in skipped for part in ("--skip", name))],
+                   cwd=folder, env=env, timeout=90, check=True)
+            return
+        exact = lane and lane.exact
+        if exact:
+            filters = exact
+        if lane and lane.wheel_lines:
+            sp.run(["wine", "reg", "add", r"HKCU\Control Panel\Desktop", "/v",
+                    "WheelScrollLines", "/d", str(lane.wheel_lines), "/f"],
+                   env=env, check=True, timeout=60)
+            sp.run(["wineserver", "-w"], env=env, timeout=60, check=True)
+        for _ in range(lane.repeat if lane else 1):
+            tests = run_tests(
+                [
+                    "wine",
+                    r"C:\Mellow\test.exe",
+                    *filters,
+                    *(["--exact"] if stock_ubo or ubo or exact else []),
+                    "--ignored",
+                    *([] if exact else ["--nocapture"]),
+                    "--test-threads=1",
+                    *(part for name in skipped for part in ("--skip", name)),
+                ],
+                cwd=folder,
+                env=env,
+                report=lane.report if lane else None,
+                # 158 of the 172 general tests took 24 minutes on a busy host.
+                timeout=2400 if starts is None else 60 + starts * 45,
+            )
+            check_results(tests, filters if stock_ubo or ubo or exact else [])
     finally:
         if prefix.is_dir():
             sp.run(["wineserver", "-k"], env=env, timeout=10, check=False)
@@ -322,7 +352,19 @@ if __name__ == "__main__":
         action="store_true",
         help="Replace the ZIP’s Gecko runtime with the local WebRender build.",
     )
+    tests.add_argument("--lanes", type=int, choices=[1, 2, 3])
+    parser.add_argument("--wheel-lines", type=int, choices=[1, 3, 6])
+    parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--state", type=Path, default=disk() / f"mellow-wine-{os.getuid()}")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--binary", type=Path)
+    for option in ("prepare", "template", "report"):
+        parser.add_argument("--" + option, type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--exact", nargs="+", help=argparse.SUPPRESS)
+    parser.add_argument("--list-tests", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.repeat < 1 or ((args.repeat > 1 or args.wheel_lines) and not args.filter):
+        parser.error("Use a positive repeat count and select a test with --filter.")
     if args.stock_profile and not args.ubo:
         parser.error("Use --stock-profile with --ubo.")
     starts = args.gecko_starts if args.gecko_starts is not None else args.starts
@@ -333,12 +375,21 @@ if __name__ == "__main__":
         pattern = "gecko_starts" if args.gecko_starts is not None else "chromium_starts"
     elif args.reopen or args.dedicated:
         parser.error("Use --reopen or --dedicated with --starts or --gecko-starts.")
-    binary = test_binary(
+    binary = args.binary or test_binary(
         "startup" if starts is not None else "color_scheme" if args.color_scheme else "web",
         extension=bool(args.stock_ubo or args.ubo)
     )
-    with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
-        root = Path(work).resolve()
+    if args.lanes:
+        signal.signal(signal.SIGTERM, lambda *_: STOP.set())
+        args.state.mkdir(parents=True, exist_ok=True, mode=0o700)
+        disk(args.state)
+        if args.x11 or args.gecko_compositor:
+            parser.error("Use --lanes with the packaged Wayland tests.")
+        spec = json.loads((ROOT / "scripts/release_suites.json").read_text())["suites"]["windows-general"]
+        output = args.output or Path(tempfile.mkdtemp(dir=disk(), prefix="mellow-results-"))
+        raise SystemExit(wine_lanes.run(args.archive, binary, args.lanes, output, args.state, spec))
+    with tempfile.TemporaryDirectory(dir=disk(), prefix="mw-") as work:
+        root = (args.prepare or Path(work)).resolve()
         with headless_display(root, 1280, 800) as start:
             if args.x11:
                 from x11_test import start_x
@@ -358,4 +409,5 @@ if __name__ == "__main__":
                 args.stock_ubo,
                 args.ubo,
                 args.stock_profile,
+                args,
             )

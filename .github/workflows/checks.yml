@@ -9,7 +9,7 @@ on:
         description: Run all checks or select a platform
         type: choice
         default: all
-        options: [all, core, windows, macos, ios, ladybird]
+        options: [all, core, windows, macos, ios, ladybird, android]
 
 permissions:
   contents: read
@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      android: ${{ steps.scope.outputs.android }}
       core: ${{ steps.scope.outputs.core }}
       windows: ${{ steps.scope.outputs.windows }}
       ladybird: ${{ steps.scope.outputs.ladybird }}
@@ -44,6 +45,23 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: python3 scripts/ci_checks.py
 
+  android:
+    name: Android JVM tests
+    needs: select
+    if: needs.select.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.checks != 'all'
+      - run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          sdkmanager "platforms;android-37.2"
+          android/gradlew -p android :app:testDebugUnitTest
+
   core:
     name: Check shared Rust core
     needs: select
@@ -57,9 +75,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.checks != 'all'
       - run: |
+          sudo apt-get update
+          sudo apt-get install -y libgbm-dev libpixman-1-dev libxkbcommon-dev libwayland-dev
+          node --test scripts/tests/gecko-profile.test.js
+          cargo test --locked -p mellow-host --lib gecko_waits_for_the_empty_document -- --ignored
+          cargo test --locked -p mellow-host --tests --no-run
           cargo test --locked --lib --bins --features mellow-sync/restore \
-            -p mellow-address -p mellow-blocking -p mellow-compare -p mellow-model \
+            -p mellow-address -p mellow-blocking -p mellow-filters -p mellow-compare -p mellow-model \
             -p mellow-wire -p mellow-relay -p mellow-sync -p mellow-session \
             -p mellow-lab -p mellow-probe -p mellow-zen -- --test-threads=3
           cargo test --locked -p mellow-sync --features restore --test devices --test network -- --test-threads=3
@@ -77,6 +102,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.checks != 'all'
+      - run: cargo test --locked -p mellow-host --tests --no-run
       - run: >-
           cargo test --locked --lib --bins --features mellow-desktop/windows-ladybird,mellow-desktop/bundled-ubo
           -p mellow-desktop -p mellow-host -p mellow-sites -p mellow-session
@@ -98,6 +126,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.checks != 'all'
       - run: python -m unittest discover -s scripts/tests -p test_windows_ladybird.py
       - run: python scripts/windows-ladybird.py --github-runner
 
@@ -118,6 +148,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.checks != 'all'
+      - run: cargo test --locked -p mellow-host --tests --no-run
       - name: Check the Mac packaging scripts
         run: >-
           python3 -m unittest scripts.tests.test_macos_cef scripts.tests.test_macos_chromium
@@ -141,3 +174,6 @@ jobs:
     needs: select
     if: needs.select.outputs.ios == 'true'
     uses: ./.github/workflows/ios-simulator.yml
+    with:
+      uncached: ${{ inputs.checks == 'all' }}
+      repeat_sites: ${{ inputs.checks == 'all' }}
