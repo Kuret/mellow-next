@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -15,6 +16,7 @@ from pathlib import Path
 import release_desktop
 import release_gecko
 import release_ladybird
+import release_linux
 import release_macos
 import release_windows
 from release_android import check_stable, version_code
@@ -110,6 +112,7 @@ def check_contents(path, product, build, *, stable_root=None):
             files = set()
             contents = {}
             gecko = {}
+            chromium = release_linux.Chromium()
             for item in archive:
                 if item.isdir():
                     continue
@@ -118,11 +121,16 @@ def check_contents(path, product, build, *, stable_root=None):
                 if product == "linux-x64" and stable_root is not None:
                     if not item.name.startswith("Mellow-Next/") or Path(item.name).as_posix() != item.name:
                         raise ValueError(f"Unexpected Linux package entry {item.name!r}.")
-                    if item.name == "Mellow-Next/mellow-desktop":
-                        with archive.extractfile(item) as desktop:
-                            release_desktop.check_stream(
-                                desktop, "mellow-desktop", "stable", build, stable_root
-                            )
+                if product == "linux-x64" and item.name == release_linux.DESKTOP:
+                    desktop = io.BytesIO(archive.extractfile(item).read())
+                    chromium.read(item.name, desktop)
+                    if stable_root is not None:
+                        desktop.seek(0)
+                        release_desktop.check_stream(
+                            desktop, "mellow-desktop", "stable", build, stable_root
+                        )
+                elif product == "linux-x64" and item.name in release_linux.PARTS:
+                    chromium.read(item.name, archive.extractfile(item))
                 name = item.name.removeprefix("Mellow-Next/")
                 if product == "linux-x64" and item.name != name and name in release_gecko.INPUTS:
                     gecko[name] = hashlib.file_digest(
@@ -139,6 +147,7 @@ def check_contents(path, product, build, *, stable_root=None):
             release_gecko.check_blocker(gecko.get(release_gecko.BLOCKER))
             release_gecko.check_audio(gecko)
             check_chromium(files, contents)
+            chromium.check()
         if product.startswith("relay-docker-"):
             required = {"oci-layout", "index.json", "manifest.json"}
         else:

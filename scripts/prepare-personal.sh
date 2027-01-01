@@ -55,6 +55,7 @@ fi
 rm "$stage/badging"
 python3 - "$stage" "$root/target" "$(dirname "$0")/windows-zip.py" <<'PY'
 from pathlib import Path
+import io
 import re
 import runpy
 import sys
@@ -114,20 +115,30 @@ for apk in folder.glob("*.apk"):
         for api in apis:
             standalone(package.read(api))
 
+linux = runpy.run_path(str(windows["ROOT"] / "scripts/release_linux.py"))
+chromium = linux["Chromium"]()
 for app in ("Mellow-Next", "Mellow-Next-Relay"):
     with tarfile.open(folder / (app + "-Linux-x64.tar.gz"), "r|gz") as package:
         names = set()
         for item in package:
             if item.isfile():
                 names.add(item.name)
-                if item.name == "Mellow-Next/mellow-desktop":
-                    standalone(package.extractfile(item).read())
+                if item.name == linux["DESKTOP"]:
+                    desktop = package.extractfile(item).read()
+                    standalone(desktop)
+                    chromium.read(item.name, io.BytesIO(desktop))
+                elif item.name in linux["PARTS"]:
+                    chromium.read(item.name, package.extractfile(item))
         required = ["mellow-relay", "mellow-rescue", "mellow-sync", "PERSONAL-SYNC.md"]
         if app == "Mellow-Next":
             required += ["Mellow-Next", "mellow-desktop", "cef-ubo/mellowcef", "gecko/firefox", "ublock.xpi"]
             if any(name.startswith("Mellow-Next/cef/") for name in names):
                 sys.exit("The Linux archive contains two Chromium runtimes.")
         check(names, [f"{app}/{name}" for name in required])
+try:
+    chromium.check()
+except ValueError as error:
+    sys.exit(str(error))
 
 apple = folder / "Mellow-Next-iOS.zip"
 if apple.exists():

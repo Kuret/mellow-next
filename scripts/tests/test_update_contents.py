@@ -69,6 +69,7 @@ LINUX_CHROMIUM = {
         "mellow-ublock/manifest.json",
     )
 }
+LINUX_PARTS = chromium_fixture.linux(signing["release_linux"].PACKAGE)
 
 
 class BrowserArchive(unittest.TestCase):
@@ -105,6 +106,7 @@ class BrowserArchive(unittest.TestCase):
                 ):
                     item = tarfile.TarInfo(f"Mellow-Next/{name}")
                     default = self.blocker if name == "gecko/mellow-ubo.xpi" else b"x"
+                    default = LINUX_PARTS.get(name, default)
                     data = (content or {}).get(name, default)
                     item.size = len(data)
                     archive.addfile(item, io.BytesIO(data))
@@ -116,6 +118,7 @@ class BrowserArchive(unittest.TestCase):
             with self.subTest(data=data), self.assertRaisesRegex(ValueError, "release root"):
                 self.examine(content={"mellow-desktop": data}, stable_root=root)
         split = b"x" * (1024 * 1024 - 9) + b"MellowRelease/v1/stable/1/6\npublic"
+        split += LINUX_PARTS["mellow-desktop"]
         self.examine(content={"mellow-desktop": split}, stable_root=root)
         with self.assertRaisesRegex(ValueError, "Unexpected Linux package entry"):
             self.examine(
@@ -221,6 +224,24 @@ class BrowserArchive(unittest.TestCase):
                 self.examine(skip=name)
         with self.assertRaisesRegex(ValueError, "two Chromium"):
             self.examine(["cef/mellowcef"])
+
+    def test_linux_chromium_parts_come_from_one_build(self):
+        # The file names are complete. Each time one file is from stock CEF, or
+        # from a desktop that doesn't insist on uBlock Origin.
+        web, exports = signing["release_linux"].PACKAGE["WEB"], LINUX_PARTS["cef-ubo/libcef.so"]
+        for name, body in (
+            ("mellow-desktop", web),
+            ("mellow-desktop", b"older protocol" + chromium_fixture.DESKTOP),
+            ("cef-ubo/mellowcef", web),
+            ("cef-ubo/mellowcef", b"older protocol" + exports),
+            ("cef-ubo/libcef.so", b"stock"),
+            ("cef-ubo/libcef.so", exports.split()[0]),
+        ):
+            with self.subTest(name, body=body), self.assertRaisesRegex(ValueError, name):
+                self.examine(content={name: body})
+        # The texts can lie across the blocks in which the file is read.
+        split = b"x" * (1024 * 1024 - 5) + exports
+        self.examine(content={"cef-ubo/libcef.so": split})
 
     def test_unverified_blocker(self):
         with self.assertRaisesRegex(ValueError, "uBlock Origin"):

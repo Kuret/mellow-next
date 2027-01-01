@@ -92,5 +92,7 @@ fi
 archive=Mellow-Next-Linux-x64.tar.gz
 tar -C "$stage" -cf - Mellow-Next | gzip -2 >"$stage/$archive"
 gzip -t "$stage/$archive"
+# With --stage, the desktop or the helper can be from an earlier build.
+python3 scripts/release_linux.py "$stage/$archive"
 mv "$stage/$archive" "$dist/$archive"
 printf 'Linux test build at %s/%s\n' "$dist" "$archive"

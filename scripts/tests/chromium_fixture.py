@@ -21,3 +21,13 @@ def files(windows):
     result[ubo["PREFIX"] + "mellowcef.dll"] = b"RunWinMain" + windows["WEB"] + exports
     result.update({ubo["ADDON"] + name: body for name, body in EXTENSION.items()})
     return result
+
+
+def linux(windows):
+    """The three parts of a Linux package that have to come from one build."""
+    exports = b" ".join(windows["UBO"]["EXPORTS"])
+    return {
+        "mellow-desktop": windows["WEB"] + DESKTOP,
+        "cef-ubo/mellowcef": windows["WEB"] + exports,
+        "cef-ubo/libcef.so": exports,
+    }

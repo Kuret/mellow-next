@@ -19,6 +19,7 @@ TRIAL = b"https://trial.invalid"
 PACKAGE = runpy.run_path(str(WINDOWS))
 WEB = PACKAGE["WEB"]
 CHROMIUM = chromium_fixture.files(PACKAGE)
+LINUX = chromium_fixture.linux(PACKAGE)
 VANILLA = WEB + chromium_fixture.DESKTOP
 DESKTOP = VANILLA + WEB + b"-ladybird-session-2 " + WEB + b"-ladybird-view-2"
 PAIR = {
@@ -46,12 +47,14 @@ class PreparePersonal(unittest.TestCase):
         self.trial = root / "target"
         self.trial.write_bytes(TRIAL)
         relay = ["mellow-relay", "mellow-rescue", "mellow-sync", "PERSONAL-SYNC.md"]
-        browser = ["Mellow-Next", "mellow-desktop", "cef-ubo/mellowcef", "gecko/firefox", "ublock.xpi"]
+        browser = ["Mellow-Next", *LINUX, "gecko/firefox", "ublock.xpi"]
         for app, names in (("Mellow-Next", relay + browser), ("Mellow-Next-Relay", relay)):
             with tarfile.open(self.stage / (app + "-Linux-x64.tar.gz"), "w:gz") as package:
                 for name in names:
                     item = tarfile.TarInfo(f"{app}/{name}")
-                    package.addfile(item, io.BytesIO())
+                    data = LINUX.get(name, b"") if app == "Mellow-Next" else b""
+                    item.size = len(data)
+                    package.addfile(item, io.BytesIO(data))
 
     def check(self, extra, desktop=VANILLA, skip=""):
         files = {
@@ -103,6 +106,21 @@ class PreparePersonal(unittest.TestCase):
             for name in [*names, "Mellow-Next/cef/mellowcef"]:
                 package.addfile(tarfile.TarInfo(name), io.BytesIO())
         self.rejects("two Chromium runtimes", {})
+
+    def test_linux_chromium_parts_come_from_one_build(self):
+        path = self.stage / "Mellow-Next-Linux-x64.tar.gz"
+        for stock in LINUX:
+            with tarfile.open(path, "w:gz") as package:
+                for name in (
+                    "Mellow-Next", "gecko/firefox", "ublock.xpi", "mellow-relay",
+                    "mellow-rescue", "mellow-sync", "PERSONAL-SYNC.md", *LINUX,
+                ):
+                    data = b"stock" if name == stock else LINUX.get(name, b"")
+                    item = tarfile.TarInfo("Mellow-Next/" + name)
+                    item.size = len(data)
+                    package.addfile(item, io.BytesIO(data))
+            with self.subTest(stock):
+                self.rejects(stock, {})
 
     def test_ladybird_needs_matching_programs(self):
         for desktop in (VANILLA, VANILLA + b"ladybird-view-2", VANILLA + b"ladybird-session-2"):
