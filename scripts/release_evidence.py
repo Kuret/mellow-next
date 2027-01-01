@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import subprocess as sp
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -47,6 +48,23 @@ def hosted(commit):
     raise RuntimeError("Run Check Mellow with all checks on this commit.")
 
 
+def dry_run(windows, apk, linux, relay, apple, ios, checks):
+    """Run the real packaging checks against an isolated, empty trial."""
+    with tempfile.TemporaryDirectory(prefix="publish-") as work:
+        root = Path(work).resolve()
+        files = root / "files"
+        files.mkdir(mode=0o700)
+        for name in ("Mellow-Next.apk", "Mellow-Next-Windows.zip"):
+            (files / name).touch()
+        (root / "target").write_text("https://unused.mellow-release-check.invalid/")
+        for path, name in [(linux, "Linux-x64.tar.gz"), (relay, "Relay-Linux-x64.tar.gz"),
+                           (apple, "Apple-source.zip"), (ios, "iOS.zip")]:
+            (root / ("Mellow-Next-" + name)).symlink_to(path.resolve())
+        sp.run(["scripts/prepare-personal.sh", "--android-checks", checks, root,
+                windows, apk, root, root], check=True)
+        sp.run(["sha256sum", "--check", "SHA256SUMS"], cwd=files / "personal", check=True)
+
+
 def external(path, commit, artifacts, tests):
     report = json.loads(path.read_text())
     if report["commit"] != commit:
@@ -65,7 +83,7 @@ def external(path, commit, artifacts, tests):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=["android", "hosted", "external"])
+    parser.add_argument("kind", choices=["android", "hosted", "external", "dry-run"])
     parser.add_argument("--commit")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--artifacts", nargs="+", type=Path)
@@ -73,6 +91,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.kind == "android":
         android()
+    elif args.kind == "dry-run":
+        dry_run(*args.artifacts)
     elif args.kind == "hosted":
         hosted(args.commit)
     else:

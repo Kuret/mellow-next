@@ -36,6 +36,8 @@
       ]
     },
     "previous_tar": {"path": "target/published/Mellow-Next-Linux-x64.tar.gz", "extract": "previous_linux"},
+    "relay": {"path": "target/dist/Mellow-Next-Relay-Linux-x64.tar.gz", "whole": true},
+    "checks": {"path": "target/dist/Mellow-Next-Checks.apk", "whole": true},
     "apk": {"path": "android/app/build/outputs/apk/debug/app-debug.apk", "whole": true},
     "apple": {"path": "target/dist/apple/Mellow-Next-Apple-source.zip", "whole": true},
     "ios": {"path": "target/dist/apple/Mellow-Next-iOS.zip", "whole": true}
@@ -612,15 +614,14 @@
       "memory": 1
     },
     "publish-dry-run": {
-      "command": "python3 scripts/release_evidence.py external --commit {commit} --report {evidence}/publish-dry-run.json --artifacts {win} {tar} {apple} {ios} {apk} --tests dry-run",
-      "inputs": ["scripts/release_evidence.py"],
-      "artifacts": {"win": ["*"], "tar": ["*"], "apple": ["*"], "ios": ["*"], "apk": ["*"]},
+      "command": "python3 scripts/release_evidence.py dry-run --artifacts {win} {apk} {tar} {relay} {apple} {ios} {checks}",
+      "inputs": ["scripts/release_evidence.py", "scripts/prepare-personal.sh", "scripts/release_linux.py", "wine"],
+      "artifacts": {"win": ["*"], "tar": ["*"], "relay": ["*"], "apple": ["*"], "ios": ["*"], "apk": ["*"], "checks": ["*"]},
       "tier": "release",
       "platform": "release",
-      "report": "^Verified ",
-      "minimum": 1,
-      "uncached": true,
-      "memory": 1
+      "report": "^Mellow-Next-.*: OK$",
+      "minimum": 7,
+      "memory": 5
     },
     "linux-options": {
       "profile": "linux-window",
