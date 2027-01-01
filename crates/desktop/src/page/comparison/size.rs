@@ -181,7 +181,7 @@ mod tests {
         let cell = rect(214., 12., 400., 448.);
         let mut pane = Pane::new(
             "Test",
-            "",
+            Some(""),
             cell,
             2.,
             false,

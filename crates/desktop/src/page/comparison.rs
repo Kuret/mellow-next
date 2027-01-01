@@ -28,7 +28,7 @@ use mellow_host::{
     WebEvent as Event,
     compare::{
         Action, Command, Course, Follow, Gesture, Instruction, Key, Link, Mode, Place, Point,
-        Reason, Replay, Stopped, Typed,
+        Reason, Replay, Stopped, Typed, Visit, opens_elsewhere,
     },
 };
 use std::{
@@ -99,6 +99,8 @@ pub enum Standing {
     /// Loading, or still looking for the control.
     Waiting,
     Elsewhere,
+    /// Not opened, because the starting address may work only once.
+    Held,
     /// Didn't find the cookie choice that was made in the leading pane.
     Missed,
     /// Missed something else, and gets no clicks and keys for now.
@@ -188,7 +190,7 @@ impl Pane {
 
     fn new(
         engine: &'static str,
-        url: &str,
+        url: Option<&str>,
         cell: Rect,
         scale: f32,
         _embedded: bool,
@@ -199,15 +201,16 @@ impl Pane {
         // The fixed test pages never join a profile. Neither does a
         // protected Space, which still compares in temporary ones.
         let shared = storage.filter(|_| !(_embedded && engine == "Ladybird"));
-        let host = match (engine, shared) {
-            (engine, Some(storage)) => storage.compare(engine, url.into(), size).ok(),
-            (engine, None) => Self::temporary(engine, url, size, _embedded),
-        };
+        // Without an address the engine starts at the first page it may open.
+        let host = url.and_then(|url| match shared {
+            Some(storage) => storage.compare(engine, url.into(), size).ok(),
+            None => Self::temporary(engine, url, size, _embedded),
+        });
         #[cfg(all(target_os = "macos", feature = "native-webkit"))]
-        let native = (engine == "WebKit")
-            .then(|| macos::NativePane::new(url, _embedded))
-            .flatten();
-        let failed = host.is_none();
+        let native = url
+            .filter(|_| engine == "WebKit")
+            .and_then(|url| macos::NativePane::new(url, _embedded));
+        let failed = url.is_some() && host.is_none();
         #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         let failed = failed && native.is_none();
         if let Some(renderer) = host.as_ref() {
@@ -224,7 +227,7 @@ impl Pane {
             cursor: CursorStyle::Arrow,
             image: None,
             url: String::new(),
-            loading: true,
+            loading: url.is_some(),
             failed,
             host,
             #[cfg(all(target_os = "macos", feature = "native-webkit"))]
@@ -377,6 +380,15 @@ impl Pane {
         self.web(Web::Zoom(percent));
     }
 
+    /// No engine runs here yet. One that stopped has failed.
+    pub fn empty(&self) -> bool {
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
+        if self.native.is_some() {
+            return false;
+        }
+        self.host.is_none() && !self.failed
+    }
+
     pub fn has_content(&self) -> bool {
         #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         if self.native.is_some() {
@@ -486,6 +498,8 @@ pub struct Comparison {
     strokes: BTreeMap<u32, Stroke>,
     ticket: u32,
     refused: Option<(usize, Instant)>,
+    /// Panes that open now, after they did not get the starting address.
+    opening: Vec<(usize, String)>,
     realign: Vec<(usize, Instant)>,
     pressed: Option<usize>,
     pointer: Option<usize>,
@@ -525,6 +539,8 @@ impl Comparison {
         }
         let count = engines.available().count();
         let mut replay = Replay::new(count, leader)?;
+        let mut follow = Follow::new(count, leader);
+        let everywhere = opens_elsewhere(&url);
         // Ladybird runs every script in the world of the page. What it says
         // about a field can't be trusted with what the user types.
         if engines.supports("Ladybird") {
@@ -534,9 +550,13 @@ impl Comparison {
             .available()
             .enumerate()
             .map(|(index, engine)| {
+                let opens = everywhere || index == leader;
+                if !opens {
+                    follow.hold(index);
+                }
                 Pane::new(
                     engine,
-                    &url,
+                    opens.then_some(&*url),
                     page_size.cell(bounds, index, count),
                     scale,
                     engines.guide(),
@@ -567,11 +587,12 @@ impl Comparison {
             page_size,
             char_key: None,
             replay,
-            follow: Follow::new(count, leader),
+            follow,
             agreed: false,
             strokes: BTreeMap::new(),
             ticket: 0,
             refused: None,
+            opening: Vec::new(),
             realign: Vec::new(),
             pressed: None,
             pointer: None,
@@ -579,8 +600,8 @@ impl Comparison {
         })
     }
 
-    /// Open the starting address again in every pane. Sign-ins and cookies
-    /// belong to the Space and stay.
+    /// Open the starting address again, as a new comparison does. Sign-ins and
+    /// cookies belong to the Space and stay.
     pub fn restart(
         &mut self,
         bounds: Rect,
@@ -622,16 +643,37 @@ impl Comparison {
             .follow
             .joining()
             .filter(|_| index != self.leader() && !self.engines.guide())
-            .unwrap_or_else(|| self.original.clone());
-        let cell = self.page_size.cell(self.area, index, self.panes.len());
+            .or_else(|| self.opens(index).then(|| self.original.clone()));
         let commands = self.replay.invalidate(index, Reason::Page);
         self.apply(commands);
+        self.panes[index].close(cx);
+        self.replace(index, address.as_deref(), storage);
+        // Only this pane's failure held up the others.
+        if self
+            .stopped()
+            .is_some_and(|stop| stop.pane == index && stop.reason == Reason::Interrupted)
+        {
+            self.link(self.leader());
+        }
+    }
+
+    /// The starting address may work only once. Then it is for the leading
+    /// pane, and the others open the next ordinary page.
+    fn opens(&self, pane: usize) -> bool {
+        pane == self.leader() || opens_elsewhere(&self.original)
+    }
+
+    /// Open a new page in this pane, or none yet.
+    fn replace(&mut self, index: usize, url: Option<&str>, storage: Option<&mut Storage>) {
         self.follow.reset(index);
+        if url.is_none() {
+            self.follow.hold(index);
+        }
+        let cell = self.page_size.cell(self.area, index, self.panes.len());
         let pane = &mut self.panes[index];
-        pane.close(cx);
         *pane = Pane::new(
             pane.engine,
-            &address,
+            url,
             cell,
             self.scale,
             self.engines.guide(),
@@ -641,12 +683,16 @@ impl Comparison {
         if self.zoom != 100 {
             pane.zoom(self.zoom);
         }
-        // Only this pane's failure held up the others.
-        if self
-            .stopped()
-            .is_some_and(|stop| stop.pane == index && stop.reason == Reason::Interrupted)
-        {
-            self.link(self.leader());
+    }
+
+    /// A pane without a page is about to get one.
+    pub fn opening(&self) -> bool {
+        !self.opening.is_empty()
+    }
+
+    pub fn open_waiting(&mut self, mut storage: Option<&mut Storage>) {
+        for (pane, url) in std::mem::take(&mut self.opening) {
+            self.replace(pane, Some(&url), storage.as_deref_mut());
         }
     }
 
@@ -695,11 +741,15 @@ impl Comparison {
         if pane == self.leader() {
             return Standing::Leading;
         }
+        if self.follow.course(pane) == Course::Held {
+            return Standing::Held;
+        }
         if !view.presented() {
             return Standing::Waiting;
         }
         match self.follow.course(pane) {
             Course::Elsewhere => Standing::Elsewhere,
+            Course::Held => Standing::Held,
             Course::Underway => Standing::Waiting,
             Course::Same => match self.replay.link(pane) {
                 Link::Diverged(_) => Standing::Missed,
@@ -788,12 +838,11 @@ impl Comparison {
         }
         self.pointer = None;
         self.char_key = None;
-        self.visit_all(self.original.clone());
-    }
-
-    /// Load one address in every pane with a plain GET.
-    fn visit_all(&mut self, url: String) {
         for i in 0..self.panes.len() {
+            if !self.opens(i) {
+                self.follow.hold(i);
+                continue;
+            }
             let commands = self.replay.invalidate(i, Reason::Page);
             self.apply(commands);
             self.follow.reset(i);
@@ -801,7 +850,7 @@ impl Comparison {
             pane.port.reset();
             pane.text_focus.reset();
             pane.loading = true;
-            pane.web(Web::Load(url.clone()));
+            pane.web(Web::Load(self.original.clone()));
         }
     }
 
@@ -1130,7 +1179,7 @@ impl Comparison {
                 self.apply(commands);
             }
             for visit in self.follow.tick(clock) {
-                self.panes[visit.pane].web(Web::Load(visit.url));
+                self.visit(visit);
             }
             self.rejoin(now);
             let commands = self.replay.tick(clock);
@@ -1149,6 +1198,15 @@ impl Comparison {
             changed = true;
         }
         changed || standing(self) != stood
+    }
+
+    fn visit(&mut self, visit: Visit) {
+        let pane = &self.panes[visit.pane];
+        if pane.empty() {
+            self.opening.push((visit.pane, visit.url));
+        } else {
+            pane.web(Web::Load(visit.url));
+        }
     }
 
     fn place(&mut self, i: usize) {
@@ -1528,7 +1586,15 @@ mod tests {
     #[test]
     fn a_slow_or_stalled_page_takes_no_input() {
         let bounds = rect(11., 7., 320., 460.);
-        let mut pane = Pane::new("Test", "", bounds, 1., false, PageSize::default(), None);
+        let mut pane = Pane::new(
+            "Test",
+            Some(""),
+            bounds,
+            1.,
+            false,
+            PageSize::default(),
+            None,
+        );
         assert!(pane.failed); // No renderer was found.
         pane.failed = false;
         let start = Instant::now();
@@ -1551,7 +1617,15 @@ mod tests {
     #[test]
     fn resize_requires_a_fresh_frame_before_a_hit_can_be_replayed() {
         let bounds = rect(11., 7., 320., 460.);
-        let mut pane = Pane::new("Test", "", bounds, 1., false, PageSize::default(), None);
+        let mut pane = Pane::new(
+            "Test",
+            Some(""),
+            bounds,
+            1.,
+            false,
+            PageSize::default(),
+            None,
+        );
         pane.shared = true;
         pane.loading = false;
         pane.failed = false;
@@ -1581,7 +1655,7 @@ mod tests {
     fn zoom_holds_input_until_a_new_frame_at_the_same_pixel_size() {
         let mut pane = Pane::new(
             "Test",
-            "",
+            Some(""),
             rect(0., 0., 720., 486.),
             1.5,
             false,
@@ -1736,7 +1810,7 @@ mod tests {
             .map(|(i, host)| {
                 let mut pane = Pane::new(
                     "Test",
-                    "https://example.test/",
+                    Some("https://example.test/"),
                     page_size.cell(area, i, 2),
                     1.,
                     false,
@@ -1779,6 +1853,7 @@ mod tests {
             strokes: BTreeMap::new(),
             ticket: 0,
             refused: None,
+            opening: Vec::new(),
             realign: Vec::new(),
             pressed: None,
             pointer: None,
@@ -1882,6 +1957,48 @@ mod tests {
         assert!(scene.linked());
         scene.pressed = Some(0);
         assert!(scene.return_step().is_none());
+    }
+
+    #[test]
+    fn an_address_that_may_work_once_opens_in_the_leading_pane_alone() {
+        const ONCE: &str = "https://example.test/verify?token=abc";
+        let engines = Adapters(Adapters::CHROMIUM | Adapters::GECKO);
+        let area = rect(0., 0., 720., 486.);
+        // No engine is installed here, so each attempt to open one fails.
+        let failed = |url: &str, leader| {
+            Comparison::new(url.into(), engines, leader, area, 1., None)
+                .unwrap()
+                .panes
+                .iter()
+                .map(|pane| pane.failed)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(failed("https://example.test/", 1), [true, true]);
+        assert_eq!(failed(ONCE, 1), [false, true]);
+        assert_eq!(failed("https://example.test/logout", 0), [true, false]);
+
+        let (mut scene, hosts) = test_scene(true);
+        scene.original = ONCE.into();
+        scene.return_to_start(scene.return_step().unwrap());
+        assert!(matches!(hosts[0].take_web().as_slice(), [Web::Load(url)] if url == ONCE));
+        assert!(hosts[1].take_web().is_empty());
+        assert_eq!(scene.standing(1), Standing::Held);
+        // A page that others can open brings them along.
+        arrive(&mut scene, 0, "https://example.test/welcome", true);
+        for visit in scene.follow.tick(scene.now() + 5000) {
+            scene.visit(visit);
+        }
+        assert!(matches!(hosts[1].take_web().as_slice(),
+            [Web::Load(url)] if url == "https://example.test/welcome"));
+        // A pane without an engine opens one for it.
+        scene.panes[1].host = None;
+        scene.visit(Visit {
+            pane: 1,
+            url: "https://example.test/".into(),
+        });
+        assert!(scene.opening());
+        scene.open_waiting(None);
+        assert!(!scene.opening() && scene.panes[1].failed);
     }
 
     #[test]

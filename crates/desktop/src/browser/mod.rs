@@ -861,6 +861,11 @@ impl Browser {
         self.load_visits(cx);
         if let Some(linked) = &mut self.linked {
             change |= linked.poll(cx);
+            if linked.opening() {
+                let storage = self.storage.for_comparison(self.core.is_protected());
+                linked.open_waiting(storage);
+                change = true;
+            }
         } else {
             change |= self.sync_question();
             change |= self.sync_picker();

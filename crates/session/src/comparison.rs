@@ -207,6 +207,8 @@ pub enum ComparisonStanding {
     Following,
     Waiting,
     Elsewhere,
+    /// Not opened, because the starting address may work only once.
+    Held,
     /// Didn't find the cookie choice that was made in the leading pane.
     Missed,
     /// Missed something else, and gets no click and no key for now.
@@ -249,12 +251,19 @@ impl Pair {
         }
         match (self.follow.course(pane), self.replay.link(pane)) {
             (Course::Elsewhere, _) => S::Elsewhere,
+            (Course::Held, _) => S::Held,
             (Course::Underway, _) | (_, Link::Waiting) => S::Waiting,
             (_, Link::Diverged(_)) => S::Missed,
             (_, Link::LeftOut(_)) => S::LeftOut,
             (Course::Same, Link::Linked) => S::Following,
         }
     }
+}
+
+/// The pane that doesn't lead can open this starting address as well.
+#[uniffi::export]
+pub fn comparison_opens(url: String) -> bool {
+    mellow_compare::opens_elsewhere(&url)
 }
 
 #[derive(uniffi::Object)]
@@ -413,6 +422,14 @@ impl ComparisonInput {
             let mut out = pair.replay.set_mode(Mode::Follow);
             out.extend(pair.replay.invalidate(index(pane), Reason::Page));
             out
+        })
+    }
+
+    /// The starting address is not for this pane. See `comparison_opens`.
+    pub fn hold(&self, pane: i32) -> ComparisonBatch {
+        self.update(|pair, _| {
+            pair.follow.hold(index(pane));
+            Vec::new()
         })
     }
 

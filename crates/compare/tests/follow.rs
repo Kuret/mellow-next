@@ -326,3 +326,36 @@ fn what_every_pane_got_has_time_to_get_there() {
     follow.address(6100, 0, "https://news.test/other", true, false);
     assert_eq!(visits(&mut follow, 6300).len(), 2);
 }
+
+#[test]
+fn a_starting_address_that_may_work_once_is_for_the_leading_pane() {
+    for url in [
+        "https://news.test/verify?token=abc",
+        "https://news.test/logout",
+        "https://news.test/reset/Xk29fjQ81mZpT7vbL0aQ",
+    ] {
+        assert!(!mellow_compare::opens_elsewhere(url), "{url}");
+        let mut follow = Follow::new(3, 0);
+        follow.hold(1);
+        follow.hold(2);
+        follow.address(0, 0, url, true, false);
+        assert!(visits(&mut follow, 9000).is_empty());
+        assert_eq!(follow.course(1), Course::Held);
+        // The next ordinary page, or where the link led by itself.
+        follow.address(9000, 0, SITE, true, false);
+        let sent = visits(&mut follow, 20_000);
+        assert_eq!(sent.len(), 2);
+        assert!(sent.iter().all(|visit| visit.url == SITE));
+        assert_eq!(follow.course(1), Course::Underway);
+        follow.address(20_000, 1, SITE, true, false);
+        assert_eq!(follow.course(1), Course::Same);
+    }
+    for url in [SITE, "https://news.test/story?id=4#photos"] {
+        assert!(mellow_compare::opens_elsewhere(url), "{url}");
+    }
+    // A link that leads on right away.
+    let mut follow = Follow::new(2, 0);
+    follow.hold(1);
+    follow.address(0, 0, SITE, true, false);
+    assert_eq!(visits(&mut follow, 9000).len(), 1);
+}

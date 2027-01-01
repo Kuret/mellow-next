@@ -72,6 +72,7 @@ fn standing_label(state: Standing) -> &'static str {
         Standing::Following => "",
         Standing::Waiting => "Catching up",
         Standing::Elsewhere => "Different page",
+        Standing::Held => "Not opened",
         Standing::Missed => "No match",
         Standing::LeftOut(reason) => match reason {
             Reason::Page => "Left out: other page",
@@ -105,7 +106,11 @@ pub(super) const MIRROR: &str = "Mirror clicks and typing";
 fn standing_color(p: &Theme, linked: bool, state: Standing) -> gpui::Rgba {
     match state {
         Standing::Stopped => p.danger,
-        Standing::Missed | Standing::LeftOut(_) | Standing::Elsewhere if linked => rgb(0xffa242),
+        Standing::Missed | Standing::LeftOut(_) | Standing::Elsewhere | Standing::Held
+            if linked =>
+        {
+            rgb(0xffa242)
+        }
         Standing::Waiting => p.sub,
         _ => p.accent,
     }
@@ -134,6 +139,7 @@ fn status(scene: &Comparison) -> String {
         Standing::LeftOut(reason) => Some(reason),
         _ => None,
     });
+    let held = names(scene, |s| s == Standing::Held);
     let elsewhere = names(scene, |s| s == Standing::Elsewhere);
     let waiting = names(scene, |s| s == Standing::Waiting);
     if scene.choosing_field() {
@@ -163,6 +169,11 @@ fn status(scene: &Comparison) -> String {
         )
     } else if !missed.is_empty() {
         format!("No match in {missed} for this cookie choice. Make it there yourself.")
+    } else if !held.is_empty() {
+        let follow = agree(&held, "It follows", "They follow");
+        format!(
+            "{held} didn’t open this address, because it may work only once or do something by itself. {follow} from the next page on."
+        )
     } else if !elsewhere.is_empty() {
         let show = agree(&elsewhere, "shows", "show");
         let follow = agree(&elsewhere, "It follows", "They follow");
@@ -930,6 +941,8 @@ impl Browser {
             } else if !pane.has_content() || pane.stalled() {
                 let label = if pane.stalled() {
                     format!("{} isn’t responding.", pane.engine)
+                } else if pane.empty() {
+                    format!("{} didn’t open this address.", pane.engine)
                 } else {
                     format!("Starting {}…", pane.engine)
                 };

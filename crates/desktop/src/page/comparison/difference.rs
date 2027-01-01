@@ -368,7 +368,7 @@ mod tests {
     fn pane(value: u8) -> Pane {
         let mut pane = Pane::new(
             "Test",
-            "",
+            Some(""),
             rect(0., 0., 320., 460.),
             1.,
             false,

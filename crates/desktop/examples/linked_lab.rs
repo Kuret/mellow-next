@@ -200,6 +200,9 @@ fn main() -> Result<()> {
                     .await;
                 let next = cx.update(|cx| -> Result<bool> {
                     lab.scene.poll(cx);
+                    if lab.scene.opening() {
+                        lab.scene.open_waiting(Some(&mut lab.storage));
+                    }
                     let now = state(&lab.scene);
                     if now != last {
                         println!("{now}");

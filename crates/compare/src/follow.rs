@@ -238,6 +238,12 @@ fn repeatable(url: &str) -> Option<String> {
     })
 }
 
+/// More than one pane can open this address. One that signs someone in or
+/// out, or that works only once, is for the leading pane alone.
+pub fn opens_elsewhere(url: &str) -> bool {
+    repeatable(url).is_some()
+}
+
 /// The parts of an address that say which page it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct Address {
@@ -290,6 +296,8 @@ struct Page {
     get: bool,
     loading: bool,
     tried: bool,
+    /// It did not get the starting address, which may work only once.
+    held: bool,
     /// Counts the documents this pane has shown.
     document: u64,
 }
@@ -301,6 +309,8 @@ pub enum Course {
     /// Loading, or about to be sent to the leading pane's address.
     Underway,
     Elsewhere,
+    /// Not opened at the starting address. It opens the next ordinary page.
+    Held,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -388,10 +398,13 @@ impl Follow {
         page.url = url.to_owned();
         page.address = address;
         page.get = get;
+        page.held = false;
         if !same_document {
             page.document += 1;
         }
-        if pane != self.leader || first {
+        // The first page is the starting address, which every pane opens by
+        // itself. Only one that did not get it may need the next.
+        if pane != self.leader || first && !self.pages.iter().any(|page| page.held) {
             return;
         }
         // A page can rewrite its address while it scrolls. That is no
@@ -466,6 +479,14 @@ impl Follow {
         }
     }
 
+    /// The starting address is not for this pane. It stays where it is.
+    pub fn hold(&mut self, pane: usize) {
+        if let Some(page) = self.pages.get_mut(pane) {
+            page.held = true;
+            page.loading = false;
+        }
+    }
+
     fn same(&self, pane: usize) -> bool {
         self.pages[pane].address == self.pages[self.leader].address
     }
@@ -478,6 +499,8 @@ impl Follow {
         let page = &self.pages[pane];
         if pane == self.leader {
             Course::Same
+        } else if page.held {
+            Course::Held
         } else if page.url.is_empty() {
             Course::Underway
         } else if self.same(pane) {
@@ -537,6 +560,7 @@ impl Follow {
                 && (asked || page.address.document() != lead.address.document())
                 && let Some(url) = repeatable(&lead.url)
             {
+                page.held = false;
                 visits.push(Visit { pane, url });
             }
         }
