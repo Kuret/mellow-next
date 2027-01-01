@@ -29,6 +29,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.mozilla.geckoview.GeckoRuntimeSettings
+
+/** onConfigurationChanged below passes on each change of the system's light or dark setting. */
+internal fun geckoSettings() =
+    GeckoRuntimeSettings.Builder()
+        .remoteDebuggingEnabled(false)
+        .extensionsProcessEnabled(true)
+        .isolatedProcessEnabled(true)
+        .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_SYSTEM)
+        .build()
 
 open class LabApplication : Application() {
     internal val offered = OfferedLink()
@@ -37,13 +47,7 @@ open class LabApplication : Application() {
 
     internal val profiles by lazy { BrowserProfiles(this, deviceStorage()) }
     private val engine = lazy {
-        val settings =
-            org.mozilla.geckoview.GeckoRuntimeSettings.Builder()
-                .remoteDebuggingEnabled(false)
-                .extensionsProcessEnabled(true)
-                .isolatedProcessEnabled(true)
-                .build()
-        Blocker(org.mozilla.geckoview.GeckoRuntime.create(this, settings), cacheDir)
+        Blocker(org.mozilla.geckoview.GeckoRuntime.create(this, geckoSettings()), cacheDir)
     }
     internal val blocker by engine
     internal val geckoStarted
