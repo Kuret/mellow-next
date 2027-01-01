@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+import password_package
 import release_desktop
 import release_gecko
 import release_ladybird
@@ -148,6 +149,7 @@ def check_contents(path, product, build, *, stable_root=None):
         else:
             required = {"mellow-desktop.exe", "cef/mellowcef.dll", "gecko/firefox.exe"}
 
+    password_package.reject_distribution(files)
     if not required <= files or any(
         name.startswith("/")
         or "\\" in name

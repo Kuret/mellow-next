@@ -64,6 +64,15 @@ class Inputs(unittest.TestCase):
             package.writestr("lib/test.exe", b"first")
         self.assertEqual(checks.members(archive)["lib/test.exe"][1], checks.sha(self.binary))
 
+    def test_final_excludes_local_password_helpers(self):
+        for name in ("Mellow-Next/mellow-passwords", "MELLOW-PASSWORDS.EXE"):
+            archive = self.root / "private.zip"
+            with zipfile.ZipFile(archive, "w") as package:
+                package.writestr(name, b"local")
+            self.assertIn(name, checks.members(archive))
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "mellow-passwords"):
+                checks.members(archive, final=True)
+
     def test_reuse_requires_evidence(self):
         row = dict(digest="v1", result="pass", log=str(self.binary))
         self.assertTrue(checks.reusable(row, "v1"))

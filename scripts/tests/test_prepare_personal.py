@@ -87,6 +87,16 @@ class PreparePersonal(unittest.TestCase):
                 result = self.check(extra, desktop)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_downloads_exclude_local_password_helpers(self):
+        self.rejects("mellow-passwords", {"Mellow-Passwords.exe": b"local"})
+        path = self.stage / "Mellow-Next-Linux-x64.tar.gz"
+        with tarfile.open(path) as archive:
+            names = archive.getnames()
+        with tarfile.open(path, "w:gz") as archive:
+            for name in [*names, "Mellow-Next/mellow-passwords"]:
+                archive.addfile(tarfile.TarInfo(name))
+        self.rejects("mellow-passwords", {})
+
     def test_ladybird_needs_both_files(self):
         for name, data in PAIR.items():
             with self.subTest(name=name):

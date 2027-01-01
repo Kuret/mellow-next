@@ -98,6 +98,10 @@ class BrowserArchive(unittest.TestCase):
                 ["./mellow-desktop"], content={"mellow-desktop": split}, stable_root=root
             )
 
+    def test_linux_update_excludes_the_local_password_helper(self):
+        with self.assertRaisesRegex(ValueError, "mellow-passwords"):
+            self.examine(["mellow-passwords"])
+
     def test_plain_package(self):
         self.examine()
 
@@ -143,6 +147,8 @@ class BrowserArchive(unittest.TestCase):
         web = package["WEB"]
         self.enterContext(patch.dict(package["CHROMIUM"], WINDOWS_PINS))
         examine("macos-arm64", base)
+        with self.assertRaisesRegex(ValueError, "mellow-passwords"):
+            examine("macos-arm64", base | {mac + "MacOS/mellow-passwords": b"local"})
         with self.assertRaisesRegex(ValueError, "Gecko executable"):
             examine(
                 "macos-arm64",
@@ -179,6 +185,7 @@ class BrowserArchive(unittest.TestCase):
             **cef_fixture.blocker(),
         }
         for change, error in (
+            ({"Mellow-Passwords.EXE": b"local"}, "mellow-passwords"),
             ({"cef-ubo/mellowcef.dll": b"patched"}, "two Chromium"),
             ({"cef/libcef.dll": b"another build"}, "minimal distribution"),
             ({"mellow-desktop.exe": b"earlier protocol"}, "Rebuild"),

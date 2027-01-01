@@ -83,6 +83,8 @@ def standalone(data):
         sys.exit("Choose a build without a trial address.")
 
 
+windows = runpy.run_path(sys.argv[3])
+reject_distribution = windows["password_package"].reject_distribution
 with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
     names = set(package.namelist())
     check(names, ["mellow-desktop.exe", "Demo.cmd", "cef/mellowcef.dll", "gecko/firefox.exe"])
@@ -91,8 +93,8 @@ with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
         sys.exit("Choose an intact personal Windows ZIP.")
     desktop = package.read("mellow-desktop.exe")
     standalone(desktop)
-    windows = runpy.run_path(sys.argv[3])
     try:
+        reject_distribution(names)
         windows["verify_chromium"](package, desktop)
         windows["verify_blocker"](package)
     except ValueError as error:
@@ -127,6 +129,10 @@ for app in ("Mellow-Next", "Mellow-Next-Relay"):
     with tarfile.open(folder / (app + "-Linux-x64.tar.gz"), "r|gz") as package:
         names = set()
         for item in package:
+            try:
+                reject_distribution([item.name])
+            except ValueError as error:
+                sys.exit(str(error))
             if item.isfile():
                 names.add(item.name)
                 if item.name == linux["DESKTOP"]:

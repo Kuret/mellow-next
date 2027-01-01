@@ -6,11 +6,15 @@ import hashlib
 import os
 import re
 import runpy
+import sys
 import tempfile
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import password_package
+
 WEB = re.search(
     rb'pub const WEB_PROTOCOL: &str = "([a-zA-Z0-9._-]+)"',
     (ROOT / "crates/surface/src/web.rs").read_bytes(),

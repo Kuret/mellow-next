@@ -21,6 +21,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 import ci_checks
+import password_package
 from release_jobs import STOP, HeavyJobs, disk, execute, fits, scopes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,7 +80,7 @@ def select(suites, tier, paths=None):
     return selected, unknown
 
 
-def members(path, extracted=None):
+def members(path, extracted=None, *, final=False):
     """Hash actual contents, never CRCs or mtimes. Include relative paths and modes."""
     entries = {}
     if extracted:
@@ -99,6 +100,8 @@ def members(path, extracted=None):
                     raise ValueError(f"Duplicate archive entry {info.filename}")
                 with source.open(info) as stream:
                     entries[info.filename] = [info.external_attr, hashlib.file_digest(stream, "sha256").hexdigest()]
+    if final:
+        password_package.reject_distribution(entries)
     return entries
 
 
@@ -288,7 +291,7 @@ def verify(args, config, suites, force, directory, work):
                         entries = {"*": sums.get(key) or sha(path)}
                     else:
                         destination = work / key if definition.get("extract") else None
-                        entries = members(path, destination)
+                        entries = members(path, destination, final=args.final)
                         if destination:
                             values[definition["extract"]] = destination / "Mellow-Next"
                     packages[key] = entries, definition.get("ignore", [])
