@@ -162,7 +162,7 @@
     },
     "ladybird-windows": {
       "name": "Ladybird for Windows",
-      "notify": "routine",
+      "notify": "urgent",
       "docs": "docs/LADYBIRD.md",
       "steps": [
         {

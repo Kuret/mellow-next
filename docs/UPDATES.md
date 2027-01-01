@@ -75,7 +75,7 @@ To run the check by hand, open **Actions → Watch for engine updates → Run wo
 python3 scripts/engine_updates.py --dry-run --repo Kuret/mellow-next
 ```
 
-To silence an engine, set its `notify` value to `never` in [engine_updates.json](../scripts/engine_updates.json). The value is the lowest class that opens an issue, so `security` also covers `urgent`. The engine stays in the report. If its open issue falls below that class, the next run closes it. The same file holds the build steps. Update them when a build command changes.
+To silence an engine, set its `notify` value to `never` in [engine_updates.json](../scripts/engine_updates.json). The value is the lowest class that opens an issue, so `security` also covers `urgent`. The engine stays in the report. If its open issue falls below that class, the next run closes it. For Ladybird for Windows, only `urgent` updates open an issue. Ladybird releases several times a week and most releases list security fixes, so a lower `notify` value would open an issue almost every time. The same file holds the build steps. Update them when a build command changes.
 
 GitHub [disables scheduled workflows](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows) in a public repository after 60 days without activity. Turn the workflow on again from its page under **Actions**.
 
