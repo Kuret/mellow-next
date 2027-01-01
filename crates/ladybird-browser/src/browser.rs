@@ -192,6 +192,8 @@ pub struct Browser {
     channel: Channel,
     sequence: u64,
     dismissals: BTreeMap<u64, String>,
+    /// Commands that nobody waits for. Only one of them runs in each window.
+    open: BTreeSet<u64>,
     windows: BTreeMap<String, Navigation>,
     anchor: String,
     extra: BTreeSet<String>,
@@ -213,6 +215,7 @@ impl Browser {
             channel,
             sequence: 0,
             dismissals: BTreeMap::new(),
+            open: BTreeSet::new(),
             windows: [(anchor.clone(), Navigation::default())].into(),
             anchor,
             extra: BTreeSet::new(),
@@ -276,6 +279,23 @@ impl Browser {
 
     fn call(&mut self, kind: u32, body: &[u8]) -> Result<Value> {
         let sequence = self.send(kind, body)?;
+        self.reply(kind, sequence)
+    }
+
+    /// Ladybird answers in any order. What it takes long over doesn't hold up
+    /// the commands after it.
+    pub fn finish(&mut self, sequence: u64) -> Result<()> {
+        if self.open.remove(&sequence) {
+            self.reply(ipc::COMMAND, sequence)?;
+        }
+        Ok(())
+    }
+
+    pub fn running(&self, sequence: u64) -> bool {
+        self.open.contains(&sequence)
+    }
+
+    fn reply(&mut self, kind: u32, sequence: u64) -> Result<Value> {
         let deadline = Instant::now() + ipc::TIMEOUT;
         let mut check = Instant::now() + CHECK_DIALOG;
         loop {
@@ -307,6 +327,9 @@ impl Browser {
                     {
                         w.dismissed = true;
                     }
+                    continue;
+                }
+                if msg.kind == ipc::COMMAND + 1 && self.open.remove(&msg.sequence) {
                     continue;
                 }
                 ensure!(msg.sequence == sequence && msg.kind == kind + 1);
@@ -478,6 +501,17 @@ impl Window<'_> {
     pub fn command(&mut self, method: &str, mut params: Value) -> Result<Value> {
         params["context"] = Value::String(self.id.to_owned());
         self.browser.command(method, params)
+    }
+
+    /// Send this without waiting for its end. See [`Browser::finish`].
+    pub fn begin(&mut self, method: &str, mut params: Value) -> Result<u64> {
+        params["context"] = Value::String(self.id.to_owned());
+        let mut data = Vec::new();
+        string(&mut data, method)?;
+        string(&mut data, &params.to_string())?;
+        let sequence = self.browser.send(ipc::COMMAND, &data)?;
+        self.browser.open.insert(sequence);
+        Ok(sequence)
     }
 
     pub fn release(&mut self) -> Result<()> {

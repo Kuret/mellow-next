@@ -1,16 +1,27 @@
 //! Translate Mellow input to the standard WebDriver action sources. Do not
 //! inject page scripts, use the system keyboard or read the clipboard.
 use crate::browser::Window;
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use mellow_surface::{Button, Edit, Size, WebAction};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
+
+/// What waits for the wheel to come to rest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Later {
+    Move(i32, i32),
+    Roll(f64, f64),
+}
 
 #[derive(Default)]
 pub struct Input {
     x: i32,
     y: i32,
     wheel: (f64, f64),
+    /// Ladybird answers a wheel when its animation is over, a fifth of a
+    /// second later. Keep painting until then, and add up what comes in.
+    rolling: Option<(u64, Instant)>,
+    later: Vec<Later>,
     buttons: u8,
     keys: BTreeMap<u16, char>,
     modifiers: u32,
@@ -67,6 +78,7 @@ impl Input {
     }
 
     pub fn cut(&mut self, driver: &mut Window<'_>) -> Result<()> {
+        self.calm(driver)?;
         let mut keys = Vec::new();
         self.set_modifiers(0, &mut keys);
         keys.extend([key('\u{e017}', true), key('\u{e017}', false)]);
@@ -74,12 +86,82 @@ impl Input {
     }
 
     pub fn motion(&mut self, driver: &mut Window<'_>, size: Size, x: f64, y: f64) -> Result<()> {
-        self.x = (x as i32).clamp(0, size.width() as i32 - 1);
-        self.y = (y as i32).clamp(0, size.height() as i32 - 1);
-        pointer(
-            driver,
-            json!({"type":"pointerMove","origin":"viewport","duration":0,"x":self.x,"y":self.y}),
-        )
+        let x = (x as i32).clamp(0, size.width() as i32 - 1);
+        let y = (y as i32).clamp(0, size.height() as i32 - 1);
+        self.wait(Later::Move(x, y));
+        self.advance(driver)
+    }
+
+    fn wait(&mut self, next: Later) {
+        // The pointer is there already. Each step of a linked scroll says
+        // where it is.
+        let there = self.heading();
+        if self.rolling.is_some() && matches!(next, Later::Move(x, y) if (x, y) == there) {
+            return;
+        }
+        match (self.later.last_mut(), next) {
+            (Some(Later::Move(x, y)), Later::Move(to_x, to_y)) => (*x, *y) = (to_x, to_y),
+            (Some(Later::Roll(x, y)), Later::Roll(dx, dy)) => {
+                *x += dx;
+                *y += dy;
+            }
+            _ => self.later.push(next),
+        }
+    }
+
+    /// Where the pointer is once everything is through.
+    fn heading(&self) -> (i32, i32) {
+        let moved = self.later.iter().rev().find_map(|later| match later {
+            Later::Move(x, y) => Some((*x, *y)),
+            Later::Roll(..) => None,
+        });
+        moved.unwrap_or((self.x, self.y))
+    }
+
+    /// Go on with what waited, unless the wheel still turns.
+    pub fn advance(&mut self, driver: &mut Window<'_>) -> Result<()> {
+        if let Some((sequence, since)) = self.rolling {
+            if driver.browser.running(sequence) {
+                ensure!(since.elapsed() < crate::ipc::TIMEOUT, "browser reply");
+                return Ok(());
+            }
+            self.rolling = None;
+        }
+        while !self.later.is_empty() && self.rolling.is_none() {
+            match self.later.remove(0) {
+                Later::Move(x, y) => {
+                    (self.x, self.y) = (x, y);
+                    pointer(
+                        driver,
+                        json!({"type":"pointerMove","origin":"viewport","duration":0,"x":x,"y":y}),
+                    )?;
+                }
+                Later::Roll(dx, dy) => {
+                    let (x, y) = self.wheel_step(dx, dy);
+                    if (x, y) == (0, 0) {
+                        continue;
+                    }
+                    let action = json!({"type":"scroll","origin":"viewport","duration":0,
+                        "x":self.x,"y":self.y,"deltaX":x,"deltaY":y});
+                    let wheel = json!({"type":"wheel","id":"wheel","actions":[action]});
+                    let sequence =
+                        driver.begin("input.performActions", json!({"actions":[wheel]}))?;
+                    self.rolling = Some((sequence, Instant::now()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A click or a key comes after everything before it.
+    pub fn calm(&mut self, driver: &mut Window<'_>) -> Result<()> {
+        loop {
+            self.advance(driver)?;
+            let Some((sequence, _)) = self.rolling.take() else {
+                return Ok(());
+            };
+            driver.browser.finish(sequence)?;
+        }
     }
 
     fn wheel_step(&mut self, dx: f64, dy: f64) -> (i32, i32) {
@@ -90,16 +172,8 @@ impl Input {
     }
 
     pub fn scroll(&mut self, driver: &mut Window<'_>, dx: f64, dy: f64) -> Result<()> {
-        let (x, y) = self.wheel_step(dx, dy);
-        if (x, y) == (0, 0) {
-            return Ok(());
-        }
-        let action = json!({"type":"scroll","origin":"viewport","duration":0,"x":self.x,"y":self.y,
-            "deltaX":x,"deltaY":y});
-        actions(
-            driver,
-            json!({"type":"wheel","id":"wheel","actions":[action]}),
-        )
+        self.wait(Later::Roll(dx, dy));
+        self.advance(driver)
     }
 
     fn set_modifiers(&mut self, requested: u32, keys: &mut Vec<Value>) {
@@ -113,6 +187,7 @@ impl Input {
 
     /// Where the pointer already is, in the document that asked for it.
     pub fn button(&mut self, driver: &mut Window<'_>, down: bool) -> Result<()> {
+        self.calm(driver)?;
         if (self.buttons & 1 != 0) != down {
             let kind = if down { "pointerDown" } else { "pointerUp" };
             pointer(driver, json!({"type":kind,"button":0}))?;
@@ -122,6 +197,7 @@ impl Input {
     }
 
     pub fn release(&mut self, driver: &mut Window<'_>) -> Result<()> {
+        self.calm(driver)?;
         if self.buttons != 0 || !self.keys.is_empty() || self.modifiers != 0 {
             driver.release()?;
         }
@@ -133,6 +209,7 @@ impl Input {
     }
 
     pub fn handle(&mut self, driver: &mut Window<'_>, web: WebAction) -> Result<bool> {
+        self.calm(driver)?;
         let mut keys = Vec::new();
         match web {
             WebAction::Click {
@@ -236,6 +313,32 @@ mod tests {
             total.1 += y;
         }
         assert_eq!(total, (-2, 3));
+    }
+
+    #[test]
+    fn a_turning_wheel_adds_up_what_follows() {
+        let mut input = Input {
+            x: 5,
+            y: 5,
+            rolling: Some((1, Instant::now())),
+            ..Input::default()
+        };
+        use Later::{Move, Roll};
+        // Every notch of a linked scroll says where the pointer is.
+        for next in [Move(5, 5), Roll(0., 120.), Move(5, 5), Roll(0., 120.)] {
+            input.wait(next);
+        }
+        assert_eq!(input.later, [Roll(0., 240.)]);
+        for next in [
+            Move(9, 9),
+            Move(7, 7),
+            Roll(0., -40.),
+            Move(7, 7),
+            Roll(0., 10.),
+        ] {
+            input.wait(next);
+        }
+        assert_eq!(input.later, [Roll(0., 240.), Move(7, 7), Roll(0., -30.)]);
     }
 
     #[test]

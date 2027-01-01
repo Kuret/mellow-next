@@ -211,6 +211,7 @@ impl View {
         if self.frozen {
             return Ok(());
         }
+        self.input.advance(&mut browser.window(&self.context))?;
         // Headless Ladybird otherwise waits indefinitely for an invisible
         // JavaScript dialog. This does not touch the site's HTML overlays.
         if now >= self.check_dialog {

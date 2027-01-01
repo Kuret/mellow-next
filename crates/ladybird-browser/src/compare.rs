@@ -234,6 +234,9 @@ impl Questions {
         at: &mut input::Input,
         probe: &Probe,
     ) -> Result<Reply> {
+        if probe.purpose == Purpose::Press {
+            at.calm(&mut browser.window(window))?;
+        }
         let (reply, control) = self.answer(browser, window, css, at, probe)?;
         let page = browser.window(window).history()?.committed;
         if self.answers.len() >= 64 {
