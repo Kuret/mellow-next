@@ -870,6 +870,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     // Exactly one control may be left. Two that can't be told apart are as
     // good as none, wherever they are on the page and whatever their ids.
     function search(want, usable) {
+      // Without a word about what is around it, nobody knows what it is for.
+      if (!want.context && purpose === "Press") return null;
       let found = alike(want.keys).filter(usable);
       if (want.context) {
         const consent = !!(want.flags & FLAG.consent);

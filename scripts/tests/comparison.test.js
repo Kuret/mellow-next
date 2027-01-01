@@ -1044,6 +1044,13 @@ test("what was read around a field is read again after anything but a key", () =
   }
 });
 
+test("a press without a word about what is around it finds nothing", () => {
+  const make = () => page([h("main", {}, "Beta", spot(h("button", {}, "Dim")))]);
+  const { context, ...target } = make().hit("Press", 5, 5).Ok.target;
+  assert.ok(make().hit("Press", 1, 1, { ...target, context }).Ok);
+  assert.equal(make().hit("Press", 1, 1, target).Err, "Control");
+  assert.ok(make().hit("Hover", 1, 1, target).Ok);
+});
 
 test("more than can be read is never the same", () => {
   const make = (tail) => page([h("main", {}, h("dialog", {}, h("p", {}, "Read this. ".repeat(2000) + tail), spot(h("button", {}, "Delete"))))]);
