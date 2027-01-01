@@ -36,7 +36,13 @@ class ReleaseWindows(unittest.TestCase):
             release.check_entries(archive)
 
     def test_only_the_expected_files_can_enter_the_signing_stage(self):
-        self.examine(extra=["cef/locales/fr.pak", "cef/locales/en-US_NEUTER.pak"])
+        self.examine(
+            extra=[
+                "cef-ubo/locales/fr.pak",
+                "cef-ubo/locales/en-US_NEUTER.pak",
+                "cef-ubo/mellow-ublock/_locales/pt_BR/messages.json",
+            ]
+        )
         self.assertEqual(len(release.UPSTREAM), 40)
         self.assertEqual(
             release.PUBLISHER,
@@ -44,31 +50,36 @@ class ReleaseWindows(unittest.TestCase):
                 "mellow-desktop.exe",
                 "mellow-relay.exe",
                 "mellow-lab.exe",
-                "cef/mellowcef.dll",
-                "cef/mellowcef.exe",
-                "cef/chrome_elf.dll",
-                "cef/dxcompiler.dll",
-                "cef/libcef.dll",
-                "cef/vk_swiftshader.dll",
-                "cef/vulkan-1.dll",
+                "cef-ubo/mellowcef.dll",
+                "cef-ubo/mellowcef.exe",
+                "cef-ubo/chrome_elf.dll",
+                "cef-ubo/dxcompiler.dll",
+                "cef-ubo/libcef.dll",
+                "cef-ubo/vk_swiftshader.dll",
+                "cef-ubo/vulkan-1.dll",
+                "cef-ubo/libEGL.dll",
+                "cef-ubo/libGLESv2.dll",
             },
         )
         for name in (
             "gecko/extra.exe",
-            "cef/MELLOWCEF.DLL",
-            "cef/mellowcef.dll:stream",
-            "cef/./libcef.dll",
-            "cef/libcef.dll ",
-            r"cef\libcef.dll",
+            "cef/mellowcef.dll",
+            "cef-ubo/mellow-ublock/../evil.js",
+            "cef-ubo/mellow-ublock/js/.hidden",
+            "cef-ubo/MELLOWCEF.DLL",
+            "cef-ubo/mellowcef.dll:stream",
+            "cef-ubo/./libcef.dll",
+            "cef-ubo/libcef.dll ",
+            r"cef-ubo\libcef.dll",
             "tools/setup.cmd",
-            "cef/locales/con.pak",
-            "cef/locales/en-us.pak",
-            "cef/locales/../evil.pak",
+            "cef-ubo/locales/con.pak",
+            "cef-ubo/locales/en-us.pak",
+            "cef-ubo/locales/../evil.pak",
         ):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 self.examine(extra=[name])
         with self.assertRaises(ValueError):
-            self.examine(skip="cef/mellowcef.exe")
+            self.examine(skip="cef-ubo/mellowcef.exe")
         with self.assertRaises(ValueError):
             self.examine(link="gecko/firefox.exe")
         with self.assertRaises(ValueError):
@@ -79,7 +90,7 @@ class ReleaseWindows(unittest.TestCase):
             patch.object(release.release_gecko, "check_zip"),
             zipfile.ZipFile(io.BytesIO(), "w") as archive,
         ):
-            archive.writestr("cef/d3dcompiler_47.dll", b"changed")
+            archive.writestr("cef-ubo/d3dcompiler_47.dll", b"changed")
             with self.assertRaisesRegex(ValueError, "d3dcompiler_47.dll"):
                 release.check_vendor(archive)
 

@@ -81,7 +81,7 @@ def package(source, expected, root, build, folder, sign):
             if hashlib.file_digest(stream, "sha256").hexdigest() != expected.lower():
                 raise ValueError("The unsigned ZIP differs from the trusted build.")
         with ZipFile(copy) as archive:
-            release_windows.stage(archive, work, build, root, unsigned=True)
+            release_windows.stage(archive, work, build, root)
             if archive.testzip():
                 raise ValueError("The unsigned ZIP is damaged.")
             for name in sorted(release_windows.PUBLISHER):

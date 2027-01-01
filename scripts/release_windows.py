@@ -20,14 +20,19 @@ DESKTOP, *TOOLS = PACKAGE["EXECUTABLES"]
 # CEF checks the primary signer of the bootstrap, our DLL and chrome_elf.
 # Keep the signed Microsoft D3D compiler and every Mozilla-supplied PE intact.
 COMPILER = "d3dcompiler_47.dll"
+UBO = PACKAGE["UBO"]
+CHROMIUM = UBO["PREFIX"]
+CHROMIUM_FILES = UBO["required_files"](PACKAGE["RUNTIME"])
 PUBLISHER = {
     DESKTOP,
     *TOOLS,
-    "cef/mellowcef.dll",
-    *(f"cef/{name}" for name in PACKAGE["MINIMAL"] if name != COMPILER),
+    *(
+        name for name in CHROMIUM_FILES
+        if name.endswith((".exe", ".dll")) and name != CHROMIUM + COMPILER
+    ),
 }
 UPSTREAM = {
-    "cef/" + COMPILER: PACKAGE["MINIMAL"][COMPILER],
+    CHROMIUM + COMPILER: PACKAGE["MINIMAL"][COMPILER],
     **{
         f"gecko/{name}": digest
         for digest, name in (
@@ -40,16 +45,19 @@ EXPECTED = {
     "Demo.cmd",
     *PACKAGE["EXECUTABLES"],
     *PACKAGE["credits"](),
-    "cef/CREDITS.html",
-    "cef/LICENSE.txt",
-    "cef/locales/en-US.pak",
-    *(f"cef/{name}" for name in PACKAGE["RUNTIME"]),
+    *CHROMIUM_FILES,
     *release_gecko.BUILDER["support_files"]("credits"),
     *(
         f"gecko/{name}"
         for name in (release_gecko.HELPER / "windows.files").read_text().splitlines()
     ),
 }
+
+
+def extension_file(name):
+    # verify_archive compares the whole folder with the pinned extension.
+    path = name.removeprefix(UBO["ADDON"])
+    return path != name and re.fullmatch(r"(?:[a-zA-Z0-9_@+-][a-zA-Z0-9_.@+-]*/)*[a-zA-Z0-9_@+-][a-zA-Z0-9_.@+-]*", path)
 
 
 def check_entries(archive):
@@ -64,12 +72,13 @@ def check_entries(archive):
             or name.casefold() in seen
             or stat.S_IFMT(item.external_attr >> 16) not in (0, stat.S_IFREG)
             or item.external_attr & 0x10
-            or item.file_size <= 0
+            or item.file_size <= 0 and not extension_file(name)
             or Path(name).stem.casefold() in {"aux", "con", "nul", "prn"}
             or (
                 name not in EXPECTED
+                and not extension_file(name)
                 and not re.fullmatch(
-                    r"cef/locales/[a-z]{2,3}(?:-[a-zA-Z0-9]+)?(?:_(?:FEMININE|MASCULINE|NEUTER))?\.pak",
+                    r"cef-ubo/locales/[a-z]{2,3}(?:-[a-zA-Z0-9]+)?(?:_(?:FEMININE|MASCULINE|NEUTER))?\.pak",
                     name,
                 )
             )
@@ -95,23 +104,24 @@ def check_vendor(archive):
             raise ValueError(f"Restore the original copy of {name} before signing.")
 
 
-def stage(archive, work, build, root, *, unsigned):
+def check_chromium(archive):
+    desktop = archive.read(DESKTOP)
+    if PACKAGE["WEB"] not in desktop:
+        raise ValueError("Rebuild both the desktop browser and its CEF helper from this checkout.")
+    UBO["verify_archive"](archive, desktop, PACKAGE["RUNTIME"], PACKAGE["WEB"])
+
+
+def stage(archive, work, build, root):
     check_entries(archive)
     # Copy only fixed filenames. Never extract paths supplied by the ZIP.
-    (work / "cef").mkdir()
+    (work / CHROMIUM).mkdir()
     for name in [DESKTOP, *sorted(PUBLISHER - {DESKTOP})]:
         path = work / name
         with archive.open(name) as source, path.open("xb") as target:
             shutil.copyfileobj(source, target, 1024 * 1024)
         if name == DESKTOP:
             check_distribution(path, "stable", build, root)
-    PACKAGE["verify_browser"](work / DESKTOP, work / "cef/mellowcef.dll")
-    if unsigned:
-        for name, digest in PACKAGE["MINIMAL"].items():
-            if name != COMPILER:
-                with (work / "cef" / name).open("rb") as source:
-                    if hashlib.file_digest(source, "sha256").hexdigest() != digest:
-                        raise ValueError(f"Start with the unmodified CEF file {name}.")
+    check_chromium(archive)
     check_vendor(archive)
 
 
@@ -167,6 +177,6 @@ def check_stable(path, build, certificate, cas, root):
         raise ValueError("Choose a PEM file with trusted signing and timestamp roots.")
     with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        stage(archive, work, build, root, unsigned=False)
+        stage(archive, work, build, root)
         for name in sorted(PUBLISHER):
             verify_signature(work / name, certificate, cas)
