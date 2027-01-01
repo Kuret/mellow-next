@@ -7,7 +7,7 @@ use mellow_desktop::{
     layout::{Rect, rect},
     page::{Adapters, Storage, comparison::Comparison},
 };
-use mellow_host::WebAction as Web;
+use mellow_host::{WebAction as Web, compare::Mode};
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -38,8 +38,9 @@ fn state(scene: &Comparison) -> String {
         .collect::<Vec<_>>()
         .join("  ");
     format!(
-        "leader={} idle={} stopped={:?}  {panes}",
+        "leader={} {:?} idle={} stopped={:?}  {panes}",
         scene.leader(),
+        scene.mode(),
         scene.can_inspect(),
         scene.stopped()
     )
@@ -130,6 +131,8 @@ impl Lab {
                 scene.toggle_sample();
                 scene.press(lead, pos);
             }
+            ["follow"] => scene.choose_mode(Mode::Follow),
+            ["mirror"] => scene.choose_mode(Mode::Mirror),
             ["reload"] => scene.reload(false),
             ["back"] => {
                 if let Some(step) = scene.history(false) {

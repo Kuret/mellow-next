@@ -1,5 +1,5 @@
-//! A linked comparison opens one page in several engines and repeats input
-//! in all of them. Its panes use the same profiles as the tabs of this
+//! A linked comparison opens one page in several engines. The other panes
+//! follow the one that leads, or repeat what the user does in it. Its panes use the same profiles as the tabs of this
 //! Space. It cannot reach the session, shared layout, history or sync.
 #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
 mod guide;
@@ -99,7 +99,10 @@ pub enum Standing {
     /// Loading, or still looking for the control.
     Waiting,
     Elsewhere,
-    Missed(Reason),
+    /// Didn't find the cookie choice that was made in the leading pane.
+    Missed,
+    /// Missed something else, and gets no clicks and keys for now.
+    LeftOut(Reason),
     Stopped,
 }
 
@@ -478,6 +481,8 @@ pub struct Comparison {
     start: Instant,
     replay: Replay,
     follow: Follow,
+    /// The user has read what mirroring does, in this comparison.
+    agreed: bool,
     strokes: BTreeMap<u32, Stroke>,
     ticket: u32,
     refused: Option<(usize, Instant)>,
@@ -520,10 +525,6 @@ impl Comparison {
         }
         let count = engines.available().count();
         let mut replay = Replay::new(count, leader)?;
-        // Nobody can choose yet, so keep what there was.
-        replay.set_mode(Mode::Mirror);
-        let mut follow = Follow::new(count, leader);
-        follow.set_mode(Mode::Mirror);
         // Ladybird runs every script in the world of the page. What it says
         // about a field can't be trusted with what the user types.
         if engines.supports("Ladybird") {
@@ -566,7 +567,8 @@ impl Comparison {
             page_size,
             char_key: None,
             replay,
-            follow,
+            follow: Follow::new(count, leader),
+            agreed: false,
             strokes: BTreeMap::new(),
             ticket: 0,
             refused: None,
@@ -609,6 +611,8 @@ impl Comparison {
         {
             return;
         }
+        // The new page knows nothing of what was clicked before.
+        self.set_mode(Mode::Follow);
         self.sample_armed = false;
         self.capture_failed = false;
         if self.pointer == Some(index) {
@@ -698,12 +702,46 @@ impl Comparison {
             Course::Elsewhere => Standing::Elsewhere,
             Course::Underway => Standing::Waiting,
             Course::Same => match self.replay.link(pane) {
-                Link::Diverged(reason) | Link::LeftOut(reason) => Standing::Missed(reason),
+                Link::Diverged(_) => Standing::Missed,
+                Link::LeftOut(reason) => Standing::LeftOut(reason),
                 Link::Waiting => Standing::Waiting,
                 Link::Linked if view.loading => Standing::Waiting,
                 Link::Linked => Standing::Following,
             },
         }
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.replay.mode()
+    }
+
+    pub fn mirrors(&self) -> bool {
+        self.linked() && self.mode() == Mode::Mirror
+    }
+
+    /// The user already agreed to it in this comparison.
+    pub fn agreed(&self) -> bool {
+        self.agreed
+    }
+
+    /// Link the panes this way from now on. Choosing the same mode again
+    /// takes back the panes that were left out.
+    pub fn choose_mode(&mut self, mode: Mode) {
+        if self.inspecting() || !self.linked() && !self.can_lead(self.leader()) {
+            return;
+        }
+        if !self.linked() {
+            self.link(self.leader());
+        }
+        self.agreed |= mode == Mode::Mirror;
+        self.set_mode(mode);
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        self.sample_armed = false;
+        let commands = self.replay.set_mode(mode);
+        self.apply(commands);
+        self.follow.set_mode(mode);
     }
 
     /// An engine here can't check fields, so nobody else gets what is typed.
@@ -837,6 +875,7 @@ impl Comparison {
     pub fn separate(&mut self) {
         self.pause(self.leader(), Reason::Paused);
         self.replay.separate();
+        self.follow.set_mode(self.replay.mode());
     }
     pub fn choose_leader(&mut self, pane: usize, was_linked: bool) {
         // The last painted row can still receive a click after a mismatch.
@@ -1156,13 +1195,20 @@ impl Comparison {
     fn gesture(&mut self, pane: usize, at: Point, action: Action) {
         let gesture = Gesture { at, action };
         if self.linked() {
-            if matches!(
-                action,
-                Action::Release | Action::Navigation(_) | Action::Typed(_)
-            ) {
-                self.follow.acted(self.now());
+            let now = self.now();
+            // Scrolling with a key is no reason to follow a change of address.
+            let acts = match action {
+                Action::Release => true,
+                Action::Typed(typed) => typed.presses || !typed.moves,
+                _ => false,
+            };
+            if acts {
+                self.follow.acted(now);
             }
-            let commands = self.replay.input(self.now(), pane, gesture);
+            let commands = self.replay.input(now, pane, gesture);
+            if self.replay.consented() {
+                self.follow.together(now);
+            }
             self.apply(commands);
             if !self.linked() {
                 self.pressed = None;
@@ -1312,6 +1358,7 @@ impl Comparison {
             return;
         }
         self.char_key = None;
+        self.follow.together(self.now());
         // Panes on the same page take the same step. Their histories can
         // differ, so the address that follows still decides.
         let together = self.linked();
@@ -1405,7 +1452,7 @@ impl Comparison {
     }
 
     pub fn sample_available(&self) -> bool {
-        self.linked()
+        self.mirrors()
             && !self.inspecting()
             && self.pressed.is_none()
             && !self.guide_only()
@@ -1728,6 +1775,7 @@ mod tests {
             start: Instant::now(),
             replay: Replay::new(2, 0).unwrap(),
             follow: Follow::new(2, 0),
+            agreed: false,
             strokes: BTreeMap::new(),
             ticket: 0,
             refused: None,
@@ -1735,13 +1783,18 @@ mod tests {
             pressed: None,
             pointer: None,
         };
-        scene.replay.set_mode(Mode::Mirror);
         for pane in 0..2 {
             scene
                 .follow
                 .address(0, pane, "https://example.test/", true, false);
             scene.place(pane);
         }
+        (scene, hosts)
+    }
+
+    fn mirrored() -> (Comparison, [RecordedHost; 2]) {
+        let (mut scene, hosts) = test_scene(true);
+        scene.choose_mode(Mode::Mirror);
         (scene, hosts)
     }
 
@@ -1865,7 +1918,7 @@ mod tests {
 
     #[test]
     fn a_key_reaches_the_leader_and_then_the_same_field_elsewhere() {
-        let (mut scene, hosts) = test_scene(true);
+        let (mut scene, hosts) = mirrored();
         let key = Web::Key {
             code: 76,
             modifiers: 0,
@@ -1904,6 +1957,63 @@ mod tests {
     }
 
     #[test]
+    fn clicks_and_keys_stay_in_front_until_the_user_wants_them_everywhere() {
+        let (mut scene, hosts) = test_scene(true);
+        assert!(scene.linked() && !scene.mirrors() && !scene.agreed());
+        assert!(!scene.sample_available());
+        let center = scene.panes[0].bounds.center();
+        let act = |scene: &mut Comparison| {
+            scene.press(0, center);
+            scene.release(center);
+            scene.keyboard(Web::Text("x".into()));
+            scene.keyboard(Web::Paste("y".into()));
+            let mut sent = [Vec::new(), Vec::new()];
+            for _ in 0..8 {
+                for pane in 0..2 {
+                    sent[pane].extend(answer(scene, pane, &hosts[pane]));
+                }
+            }
+            sent
+        };
+        let [lead, other] = act(&mut scene);
+        // Down, up and two times focus with a text.
+        assert_eq!(lead.len(), 6);
+        assert!(other.is_empty(), "{other:?}");
+        assert!(hosts[1].answers.lock().unwrap().is_empty());
+        scene.choose_mode(Mode::Mirror);
+        assert!(scene.mirrors() && scene.agreed());
+        let [_, other] = act(&mut scene);
+        assert_eq!(other.len(), 6);
+        // Using them separately goes back to following.
+        scene.separate();
+        scene.resume(0);
+        assert!(scene.linked() && !scene.mirrors());
+        for host in &hosts {
+            host.take_web();
+        }
+        assert!(act(&mut scene)[1].is_empty());
+    }
+
+    #[test]
+    fn a_link_in_front_takes_the_others_to_its_address() {
+        let (mut scene, hosts) = test_scene(true);
+        let center = scene.panes[0].bounds.center();
+        scene.press(0, center);
+        scene.release(center);
+        for _ in 0..3 {
+            answer(&mut scene, 0, &hosts[0]);
+        }
+        arrive(&mut scene, 0, "https://example.test/?q=cats", true);
+        assert_eq!(scene.standing(1), Standing::Waiting);
+        let visits = scene.follow.tick(scene.now() + 200);
+        assert_eq!(visits.len(), 1);
+        assert_eq!(
+            (visits[0].pane, visits[0].url.as_str()),
+            (1, "https://example.test/?q=cats")
+        );
+    }
+
+    #[test]
     fn a_page_without_a_current_frame_takes_no_input() {
         let (mut scene, hosts) = test_scene(false);
         let center = scene.panes[0].bounds.center();
@@ -1926,7 +2036,7 @@ mod tests {
 
     #[test]
     fn a_stopped_follower_never_holds_up_the_others() {
-        let (mut scene, hosts) = test_scene(true);
+        let (mut scene, hosts) = mirrored();
         scene.panes[1].failed = true;
         scene.place(1);
         let center = scene.panes[0].bounds.center();
@@ -1966,7 +2076,7 @@ mod tests {
         use mellow_host::compare::Target;
         let address = |pane| format!("https://example.test/next?pane={pane}");
         for (flags, opens) in [(0, true), (Target::ACTS, false)] {
-            let (mut scene, hosts) = test_scene(true);
+            let (mut scene, hosts) = mirrored();
             let target = Target {
                 flags,
                 ..Target::default()

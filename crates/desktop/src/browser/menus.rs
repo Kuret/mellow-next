@@ -1270,6 +1270,40 @@ impl Browser {
                 );
             }
             ComparisonUnavailable => v.push(Item::new("check", "OK", Op::Disabled)),
+            ComparisonModes => {
+                let scene = self.linked.as_ref();
+                let linked = scene.is_some_and(|scene| scene.linked());
+                let mirrors = scene.is_some_and(|scene| scene.mirrors());
+                let waits = scene.is_some_and(|scene| scene.waiting());
+                for (label, control, on) in [
+                    (
+                        linked::SEPARATE,
+                        linked::Control::Separate,
+                        !linked && !waits,
+                    ),
+                    (linked::FOLLOW, linked::Control::Follow, linked && !mirrors),
+                    (linked::MIRROR, linked::Control::Mirror, mirrors),
+                ] {
+                    let item = Item::new(
+                        if on { "circle-dot" } else { "circle" },
+                        label,
+                        Op::Linked(control),
+                    );
+                    v.push(if matches!(control, linked::Control::Mirror) {
+                        item.hint("Ctrl Shift K")
+                    } else {
+                        item
+                    });
+                }
+            }
+            ConfirmMirror => {
+                v.push(Item::new("x", "Cancel", Op::Disabled));
+                v.push(Item::new(
+                    "mouse-pointer-2",
+                    linked::MIRROR,
+                    Op::Linked(linked::Control::ConfirmMirror),
+                ));
+            }
             ConfirmEngine(request) => {
                 v.push(Item::new("x", "Cancel", Op::Disabled));
                 v.push(Item::new(
@@ -1408,6 +1442,11 @@ impl Browser {
                 "Choose engines",
                 "Compare the current address on this device. Each engine uses the same sign-ins and site data as your other tabs in that engine.",
             ),
+            ComparisonModes => ("What the other panes do", ""),
+            ConfirmMirror => (
+                "Mirror clicks and typing?",
+                "Every pane repeats your clicks and typing, on the accounts you’re signed in to in that engine. Before each click, Mellow checks that the panes show the same thing, and leaves a pane out when they differ. It can miss a difference, so there is no guarantee. Use this only where a wrong click is harmless.",
+            ),
             LinkedSetup(_, _, engines) => {
                 let names = engines.available().collect::<Vec<_>>().join(" · ");
                 #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
@@ -1416,17 +1455,14 @@ impl Browser {
                 }
                 #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
                 if engines.supports("WebKit") {
-                    return (names, "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. WebKit uses temporary site data, allows only same-origin GET navigation and ignores typing.".into());
+                    return (names, "The other panes scroll along, go to the same addresses and make the same cookie choices. WebKit uses temporary site data and only opens pages of the same site.".into());
                 }
-                if engines.supports("WebKit") {
-                    return (names, "Clicks and typing run in every pane except WebKit, with the accounts you’re signed in to in each engine. WebKit only follows scrolling, because Mellow can’t be sure in time that it still shows the same page. If you choose Send or Delete, it happens once per pane.".into());
-                }
-                let typing = if engines.supports("Ladybird") {
-                    "Clicks run in every pane, with the accounts you’re signed in to in each engine. Typing stays in the leading pane, because Mellow can’t reliably check for private fields in Ladybird. If you choose Send or Delete, it happens once per pane."
+                let follows = if engines.supports("WebKit") {
+                    "The other panes scroll along, go to the same addresses and make the same cookie choices. WebKit leaves the cookie choices to you. Each engine uses the accounts you’re signed in to in that engine."
                 } else {
-                    "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. If you choose Send or Delete, it happens once per pane."
+                    "The other panes scroll along, go to the same addresses and make the same cookie choices. Each engine uses the accounts you’re signed in to in that engine."
                 };
-                return (names, typing.into());
+                return (names, follows.into());
             }
             LeaveTestPage(_) => (
                 if self.linked.as_ref().is_some_and(|scene| scene.linked()) {
@@ -1688,7 +1724,7 @@ impl Browser {
             ConfirmMove(_) | ConfirmClose(_) => 370.,
             Page(link, ..) if !link.url.is_empty() => 330.,
             Protection | Destination(_) | LinkedEngines(..) | LinkedSetup(..)
-            | LeaveTestPage(_) | ReturnToStart(_) | DiscardComparison(_) => 336.,
+            | LeaveTestPage(_) | ReturnToStart(_) | DiscardComparison(_) | ConfirmMirror => 336.,
             Media(_) | Passwords(_) => 370.,
             #[cfg(any(windows, target_os = "linux"))]
             WebLinks(_) => 358.,

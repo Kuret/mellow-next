@@ -203,6 +203,17 @@ fn show(
                         None,
                     )
                     .map(Box::new);
+                    // These checks click and type by themselves, on pages
+                    // that hold nothing.
+                    #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
+                    let mirrors = verify.is_some();
+                    #[cfg(not(any(feature = "ladybird-guide", feature = "mac-webkit")))]
+                    let mirrors = false;
+                    #[cfg(all(target_os = "linux", feature = "ladybird-site"))]
+                    let mirrors = mirrors || steps.is_some();
+                    if mirrors && let Some(scene) = &mut browser.linked {
+                        scene.choose_mode(mellow_host::compare::Mode::Mirror);
+                    }
                     cx.spawn(async move |entity, cx| {
                         #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
                         let mut verify = verify;

@@ -5,14 +5,22 @@ use super::*;
 mod inspect;
 use mellow_desktop::page::comparison::{Comparison, PageSize, Pane, Standing};
 pub(super) use mellow_desktop::page::comparison::{HistoryStep, ReturnStep};
-use mellow_host::compare::Reason;
+use mellow_host::compare::{Mode, Reason};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Control {
-    Pause,
-    Lead { pane: usize, was_linked: bool },
+    /// Every pane on its own.
+    Separate,
+    Follow,
+    /// Asks the first time in a comparison.
+    Mirror,
+    ConfirmMirror,
+    Modes,
+    Lead {
+        pane: usize,
+        was_linked: bool,
+    },
     Select(usize),
-    Resume,
     History(bool),
     Reload(bool),
     Leave(HistoryStep),
@@ -64,15 +72,40 @@ fn standing_label(state: Standing) -> &'static str {
         Standing::Following => "",
         Standing::Waiting => "Catching up",
         Standing::Elsewhere => "Different page",
-        Standing::Missed(_) => "Out of step",
+        Standing::Missed => "No match",
+        Standing::LeftOut(reason) => match reason {
+            Reason::Page => "Left out: other page",
+            Reason::Focus => "Left out: missed a key",
+            Reason::Sensitive => "Left out: private field",
+            Reason::Timeout => "Left out: no answer",
+            Reason::Drag => "Left out: missed a drag",
+            _ => "Left out: no match",
+        },
         Standing::Stopped => "Stopped",
     }
 }
 
+/// Why this pane is left out, after its name.
+fn left_out(reason: Reason) -> &'static str {
+    match reason {
+        Reason::Page => "was on another page",
+        Reason::Focus => "can’t repeat that key",
+        Reason::Sensitive => "doesn’t have what you typed in a private field",
+        Reason::Timeout => "didn’t answer in time",
+        Reason::Drag => "can’t tell where you dragged something",
+        _ => "doesn’t show the same thing around that control",
+    }
+}
+
+/// The name of each way to use the panes, in the sidebar and in the menu.
+pub(super) const SEPARATE: &str = "Use separately";
+pub(super) const FOLLOW: &str = "Follow";
+pub(super) const MIRROR: &str = "Mirror clicks and typing";
+
 fn standing_color(p: &Theme, linked: bool, state: Standing) -> gpui::Rgba {
     match state {
         Standing::Stopped => p.danger,
-        Standing::Missed(_) | Standing::Elsewhere if linked => rgb(0xffa242),
+        Standing::Missed | Standing::LeftOut(_) | Standing::Elsewhere if linked => rgb(0xffa242),
         Standing::Waiting => p.sub,
         _ => p.accent,
     }
@@ -83,7 +116,7 @@ fn status(scene: &Comparison) -> String {
     if let Some(stop) = scene.stopped() {
         let engine = scene.panes[stop.pane].engine;
         return match stop.reason {
-            Reason::Sensitive => "This button could sign you in, pay or confirm something. Choose Use separately and complete that step in each pane. Then choose Link input.".into(),
+            Reason::Sensitive => "This could sign you in, pay or confirm something, so no pane got it. Choose Use separately and do it in each pane.".into(),
             Reason::Interrupted if scene.panes[stop.pane].failed => {
                 format!("{engine} stopped. Choose Retry to open the page again.")
             }
@@ -95,7 +128,12 @@ fn status(scene: &Comparison) -> String {
     let agree = |names: &str, one: &'static str, more: &'static str| {
         if names.contains(" and ") { more } else { one }
     };
-    let missed = names(scene, |s| matches!(s, Standing::Missed(_)));
+    let missed = names(scene, |s| s == Standing::Missed);
+    let out = names(scene, |s| matches!(s, Standing::LeftOut(_)));
+    let reason = (0..scene.panes.len()).find_map(|i| match scene.standing(i) {
+        Standing::LeftOut(reason) => Some(reason),
+        _ => None,
+    });
     let elsewhere = names(scene, |s| s == Standing::Elsewhere);
     let waiting = names(scene, |s| s == Standing::Waiting);
     if scene.choosing_field() {
@@ -109,12 +147,22 @@ fn status(scene: &Comparison) -> String {
             "{} asked for a file, a permission, a dialog or a new window. A comparison doesn’t offer those.",
             scene.panes[pane].engine
         )
-    } else if !missed.is_empty() && scene.mismatch_point().is_some() {
-        let rejoin = agree(&missed, "It rejoins", "They rejoin");
-        format!("No match in {missed} for the marked control. {rejoin} at the next match.")
+    } else if let Some(reason) = reason {
+        let engine = scene
+            .panes
+            .iter()
+            .enumerate()
+            .find(|(i, _)| matches!(scene.standing(*i), Standing::LeftOut(_)))
+            .map_or("", |(_, pane)| pane.engine);
+        let who = agree(&out, "It", engine);
+        let gets = agree(&out, "It gets", "They get");
+        format!(
+            "{out} {}. {who} {}. {gets} no clicks or keys until every pane opens a new page, or until you choose Link again.",
+            agree(&out, "is left out", "are left out"),
+            left_out(reason)
+        )
     } else if !missed.is_empty() {
-        let rejoin = agree(&missed, "It rejoins", "They rejoin");
-        format!("{missed} missed the last action. {rejoin} at the next match.")
+        format!("No match in {missed} for this cookie choice. Make it there yourself.")
     } else if !elsewhere.is_empty() {
         let show = agree(&elsewhere, "shows", "show");
         let follow = agree(&elsewhere, "It follows", "They follow");
@@ -123,7 +171,14 @@ fn status(scene: &Comparison) -> String {
         let are = agree(&waiting, "is", "are");
         format!("{waiting} {are} catching up.")
     } else {
-        format!("Use {leader} to control all panes.")
+        match scene.mode() {
+            Mode::Follow => format!(
+                "The others follow {leader}: scrolling, addresses and your cookie choices. Clicks and typing stay in {leader}."
+            ),
+            Mode::Mirror => {
+                format!("What you click and type in {leader} is repeated in every pane.")
+            }
+        }
     }
 }
 
@@ -261,11 +316,14 @@ impl Browser {
                 }
             }
             Control::ConfirmReturn(step) => scene.return_to_start(step),
-            Control::Pause => scene.separate(),
+            Control::Separate => scene.separate(),
+            Control::Follow => scene.choose_mode(Mode::Follow),
+            Control::Mirror if !scene.agreed() => self.popup(Panel::ConfirmMirror, at),
+            Control::Mirror | Control::ConfirmMirror => scene.choose_mode(Mode::Mirror),
+            Control::Modes => self.popup(Panel::ComparisonModes, at),
             Control::Sample => scene.toggle_sample(),
             Control::Lead { pane, was_linked } => scene.choose_leader(pane, was_linked),
             Control::Select(i) => scene.select_pane(i),
-            Control::Resume => scene.resume(scene.leader()),
             Control::Retry(i) => {
                 let storage = self.storage.for_comparison(self.core.is_protected());
                 scene.retry_failed(i, storage, cx);
@@ -456,7 +514,14 @@ impl Browser {
                 .gap(px(8.))
                 .flex_none()
                 .child(icon("columns-2", 16.).text_color(p.accent))
-                .child(ellipsis("Compare engines").font_weight(FontWeight::SEMIBOLD)),
+                .child(ellipsis("Compare engines").font_weight(FontWeight::SEMIBOLD))
+                .child(self.tool(
+                    "pair-modes",
+                    "ellipsis",
+                    "What the other panes do",
+                    Op::Linked(Control::Modes),
+                    cx,
+                )),
         );
         for (i, pane) in scene.panes.iter().enumerate() {
             content = content.child(self.engine_row(scene, pane, i, cx));
@@ -468,14 +533,18 @@ impl Browser {
         } else {
             p.accent
         };
-        let mut action = if paused {
-            self.comparison_button("link-2", "Link input", Control::Resume, cx)
-        } else {
-            self.comparison_button("square", "Pause linked input", Control::Pause, cx)
-        };
-        if paused && !scene.can_lead(scene.leader()) {
-            action = action.opacity(0.5).cursor_default();
-        }
+        let ready = !paused || scene.can_lead(scene.leader());
+        let modes = [
+            (
+                SEPARATE,
+                Control::Separate,
+                paused && !scene.waiting(),
+                true,
+            ),
+            (FOLLOW, Control::Follow, !paused && !scene.mirrors(), ready),
+            (MIRROR, Control::Mirror, scene.mirrors(), ready),
+        ];
+        let out = (0..scene.panes.len()).any(|i| matches!(scene.standing(i), Standing::LeftOut(_)));
         content = content
             .child(
                 vbox()
@@ -488,12 +557,16 @@ impl Browser {
                             .gap(px(6.))
                             .child(div().size(px(7.)).rounded_full().bg(color))
                             .child(caption(
-                                if paused {
+                                if scene.waiting() {
                                     "Paused"
-                                } else if scene.interactive(scene.leader()) {
-                                    "Linked"
-                                } else {
+                                } else if paused {
+                                    "Separate"
+                                } else if !scene.interactive(scene.leader()) {
                                     "Loading"
+                                } else if scene.mirrors() {
+                                    "Mirroring clicks and typing"
+                                } else {
+                                    "Following"
                                 },
                                 color,
                             )),
@@ -506,13 +579,19 @@ impl Browser {
                             .child(status(scene)),
                     ),
             )
-            .when(scene.waiting(), |el| {
+            .when(out, |el| {
                 el.child(
-                    self.comparison_button("columns-2", "Use separately", Control::Pause, cx)
-                        .bg(p.active),
+                    self.comparison_button("link-2", "Link again", Control::Mirror, cx)
+                        .bg(p.field),
                 )
             })
-            .child(action.bg(p.field))
+            .children(modes.map(|(label, control, on, ready)| {
+                self.comparison_button(if on { "circle-dot" } else { "circle" }, label, control, cx)
+                    .when(on || scene.waiting() && label == SEPARATE, |el| {
+                        el.bg(p.active)
+                    })
+                    .when(!ready, |el| el.opacity(0.5).cursor_default())
+            }))
             .when(scene.return_step().is_some(), |el| {
                 el.child(self.comparison_button("house", "Return to start", Control::Return, cx))
             })
@@ -605,11 +684,13 @@ impl Browser {
                         } else if scene.site_input && paused {
                             "Click a text field to type in just that pane. Use test data only."
                         } else if scene.site_input {
-                            "Pause linked input to type in one pane. Use test data only."
+                            "Use the panes separately to type in one of them. Use test data only."
                         } else if scene.guide_only() {
-                            "Use the pointer and navigation keys. Typing is disabled in Ladybird. Pause linked input to type in another pane."
+                            "Use the pointer and navigation keys. Typing is disabled in Ladybird. Use the panes separately to type in another one."
                         } else if paused {
                             "Choose an engine to lead. The other panes follow from the next page on."
+                        } else if !scene.mirrors() {
+                            "Each engine uses the accounts you’re signed in to in that engine."
                         } else if scene.keeps_keys() {
                             "Clicks run in every pane, with the accounts you’re signed in to in each engine. Typing stays in the leading pane, because Mellow can’t reliably check for private fields in Ladybird."
                         } else {
@@ -724,7 +805,11 @@ impl Browser {
                 dimensions.filter(|_| bounds.size.width >= px(280.)),
                 |el, size| el.child(caption(size, p.sub).flex_none()),
             )
-            .child(caption(action, color));
+            .when(
+                scene.mirrors() && !matches!(state, Standing::LeftOut(_)),
+                |el| el.child(caption("Mirror", p.accent).flex_none()),
+            )
+            .child(caption(action, color).flex_none());
         if switch || select {
             let action = if switch { "Lead with" } else { "Select" };
             label = label
@@ -1054,6 +1139,15 @@ impl Browser {
                     } else if pane < scene.panes.len() && pane != scene.leader() {
                         scene.resume(pane);
                     }
+                }
+                "k" if k.modifiers.shift && !e.is_held => {
+                    let control = if scene.mirrors() {
+                        Control::Follow
+                    } else {
+                        Control::Mirror
+                    };
+                    self.run(Op::Linked(control), w, cx);
+                    return;
                 }
                 "y" if k.modifiers.shift && !e.is_held && scene.linked() => {
                     self.run(Op::Linked(Control::Sample), w, cx);

@@ -70,6 +70,8 @@ pub(super) enum Panel {
     ReturnToStart(linked::ReturnStep),
     LeaveTestPage(linked::HistoryStep),
     ComparisonUnavailable,
+    ComparisonModes,
+    ConfirmMirror,
     Keep(String),
     Destination(Arc<keep::Offer>),
     CloseFolder(String),
