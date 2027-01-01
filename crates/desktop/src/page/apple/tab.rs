@@ -11,7 +11,7 @@ use anyhow::{Context, Result, ensure};
 use block2::RcBlock;
 pub use check::check_webkit_tabs;
 use gpui::{App, Bounds, NativeView, Pixels, Window};
-use mellow_host::{BlockerPanel, Host, WebAction, WebEvent};
+use mellow_host::{Host, WebAction, WebEvent};
 use objc2::{MainThreadOnly, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::NSImage;
 use objc2_foundation::{MainThreadMarker, NSError, NSPoint, NSRect, NSSize, NSString};
@@ -39,7 +39,6 @@ pub(in crate::page) struct Tab {
     partition: Rc<Partition>,
     proof: Option<(u64, Arc<AtomicU8>)>,
     find_request: Option<Rc<()>>,
-    blocked: bool,
     muted: bool,
     hidden: bool,
 }
@@ -67,8 +66,11 @@ impl Tab {
         let (network, view) = unsafe {
             let config = WKWebViewConfiguration::new(mtm);
             config.setWebsiteDataStore(&partition.data);
-            let network = Network::prepare_tab(&config, address, mtm, port.clone())
-                .context("WebKit couldn’t open this address. Use HTTPS or a local test page.")?;
+            let network =
+                Network::prepare_tab(&config, address, mtm, port.clone(), storage.rules.clone())
+                    .context(
+                        "WebKit couldn’t open this address. Use HTTPS or a local test page.",
+                    )?;
             // Use WebKit's own full-screen window. The shell's F11 state
             // and the independent comparison controller must not change.
             config
@@ -99,7 +101,6 @@ impl Tab {
                 partition,
                 proof: None,
                 find_request: None,
-                blocked: true,
                 muted: false,
                 hidden: false,
             },
@@ -128,7 +129,11 @@ impl Tab {
 
     pub(in crate::page) fn advance(&mut self, bounds: Bounds<Pixels>) {
         if self.update(bounds).is_err() {
-            self.port.fail("WebKit couldn’t finish loading this page.");
+            self.port.fail(if self.network.rules_failed() {
+                "WebKit couldn’t load its blocking rules."
+            } else {
+                "WebKit couldn’t finish loading this page."
+            });
         }
     }
 
@@ -147,7 +152,6 @@ impl Tab {
         let began = self.network.preparing_filters();
         self.network.advance(&self.view)?;
         if began && !self.network.preparing_filters() {
-            self.protection();
             self.media();
         }
         for request in self.port.drain() {
@@ -198,14 +202,6 @@ impl Tab {
             self.view
                 .takeSnapshotWithConfiguration_completionHandler(Some(&config), &answer);
         }
-    }
-
-    fn protection(&self) {
-        self.port.event(WebEvent::Protection {
-            enabled: self.blocked,
-            badge: String::new(),
-            panel: BlockerPanel::Closed,
-        });
     }
 
     pub(in crate::page) fn set_hidden(&mut self, hidden: bool) {
@@ -279,12 +275,10 @@ impl Tab {
                     self.muted = muted;
                     self.media();
                 }
-                WebAction::Shield(enable) => {
-                    if self.blocked != enable && self.network.shield(enable).is_some() {
-                        // Never discard an edit because the user toggled filtering.
-                        self.blocked = enable;
+                WebAction::OpenStopped(url) => {
+                    if self.network.open_stopped(&self.view, &url).is_none() {
+                        self.port.event(WebEvent::Refused);
                     }
-                    self.protection();
                 }
                 WebAction::Find { text, forward, .. } => self.find(&text, forward),
                 _ => {}

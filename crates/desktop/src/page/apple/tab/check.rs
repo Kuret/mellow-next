@@ -217,7 +217,7 @@ impl Windowless {
             for event in self.step(start)? {
                 match event {
                     WebEvent::Version(_) => version = true,
-                    WebEvent::Protection { enabled: true, .. } => filtered = true,
+                    WebEvent::RulesApplied(_) => filtered = true,
                     WebEvent::Address {
                         url,
                         share: true,

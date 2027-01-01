@@ -2,10 +2,14 @@
 //! the AppKit thread, including the last reference after a Space is locked.
 mod tab;
 pub(super) use super::apple_cleanup::available;
-use super::webkit::cookies::Watch;
+use super::webkit::{
+    cookies::Watch,
+    rules::{SpaceRules, clean_up},
+};
 use anyhow::{Result, ensure};
 use mellow_host::SiteData;
 use mellow_sites::{Lease, Store};
+use mellow_surface::Overlay;
 use objc2::rc::Retained;
 use objc2_foundation::{MainThreadMarker, NSUUID};
 use objc2_web_kit::WKWebsiteDataStore;
@@ -21,6 +25,7 @@ pub struct Storage {
     helpers: SiteData,
     saved: Option<Store>,
     native: Option<Rc<Partition>>,
+    rules: Rc<SpaceRules>,
 }
 
 pub struct Partition {
@@ -31,24 +36,41 @@ pub struct Partition {
 
 impl Storage {
     pub fn saved(saved: Store) -> Self {
+        clean_up();
         Self {
             helpers: SiteData::saved(saved.clone()),
             saved: Some(saved),
             native: None,
+            rules: Rc::default(),
         }
     }
 
     pub fn restricted(saved: Option<Store>) -> Self {
+        clean_up();
         Self {
             helpers: SiteData::restricted(saved.clone()),
             saved,
             native: None,
+            rules: Rc::default(),
         }
     }
 
     /// See [`SiteData::for_comparison`].
     pub fn for_comparison(&mut self, protected: bool) -> Option<&mut Self> {
-        (!protected && !self.helpers.is_restricted()).then_some(self)
+        if protected || self.helpers.is_restricted() {
+            SpaceRules::lend_nothing();
+            return None;
+        }
+        self.rules.lend();
+        Some(self)
+    }
+
+    /// See [`SiteData::set_rules`]. The rules stay in memory here too. Only
+    /// WebKit's own compile needs a folder, which no other Space uses.
+    pub fn set_rules(&mut self, overlay: Overlay, filtering: Option<bool>) -> u64 {
+        let generation = self.helpers.set_rules(overlay.clone(), filtering);
+        self.rules.set(overlay, filtering, generation);
+        generation
     }
 
     pub fn in_use(&self) -> bool {
@@ -58,6 +80,9 @@ impl Storage {
     pub fn retire(&mut self) -> SiteData {
         self.native = None;
         self.saved = None;
+        // The rules of a Space go with it. Nothing else may keep them.
+        SpaceRules::lend_nothing();
+        self.rules = Rc::default();
         self.helpers.retire()
     }
 

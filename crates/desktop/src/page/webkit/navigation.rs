@@ -2,7 +2,11 @@
 //! to a session, clipboard, file chooser, or desktop window.
 #[cfg(feature = "mac-webkit-tabs")]
 mod observer;
-use super::{policy::Site, rules::Rules};
+use super::{
+    filtering::{Filtering, Report, Script},
+    policy::Site,
+    rules::SpaceRules,
+};
 use block2::DynBlock;
 use objc2::{
     DefinedClass, MainThreadOnly, Message, define_class, msg_send,
@@ -16,10 +20,13 @@ use objc2_foundation::{
 use objc2_web_kit::{
     WKFrameInfo, WKMediaCaptureType, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
     WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType,
-    WKOpenPanelParameters, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate,
-    WKUserContentController, WKWebView, WKWebViewConfiguration, WKWindowFeatures,
+    WKOpenPanelParameters, WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebView,
+    WKWebViewConfiguration, WKWindowFeatures,
 };
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 pub(in crate::page) fn address(url: &NSURL) -> Option<String> {
     let raw = url.absoluteString()?;
@@ -28,6 +35,7 @@ pub(in crate::page) fn address(url: &NSURL) -> Option<String> {
 
 struct State {
     site: Site,
+    filtering: Rc<Filtering>,
     #[cfg(feature = "mac-webkit-tabs")]
     tab: Option<observer::Tab>,
     active: RefCell<Option<Retained<WKNavigation>>>,
@@ -105,6 +113,36 @@ impl State {
         self.site
             .response(&url, &mime.to_string(), disposition.as_deref())
     }
+
+    /// A malicious page that the main frame is about to ask for.
+    fn stops(&self, action: &WKNavigationAction) -> bool {
+        // SAFETY: Only inspect the live action in its policy callback.
+        unsafe {
+            action
+                .targetFrame()
+                .is_some_and(|frame| frame.isMainFrame())
+                && action
+                    .request()
+                    .URL()
+                    .as_deref()
+                    .and_then(address)
+                    .is_some_and(|url| self.filtering.stops(&url))
+        }
+    }
+
+    /// The last moment before the new document. Its rules go in first.
+    fn prepares(&self, decision: &WKNavigationResponse) -> bool {
+        // SAFETY: As above.
+        let (main, url) = unsafe { (decision.isForMainFrame(), decision.response().URL()) };
+        let Some(url) = url.as_deref().and_then(address) else {
+            return false;
+        };
+        if main {
+            return self.filtering.document(&url);
+        }
+        self.filtering.frame(&url);
+        true
+    }
 }
 
 define_class!(
@@ -128,11 +166,15 @@ define_class!(
             action: &WKNavigationAction,
             reply: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
         ) {
-            let policy = if self.ivars().allowed(action) {
-                WKNavigationActionPolicy::Allow
-            } else {
-                self.ivars().refuse();
+            let state = self.ivars();
+            let policy = if !state.allowed(action) {
+                state.refuse();
                 WKNavigationActionPolicy::Cancel
+            } else if state.stops(action) {
+                // The view reported this itself.
+                WKNavigationActionPolicy::Cancel
+            } else {
+                WKNavigationActionPolicy::Allow
             };
             reply.call((policy,));
         }
@@ -144,10 +186,13 @@ define_class!(
             response: &WKNavigationResponse,
             reply: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>,
         ) {
-            let policy = if self.ivars().renderable(response) {
+            let state = self.ivars();
+            let policy = if !state.renderable(response) {
+                state.refuse();
+                WKNavigationResponsePolicy::Cancel
+            } else if state.prepares(response) {
                 WKNavigationResponsePolicy::Allow
             } else {
-                self.ivars().refuse();
                 WKNavigationResponsePolicy::Cancel
             };
             reply.call((policy,));
@@ -166,18 +211,21 @@ define_class!(
         }
 
         #[unsafe(method(webView:didCommitNavigation:))]
-        fn committed(&self, _view: &WKWebView, _navigation: Option<&WKNavigation>) {
+        fn committed(&self, view: &WKWebView, navigation: Option<&WKNavigation>) {
+            let state = self.ivars();
+            if !state.current(navigation) || state.closed.get() || state.failed.get() {
+                return;
+            }
             #[cfg(feature = "mac-webkit-tabs")]
+            if let Some(tab) = &state.tab
+                && !tab.commit(view, &state.site)
             {
-                let state = self.ivars();
-                if let Some(tab) = &state.tab
-                    && state.current(_navigation)
-                    && !state.closed.get()
-                    && !state.failed.get()
-                    && !tab.commit(_view, &state.site)
-                {
-                    state.failed.set(true);
-                }
+                state.failed.set(true);
+                return;
+            }
+            // SAFETY: The delegate supplies its own main-thread view.
+            if let Some(url) = unsafe { view.URL() }.as_deref().and_then(address) {
+                state.filtering.committed(&url);
             }
         }
 
@@ -202,7 +250,15 @@ define_class!(
                 {
                     state.active.take();
                     state.finished.set(true);
-                    state.refuse();
+                    if !state.filtering.stopped() {
+                        state.refuse();
+                    }
+                    return;
+                }
+                // A first page can redirect to a malicious one. This view
+                // stays empty and can still open it after a confirmation.
+                if state.filtering.stopped() {
+                    state.active.take();
                     return;
                 }
                 state.failed.set(true);
@@ -314,12 +370,19 @@ define_class!(
     }
 );
 
+/// What a view blocks with, and the fixed scripts that it keeps.
+struct Blocking {
+    rules: Rc<SpaceRules>,
+    scripts: Vec<Script>,
+    port: Option<Report>,
+}
+
 pub(in crate::page) struct Network {
     delegate: Retained<Delegate>,
-    content: Retained<WKUserContentController>,
-    pending: Option<(Rules, Retained<NSURLRequest>)>,
     #[cfg(feature = "mac-webkit-tabs")]
-    installed: Option<Retained<objc2_web_kit::WKContentRuleList>>,
+    content: Retained<objc2_web_kit::WKUserContentController>,
+    filtering: Rc<Filtering>,
+    pending: Option<Retained<NSURLRequest>>,
 }
 
 impl Network {
@@ -333,6 +396,11 @@ impl Network {
             first,
             mtm,
             Site::from_url(first)?,
+            Blocking {
+                rules: SpaceRules::for_comparison(),
+                scripts: Vec::new(),
+                port: None,
+            },
             #[cfg(feature = "mac-webkit-tabs")]
             None,
         )
@@ -343,6 +411,7 @@ impl Network {
         first: &str,
         mtm: MainThreadMarker,
         site: Site,
+        blocking: Blocking,
         #[cfg(feature = "mac-webkit-tabs")] tab: Option<observer::Tab>,
     ) -> Option<Self> {
         let url = NSURL::URLWithString(&NSString::from_str(first))?;
@@ -350,8 +419,18 @@ impl Network {
             return None;
         }
         let request = NSURLRequest::requestWithURL(&url);
+        // SAFETY: The controller of a fresh, per-view configuration.
+        let content = unsafe { config.userContentController() };
+        let filtering = Filtering::install(
+            blocking.rules,
+            &content,
+            blocking.scripts,
+            blocking.port,
+            mtm,
+        );
         let state = State {
             site,
+            filtering: filtering.clone(),
             #[cfg(feature = "mac-webkit-tabs")]
             tab,
             active: RefCell::default(),
@@ -365,19 +444,18 @@ impl Network {
         // SAFETY: Initialize the new delegate and configure the main-thread
         // view before constructing it. These preferences belong only to it.
         let delegate = unsafe { msg_send![super(this), init] };
-        let content = unsafe {
+        unsafe {
             let preferences = config.preferences();
             preferences.setJavaScriptCanOpenWindowsAutomatically(false);
             preferences.setElementFullscreenEnabled(false);
             config.setAllowsAirPlayForMediaPlayback(false);
-            config.userContentController()
-        };
+        }
         Some(Self {
             delegate,
-            content,
-            pending: Some((Rules::start(mtm)?, request)),
             #[cfg(feature = "mac-webkit-tabs")]
-            installed: None,
+            content,
+            filtering,
+            pending: Some(request),
         })
     }
 
@@ -396,21 +474,19 @@ impl Network {
         if state.failed.get() || state.closed.get() {
             return Err(());
         }
-        if let Some((rules, request)) = &mut self.pending
-            && let Some(list) = rules.ready()?
-        {
-            // SAFETY: The original controller is shared with the copy
-            // of our configuration that WebKit installed in this view.
-            unsafe {
-                self.content.addContentRuleList(&list);
-                view.loadRequest(request).ok_or(())?;
+        self.filtering.rules().poll(view.mtm());
+        if let Some(request) = &self.pending {
+            if self.rules_failed() {
+                return Err(());
             }
-            #[cfg(feature = "mac-webkit-tabs")]
-            {
-                self.installed = Some(list);
+            if self.filtering.ready() {
+                // SAFETY: The original controller is shared with the copy
+                // of our configuration that WebKit installed in this view.
+                unsafe { view.loadRequest(request) }.ok_or(())?;
+                self.pending = None;
             }
-            self.pending = None;
         }
+        self.filtering.report();
         Ok(())
     }
 
@@ -432,6 +508,20 @@ impl Network {
             view.loadRequest(&NSURLRequest::requestWithURL(&url))?;
         }
         Some(())
+    }
+
+    /// No page was opened, because there are no usable rules.
+    pub(in crate::page) fn rules_failed(&self) -> bool {
+        self.pending.is_some() && self.filtering.rules().broken()
+    }
+
+    /// Open the page that was just stopped, this once.
+    #[cfg(feature = "mac-webkit-tabs")]
+    pub(in crate::page) fn open_stopped(&self, view: &WKWebView, address: &str) -> Option<()> {
+        if !self.filtering.confirm(address) {
+            return None;
+        }
+        self.load(view, address)
     }
 
     pub(in crate::page) fn preparing_filters(&self) -> bool {

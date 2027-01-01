@@ -3,11 +3,15 @@
 #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
 pub(super) mod cookies;
 #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
+mod filtering;
+#[cfg(all(target_os = "macos", feature = "mac-webkit"))]
 pub(super) mod navigation;
 #[cfg(any(test, all(target_os = "macos", feature = "mac-webkit")))]
 mod policy;
 #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
-mod rules;
+pub(super) mod rules;
+#[cfg(any(test, all(target_os = "macos", feature = "mac-webkit")))]
+mod sets;
 
 #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
 pub(super) fn allowed(url: &str) -> bool {

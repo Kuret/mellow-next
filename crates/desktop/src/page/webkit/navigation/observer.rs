@@ -1,7 +1,10 @@
 //! Commit signals come only from the main-frame delegate. The isolated
 //! script can report a real edit but cannot supply a URL or page contents.
-use super::{Network, Site, address};
-use crate::page::native::{Changes, Endpoint};
+use super::{Blocking, Network, Site, address};
+use crate::page::{
+    native::{Changes, Endpoint},
+    webkit::{filtering::script, rules::SpaceRules},
+};
 use mellow_host::WebEvent;
 use objc2::{
     DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
@@ -9,10 +12,9 @@ use objc2::{
 use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString};
 use objc2_web_kit::{
     WKAudiovisualMediaTypes, WKContentWorld, WKScriptMessage, WKScriptMessageHandler,
-    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
-    WKWebViewConfiguration,
+    WKUserContentController, WKWebView, WKWebViewConfiguration,
 };
-use std::cell::RefCell;
+use std::{cell::RefCell, rc::Rc};
 
 const WATCH: &str = r#"
 (() => {
@@ -82,37 +84,37 @@ impl Network {
         first: &str,
         mtm: MainThreadMarker,
         endpoint: Endpoint,
+        rules: Rc<SpaceRules>,
     ) -> Option<Self> {
         let site = Site::tab(first)?;
         let this = Handler::alloc(mtm).set_ivars(endpoint.clone());
         // SAFETY: Set up a fresh per-view controller before any load. The
         // script and its only handler live in the same private content world.
-        unsafe {
+        let script = unsafe {
             let handler: Retained<Handler> = msg_send![super(this), init];
             let world =
                 WKContentWorld::worldWithName(&NSString::from_str("app.mellownext.edits"), mtm);
             let name = NSString::from_str("mellowEdited");
-            let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
-                WKUserScript::alloc(mtm),
-                &NSString::from_str(WATCH),
-                WKUserScriptInjectionTime::AtDocumentStart,
-                false,
-                &world,
-            );
             let content = config.userContentController();
             content.addScriptMessageHandler_contentWorld_name(
                 ProtocolObject::from_ref(&*handler),
                 &world,
                 &name,
             );
-            content.addUserScript(&script);
             config.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::All);
-        }
+            script(WATCH, &world, mtm)
+        };
+        let reports = endpoint.clone();
+        let blocking = Blocking {
+            rules,
+            scripts: vec![script],
+            port: Some(Box::new(move |event| reports.event(event))),
+        };
         let tab = Tab {
             endpoint,
             changes: RefCell::default(),
         };
-        Self::configure(config, first, mtm, site, Some(tab))
+        Self::configure(config, first, mtm, site, blocking, Some(tab))
     }
 
     pub(in crate::page) fn observe(&self, view: &WKWebView) -> Result<(), ()> {
@@ -140,19 +142,5 @@ impl Network {
             tab.endpoint.event(WebEvent::Refused);
         }
         Ok(())
-    }
-
-    pub(in crate::page) fn shield(&self, enabled: bool) -> Option<()> {
-        self.delegate.ivars().tab.as_ref()?;
-        let list = self.installed.as_ref()?;
-        // SAFETY: This changes only the controller owned by this tab.
-        unsafe {
-            if enabled {
-                self.content.addContentRuleList(list);
-            } else {
-                self.content.removeContentRuleList(list);
-            }
-        }
-        Some(())
     }
 }
