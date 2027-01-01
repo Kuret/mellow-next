@@ -17,7 +17,6 @@ fn isolated() -> Result<()> {
 
 fn chromium(url: &str) -> Result<Box<dyn Host>> {
     isolated()?;
-    mellow_host::test_resources("/resources".into());
     let host = mellow_host::browse(
         "/cef/mellowcef".into(),
         url.into(),

@@ -63,13 +63,13 @@ def connector(root):
         (root / (name + ".sha")).write_text(hashlib.sha256(binary.read_bytes()).hexdigest())
 
 
-def host_test():
+def host_test(name):
     output = subprocess.check_output([
         "cargo", "test", "--offline", "--locked", "-j4", "-p", "mellow-host",
-        "--test", "signin", "--no-run", "--message-format=json",
+        "--test", name, "--no-run", "--message-format=json",
     ], cwd=ROOT, env={**os.environ, "TMPDIR": "/var/tmp"}, text=True)
     (test,) = [row["executable"] for row in map(json.loads, output.splitlines())
-               if row.get("executable") and row["target"]["name"] == "signin"]
+               if row.get("executable") and row["target"]["name"] == name]
     return Path(test)
 
 
@@ -109,7 +109,7 @@ def sandbox(root, mode):
             mount(root / name, "/" + name)
         if (GO / "testdata").exists():
             mount(GO / "testdata", "/tmp/testdata")
-    if mode in ("tls", "cef"):
+    if mode in ("tls", "cef", "manual"):
         cef = Path(os.environ["MELLOW_CEF_OSR"]).resolve(strict=True)
         if cef.name != "mellowcef":
             raise SystemExit("Expected mellowcef")
@@ -124,8 +124,12 @@ def sandbox(root, mode):
             "@nss", "/tmp/nss").replace("@helper", "/kit/cef/mellowcef"))
         wrapper.chmod(0o700)
         mount(wrapper, "/cef/mellowcef")
-        mount(ROOT / "resources", "/resources")
-        mount(host_test(), "/signin")
+        mount(ROOT / "resources", "/blocking")
+        args.extend(["--setenv", "MELLOW_CEF_OSR", "/cef/mellowcef"])
+        if mode == "manual":
+            mount(host_test("web"), "/web")
+        else:
+            mount(host_test("signin"), "/signin")
     args.extend(["/usr/bin/python3", "-I", "-B", "/fixtures/run.py", mode])
     result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=240)
     # Only emit test names and counts. Keep raw helper logs private even on failure.
@@ -137,13 +141,16 @@ def sandbox(root, mode):
         if re.fullmatch(r"test [a-z0-9_:]+ \.\.\. (ok|FAILED)|test result: ok\. [0-9]+ passed;.*"
                         r"|signin (guard|connector) passed", line):
             print(line)
+    if mode in ("manual", "cef", "tls") and not re.search(
+            r"^test result: ok\. [1-9]\d* passed;", output, re.M):
+        raise SystemExit("No successful browser tests")
     if result.returncode:
         raise SystemExit("Sign-in isolation or test failed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("guard", "connector", "tls", "cef"))
+    parser.add_argument("mode", choices=("guard", "connector", "tls", "cef", "manual"))
     options = parser.parse_args()
     reject_unsafe_builds()
     with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="signin-") as work:

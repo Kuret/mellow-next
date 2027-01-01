@@ -106,6 +106,8 @@ if __name__ == "__main__":
               b"mellow-passwords-fake 1 MellowNext-Passwords-v1")
         subprocess.run(["/go-tests", "-test.timeout=60s", "-test.parallel=4"], check=True)
         print("signin connector passed", flush=True)
+    if sys.argv[1] == "manual":
+        subprocess.run(["/web", "--ignored", "--test-threads=1", "sign_in::browser_"], check=True)
     if sys.argv[1] == "tls":
         subprocess.run(["/signin", "--ignored", "--exact", "chromium_tls"], check=True)
     if sys.argv[1] == "cef":
