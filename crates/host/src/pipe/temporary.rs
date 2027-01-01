@@ -82,7 +82,7 @@ fn private(path: PathBuf) -> io::Result<PathBuf> {
 fn stem(name: &str) -> Option<&str> {
     let name = name.strip_suffix(".lease")?;
     let (kind, id) = name.split_once('-')?;
-    ((matches!(kind, "cef" | "gecko" | "webkit" | "ladybird")
+    ((matches!(kind, "cef" | "gecko" | "webkit" | "ladybird" | "rules")
         || (cfg!(windows) && kind == "graphics"))
         && id.len() == RANDOM
         && id.bytes().all(|b| b.is_ascii_alphanumeric()))
@@ -191,6 +191,7 @@ impl TemporaryHome {
     fn create(root: &Path, label: &str) -> io::Result<Self> {
         let prefix = match label {
             "CEF" => "cef-",
+            "Rules" => "rules-",
             "Gecko" => "gecko-",
             "WebKit" => "webkit-",
             "Ladybird" => "ladybird-",

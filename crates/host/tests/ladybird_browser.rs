@@ -34,7 +34,7 @@ fn refuse_an_implicit_helper_or_a_privileged_address() -> Result<()> {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn the_helper_gets_a_disposable_home_then_resize_and_load() -> Result<()> {
+fn the_helper_gets_a_disposable_home_then_resize_rules_and_load() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir()?;
     let helper = dir.path().join("helper");
@@ -42,8 +42,8 @@ fn the_helper_gets_a_disposable_home_then_resize_and_load() -> Result<()> {
     std::fs::write(
         &helper,
         format!(
-            "#!/bin/sh\nread -r size\nread -r load\n\
-             printf '%s\\n' \"$MELLOW_MODE\" \"$HOME\" \"$size\" \"$load\" > '{0}.part'\n\
+            "#!/bin/sh\nread -r size\nread -r rules\nread -r load\n\
+             printf '%s\\n' \"$MELLOW_MODE\" \"$HOME\" \"$size\" \"$rules\" \"$load\" > '{0}.part'\n\
              mv '{0}.part' '{0}'\nread -r close\n",
             log.display()
         ),
@@ -60,8 +60,9 @@ fn the_helper_gets_a_disposable_home_then_resize_and_load() -> Result<()> {
     let lines: Vec<_> = text.lines().collect();
     ensure!(lines[0] == mellow_surface::ladybird_protocol(false));
     ensure!(lines[2].contains("Resize"), "{text}");
+    ensure!(lines[3].contains("Rules"), "{text}");
     ensure!(
-        lines[3] == r#"{"Web":{"Load":"https://example.test/"}}"#,
+        lines[4] == r#"{"Web":{"Load":"https://example.test/"}}"#,
         "{text}"
     );
     let home = PathBuf::from(lines[1]);

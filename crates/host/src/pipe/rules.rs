@@ -201,22 +201,24 @@ pub(super) fn obtain(target: Target, settings: &Settings) -> Result<Files> {
     if let Some(installed) = INSTALLED.get() {
         return managed(target, installed);
     }
-    // A standalone engine test has no desktop session. Require all three
-    // values, with the same digest and library checks as a packaged helper.
-    #[cfg(debug_assertions)]
-    if let (Ok(sha256), Some(dir), Some(library)) = (
-        std::env::var("MELLOW_TEST_RULES"),
-        std::env::var_os(mellow_surface::RULES_DIR),
-        std::env::var_os(mellow_surface::LIBRARY),
-    ) {
-        let ready = Ready {
-            path: PathBuf::from(dir).join(format!("{sha256}.rules")),
-            sha256,
-            generation: 1,
-        };
-        return Files::from_ready(&ready, Path::new(&library));
+    // Standalone hosts (including the web tests) have no desktop session.
+    // Share an offline seed manager for this process only. The temporary
+    // store is locked until exit and reclaimed by the normal crash sweep.
+    static SEED: OnceLock<(Installed, TemporaryHome)> = OnceLock::new();
+    if SEED.get().is_none() {
+        let shipped = mellow_filters::shipped()?;
+        let home = TemporaryHome::new("Rules")?;
+        let manager = Manager::open_on_thread(home.path(), &shipped.lists)?;
+        manager.network(true, false);
+        let _ = SEED.set((
+            Installed {
+                manager,
+                library: shipped.library,
+            },
+            home,
+        ));
     }
-    bail!(UNAVAILABLE)
+    managed(target, &SEED.get().context(UNAVAILABLE)?.0)
 }
 
 #[derive(Default)]
