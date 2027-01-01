@@ -55,7 +55,6 @@
   {"kind":"fetch","url":"https://analytics.google.com/g/collect?a=adblocker_check","method":"HEAD"},
   {"kind":"script","url":"https://securepubads.g.doubleclick.net/pagead/managed/js/gpt/x/pubads_impl.js"},
   {"kind":"other","url":"https://securepubads.g.doubleclick.net/pagead/managed/dict/x/gpt"},
-  {"kind":"other","url":"https://ingest.promptwatch.com/event","method":"OPTIONS","source":"https://ingest.promptwatch.com/event"},
   {"kind":"fetch","url":"https://ingest.promptwatch.com/event","method":"POST"},
   {"kind":"fetch","url":"https://tagmanager.marktplaats.nl/x?x=x","method":"POST"},
   {"kind":"fetch","url":"https://pagead2.googlesyndication.com/ccm/collect?rcb=16&frm=0&apvc=1&tid=x&en=page_view&dl=x&x=x&rnd=x&navt=n&npa=1&ep.user_data_mode=x&_tu=CA&gtm=x&gcs=x&gcd=x&dma_cps=x&dma=1&tcfd=x&tag_exp=x&tft=x&tfd=x&tids=x&fmt=8","method":"POST"},

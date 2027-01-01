@@ -63,7 +63,6 @@
   {"kind":"image","url":"https://bat.bing.net/action/0?ti=x&Ver=2&mid=x&bo=5&pagetype=home&gc=EUR&event_id=x&en=Y&p=x&sw=800&sh=600&sc=24&nwd=1&evt=custom&asc=D&cdb=AQAQ&rn=x"},
   {"kind":"script","url":"https://scripts.clarity.ms/0.8.78/clarity.js"},
   {"kind":"image","url":"https://uct.service.usercentrics.eu/uct?v=2&sid=x&t=24&abv=&r=x&cb=x"},
-  {"kind":"other","url":"https://consent-api.service.consent.usercentrics.eu/consent/uw/3","method":"OPTIONS","source":"https://consent-api.service.consent.usercentrics.eu/consent/uw/3"},
   {"kind":"fetch","url":"https://consent-api.service.consent.usercentrics.eu/consent/uw/3","method":"POST"},
   {"kind":"script","url":"https://web.cmp.usercentrics.eu/ui/TvGdprCmpView.x.js"},
   {"kind":"script","url":"https://web.cmp.usercentrics.eu/ui/v/4.38.0/UcTcfCmpView.x.js"},

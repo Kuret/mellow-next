@@ -47,7 +47,6 @@
   {"kind":"script","url":"https://www.chip.de/ctf/assets/renderer/static/chunks/chunk--x.js"},
   {"kind":"script","url":"https://www.chip.de/ctf/assets/renderer/static/chunks/chunk-x_x.js"},
   {"kind":"script","url":"https://www.chip.de/ctf/assets/renderer/static/chunks/chunk-C-x.js"},
-  {"kind":"other","url":"https://sp.chip.de/com.snowplowanalytics.snowplow/tp2","method":"OPTIONS","source":"https://sp.chip.de/com.snowplowanalytics.snowplow/tp2"},
   {"kind":"fetch","url":"https://sp.chip.de/com.snowplowanalytics.snowplow/tp2","method":"POST"},
   {"kind":"fetch","url":"https://lds.bf-lds-production.aws.bfops.io:8000/api/v1/document/x_p1_x_x/latest"},
   {"kind":"style","url":"https://cdn.greenvideo.io/carousel/gfc.css"},
@@ -69,7 +68,6 @@
   {"kind":"fetch","url":"https://cmp.chip.de/wrapper/v2/x-data?hasCsp=true&accountId=x&env=prod&metadata=x&propertyId=x&scriptVersion=x&scriptType=x"},
   {"kind":"fetch","url":"https://cmp.chip.de/wrapper/v2/messages?hasCsp=true&env=prod&body=x&localState=null&metadata=x&nonKeyedLocalState=x&ch=x&scriptVersion=x&scriptType=x"},
   {"kind":"script","url":"https://cp.chip.de/chunks/cp-chunk-cmp-sourcepoint.x-x.js"},
-  {"kind":"other","url":"https://cmp.chip.de/wrapper/v2/x-data?hasCsp=true&env=prod&ch=x&scriptVersion=x&scriptType=x","method":"OPTIONS","source":"https://cmp.chip.de/wrapper/v2/x-data?hasCsp=true&env=prod&ch=x&scriptVersion=x&scriptType=x"},
   {"kind":"fetch","url":"https://cmp.chip.de/wrapper/v2/x-data?hasCsp=true&env=prod&ch=x&scriptVersion=x&scriptType=x","method":"POST"},
   {"kind":"frame","url":"https://cmp.chip.de/index.html?hasCsp=true&message_id=x&consentUUID=x&consent_origin=x&preload_message=true&version=x"},
   {"kind":"style","url":"https://cmp.chip.de/Notice.x.css","source":"https://cmp.chip.de/index.html?hasCsp=true&message_id=x&consentUUID=x&consent_origin=x&preload_message=true&version=x"},
@@ -79,7 +77,6 @@
   {"kind":"fetch","url":"https://cmp.chip.de/consent/tcfv2/x-list/categories?siteId=x&consentLanguage=x","source":"https://cmp.chip.de/index.html?hasCsp=true&message_id=x&consentUUID=x&consent_origin=x&preload_message=true&version=x"},
   {"kind":"fetch","url":"https://media-api-prod.greenvideo.io/api/v1/mixes/x/x?ncr=1&resolve=false"},
   {"kind":"fetch","url":"https://media-api-prod.greenvideo.io/api/v1/mixes/x/x?ncr=1&resolve=false&limit=50"},
-  {"kind":"other","url":"https://media-api-prod.greenvideo.io/api/v1/content/x","method":"OPTIONS","source":"https://media-api-prod.greenvideo.io/api/v1/content/x"},
   {"kind":"fetch","url":"https://media-api-prod.greenvideo.io/api/v1/content/x"}
  ]
 }

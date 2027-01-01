@@ -52,8 +52,6 @@
   {"kind":"font","url":"https://nomad.anwb.nl/fonts/ANWB-BerninaSans_7.woff2"},
   {"kind":"font","url":"https://nomad.anwb.nl/fonts/ANWB-ClanPro_6.woff2"},
   {"kind":"font","url":"https://nomad.anwb.nl/fonts/ANWB-BerninaSans_6.woff2"},
-  {"kind":"other","url":"https://api.anwb.nl/traffic/x-x/v1/incidents/x-x","method":"OPTIONS","source":"https://api.anwb.nl/traffic/x-x/v1/incidents/x-x"},
-  {"kind":"other","url":"https://api.anwb.nl/x-x/personal/v2/identity","method":"OPTIONS","source":"https://api.anwb.nl/x-x/personal/v2/identity"},
   {"kind":"script","url":"https://www.anwb.nl/_next/static/chunks/x-x_x.js"},
   {"kind":"script","url":"https://www.anwb.nl/_next/static/chunks/x_-x.js"},
   {"kind":"fetch","url":"https://api.anwb.nl/traffic/x-x/v1/incidents/x-x"},

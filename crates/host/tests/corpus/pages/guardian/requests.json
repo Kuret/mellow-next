@@ -65,7 +65,6 @@
   {"kind":"script","url":"https://assets.guim.co.uk/assets/DirectoryPageNav-island.client.web.x.js"},
   {"kind":"fetch","url":"https://ophan.theguardian.com/img/2?viewId=x&attentionMs=26"},
   {"kind":"fetch","url":"https://sourcepoint.theguardian.com/wrapper/v2/messages?hasCsp=true&env=prod&body=x&localState=null&metadata=x&nonKeyedLocalState=x&ch=x&scriptVersion=x&scriptType=x"},
-  {"kind":"other","url":"https://sourcepoint.theguardian.com/wrapper/v2/x-data?hasCsp=true&env=prod&ch=x&scriptVersion=x&scriptType=x","method":"OPTIONS","source":"https://sourcepoint.theguardian.com/wrapper/v2/x-data?hasCsp=true&env=prod&ch=x&scriptVersion=x&scriptType=x"},
   {"kind":"fetch","url":"https://sourcepoint.theguardian.com/wrapper/v2/x-data?hasCsp=true&env=prod&ch=x&scriptVersion=x&scriptType=x","method":"POST"},
   {"kind":"fetch","url":"https://ophan.theguardian.com/img/2?viewId=x&componentEvent=x"},
   {"kind":"frame","url":"https://sourcepoint.theguardian.com/index.html?hasCsp=true&message_id=x&consentUUID=x&consent_origin=x&preload_message=true&version=x"},

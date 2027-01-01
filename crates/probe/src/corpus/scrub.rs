@@ -15,6 +15,12 @@ const GONE: &str = "x";
 const MAX_URL: usize = 600;
 const MAX_ELEMENTS: usize = 4000;
 
+/// A preflight asks whether the real request may be sent. It comes from the
+/// browser, and blocking the real one is what counts.
+fn preflight(method: &str) -> bool {
+    method.eq_ignore_ascii_case("OPTIONS")
+}
+
 /// The recorder's output. It only ever exists in a temporary file.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -553,6 +559,9 @@ pub fn page(raw: &Raw) -> Result<(Page, String)> {
     // Where each raw request ended up. Dropped and repeated ones move others.
     let mut place = BTreeMap::new();
     for (i, request) in raw.requests.iter().enumerate() {
+        if preflight(&request.method) {
+            continue;
+        }
         let kind = kind_from(&request.kind).with_context(|| request.kind.clone())?;
         let Some(url) = address(kind, &request.url) else {
             continue;
@@ -617,6 +626,16 @@ pub fn again(page: &mut Page) -> Result<()> {
         if let Some(source) = &mut r.source {
             *source = address(Kind::Frame, source).with_context(gone)?;
         }
+    }
+    let mut place = Vec::new();
+    let mut kept = 0;
+    for r in &page.requests {
+        place.push(kept);
+        kept += usize::from(!preflight(&r.method));
+    }
+    page.requests.retain(|r| !preflight(&r.method));
+    for r in &mut page.requests {
+        r.via = r.via.map(|via| place[via]);
     }
     page.requests = link(&page.top, std::mem::take(&mut page.requests));
     page.valid()?;
@@ -852,9 +871,10 @@ mod tests {
           "requests":[
             {"kind":"document","url":"https://a.example/","method":"GET","source":null,"via":null},
             {"kind":"image","url":"data:image/png,x","method":"GET","source":null,"via":null},
+            {"kind":"other","url":"https://a.example/1","method":"OPTIONS","source":null,"via":null},
             {"kind":"image","url":"https://a.example/1","method":"GET","source":null,"via":null},
             {"kind":"image","url":"https://a.example/1","method":"GET","source":null,"via":null},
-            {"kind":"image","url":"https://b.example/2","method":"GET","source":null,"via":3}]}"#;
+            {"kind":"image","url":"https://b.example/2","method":"GET","source":null,"via":4}]}"#;
         let (page, _) = page(&serde_json::from_str(text).unwrap()).unwrap();
         assert_eq!(page.requests.len(), 3);
         assert_eq!(page.requests[2].via, Some(1));

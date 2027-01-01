@@ -83,7 +83,6 @@
   {"kind":"fetch","url":"https://graphdata.buienradar.nl/3.0/forecast/geo/RainHistoryForecast?lat=x&lon=x&language=nl"},
   {"kind":"fetch","url":"https://www.buienradar.nl/weer/x-x/nl/x?_rsc=x"},
   {"kind":"fetch","url":"https://login.dpgmedia.nl/ssosession"},
-  {"kind":"other","url":"https://sp.buienradar.nl/com.snowplowanalytics.snowplow/tp2","method":"OPTIONS","source":"https://sp.buienradar.nl/com.snowplowanalytics.snowplow/tp2"},
   {"kind":"fetch","url":"https://sp.buienradar.nl/com.snowplowanalytics.snowplow/tp2","method":"POST"},
   {"kind":"image","url":"https://processing-cdn.buienradar.nl/processing/nl/rain/forecast/runs/webm/x/x.png"},
   {"kind":"fetch","url":"https://www.buienradar.nl/weernieuws/artikel/weatherblog-x-x-x-x-x/buienradar?_rsc=x"},
@@ -92,7 +91,6 @@
   {"kind":"fetch","url":"https://www.buienradar.nl/weer/x-x/nl/x/x?_rsc=x"},
   {"kind":"fetch","url":"https://www.buienradar.nl/x-x-video/detail/x?_rsc=x"},
   {"kind":"fetch","url":"https://www.buienradar.nl/x-x-video/uitgelicht?_rsc=x"},
-  {"kind":"other","url":"https://c.dpgmedia.net/com.snowplowanalytics.snowplow/tp2","method":"OPTIONS","source":"https://c.dpgmedia.net/com.snowplowanalytics.snowplow/tp2"},
   {"kind":"fetch","url":"https://c.dpgmedia.net/com.snowplowanalytics.snowplow/tp2","method":"POST"}
  ]
 }

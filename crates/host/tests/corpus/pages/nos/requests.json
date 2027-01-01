@@ -51,7 +51,6 @@
   {"kind":"image","url":"https://images.cdn.nos.nl/1/b/7/7/8/d/x/x-x.webp"},
   {"kind":"image","url":"https://images.cdn.nos.nl/3/4/w/3/J/D/x/x-x.webp"},
   {"kind":"fetch","url":"https://x.ingest.sentry.io/api/x/envelope/?sentry_version=7&sentry_key=x&sentry_client=x","method":"POST"},
-  {"kind":"other","url":"https://topspin.npo.nl/web-event?p=x","method":"OPTIONS","source":"https://topspin.npo.nl/web-event?p=x"},
   {"kind":"ping","url":"https://nmonpoendpoint.2cnt.net/?vendor=at&cs_fpid=x","method":"POST"},
   {"kind":"fetch","url":"https://topspin.npo.nl/web-event?p=x","method":"POST"},
   {"kind":"script","url":"https://adcdn.ster.nl/script/nos.homepage.min.js"},

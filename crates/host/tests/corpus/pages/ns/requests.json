@@ -56,7 +56,6 @@
   {"kind":"script","url":"https://static-ns-nl-data.fep-p.cla.ns.nl/apps/nessie/cdn/24.4.0/webcomponents/p-x-.js"},
   {"kind":"script","url":"https://static-ns-nl-data.fep-p.cla.ns.nl/apps/nessie/cdn/24.4.0/webcomponents/p-B--Zewww.js"},
   {"kind":"fetch","url":"https://josiad.ns.nl/DG/x/rest/rpc/936?referer=x&bcsessionid=&bctempid=&overruleReferrer=&time=x&ts=x","method":"POST"},
-  {"kind":"other","url":"https://spdc.ns.nl/com.snowplowanalytics.snowplow/tp2","method":"OPTIONS","source":"https://spdc.ns.nl/com.snowplowanalytics.snowplow/tp2"},
   {"kind":"fetch","url":"https://spdc.ns.nl/com.snowplowanalytics.snowplow/tp2","method":"POST"},
   {"kind":"fetch","url":"https://static-ns-nl-data.fep-p.cla.ns.nl/apps/nessie/cdn/24.4.0/webcomponents/assets/icons/ticket.svg"},
   {"kind":"fetch","url":"https://static-ns-nl-data.fep-p.cla.ns.nl/apps/nessie/cdn/24.4.0/webcomponents/assets/icons/account.svg"},
@@ -85,9 +84,9 @@
   {"kind":"fetch","url":"https://siteintercept.qualtrics.com/WRSiteInterceptEngine/Asset.php?Module=x&Version=6&Q_InterceptID=x&x=x&Q_BrandTier="},
   {"kind":"fetch","url":"https://siteintercept.qualtrics.com/WRSiteInterceptEngine/?Q_Impress=x&Q_CID=x&Q_SIID=x&Q_ASID=x&x=x&r=x","method":"POST"},
   {"kind":"image","url":"https://siteintercept.qualtrics.com/WRQualtricsShared/Graphics/siteintercept/x.png"},
-  {"kind":"image","url":"https://siteintercept.qualtrics.com/static/q-siteintercept/~/img/x.png","via":79},
-  {"kind":"image","url":"https://siteintercept.qualtrics.com/static/q-siteintercept/x/img/x.png","via":80},
-  {"kind":"image","url":"https://siteintercept.qualtrics.com/static/q-siteintercept/.blob/x.png","via":81},
+  {"kind":"image","url":"https://siteintercept.qualtrics.com/static/q-siteintercept/~/img/x.png","via":78},
+  {"kind":"image","url":"https://siteintercept.qualtrics.com/static/q-siteintercept/x/img/x.png","via":79},
+  {"kind":"image","url":"https://siteintercept.qualtrics.com/static/q-siteintercept/.blob/x.png","via":80},
   {"kind":"fetch","url":"https://geolocation.onetrust.com/cookieconsentpub/v1/geo/location"},
   {"kind":"script","url":"https://cdn.cookielaw.org/scripttemplates/x.x.x/otBannerSdk.js"},
   {"kind":"fetch","url":"https://cdn.cookielaw.org/consent/x-x-x-x-x/x-x-x-x-x/nl.json"},
@@ -97,7 +96,6 @@
   {"kind":"fetch","url":"https://cdn.cookielaw.org/logos/static/x_x_logo.svg"},
   {"kind":"image","url":"https://cdn.cookielaw.org/logos/x-x-x-x-x/x-x-x-x-x/x-x-x-x-x/x_logo.png"},
   {"kind":"image","url":"https://cdn.cookielaw.org/logos/static/x_x_logo.svg"},
-  {"kind":"fetch","url":"https://api.eu.amplitude.com/2/httpapi","method":"POST"},
-  {"kind":"other","url":"https://api.eu.amplitude.com/2/httpapi","method":"OPTIONS","source":"https://api.eu.amplitude.com/2/httpapi"}
+  {"kind":"fetch","url":"https://api.eu.amplitude.com/2/httpapi","method":"POST"}
  ]
 }

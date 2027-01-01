@@ -16,5 +16,5 @@
 55 block image https://bat.bing.net/action/0?ti=x&Ver=2&mid=x&bo=5&pagetype=home&gc=EUR&event_id=x&en=Y&p=x&sw=800&sh=600&sc=24&nwd=1&evt=custom&asc=D&cdb=AQAQ&rn=x
 56 block script https://scripts.clarity.ms/0.8.78/clarity.js
 57 block image https://uct.service.usercentrics.eu/uct?v=2&sid=x&t=24&abv=&r=x&cb=x
-62 block image https://uct.service.usercentrics.eu/uct?v=2&sid=x&t=1&abv=&r=x&cb=x
-68 block fetch https://u.clarity.ms/collect
+61 block image https://uct.service.usercentrics.eu/uct?v=2&sid=x&t=1&abv=&r=x&cb=x
+67 block fetch https://u.clarity.ms/collect

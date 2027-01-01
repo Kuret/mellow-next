@@ -30,7 +30,6 @@
   {"kind":"fetch","url":"https://geolocation.onetrust.com/cookieconsentpub/v1/geo/location"},
   {"kind":"fetch","url":"https://www.speedtest.net/api/x-x?countryCode=x"},
   {"kind":"fetch","url":"https://www.speedtest.net/api/js/config-x?engine=js&limit=10&https_functional=true"},
-  {"kind":"other","url":"https://firebaseinstallations.googleapis.com/v1/projects/x-x/installations","method":"OPTIONS","source":"https://firebaseinstallations.googleapis.com/v1/projects/x-x/installations"},
   {"kind":"fetch","url":"https://firebaseinstallations.googleapis.com/v1/projects/x-x/installations","method":"POST"},
   {"kind":"script","url":"https://cdn.ziffstatic.com/jst/otBannerSdk.x.x.x.js"},
   {"kind":"fetch","url":"https://cdn.cookielaw.org/consent/x-x-x-x-x/x-x-x-x-x/en.json"},
@@ -42,7 +41,7 @@
   {"kind":"script","url":"https://www.googletagmanager.com/gtm.js?id=x"},
   {"kind":"script","url":"https://cdn.hadronid.net/hadron.js?url=x&ref=&_it=amazon&partner_id=x"},
   {"kind":"script","url":"https://cdn.id5-sync.com/api/1.0/id5-api.js"},
-  {"kind":"script","url":"https://tags.x.net/lt/c/16576/sync.min.js"},
+  {"kind":"script","url":"https://tags.crwdcntrl.net/lt/c/16576/sync.min.js"},
   {"kind":"fetch","url":"https://c.amazon-adsystem.com/x-x/x-x/x_x.js"},
   {"kind":"script","url":"https://securepubads.g.doubleclick.net/pagead/managed/js/gpt/x/pubads_impl.js"},
   {"kind":"other","url":"https://securepubads.g.doubleclick.net/pagead/managed/dict/x/gpt"},
@@ -54,15 +53,15 @@
   {"kind":"script","url":"https://www.googletagmanager.com/gtag/js?id=x&cx=c&gtm=x"},
   {"kind":"fetch","url":"https://analytics.id5-tech.io/v1/config/x-api-js/718"},
   {"kind":"fetch","url":"https://firebaseremoteconfig.googleapis.com/v1/projects/x-x/namespaces/firebase:fetch?key=x","method":"POST"},
-  {"kind":"other","url":"https://firebaseremoteconfig.googleapis.com/v1/projects/x-x/namespaces/firebase:fetch?key=x","method":"OPTIONS","source":"https://firebaseremoteconfig.googleapis.com/v1/projects/x-x/namespaces/firebase:fetch?key=x"},
   {"kind":"fetch","url":"https://www.speedtest.net/api/article-x?url=x"},
   {"kind":"fetch","url":"https://www.speedtest.net/places/fixed/48/3007/33860"},
   {"kind":"fetch","url":"https://www.speedtest.net/api/x-x?countryCode=x&amount=8"},
   {"kind":"image","url":"https://www.speedtest.net/s/images/speedtest/about/knowledge/x/header-x.jpg"},
-  {"kind":"fetch","url":"https://region1.google-analytics.com/measurement/conversion?random=x&cv=11&tid=x&fst=x&fmt=8&en=first_visit&gtm=x&gcs=x&gcd=x&dma_cps=x&dma=1&tcfd=x&tag_exp=x&u_w=800&u_h=600&url=x&gacid=x&hn=x&frm=0&tiba=x&npa=1&us_privacy=x&gdpr=1&gdpr_consent=x&pscdl=denied&uaa=x&uab=64&uafvl=x&uamb=0&uam=&uap=Linux&uapv=&uaw=0&_tu=x&rcb=17","method":"POST"},
-  {"kind":"fetch","url":"https://region1.google-analytics.com/measurement/conversion?random=x&cv=11&tid=x&fst=x&fmt=8&en=session_start&gtm=x&gcs=x&gcd=x&dma_cps=x&dma=1&tcfd=x&tag_exp=x&u_w=800&u_h=600&url=x&gacid=x&hn=x&frm=0&tiba=x&npa=1&us_privacy=x&gdpr=1&gdpr_consent=x&pscdl=denied&uaa=x&uab=64&uafvl=x&uamb=0&uam=&uap=Linux&uapv=&uaw=0&_tu=x&rcb=17","method":"POST"},
+  {"kind":"fetch","url":"https://region1.google-analytics.com/measurement/conversion?random=x&cv=11&tid=x&fst=x&fmt=8&en=first_visit&gtm=x&gcs=x&gcd=x&dma_cps=x&dma=1&tcfd=x&tag_exp=x&u_w=800&u_h=600&url=x&gacid=x&hn=x&frm=0&tiba=x&npa=1&us_privacy=x&gdpr=1&gdpr_consent=x&pscdl=denied&uaa=x&uab=64&uafvl=x&uamb=0&uam=&uap=Linux&uapv=&uaw=0&_tu=x&rcb=19","method":"POST"},
+  {"kind":"fetch","url":"https://region1.google-analytics.com/measurement/conversion?random=x&cv=11&tid=x&fst=x&fmt=8&en=session_start&gtm=x&gcs=x&gcd=x&dma_cps=x&dma=1&tcfd=x&tag_exp=x&u_w=800&u_h=600&url=x&gacid=x&hn=x&frm=0&tiba=x&npa=1&us_privacy=x&gdpr=1&gdpr_consent=x&pscdl=denied&uaa=x&uab=64&uafvl=x&uamb=0&uam=&uap=Linux&uapv=&uaw=0&_tu=x&rcb=19","method":"POST"},
   {"kind":"fetch","url":"https://region1.google-analytics.com/g/collect","method":"POST"},
-  {"kind":"fetch","url":"https://region1.google-analytics.com/g/collect?v=2&tid=x&gtm=x&_p=x&gcs=x&gcd=x&npa=1&dma_cps=x&dma=1&tcfd=x&_eu=x&cid=x&frm=0&gtm_up=1&ngs=1&pscdl=denied&rcb=17&sr=x&uaa=x&uab=64&uafvl=x&uam=&uamb=0&uap=Linux&uapv=&uaw=0&ul=en-us&gaf=2&tag_exp=x&sid=x&sct=1&seg=0&dl=x&dt=x&_tu=x&_s=2&tfd=x","method":"POST"},
-  {"kind":"fetch","url":"https://region1.google-analytics.com/g/collect?v=2&tid=x&gtm=x&_p=x&gcs=x&gcd=x&npa=1&dma_cps=x&dma=1&tcfd=x&_eu=x&ae=a&cid=x&frm=0&gtm_up=1&ngs=1&pscdl=denied&rcb=17&sr=x&uaa=x&uab=64&uafvl=x&uam=&uamb=0&uap=Linux&uapv=&uaw=0&ul=en-us&gaf=2&_s=3&tag_exp=x&sid=x&sct=1&seg=0&dl=x&dt=x&_tu=x&en=scroll&ep.gtm_container=x&ep.gtm_version=347&x=x&ep.zdConsent_gdprApplies=x&ep.zdConsent_consentGiven=x&epn.client_timestamp=x&ep.firebaseId=&epn.browserWidth=x&epn.browserHeight=900&ep.webCardLayoutOrderConfig=&epn.percent_scrolled=90&tfd=x","method":"POST"}
+  {"kind":"fetch","url":"https://region1.google-analytics.com/g/collect?v=2&tid=x&gtm=x&_p=x&gcs=x&gcd=x&npa=1&dma_cps=x&dma=1&tcfd=x&_eu=x&cid=x&frm=0&gtm_up=1&ngs=1&pscdl=denied&rcb=19&sr=x&uaa=x&uab=64&uafvl=x&uam=&uamb=0&uap=Linux&uapv=&uaw=0&ul=en-us&gaf=2&tag_exp=x&sid=x&sct=1&seg=0&dl=x&dt=x&_tu=x&_s=2&tfd=x","method":"POST"},
+  {"kind":"fetch","url":"https://region1.google-analytics.com/g/collect?v=2&tid=x&gtm=x&_p=x&gcs=x&gcd=x&npa=1&dma_cps=x&dma=1&tcfd=x&_eu=x&ae=a&cid=x&frm=0&gtm_up=1&ngs=1&pscdl=denied&rcb=19&sr=x&uaa=x&uab=64&uafvl=x&uam=&uamb=0&uap=Linux&uapv=&uaw=0&ul=en-us&gaf=2&_s=3&tag_exp=x&sid=x&sct=1&seg=0&dl=x&dt=x&_tu=x&en=scroll&ep.gtm_container=x&ep.gtm_version=347&x=x&ep.zdConsent_gdprApplies=x&ep.zdConsent_consentGiven=x&epn.client_timestamp=x&ep.firebaseId=&epn.browserWidth=x&epn.browserHeight=900&ep.webCardLayoutOrderConfig=&epn.percent_scrolled=90&tfd=x","method":"POST"},
+  {"kind":"fetch","url":"https://x.publishers.advertising.a2z.com/logevent/putRecords?encoded=x","method":"POST"}
  ]
 }
