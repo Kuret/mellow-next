@@ -1,0 +1,25 @@
+[workspace]
+
+[package]
+name = "mellow-gecko-blocker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mellow-blocking = { path = "../../crates/blocking" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+
+[patch.crates-io]
+rustc-hash = { path = "../../vendor/rustc-hash" }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+panic = "abort"
