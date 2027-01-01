@@ -23,6 +23,8 @@ const SETTLE_MS: u64 = 240;
 const SWIPE_SETTLE_MS: u64 = 680;
 const VERIFY_SCROLL_MS: u64 = 180;
 const CHOICE_MS: u64 = 200;
+/// A page that is busy for longer didn't show what it did with a key.
+const HEARD_MS: u64 = 900;
 /// A hand moves a little during a click. A drag goes further.
 const SLACK: u16 = 500;
 
@@ -48,6 +50,8 @@ pub struct Typed {
     /// Enter and Space can press the focused control.
     pub presses: bool,
     pub down: bool,
+    /// Writes something. It may only go where the leading page put it.
+    pub text: bool,
     /// An unfinished composition belongs to the leading pane alone.
     pub local: bool,
 }
@@ -87,6 +91,9 @@ pub enum Command {
 pub struct Instruction {
     pub pane: usize,
     pub command: Command,
+    /// The input is meant for the documents that gave this answer. If one of
+    /// them is gone, the helper drops it and says so.
+    pub answer: Option<NonZeroU32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -101,6 +108,8 @@ pub struct Stopped {
 pub struct Place {
     pub origin: u64,
     pub address: u64,
+    /// Another number for every document the pane has shown.
+    pub document: u64,
     /// Shows a current frame and can take input.
     pub ready: bool,
 }
@@ -130,11 +139,13 @@ struct Hop {
 }
 
 impl Found {
-    fn at(&self) -> Point {
-        self.hops
+    /// The point in the document that holds the frame at this depth. None if
+    /// it is scrolled out of sight there, or clipped by a frame.
+    fn through(&self, depth: usize) -> Option<Point> {
+        self.hops[depth..]
             .iter()
             .rev()
-            .fold(self.sample.at, |at, hop| hop.area.point(at))
+            .try_fold(self.sample.at, |at, hop| hop.area.shows(at))
     }
 
     fn area(&self) -> Area {
@@ -160,19 +171,10 @@ impl Found {
                 at: target.within,
                 area: Area::WHOLE,
                 target,
+                ..Sample::default()
             },
         }
     }
-}
-
-// The same checksum as in target.js, for a name both sides know.
-fn fingerprint(name: &str) -> [u32; 2] {
-    name.bytes().fold([2_166_136_261, 5381], |[a, b], c| {
-        [
-            (a ^ u32::from(c)).wrapping_mul(16_777_619),
-            b.wrapping_mul(33) ^ u32::from(c),
-        ]
-    })
 }
 
 /// A question to one pane, asked again in each frame on the way down.
@@ -182,6 +184,9 @@ struct Ask {
     since: u64,
     purpose: Purpose,
     hops: Vec<Hop>,
+    /// The control is known. This only checks that nothing lies over the
+    /// frames around it.
+    cover: Option<(Found, NonZeroU32)>,
 }
 
 #[derive(Clone, Debug)]
@@ -199,6 +204,13 @@ enum Task {
     },
     Choice(Arc<Found>),
     Sample(Point),
+    /// The leading page got this key. See what it did with it.
+    Heard {
+        since: u64,
+        page: Place,
+        found: Arc<Found>,
+        gesture: Gesture,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -287,12 +299,15 @@ struct Work {
     next: u64,
     /// Where the leader was when the user acted.
     page: Place,
+    /// The last answer about it in this pane.
+    answer: Option<NonZeroU32>,
     job: Job,
 }
 
 /// The control a pane holds down, and where the leader holds its own.
 #[derive(Clone, Copy, Debug)]
 struct Grip {
+    answer: NonZeroU32,
     area: Area,
     source: Area,
     /// Already in the state the click leads to, so nothing was sent.
@@ -319,10 +334,16 @@ struct Lane {
     asking: Option<(Ask, Work)>,
     grip: Option<Grip>,
     owed: Vec<(Place, Press)>,
-    wheel: Option<Point>,
+    wheel: Option<(Point, NonZeroU32)>,
     lost_field: bool,
     /// This pane got the last key that went down.
-    typing: bool,
+    typing: Option<NonZeroU32>,
+    /// The page and its count of keys, before it got the last one.
+    beat: Option<([u32; 2], u32)>,
+    /// The documents in front and in this pane at the last action.
+    step: Option<(u64, u64)>,
+    /// Recent input, in case its page turns out to be gone.
+    sent: VecDeque<(NonZeroU32, Work)>,
     missed: Option<Reason>,
 }
 
@@ -385,6 +406,12 @@ pub struct Replay {
     /// Where the last key went down, until the next question.
     key: Option<Arc<Found>>,
     sampled: bool,
+    /// Ask the leading pane nothing until then.
+    wait: u64,
+    /// One of the engines can't say safely which field has focus.
+    keys_stay: bool,
+    /// The last thing pressed in each pane was a link.
+    links: Vec<bool>,
 }
 
 type Out = Vec<Instruction>;
@@ -419,7 +446,25 @@ impl Replay {
             kept: None,
             key: None,
             sampled: false,
+            wait: 0,
+            keys_stay: false,
+            links: vec![false; count],
         })
+    }
+
+    /// A page wants a new window. True once if a link asked for it. Anything
+    /// else could be a form, and its address says nothing about what it sent.
+    pub fn followed_link(&mut self, pane: usize) -> bool {
+        self.links.get_mut(pane).is_some_and(std::mem::take)
+    }
+
+    /// Typing stays in the leading pane. Nobody else gets a key.
+    pub fn keep_keys(&mut self) {
+        self.keys_stay = true;
+    }
+
+    pub fn keeps_keys(&self) -> bool {
+        self.keys_stay
     }
 
     pub fn leader(&self) -> usize {
@@ -509,6 +554,7 @@ impl Replay {
                 out.push(Instruction {
                     pane,
                     command: Command::Cancel,
+                    answer: None,
                 });
             }
             lane.clear();
@@ -528,6 +574,7 @@ impl Replay {
         self.kept = None;
         self.key = None;
         self.sampled = false;
+        self.wait = 0;
     }
 
     /// Call when a pane shows a new document, or when its layout changes.
@@ -546,7 +593,8 @@ impl Replay {
             lane.queue.retain(|work| work.job.lasting());
             lane.wheel = None;
             lane.lost_field = false;
-            lane.typing = false;
+            lane.typing = None;
+            lane.beat = None;
             if reason == Reason::Page {
                 lane.grip = None;
                 lane.missed = None;
@@ -567,7 +615,18 @@ impl Replay {
             .into_iter()
             .chain(std::mem::take(&mut self.queue))
             .collect::<Vec<_>>();
-        for (_, task) in pending {
+        self.wait = 0;
+        for (now, task) in pending {
+            if let Task::Heard {
+                page,
+                found,
+                gesture,
+                ..
+            } = task
+            {
+                self.heard(now, page, found, gesture, reason == Reason::Page, None);
+                continue;
+            }
             // Text keeps its order on the next page. A click doesn't mean
             // the same thing there.
             if let Task::Point(
@@ -588,6 +647,7 @@ impl Replay {
             out.push(Instruction {
                 pane: self.leader,
                 command: Command::Cancel,
+                answer: None,
             });
             for pane in self.followers() {
                 out.extend(self.let_go(pane));
@@ -601,6 +661,7 @@ impl Replay {
         (!grip.idle).then_some(Instruction {
             pane,
             command: Command::Cancel,
+            answer: None,
         })
     }
 
@@ -637,7 +698,54 @@ impl Replay {
         Instruction {
             pane,
             command: Command::Deliver(gesture),
+            answer: None,
         }
+    }
+
+    /// Input for another pane, for the page that gave this answer only.
+    fn pass(&self, pane: usize, at: Point, action: Action, answer: NonZeroU32) -> Instruction {
+        Instruction {
+            pane,
+            command: Command::Deliver(Gesture { at, action }),
+            answer: Some(answer),
+        }
+    }
+
+    /// The helper held this input back, because its page is no longer there.
+    pub fn dropped(&mut self, now: u64, pane: usize, answer: NonZeroU32) -> Out {
+        let mut out = Vec::new();
+        if self.stopped.is_some() || pane == self.leader || pane >= self.count {
+            return out;
+        }
+        let lane = &mut self.lanes[pane];
+        lane.grip.take_if(|grip| grip.answer == answer);
+        lane.typing.take_if(|id| *id == answer);
+        lane.beat = None;
+        let Some(i) = lane.sent.iter().position(|(id, _)| *id == answer) else {
+            return out;
+        };
+        let (_, mut work) = lane.sent.remove(i).unwrap();
+        match &mut work.job {
+            // A consent page can replace itself just before the click.
+            Job::Press(press) if press.found.sample.target.is(Target::CONSENT) => {
+                press.clicked |= self
+                    .held
+                    .as_ref()
+                    .is_none_or(|held| held.number != press.number);
+                self.failed(now, pane, work, Reason::Page, &mut out);
+            }
+            _ => lane.missed = Some(Reason::Page),
+        }
+        out
+    }
+
+    fn sent(&mut self, pane: usize, answer: NonZeroU32, work: &Work) {
+        let lane = &mut self.lanes[pane];
+        lane.step = Some((work.page.document, lane.place.document));
+        if lane.sent.len() >= 8 {
+            lane.sent.pop_front();
+        }
+        lane.sent.push_back((answer, work.clone()));
     }
 
     /// Submit only genuine local inputs from the selected pane. The app
@@ -766,7 +874,7 @@ impl Replay {
             sample: Sample {
                 at: Point::default(),
                 area: Area::WHOLE,
-                target: Target::default(),
+                ..Sample::default()
             },
         };
         self.queue.push_back((
@@ -781,7 +889,10 @@ impl Replay {
     }
 
     fn share(&mut self, now: u64, job: impl Fn(usize) -> Job) {
-        let page = self.lanes[self.leader].place;
+        self.share_from(now, self.lanes[self.leader].place, job);
+    }
+
+    fn share_from(&mut self, now: u64, page: Place, job: impl Fn(usize) -> Job) {
         for pane in self.followers() {
             let job = job(pane);
             let queue = &mut self.lanes[pane].queue;
@@ -815,6 +926,7 @@ impl Replay {
                 entered: now,
                 next: now,
                 page,
+                answer: None,
                 job,
             });
         }
@@ -857,6 +969,9 @@ impl Replay {
             }
             let (_, task) = self.asking.take().unwrap();
             self.unanswered(now, task, Reason::Timeout, out);
+        }
+        if now < self.wait {
+            return;
         }
         while self.asking.is_none() {
             let Some((_, task)) = self.queue.pop_front() else {
@@ -952,6 +1067,11 @@ impl Replay {
                     Some(purpose) => (purpose, gesture.at),
                     None => return,
                 },
+                // Without an answer to trust, a key is for this page alone.
+                Action::Typed(_) | Action::Navigation(_) if self.keys_stay => {
+                    out.push(self.deliver(self.leader, *gesture));
+                    return;
+                }
                 Action::Typed(typed) if typed.local => {
                     out.push(self.deliver(self.leader, *gesture));
                     return;
@@ -1003,12 +1123,14 @@ impl Replay {
                 (Purpose::Choice, found.sample.at)
             }
             Task::Sample(at) => (Purpose::SampleField, *at),
+            Task::Heard { gesture, .. } => (Purpose::Keyboard, gesture.at),
         };
         let ask = Ask {
             id: self.next_id(),
             since: now,
             purpose,
             hops,
+            cover: None,
         };
         out.push(question(self.leader, &ask, purpose, at, expected));
         self.asking = Some((ask, task));
@@ -1019,7 +1141,7 @@ impl Replay {
         held.moved |= at.x.abs_diff(held.at.x) > SLACK || at.y.abs_diff(held.at.y) > SLACK;
         let (from, touch, moved, local) = (held.at, held.touch, held.moved, held.local);
         out.push(if touch {
-            slide(self.leader, from, at, false)
+            slide(self.leader, from, at, false, None)
         } else {
             self.deliver(
                 self.leader,
@@ -1037,7 +1159,7 @@ impl Replay {
     fn release(&mut self, now: u64, at: Point, out: &mut Out) {
         let Some(held) = self.held.take() else { return };
         out.push(if held.touch {
-            slide(self.leader, held.at, at, true)
+            slide(self.leader, held.at, at, true, None)
         } else {
             self.deliver(
                 self.leader,
@@ -1084,6 +1206,7 @@ impl Replay {
                 entered: now,
                 next: now,
                 page,
+                answer: None,
                 job: Job::Release(to),
             });
         }
@@ -1099,6 +1222,9 @@ impl Replay {
     ) {
         self.presses = self.presses.wrapping_add(1);
         let number = self.presses;
+        self.links[self.leader] = found
+            .as_ref()
+            .is_some_and(|found| link(&found.sample.target));
         out.push(self.deliver(self.leader, gesture));
         self.key = None;
         self.hover = None;
@@ -1172,7 +1298,48 @@ impl Replay {
                 }
             }
             Task::Sample(_) => self.kept = Some(reason),
+            Task::Heard {
+                page,
+                found,
+                gesture,
+                ..
+            } => self.heard(now, page, found, gesture, reason == Reason::Page, None),
         }
+    }
+
+    /// Pass a key on once the leading page has handled it. Text only goes to
+    /// the others if it landed in the field that was asked about.
+    fn heard(
+        &mut self,
+        now: u64,
+        page: Place,
+        found: Arc<Found>,
+        gesture: Gesture,
+        gone: bool,
+        after: Option<&Found>,
+    ) {
+        let text = matches!(gesture.action, Action::Typed(typed) if typed.text);
+        let stayed = after.is_some_and(|after| {
+            let (was, is) = (&found.sample, &after.sample);
+            path(&found.hops) == path(&after.hops)
+                && was.page == is.page
+                && was.target.keys == is.target.keys
+        });
+        let private = after.is_some_and(|after| after.sample.target.is(Target::SECRET));
+        if text && (!stayed || private) || !text && after.is_none() && !gone {
+            self.key = None;
+            if private {
+                self.kept = Some(Reason::Sensitive);
+            }
+            for pane in self.followers() {
+                self.lanes[pane].missed = Some(Reason::Focus);
+            }
+            return;
+        }
+        self.share_from(now, page, |_| Job::Type {
+            found: found.clone(),
+            gesture,
+        });
     }
 
     pub fn answer(&mut self, now: u64, pane: usize, reply: Reply) -> Out {
@@ -1236,6 +1403,32 @@ impl Replay {
         });
         let target = &found.sample.target;
         match task {
+            Task::Heard {
+                since,
+                page,
+                found: before,
+                gesture,
+            } => {
+                let (was, is) = (&before.sample, &found.sample);
+                let same = was.page == is.page && path(&before.hops) == path(&found.hops);
+                if same && was.beat == is.beat && now.saturating_sub(since) < HEARD_MS {
+                    // Still in the queue of a busy page. Every later answer
+                    // would be about the time before it, too.
+                    self.wait = now.saturating_add(8);
+                    self.queue.push_front((
+                        now,
+                        Task::Heard {
+                            since,
+                            page,
+                            found: before,
+                            gesture,
+                        },
+                    ));
+                } else {
+                    let after = (!same || was.beat != is.beat).then(|| found.clone());
+                    self.heard(now, page, before, gesture, false, after.as_deref());
+                }
+            }
             Task::Point(gesture) => match gesture.action {
                 Action::Motion => {
                     self.lanes.iter_mut().for_each(|lane| {
@@ -1247,6 +1440,10 @@ impl Replay {
                 // password, or on the button that would send one.
                 Action::Press if target.is(Target::SECRET) || target.is(Target::GUARD) => {
                     out.extend(self.stop(self.leader, Reason::Sensitive));
+                }
+                // Equal rows. Another page could mean any of them.
+                Action::Press if target.is(Target::TWIN) => {
+                    self.hold(now, gesture, None, false, out);
                 }
                 Action::Press => {
                     let select = target.is(Target::SELECT);
@@ -1293,7 +1490,7 @@ impl Replay {
                         action: Action::Press,
                     },
                 ));
-                out.push(slide(self.leader, at, to, false));
+                out.push(slide(self.leader, at, to, false, None));
                 self.held = Some(Held {
                     number: self.presses,
                     at,
@@ -1333,6 +1530,7 @@ impl Replay {
                         entered: now,
                         next: now,
                         page,
+                        answer: None,
                         job: Job::Align {
                             found: found.clone(),
                             horizontal,
@@ -1364,6 +1562,7 @@ impl Replay {
                         reveal: false,
                         expected: Some(target.clone()),
                     }),
+                    answer: None,
                 });
                 self.sampled = true;
                 self.kept = None;
@@ -1378,10 +1577,14 @@ impl Replay {
             Action::Typed(typed) => (typed.submits, typed.presses, typed.down),
             _ => (false, false, true),
         };
-        // Enter would send the form, just like its button.
-        if submits && target.is(Target::GUARD) {
+        // Enter would send the form, just like its button. So would Space on
+        // the button itself.
+        if target.is(Target::GUARD) && (submits || presses && down && target.is(Target::ACTS)) {
             out.extend(self.stop(self.leader, Reason::Sensitive));
             return;
+        }
+        if presses && down {
+            self.links[self.leader] = link(target);
         }
         out.push(self.deliver(self.leader, gesture));
         self.key = down.then(|| found.clone());
@@ -1390,6 +1593,12 @@ impl Replay {
             return;
         }
         self.kept = None;
+        if target.is(Target::TWIN) {
+            for pane in self.followers() {
+                self.lanes[pane].missed = Some(Reason::Control);
+            }
+            return;
+        }
         if target.is(Target::SELECT)
             && !matches!(gesture.action, Action::Navigation(Key::Tab | Key::BackTab))
         {
@@ -1419,6 +1628,19 @@ impl Replay {
                 again: true,
             });
         }
+        // A key that comes up only follows the one that went down.
+        if down && !target.unfocused() {
+            self.queue.push_front((
+                now,
+                Task::Heard {
+                    since: now,
+                    page: self.lanes[self.leader].place,
+                    found,
+                    gesture,
+                },
+            ));
+            return;
+        }
         self.share(now, |_| Job::Type {
             found: found.clone(),
             gesture,
@@ -1438,7 +1660,18 @@ impl Replay {
             let lead = self.lanes[self.leader].place;
             let lane = &mut self.lanes[pane];
             let here = lane.place;
-            let allowed = |page: Place| here.ready && here.origin == page.origin;
+            let step = lane.step;
+            // The same site isn't the same page. Nor is the next step of a
+            // form at the same address, while this pane still shows the last.
+            let allowed = |page: Place, exact: bool| {
+                here.ready
+                    && here.origin == page.origin
+                    && (!exact
+                        || here.address == page.address
+                            && !step.is_some_and(|(lead, own)| {
+                                lead != page.document && own == here.document
+                            }))
+            };
             lane.owed.retain(|(_, press)| {
                 let keep = now < press.until;
                 if !keep {
@@ -1446,16 +1679,15 @@ impl Replay {
                 }
                 keep
             });
-            if let Some(i) = lane
-                .owed
-                .iter()
-                .position(|(page, press)| now >= press.next && allowed(*page))
-            {
+            if let Some(i) = lane.owed.iter().position(|(page, press)| {
+                now >= press.next && allowed(*page, !press.found.sample.target.is(Target::CONSENT))
+            }) {
                 let (page, press) = lane.owed.remove(i);
                 let work = Work {
                     entered: now,
                     next: now,
                     page,
+                    answer: None,
                     job: Job::Press(press),
                 };
                 self.ask(now, pane, work, out);
@@ -1477,7 +1709,14 @@ impl Replay {
                     continue;
                 }
             }
-            if !allowed(work.page) {
+            let exact = match &work.job {
+                Job::Press(press) => !press.found.sample.target.is(Target::CONSENT),
+                Job::Type { .. } | Job::Choose(_) | Job::Pan { .. } | Job::Sample(_) => true,
+                _ => false,
+            };
+            // Letting go never waits. The helper knows if the page is gone.
+            let free = matches!(work.job, Job::Release(_) | Job::Drag(_));
+            if !free && !allowed(work.page, exact) {
                 if !work.job.lasting() {
                     lane.queue.pop_front();
                     continue;
@@ -1499,49 +1738,32 @@ impl Replay {
                 Job::Drag(at) => {
                     if let Some(grip) = lane.grip.filter(|grip| !grip.idle) {
                         out.push(if grip.touch {
-                            slide(pane, grip.start(), at, false)
+                            slide(pane, grip.start(), at, false, Some(grip.answer))
                         } else {
-                            self.deliver(
-                                pane,
-                                Gesture {
-                                    at: grip.source.carry(at, grip.area),
-                                    action: Action::Motion,
-                                },
-                            )
+                            let at = grip.source.carry(at, grip.area);
+                            self.pass(pane, at, Action::Motion, grip.answer)
                         });
                     }
                 }
                 Job::Release(at) => {
                     if let Some(grip) = lane.grip.take().filter(|grip| !grip.idle) {
                         out.push(if grip.touch {
-                            slide(pane, grip.start(), at, true)
+                            slide(pane, grip.start(), at, true, Some(grip.answer))
                         } else {
-                            let source = grip.source.carry(at, grip.area);
-                            self.deliver(
-                                pane,
-                                Gesture {
-                                    at: source,
-                                    action: Action::Release,
-                                },
-                            )
+                            let at = grip.source.carry(at, grip.area);
+                            self.pass(pane, at, Action::Release, grip.answer)
                         });
                     }
                 }
                 Job::Wheel { dx, dy, .. } if lane.wheel.is_some() => {
-                    let at = lane.wheel.unwrap();
-                    out.push(self.deliver(
-                        pane,
-                        Gesture {
-                            at,
-                            action: Action::Wheel { dx, dy },
-                        },
-                    ));
+                    let (at, answer) = lane.wheel.unwrap();
+                    out.push(self.pass(pane, at, Action::Wheel { dx, dy }, answer));
                 }
                 // The key is already down in the right field. Letting it go
                 // needs no second look.
-                Job::Type { gesture, .. } if lane.typing && released(gesture.action) => {
-                    lane.typing = false;
-                    out.push(self.deliver(pane, gesture));
+                Job::Type { gesture, .. } if lane.typing.is_some() && released(gesture.action) => {
+                    let answer = lane.typing.take().unwrap();
+                    out.push(self.pass(pane, gesture.at, gesture.action, answer));
                 }
                 _ => self.ask(now, pane, work, out),
             }
@@ -1554,6 +1776,7 @@ impl Replay {
             since: now,
             purpose: work.job.goal().expect("a job with a target").1,
             hops: Vec::new(),
+            cover: None,
         };
         out.push(search(pane, &ask, &work.job));
         self.lanes[pane].asking = Some((ask, work));
@@ -1561,7 +1784,34 @@ impl Replay {
 
     fn matched(&mut self, now: u64, pane: usize, reply: Reply, out: &mut Out) {
         let (mut ask, mut work) = self.lanes[pane].asking.take().unwrap();
+        let answer = ask.id;
+        work.answer = Some(answer);
         let depth = ask.hops.len();
+        if let Some((found, control)) = ask.cover.take() {
+            // The topmost thing at that point has to be the same frame.
+            let Reply::Frame {
+                frame,
+                area,
+                target,
+                ..
+            } = reply
+            else {
+                return self.failed(now, pane, work, Reason::Layout, out);
+            };
+            if frame != found.hops[depth].frame {
+                return self.failed(now, pane, work, Reason::Layout, out);
+            }
+            ask.hops.push(Hop {
+                frame,
+                area,
+                target,
+            });
+            if depth + 1 < found.hops.len() {
+                ask.id = self.next_id();
+                return self.uncover(pane, ask, work, found, control, out);
+            }
+            return self.act(pane, work, found, control, out);
+        }
         let wanted = work.job.goal().unwrap().0.hops.len();
         let sample = match reply {
             Reply::Frame {
@@ -1587,7 +1837,7 @@ impl Replay {
             },
         };
         let found = Found {
-            hops: ask.hops,
+            hops: std::mem::take(&mut ask.hops),
             sample,
         };
         // The renderer compares origins too. Neither side alone decides
@@ -1603,44 +1853,90 @@ impl Replay {
             Job::Type { gesture, .. } => {
                 have.is(Target::SECRET)
                     || have.is(Target::GUARD)
-                        && matches!(gesture.action, Action::Typed(typed) if typed.submits)
+                        && matches!(gesture.action, Action::Typed(typed)
+                            if typed.submits || typed.presses && have.is(Target::ACTS))
             }
             _ => false,
         };
         if private {
             return self.failed(now, pane, work, Reason::Sensitive, out);
         }
-        let at = found.at();
+        // A busy page can still have the last key in its queue. What has
+        // focus now is then not where the next one would go.
+        if matches!(work.job, Job::Type { .. })
+            && self.lanes[pane].beat == Some((found.sample.page, found.sample.beat))
+        {
+            if now.saturating_sub(work.entered) < FIELD_MS {
+                work.next = now.saturating_add(12);
+                self.lanes[pane].queue.push_front(work);
+            } else {
+                self.lanes[pane].beat = None;
+                self.failed(now, pane, work, Reason::Timeout, out);
+            }
+            return;
+        }
+        // Nothing outside the page or its frames may get a click that was
+        // meant for a control inside one.
+        let points = matches!(
+            work.job,
+            Job::Press(_) | Job::Pan { .. } | Job::Wheel { .. } | Job::Hover(_)
+        );
+        if points && found.through(0).is_none() {
+            return self.failed(now, pane, work, Reason::Layout, out);
+        }
+        if !found.hops.is_empty() && matches!(work.job, Job::Press(_) | Job::Pan { .. }) {
+            let next = Ask {
+                id: self.next_id(),
+                since: now,
+                purpose: Purpose::Cover,
+                hops: Vec::new(),
+                cover: None,
+            };
+            return self.uncover(pane, next, work, found, answer, out);
+        }
+        self.act(pane, work, found, answer, out);
+    }
+
+    /// Ask the next document on the way down what it shows at the point.
+    fn uncover(
+        &mut self,
+        pane: usize,
+        mut ask: Ask,
+        work: Work,
+        found: Found,
+        control: NonZeroU32,
+        out: &mut Out,
+    ) {
+        let at = found.through(ask.hops.len()).unwrap_or_default();
+        out.push(question(pane, &ask, Purpose::Cover, at, None));
+        ask.cover = Some((found, control));
+        self.lanes[pane].asking = Some((ask, work));
+    }
+
+    fn act(
+        &mut self,
+        pane: usize,
+        mut work: Work,
+        found: Found,
+        answer: NonZeroU32,
+        out: &mut Out,
+    ) {
+        let at = found.through(0).unwrap_or_default();
+        let record = work.clone();
         match &mut work.job {
-            Job::Hover(_) => out.push(self.deliver(
-                pane,
-                Gesture {
-                    at,
-                    action: Action::Motion,
-                },
-            )),
+            Job::Hover(_) => out.push(self.pass(pane, at, Action::Motion, answer)),
             Job::Press(press) => {
                 let (want, have) = (&press.found.sample.target, &found.sample.target);
                 // This pane may already show the result of the click.
                 let idle = want.state != [0; 2] && have.state != [0; 2] && want.state != have.state;
+                self.links[pane] = !idle && link(&found.sample.target);
                 if !idle {
-                    out.push(self.deliver(
-                        pane,
-                        Gesture {
-                            at,
-                            action: Action::Press,
-                        },
-                    ));
+                    self.sent(pane, answer, &record);
+                    out.push(self.pass(pane, at, Action::Press, answer));
                 }
                 if press.clicked {
                     if !idle {
-                        out.push(self.deliver(
-                            pane,
-                            Gesture {
-                                at,
-                                action: Action::Release,
-                            },
-                        ));
+                        out.push(self.pass(pane, at, Action::Release, answer));
                     }
                 } else {
                     // Map the point where the leader pressed onto the exact
@@ -1651,10 +1947,12 @@ impl Replay {
                         .filter(|held| held.number == press.number)
                         .map_or_else(|| press.found.area(), |held| held.area);
                     let mut area = found.area();
-                    let moved = source.carry(press.found.at(), area);
+                    let pressed = press.found.through(0).unwrap_or_default();
+                    let moved = source.carry(pressed, area);
                     area.0[0] += i32::from(at.x) - i32::from(moved.x);
                     area.0[1] += i32::from(at.y) - i32::from(moved.y);
                     self.lanes[pane].grip = Some(Grip {
+                        answer,
                         area,
                         source,
                         idle,
@@ -1669,14 +1967,9 @@ impl Replay {
                 self.joined(pane);
             }
             Job::Wheel { dx, dy, .. } => {
-                self.lanes[pane].wheel = Some(at);
-                out.push(self.deliver(
-                    pane,
-                    Gesture {
-                        at,
-                        action: Action::Wheel { dx: *dx, dy: *dy },
-                    },
-                ));
+                self.lanes[pane].wheel = Some((at, answer));
+                let action = Action::Wheel { dx: *dx, dy: *dy };
+                out.push(self.pass(pane, at, action, answer));
             }
             Job::Type {
                 found: want,
@@ -1685,30 +1978,35 @@ impl Replay {
                 let (want, have) = (want.sample.target.state, found.sample.target.state);
                 let toggles = matches!(gesture.action, Action::Typed(typed) if typed.presses);
                 let idle = toggles && want != [0; 2] && have != [0; 2] && want != have;
-                if !idle {
-                    out.push(self.deliver(pane, Gesture { at, ..*gesture }));
+                let down = !idle && !released(gesture.action);
+                if toggles && down {
+                    self.links[pane] = link(&found.sample.target);
                 }
-                self.lanes[pane].typing = !idle && !released(gesture.action);
-                self.lanes[pane].lost_field = false;
+                if !idle {
+                    self.sent(pane, answer, &record);
+                    out.push(self.pass(pane, at, gesture.action, answer));
+                }
+                let lane = &mut self.lanes[pane];
+                lane.typing = down.then_some(answer);
+                // Loose keys for the page itself leave no trace to wait for.
+                lane.beat = (down && !found.sample.target.unfocused())
+                    .then_some((found.sample.page, found.sample.beat));
+                lane.lost_field = false;
                 self.joined(pane);
             }
             Job::Pan {
                 from, to, release, ..
             } => {
-                out.push(self.deliver(
-                    pane,
-                    Gesture {
-                        at,
-                        action: Action::Press,
-                    },
-                ));
+                self.sent(pane, answer, &record);
+                out.push(self.pass(pane, at, Action::Press, answer));
                 let grip = Grip {
+                    answer,
                     area: found.area(),
                     source: Area([from.x.into(), from.y.into(), 0, 0]),
                     idle: false,
                     touch: true,
                 };
-                out.push(slide(pane, *from, *to, *release));
+                out.push(slide(pane, *from, *to, *release, Some(answer)));
                 if !*release {
                     self.lanes[pane].grip = Some(grip);
                 }
@@ -1727,6 +2025,7 @@ impl Replay {
                         reveal: false,
                         expected: Some(found.sample.target.clone()),
                     }),
+                    answer: None,
                 });
                 self.joined(pane);
             }
@@ -1762,6 +2061,10 @@ impl Replay {
                     }
                 }
                 let target = &press.found.sample.target;
+                // Empty space. A click there does nothing, here or anywhere.
+                if target.is(Target::STILL) {
+                    return;
+                }
                 if target.is(Target::LABELLED) && reason != Reason::Sensitive && now < press.until {
                     press.next = now.saturating_add(RETRY_MS);
                     press.tries += 1;
@@ -1774,7 +2077,7 @@ impl Replay {
                 }
             }
             Job::Type { .. } => {
-                lane.typing = false;
+                lane.typing = None;
                 let wait = if lane.lost_field || reason == Reason::Sensitive {
                     0
                 } else {
@@ -1798,11 +2101,15 @@ impl Replay {
             }
             Job::Wheel { found, dx, dy } => {
                 // No such list here. Let the page under the same point take
-                // it. The correction afterwards lines up what it can.
-                let at = found.at();
-                lane.wheel = Some(at);
-                let action = Action::Wheel { dx: *dx, dy: *dy };
-                out.push(self.deliver(pane, Gesture { at, action }));
+                // it. The correction afterwards lines up what it can. Another
+                // site gets nothing.
+                if matches!(reason, Reason::Control | Reason::Layout)
+                    && let (Some(at), Some(answer)) = (found.through(0), work.answer)
+                {
+                    lane.wheel = Some((at, answer));
+                    let action = Action::Wheel { dx: *dx, dy: *dy };
+                    out.push(self.pass(pane, at, action, answer));
+                }
             }
             Job::Sample(_) => lane.missed = Some(reason),
             Job::Hover(_)
@@ -1812,6 +2119,11 @@ impl Replay {
             | Job::Release(_) => {}
         }
     }
+}
+
+/// Leads to an address of its own, and isn't the button of a form.
+fn link(target: &Target) -> bool {
+    target.keys[5] != [0; 2] && !target.is(Target::ACTS)
 }
 
 fn released(action: Action) -> bool {
@@ -1839,6 +2151,7 @@ fn question(
             reveal: false,
             expected,
         }),
+        answer: None,
     }
 }
 
@@ -1851,10 +2164,6 @@ fn search(pane: usize, ask: &Ask, job: &Job) -> Instruction {
         Some(hop) => (Purpose::Frame, &hop.target),
         None => (purpose, &found.sample.target),
     };
-    let mut expected = target.clone();
-    if !matches!(purpose, Purpose::Press) {
-        expected.nest.clear();
-    }
     Instruction {
         pane,
         command: Command::Inspect(Probe {
@@ -1863,14 +2172,22 @@ fn search(pane: usize, ask: &Ask, job: &Job) -> Instruction {
             purpose,
             frame: path(&ask.hops),
             reveal,
-            expected: Some(expected),
+            expected: Some(target.clone()),
         }),
+        answer: None,
     }
 }
 
-fn slide(pane: usize, from: Point, to: Point, release: bool) -> Instruction {
+fn slide(
+    pane: usize,
+    from: Point,
+    to: Point,
+    release: bool,
+    answer: Option<NonZeroU32>,
+) -> Instruction {
     Instruction {
         pane,
         command: Command::Slide { from, to, release },
+        answer,
     }
 }

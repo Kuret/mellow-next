@@ -49,32 +49,42 @@ pub struct ScrollAnchor {
     pub viewport: u16,
 }
 
-/// A named element around the pointer, and the point's place inside it.
+/// The part of the page that one of several equal controls belongs to, such
+/// as its row: how many levels up it is, and a checksum of what it says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Nest {
+pub struct Row {
+    pub up: u8,
     pub key: [u32; 2],
-    pub at: Point,
+}
+
+/// The checksum that target.js makes of a name. Zero means no name.
+pub fn fingerprint(name: &str) -> [u32; 2] {
+    name.encode_utf16()
+        .fold([2_166_136_261, 5381], |[a, b], c| {
+            [
+                (a ^ u32::from(c)).wrapping_mul(16_777_619),
+                b.wrapping_mul(33) ^ u32::from(c),
+            ]
+        })
 }
 
 /// What the leading engine saw under the pointer. Every clue is a separate
-/// checksum, so a peer can weigh the ones that still hold. They detect
-/// unintended differences. Never use them as a security boundary.
+/// checksum. Kind, label and destination all have to hold before a peer
+/// counts as the same control.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
     pub origin: [u32; 2],
     /// Kind, id, test id, name, label, destination and place in the tree.
     pub keys: [[u32; 2]; 7],
-    /// Position among equal controls, and how many there are.
-    pub nth: [u16; 2],
     pub spot: Point,
     pub within: Point,
     /// A switch, disclosure or the selected option.
     pub state: [u32; 2],
     pub flags: u8,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub nest: Vec<Nest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<Row>,
     /// Signed for right-to-left horizontal scroll containers.
     pub offset: i16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,6 +99,12 @@ impl Target {
     pub const CONSENT: u8 = 4;
     pub const SELECT: u8 = 8;
     pub const LABELLED: u8 = 16;
+    /// A button. Space and Enter press it while it has focus.
+    pub const ACTS: u8 = 32;
+    /// Nothing on the page tells this control from another one.
+    pub const TWIN: u8 = 64;
+    /// Text or empty space.
+    pub const STILL: u8 = 128;
 
     pub fn is(&self, flag: u8) -> bool {
         self.flags & flag != 0
@@ -118,6 +134,8 @@ pub enum Purpose {
     Viewport,
     // Locate the frame that holds the control, one level at a time.
     Frame,
+    // See which frame is on top at a point, before a click goes there.
+    Cover,
     // Read and apply the selected option of a drop-down list.
     Choice,
     Choose,
@@ -130,14 +148,13 @@ pub enum Purpose {
     PanY,
 }
 
-/// The place of a frame in its parent. The size only tells apart frames
-/// that their parent doesn't list, such as those in a shadow tree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// One frame below a page. The helper that answered gives out the number,
+/// for the document its own engine says is inside that element. A page
+/// can't choose or guess what it stands for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FrameRef {
-    pub index: u16,
-    pub width: u16,
-    pub height: u16,
+    pub id: u32,
 }
 
 pub const MAX_FRAMES: usize = 4;
@@ -148,8 +165,8 @@ pub struct Probe {
     pub id: NonZeroU32,
     pub at: Point,
     pub purpose: Purpose,
-    /// Empty for the page itself. A helper asks every frame below it
-    /// otherwise, and only the one this path names answers.
+    /// Empty for the page itself. Otherwise the helper asks only the frame
+    /// at the end of this path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub frame: Vec<FrameRef>,
     /// Scroll a frame into view on the way to a control inside it.
@@ -179,13 +196,14 @@ impl Area {
         ])
     }
 
-    fn point(self, at: Point) -> Point {
+    /// A point inside this area, in the coordinates around it. None if it is
+    /// out of sight there.
+    fn shows(self, at: Point) -> Option<Point> {
         let Self([x, y, ..]) = self.outward(Self([at.x.into(), at.y.into(), 0, 0]));
-        let fit = |v: i32| v.clamp(0, u16::MAX.into()) as u16;
-        Point {
-            x: fit(x),
-            y: fit(y),
-        }
+        Some(Point {
+            x: x.try_into().ok()?,
+            y: y.try_into().ok()?,
+        })
     }
 
     /// The same part of another box. A drag keeps to the control it began
@@ -203,12 +221,17 @@ impl Area {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sample {
     pub at: Point,
     pub area: Area,
     pub target: Target,
+    /// A random mark for this document alone, and how many keys it has had.
+    #[serde(default)]
+    pub page: [u32; 2],
+    #[serde(default)]
+    pub beat: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,11 +313,23 @@ impl Reply {
     }
 }
 
-/// A frame that isn't the one in question answers `null`, which is no reply.
 /// The same fixed DOM routine runs in Chromium, Gecko and the mobile adapters.
 pub const TARGET_SCRIPT: &str = include_str!("target.js");
 
+/// Prepares a world that the page's scripts can't reach. It keeps what it
+/// has seen of its document until that document goes away.
+pub fn world_script() -> String {
+    format!(
+        "{{{TARGET_SCRIPT}\nconst memory = {{frames: true}};\nglobalThis.mellowAsk = (probe) => JSON.stringify(mellowTarget(document, probe, undefined, memory));\nglobalThis.mellowFrame = () => memory.frame;}}"
+    )
+}
+
 impl Probe {
+    /// For a world of our own, where [`world_script`] ran once before.
+    pub fn call(&self) -> String {
+        format!("mellowAsk({})", self.json())
+    }
+
     /// This expression is built locally from typed data. No script, URL,
     /// selector or text from a caller is inserted into JavaScript.
     pub fn expression(&self) -> String {
