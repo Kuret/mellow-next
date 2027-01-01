@@ -25,7 +25,9 @@ use page::Page;
 use std::{cell::RefCell, rc::Rc};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, io,
+    env,
+    io::{self, Write},
+    os::fd::AsFd,
     path::PathBuf,
     thread,
     time::Duration,
@@ -60,10 +62,23 @@ impl Output {
         if CLOSING.get() {
             return;
         }
-        if (ProfileReply { id: self.0, packet })
-            .write(&mut io::stdout().lock())
-            .is_err()
-        {
+        let mut out = io::stdout().lock();
+        let private = matches!(
+            packet,
+            Some(Packet::Forms(mellow_surface::forms::Event::Values { .. }))
+        );
+        let reply = ProfileReply { id: self.0, packet };
+        // Standard output keeps its last write in a buffer. A login goes
+        // around it, still in order and under the same lock.
+        let sent = if private {
+            out.flush()
+                .and_then(|()| out.as_fd().try_clone_to_owned())
+                .map_err(Into::into)
+                .and_then(|pipe| reply.write(&mut std::fs::File::from(pipe)))
+        } else {
+            reply.write(&mut out)
+        };
+        if sent.is_err() {
             // The profile supervisor and its display are gone.
             std::process::exit(1);
         }
