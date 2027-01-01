@@ -88,7 +88,7 @@ fn read<T: serde::de::DeserializeOwned>(input: &mut impl Read) -> Result<T> {
     input.read_exact(&mut size)?;
     let len = u32::from_le_bytes(size) as usize;
     ensure!(len <= MAX_HEADER, "Oversized form header.");
-    let mut bytes = vec![0; len];
+    let mut bytes = zeroize::Zeroizing::new(vec![0; len]);
     input.read_exact(&mut bytes)?;
     serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("Invalid form header."))
 }

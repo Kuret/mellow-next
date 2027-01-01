@@ -27,7 +27,7 @@ use process::Process;
 pub use profile::SiteData;
 use std::{
     collections::VecDeque,
-    io::{BufReader, BufWriter, Read, Write},
+    io::{BufWriter, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -1197,7 +1197,7 @@ fn serve(
     let frames = thread::Builder::new()
         .name(format!("{label}-frames"))
         .spawn(move || {
-            let mut incoming = BufReader::new(output);
+            let mut incoming = mellow_surface::forms::Reader::new(output);
             while let Ok(packet) = Packet::read(&mut incoming) {
                 if frame_target.stop.load(Ordering::Acquire) {
                     break;

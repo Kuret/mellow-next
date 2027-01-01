@@ -1019,7 +1019,7 @@ impl Hub {
     }
 
     fn receive(&self, input: impl Read, wake: SyncSender<()>) -> Result<()> {
-        let mut reader = BufReader::new(input);
+        let mut reader = mellow_surface::forms::Reader::new(input);
         while !self.stop.load(Ordering::Acquire) {
             let Some(ProfileReply { id, mut packet }) = ProfileReply::read(&mut reader)? else {
                 *self.last_heartbeat.lock().unwrap() = Some(Instant::now());

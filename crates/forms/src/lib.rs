@@ -2,6 +2,8 @@
 //! account identity stay in the shell, bound to the route and generation.
 #![forbid(unsafe_code)]
 
+mod reader;
+pub use reader::Reader;
 mod secret;
 mod wire;
 pub use secret::{MAX_VALUE, Secret};
