@@ -86,6 +86,7 @@ fn still_reviewed(base: &Model, now: &Model, named: &BTreeSet<Id>) -> bool {
     let Model {
         global,
         filters,
+        password_accounts,
         essentials,
         spaces,
         space_order,
@@ -97,6 +98,7 @@ fn still_reviewed(base: &Model, now: &Model, named: &BTreeSet<Id>) -> bool {
     (
         global,
         filters,
+        password_accounts,
         essentials,
         spaces,
         space_order,
@@ -106,6 +108,7 @@ fn still_reviewed(base: &Model, now: &Model, named: &BTreeSet<Id>) -> bool {
     ) == (
         &now.global,
         &now.filters,
+        &now.password_accounts,
         &now.essentials,
         &now.spaces,
         &now.space_order,
@@ -127,6 +130,19 @@ fn still_reviewed(base: &Model, now: &Model, named: &BTreeSet<Id>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changed_password_directory_requires_a_new_review() {
+        use mellow_model::{PasswordEdit, PasswordSelector};
+        let base = Model::default();
+        let mut now = base.clone();
+        let account = PasswordEdit::Account {
+            id: Id::new_v4(),
+            prior: None,
+            selector: Some(PasswordSelector { name: None }),
+        };
+        now.apply(Id::new_v4(), &Command::Password(account)).unwrap();
+        assert!(!still_reviewed(&base, &now, &BTreeSet::new()));
+    }
     #[test]
     fn changed_filters_require_a_new_review() {
         let base = Model::default();
