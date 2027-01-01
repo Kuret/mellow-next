@@ -96,9 +96,24 @@ fn main() {
     if target.flavor == Flavor::Ladybird {
         let text = ladybird_text(target, &sources);
         println!(
-            "ladybird_export={:?} text_bytes={}",
+            "ladybird_export={:?} text_bytes={} lines={}",
             start.elapsed(),
-            text.len()
+            text.len(),
+            text.lines().count()
+        );
+        // LibFetch builds and serializes a fresh FilterSet at each start.
+        let mut times = Vec::new();
+        for _ in 0..7 {
+            let start = Instant::now();
+            let mut filters = adblock::lists::FilterSet::new(false);
+            filters.add_filter_list(text.clone(), Default::default());
+            let engine = adblock::Engine::new_with_filter_set(filters);
+            black_box(engine.serialize());
+            times.push(start.elapsed());
+        }
+        println!(
+            "ladybird_filter_compile_median={:?}",
+            percentile(&mut times, 50)
         );
     }
     let path = env::temp_dir().join(format!("mellow-budget-{}.rules", std::process::id()));
