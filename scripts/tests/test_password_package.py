@@ -62,6 +62,28 @@ class LocalPackages(unittest.TestCase):
         self.assertTrue(args[-1].is_file())
         return json.dumps(self.metadata(*self.built[-1]))
 
+    def test_owner_downloads_have_only_the_checked_helper_and_its_notice(self):
+        for system in ("linux", "windows"):
+            passwords.personal_connector(self.root, system, self.protocol)
+        with ZipFile(self.root / passwords.CONNECTORS["windows"]) as archive:
+            self.assertEqual(archive.namelist(), ["mellow-passwords.exe", passwords.NOTICE])
+            passwords.check_zip(archive, self.protocol)
+        with tarfile.open(self.root / passwords.CONNECTORS["linux"]) as archive:
+            self.assertEqual(archive.getnames(), ["mellow-passwords", passwords.NOTICE])
+            self.assertTrue(archive.getmember("mellow-passwords").mode & 0o100)
+            self.assertEqual(archive.extractfile("mellow-passwords").read(), self.marker)
+            self.assertEqual(archive.extractfile(passwords.NOTICE).read(), self.notice)
+
+    def test_private_connectors_are_opt_in_and_never_part_of_a_release(self):
+        os.environ.clear()
+        for system, name in passwords.CONNECTORS.items():
+            passwords.personal_connector(self.root, system, self.protocol)
+            self.assertFalse((self.root / name).exists())
+        os.environ.update(MELLOW_WITH_PASSWORDS="1", MELLOW_RELEASE_CHANNEL="preview")
+        with self.assertRaises(ValueError):
+            passwords.personal_connector(self.root, "windows", self.protocol)
+        self.assertFalse(self.built)
+
     def test_native_layout_and_go_target(self):
         for system in ("linux", "darwin"):
             for arch in ("amd64", "arm64"):

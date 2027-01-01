@@ -8,7 +8,9 @@ import re
 import shutil
 import stat
 import subprocess
+import tarfile
 import tempfile
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -104,6 +106,29 @@ def stage(root, system, arch, *, desktop=None):
     shutil.copyfile(SOURCE / "NOTICES.txt", notice)
     verify(path, notice.read_bytes(), desktop, system, arch)
     return {p.relative_to(root).as_posix(): p for p in (path, notice)}
+
+
+CONNECTORS = {
+    "windows": "Mellow-Next-1Password-Windows-x64.zip",
+    "linux": "Mellow-Next-1Password-Linux-x64.tar.gz",
+}
+
+
+def personal_connector(folder, system, desktop):
+    """Offer the local helper separately on the owner-only download page."""
+    if not enabled():
+        return
+    archive = folder / CONNECTORS[system]
+    with tempfile.TemporaryDirectory() as work:
+        files = stage(Path(work), system, "amd64", desktop=desktop)
+        if system == "windows":
+            with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED, compresslevel=4) as output:
+                for name, path in files.items():
+                    output.write(path, name)
+        else:
+            with tarfile.open(archive, "x:gz", compresslevel=4) as output:
+                for name, path in files.items():
+                    output.add(path, arcname=name)
 
 
 class Archive:
