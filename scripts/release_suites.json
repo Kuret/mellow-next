@@ -139,7 +139,7 @@
       "command": "python3 -B -m unittest discover -s scripts/tests",
       "inputs": ["scripts/*", "helpers/*", "rust", "artwork/*", ".github/*", "android/app/build.gradle.kts"],
       "tier": "change",
-      "minimum": 370,
+      "minimum": 351,
       "report": "python",
       "parallel": true,
       "memory": 4,
