@@ -629,6 +629,16 @@ test("origin changes veto a stale operation even with an affirmative guard", () 
   assert.equal(name.reads + pass.reads + name.writes.length + pass.writes.length, 0);
 });
 
+test("masked codes, payment challenges and weak substring matches are not logins", () => {
+  for (const attrs of [
+    { type: "password", name: "otp" }, { type: "password", name: "verification-code" },
+    { type: "password", name: "CardSecurityCode" }, { name: "securityCode" },
+    { name: "notPresent" }, { name: "hotProduct" }, { name: "loginSearch" },
+    { type: "password", name: "recovery-code" }, { name: "card_cvc", autocomplete: "one-time-code" },
+    { name: "securityCode", autocomplete: "cc-csc" },
+  ]) assert.deepEqual(roles(form(input(attrs))), [], JSON.stringify(attrs));
+});
+
 test("page names cannot override document or form primitives", () => {
   const field = password();
   const { api, target, doc, group } = action(field);

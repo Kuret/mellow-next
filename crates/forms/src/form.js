@@ -119,9 +119,12 @@ function mellowForms(doc) {
         !["", "on", "off", "username", "email", "current-password", "new-password",
           "one-time-code"].includes(hint)) return null;
 
+    const code = tokens.some(word => /^(?:[th]?otp|2fa|mfa)(?:code|[0-9]+)?$/.test(word)) ||
+      /twofactor|onetime|authenticator|verificationcode|verificatiecode|bestatigungscode|验证码|驗證碼/.test(key);
     let role;
     if (type === "password") {
-      if (hint === "username" || hint === "email" || hint === "one-time-code") return null;
+      if (hint === "username" || hint === "email" || hint === "one-time-code" || code ||
+          /recoverycode|securitycode|herstelcode/.test(key)) return null;
       if (hint === "current-password") role = "CurrentPassword";
       else if (/confirm|repeat|again|herhaal|herhalen|bevestig|wiederhol|bestatig|repet|erneut/.test(key))
         role = "Confirmation";
@@ -132,7 +135,7 @@ function mellowForms(doc) {
       else role = "Password";
     } else if (hint === "current-password" || hint === "new-password") return null;
     else if (hint === "username") role = "Username";
-    else if (hint === "one-time-code" || /otp|2fa|mfa|twofactor|onetime|authenticator|verificationcode|verificatiecode|bestatigungscode|securitycode|验证码|驗證碼/.test(key))
+    else if (hint === "one-time-code" || code)
       role = "Code";
     else if (type === "email" || hint === "email" || /email|mailadres|username|userid|gebruikersnaam|benutzername|nomdutilisateur|nombredeusuario|login/.test(key))
       role = "Username";
