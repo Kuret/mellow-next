@@ -37,6 +37,32 @@ for file in "$library" bin/mellow-ladybird libexec/ladybird-render; do
 done
 printf 'LibWeb %s -> %s\n' "$old_id" "$new_id"
 
+mkdir "$work/profile"
+cargo test --locked -p mellow-host --features ladybird-profiles --test web --no-run --message-format=json >"$work/build.json"
+testbin=$(jq -er 'select(.target.name=="web" and .executable)|.executable' "$work/build.json")
+test -x "$testbin"
+trial() {
+    local stage=$1 helper=$2
+    shift 2
+    timeout -k 2s 90s bwrap --die-with-parent --new-session --unshare-all --clearenv \
+        --setenv PATH /usr/bin --setenv LANG C.UTF-8 --setenv HOME /tmp --setenv XDG_RUNTIME_DIR /tmp --setenv TMPDIR /tmp \
+        --setenv MELLOW_LADYBIRD "$helper" --setenv MELLOW_LADYBIRD_UPGRADE "$stage" \
+        --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
+        --ro-bind "$PWD/helpers/ladybird/fonts.conf" /etc/fonts/fonts.conf --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
+        --ro-bind /etc/hosts /etc/hosts --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf \
+        --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm \
+        --ro-bind "$testbin" /test \
+        --bind "$work/profile" /tmp/profile-upgrade "$@" --chdir /tmp -- \
+        /test --ignored --nocapture --exact ladybird_profiles::ladybird_snapshot_upgrade 2>&1 | tee "$work/$stage.log"
+    grep -Fq 'test result: ok. 1 passed' "$work/$stage.log"
+}
+mounts=()
+for sub in bin lib libexec share vcpkg_installed/x64-linux-dynamic/lib; do
+    mounts+=(--ro-bind "$build/$sub" "$build/$sub")
+done
+trial prior "$build/bin/mellow-ladybird" "${mounts[@]}"
+trial current /ladybird/bin/mellow-ladybird --ro-bind "$kit/runtime/ladybird" /ladybird
+
 # The window check must run from the verified kit, including
 # its patched runner and sandbox, without any build tree paths.
 python3 -B scripts/ladybird-site-smoke.py --kit "$kit"

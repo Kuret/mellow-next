@@ -375,6 +375,43 @@ fn history_page(profile: &mut SiteData, url: &str) -> Result<Tab> {
 }
 
 #[test]
+#[ignore = "Requires the previous snapshot and the downloaded Ladybird lab"]
+fn ladybird_snapshot_upgrade() -> Result<()> {
+    use mellow_model::Id;
+    use mellow_sites::Store;
+
+    // Each stage has its own loopback namespace. Reuse the port to keep the origin.
+    let site = Site::at_port(String::new(), 17682)?;
+    let dir = std::path::Path::new("/tmp/profile-upgrade");
+    let record = dir.join("profile.json");
+    let page = |profile: &mut SiteData, path: &str| {
+        history_page(profile, &format!("{}/{path}", site.origin))
+    };
+    let stage = env::var("MELLOW_LADYBIRD_UPGRADE")?;
+    if stage == "prior" {
+        let owner = Id::new_v4();
+        let store = Store::reserve(dir, owner)?;
+        let mut profile = SiteData::saved(store.clone());
+        page(&mut profile, "write-filter")?.title("blocked hidden unmarked")?;
+        page(&mut profile, "write-saved")?.title("Ready cookie local page index cache worker")?;
+        drop(profile.retire());
+        serde_json::to_writer(std::fs::File::create_new(record)?, &(owner, store.id()))?;
+        return Ok(());
+    }
+
+    ensure!(stage == "current");
+    let (owner, id): (Id, Id) = serde_json::from_slice(&std::fs::read(record)?)?;
+    let mut profile = SiteData::saved(Store::recorded(dir, owner, id)?);
+    page(&mut profile, "read-filter")?.title("blocked hidden unmarked")?;
+    page(&mut profile, "read-state")?.title("Ready cookie local - index cache worker")?;
+
+    let mut isolated = SiteData::restricted(Some(Store::reserve(dir, Id::new_v4())?));
+    page(&mut isolated, "read-filter")?.title("loaded visible unmarked")?;
+    page(&mut isolated, "read-state")?.title("Ready guest - - - - -")?;
+    Ok(())
+}
+
+#[test]
 #[ignore = "Requires the offline Ladybird profile helper"]
 fn ladybird_viewport_return() -> Result<()> {
     let mut profile = SiteData::default();

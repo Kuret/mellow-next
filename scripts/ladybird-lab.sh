@@ -119,7 +119,7 @@ run_checks() {
     local feature=$1 suite=$2 testbin
     local helper=mellow-ladybird
     local validate=0
-    local -a options=() overlay=() tests=(ladybird_ --skip graphics::ladybird_animation)
+    local -a options=() overlay=() tests=(ladybird_ --skip graphics::ladybird_animation --skip ladybird_snapshot_upgrade)
     if [[ ${3:-} == frames || ${3:-} == textures ]]; then
         # The CPU and memory samples must only include this helper tree.
         tests=(--exact graphics::ladybird_animation)
