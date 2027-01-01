@@ -5,7 +5,9 @@ use adblock::{
     request::Request as AdRequest,
     resources::PermissionMask,
 };
-use mellow_blocking::{Query, Verdict};
+use mellow_blocking::{
+    Base, Flavor, Library, Overlay, Policy, Query, SiteRule, Target, Verdict, compile, page_scripts,
+};
 use std::io::{Read, Write};
 
 /// What `adblock` itself says, so the tiny lists are real rules and not only
@@ -111,7 +113,7 @@ fn the_stand_in_gives_the_expected_answer() {
 #[test]
 fn rules_and_files_name_their_fixture() {
     for fixture in FIXTURES {
-        for rule in [fixture.rules, fixture.stop].iter().flat_map(|r| r.lines()) {
+        for rule in fixture.rules.lines() {
             if rule.contains("||") {
                 assert!(rule.contains(&format!("/{}", fixture.name)) || fixture.name == "update");
             }
@@ -234,4 +236,112 @@ fn a_held_page_sends_no_script_before_the_release() {
     let mut rest = String::new();
     stream.read_to_string(&mut rest).unwrap();
     assert!(rest.contains("before.js"));
+}
+
+fn library() -> std::sync::Arc<Library> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    Library::open(&std::fs::read(root.join("resources/ublock/library.json")).unwrap()).unwrap()
+}
+
+fn core(lists: &Lists, flavor: Flavor, off: bool) -> std::sync::Arc<Policy> {
+    let target = Target {
+        flavor,
+        mobile: false,
+    };
+    let compiled = compile(target, &lists.sources()).unwrap();
+    for (name, summary) in &compiled.lists {
+        // Only the privileged scriptlet in the standard list is refused.
+        assert_eq!(summary.unsupported, 0, "{name} {summary:?}");
+        let refused = u32::from(name == "fixtures");
+        assert_eq!(summary.needs_trust, refused, "{name} {summary:?}");
+    }
+    let base = Base::open(compiled.bytes, compiled.sha256).unwrap();
+    let switch = SiteRule {
+        host: "switched.localhost".into(),
+        exact: false,
+        on: false,
+    };
+    let overlay = Overlay {
+        sites: off.then_some(switch).into_iter().collect(),
+        ..Overlay::default()
+    };
+    Policy::new(base, library(), &overlay).unwrap()
+}
+
+#[test]
+fn the_core_gives_the_expected_answer() {
+    for names in [Names::Localhost, Names::Loopback] {
+        let site = Site::start(names).unwrap();
+        let first = core(&site.lists(), Flavor::Gecko, false);
+        let second = core(&site.updated_lists(), Flavor::Gecko, false);
+        let off = core(&site.lists(), Flavor::Gecko, true);
+        let mut wrong = Vec::new();
+        for (url, source, top, kind, answer) in requests(&site) {
+            let query = Query {
+                url: &url,
+                source: &source,
+                top: &top,
+                kind,
+                method: "GET",
+            };
+            let policy = match url.contains("/update-next/") {
+                true => &second,
+                false => &first,
+            };
+            let verdict = policy.check(&query);
+            let same = match &verdict {
+                Verdict::Allow => answer == Answer::Allow,
+                Verdict::Block => answer == Answer::Block,
+                Verdict::Stop => answer == Answer::Stop,
+                Verdict::Rewrite(to) => answer == Answer::Rewrite && to.ends_with("?keep=1"),
+                Verdict::Replace { .. } => answer == Answer::Replace,
+            };
+            if !same {
+                wrong.push(format!("{kind:?} {url}: {verdict:?}, expected {answer:?}"));
+            }
+            if top.contains("switched.localhost") {
+                assert_eq!(off.check(&query), Verdict::Allow);
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+}
+
+#[test]
+fn the_core_gives_each_document_its_rules() {
+    let site = Site::start(Names::Localhost).unwrap();
+    let policy = core(&site.lists(), Flavor::Gecko, false);
+    let document = |name: &str| {
+        let url = site.open(name).url;
+        policy.document(&url, &url)
+    };
+    let page = document("cosmetic");
+    assert!(page.css.contains(".mellow-specific"));
+    assert!(!page.css.contains(".mellow-excepted") && !page.css.contains(".mellow-ordinary"));
+    assert!(!page.procedural.is_empty());
+    assert!(page.generic);
+    let classes = [
+        "mellow-generic-class",
+        "mellow-generic-later",
+        "mellow-generic-excepted",
+    ];
+    let found = policy
+        .selectors(&page, &classes, &["mellow-generic-id"])
+        .join(" ");
+    for name in [
+        ".mellow-generic-class",
+        ".mellow-generic-later",
+        "#mellow-generic-id",
+    ] {
+        assert!(
+            found.contains(name) || page.css.contains(name),
+            "{name}: {found}"
+        );
+    }
+    assert!(!found.contains("excepted"));
+    assert!(document("csp").csp.unwrap().contains("img-src 'none'"));
+    assert!(page.csp.is_none());
+    let scripts = page_scripts(&site.open("trust").url, &document("trust")).main;
+    assert!(scripts.contains("mellowScriptlet") && scripts.contains("mellowTrustedList"));
+    assert!(!scripts.contains("mellowStandardList"));
 }

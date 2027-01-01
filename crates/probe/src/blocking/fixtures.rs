@@ -303,7 +303,7 @@ pub const FIXTURES: &[Fixture] = &[
     Fixture {
         name: "csp",
         html: include_str!("pages/csp.html"),
-        rules: "||{page}^*/csp/$document,csp=img-src 'none'",
+        rules: "||{page}^*/csp/$csp=img-src 'none'",
         parts: &[seen("policy", "loaded", "refused")],
         ..BASE
     },
@@ -425,12 +425,13 @@ pub const FIXTURES: &[Fixture] = &[
         ],
         ..BASE
     },
-    // Nothing may reach the server, not even a connection for this host.
+    // Nothing may reach the server, not even a connection for this host. Only
+    // a rule for a whole host, or one with $document, can stop a page.
     Fixture {
         name: "stop",
         role: Role::Stop,
         html: include_str!("pages/plain.html"),
-        stop: "||{stop}^*/stop/",
+        stop: "||{stop}^*/stop/$document",
         parts: &[request(
             "page",
             Kind::Document,
