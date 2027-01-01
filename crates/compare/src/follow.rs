@@ -64,35 +64,71 @@ fn personal(name: &str) -> bool {
         )
 }
 
+/// What an address does as soon as it is opened.
+const ACTS: &[&str] = &[
+    "callback",
+    "oauth",
+    "oauth2",
+    "sso",
+    "saml",
+    "logout",
+    "signout",
+    "signoff",
+    "signed",
+    "logoff",
+    "verify",
+    "verification",
+    "confirm",
+    "confirmation",
+    "accept",
+    "approve",
+    "activate",
+    "activation",
+    "reset",
+    "magic",
+    "invite",
+    "invitation",
+    "unsubscribe",
+    "optout",
+    "delete",
+    "remove",
+    "cancel",
+    "addtocart",
+    "uitloggen",
+    "afmelden",
+    "uitschrijven",
+    "bevestigen",
+    "verwijderen",
+    "abmelden",
+    "ausloggen",
+    "bestatigen",
+    "loschen",
+];
+
+/// "?action=logout", "?add-to-cart=7" and "?delete".
+fn commands(query: &str) -> bool {
+    const ASKS: &[&str] = &[
+        "action", "act", "do", "op", "cmd", "command", "task", "mode", "method", "event",
+    ];
+    let joined = |text: &str| text.to_ascii_lowercase().replace(['-', '_', '+'], "");
+    query.split(['&', ';']).any(|item| {
+        let (name, value) = item.split_once('=').unwrap_or((item, ""));
+        let (name, value) = (joined(name), joined(value));
+        ACTS.contains(&&*name)
+            || ASKS.contains(&&*name) && ACTS.iter().any(|word| value.starts_with(word))
+    })
+}
+
 /// A page that acts as soon as it opens, or that a mail sent once. A long
 /// headline with such a word in it is only a headline.
 fn acting(path: &str) -> bool {
-    const WORDS: &[&str] = &[
-        "callback",
-        "oauth",
-        "oauth2",
-        "sso",
-        "saml",
-        "logout",
-        "signout",
-        "signoff",
-        "signed",
-        "logoff",
-        "verify",
-        "confirm",
-        "activate",
-        "reset",
-        "magic",
-        "invite",
-        "invitation",
-        "unsubscribe",
-        "delete",
-        "remove",
-        "cancel",
-    ];
+    /// Words that hardly ever are in a headline without being the headline.
+    const LEAVES: &[&str] = &["unsubscribe", "logout", "signout", "optout"];
     // What often comes before a name that works once, such as /join/x7Kq2.
     const DOORS: &[&str] = &[
-        "accept",
+        "l",
+        "link",
+        "go",
         "join",
         "login",
         "signin",
@@ -103,12 +139,20 @@ fn acting(path: &str) -> bool {
         "t",
         "password",
         "passwords",
-        "approve",
         "share",
         "welcome",
     ];
+    const CARTS: &[&str] = &[
+        "cart",
+        "basket",
+        "bag",
+        "winkelwagen",
+        "warenkorb",
+        "wishlist",
+    ];
     let parts = path.split(['/', '.']).filter(|part| !part.is_empty());
     let mut door = false;
+    let mut cart = false;
     for part in parts {
         // A parameter that is part of the path, such as ;jsessionid=.
         let mut named = part.split(';');
@@ -120,7 +164,10 @@ fn acting(path: &str) -> bool {
         let words = lower.split(['-', '_']).collect::<Vec<_>>();
         let joined = words.concat();
         if words.len() <= 2
-            && (words.iter().any(|word| WORDS.contains(word)) || WORDS.contains(&&*joined))
+            && (words.iter().any(|word| ACTS.contains(word)) || ACTS.contains(&&*joined))
+            || words.len() <= 4 && words.iter().any(|word| LEAVES.contains(word))
+            || ACTS.contains(&&*joined)
+            || cart && words[0] == "add"
         {
             return true;
         }
@@ -128,6 +175,7 @@ fn acting(path: &str) -> bool {
             return true;
         }
         door = DOORS.contains(&&*joined);
+        cart = CARTS.contains(&&*joined);
     }
     false
 }
@@ -168,7 +216,12 @@ fn repeatable(url: &str) -> Option<String> {
     let path = page.split_once("://").map_or(page, |(_, rest)| rest);
     let path = path.split_once('/').map_or("", |(_, path)| path);
     let route = fragment.trim_start_matches('!').split('?').next().unwrap();
-    if named(query) || named(fragment) || acting(path) || route.starts_with('/') && acting(route) {
+    if named(query)
+        || named(fragment)
+        || commands(query)
+        || acting(path)
+        || route.starts_with('/') && acting(route)
+    {
         return None;
     }
     // Only a route is part of the page. Anything else stays here.

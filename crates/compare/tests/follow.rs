@@ -160,6 +160,16 @@ fn an_address_that_works_once_is_never_loaded_in_another_pane() {
         "https://app.test/app#/x/eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
         "https://app.test/docs/3fa85f64-5717-4562-b3fc-2c963f66afa6",
         "https://app.test/x/8f14e45fceea167a5a36dedd4bea2543",
+        "https://app.test/email/confirmation/x7Kq2",
+        "https://app.test/verification/x7Kq2",
+        "https://app.test/l/x7Kq2mm",
+        "https://app.test/accept/abcdef",
+        "https://app.test/one-click-unsubscribe?u=5",
+        "https://app.test/?action=logout",
+        "https://app.test/index.php?a=1&do=log_out",
+        "https://app.test/item/7?add-to-cart=7",
+        "https://app.test/cart/add/7",
+        "https://app.test/list?delete=4",
     ] {
         let mut follow = group();
         follow.address(100, 0, url, true, false);
@@ -190,6 +200,14 @@ fn only_a_route_survives_behind_the_hash() {
             "https://app.test/find?postcode=1234AB&q=key",
         ),
         ("https://app.test/login", "https://app.test/login"),
+        (
+            "https://app.test/news/accept-no-less?action=view",
+            "https://app.test/news/accept-no-less?action=view",
+        ),
+        (
+            "https://app.test/cart?mode=list",
+            "https://app.test/cart?mode=list",
+        ),
         (
             "https://app.test/2026/12/31/x",
             "https://app.test/2026/12/31/x",
