@@ -1,6 +1,7 @@
 //! cargo run -p mellow-blocking --release --example budget -- <resolved .txt directory> <corpus/pages> [gecko|chromium|webkit|ladybird|android|ios]
 //! Run with TMPDIR on disk. A second process maps the same pages so Linux
-//! counts only the helper's private memory in smaps_rollup.
+//! counts only the helper's private memory in smaps_rollup. To replay exactly
+//! this base with the Gecko runner, set MELLOW_BUDGET_SAVE to a new file.
 use mellow_blocking::*;
 use serde_json::Value;
 use std::{
@@ -90,6 +91,10 @@ fn main() {
     }
     let path = env::temp_dir().join(format!("mellow-budget-{}.rules", std::process::id()));
     std::io::Write::write_all(&mut fs::File::create_new(&path).unwrap(), &compiled.bytes).unwrap();
+    if let Some(output) = env::var_os("MELLOW_BUDGET_SAVE") {
+        std::io::Write::write_all(&mut fs::File::create_new(output).unwrap(), &compiled.bytes)
+            .unwrap();
+    }
     let mapping = map(path.to_str().unwrap());
     assert_eq!(&mapping[..], &compiled.bytes);
     let status = Command::new(env::current_exe().unwrap())
@@ -135,8 +140,19 @@ fn helper(path: &str, hash: &str, pages: &str) {
     let mut queries = vec![];
     let mut recorded = 0;
     for page in &pages {
+        assert_eq!(page["format"], 1);
+        assert!(page.as_object().unwrap().keys().all(|s| matches!(
+            s.as_str(),
+            "format" | "id" | "group" | "top" | "recorded" | "requests"
+        )));
         let top = page["top"].as_str().unwrap();
         for (i, r) in page["requests"].as_array().unwrap().iter().enumerate() {
+            assert!(
+                r.as_object()
+                    .unwrap()
+                    .keys()
+                    .all(|s| matches!(s.as_str(), "kind" | "url" | "method" | "source" | "via"))
+            );
             if !page["recorded"].is_null() {
                 recorded += 1;
             }
@@ -158,7 +174,10 @@ fn helper(path: &str, hash: &str, pages: &str) {
             });
         }
     }
-    let mut times = Vec::with_capacity(queries.len().max(10000));
+    // Commit the measurement buffer before the baseline, so recording each
+    // duration does not count against the policy's private pages.
+    let mut times = vec![Duration::MAX; queries.len().max(10_000)];
+    black_box(&times);
     let before = private();
     let mut opens = Vec::new();
     let mut overlays = Vec::new();
@@ -186,29 +205,17 @@ fn helper(path: &str, hash: &str, pages: &str) {
         assert!(policy.self_check());
         (policy, overlay)
     };
-    for _ in 0..19 {
-        let start = Instant::now();
-        let (p, time) = open();
-        opens.push(start.elapsed());
-        overlays.push(time);
-        drop(p);
-    }
     let start = Instant::now();
     let (p, time) = open();
     opens.push(start.elapsed());
     overlays.push(time);
-    println!(
-        "open_p95={:?} overlay_p95={:?} private_kib={}",
-        percentile(&mut opens, 95),
-        percentile(&mut overlays, 95),
-        private() - before
-    );
+    let installed = private() - before;
     assert!(!queries.is_empty());
     let mut blocked = 0;
-    for q in queries.iter().cycle().take(queries.len().max(10000)) {
+    for (slot, q) in times.iter_mut().zip(queries.iter().cycle()) {
         let start = Instant::now();
         let result = black_box(p.check(q));
-        times.push(start.elapsed());
+        *slot = start.elapsed();
         if result != Verdict::Allow {
             blocked += 1;
         }
@@ -225,6 +232,20 @@ fn helper(path: &str, hash: &str, pages: &str) {
         black_box(page_scripts(q.url, &doc));
         frames.push(start.elapsed());
     }
+    let after = private() - before;
+    drop(p);
+    for _ in 1..20 {
+        let start = Instant::now();
+        let (p, time) = open();
+        opens.push(start.elapsed());
+        overlays.push(time);
+        drop(p);
+    }
+    println!(
+        "open_p95={:?} overlay_p95={:?} private_kib={installed}",
+        percentile(&mut opens, 95),
+        percentile(&mut overlays, 95),
+    );
     println!(
         "requests={} recorded={recorded} checks={} blocked={blocked} median={:?} p99={:?} document_p95={:?} private_after_kib={}",
         queries.len(),
@@ -232,6 +253,6 @@ fn helper(path: &str, hash: &str, pages: &str) {
         percentile(&mut times, 50),
         percentile(&mut times, 99),
         percentile(&mut frames, 95),
-        private() - before
+        after
     );
 }
