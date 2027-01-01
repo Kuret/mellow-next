@@ -49,6 +49,9 @@ impl Browser {
             return None;
         }
         let page = self.native_page()?;
+        if page.engine == "Ladybird" {
+            return None;
+        }
         page.text_focus()?;
         Some(page)
     }

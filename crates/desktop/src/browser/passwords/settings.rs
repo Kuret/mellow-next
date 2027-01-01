@@ -144,10 +144,7 @@ impl Browser {
                         .hint(access)
                         .spoken(),
                 );
-                // No shipping adapter can attest a trusted submission yet.
-                // Keep an existing preference reversible without offering
-                // to enable a watch that would never yield a prompt.
-                if current.suggest_saves {
+                if current.suggest_saves || Worker::installed() {
                     rows.push(
                         Entry::new(
                             "key-round",

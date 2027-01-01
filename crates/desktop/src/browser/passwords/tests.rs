@@ -1021,13 +1021,26 @@ fn unavailable_engines_do_not_offer_an_account_prompt() {
         this.page_mut().unwrap().engine = "Ladybird";
         assert!(this.native_menu().is_none());
         assert!(this.passwords.worker.calls.is_empty());
-        assert!(
-            !this
-                .password_settings_items(&super::Screen::Settings)
+    });
+}
+
+#[test]
+fn the_save_switch_needs_a_helper_to_enable_but_not_to_disable() {
+    let mut app = WindowTest::new();
+    app.setup();
+    let visible = |app: &mut WindowTest| {
+        app.edit(|this, _, _| {
+            this.password_settings_items(&super::Screen::Settings)
                 .iter()
                 .any(|entry| entry.label == "Ask to save logins after I sign in")
-        );
-    });
+        })
+    };
+    assert!(visible(&mut app));
+    let _missing = NoHelper::new();
+    assert!(!visible(&mut app));
+    app.edit(|this, _, _| this.core.set_password_suggestions(true).unwrap());
+    app.settle();
+    assert!(visible(&mut app));
 }
 
 fn suggestion() -> Operation {
