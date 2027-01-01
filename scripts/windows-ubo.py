@@ -1,8 +1,13 @@
-"""Package the patched Chromium runtime with full uBlock Origin."""
+"""Package the patched Chromium runtime with full uBlock Origin.
+
+Run this with the path of a Windows ZIP that passed every check to record its
+runtime: python3 scripts/windows-ubo.py ZIP > scripts/windows-chromium.sha256
+"""
 
 import hashlib
 import re
 import runpy
+import sys
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -33,6 +38,32 @@ def runtime(names):
     return (set(names) - {"v8_context_snapshot.bin"}) | {
         "snapshot_blob.bin", "libEGL.dll", "libGLESv2.dll"
     }
+
+
+def runtime_digests(package, names):
+    """Hash what the Chromium build made. Mellow's own helper comes later."""
+    def digest(name):
+        with package.open(name) as source:
+            return hashlib.file_digest(source, "sha256")
+
+    ours = {"mellowcef.dll", "mellowcef.exe.manifest"}
+    result = {name: digest(PREFIX + name).hexdigest() for name in sorted(runtime(names) - ours)}
+    locales = hashlib.sha256()
+    for name in sorted(n for n in package.namelist() if n.startswith(PREFIX + "locales/")):
+        locales.update(name.encode() + b"\0" + digest(name).digest())
+    return result | {"locales/*": locales.hexdigest()}
+
+
+def verify_runtime(package, names, *, unsigned):
+    """Accept only the runtime that we tested. Signing changes its programs."""
+    lines = (ROOT / "scripts/windows-chromium.sha256").read_text().splitlines()
+    pinned = {name: digest for digest, name in (line.split() for line in lines)}
+    actual = runtime_digests(package, names)
+    if pinned.keys() != actual.keys():
+        raise ValueError("Record the digests of this Chromium build before signing.")
+    for name, digest in actual.items():
+        if digest != pinned[name] and (unsigned or not name.endswith((".exe", ".dll"))):
+            raise ValueError(f"{name} differs from the Chromium build that we tested.")
 
 
 def enabled(desktop):
@@ -140,3 +171,10 @@ def verify_archive(package, desktop, names, web):
             tree.update(hashlib.file_digest(source, "sha256").digest())
     if tree.hexdigest() != TREE:
         raise ValueError("The uBlock Origin files don’t match the pinned Chromium extension.")
+
+
+if __name__ == "__main__":
+    with ZipFile(sys.argv[1]) as tested:
+        names = runpy.run_path(str(ROOT / "scripts/windows-zip.py"))["RUNTIME"]
+        for name, value in runtime_digests(tested, names).items():
+            print(value, name)

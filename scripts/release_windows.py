@@ -111,7 +111,7 @@ def check_chromium(archive):
     UBO["verify_archive"](archive, desktop, PACKAGE["RUNTIME"], PACKAGE["WEB"])
 
 
-def stage(archive, work, build, root):
+def stage(archive, work, build, root, *, unsigned):
     check_entries(archive)
     # Copy only fixed filenames. Never extract paths supplied by the ZIP.
     (work / CHROMIUM).mkdir()
@@ -122,6 +122,7 @@ def stage(archive, work, build, root):
         if name == DESKTOP:
             check_distribution(path, "stable", build, root)
     check_chromium(archive)
+    UBO["verify_runtime"](archive, PACKAGE["RUNTIME"], unsigned=unsigned)
     check_vendor(archive)
 
 
@@ -177,6 +178,6 @@ def check_stable(path, build, certificate, cas, root):
         raise ValueError("Choose a PEM file with trusted signing and timestamp roots.")
     with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        stage(archive, work, build, root)
+        stage(archive, work, build, root, unsigned=False)
         for name in sorted(PUBLISHER):
             verify_signature(work / name, certificate, cas)

@@ -37,7 +37,11 @@
           "what": "Windows ZIP",
           "where": "linux",
           "time": "not measured",
-          "run": ["MELLOW_WINDOWS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/windows-cross.sh"]
+          "run": [
+            "MELLOW_WINDOWS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/windows-cross.sh",
+            "python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 --ubo",
+            "python3 scripts/windows-ubo.py target/dist/Mellow-Next-Windows.zip > scripts/windows-chromium.sha256"
+          ]
         },
         {
           "what": "Mac app with stock CEF",
