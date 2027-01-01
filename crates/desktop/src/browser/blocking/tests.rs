@@ -1284,3 +1284,119 @@ fn draw(out: &std::path::Path, look: &str, worker: usize) {
         shot.save(out.join(format!("{name}-{look}.png"))).unwrap();
     }
 }
+
+/// A small site that remembers what was asked of it.
+struct Site {
+    base: String,
+    asked: Shared<Vec<String>>,
+}
+
+impl Site {
+    fn start() -> Self {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        let asked = Shared::<Vec<String>>::default();
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let (mut stream, log) = (stream.unwrap(), log.clone());
+                std::thread::spawn(move || {
+                    let mut request = [0; 4096];
+                    let n = stream.read(&mut request).unwrap_or(0);
+                    let request = String::from_utf8_lossy(&request[..n]).into_owned();
+                    let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
+                    log.lock().unwrap().push(path.clone());
+                    let name = path.trim_start_matches('/');
+                    // The first page of B moves on by itself after a while.
+                    let next = if name == "b" {
+                        "<script>setTimeout(()=>location='/b-next',5000)</script>"
+                    } else {
+                        ""
+                    };
+                    let body = format!(
+                        "<title>{name}</title><img src='/mellow-tracker.gif?{name}'>{next}"
+                    );
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        Self { base, asked }
+    }
+    fn saw(&self, path: &str) -> bool {
+        self.asked.lock().unwrap().iter().any(|seen| seen == path)
+    }
+}
+
+impl Lab {
+    /// Real time passes here, because a real engine answers.
+    fn until(&mut self, what: &str, done: impl Fn() -> bool) {
+        let end = std::time::Instant::now() + Duration::from_secs(40);
+        while !done() {
+            assert!(std::time::Instant::now() < end, "timed out: {what}");
+            self.pass(50);
+        }
+    }
+    fn pass(&mut self, milliseconds: u64) {
+        for _ in 0..milliseconds.div_ceil(50) {
+            std::thread::sleep(Duration::from_millis(50));
+            self.cx.executor().advance_clock(Duration::from_millis(50));
+            self.cx.run_until_parked();
+        }
+    }
+}
+
+/// Each page keeps the switch of its own Space, also behind another Space.
+/// Run it alone, because the list store belongs to the whole process:
+/// `MELLOW_CEF_OSR=… cargo test -p mellow-desktop --bin mellow-desktop \
+/// a_page_keeps -- --ignored`
+#[test]
+#[ignore = "requires the Chromium helper, and fails until the host keeps rules per Space"]
+fn a_page_keeps_the_switch_of_its_own_space_behind_another_one() {
+    assert!(mellow_host::chromium().is_some(), "Set MELLOW_CEF_OSR.");
+    let site = Site::start();
+    let mut lab = Lab::new();
+    let data = lab.home.path().to_owned();
+    let (off, on) = lab.edit(|this, _, cx| {
+        let shipped = mellow_filters::shipped().unwrap();
+        let manager = mellow_filters::Manager::open_on_thread(&data, &shipped.lists).unwrap();
+        mellow_host::install_rules(manager.clone(), shipped.library);
+        this.core.attach_filter_lists(manager).unwrap();
+        this.blocker.sent = None;
+        let off = this.sidebar.space_id.clone();
+        let on = this.core.create_space("On".into()).unwrap();
+        let core = this.core.clone();
+        let refused = core.save_rules(off.clone(), "/mellow-tracker.gif".into());
+        assert!(refused.unwrap().is_empty());
+        core.set_space_filtering(off.clone(), Some(false)).unwrap();
+        this.switch_space(on.clone(), cx);
+        this.open(format!("{}/b", site.base), false, cx);
+        (off, on)
+    });
+    assert_ne!(off, on);
+    lab.until("the page of the filtered Space", || site.saw("/b"));
+    lab.pass(1500);
+    assert!(
+        !site.saw("/mellow-tracker.gif?b"),
+        "filtered while in front"
+    );
+
+    lab.edit(|this, _, cx| {
+        this.switch_space(off.clone(), cx);
+        this.open(format!("{}/a", site.base), false, cx);
+    });
+    // Without this the test would pass with a rule that never works.
+    lab.until("the tracker of the unfiltered Space", || {
+        site.saw("/mellow-tracker.gif?a")
+    });
+    lab.until("the background page to move on", || site.saw("/b-next"));
+    lab.pass(2000);
+    assert!(
+        !site.saw("/mellow-tracker.gif?b-next"),
+        "a tracker reached the server from a Space with blocking on"
+    );
+}
