@@ -4534,6 +4534,7 @@ dependencies = [
  "tempfile",
  "unicode-normalization",
  "url",
+ "zeroize",
 ]
 
 [[package]]

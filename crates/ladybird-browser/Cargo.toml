@@ -19,6 +19,7 @@ sha2 = "0.10"
 socket2 = "0.6"
 unicode-normalization = "0.1"
 url = "2"
+zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["process", "net"] }
