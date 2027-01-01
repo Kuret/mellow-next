@@ -85,7 +85,7 @@ def standalone(data):
 
 with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
     names = set(package.namelist())
-    check(names, ["mellow-desktop.exe", "Demo.cmd", "cef-ubo/mellowcef.dll", "gecko/firefox.exe"])
+    check(names, ["mellow-desktop.exe", "Demo.cmd", "cef/mellowcef.dll", "gecko/firefox.exe"])
     folded = {name.casefold() for name in names}
     if "mellow-next.exe" in folded or len(folded) != len(package.infolist()) or package.testzip():
         sys.exit("Choose an intact personal Windows ZIP.")
@@ -93,10 +93,10 @@ with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
     standalone(desktop)
     windows = runpy.run_path(sys.argv[3])
     try:
-        windows["UBO"]["verify_archive"](package, desktop, windows["RUNTIME"], windows["WEB"])
+        windows["verify_chromium"](package, desktop)
     except ValueError as error:
         sys.exit(str(error))
-    standalone(package.read("cef-ubo/mellowcef.dll"))
+    standalone(package.read("cef/mellowcef.dll"))
     if "try-ladybird.cmd" in folded:
         sys.exit("Choose an intact personal Windows ZIP.")
     if "mellow-ladybird-browser.exe" in folded or any(n.startswith("ladybird/") for n in folded):
@@ -127,13 +127,11 @@ for app in ("Mellow-Next", "Mellow-Next-Relay"):
                     desktop = package.extractfile(item).read()
                     standalone(desktop)
                     chromium.read(item.name, io.BytesIO(desktop))
-                elif item.name in linux["PARTS"]:
+                elif app == "Mellow-Next":
                     chromium.read(item.name, package.extractfile(item))
         required = ["mellow-relay", "mellow-rescue", "mellow-sync", "PERSONAL-SYNC.md"]
         if app == "Mellow-Next":
-            required += ["Mellow-Next", "mellow-desktop", "cef-ubo/mellowcef", "gecko/firefox", "ublock.xpi"]
-            if any(name.startswith("Mellow-Next/cef/") for name in names):
-                sys.exit("The Linux archive contains two Chromium runtimes.")
+            required += ["Mellow-Next", "mellow-desktop", "gecko/firefox", "ublock.xpi"]
         check(names, [f"{app}/{name}" for name in required])
 try:
     chromium.check()

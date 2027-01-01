@@ -9,8 +9,8 @@ export MELLOW_FIREFOX="$root/firefox/firefox"
 unset MELLOW_CEF MELLOW_CEF_OSR MELLOW_CEF_UBO
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        # Chromium always runs uBlock Origin. Shortcuts from earlier builds
-        # can still pass the option that used to turn it on.
+        # There is only one Chromium. Shortcuts from earlier builds can still
+        # pass the option that used to choose between two.
         --chromium-ubo) ;;
         --webkit)
             export MELLOW_WEBKIT="$root/webkit/mellow-webkit"

@@ -1,7 +1,6 @@
 import hashlib
 import io
 import runpy
-import subprocess
 import sys
 import tarfile
 import tempfile
@@ -13,7 +12,7 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import chromium_fixture
+import cef_fixture
 
 signing = runpy.run_path(str(SCRIPTS / "update-repository.py"))
 check = signing["check_contents"]
@@ -54,22 +53,8 @@ class RelayArchive(unittest.TestCase):
                 self.examine(**kwargs)
 
 
-LINUX_CHROMIUM = {
-    f"cef-ubo/{name}": b"x"
-    for name in (
-        "mellowcef",
-        "libcef.so",
-        "resources.pak",
-        "locales/en-US.pak",
-        "NOTICE.txt",
-        "LICENSE.txt",
-        "Chromium-LICENSE.txt",
-        "CREDITS.html",
-        "mellow-ublock/LICENSE.txt",
-        "mellow-ublock/manifest.json",
-    )
-}
-LINUX_PARTS = chromium_fixture.linux(signing["release_linux"].PACKAGE)
+LINUX = cef_fixture.linux(vars(signing["release_linux"]))
+WINDOWS, WINDOWS_PINS = cef_fixture.windows(signing["release_windows"].PACKAGE)
 
 
 class BrowserArchive(unittest.TestCase):
@@ -82,13 +67,6 @@ class BrowserArchive(unittest.TestCase):
                 hashlib.sha256(self.blocker).hexdigest(),
             )
         )
-        extension = {
-            name.removeprefix("cef-ubo/mellow-ublock/"): body
-            for name, body in LINUX_CHROMIUM.items() if "mellow-ublock" in name
-        }
-        self.enterContext(
-            patch.dict(check.__globals__, BLOCKER_TREE=chromium_fixture.tree(extension))
-        )
 
     def examine(
         self, additional=(), content=None, *, include_blocker=True, stable_root=None, skip=""
@@ -98,15 +76,14 @@ class BrowserArchive(unittest.TestCase):
             with tarfile.open(package, "w:gz") as archive:
                 for name in (
                     "Mellow-Next",
-                    "mellow-desktop",
-                    *(name for name in LINUX_CHROMIUM if name != skip),
+                    *(name for name in LINUX if name != skip),
                     "gecko/firefox",
                     *(["gecko/mellow-ubo.xpi"] if include_blocker else []),
                     *additional,
                 ):
                     item = tarfile.TarInfo(f"Mellow-Next/{name}")
                     default = self.blocker if name == "gecko/mellow-ubo.xpi" else b"x"
-                    default = LINUX_PARTS.get(name, default)
+                    default = LINUX.get(name, default)
                     data = (content or {}).get(name, default)
                     item.size = len(data)
                     archive.addfile(item, io.BytesIO(data))
@@ -118,7 +95,7 @@ class BrowserArchive(unittest.TestCase):
             with self.subTest(data=data), self.assertRaisesRegex(ValueError, "release root"):
                 self.examine(content={"mellow-desktop": data}, stable_root=root)
         split = b"x" * (1024 * 1024 - 9) + b"MellowRelease/v1/stable/1/6\npublic"
-        split += LINUX_PARTS["mellow-desktop"]
+        split += LINUX["mellow-desktop"]
         self.examine(content={"mellow-desktop": split}, stable_root=root)
         with self.assertRaisesRegex(ValueError, "Unexpected Linux package entry"):
             self.examine(
@@ -149,11 +126,7 @@ class BrowserArchive(unittest.TestCase):
         base = {mac + "MacOS/mellow-desktop": b"app"}
         package = signing["release_windows"].PACKAGE
         web = package["WEB"]
-        self.enterContext(
-            patch.dict(
-                package["UBO"]["verify_archive"].__globals__, TREE=chromium_fixture.tree()
-            )
-        )
+        self.enterContext(patch.dict(package["CHROMIUM"], WINDOWS_PINS))
         examine("macos-arm64", base)
         with self.assertRaisesRegex(ValueError, "Gecko executable"):
             examine(
@@ -163,8 +136,7 @@ class BrowserArchive(unittest.TestCase):
         for product, browser, path in (
             (
                 "windows-x64",
-                {"mellow-desktop.exe": web + chromium_fixture.DESKTOP,
-                 "gecko/firefox.exe": b"gecko", **chromium_fixture.files(package)},
+                {"mellow-desktop.exe": web, "gecko/firefox.exe": b"gecko", **WINDOWS},
                 "gecko/mellow-ubo.xpi",
             ),
             (
@@ -185,16 +157,18 @@ class BrowserArchive(unittest.TestCase):
                         examine(product, variant)
 
         windows = {
-            "mellow-desktop.exe": web + chromium_fixture.DESKTOP,
+            "mellow-desktop.exe": web,
             "gecko/firefox.exe": b"gecko",
             "gecko/mellow-ubo.xpi": self.blocker,
-            **chromium_fixture.files(package),
+            **WINDOWS,
         }
-        with self.assertRaisesRegex(ValueError, "two Chromium"):
-            examine("windows-x64", windows | {"cef/mellowcef.dll": b"stock"})
-        for desktop in (web, chromium_fixture.DESKTOP):
-            with self.assertRaisesRegex(ValueError, "Chromium|Rebuild"):
-                examine("windows-x64", windows | {"mellow-desktop.exe": desktop})
+        for change, error in (
+            ({"cef-ubo/mellowcef.dll": b"patched"}, "two Chromium"),
+            ({"cef/libcef.dll": b"another build"}, "minimal distribution"),
+            ({"mellow-desktop.exe": b"earlier protocol"}, "Rebuild"),
+        ):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
+                examine("windows-x64", windows | change)
 
     def test_gecko_audio_requires_matching_credits_and_binary(self):
         gecko = signing["release_gecko"]
@@ -218,56 +192,15 @@ class BrowserArchive(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Gecko"):
             self.examine(bundle, bundle | {gecko.LIBRARY: b"prior build"})
 
-    def test_linux_ships_one_complete_chromium_runtime(self):
-        for name in LINUX_CHROMIUM:
-            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "Chromium"):
+    def test_linux_ships_one_complete_chromium(self):
+        for name in LINUX:
+            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, name):
                 self.examine(skip=name)
+        for name in ("mellow-desktop", "cef/mellowcef", "cef/libcef.so"):
+            with self.subTest(stale=name), self.assertRaisesRegex(ValueError, name):
+                self.examine(content={name: b"earlier build"})
         with self.assertRaisesRegex(ValueError, "two Chromium"):
-            self.examine(["cef/mellowcef"])
-
-    def test_linux_chromium_parts_come_from_one_build(self):
-        # The file names are complete. Each time one file is from stock CEF, or
-        # from a desktop that doesn't insist on uBlock Origin.
-        web, exports = signing["release_linux"].PACKAGE["WEB"], LINUX_PARTS["cef-ubo/libcef.so"]
-        for name, body in (
-            ("mellow-desktop", web),
-            ("mellow-desktop", b"older protocol" + chromium_fixture.DESKTOP),
-            ("cef-ubo/mellowcef", web),
-            ("cef-ubo/mellowcef", b"older protocol" + exports),
-            ("cef-ubo/libcef.so", b"stock"),
-            ("cef-ubo/libcef.so", exports.split()[0]),
-        ):
-            with self.subTest(name, body=body), self.assertRaisesRegex(ValueError, name):
-                self.examine(content={name: body})
-        # The texts can lie across the blocks in which the file is read.
-        split = b"x" * (1024 * 1024 - 5) + exports
-        self.examine(content={"cef-ubo/libcef.so": split})
-
-    def test_unverified_blocker(self):
-        with self.assertRaisesRegex(ValueError, "uBlock Origin"):
-            self.examine(content={"cef-ubo/mellow-ublock/manifest.json": b"changed"})
-        with self.assertRaisesRegex(ValueError, "uBlock Origin"):
-            self.examine(["cef-ubo/mellow-ublock/extra.js"])
-
-
-class EarlierChromium(unittest.TestCase):
-    def test_outdated_helper_stops_before_creating_a_release(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            directory = Path(tmp)
-            (directory / "mellowcef").write_bytes(b"MellowNext-Web-v0")
-            result = subprocess.run(
-                [
-                    sys.executable, "-B", SCRIPTS / "test-browser-update.py",
-                    "--package", directory / "unused.tar.gz",
-                    "--prior-ubo", directory,
-                ],
-                cwd=directory,
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("helpers/cef/experimental/prior.py", result.stderr)
+            self.examine(["cef-ubo/mellowcef"])
 
 
 class LadybirdLab(unittest.TestCase):

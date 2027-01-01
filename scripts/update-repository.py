@@ -25,11 +25,6 @@ ROOT = Path(__file__).resolve().parent.parent
 NAMES = json.loads((ROOT / "crates/update/products.json").read_text())
 PRODUCTS = {name: key for key, name in NAMES.items()}
 LIMIT = 2 * 1024**3
-CHROMIUM = "Mellow-Next/cef-ubo/"
-BLOCKER = CHROMIUM + "mellow-ublock/"
-# Independent of the renderer. Match the relative path and byte digest of
-# every file in the pinned 1.78.2 Chromium extension before signing.
-BLOCKER_TREE = "625de6ccf84bbc8b6755afe08cdcc4a4000aa82ea427703d5dcc29eb8805c29b"
 
 
 def digest(path):
@@ -40,33 +35,6 @@ def digest(path):
 def validate_file(path):
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= LIMIT:
         raise ValueError(f"Expected a regular release file at {path}.")
-
-
-def check_chromium(files, contents):
-    if any(path.startswith("Mellow-Next/cef/") for path in files):
-        raise ValueError("The Linux package contains two Chromium runtimes.")
-    required = {
-        CHROMIUM + name
-        for name in (
-            "mellowcef",
-            "libcef.so",
-            "resources.pak",
-            "locales/en-US.pak",
-            "NOTICE.txt",
-            "LICENSE.txt",
-            "Chromium-LICENSE.txt",
-            "CREDITS.html",
-            "mellow-ublock/LICENSE.txt",
-            "mellow-ublock/manifest.json",
-        )
-    }
-    tree = hashlib.sha256()
-    for name in sorted(contents):
-        tree.update(name.encode())
-        tree.update(b"\0")
-        tree.update(contents[name])
-    if not required <= files or tree.hexdigest() != BLOCKER_TREE:
-        raise ValueError("Check the Chromium runtime and uBlock Origin files before signing.")
 
 
 def check_relay_archive(path):
@@ -110,7 +78,6 @@ def check_contents(path, product, build, *, stable_root=None):
     if product.startswith(("linux-", "relay-")):
         with tarfile.open(path, "r|gz") as archive:
             files = set()
-            contents = {}
             gecko = {}
             chromium = release_linux.Chromium()
             for item in archive:
@@ -129,24 +96,17 @@ def check_contents(path, product, build, *, stable_root=None):
                         release_desktop.check_stream(
                             desktop, "mellow-desktop", "stable", build, stable_root
                         )
-                elif product == "linux-x64" and item.name in release_linux.PARTS:
+                elif product == "linux-x64":
                     chromium.read(item.name, archive.extractfile(item))
                 name = item.name.removeprefix("Mellow-Next/")
                 if product == "linux-x64" and item.name != name and name in release_gecko.INPUTS:
                     gecko[name] = hashlib.file_digest(
                         archive.extractfile(item), "sha256"
                     ).hexdigest()
-                if item.name.startswith(BLOCKER):
-                    if item.mode & 0o022 or item.size > 2_500_000 or len(contents) >= 669:
-                        raise ValueError("Unexpected uBlock Origin file.")
-                    contents[item.name.removeprefix(BLOCKER)] = hashlib.file_digest(
-                        archive.extractfile(item), "sha256"
-                    ).digest()
                 files.add(item.name)
         if product == "linux-x64":
             release_gecko.check_blocker(gecko.get(release_gecko.BLOCKER))
             release_gecko.check_audio(gecko)
-            check_chromium(files, contents)
             chromium.check()
         if product.startswith("relay-docker-"):
             required = {"oci-layout", "index.json", "manifest.json"}
@@ -156,7 +116,7 @@ def check_contents(path, product, build, *, stable_root=None):
                 for tool in (
                     "Mellow-Next",
                     "mellow-desktop",
-                    "cef-ubo/mellowcef",
+                    "cef/mellowcef",
                     "gecko/firefox",
                 )
             }
@@ -168,7 +128,8 @@ def check_contents(path, product, build, *, stable_root=None):
             if product.startswith(("macos-", "windows-")):
                 release_gecko.check_zip(archive, product)
             if product.startswith("windows-"):
-                release_windows.check_chromium(archive)
+                # A signed ZIP has other programs than the one that was built.
+                release_windows.check_chromium(archive, unsigned=stable_root is None)
             nested = f"{release_macos.APP}/Contents/{release_macos.CHROMIUM}/Contents/MacOS/mellowcef"
             if product.startswith("macos-") and nested in files:
                 release_macos.check_chromium(archive)
@@ -182,7 +143,7 @@ def check_contents(path, product, build, *, stable_root=None):
         elif product.startswith("macos-"):
             required = {"Mellow Next.app/Contents/MacOS/mellow-desktop"}
         else:
-            required = {"mellow-desktop.exe", "cef-ubo/mellowcef.dll", "gecko/firefox.exe"}
+            required = {"mellow-desktop.exe", "cef/mellowcef.dll", "gecko/firefox.exe"}
 
     if not required <= files or any(
         name.startswith("/")

@@ -57,9 +57,8 @@ exec bwrap --die-with-parent --clearenv --unshare-all --new-session \
     "${sources[@]}" --bind "$obj/bin" /mnt/target --chdir /mnt \
     --setenv CARGO_HOME /var/tmp/cargo --setenv HOME /tmp/home \
     --setenv PATH /opt/rust/bin:/usr/bin:/bin:/usr/sbin:/sbin \
-    --setenv MELLOW_DESKTOP_FEATURES "${MELLOW_CHROMIUM_UBO_WORK:+mellow-desktop/bundled-ubo}" \
     --setenv LANG C.UTF-8 --setenv CARGO_BUILD_JOBS "${CARGO_BUILD_JOBS:-7}" \
     /bin/bash -es <<'BUILD'
-cargo build --offline --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay --features "$MELLOW_DESKTOP_FEATURES"
+cargo build --offline --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
 cargo build --offline --locked --release -p mellow-sync --features restore --bin mellow-rescue
 BUILD

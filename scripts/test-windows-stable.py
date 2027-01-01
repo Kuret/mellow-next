@@ -22,8 +22,6 @@ BUILD = 42
 
 
 def build(path, settings):
-    if not os.environ.get("MELLOW_WINDOWS_UBO_WORK"):
-        raise SystemExit("Set MELLOW_WINDOWS_UBO_WORK to the patched Chromium build directory.")
     subprocess.run(
         [ROOT / "scripts/windows-cross.sh"],
         env={
@@ -71,7 +69,7 @@ def exercise(work):
     publisher.leaf("other", "codeSigning")
     digest = sha256(raw)
     signed_entries = []
-    helper = "cef-ubo/mellowcef.dll"
+    helper = "cef/mellowcef.dll"
     mixed = work / "mixed.dll"
     unstamped = work / "unstamped.dll"
     with publisher.timestamps() as server:
@@ -103,7 +101,7 @@ def exercise(work):
                 )
                 assert changed == (name in release_windows.PUBLISHER), name
     print(
-        "Signed twelve files. All forty vendor binaries and all other entries kept their original contents."
+        "Signed ten files. All forty vendor binaries and all other entries kept their original contents."
     )
 
     def verify(

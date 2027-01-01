@@ -1,7 +1,6 @@
 """Verify the personal Windows ZIP without running any of its programs."""
 
 import hashlib
-import re
 import runpy
 import shutil
 import stat
@@ -20,9 +19,8 @@ DESKTOP, *TOOLS = PACKAGE["EXECUTABLES"]
 # CEF checks the primary signer of the bootstrap, our DLL and chrome_elf.
 # Keep the signed Microsoft D3D compiler and every Mozilla-supplied PE intact.
 COMPILER = "d3dcompiler_47.dll"
-UBO = PACKAGE["UBO"]
-CHROMIUM = UBO["PREFIX"]
-CHROMIUM_FILES = UBO["required_files"](PACKAGE["RUNTIME"])
+CHROMIUM = PACKAGE["PREFIX"]
+CHROMIUM_FILES = PACKAGE["chromium_files"]()
 PUBLISHER = {
     DESKTOP,
     *TOOLS,
@@ -32,7 +30,7 @@ PUBLISHER = {
     ),
 }
 UPSTREAM = {
-    CHROMIUM + COMPILER: PACKAGE["MINIMAL"][COMPILER],
+    CHROMIUM + COMPILER: PACKAGE["CHROMIUM"][COMPILER],
     **{
         f"gecko/{name}": digest
         for digest, name in (
@@ -54,12 +52,6 @@ EXPECTED = {
 }
 
 
-def extension_file(name):
-    # verify_archive compares the whole folder with the pinned extension.
-    path = name.removeprefix(UBO["ADDON"])
-    return path != name and re.fullmatch(r"(?:[a-zA-Z0-9_@+-][a-zA-Z0-9_.@+-]*/)*[a-zA-Z0-9_@+-][a-zA-Z0-9_.@+-]*", path)
-
-
 def check_entries(archive):
     seen = set()
     members = set()
@@ -72,16 +64,9 @@ def check_entries(archive):
             or name.casefold() in seen
             or stat.S_IFMT(item.external_attr >> 16) not in (0, stat.S_IFREG)
             or item.external_attr & 0x10
-            or item.file_size <= 0 and not extension_file(name)
+            or item.file_size <= 0
             or Path(name).stem.casefold() in {"aux", "con", "nul", "prn"}
-            or (
-                name not in EXPECTED
-                and not extension_file(name)
-                and not re.fullmatch(
-                    r"cef-ubo/locales/[a-z]{2,3}(?:-[a-zA-Z0-9]+)?(?:_(?:FEMININE|MASCULINE|NEUTER))?\.pak",
-                    name,
-                )
-            )
+            or (name not in EXPECTED and not PACKAGE["LOCALE"].fullmatch(name))
         ):
             raise ValueError(f"Unexpected Windows package entry {name!r}.")
         seen.add(name.casefold())
@@ -104,11 +89,8 @@ def check_vendor(archive):
             raise ValueError(f"Restore the original copy of {name} before signing.")
 
 
-def check_chromium(archive):
-    desktop = archive.read(DESKTOP)
-    if PACKAGE["WEB"] not in desktop:
-        raise ValueError("Rebuild both the desktop browser and its CEF helper from this checkout.")
-    UBO["verify_archive"](archive, desktop, PACKAGE["RUNTIME"], PACKAGE["WEB"])
+def check_chromium(archive, *, unsigned=True):
+    PACKAGE["verify_chromium"](archive, archive.read(DESKTOP), unsigned=unsigned)
 
 
 def stage(archive, work, build, root, *, unsigned):
@@ -121,8 +103,7 @@ def stage(archive, work, build, root, *, unsigned):
             shutil.copyfileobj(source, target, 1024 * 1024)
         if name == DESKTOP:
             check_distribution(path, "stable", build, root)
-    check_chromium(archive)
-    UBO["verify_runtime"](archive, PACKAGE["RUNTIME"], unsigned=unsigned)
+    check_chromium(archive, unsigned=unsigned)
     check_vendor(archive)
 
 

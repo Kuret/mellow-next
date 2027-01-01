@@ -2,7 +2,6 @@ import io
 import stat
 import subprocess
 import sys
-import tempfile
 import unittest
 import zipfile
 from pathlib import Path
@@ -39,9 +38,8 @@ class ReleaseWindows(unittest.TestCase):
     def test_only_the_expected_files_can_enter_the_signing_stage(self):
         self.examine(
             extra=[
-                "cef-ubo/locales/fr.pak",
-                "cef-ubo/locales/en-US_NEUTER.pak",
-                "cef-ubo/mellow-ublock/_locales/pt_BR/messages.json",
+                "cef/locales/fr.pak",
+                "cef/locales/en-US_NEUTER.pak",
             ]
         )
         self.assertEqual(len(release.UPSTREAM), 40)
@@ -51,86 +49,44 @@ class ReleaseWindows(unittest.TestCase):
                 "mellow-desktop.exe",
                 "mellow-relay.exe",
                 "mellow-lab.exe",
-                "cef-ubo/mellowcef.dll",
-                "cef-ubo/mellowcef.exe",
-                "cef-ubo/chrome_elf.dll",
-                "cef-ubo/dxcompiler.dll",
-                "cef-ubo/libcef.dll",
-                "cef-ubo/vk_swiftshader.dll",
-                "cef-ubo/vulkan-1.dll",
-                "cef-ubo/libEGL.dll",
-                "cef-ubo/libGLESv2.dll",
+                "cef/mellowcef.dll",
+                "cef/mellowcef.exe",
+                "cef/chrome_elf.dll",
+                "cef/dxcompiler.dll",
+                "cef/libcef.dll",
+                "cef/vk_swiftshader.dll",
+                "cef/vulkan-1.dll",
             },
         )
         for name in (
             "gecko/extra.exe",
-            "cef/mellowcef.dll",
-            "cef-ubo/mellow-ublock/../evil.js",
-            "cef-ubo/mellow-ublock/js/.hidden",
-            "cef-ubo/MELLOWCEF.DLL",
-            "cef-ubo/mellowcef.dll:stream",
-            "cef-ubo/./libcef.dll",
-            "cef-ubo/libcef.dll ",
-            r"cef-ubo\libcef.dll",
+            "cef-ubo/mellowcef.dll",
+            "cef/mellow-ublock/manifest.json",
+            "cef/MELLOWCEF.DLL",
+            "cef/mellowcef.dll:stream",
+            "cef/./libcef.dll",
+            "cef/libcef.dll ",
+            r"cef\libcef.dll",
             "tools/setup.cmd",
-            "cef-ubo/locales/con.pak",
-            "cef-ubo/locales/en-us.pak",
-            "cef-ubo/locales/../evil.pak",
+            "cef/locales/con.pak",
+            "cef/locales/en-us.pak",
+            "cef/locales/../evil.pak",
         ):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 self.examine(extra=[name])
         with self.assertRaises(ValueError):
-            self.examine(skip="cef-ubo/mellowcef.exe")
+            self.examine(skip="cef/mellowcef.exe")
         with self.assertRaises(ValueError):
             self.examine(link="gecko/firefox.exe")
         with self.assertRaises(ValueError):
             self.examine(demo=b"other")
-
-    def test_only_the_runtime_that_was_tested_reaches_signing(self):
-        ubo, names = release.UBO, release.PACKAGE["RUNTIME"]
-        files = {name: b"tested " + name.encode() for name in release.CHROMIUM_FILES}
-
-        def archive(**changed):
-            data = io.BytesIO()
-            with zipfile.ZipFile(data, "w") as output:
-                for name, body in (files | changed).items():
-                    output.writestr(name, body)
-            return zipfile.ZipFile(data)
-
-        pins = self.enterContext(tempfile.TemporaryDirectory())
-        (Path(pins) / "scripts").mkdir()
-        recorded = ubo["runtime_digests"](archive(), names)
-        (Path(pins) / "scripts/windows-chromium.sha256").write_text(
-            "".join(f"{digest} {name}\n" for name, digest in recorded.items())
-        )
-        # The real record covers the same files.
-        real = Path(release.HERE, "windows-chromium.sha256").read_text().splitlines()
-        self.assertEqual([line.split()[1] for line in real], list(recorded))
-        check = ubo["verify_runtime"]
-        self.enterContext(patch.dict(check.__globals__, ROOT=Path(pins)))
-        for unsigned in (True, False):
-            check(archive(), names, unsigned=unsigned)
-            # Mellow's own helper is newer than the runtime in every build.
-            check(archive(**{"cef-ubo/mellowcef.dll": b"new"}), names, unsigned=unsigned)
-            for data in ("cef-ubo/resources.pak", "cef-ubo/locales/en-US.pak"):
-                with self.subTest(data), self.assertRaisesRegex(ValueError, "we tested"):
-                    check(archive(**{data: b"other"}), names, unsigned=unsigned)
-        for program in ("libcef.dll", "chrome_elf.dll", "mellowcef.exe"):
-            other = archive(**{"cef-ubo/" + program: b"other"})
-            with self.subTest(program), self.assertRaisesRegex(ValueError, program):
-                check(other, names, unsigned=True)
-            # The publisher's signature changes these. It is checked on its own.
-            check(other, names, unsigned=False)
-        extra = archive(**{"cef-ubo/locales/fr.pak": b"other"})
-        with self.assertRaisesRegex(ValueError, "locales"):
-            check(extra, names, unsigned=True)
 
     def test_signed_vendor_programs_are_never_replaced(self):
         with (
             patch.object(release.release_gecko, "check_zip"),
             zipfile.ZipFile(io.BytesIO(), "w") as archive,
         ):
-            archive.writestr("cef-ubo/d3dcompiler_47.dll", b"changed")
+            archive.writestr("cef/d3dcompiler_47.dll", b"changed")
             with self.assertRaisesRegex(ValueError, "d3dcompiler_47.dll"):
                 release.check_vendor(archive)
 

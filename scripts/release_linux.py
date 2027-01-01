@@ -1,56 +1,92 @@
 #!/usr/bin/env python3
-"""Check that the Chromium parts of a Linux package come from one build.
+"""Check that a Linux package has one Chromium: the pinned CEF and our helper.
 
-The browser only insists on uBlock Origin if its own build says so. The helper
-and the library need the Mellow patches too. File names show none of this.
+The library is stripped, so its digest differs from the one in the download.
+It does name its own version. File names show none of this.
 """
 
-import runpy
+import json
+import re
 import sys
 import tarfile
 from pathlib import Path
 
-PACKAGE = runpy.run_path(str(Path(__file__).resolve().parent / "windows-zip.py"))
-UBO = PACKAGE["UBO"]
+ROOT = Path(__file__).resolve().parents[1]
+WEB = re.search(
+    rb'pub const WEB_PROTOCOL: &str = "([a-zA-Z0-9._-]+)"',
+    (ROOT / "crates/surface/src/web.rs").read_bytes(),
+)[1]
+CEF = json.loads((ROOT / "helpers/cef/sdk.json").read_text())["version"].encode()
 APP = "Mellow-Next/"
 DESKTOP = APP + "mellow-desktop"
+CHROMIUM = APP + "cef/"
+# The texts that each program of this build contains.
 PARTS = {
-    DESKTOP: (UBO["MARKER"], PACKAGE["WEB"]),
-    APP + "cef-ubo/mellowcef": (*UBO["EXPORTS"], PACKAGE["WEB"]),
-    APP + "cef-ubo/libcef.so": UBO["EXPORTS"],
+    DESKTOP: (WEB,),
+    CHROMIUM + "mellowcef": (WEB,),
+    CHROMIUM + "libcef.so": (CEF,),
 }
+REQUIRED = {
+    *PARTS,
+    *(
+        CHROMIUM + name
+        for name in (
+            "CREDITS.html",
+            "LICENSE.txt",
+            "chrome-sandbox",
+            "chrome_100_percent.pak",
+            "chrome_200_percent.pak",
+            "icudtl.dat",
+            "locales/en-US.pak",
+            "resources.pak",
+            "v8_context_snapshot.bin",
+        )
+    ),
+}
+
+
+def missing(source, wanted):
+    """Return the texts that a large file doesn't contain."""
+    missing = set(wanted)
+    overlap = max(map(len, missing)) - 1
+    tail = b""
+    while missing and (chunk := source.read(1024 * 1024)):
+        text = tail + chunk
+        missing = {name for name in missing if name not in text}
+        tail = text[-overlap:]
+    return missing
 
 
 class Chromium:
     """Feed every file of the archive to `read`, in any order."""
 
     def __init__(self):
-        self.missing = dict.fromkeys(PARTS)
+        self.names = set()
+        self.stale = set()
 
     def read(self, name, stream):
-        if name in PARTS:
-            self.missing[name] = UBO["missing"](stream, PARTS[name])
+        self.names.add(name)
+        if name in PARTS and missing(stream, PARTS[name]):
+            self.stale.add(name)
 
     def check(self):
-        for name, missing in self.missing.items():
-            if missing is None or missing:
-                raise ValueError(
-                    f"{name} isn’t part of this build of Chromium with uBlock Origin. "
-                    "Build the Linux package again."
-                )
+        if any(name.startswith(APP + "cef-ubo/") for name in self.names):
+            raise ValueError("The Linux package contains two Chromium runtimes.")
+        if absent := REQUIRED - self.names:
+            raise ValueError(f"The Chromium folder isn’t complete. {min(absent)} is missing.")
+        if self.stale:
+            raise ValueError(
+                f"{min(self.stale)} isn’t from this build. Build the Linux package again."
+            )
 
 
 def main(path):
-    """For the packager, which can also make a development build with stock CEF."""
-    parts = Chromium()
+    chromium = Chromium()
     with tarfile.open(path, "r|gz") as archive:
         for item in archive:
             if item.isfile():
-                parts.read(item.name, archive.extractfile(item))
-    patched = any(parts.missing[name] is not None for name in PARTS if name != DESKTOP)
-    if not patched and UBO["MARKER"] in (parts.missing[DESKTOP] or ()):
-        return
-    parts.check()
+                chromium.read(item.name, archive.extractfile(item))
+    chromium.check()
 
 
 if __name__ == "__main__":

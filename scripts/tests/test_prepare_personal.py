@@ -9,7 +9,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import chromium_fixture
+import cef_fixture
 
 SCRIPT = Path(__file__).resolve().parents[1] / "prepare-personal.sh"
 WINDOWS = SCRIPT.with_name("windows-zip.py")
@@ -18,9 +18,9 @@ CHECKS = SCRIPT.read_text().split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
 TRIAL = b"https://trial.invalid"
 PACKAGE = runpy.run_path(str(WINDOWS))
 WEB = PACKAGE["WEB"]
-CHROMIUM = chromium_fixture.files(PACKAGE)
-LINUX = chromium_fixture.linux(PACKAGE)
-VANILLA = WEB + chromium_fixture.DESKTOP
+CHROMIUM, PINS = cef_fixture.windows(PACKAGE)
+LINUX = cef_fixture.linux(runpy.run_path(str(SCRIPT.with_name("release_linux.py"))))
+VANILLA = WEB + b" desktop "
 DESKTOP = VANILLA + WEB + b"-ladybird-session-2 " + WEB + b"-ladybird-view-2"
 PAIR = {
     "ladybird/bin/ladybird.exe": b"browser",
@@ -40,7 +40,7 @@ class PreparePersonal(unittest.TestCase):
             f"globals().update(runpy.run_path({str(WINDOWS)!r}))\n"
             "LADYBIRD['RUNTIME'].clear()\n"
             "LADYBIRD['RUNTIME']['bin/ladybird.exe'] = hashlib.sha256(b'browser').hexdigest()\n"
-            f"UBO['verify_archive'].__globals__['TREE'] = {chromium_fixture.tree()!r}\n"
+            f"CHROMIUM.update({PINS!r})\n"
         )
         self.stage = root / "stage"
         self.stage.mkdir()
@@ -92,24 +92,24 @@ class PreparePersonal(unittest.TestCase):
                 self.rejects("missing files", {name: data})
 
     def test_requires_one_complete_chromium_runtime(self):
-        self.rejects("missing files", PAIR, skip="cef-ubo/mellowcef.dll")
-        self.rejects("missing part of Chromium", PAIR, skip="cef-ubo/libcef.dll")
-        self.rejects("missing part of Chromium", PAIR, desktop=WEB)
-        self.rejects("two Chromium runtimes", {**PAIR, "cef/mellowcef.dll": b"stock"})
-        self.rejects("two Chromium runtimes", {"CEF/libcef.dll": b"stock"})
+        self.rejects("missing files", PAIR, skip="cef/mellowcef.dll")
+        self.rejects("missing cef/libcef.dll", PAIR, skip="cef/libcef.dll")
+        self.rejects("Rebuild", PAIR, desktop=b"earlier protocol")
+        self.rejects("minimal distribution", {**PAIR, "cef/libcef.dll": b"another build"})
+        self.rejects("two Chromium runtimes", {**PAIR, "cef-ubo/mellowcef.dll": b"patched"})
 
     def test_linux_ships_one_chromium_runtime(self):
         path = self.stage / "Mellow-Next-Linux-x64.tar.gz"
         with tarfile.open(path) as package:
             names = package.getnames()
         with tarfile.open(path, "w:gz") as package:
-            for name in [*names, "Mellow-Next/cef/mellowcef"]:
+            for name in [*names, "Mellow-Next/cef-ubo/mellowcef"]:
                 package.addfile(tarfile.TarInfo(name), io.BytesIO())
         self.rejects("two Chromium runtimes", {})
 
     def test_linux_chromium_parts_come_from_one_build(self):
         path = self.stage / "Mellow-Next-Linux-x64.tar.gz"
-        for stock in LINUX:
+        for stock in ("mellow-desktop", "cef/mellowcef", "cef/libcef.so"):
             with tarfile.open(path, "w:gz") as package:
                 for name in (
                     "Mellow-Next", "gecko/firefox", "ublock.xpi", "mellow-relay",

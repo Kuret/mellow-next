@@ -3,7 +3,6 @@
 
 import argparse
 import hashlib
-import json
 import os
 import re
 import runpy
@@ -19,29 +18,17 @@ WEB = re.search(
 # The bootstrap requires the same signer on chrome_elf and the host DLL.
 # The unsigned preview uses one complete x64 minimal distribution. The
 # separately signed runtime is incompatible even at the same ABI version.
-CEF = json.loads((ROOT / "helpers/cef/sdk.json").read_text())
-MINIMAL = {
-    name: digest
-    for name, digest in CEF["windows64"]["files"].items() if name.endswith((".exe", ".dll"))
-}
-EXECUTABLES = ("mellow-desktop.exe", "mellow-lab.exe", "mellow-relay.exe")
-RUNTIME = (
-    "mellowcef.exe",
-    "mellowcef.exe.manifest",
-    "mellowcef.dll",
-    "libcef.dll",
-    "chrome_elf.dll",
-    "chrome_100_percent.pak",
-    "chrome_200_percent.pak",
-    "d3dcompiler_47.dll",
-    "dxcompiler.dll",
-    "icudtl.dat",
-    "resources.pak",
-    "v8_context_snapshot.bin",
-    "vk_swiftshader.dll",
-    "vk_swiftshader_icd.json",
-    "vulkan-1.dll",
+SDK = runpy.run_path(str(ROOT / "scripts/cef_sdk.py"))
+CEF = SDK["pins"]()
+CHROMIUM = CEF["windows64"]["files"]
+PREFIX = "cef/"
+LOCALE = re.compile(
+    PREFIX + r"locales/[a-z]{2,3}(?:-[a-zA-Z0-9]+)?(?:_(?:FEMININE|MASCULINE|NEUTER))?\.pak"
 )
+EXECUTABLES = ("mellow-desktop.exe", "mellow-lab.exe", "mellow-relay.exe")
+# Ours. Everything else in the folder comes from the pinned distribution.
+HELPER = ("mellowcef.dll", "mellowcef.exe.manifest")
+RUNTIME = (*HELPER, *(name for name in CHROMIUM if name != SDK["LOCALES"]))
 
 
 SHADERS = [
@@ -62,7 +49,6 @@ SHADERS = [
 
 DEMO = b'@echo off\r\n"%~dp0mellow-lab.exe" demo 2\r\nif errorlevel 1 pause\r\n'
 LADYBIRD = runpy.run_path(str(ROOT / "scripts/windows-ladybird.py"))
-UBO = runpy.run_path(str(ROOT / "scripts/windows-ubo.py"))
 
 
 def credits():
@@ -75,29 +61,45 @@ def credits():
     return files
 
 
-def verify_browser(desktop, dll):
-    helper = dll.read_bytes()
+def chromium_files():
+    return {PREFIX + name for name in RUNTIME} | {PREFIX + "locales/en-US.pak"}
+
+
+def verify_chromium(package, desktop, *, unsigned=True):
+    """Accept one Chromium: the pinned CEF with the helper of this checkout."""
+    names = package.namelist()
+    if any(name.casefold().startswith("cef-ubo/") for name in names):
+        raise ValueError("The Windows ZIP contains two Chromium runtimes.")
+    files = {name for name in names if name.casefold().startswith(PREFIX)}
+    required = chromium_files()
+    if missing := required - files:
+        raise ValueError(f"The Windows ZIP is missing {min(missing)}.")
+    if extra := {name for name in files - required if not LOCALE.fullmatch(name)}:
+        raise ValueError(f"Unexpected Chromium file {min(extra)}.")
+    for name in files:
+        if not package.getinfo(name).file_size:
+            raise ValueError(f"{name} is empty.")
+    helper = package.read(PREFIX + "mellowcef.dll")
     if b"RunWinMain" not in helper:
         raise ValueError("The sandbox entry point is missing.")
-
-    # The patched runtime's DLL also exports RunWinMain and speaks the same
-    # protocol. It cannot run with the unmodified CEF in this ZIP.
-    if b"cef_mellow_blocker_status_v2" in helper:
-        raise ValueError("Use the standard helper with the standard CEF runtime.")
-    if WEB not in helper or WEB not in desktop.read_bytes():
+    if WEB not in helper or WEB not in desktop:
         raise ValueError(
             "Rebuild both the desktop browser and its CEF helper from this checkout."
         )
 
+    def digest(name):
+        with package.open(PREFIX + name) as source:
+            return hashlib.file_digest(source, "sha256").hexdigest()
 
-def verify_runtime(bundle):
-    for name, expected in MINIMAL.items():
-        digest = hashlib.sha256()
-        with (bundle / name).open("rb") as source:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != expected:
-            raise ValueError(f"{name} doesn’t match the x64 minimal distribution of CEF {CEF['version']}.")
+    actual = {name: digest(name) for name in RUNTIME if name not in HELPER}
+    languages = (name.removeprefix(PREFIX) for name in files if LOCALE.fullmatch(name))
+    actual[SDK["LOCALES"]] = SDK["locales_digest"]({name: digest(name) for name in languages})
+    for name, value in actual.items():
+        # Signing changes the programs. Their signatures are checked instead.
+        if value != CHROMIUM[name] and (unsigned or not name.endswith((".exe", ".dll"))):
+            raise ValueError(
+                f"{name} doesn’t match the x64 minimal distribution of CEF {CEF['version']}."
+            )
 
 
 def verify_shaders(desktop, folder):
@@ -126,10 +128,7 @@ def verify_ladybird_archive(package, desktop):
             LADYBIRD["verify"](name.removeprefix("ladybird/"), source)
 
 
-def package(
-    binaries, bundle, sdk, destination, *, trial=False, gecko=None, ladybird=None,
-    ubo_work=None, ubo_helper=None, ubo_extension=None,
-):
+def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, ladybird=None):
     # Allowlist the inputs. Lab data, profiles and build caches stay out of the archive.
     if trial:
         files = {"Mellow-Next.exe": binaries / "mellow-desktop.exe"}
@@ -147,38 +146,13 @@ def package(
         renderer = runpy.run_path(str(ROOT / "helpers/gecko/build.py"))
         files.update(renderer["package_files"]("windows", gecko))
     desktop = (binaries / EXECUTABLES[0]).read_bytes()
-    # A ZIP has one Chromium. A development build without the patched
-    # runtime ships stock CEF, which uses the built-in blocker.
-    patched = bool(ubo_work or ubo_helper or ubo_extension or UBO["enabled"](desktop))
-    if patched:
-        if not (ubo_work and ubo_helper and UBO["enabled"](desktop)):
-            raise ValueError(
-                "Build the desktop with bundled-ubo and supply both the patched Chromium runtime and its helper."
-            )
-        if WEB not in desktop:
-            raise ValueError(
-                "Rebuild both the desktop browser and its CEF helper from this checkout."
-            )
-        files.update(UBO["package_files"](
-            ubo_work, ubo_helper, bundle / "mellowcef.exe.manifest", RUNTIME, WEB
-        ))
-        ubo_extension = UBO["extension"](ubo_work, ubo_extension)
-    else:
-        files.update({f"cef/{name}": bundle / name for name in RUNTIME})
-        files.update(
-            {f"cef/{name}": sdk / name for name in ("LICENSE.txt", "CREDITS.html")}
-        )
-        files.update(
-            {f"cef/locales/{p.name}": p for p in (bundle / "locales").glob("*.pak")}
-        )
-        if "cef/locales/en-US.pak" not in files:
-            raise ValueError("The CEF locale files are missing.")
+    notices = ("LICENSE.txt", "CREDITS.html")
+    files.update({PREFIX + name: bundle / name for name in RUNTIME if name not in notices})
+    files.update({PREFIX + name: sdk / name for name in notices})
+    files.update({f"{PREFIX}locales/{p.name}": p for p in (bundle / "locales").glob("*.pak")})
     for name, path in files.items():
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing package file {name}")
-    if not patched:
-        verify_runtime(bundle)
-        verify_browser(binaries / EXECUTABLES[0], files["cef/mellowcef.dll"])
 
     destination.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
@@ -186,15 +160,13 @@ def package(
         with ZipFile(archive, "x", ZIP_DEFLATED, compresslevel=4) as output:
             for name, path in sorted(files.items()):
                 output.write(path, name)
-            if ubo_extension:
-                UBO["write_extension"](output, ubo_extension)
             if not trial:
                 output.writestr("Demo.cmd", DEMO)
         with ZipFile(archive) as check:
             corrupt = check.testzip()
             if corrupt:
                 raise ValueError(f"Damaged ZIP entry {corrupt}")
-            UBO["verify_archive"](check, desktop, RUNTIME, WEB)
+            verify_chromium(check, desktop)
         os.replace(archive, destination)
     print(destination)
 
@@ -226,9 +198,6 @@ if __name__ == "__main__":
         type=Path,
         help="include the verified Ladybird runtime from this directory",
     )
-    parser.add_argument("--ubo-work", type=Path, help="build directory of the patched Chromium runtime")
-    parser.add_argument("--ubo-helper", type=Path, help="matching mellowcef.dll")
-    parser.add_argument("--ubo-extension", type=Path, help="cached uBlock Origin archive")
     parser.add_argument(
         "--shaders",
         type=Path,
@@ -245,7 +214,4 @@ if __name__ == "__main__":
         trial=args.trial,
         gecko=args.gecko,
         ladybird=args.ladybird,
-        ubo_work=args.ubo_work,
-        ubo_helper=args.ubo_helper,
-        ubo_extension=args.ubo_extension,
     )
