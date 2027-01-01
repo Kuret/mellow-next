@@ -94,11 +94,9 @@ impl Lists {
     pub fn open(data: &Path, seed: &Path) -> Result<Arc<Self>, LabError> {
         static OPEN: Folders<Lists> = Mutex::new(BTreeMap::new());
         shared(&OPEN, data, || {
-            // A test has no main program that can compile in a process.
-            #[cfg(test)]
+            // Only the phone apps come here, and they compile on a thread.
+            // Their checks on a desktop have no main program for a process.
             let manager = Manager::open_on_thread(data, seed);
-            #[cfg(not(test))]
-            let manager = Manager::open(data, seed);
             let manager = manager.map_err(|_| LabError::Filters)?;
             Ok(Arc::new(Self::new(manager)))
         })
