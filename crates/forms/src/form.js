@@ -194,36 +194,45 @@ function mellowForms(doc) {
     }
   }
 
+  // Visit every element, including open shadow roots added along the way.
+  // Exceeding a limit throws, so no caller can act on part of a page.
+  function* elements(roots) {
+    let nodes = 0;
+    for (const root of roots) {
+      const all = walker(root, 1);
+      for (let el; (el = all.nextNode());) {
+        if (++nodes > 20000) throw new RangeError("Too many elements.");
+        const inner = shadow.call(el);
+        if (inner) {
+          if (roots.length >= 128) throw new RangeError("Too many shadow roots.");
+          roots.push(inner);
+        }
+        yield [el, root];
+      }
+    }
+  }
+
   function inspect() {
     const groups = new Map(), singles = new Map(), blocked = new Set(), roots = [doc];
     const forms = [], inputs = new Map(), types = [];
     if (view.document !== doc || !initialOrigin || origin() !== initialOrigin ||
         page("visibilityState") !== "visible")
       return { forms, inputs, types, roots };
-    let count = 0, nodes = 0;
+    let count = 0;
     const focus = active();
-    for (const root of roots) {
-      const elements = walker(root, 1);
-      for (let el; (el = elements.nextNode());) {
-        if (++nodes > 20000) return null;
-        const inner = shadow.call(el);
-        if (inner) {
-          if (roots.length >= 128) return null;
-          roots.push(inner);
-        }
-        const kind = tag.call(el);
-        if (kind !== "input" && kind !== "button") continue;
-        if (kind === "input" && ++count > 2000) return null;
-        const form = el.form;
-        if (form && !sameOriginAction(attr(el, "formaction"), initialOrigin)) blocked.add(form);
-        if (!(el instanceof HTMLInputElement)) continue;
-        const owner = form ?? parent.call(el) ?? root;
-        if (el.maxLength === 1) singles.set(owner, (singles.get(owner) ?? 0) + 1);
-        const field = classify(el);
-        if (!field) continue;
-        if (!groups.has(owner)) groups.set(owner, []);
-        groups.get(owner).push(field);
-      }
+    for (const [el, root] of elements(roots)) {
+      const kind = tag.call(el);
+      if (kind !== "input" && kind !== "button") continue;
+      if (kind === "input" && ++count > 2000) return null;
+      const form = el.form;
+      if (form && !sameOriginAction(attr(el, "formaction"), initialOrigin)) blocked.add(form);
+      if (!(el instanceof HTMLInputElement)) continue;
+      const owner = form ?? parent.call(el) ?? root;
+      if (el.maxLength === 1) singles.set(owner, (singles.get(owner) ?? 0) + 1);
+      const field = classify(el);
+      if (!field) continue;
+      if (!groups.has(owner)) groups.set(owner, []);
+      groups.get(owner).push(field);
     }
     for (const [owner, group] of groups) {
       if (blocked.has(owner) || (owner instanceof Element &&
@@ -250,7 +259,8 @@ function mellowForms(doc) {
     try {
       found = inspect();
     } catch {
-      // A detached document or an unavailable DOM primitive invalidates all targets.
+      // A detached document, an unavailable DOM primitive or a page over the
+      // limits invalidates all targets.
     }
     const { forms = [], inputs, types, roots = [doc] } = found ?? {};
     const overflow = !found;
