@@ -38,6 +38,7 @@ fn no_request_before_verified_rules() -> Result<()> {
             .spawn()?;
         let id = 1.try_into().unwrap();
         let rules = P::Rules(RulesUpdate {
+            lists: vec![],
             base,
             generation: 1,
             overlay: Default::default(),
