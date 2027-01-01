@@ -38,7 +38,6 @@ SOURCES = (
     (engines.MAVEN, "geckoview.xml"),
     (f"{engines.GITHUB}/gorhill/uBlock/releases", "ublock-releases.json"),
     (f"{engines.GITHUB}/gorhill/uBlock/security-advisories", "ublock-security.json"),
-    ("https://addons.mozilla.org/", "ublock-addon.json"),
     ("https://download.ladybird.org/releases.json", "ladybird-releases.json"),
     (f"{engines.GITHUB}/LadybirdBrowser/ladybird/releases", "ladybird-github.json"),
     (f"{engines.GITHUB}/LadybirdBrowser/ladybird/security-advisories", "ladybird-security.json"),
@@ -75,7 +74,7 @@ def recording(name):
 
 
 def repository(root, chromium="158.0.8127.108", cef="158.0.7", crate=None, gecko="162.0.2",
-               view="162.0.20261218144139", signed="1.78.2", android=None,
+               view="162.0.20261218144139", library="1.78.2", android=None,
                ladybird="2026.53.0", webkit="2.54.6"):
     """Write the smallest tree that holds every pin."""
     addon = "https://addons.mozilla.org/firefox/downloads/file/1/ublock_origin-{}.xpi"
@@ -83,17 +82,16 @@ def repository(root, chromium="158.0.8127.108", cef="158.0.7", crate=None, gecko
         "helpers/cef/sdk.json": json.dumps({"version": f"{cef}+g8900448+chromium-{chromium}"}),
         "helpers/cef/Cargo.lock": f'[[package]]\nname = "cef"\nversion = "158.1.1+{crate or cef}"\n',
         "helpers/gecko/build.py":
-            f'VERSION = "{gecko}"\nR = f"https://archive.mozilla.org/pub/firefox/releases/{{VERSION}}/"\n'
-            f'"{addon.format(signed)}"',
+            f'VERSION = "{gecko}"\nR = f"https://archive.mozilla.org/pub/firefox/releases/{{VERSION}}/"\n',
         "helpers/ladybird/pins.json": json.dumps({
-            "previous": {"revision": "0" * 40}, "snapshot": {"revision": SNAPSHOT},
-            "prior_ublock": {"url": addon.format("1.70.0")}, "ublock": {"url": addon.format(signed)}}),
+            "previous": {"revision": "0" * 40}, "snapshot": {"revision": SNAPSHOT}}),
+        "resources/ublock/pin.json": json.dumps({"release": library, "commit": "6e0acf8d" + "0" * 32}),
         "helpers/webkit/build.rs": f'.atleast_version("{webkit}")\n.probe("webkitgtk-6.0")',
         "scripts/windows-ladybird.py":
             f'# https://download.ladybird.org/releases.json\nVERSION = "{ladybird}"\n',
         "scripts/tests/old.py": f'"{addon.format("1.0.0")}"',
         "android/app/build.gradle.kts": f'"org.mozilla.geckoview:geckoview-omni:{view}"',
-        "android/app/src/main/Signed.kt": f'"{addon.format(android or signed)}"',
+        "android/app/src/main/Signed.kt": f'"{addon.format(android)}"' if android else "// gone",
     }
     for name, text in files.items():
         path = Path(root) / name
@@ -174,18 +172,23 @@ class Pins(Fixture):
         return {p: {"versions": build} for p in engines.CEF_PLATFORMS}
 
     def test_lowest_pin_counts(self):
-        result = self.check("ublock-firefox", android="1.78.0")
+        result = self.check("ublock-library", android="1.78.0")
         self.assertEqual((result.pinned, result.state), ("1.78.0", "routine"))
+        self.assertEqual(len(result.pins), 2)
 
     def test_test_fixtures_are_not_pins(self):
-        self.assertEqual(self.check("ublock-firefox").pinned, "1.78.2")
+        result = self.check("ublock-library")
+        self.assertEqual(result.pinned, "1.78.2")
+        self.assertEqual([pin.path for pin in result.pins], ["resources/ublock/pin.json"])
 
     def test_missing_pin(self):
         repository(self.root)
         (self.root / "helpers/gecko/build.py").write_text("moved")
         (self.root / "helpers/cef/sdk.json").write_text("{}")
+        (self.root / "resources/ublock/pin.json").write_text("{}")
         tree = engines.Tree(self.root)
-        for engine, label in (("gecko", "Gecko helper"), ("chromium", "CEF downloads")):
+        for engine, label in (("gecko", "Gecko helper"), ("chromium", "CEF downloads"),
+                              ("ublock-library", "Scriptlet library")):
             result = engines.check(engine, tree, Recorded(), PLAN["engines"][engine])
             self.assertEqual(result.state, "unknown")
             self.assertIn(label, result.notes[0])
@@ -194,7 +197,7 @@ class Pins(Fixture):
 class Classes(Fixture):
     def test_recorded_day(self):
         expected = {
-            "chromium": "security", "ublock-firefox": "current",
+            "chromium": "security", "ublock-library": "current",
             "gecko": "current", "geckoview": "current", "ladybird-windows": "security",
             "webkitgtk": "current", "android-webview": "system", "wkwebview": "system",
         }
@@ -233,13 +236,13 @@ class Classes(Fixture):
         self.assertEqual(self.check("geckoview", view="162.0.20261204170453").state, "security")
 
     def test_ublock(self):
-        self.assertEqual(self.check("ublock-firefox", signed="1.78.0").state, "routine")
-        result = self.check("ublock-firefox", signed="1.77.4")
+        self.assertEqual(self.check("ublock-library", library="1.78.0").state, "routine")
+        result = self.check("ublock-library", library="1.77.4")
         self.assertEqual((result.state, result.target), ("security", "1.78.2"))
         critical = recording("ublock-security.json")
         critical[0]["severity"] = "critical"
         feeds = Recorded(ublock_security_json=critical)
-        self.assertEqual(self.check("ublock-firefox", feeds, signed="1.77.4").state, "urgent")
+        self.assertEqual(self.check("ublock-library", feeds, library="1.77.4").state, "urgent")
 
     def test_ladybird_lab_age(self):
         repository(self.root)
@@ -262,7 +265,7 @@ class Classes(Fixture):
             ("chromium", "chrome_linux_json"), ("chromium", "chrome_posts_json"),
             ("chromium", "cef_index_json"), ("gecko", "firefox_versions_json"),
             ("geckoview", "geckoview_xml"), ("chromium", "chrome_schedule_json"),
-            ("ublock-firefox", "ublock_addon_json"), ("ladybird-windows", "ladybird_releases_json"),
+            ("ublock-library", "ublock_releases_json"), ("ladybird-windows", "ladybird_releases_json"),
             ("ladybird-lab", "ladybird_commit_json"), ("webkitgtk", "webkitgtk_releases_html"),
         ):
             for answer in (down, "[]", "{}", "null", "<html>Sorry</html>"):
@@ -274,7 +277,7 @@ class Classes(Fixture):
             ("gecko", "mozilla_advisories_html", {"gecko": "162"}),
             ("webkitgtk", "webkitgtk_security_html", {"webkit": "2.54.3"}),
             ("webkitgtk", "WSA_2026_0008_html", {"webkit": "2.54.3"}),
-            ("ublock-firefox", "ublock_security_json", {"signed": "1.77.4"}),
+            ("ublock-library", "ublock_security_json", {"library": "1.77.4"}),
         ):
             with self.subTest(name):
                 self.assertEqual(self.check(engine, Recorded(**{name: "{}x"}), **pin).state, "unknown")
@@ -571,7 +574,7 @@ class Mapping(unittest.TestCase):
             for step in policy["steps"]:
                 self.assertIn(step["where"], PLAN["places"])
                 for line in step.get("run", []):
-                    for path in re.findall(r"(?<![\w$/.-])(?:scripts|helpers|android)/[\w./-]+", line):
+                    for path in re.findall(r"(?<![\w$/.-])(?:scripts|helpers|android|resources)/[\w./-]+", line):
                         self.assertTrue((ROOT / path).is_file(), f"{engine}: {path}")
                 if "workflow" in step:
                     text = (ROOT / ".github/workflows" / step["workflow"]).read_text()

@@ -96,7 +96,7 @@ class Result:
 class Tree:
     """Search the files that can hold a pin, skipping tests and build output."""
 
-    ROOTS = ("helpers", "scripts", "android")
+    ROOTS = ("helpers", "scripts", "android", "resources")
     SKIP = {"target", "build", "tests", "test", "node_modules", "fixtures"}
     KINDS = {".json", ".toml", ".lock", ".py", ".sh", ".ps1", ".kt", ".kts", ".rs", ".gradle"}
 
@@ -556,7 +556,7 @@ def geckoview(tree, feeds, _):
     return result
 
 
-# uBlock Origin and Ladybird
+# The uBlock Origin scriptlet library and Ladybird
 
 GITHUB = "https://api.github.com/repos"
 
@@ -614,15 +614,24 @@ def github_update(feeds, repository, result):
 UBLOCK = "gorhill/uBlock"
 
 
-def ublock_firefox(tree, feeds, _):
-    pattern = r"addons\.mozilla\.org/firefox/downloads/file/\d+/ublock_origin-([\w.]+?)\.xpi"
-    pins = tree.find("Signed add-on on desktop", pattern, "helpers/")
-    pins += tree.find("Signed add-on on Android", pattern, "android/")
-    pins += tree.find("Signed add-on in scripts", pattern, "scripts/", required=False)
-    addon = feeds.json("https://addons.mozilla.org/api/v5/addons/addon/ublock-origin/")
-    target = addon["current_version"]["version"]
+def ublock_library(tree, feeds, _):
+    """The filter lists rely on the scriptlets of a recent uBlock Origin."""
+    path = "resources/ublock/pin.json"
+    try:
+        pin = json.loads(tree.files[path])
+        pins = [Pin(f"Library from {pin['commit'][:12]}", path, checked(pin["release"]))]
+    except (KeyError, TypeError, ValueError):
+        raise PinError(f"Scriptlet library: no commit and release in {path}") from None
+    # Android also ships the signed add-on until its own blocker replaces it.
+    pins += tree.find(
+        "Signed add-on on Android",
+        r"addons\.mozilla\.org/firefox/downloads/file/\d+/ublock_origin-([\w.]+?)\.xpi",
+        "android/",
+        required=False,
+    )
+    target = max((r["tag_name"] for r in stable_releases(feeds, UBLOCK)), key=number)
     return github_update(
-        feeds, UBLOCK, Result("ublock-firefox", "current", pins, lowest(pins), target)
+        feeds, UBLOCK, Result("ublock-library", "current", pins, lowest(pins), target)
     )
 
 
@@ -721,7 +730,7 @@ def wkwebview(tree, feeds, _):
 
 CHECKS = {
     "chromium": chromium,
-    "ublock-firefox": ublock_firefox,
+    "ublock-library": ublock_library,
     "gecko": gecko,
     "geckoview": geckoview,
     "ladybird-windows": ladybird_windows,

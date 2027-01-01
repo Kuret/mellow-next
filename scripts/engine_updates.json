@@ -46,11 +46,20 @@
         }
       ]
     },
-    "ublock-firefox": {
-      "name": "uBlock Origin for Gecko",
+    "ublock-library": {
+      "name": "uBlock Origin scriptlet library",
       "notify": "routine",
-      "docs": "docs/BUILD.md",
+      "docs": "resources/ublock/SOURCE.md",
       "steps": [
+        {
+          "what": "Scriptlet library. Download the source archive of the release first, then change the release in resources/ublock/pin.json by hand",
+          "where": "linux",
+          "time": "a few minutes",
+          "run": [
+            "node resources/ublock/build.mjs ARCHIVE --write --commit FULL_COMMIT",
+            "cargo test --locked -p mellow-filters --test library"
+          ]
+        },
         {
           "what": "Gecko helpers for Linux, Windows and macOS",
           "where": "linux",
@@ -64,10 +73,16 @@
           "run": ["android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug"]
         },
         {
-          "what": "Ladybird lab",
+          "what": "Linux package and Windows ZIP. Both carry the library",
           "where": "linux",
           "time": "not measured",
-          "run": ["JOBS=8 scripts/ladybird-lab.sh --snapshot"]
+          "run": ["scripts/linux-package.sh", "scripts/windows-cross.sh"]
+        },
+        {
+          "what": "Mac app",
+          "where": "mac",
+          "time": "not measured",
+          "run": ["MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh"]
         },
         {
           "what": "Windows and Mac desktop tests",
