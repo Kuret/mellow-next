@@ -13,12 +13,14 @@ import time
 from pathlib import Path
 
 import release_gecko
+import release_linux
 from release_desktop import check_distribution
 from wayland_test import checked, headless_display, wait_for, windows
 
 sys.path.insert(0, str(Path(__file__).parent / "tests"))
+from cef_fixture import linux
 from release_fixture import ROOT, Authority, mirror
-from release_patch import compare, current_ubo_helper
+from release_patch import compare
 
 
 def demo(directory):
@@ -28,8 +30,9 @@ def demo(directory):
     extension = builder["fetch"]("ublock.xpi")
     with tarfile.open(package, "w:gz") as archive:
         archive.add(extension, f"Mellow-Next/{release_gecko.BLOCKER}")
-        for path in ("mellow-desktop", "Mellow-Next", "cef-ubo/mellowcef", "gecko/firefox"):
-            data = os.urandom(96 * 1024)
+        files = {"Mellow-Next": b"", "gecko/firefox": b"", **linux(vars(release_linux))}
+        for path, text in files.items():
+            data = text + os.urandom(96 * 1024)
             member = tarfile.TarInfo(f"Mellow-Next/{path}")
             member.size = len(data)
             archive.addfile(member, io.BytesIO(data))
@@ -172,18 +175,8 @@ def main():
         action="store_true",
         help="Test the upgrade from the earlier Gecko fixture.",
     )
-    parser.add_argument(
-        "--chromium-ubo",
-        action="store_true",
-        help="Run the uBlock Origin tests on Chromium from the downloaded Linux package.",
-    )
-    parser.add_argument(
-        "--prior-ubo",
-        type=Path,
-        help="Test the Chromium uBlock Origin upgrade from the earlier fixture directory.",
-    )
     args = parser.parse_args()
-    check_engines = args.prior_cef or args.prior_gecko or args.chromium_ubo or args.prior_ubo
+    check_engines = args.prior_cef or args.prior_gecko
     if check_engines and not args.package:
         parser.error(
             "Provide the browser archive with --package for an engine upgrade."
@@ -194,11 +187,6 @@ def main():
         parser.error(
             "Run with Python assertions enabled, and without MELLOW_TRIAL or MELLOW_RELEASE_*."
         )
-    if args.prior_ubo:
-        try:
-            current_ubo_helper(args.prior_ubo)
-        except ValueError as exc:
-            parser.error(str(exc))
     os.umask(0o077)
     build = ["cargo", "build", "--locked", "--release", "-p", "mellow-desktop"]
     with tempfile.TemporaryDirectory(prefix="mellow-update-ui-") as tmp:
@@ -232,9 +220,7 @@ def main():
                 # Restore the normal build without the throwaway trust anchor.
                 subprocess.run(build, cwd=ROOT, check=True)
         if check_engines:
-            compare(
-                work, download, args.prior_cef, args.prior_gecko, args.chromium_ubo, args.prior_ubo
-            )
+            compare(work, download, args.prior_cef, args.prior_gecko)
 
 
 if __name__ == "__main__":
