@@ -151,6 +151,7 @@ fn refusal(helper: &str, mode: &str, vars: &[(&str, &str)]) -> Result<String> {
         url: format!("http://{}/protection", listener.local_addr()?),
         size: Size::new(720, 460),
         shield: false,
+        filtering: None,
         linked: false,
     };
     let _ = request.write(&mut child.stdin.take().unwrap());

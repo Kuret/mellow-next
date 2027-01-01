@@ -188,6 +188,11 @@ fn main() -> Result<()> {
         let mut last_id = None;
         while let Ok(command) = receive.recv().await {
             match command {
+                // WP8 installs the WebKit content lists.
+                ProfileCommand::Rules(_) => {
+                    #[cfg(debug_assertions)]
+                    eprintln!("WebKit filter updates are unavailable.");
+                }
                 ProfileCommand::Prepare(id) => Output(id).write(Some(Packet::Prepared)),
                 ProfileCommand::Open {
                     id,

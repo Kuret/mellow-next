@@ -85,6 +85,7 @@ fn refreshed(old: &Node, new: &Node) -> bool {
 fn still_reviewed(base: &Model, now: &Model, named: &BTreeSet<Id>) -> bool {
     let Model {
         global,
+        filters,
         essentials,
         spaces,
         space_order,
@@ -95,6 +96,7 @@ fn still_reviewed(base: &Model, now: &Model, named: &BTreeSet<Id>) -> bool {
     } = base;
     (
         global,
+        filters,
         essentials,
         spaces,
         space_order,
@@ -103,6 +105,7 @@ fn still_reviewed(base: &Model, now: &Model, named: &BTreeSet<Id>) -> bool {
         closed,
     ) == (
         &now.global,
+        &now.filters,
         &now.essentials,
         &now.spaces,
         &now.space_order,
@@ -124,6 +127,13 @@ fn still_reviewed(base: &Model, now: &Model, named: &BTreeSet<Id>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changed_filters_require_a_new_review() {
+        let base = Model::default();
+        let mut now = base.clone();
+        now.filters.enabled.value = false;
+        assert!(!still_reviewed(&base, &now, &BTreeSet::new()));
+    }
     #[test]
     fn only_additive_commands_can_survive_a_page_refresh() {
         use mellow_model::{Axis, Pane, Placement};

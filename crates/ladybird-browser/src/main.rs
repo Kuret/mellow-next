@@ -56,6 +56,7 @@ fn run() -> Result<()> {
                     size,
                     url,
                     shield: false,
+                    filtering: None,
                     linked: true,
                 })
                 .is_err()

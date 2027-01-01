@@ -183,12 +183,18 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
             }
         });
         match pump.wait(&commands, turn) {
+            // WP4 installs the policy before acknowledging a generation.
+            Ok(ProfileCommand::Rules(_)) => {
+                #[cfg(debug_assertions)]
+                eprintln!("CEF filter updates are unavailable.");
+            }
             Ok(ProfileCommand::Prepare(id)) => writer.prepared(id),
             Ok(ProfileCommand::Open {
                 id,
                 size,
                 url,
                 shield,
+                filtering: _, // WP4 applies the Space override.
                 linked,
             }) => {
                 if id.get() <= highest {

@@ -264,6 +264,8 @@ impl Seat {
                 return Ok(false);
             }
             ProfileCommand::Send { id, command } => (*id, command),
+            // WP4 routes rule updates outside the native input seat.
+            ProfileCommand::Rules(_) => return Ok(false),
             ProfileCommand::Prepare(_)
             | ProfileCommand::SettleInput(_)
             | ProfileCommand::ColorScheme(_)
@@ -472,6 +474,7 @@ mod tests {
             size: Size::new(720, 460),
             url: "https://example.test/".into(),
             shield: true,
+            filtering: None,
             linked: false,
         })?;
         let mut blur = ProfileCommand::Send {
@@ -515,6 +518,7 @@ mod tests {
                 url: "https://site.test".into(),
                 size: Size::new(700, 400).scaled(factor),
                 shield: true,
+                filtering: None,
                 linked: false,
             })?);
         }

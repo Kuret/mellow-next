@@ -699,6 +699,7 @@ impl Hub {
                             id,
                             size: first.size,
                             shield: first.shield,
+                            filtering: None,
                             linked: first.linked,
                             url: first.url,
                         });

@@ -437,6 +437,11 @@ impl View {
                 scheme::set(value);
                 self.recolor();
             }
+            // WP4 installs the standalone policy.
+            Control::Rules(_) => {
+                #[cfg(debug_assertions)]
+                eprintln!("CEF filter updates are unavailable.");
+            }
             Control::Close => self.close(),
         }
     }
