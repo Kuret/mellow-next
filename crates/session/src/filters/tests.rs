@@ -541,6 +541,11 @@ fn a_protected_space_inherits_settings_and_never_gives_its_own_back() {
     // The search below does find the markers where they belong.
     let own = serde_json::to_string(&*model(&child)).unwrap();
     assert!(own.contains("marker-orchard") && own.contains("marker-window"));
+    // WebKit's form of the private rules exists in memory only.
+    for list in child.private_webkit_rules("").into_iter().flatten() {
+        assert!(!list.json.is_empty());
+    }
+    assert!(root.private_webkit_rules("").unwrap().is_empty());
     for s in [&root, &peer] {
         assert_clean(&model(s));
         for space in ["", &id] {
@@ -563,6 +568,10 @@ fn a_protected_space_inherits_settings_and_never_gives_its_own_back() {
     assert!(matches!(save(&child, ""), Err(LabError::Locked)));
     assert!(matches!(
         site(&child, &page, false, None),
+        Err(LabError::Locked)
+    ));
+    assert!(matches!(
+        child.private_webkit_rules(""),
         Err(LabError::Locked)
     ));
     assert!(child.rules_shown.lock().unwrap().is_none());

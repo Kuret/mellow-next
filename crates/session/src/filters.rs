@@ -13,8 +13,8 @@ use crate::{LabError, Session, navigation::space_id};
 use mellow_address::filtering::{Overlay, SiteRule};
 use mellow_blocking::{Summary, Trust};
 use mellow_model::{Command, FilterEdit, Filters, HOME, Id, Model};
-pub use mobile::MobileFilters;
 pub(crate) use mobile::PageRules;
+pub use mobile::{MobileFilters, PrivateRuleList};
 pub(crate) use review::{resolve, reviews};
 use serde::{Deserialize, Serialize};
 use std::{

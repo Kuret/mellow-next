@@ -1,6 +1,6 @@
 //! Lists belong to the ordinary stream. Their downloads, counts and errors
 //! stay on this device, in the manager that the shell attaches.
-use super::{FilterEdit, FilterList, Model};
+use super::{FilterEdit, FilterList, Model, mobile};
 use crate::{LabError, Session, navigation::clean_title};
 use mellow_filters::{Entry, FetchError, Group, ListStatus, Manager, Selection, catalog};
 use mellow_model::{Command, Id, ListSource};
@@ -296,6 +296,23 @@ impl Session {
             .map_err(|_| LabError::Save)?;
         Ok(())
     }
+}
+
+/// A preview for the owner, in the words of the screens.
+pub(super) fn preview(result: Result<mellow_filters::Preview, FetchError>) -> mobile::Previewed {
+    let preview = result.map_err(|error| LabError::ListPreview(fetch_error(error)))?;
+    Ok(super::FilterPreview {
+        url: preview.url,
+        title: preview.title,
+        home: preview.home,
+        bytes: preview.bytes,
+        network: preview.summary.network,
+        cosmetic: preview.summary.cosmetic,
+        scriptlets: preview.summary.scriptlets,
+        needs_trust: preview.summary.needs_trust,
+        unsupported: preview.summary.unsupported,
+        sample: preview.sample,
+    })
 }
 
 #[cfg(test)]

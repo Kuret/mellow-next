@@ -1,21 +1,220 @@
-//! The phone apps fail closed until the blocker can prepare a policy.
-use super::{FilterPreview, GeckoRules, MobileDocument, MobileVerdict, RuleFile};
+//! The blocker inside the phone apps. A document keeps the policy it
+//! started with: a new one is only put in place by `prepare`, and by the
+//! check of a main document. Without a policy every request is refused.
+use super::{
+    FilterPreview, GeckoRules, MobileDocument, MobileVerdict, Overlay, RuleFile, lists, rule_text,
+    switch,
+};
 use crate::{LabError, Session};
-use std::sync::Arc;
+use mellow_blocking::{
+    Base, Document, Flavor, Kind, Library, Policy, Query, Target, Trust, Verdict, page_scripts,
+};
+use mellow_filters::{Manager, Ready};
+use mellow_model::Id;
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+pub(super) type Previewed = Result<FilterPreview, LabError>;
 
 /// Policies per Space. Kept in the session, so locking it drops them.
 #[derive(Default)]
-pub(crate) struct PageRules;
+pub(crate) struct PageRules {
+    base: Option<(String, Arc<Base>)>,
+    spaces: BTreeMap<Id, Active>,
+}
 
-/// The blocker for the apps. `data` and `shipped` are app folders.
+struct Active {
+    base: String,
+    overlay: Overlay,
+    policy: Arc<Policy>,
+    /// Recent documents, for the later question about class names.
+    documents: VecDeque<(String, Arc<Document>)>,
+}
+
+/// The blocker for the apps.
 #[derive(uniffi::Object)]
 pub struct MobileFilters {
-    _private: (),
+    session: Arc<Session>,
+    manager: Arc<Manager>,
+    library: PathBuf,
+    /// WebKit on iOS. Otherwise Android WebView, a mobile Chromium.
+    ios: bool,
+}
+
+fn kind(name: &str) -> Kind {
+    match name {
+        "document" => Kind::Document,
+        "frame" => Kind::Frame,
+        "script" => Kind::Script,
+        "style" => Kind::Style,
+        "image" => Kind::Image,
+        "font" => Kind::Font,
+        "media" => Kind::Media,
+        "fetch" => Kind::Fetch,
+        "object" => Kind::Object,
+        "ping" => Kind::Ping,
+        "popup" => Kind::Popup,
+        "websocket" => Kind::WebSocket,
+        _ => Kind::Other,
+    }
+}
+
+fn digest(hex: &str) -> Option<[u8; 32]> {
+    let mut bytes = [0; 32];
+    if hex.len() != 64 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(bytes)
+}
+
+impl MobileFilters {
+    fn target(&self, flavor: Flavor) -> Target {
+        Target {
+            flavor,
+            mobile: true,
+        }
+    }
+
+    /// The policy in place for this Space, if it may still be used.
+    fn policy(&self, space: &str) -> Option<(Id, Arc<Policy>)> {
+        // An expired grant locks here, which also clears the policies.
+        self.session.require_unlocked().ok()?;
+        let id = self.session.filter_space(space).ok()?;
+        let rules = self.session.page_rules.lock().ok()?;
+        Some((id, rules.spaces.get(&id)?.policy.clone()))
+    }
+
+    fn load(&self, target: Target) -> Result<(String, Arc<Base>), LabError> {
+        // A damaged file gives way to the one before it, then the shipped one.
+        for _ in 0..3 {
+            let ready = self
+                .manager
+                .current(target)
+                .map_err(|_| LabError::Filters)?;
+            let current = self
+                .session
+                .page_rules
+                .lock()
+                .map_err(|_| LabError::Filters)?;
+            if let Some((sha, base)) = current
+                .base
+                .as_ref()
+                .filter(|(sha, _)| *sha == ready.sha256)
+            {
+                return Ok((sha.clone(), base.clone()));
+            }
+            drop(current);
+            let opened = digest(&ready.sha256)
+                .zip(std::fs::read(&ready.path).ok())
+                .and_then(|(sha, bytes)| Base::open(bytes, sha).ok());
+            match opened {
+                Some(base) => return Ok((ready.sha256, base)),
+                None => self.manager.refuse(target, &ready.sha256),
+            }
+        }
+        Err(LabError::Filters)
+    }
+
+    fn replace(&self, space: &str) -> Result<(), LabError> {
+        let overlay = self.session.filter_overlay(space)?;
+        let id = self.session.filter_space(space)?;
+        let (sha, base) = self.load(self.target(if self.ios {
+            Flavor::WebKit
+        } else {
+            Flavor::Chromium
+        }))?;
+        {
+            let rules = self
+                .session
+                .page_rules
+                .lock()
+                .map_err(|_| LabError::Filters)?;
+            if rules
+                .spaces
+                .get(&id)
+                .is_some_and(|now| now.base == sha && now.overlay == overlay)
+            {
+                return Ok(());
+            }
+        }
+        let library = std::fs::read(&self.library).map_err(|_| LabError::Filters)?;
+        let library = Library::open(&library).map_err(|_| LabError::Filters)?;
+        let policy = Policy::new(base.clone(), library, &overlay).map_err(|_| LabError::Filters)?;
+        if !policy.self_check() {
+            return Err(LabError::Filters);
+        }
+        let mut rules = self
+            .session
+            .page_rules
+            .lock()
+            .map_err(|_| LabError::Filters)?;
+        // Locked while this was being prepared. Keep nothing. Don't ask for
+        // the grant here: an expired one locks, and that needs these rules.
+        if self.session.client.snapshot().model.is_none() {
+            return Err(LabError::Locked);
+        }
+        rules.base = Some((sha.clone(), base));
+        rules.spaces.insert(
+            id,
+            Active {
+                base: sha,
+                overlay,
+                policy,
+                documents: VecDeque::new(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Without this Space's own rules, which never enter the shared folder.
+    fn shared_rules(&self) -> Result<String, LabError> {
+        let (own, shared) = self.session.filter_models()?;
+        Ok(rule_text(&shared.as_ref().unwrap_or(&own).filters))
+    }
+}
+
+impl Session {
+    /// Nothing here is kept. Each call converts the rules again.
+    pub(super) fn private_webkit_rules(
+        &self,
+        space: &str,
+    ) -> Result<Vec<PrivateRuleList>, LabError> {
+        let (own, shared) = self.filter_models()?;
+        switch(&own, self.filter_space(space)?)?;
+        let rules = rule_text(&own.filters);
+        if shared.is_none() || rules.is_empty() {
+            return Ok(vec![]);
+        }
+        let target = Target {
+            flavor: Flavor::WebKit,
+            mobile: true,
+        };
+        let lists =
+            mellow_blocking::webkit_lists(target, &[], &rules).map_err(|_| LabError::Filters)?;
+        Ok(lists
+            .into_iter()
+            .map(|list| PrivateRuleList {
+                id: list.id,
+                json: list.json,
+            })
+            .collect())
+    }
 }
 
 #[uniffi::export]
 impl MobileFilters {
     /// Open the shared list store for the platform. This does not authorize requests.
+    /// An isolated or protected Space opens its own from its own session. It
+    /// uses the store that the ordinary session already opened.
+    ///
+    /// The store makes its own `blocking` folder inside `data`, so pass the
+    /// folder above it. `shipped` holds `lists/` and `ublock/library.json`.
     #[uniffi::constructor]
     pub fn open(
         session: Arc<Session>,
@@ -23,14 +222,29 @@ impl MobileFilters {
         shipped: String,
         ios: bool,
     ) -> Result<Arc<Self>, LabError> {
-        let _ = (session, data, shipped, ios);
-        Err(LabError::Filters)
+        let shipped = Path::new(&shipped);
+        let manager = match session.list_manager() {
+            Some(manager) => manager,
+            None if session.is_isolated() => return Err(LabError::Filters),
+            None => {
+                let manager = Manager::open(Path::new(&data), &shipped.join("lists"))
+                    .map_err(|_| LabError::Filters)?;
+                session.attach_filter_lists(manager.clone())?;
+                manager
+            }
+        };
+        Ok(Arc::new(Self {
+            session,
+            manager,
+            library: shipped.join("ublock").join("library.json"),
+            ios,
+        }))
     }
 
-    /// Call off the main thread. True means pages may load.
+    /// Call off the main thread. True means pages may load. Call it again
+    /// after a change of the settings, before reloading the page.
     pub fn prepare(&self, space: String) -> bool {
-        let _ = space;
-        false
+        self.replace(&space).is_ok()
     }
 
     /// `kind` is a Kind name in lower case.
@@ -43,21 +257,58 @@ impl MobileFilters {
         kind: String,
         method: String,
     ) -> MobileVerdict {
-        let _ = (space, url, source, top, method);
-        if kind == "document" {
-            MobileVerdict::Stop
-        } else {
-            MobileVerdict::Block
+        let kind = self::kind(&kind);
+        // A new document takes the newest rules. If those can't be built,
+        // the last good ones stay, as long as this Space is open.
+        if kind == Kind::Document {
+            let _ = self.replace(&space);
+        }
+        let Some((_, policy)) = self.policy(&space) else {
+            return match kind {
+                Kind::Document => MobileVerdict::Stop,
+                _ => MobileVerdict::Block,
+            };
+        };
+        match policy.check(&Query {
+            url: &url,
+            source: &source,
+            top: &top,
+            kind,
+            method: &method,
+        }) {
+            Verdict::Allow => MobileVerdict::Allow,
+            Verdict::Block => MobileVerdict::Block,
+            Verdict::Stop => MobileVerdict::Stop,
+            Verdict::Rewrite(url) => MobileVerdict::Rewrite { url },
+            Verdict::Replace { mime, body } => MobileVerdict::Replace { mime, body },
         }
     }
 
     /// Return scripts for the current document and top-level site.
     pub fn document(&self, space: String, url: String, top: String) -> MobileDocument {
-        let _ = (space, url, top);
+        let Some((id, policy)) = self.policy(&space) else {
+            return MobileDocument {
+                main_script: String::new(),
+                isolated_script: String::new(),
+                generic: false,
+            };
+        };
+        let document = Arc::new(policy.document(&url, &top));
+        let scripts = page_scripts(&url, &document);
+        let generic = document.generic;
+        if let Ok(mut rules) = self.session.page_rules.lock()
+            && let Some(active) = rules.spaces.get_mut(&id)
+        {
+            active.documents.retain(|(known, _)| *known != url);
+            active.documents.push_back((url, document));
+            if active.documents.len() > 32 {
+                active.documents.pop_front();
+            }
+        }
         MobileDocument {
-            main_script: String::new(),
-            isolated_script: String::new(),
-            generic: false,
+            main_script: scripts.main,
+            isolated_script: scripts.isolated,
+            generic,
         }
     }
 
@@ -69,41 +320,156 @@ impl MobileFilters {
         classes: Vec<String>,
         ids: Vec<String>,
     ) -> Vec<String> {
-        let _ = (space, url, classes, ids);
-        Vec::new()
+        let Some((id, policy)) = self.policy(&space) else {
+            return vec![];
+        };
+        let document = self.session.page_rules.lock().ok().and_then(|rules| {
+            let documents = &rules.spaces.get(&id)?.documents;
+            Some(documents.iter().find(|(known, _)| *known == url)?.1.clone())
+        });
+        // Only a document that asked for its scripts can ask for more.
+        let Some(document) = document else {
+            return vec![];
+        };
+        let classes: Vec<_> = classes.iter().map(String::as_str).collect();
+        let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+        policy.selectors(&document, &classes, &ids)
     }
 
     /// Resolve the top-level site switch for this Space.
     pub fn active(&self, space: String, top: String) -> bool {
-        let _ = (space, top);
-        true
+        // The saved settings answer this, also while no rules can load.
+        self.session
+            .filter_site(space, top)
+            .is_none_or(|page| page.on)
     }
 
     /// Return the current immutable base and a private in-memory overlay for GeckoView.
     pub fn gecko_rules(&self, space: String) -> Result<GeckoRules, LabError> {
-        let _ = space;
-        Err(LabError::Filters)
+        let overlay = self.session.filter_overlay(&space)?;
+        let Ready {
+            generation,
+            sha256,
+            path,
+        } = (self.manager.current(self.target(Flavor::Gecko))).map_err(|_| LabError::Filters)?;
+        Ok(GeckoRules {
+            generation,
+            sha256,
+            path: path.to_str().ok_or(LabError::Filters)?.into(),
+            overlay: serde_json::to_string(&overlay).map_err(|_| LabError::Filters)?,
+        })
     }
 
     /// JSON files for WKContentRuleListStore. Private rules stay outside the shared folder.
     pub fn webkit_files(&self, space: String) -> Result<Vec<RuleFile>, LabError> {
-        let _ = space;
-        Err(LabError::Filters)
+        self.session.filter_space(&space)?;
+        let files = self
+            .manager
+            .webkit(self.target(Flavor::WebKit), &self.shared_rules()?)
+            .map_err(|_| LabError::Filters)?;
+        files
+            .into_iter()
+            .map(|path| {
+                Some(RuleFile {
+                    id: path.file_stem()?.to_str()?.into(),
+                    path: path.to_str()?.into(),
+                })
+            })
+            .collect::<Option<_>>()
+            .ok_or(LabError::Filters)
+    }
+
+    /// The own rules of an isolated or protected Space as WebKit JSON, in
+    /// memory only. Compile them into a temporary store that is removed when
+    /// the Space locks, and never write them to a file. Empty in an ordinary
+    /// Space, whose rules are already part of `webkit_files`.
+    pub fn webkit_private_rules(&self, space: String) -> Result<Vec<PrivateRuleList>, LabError> {
+        self.session.private_webkit_rules(&space)
     }
 
     /// Request a refresh. Explicit updates can override metering.
     pub fn update(&self, force: bool) {
-        let _ = force;
+        self.manager.update(force);
     }
 
     /// Report connectivity and metering changes to the shared manager.
     pub fn network(&self, metered: bool, online: bool) {
-        let _ = (metered, online);
+        self.manager.network(metered, online);
     }
 
     /// Blocks. Call off the main thread.
     pub fn preview(&self, url: String, trusted: bool) -> Result<FilterPreview, LabError> {
-        let _ = (url, trusted);
-        Err(LabError::Filters)
+        self.session.shared_filters_only()?;
+        let trust = if trusted {
+            Trust::Trusted
+        } else {
+            Trust::Standard
+        };
+        lists::preview(
+            self.session
+                ._runtime
+                .block_on(self.manager.preview(url.trim(), trust)),
+        )
+    }
+}
+
+/// One content rule list that must not be written to a shared folder.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct PrivateRuleList {
+    pub id: String,
+    pub json: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_loads_without_a_list_store_or_a_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Arc::new(Session::from_path(dir.path(), None).unwrap());
+        let data = dir.path().join("app");
+        let open = |session: &Arc<Session>| {
+            MobileFilters::open(
+                session.clone(),
+                data.to_str().unwrap().into(),
+                dir.path().join("shipped").to_str().unwrap().into(),
+                false,
+            )
+        };
+        let child = crate::protected::tests::new_space(&root);
+        // A child never creates a second store for the same folder.
+        assert!(matches!(open(&child), Err(LabError::Filters)));
+        let Ok(filters) = open(&root) else {
+            return;
+        };
+        // No rules were shipped in this folder, so no policy can exist.
+        assert!(!filters.prepare(String::new()));
+        for (kind, stop) in [("document", true), ("script", false), ("new", false)] {
+            let verdict = filters.check(
+                String::new(),
+                "https://example.nl/".into(),
+                String::new(),
+                "https://example.nl/".into(),
+                kind.into(),
+                "GET".into(),
+            );
+            assert_eq!(matches!(verdict, MobileVerdict::Stop), stop);
+            assert!(!matches!(verdict, MobileVerdict::Allow));
+        }
+    }
+
+    #[test]
+    fn a_digest_is_exactly_64_hex_digits() {
+        assert_eq!(digest(&"0a".repeat(32)), Some([10; 32]));
+        for bad in [
+            "",
+            "0a",
+            &"zz".repeat(32),
+            &"é".repeat(32),
+            &"+1".repeat(33),
+        ] {
+            assert_eq!(digest(bad), None, "{bad}");
+        }
     }
 }
