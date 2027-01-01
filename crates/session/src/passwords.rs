@@ -15,7 +15,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -24,6 +24,8 @@ const LOCAL: u32 = 50;
 #[derive(Default)]
 pub(super) struct Device {
     generation: AtomicU64,
+    offers: AtomicBool,
+    writes: std::sync::Mutex<()>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -100,10 +102,28 @@ impl Session {
         }
     }
 
+    pub(super) fn load_password_offers(&self) {
+        if let Some(device) = &self.password_device {
+            let enabled = self
+                .client
+                .read_local::<Local>(LOCAL)
+                .is_ok_and(|local| !local.offers_disabled);
+            device.offers.store(enabled, Ordering::Release);
+        }
+    }
+
     fn update_password_local(&self, update: impl FnOnce(&mut Local)) -> Result<(), LabError> {
-        self.password_directory()?
-            .update_local(LOCAL, update)
+        let directory = self.password_directory()?;
+        let device = self.password_device.as_ref().ok_or(LabError::Profile)?;
+        let _writer = device.writes.lock().map_err(|_| LabError::Save)?;
+        let mut enabled = false;
+        directory
+            .update_local(LOCAL, |local: &mut Local| {
+                update(local);
+                enabled = !local.offers_disabled;
+            })
             .map_err(save_error)?;
+        device.offers.store(enabled, Ordering::Release);
         self.invalidate_passwords();
         Ok(())
     }

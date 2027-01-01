@@ -145,16 +145,22 @@ fn mobile_password_offers_never_override_a_space_or_disclose_selectors() {
         )
     };
     expect(Eligible, Unconfigured);
+    let initial = phone.revision(String::new());
+    root.create_space("Other".into()).unwrap();
+    assert_eq!(phone.revision(String::new()), initial);
     assert_eq!(phone.policy(Id::new_v4().to_string()).reason, Unavailable);
     let account = root
         .add_password_account(Some("SyntheticMobileSelector".into()))
         .unwrap();
     expect(Eligible, All);
+    let configured = phone.revision(String::new());
+    assert_ne!(configured, initial);
     let before = root.client.snapshot().model.clone().unwrap();
     phone.set_offers_enabled(false).unwrap();
     expect(Off, Device);
     phone.set_offers_enabled(true).unwrap();
     assert_eq!(root.client.snapshot().model.as_ref(), Some(&before));
+    assert_ne!(phone.revision(String::new()), configured);
     root.set_password_access("", HOME, PasswordAccess::Only([account].into()))
         .unwrap();
     expect(Restricted, Subset);

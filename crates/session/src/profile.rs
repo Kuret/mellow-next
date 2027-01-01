@@ -115,6 +115,7 @@ impl Session {
         if paired && session.files.storage.legacy_local(&dir.join(LOCAL)) {
             Self::load(dir, None, session.files.storage.clone())?;
         }
+        session.load_password_offers();
         session.set_online(paired);
         Ok(session)
     }
@@ -137,6 +138,7 @@ impl Session {
             .files
             .storage
             .save(&session.files.source, true, profile, None)?;
+        session.load_password_offers();
         session.set_online(true);
         Ok(session)
     }
@@ -342,6 +344,8 @@ impl Session {
         }
         let profile = self.device_profile().map_err(|_| LabError::Profile)?;
         let key = Key::decode(&profile.key).map_err(|_| LabError::Profile)?;
-        self.client.unlock(key).map_err(opening)
+        self.client.unlock(key).map_err(opening)?;
+        self.load_password_offers();
+        Ok(())
     }
 }

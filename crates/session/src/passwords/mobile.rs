@@ -1,8 +1,11 @@
 //! Browser offers on phones. A platform provider cannot enforce a desktop
 //! account subset, and a private partition cannot grant page approval.
-use super::{LOCAL, Local, PasswordAccess, available};
+use super::{PasswordAccess, available};
 use crate::{LabError, Session};
-use std::sync::Arc;
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::{Arc, atomic::Ordering},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
 pub enum PasswordState {
@@ -36,9 +39,14 @@ pub struct MobilePasswords {
 
 impl MobilePasswords {
     fn enabled(&self) -> Result<bool, LabError> {
-        let directory = self.session.password_directory()?;
-        let local: Local = directory.read_local(LOCAL).map_err(super::save_error)?;
-        Ok(!local.offers_disabled)
+        self.session.password_directory()?;
+        Ok(self
+            .session
+            .password_device
+            .as_ref()
+            .ok_or(LabError::Profile)?
+            .offers
+            .load(Ordering::Acquire))
     }
 
     fn resolve(&self, space: &str) -> Result<(PasswordState, PasswordReason), LabError> {
@@ -68,6 +76,38 @@ impl MobilePasswords {
     #[uniffi::constructor]
     pub fn new(session: Arc<Session>) -> Arc<Self> {
         Arc::new(Self { session })
+    }
+
+    /// Local comparison token for pending page approvals. Unrelated tab
+    /// activity must not invalidate an approval or cause a disk read.
+    pub fn revision(&self, space: String) -> u64 {
+        let session = &self.session;
+        let mut token = DefaultHasher::new();
+        space.hash(&mut token);
+        if let Some(device) = &session.password_device {
+            device.generation.load(Ordering::Acquire).hash(&mut token);
+        }
+        let Ok(directory) = session.password_directory() else {
+            return token.finish();
+        };
+        let (Ok(shared), Ok(own), Ok(id)) = (
+            available(&directory),
+            available(&session.client),
+            session.password_space(&space),
+        ) else {
+            return token.finish();
+        };
+        if let Some(settings) = own.spaces.get(&id).map(|s| &s.passwords) {
+            session.files.binding.stream.scope.hash(&mut token);
+            settings.access.revision.hash(&mut token);
+            for site in settings.exclusions.values() {
+                site.revision.hash(&mut token);
+            }
+            for account in shared.password_accounts.values() {
+                account.revision.hash(&mut token);
+            }
+        }
+        token.finish()
     }
 
     pub fn policy(&self, space: String) -> PasswordPolicy {
