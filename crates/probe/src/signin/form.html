@@ -51,6 +51,8 @@ function result() {
   if (sequence === "i0c0" && user && untouched(1)) return "user";
   if (sequence === "i0c0" && values[0] === pass && untouched(1)) return "password";
   if (sequence === "i0c0i1c1" && user && values[1] === pass && untouched(2)) return "pair";
+  if (sequence === "i1c1i2c2" && !values[0] && values[1].length === 20 && values[1] === values[2])
+    return "created";
   if (sequence === "i0c0i1c1i2c2i3c3i4c4i5c5" && values.join("") === "123456") return "split";
   return "bad";
 }
@@ -65,13 +67,20 @@ function install() {
     const frame = document.createElement("iframe");
     frame.src = "https://unrelated.test:8443/signin#basic";
     if (scenario === "sandbox") frame.sandbox = "allow-scripts";
-    main.append(frame);
     frame.onload = () => { document.title = "ready"; };
+    document.querySelector("#audit").onclick = () => frame.contentWindow.postMessage("audit", "*");
+    window.onmessage = event => {
+      if (event.source === frame.contentWindow) document.title = event.data === "empty" ? "empty" : "bad";
+    };
+    main.append(frame);
     return;
   }
+  if (window !== parent) window.onmessage = event => {
+    if (event.source === parent && event.data === "audit") parent.postMessage(result(), "*");
+  };
   const root = scenario === "shadow" ? main.attachShadow({mode: "open"}) : main;
   root.append(form);
-  fields[0].focus();
+  fields[scenario === "signup" || scenario === "change" ? 1 : 0].focus();
   if (scenario === "spoof") {
     window.postMessage({type: "Prepared", ticket: 1}, location.origin);
     window.postMessage({type: "Submitted", ticket: 1}, location.origin);

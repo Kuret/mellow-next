@@ -373,3 +373,88 @@ fn reopening_requires_a_fresh_choice() -> Result<()> {
     ensure!(host.forms(Command::Drop { ticket: 3 }));
     audit(&mut *host, "empty")
 }
+
+fn filled(host: &dyn Host, expected: u64, roles: &[Role]) -> Result<()> {
+    wait(host, |event| match event {
+        Event::Filled {
+            ticket,
+            roles: actual,
+        } => {
+            ensure!(ticket == expected && actual == roles);
+            Ok(true)
+        }
+        Event::Forms { .. } | Event::Capabilities(_) => Ok(false),
+        _ => bail!("unexpected delivery result"),
+    })
+}
+
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn a_second_page_requires_a_second_action() -> Result<()> {
+    let mut host = launch(&Case::First.url(LOGIN))?;
+    wait_title(&*host, "ready")?;
+    let mut account = Account::open("fixture")?;
+    let first = watch(&*host, 1, LOGIN, false)?.unwrap();
+    ensure!(first.roles() == [Role::Username]);
+    prepare(&*host, 1, &first)?;
+    ensure!(host.forms(choice(&mut account, &first, 1, None)?));
+    filled(&*host, 1, &first.roles())?;
+    audit(&mut *host, "user")?;
+    host.web(WebAction::Load(Case::Second.url(SIBLING)));
+    wait_title(&*host, "ready")?;
+    ensure!(!host.forms(Command::Prepare {
+        ticket: 2,
+        target: first
+    }));
+    audit(&mut *host, "empty")?;
+    click(&mut *host, 30., 20.);
+    let second = watch(&*host, 2, SIBLING, false)?.unwrap();
+    ensure!(second.roles() == [Role::CurrentPassword]);
+    prepare(&*host, 3, &second)?;
+    ensure!(host.forms(choice(&mut account, &second, 3, None)?));
+    filled(&*host, 3, &second.roles())?;
+    audit(&mut *host, "password")
+}
+
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn a_suggestion_needs_a_confirmed_create() -> Result<()> {
+    use mellow_passwords::{connector::Error, policy::generate};
+    for (selector, case) in [("write-failure", Case::Signup), ("fixture", Case::Change)] {
+        let mut host = launch(&case.url(LOGIN))?;
+        wait_title(&*host, "ready")?;
+        let mut target = watch(&*host, 1, LOGIN, false)?.unwrap();
+        target
+            .fields
+            .retain(|field| matches!(field.role, Role::NewPassword | Role::Confirmation));
+        let roles = target.roles();
+        ensure!(roles == [Role::NewPassword, Role::Confirmation]);
+        let mut account = Account::open(selector)?;
+        let item = account.refresh(LOGIN)?;
+        prepare(&*host, 1, &target)?;
+        let proposed = generate(Some(20), Some(20)).unwrap();
+        let reply = account
+            .client
+            .save(&item.vault, LOGIN, "new", "fixture-user", &proposed);
+        if selector == "write-failure" {
+            ensure!(matches!(reply, Err(Error::UnknownOutcome)));
+            ensure!(host.forms(Command::Drop { ticket: 1 }));
+            audit(&mut *host, "empty")?;
+        } else {
+            let created = reply?;
+            ensure!(created.vault == item.vault && created.item != item.item);
+            let values = roles
+                .iter()
+                .map(|&role| Ok((role, Secret::new(proposed.expose().to_vec())?)))
+                .collect::<Result<_>>()?;
+            ensure!(host.forms(Command::Fill {
+                ticket: 1,
+                target,
+                values
+            }));
+            filled(&*host, 1, &roles)?;
+            audit(&mut *host, "created")?;
+        }
+    }
+    Ok(())
+}
