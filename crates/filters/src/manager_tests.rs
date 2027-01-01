@@ -1155,7 +1155,7 @@ async fn old_formats_and_unused_engines_give_their_space_back() {
     let manager = rig.open();
     let chromium = manager.current(CHROMIUM).unwrap();
     manager.current(GECKO).unwrap();
-    manager.webkit(WEBKIT, "").unwrap();
+    drop(manager.webkit(WEBKIT, "").unwrap());
     // Both engines have the same rules here, so they share one file.
     assert_eq!(rig.names("rules").len(), 3);
     drop(manager);
@@ -1168,7 +1168,7 @@ async fn old_formats_and_unused_engines_give_their_space_back() {
     assert_eq!(rig.names("rules"), [""; 0]);
     let again = manager.current(CHROMIUM).unwrap();
     assert!(again.path.is_file() && again.generation > chromium.generation);
-    manager.webkit(WEBKIT, "").unwrap();
+    drop(manager.webkit(WEBKIT, "").unwrap());
     // Chromium stays in use, WebKit does not.
     for _ in 0..4 {
         rig.later(10 * DAY);
