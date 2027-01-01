@@ -7,10 +7,29 @@ use super::{
 };
 use gpui::{TestAppContext, VisualTestContext, Window, WindowHandle, px, size};
 use mellow_host::{Host, Input, WebAction, WebEvent};
+use std::cell::Cell;
 use std::sync::Mutex;
 
 const ORIGIN: &str = "https://shop.test:8443";
 const OTHER: &str = "https://accounts.example:9443";
+
+thread_local! {
+    static MISSING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Hides the helper from this test’s thread until dropped.
+struct NoHelper;
+impl NoHelper {
+    fn new() -> Self {
+        MISSING.set(true);
+        Self
+    }
+}
+impl Drop for NoHelper {
+    fn drop(&mut self) {
+        MISSING.set(false)
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Worker {
@@ -26,7 +45,7 @@ pub(super) struct Worker {
 
 impl Worker {
     pub fn installed() -> bool {
-        true
+        !MISSING.get()
     }
     pub fn hint(_: &Session, _: &str, _: Id, _: &str) -> bool {
         false
@@ -311,6 +330,7 @@ struct FakePage {
     events: Arc<Mutex<Vec<WebEvent>>>,
     forms: Arc<Mutex<Vec<Event>>>,
     filled: Arc<Mutex<Vec<Vec<forms::Role>>>>,
+    submit_watches: Arc<Mutex<u32>>,
 }
 impl Host for FakePage {
     fn frozen(&self) -> bool {
@@ -364,6 +384,7 @@ impl Host for FakePage {
                 submits: true,
                 ..
             } => {
+                *self.submit_watches.lock().unwrap() += 1;
                 events.push(Event::Capabilities(forms::Capabilities {
                     submits: true,
                     ..Default::default()
@@ -918,4 +939,26 @@ fn a_busy_helper_is_named_and_asked_again_only_on_request() {
         assert_eq!(this.passwords.worker.calls, ["open"]);
         assert!(!this.login_header().1.contains(BUSY));
     });
+}
+
+#[test]
+fn without_the_helper_no_page_is_watched_for_a_sign_in() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.confirm();
+    let missing = NoHelper::new();
+    app.edit(|this, _, _| this.core.set_password_suggestions(true).unwrap());
+    app.settle();
+    app.edit(|this, _, cx| {
+        assert!(this.native_menu().is_none());
+        assert!(this.passwords.observation.is_none() && this.save_question(cx).is_none());
+    });
+    assert_eq!(*app.page.submit_watches.lock().unwrap(), 0);
+    assert!(app.page.forms.lock().unwrap().is_empty());
+    // The same page and settings are watched once the helper is there.
+    drop(missing);
+    app.settle();
+    assert!(app.edit(|this, _, cx| this.save_question(cx).is_some()));
+    assert_eq!(*app.page.submit_watches.lock().unwrap(), 1);
+    assert!(app.calls().is_empty());
 }

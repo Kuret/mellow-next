@@ -34,7 +34,9 @@ impl Browser {
 
     fn offer_target(&self) -> Option<LoginTarget> {
         let settings = self.passwords.scope.as_ref()?.settings.as_ref()?;
-        if !self.activated
+        // Without the helper nothing can be saved, so no page is watched.
+        if !Worker::installed()
+            || !self.activated
             || !settings.suggest_saves
             || !self.page_input_allowed()
             || self.typing.is_some()
