@@ -15,7 +15,12 @@ val releaseConfig = releaseKeys.mapNotNull { name ->
     providers.environmentVariable(name).orNull?.let { name to it }
 }.toMap()
 val configured = releaseConfig.isNotEmpty()
-val deviceTests = providers.gradleProperty("mellowDeviceTests").orNull == "true"
+// "true" builds Mellow Checks, which people can install. "browser" adds the
+// real browser for the surface checks and is never given to anyone.
+val deviceTestKind = providers.gradleProperty("mellowDeviceTests").orNull
+val deviceTests = deviceTestKind == "true" || deviceTestKind == "browser"
+val browserTests = deviceTestKind == "browser"
+require(deviceTestKind == null || deviceTests) { "Set mellowDeviceTests to true or browser." }
 require(!deviceTests || (!configured && trial == null))
 require(!configured || trial == null) { "Trial builds cannot use the personal release channel." }
 require(!configured || releaseConfig.size == releaseKeys.size) { "Set all four MELLOW_RELEASE variables." }
@@ -31,7 +36,7 @@ val variant = when {
 }
 val generated = repository.resolve("target/generated/android" + (variant?.let { "-$it" } ?: ""))
 if (variant != null) layout.buildDirectory.set(file("build/$variant"))
-if (deviceTests) layout.buildDirectory.set(file("build/checks"))
+if (deviceTests) layout.buildDirectory.set(file(if (browserTests) "build/browser-checks" else "build/checks"))
 // GeckoView identifies a JavaScript prompt's principal in a localized
 // heading. Extract the exact templates from the pinned runtime. The app
 // compares the whole heading, never a URL substring in a site's message.
@@ -120,7 +125,7 @@ android {
     defaultConfig {
         applicationId = "app.mellownext"
         if (deviceTests) {
-            applicationIdSuffix = ".checks"
+            applicationIdSuffix = if (browserTests) ".checks.browser" else ".checks"
             testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         }
         minSdk = 26
@@ -145,7 +150,9 @@ android {
     if (deviceTests) {
         sourceSets["main"].kotlin.directories.add(checks)
         sourceSets["main"].manifest.srcFile("src/deviceCheck/AndroidManifest.xml")
-        sourceSets["androidTest"].kotlin.directories.add(file("src/deviceCheck/kotlin").absolutePath)
+        sourceSets["androidTest"].kotlin.directories.add(
+            file(if (browserTests) "src/deviceCheck/browser/kotlin" else "src/deviceCheck/kotlin").absolutePath)
+        if (browserTests) sourceSets["debug"].manifest.srcFile("src/deviceCheck/browser/AndroidManifest.xml")
     } else {
         sourceSets["test"].kotlin.directories.add(checks)
     }

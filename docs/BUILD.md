@@ -634,14 +634,13 @@ The [linked input test](../android/app/src/deviceCheck/kotlin/app/mellownext/lab
 
 Ordinary Gecko pages draw on a `SurfaceView`, which goes to the screen without an extra copy. Comparisons, Preview, isolated Spaces, protected Spaces and a page that loads behind the one it will replace keep a `TextureView`, because the app reads, hides or fades those as part of its own window. Android 11 and earlier always use a `TextureView`. With **Faster Gecko drawing** off in Settings, new tabs use a `TextureView` too. `FASTER_GECKO` in [BrowserProfiles.kt](../android/app/src/main/java/app/mellownext/lab/BrowserProfiles.kt) sets the default.
 
-The [surface checks](../android/app/src/deviceCheck/kotlin/app/mellownext/lab/GeckoSurfaceInstrumentedTest.kt) open the real browser with pages in plain colors and check screenshots. They cover the sidebar, Spaces, a split and its divider, folding and rotating, full-screen video, the keyboard, tab switches, Recents, a protected Space, Preview and **Compare pixels**. Run them on an emulator. They change its screen size and keyboard setting.
+The [surface checks](../android/app/src/deviceCheck/browser/kotlin/app/mellownext/lab/GeckoSurfaceInstrumentedTest.kt) open the real browser with pages in plain colors and check screenshots. They cover the sidebar, Spaces, a split and its divider, folding and rotating, full-screen video, the keyboard, tab switches, Recents, a protected Space, Preview and **Compare pixels**. Run them on an emulator. They change its screen size and keyboard setting. Their app has its own ID, `app.mellownext.checks.browser`. Mellow Checks never contains the browser.
 
 ```sh
-android/gradlew -p android -PmellowDeviceTests=true :app:connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=app.mellownext.lab.GeckoSurfaceInstrumentedTest
+android/gradlew -p android -PmellowDeviceTests=browser :app:connectedDebugAndroidTest
 ```
 
-Add `-Pandroid.testInstrumentationRunnerArguments.fasterGecko=false` to check the `TextureView`. The screenshots go to `android/app/build/checks/outputs/connected_android_test_additional_output`.
+Add `-Pandroid.testInstrumentationRunnerArguments.fasterGecko=false` to check the `TextureView`. The screenshots go to `android/app/build/browser-checks/outputs/connected_android_test_additional_output`.
 
 ### Apple builds
 

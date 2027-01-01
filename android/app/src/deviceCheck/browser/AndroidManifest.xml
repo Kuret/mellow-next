@@ -1,0 +1,14 @@
+<!-- Only for the surface checks, which open the real browser. Mellow Checks
+     itself never contains it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <application>
+        <activity android:name=".BrowserActivity" android:exported="false"
+            android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|keyboard|navigation|density|fontScale"/>
+        <activity android:name=".PreviewActivity" android:exported="false"
+            android:taskAffinity="${applicationId}.preview" android:launchMode="singleTask"
+            android:excludeFromRecents="true" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"/>
+    </application>
+</manifest>
