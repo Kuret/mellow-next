@@ -96,3 +96,38 @@ fn reports_carry_only_bounded_host_counts() {
     assert!(!report("ad.test", 21).valid());
     assert!(!report("ad.test/private", 1).valid());
 }
+
+#[test]
+fn legacy_opens_and_space_overrides_stay_distinct() {
+    for filtering in [None, Some(false), Some(true)] {
+        let message = ProfileCommand::Open {
+            id: ViewId::MIN,
+            size: Size::new(720, 460),
+            url: "https://shop.example.test/".into(),
+            shield: true,
+            filtering,
+            linked: false,
+        };
+        let mut bytes = vec![];
+        message.write(&mut bytes).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["Open"]["shield"], true);
+        assert_eq!(
+            json["Open"].get("filtering").map(|v| v.as_bool().unwrap()),
+            filtering
+        );
+        assert_eq!(
+            ProfileCommand::read(&mut bytes.as_slice()).unwrap(),
+            message
+        );
+    }
+}
+
+#[test]
+fn bad_rule_updates_do_not_reach_standalone_helpers() {
+    let mut bad = update();
+    bad.base = "../rules".into();
+    let mut out = vec![];
+    assert!(Control::Rules(bad).write(&mut out).is_err());
+    assert!(out.is_empty());
+}

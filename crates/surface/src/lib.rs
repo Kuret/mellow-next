@@ -254,6 +254,9 @@ impl Control {
     }
 
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
+        if matches!(self, Self::Rules(_)) {
+            self.validate()?;
+        }
         write_command(self, out)
     }
 
