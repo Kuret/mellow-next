@@ -126,6 +126,7 @@ def run(root, earlier):
 
             assert visit(earlier, home, READ, UNKNOWN, UBLOCK) == {"cef-ubo"}
             print("The earlier package still opens the folder that was left alone.")
+    print("Every earlier profile kept its site data.")
 
 
 if __name__ == "__main__":
