@@ -1,0 +1,251 @@
+//! Rows belong to an invocation, never to the worker or the tab. A selection
+//! follows an opaque row number while names and later accounts arrive.
+use super::*;
+use connector::{Candidate, Destination, ItemRef, Page as Results, Vault};
+use std::collections::VecDeque;
+
+pub(super) struct Login {
+    pub id: u64,
+    pub account: Id,
+    pub candidate: Candidate,
+    pub username: Option<String>,
+    pub once: Option<String>,
+    exact: bool,
+}
+
+impl Login {
+    pub fn identity(&self) -> Identity {
+        let item = &self.candidate.reference;
+        Identity {
+            account: self.account,
+            vault: item.vault.clone(),
+            item: item.item.clone(),
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) struct Identity {
+    pub account: Id,
+    pub vault: String,
+    item: String,
+}
+
+pub(super) struct Account {
+    pub id: Id,
+    pub name: String,
+    pub opened: bool,
+    pub partial: bool,
+    pub problem: Option<&'static str>,
+    pub next: Option<u64>,
+    pub vaults: Vec<Vault>,
+}
+
+pub(super) enum Read {
+    Open,
+    More(u64),
+    Names(Vec<ItemRef>),
+}
+
+#[derive(Default)]
+pub(super) struct List {
+    pub accounts: Vec<Account>,
+    pub rows: Vec<Login>,
+    pub query: Option<String>,
+    pub queue: VecDeque<(Id, Read)>,
+    pub reading: Option<(u64, Id, Read)>,
+    sequence: u64,
+}
+
+impl List {
+    pub fn new(settings: &PasswordSettings, preferred: Option<Id>) -> Self {
+        let mut list = Self::default();
+        for a in &settings.accounts {
+            if settings.allowed.contains(&a.id) {
+                list.accounts.push(Account {
+                    id: a.id,
+                    name: settings::name(a),
+                    opened: false,
+                    partial: false,
+                    problem: None,
+                    next: None,
+                    vaults: vec![],
+                });
+                if a.confirmed {
+                    if preferred == Some(a.id) {
+                        list.queue.push_front((a.id, Read::Open))
+                    } else {
+                        list.queue.push_back((a.id, Read::Open))
+                    }
+                }
+            }
+        }
+        list
+    }
+
+    pub fn busy(&self) -> bool {
+        self.reading.is_some() || !self.queue.is_empty()
+    }
+
+    pub fn complete(&self) -> bool {
+        !self.busy()
+            && !self.accounts.is_empty()
+            && self
+                .accounts
+                .iter()
+                .all(|a| a.opened && !a.partial && a.problem.is_none() && a.next.is_none())
+    }
+
+    pub fn account(&self, id: Id) -> &Account {
+        self.accounts
+            .iter()
+            .find(|a| a.id == id)
+            .expect("account from this panel")
+    }
+
+    pub fn search(&mut self, query: Option<String>) {
+        self.rows.clear();
+        self.query = query;
+        self.queue.clear();
+        for account in &mut self.accounts {
+            account.next = None;
+            if account.opened {
+                self.queue.push_back((account.id, Read::More(0)));
+            }
+        }
+    }
+
+    pub fn next_read(&mut self, url: &str) -> Option<(Id, Read, Request)> {
+        let (id, read) = self.queue.pop_front()?;
+        let request = match &read {
+            Read::Open => Request::Open { url: url.into() },
+            Read::More(cursor) => match &self.query {
+                Some(q) => Request::Search {
+                    query: q.clone(),
+                    cursor: *cursor,
+                },
+                None => Request::Matches {
+                    url: url.into(),
+                    cursor: *cursor,
+                },
+            },
+            Read::Names(items) => Request::Names(items.clone()),
+        };
+        Some((id, read, request))
+    }
+
+    pub fn receive(
+        &mut self,
+        id: Id,
+        read: Read,
+        reply: Result<Reply, connector::Error>,
+        dest: &Destination,
+    ) {
+        let Some(account) = self.accounts.iter_mut().find(|a| a.id == id) else {
+            return;
+        };
+        match (read, reply) {
+            (Read::Open, Ok(Reply::Opened { load, page })) => {
+                account.opened = true;
+                account.problem = None;
+                account.partial = load.partial;
+                account.vaults = load.vaults;
+                if self.query.is_some() {
+                    self.queue.push_front((id, Read::More(0)));
+                } else {
+                    self.add(id, page, dest);
+                }
+            }
+            (Read::More(_), Ok(Reply::Page(page))) => self.add(id, page, dest),
+            (Read::Names(items), Ok(Reply::Names(names))) if items.len() == names.len() => {
+                for (item, name) in items.into_iter().zip(names) {
+                    if let Some(row) = self
+                        .rows
+                        .iter_mut()
+                        .find(|r| r.account == id && r.candidate.reference == item)
+                    {
+                        row.username = name;
+                    }
+                }
+            }
+            (Read::Names(_), _) => {
+                self.queue
+                    .retain(|(who, read)| *who != id || !matches!(read, Read::Names(_)));
+            }
+            (_, error) => {
+                account.problem = Some(problem(error.err().unwrap_or(connector::Error::Protocol)));
+                account.next = None;
+            }
+        }
+    }
+
+    fn add(&mut self, id: Id, page: Results, dest: &Destination) {
+        let Some(account) = self.accounts.iter_mut().find(|a| a.id == id) else {
+            return;
+        };
+        account.next = page.next;
+        let mut names = vec![];
+        for candidate in page.items {
+            if self.rows.len() >= 500 {
+                account.partial = true;
+                account.next = None;
+                account.problem = Some("Narrow your search to see more logins.");
+                break;
+            }
+            let item = &candidate.reference;
+            if self.rows.iter().any(|r| {
+                r.account == id
+                    && r.candidate.reference.vault == item.vault
+                    && r.candidate.reference.item == item.item
+            }) {
+                continue;
+            }
+            let exact = candidate
+                .sites
+                .iter()
+                .any(|s| s.origin == dest.origin && policy::matches(s, dest));
+            let once = if candidate.sites.iter().any(|s| policy::matches(s, dest)) {
+                None
+            } else if self.query.is_some()
+                && let Some(origin) = policy::manual_origin(&candidate.sites, dest)
+            {
+                Some(origin)
+            } else {
+                continue;
+            };
+            self.sequence += 1;
+            names.push(item.clone());
+            self.rows.push(Login {
+                id: self.sequence,
+                account: id,
+                candidate,
+                username: None,
+                once,
+                exact,
+            });
+        }
+        self.rows.sort_by(|a, b| {
+            b.exact
+                .cmp(&a.exact)
+                .then_with(|| a.candidate.title.cmp(&b.candidate.title))
+        });
+        for batch in names.chunks(20).rev() {
+            self.queue.push_front((id, Read::Names(batch.to_vec())));
+        }
+    }
+}
+
+pub(super) fn problem(error: connector::Error) -> &'static str {
+    use connector::Error::*;
+    match error {
+        Protocol | Io => "The sign-in helper is unavailable. Check your Mellow Next installation.",
+        Unavailable => "Open 1Password and check that SDK integration is on.",
+        Denied | Locked => {
+            "Check the account name and unlock 1Password. Your organization may restrict access."
+        }
+        Timeout => "1Password didn’t respond in time.",
+        Invalid => "Check the login and its fields in 1Password.",
+        Stale => "The login changed. Refresh the list and choose it again.",
+        UnknownOutcome => UNKNOWN,
+    }
+}
