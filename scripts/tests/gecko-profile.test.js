@@ -20,14 +20,18 @@ function controller(textureHandshake) {
     ChromeUtils: {
       importESModule: () => ({
         BrowserWindowTracker: {
-          promiseOpenWindow() {
+          openWindow() {
             launches++;
-            return new Promise(() => {});
+            return { addEventListener() {} };
           },
         },
       }),
     },
-    Services: { prefs: { setBoolPref() {} } },
+    Services: {
+      focus: {},
+      obs: { addObserver() {} },
+      prefs: { setBoolPref() {} },
+    },
     socket: { send: (bytes) => replies.push(Buffer.from(bytes)) },
     textureHandshake,
     guardTabs() {},
@@ -69,23 +73,36 @@ test("a profile can report readiness without opening a page", () => {
   }
 });
 
-function spares() {
+// With `slow`, the empty document of a window only ends when the test says so.
+function spares({ slow = false } = {}) {
   const timers = [];
   const opened = [];
+  const observers = new Set();
   const focus = { activeWindow: null };
+  const wp = { STATE_STOP: 16, STATE_IS_NETWORK: 262144 };
   let now = 10000;
   const spare = vm.runInNewContext(source + "\nspareWindow()", {
     ChromeUtils: {
       importESModule: () => ({
         BrowserWindowTracker: {
-          async promiseOpenWindow() {
+          openWindow() {
             const listeners = new Set();
+            const progress = new Set();
             const child = {
               closed: false,
               close() {
                 this.closed = true;
               },
+              addEventListener: (_, fn) => setImmediate(fn),
+              progress,
+              // What the content process reports of a document in the window.
+              ends(isTopLevel = true, flags = wp.STATE_STOP | wp.STATE_IS_NETWORK) {
+                for (const listener of [...progress])
+                  listener.onStateChange({}, { isTopLevel }, null, flags);
+              },
               gBrowser: {
+                addTabsProgressListener: (listener) => progress.add(listener),
+                removeTabsProgressListener: (listener) => progress.delete(listener),
                 tabs: [{}],
                 currentURI: { spec: "about:blank" },
                 tabContainer: {
@@ -98,14 +115,28 @@ function spares() {
             child.focus = () => (focus.activeWindow = child);
             child.focus();
             opened.push(child);
+            // Its browser comes first, then its startup and its document.
+            setImmediate(() =>
+              setImmediate(() => {
+                for (const done of [...observers]) done(child);
+                if (!slow) child.ends();
+              }),
+            );
             return child;
           },
         },
       }),
     },
     Cc: { "@mozilla.org/supports-string;1": { createInstance: () => ({}) } },
-    Ci: {},
-    Services: { focus },
+    Ci: { nsIWebProgressListener: wp },
+    Services: {
+      focus,
+      tm: { dispatchToMainThread: (fn) => fn() },
+      obs: {
+        addObserver: (fn) => observers.add(fn),
+        removeObserver: (fn) => observers.delete(fn),
+      },
+    },
     window: {},
     closed: false,
     Date: { now: () => now },
@@ -114,11 +145,14 @@ function spares() {
     setTimeout: (fn) => timers.push(fn),
     clearTimeout() {},
   });
-  const settle = () => new Promise(setImmediate);
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await new Promise(setImmediate);
+  };
   return {
     spare,
     opened,
     focus,
+    settle,
     async tick(ms) {
       now += ms;
       timers.splice(0).forEach((fn) => fn());
@@ -140,6 +174,32 @@ test("one blank window waits for the next tab and serves only that tab", async (
   // The page's own guard replaces the one for the blank window.
   assert.equal(second.listeners.size, 0);
   assert.equal(opened.length, 2);
+});
+
+test("a page waits for the empty document of its new window", async () => {
+  const { spare, opened, settle, tick } = spares({ slow: true });
+  let child = null;
+  spare.take({}).then((window) => (child = window));
+  await settle();
+  const [window] = opened;
+  assert.equal(window.progress.size, 1);
+  assert.equal(child, null);
+  // A frame, a start or a single request is not the end of the document.
+  window.ends(false);
+  window.ends(true, 1);
+  window.ends(true, 16);
+  await settle();
+  assert.equal(child, null);
+  window.ends();
+  await settle();
+  assert.equal(child, window);
+  assert.equal(window.progress.size, 0);
+  // Nothing may keep a page from opening for good.
+  spare.take({}).then((window) => (child = window));
+  await settle();
+  assert.equal(child, window);
+  await tick(8000);
+  assert.equal(child, opened[1]);
 });
 
 test("the blank window leaves the keyboard with the page in use", async () => {

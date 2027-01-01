@@ -8,16 +8,71 @@ function spareWindow() {
   let spare = null;
   let timer = 0;
   let touched = 0;
-  function open({ width, height }) {
+  // The window starts with an empty document in a content process that may
+  // still be starting. A page gets a process of its own. If that one is ready
+  // first, Gecko hears of the empty document last and takes it for the page: the
+  // page then has no address or never paints. So let the empty one finish.
+  function emptied(child) {
+    const wp = Ci.nsIWebProgressListener;
+    return new Promise((resolve) => {
+      const attach = () => {
+        const { gBrowser } = child;
+        const listener = {
+          onStateChange(_browser, progress, _request, flags) {
+            if (
+              progress?.isTopLevel &&
+              flags & wp.STATE_STOP &&
+              flags & wp.STATE_IS_NETWORK
+            )
+              done();
+          },
+        };
+        const done = () => {
+          clearTimeout(limit);
+          if (!child.closed) gBrowser.removeTabsProgressListener(listener);
+          resolve();
+        };
+        const limit = setTimeout(done, 8000);
+        gBrowser.addTabsProgressListener(listener);
+      };
+      // The window makes its browser in this same event. Listen from then on,
+      // so that no report can come too early.
+      child.addEventListener(
+        "DOMContentLoaded",
+        () => Services.tm.dispatchToMainThread(attach),
+        { once: true },
+      );
+    });
+  }
+  function started(child) {
+    const topic = "browser-delayed-startup-finished";
+    return new Promise((resolve) => {
+      const done = (subject) => {
+        if (subject !== child) return;
+        Services.obs.removeObserver(done, topic);
+        resolve();
+      };
+      Services.obs.addObserver(done, topic);
+    });
+  }
+  async function open({ width, height }, used = null) {
     const args = Cc["@mozilla.org/supports-string;1"].createInstance(
       Ci.nsISupportsString,
     );
     args.data = "about:blank";
-    return BrowserWindowTracker.promiseOpenWindow({
+    const child = BrowserWindowTracker.openWindow({
       args,
       openerWindow: window,
       features: `width=${width},height=${height},suppressanimation`,
     });
+    const empty = emptied(child);
+    await started(child);
+    // Without a window manager, a new window takes the keyboard at once.
+    // Give it back to the page in use, or typing there goes nowhere.
+    if (used && !used.closed && Services.focus.activeWindow === child)
+      used.focus();
+    await empty;
+    return child;
   }
   // An extension may pick this window for a tab of its own. Close that tab
   // at once, as the coordinator does, until a page takes the window over.
@@ -37,13 +92,8 @@ function spareWindow() {
   }
   function prepare(size) {
     if (spare) return;
-    // Without a window manager, a new window takes the keyboard at once.
-    // Give it back to the page in use, or typing there goes nowhere.
-    const used = Services.focus.activeWindow;
-    spare = open(size)
+    spare = open(size, Services.focus.activeWindow)
       .then((child) => {
-        if (used && !used.closed && Services.focus.activeWindow === child)
-          used.focus();
         child.gBrowser.tabContainer.addEventListener("TabOpen", refuse);
         return child;
       })
