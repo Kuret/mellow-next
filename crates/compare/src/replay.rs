@@ -25,6 +25,8 @@ const VERIFY_SCROLL_MS: u64 = 180;
 const CHOICE_MS: u64 = 200;
 /// A page that is busy for longer didn't show what it did with a key.
 const HEARD_MS: u64 = 900;
+/// Less than half a pixel between two looks at a frame is rounding.
+const STILL: u32 = 32;
 /// A hand moves a little during a click. A drag goes further.
 const SLACK: u16 = 500;
 
@@ -1809,7 +1811,14 @@ impl Replay {
             else {
                 return self.failed(now, pane, work, Reason::Layout, out);
             };
-            if frame != found.hops[depth].frame {
+            // It can also still be sliding into view.
+            let hop = &found.hops[depth];
+            let moved = area
+                .0
+                .iter()
+                .zip(hop.area.0)
+                .any(|(a, b)| a.abs_diff(b) > STILL);
+            if frame != hop.frame || moved {
                 return self.failed(now, pane, work, Reason::Layout, out);
             }
             ask.hops.push(Hop {

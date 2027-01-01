@@ -1182,3 +1182,39 @@ fn a_key_after_a_link_takes_back_what_the_link_allowed() {
         assert!(!lab.replay.followed_link(0), "{stay}");
     }
 }
+
+#[test]
+fn a_frame_that_still_moves_gets_no_click_yet() {
+    use std::cell::Cell;
+    thread_local!(static LEFT: Cell<i32> = const { Cell::new(4) });
+    LEFT.set(4);
+    let mut lab = Lab::new(2, |pane, probe| {
+        let cover = probe.purpose == Purpose::Cover;
+        if !probe.frame.is_empty() && !cover {
+            return Some(hit(probe.id, THERE, target(5)));
+        }
+        // Each look finds the banner a little higher, until it is there.
+        let top = if pane == 1 { LEFT.get() * 2000 } else { 0 };
+        if cover {
+            LEFT.set((LEFT.get() - 1).max(0));
+        }
+        let top = if cover && pane == 1 {
+            LEFT.get() * 2000
+        } else {
+            top
+        };
+        Some(Reply::Frame {
+            id: probe.id,
+            frame: FrameRef { id: 4 },
+            area: Area([0, top, 65535, 65535]),
+            at: HERE,
+            target: target(9),
+        })
+    });
+    lab.act(Action::Press);
+    lab.act(Action::Release);
+    assert!(lab.got(1).is_empty());
+    lab.wait(3000);
+    assert_eq!(lab.got(1), [Action::Press, Action::Release]);
+    assert!(lab.replay.settled());
+}
