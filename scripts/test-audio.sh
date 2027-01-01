@@ -17,7 +17,6 @@ else
         test -x "$bin/bin/mellow-ladybird"
         features+=,ladybird-profiles
         mounts=(--setenv MELLOW_LADYBIRD "$bin/bin/mellow-ladybird"
-            --ro-bind "$bin/../../../ublock.xpi" /mellow-fixture/ublock.xpi
             --ro-bind "$PWD/helpers/ladybird/fonts.conf" /etc/fonts/fonts.conf)
         # Run against the local build tree, without mounting the sources,
         # developer home or the rest of the checkout.

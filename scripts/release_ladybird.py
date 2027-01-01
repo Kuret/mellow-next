@@ -1,12 +1,12 @@
 """Checks the offline Ladybird lab archive before signing."""
 
 import hashlib
-import json
 import subprocess
 import sys
 import tarfile
 from pathlib import Path
 
+import blocker_files
 import release_gecko
 
 PRODUCT = "ladybird-linux-x64"
@@ -28,7 +28,6 @@ LIMIT = 2 * 1024**3
 def pinned_files():
     helper = ROOT / "helpers/ladybird"
     pins = helper / "pins.json"
-    ublock = json.loads(pins.read_bytes())["ublock"]["sha256"]
     sources = {
         "Mellow-Ladybird": ROOT / "scripts/ladybird-launch.sh",
         "scripts/ladybird-sandbox.sh": ROOT / "scripts/ladybird-sandbox.sh",
@@ -43,11 +42,12 @@ def pinned_files():
         },
     }
     return {
-        "runtime/ublock.xpi": ublock,
-        "runtime/gecko/mellow-ubo.xpi": ublock,
         **{
             name: hashlib.sha256(path.read_bytes()).hexdigest()
-            for name, path in sources.items()
+            for name, path in (
+                *sources.items(),
+                *(("runtime/" + name, path) for name, path in blocker_files.files().items()),
+            )
         },
     }
 

@@ -10,6 +10,6 @@ source "$folder/scripts/ladybird-sandbox.sh"
 sandbox=()
 runtime=(--ro-bind "$bin/ladybird" /ladybird)
 site_graphics runtime
-window_sandbox sandbox "$bin" "$bin/mellow-desktop" /ladybird/bin/mellow-ladybird "$bin/ublock.xpi" "${runtime[@]}"
+window_sandbox sandbox "$bin" "$bin/mellow-desktop" /ladybird/bin/mellow-ladybird "${runtime[@]}"
 export MELLOW_SITE_LAUNCHER=Mellow-Ladybird
 exec python3 -I "$folder/scripts/ladybird_site.py" "$@" -- "${sandbox[@]}"

@@ -14,8 +14,8 @@ site_graphics() {
 
 window_sandbox() {
     local -n result=$1
-    local bin=$2 desktop=$3 helper=$4 xpi=$5
-    shift 5
+    local bin=$2 desktop=$3 helper=$4
+    shift 4
     result+=(bwrap --die-with-parent --new-session --unshare-all --clearenv
         --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 --setenv HOME /tmp --setenv TMPDIR /tmp
         --setenv XDG_RUNTIME_DIR /tmp --setenv PYTHONDONTWRITEBYTECODE 1 --setenv PYTHONUNBUFFERED 1
@@ -28,6 +28,6 @@ window_sandbox() {
         --dir /sys/block --dir /sys/bus --dir /sys/class --dir /sys/dev --dir /sys/devices
         --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --tmpfs /dev/shm
         --ro-bind-try "$bin/cef" /app/cef --ro-bind-try "$bin/gecko" /app/gecko --ro-bind-try "$bin/webkit" /app/webkit
-        --ro-bind "$xpi" /mellow-fixture/ublock.xpi
+        --ro-bind-try "$bin/blocking" /app/blocking
         --ro-bind "$desktop" /app/mellow-desktop "$@")
 }

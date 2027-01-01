@@ -16,7 +16,6 @@ for exe in "$bin/cef/mellowcef" "$bin/gecko/firefox" "$bin/webkit/mellow-webkit"
         exit 1
     fi
 done
-printf '%s  %s\n' "$(jq -er '.ublock.sha256' "$pins")" "$bin/ublock.xpi" | sha256sum --check
 command -v patchelf >/dev/null
 command -v zstd >/dev/null
 
@@ -62,7 +61,7 @@ for lib in "$build"/lib/*.so* "$vcpkg"/*.so*; do
     fi
 done
 cp -a "$build/share/Lagom" "$engine/share/"
-cp -a "$bin"/{cef,gecko,webkit,ublock.xpi} "$runtime/"
+cp -a "$bin"/{cef,gecko,webkit,blocking} "$runtime/"
 cp -a "$bin/credits" "$app/"
 cp "$build/LICENSES.txt" "$app/credits/Ladybird.txt"
 cp "$pins" helpers/ladybird/{ime,file,download,edit}-target.patch "$app/credits/"

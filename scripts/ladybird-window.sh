@@ -28,7 +28,6 @@ for file in "${required[@]}"; do
         exit 1
     fi
 done
-printf '%s  %s\n' "$(jq -er '.ublock.sha256' "$pins")" "$root/ublock.xpi" | sha256sum --check
 if ! $sample; then
     cargo build --locked -p mellow-wayland --example smoke-pointer
 fi
@@ -96,7 +95,7 @@ if [[ ${1:-} == --graphics ]]; then
     source scripts/tests/ladybird-skia.sh
     bind_ladybird_skia runtime "$root"
 fi
-window_sandbox sandbox "$bin" "$desktop" "$build/bin/mellow-ladybird" "$root/ublock.xpi" "${runtime[@]}"
+window_sandbox sandbox "$bin" "$desktop" "$build/bin/mellow-ladybird" "${runtime[@]}"
 if $sample; then
     script=$PWD/scripts/ladybird_site.py
     cd "$launch"
