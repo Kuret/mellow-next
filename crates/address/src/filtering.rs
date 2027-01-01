@@ -46,3 +46,53 @@ impl Default for Overlay {
         }
     }
 }
+
+/// Only canonical web hosts may cross the pipe. An IP address or localhost
+/// must never authorize a suffix match. Pass exact for a hit without a switch.
+pub fn valid_host(host: &str, exact: bool) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    let Ok(parsed) = url::Host::parse(host) else {
+        return false;
+    };
+    if parsed.to_string() != host {
+        return false;
+    }
+    if host == "localhost" || !matches!(parsed, url::Host::Domain(_)) {
+        return exact;
+    }
+    host.split('.').all(|label| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_addresses_never_grant_a_suffix_exception() {
+        for host in ["localhost", "127.0.0.1", "[::1]"] {
+            assert!(valid_host(host, true));
+            assert!(!valid_host(host, false));
+        }
+        for host in [
+            "",
+            "127.1",
+            "foo..bar",
+            "a:b",
+            "a/b",
+            "*.example",
+            "a#b",
+            "%61",
+        ] {
+            assert!(!valid_host(host, true));
+        }
+        assert!(valid_host("xn--bcher-kva.example", false));
+    }
+}
