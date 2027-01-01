@@ -1037,6 +1037,26 @@ impl Browser {
             self.tell("This engine is unavailable on this device.");
             return;
         }
+        // A synced preference can change under a running document, and an
+        // Essential ignores the current Space's default. Copy the live engine
+        // only if normal inheritance would reopen this link in another one.
+        let engine = if engine == "Inherit"
+            && self.row(source).is_some_and(|row| {
+                if row.requested == "Inherit" {
+                    let fresh = if self.sidebar.space_engine == "Inherit" {
+                        &self.sidebar.global_engine
+                    } else {
+                        &self.sidebar.space_engine
+                    };
+                    page.engine != self.tab_engines().resolve(fresh)
+                } else {
+                    row.requested != page.engine
+                }
+            }) {
+            page.engine
+        } else {
+            engine
+        };
         let visit = self.core.open_page_link(
             self.sidebar.space_id.clone(),
             source.into(),

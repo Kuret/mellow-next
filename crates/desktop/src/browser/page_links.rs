@@ -239,3 +239,17 @@ fn each_cell_in_the_sidebar_split_selects_its_own_page() {
         app.edit(|this, _, _| assert_eq!(this.active, id));
     }
 }
+
+#[test]
+fn the_running_engine_wins_over_a_preference_that_arrived_later() {
+    let mut app = WindowTest::new("Gecko");
+    app.edit(|this, _, cx| {
+        this.core
+            .perform(Edit::TabEngine, this.active.clone(), "Chromium".into())
+            .unwrap();
+        this.update_side(cx);
+        assert_eq!(this.page().unwrap().engine, "Gecko");
+    });
+    app.page_opens("https://lake.test/");
+    assert_eq!(app.tabs()[1], tab("Gecko", "https://lake.test/"));
+}
