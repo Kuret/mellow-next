@@ -17,7 +17,7 @@ urgent. Otherwise nearly every Chromium update would be. Chromium is compared
 with the extended CEF branch that we follow, never with Chrome's own version.
 
 The files that build the engines are the only source of pinned versions.
-engine_updates.json describes what a rebuild takes.
+engine_updates.json also pins the optional desktop connector for local builds.
 """
 
 import argparse
@@ -26,6 +26,7 @@ import html
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -91,6 +92,34 @@ class Result:
 
 
 # Pins
+
+
+PASSWORD_SDK = "github.com/1password/onepassword-sdk-go"
+
+
+def check_password_pins(root, pin, toolchain):
+    """Check local inputs only. Never query feeds or download a Go toolchain."""
+    folder = root / "helpers/passwords"
+    mod = (folder / "go.mod").read_text()
+    sums = (folder / "go.sum").read_text().splitlines()
+    if toolchain != pin["go"] or re.findall(r"^go\s+(\S+)", mod, re.M) != [pin["language"]]:
+        raise PinError("Check the Go toolchain and language version.")
+    versions = re.findall(rf"^[ \t]*(?:require\s+)?{re.escape(PASSWORD_SDK)}\s+(\S+)", mod, re.M)
+    if versions != [pin["sdk"]] or re.search(r"^\s*replace\b", mod, re.M):
+        raise PinError("Check the SDK requirement in go.mod.")
+    module = f"{PASSWORD_SDK} {pin['sdk']} "
+    if [line for line in sums if line.startswith(module)] != [module + pin["checksum"]]:
+        raise PinError("Check the SDK checksum in go.sum.")
+
+
+def password_pins(root):
+    pin = json.loads((root / "scripts/engine_updates.json").read_text())["passwords"]
+    version = subprocess.check_output(
+        ["go", "env", "GOVERSION"], text=True, cwd=root,
+        env={**os.environ, "GOTOOLCHAIN": "local", "GOWORK": "off", "GOTELEMETRY": "off"},
+    ).strip()
+    check_password_pins(root, pin, version)
+    return pin
 
 
 class Tree:
@@ -816,12 +845,20 @@ def report(results, plan, repository):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    cli.add_argument("--passwords", action="store_true", help="check only local password helper pins")
     cli.add_argument("--dry-run", action="store_true", help="show what would happen to the issues")
     cli.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"), help="OWNER/NAME of the issues")
     cli.add_argument("--root", type=Path, default=HERE.parent, help="repository to read the pins from")
     cli.add_argument("--summary", type=Path, help="append the Markdown report to this file")
     cli.add_argument("--json", type=Path, help="write the results to this file")
     options = cli.parse_args()
+    if options.passwords:
+        try:
+            pin = password_pins(options.root)
+        except (PinError, OSError, subprocess.CalledProcessError) as error:
+            sys.exit(str(error))
+        print(f"{pin['go']} · {PASSWORD_SDK} {pin['sdk']}")
+        return
     if options.repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", options.repo):
         cli.error("--repo takes OWNER/NAME")
     token = os.environ.get("GITHUB_TOKEN")

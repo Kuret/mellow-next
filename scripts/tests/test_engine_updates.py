@@ -110,6 +110,46 @@ class Fixture(unittest.TestCase):
         return engines.check(engine, engines.Tree(self.root), feeds or Recorded(), PLAN["engines"][engine])
 
 
+class PasswordPins(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.module = self.root / "helpers/passwords"
+        self.module.mkdir(parents=True)
+        self.mod = self.module / "go.mod"
+        self.sums = self.module / "go.sum"
+        self.sdk = "github.com/1password/onepassword-sdk-go"
+        pin = PLAN["passwords"]
+        self.mod.write_text(f"go {pin['language']}\nrequire (\n\t{self.sdk} {pin['sdk']}\n)\n")
+        self.sums.write_text(f"{self.sdk} {pin['sdk']} {pin['checksum']}\n")
+
+    def check_pins(self, go=None):
+        engines.check_password_pins(self.root, PLAN["passwords"], go or PLAN["passwords"]["go"])
+
+    def test_pins_match_without_a_feed(self):
+        self.check_pins()
+
+    def test_toolchain_and_language_drift(self):
+        with self.assertRaises(engines.PinError):
+            self.check_pins("go1.1.1")
+        self.mod.write_text(self.mod.read_text().replace(PLAN["passwords"]["language"], "1.1"))
+        with self.assertRaises(engines.PinError):
+            self.check_pins()
+
+    def test_wrong_version_replacement_and_checksum_drift(self):
+        for file, text in (
+            (self.mod, self.mod.read_text().replace(PLAN["passwords"]["sdk"], "v0.0.1")),
+            (self.mod, self.mod.read_text() + f"replace {self.sdk} => ../sdk\n"),
+            (self.sums, self.sums.read_text().replace("h1:", "h1:x")),
+            (self.sums, self.sums.read_text().replace(" h1:", "/go.mod h1:")),
+            (self.sums, self.sums.read_text() * 2),
+        ):
+            original = file.read_text()
+            file.write_text(text)
+            with self.subTest(text=text), self.assertRaises(engines.PinError):
+                self.check_pins()
+            file.write_text(original)
+
+
 class Versions(unittest.TestCase):
     def test_order(self):
         number = engines.number
