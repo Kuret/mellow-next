@@ -1,0 +1,35 @@
+[
+  {
+    "namespace": "mellow",
+    "functions": [
+      {
+        "name": "read",
+        "type": "function",
+        "async": true,
+        "parameters": [{ "name": "base", "type": "string" }]
+      },
+      {
+        "name": "context",
+        "type": "function",
+        "async": true,
+        "parameters": [{ "name": "tab", "type": "integer" }]
+      },
+      {
+        "name": "report",
+        "type": "function",
+        "async": true,
+        "parameters": [
+          { "name": "tab", "type": "integer" },
+          { "name": "event", "type": "any" }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "name": "onCommand",
+        "type": "function",
+        "parameters": [{ "name": "command", "type": "any" }]
+      }
+    ]
+  }
+]

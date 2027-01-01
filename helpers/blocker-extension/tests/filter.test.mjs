@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Filter } from "../extension/filter.mjs";
+import { transfer } from "../extension/transfer.mjs";
+
+const top = {
+  tabId: 7,
+  frameId: 0,
+  requestId: "1",
+  type: "main_frame",
+  url: "https://site.test/a",
+  method: "GET",
+};
+const script = {
+  ...top,
+  requestId: "2",
+  type: "script",
+  url: "https://ad.test/ad.js?private",
+};
+
+function fixture() {
+  const events = [],
+    registered = [],
+    released = [];
+  const filter = new Filter(
+    (id, event) => events.push([id, event]),
+    async (details, scripts) => scripts && registered.push(scripts),
+  );
+  const policy = (enabled = true, verdict = "Block") => ({
+    active: () => enabled,
+    check: (q) => (!enabled || q.kind === "Document" ? "Allow" : verdict),
+    document: () => ({
+      css: ".ad{}",
+      main: "pinned",
+      isolated: "",
+      csp: "object-src 'none'",
+    }),
+    free: () => released.push(enabled),
+  });
+  return { events, registered, filter, policy, released };
+}
+
+test("no request escapes while waiting for rules, including a failed startup", async () => {
+  for (const fail of [true, false]) {
+    const { filter, policy } = fixture();
+    let pending = true;
+    const decision = filter.before(script).then((result) => {
+      pending = false;
+      return result;
+    });
+    await new Promise(setImmediate);
+    assert.ok(pending);
+    if (fail) filter.fail();
+    else filter.install(policy(), 1);
+    assert.deepEqual(await decision, { cancel: true });
+  }
+});
+
+test("a navigation pins the old policy through its response and subrequests", async () => {
+  const { filter, policy, registered, released } = fixture();
+  filter.install(policy(), 1);
+  await filter.before(top);
+  filter.install(policy(false), 2);
+  assert.deepEqual(released, []);
+  const headers = await filter.headers({
+    ...top,
+    responseHeaders: [{ name: "X", value: "1" }],
+  });
+  assert.equal(headers.responseHeaders.at(-1).value, "object-src 'none'");
+  assert.equal(registered[0].main, "pinned");
+  assert.deepEqual(await filter.before(script), { cancel: true });
+  const next = { ...top, requestId: "3" };
+  await filter.before(next);
+  await filter.headers(next);
+  assert.deepEqual(await filter.before(script), {});
+  assert.deepEqual(released, [true]);
+  assert.equal(registered.length, 1);
+});
+
+test("recent hits contain no paths and are bounded and throttled", async () => {
+  const { filter, policy, events } = fixture();
+  filter.install(policy(), 1);
+  await filter.before(top);
+  await filter.headers(top);
+  filter.committed({ ...top, documentId: "first" });
+  for (let i = 0; i < 200; i++)
+    await filter.before({ ...script, url: "https://h" + i + ".test/private" });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const updates = events.filter(([, event]) => event.Filtering);
+  assert.ok(updates.length <= 2);
+  const last = updates.at(-1)[1].Filtering;
+  assert.equal(last.blocked, 200);
+  assert.equal(last.recent.length, 20);
+  assert.equal(last.recent[0].host, "h199.test");
+  assert.ok(!JSON.stringify(last).includes("private"));
+});
+
+test("stop exceptions cover only a single top-level navigation", async () => {
+  const { filter, policy, events } = fixture();
+  filter.install({ ...policy(), check: () => "Stop" }, 1);
+  assert.deepEqual(await filter.before(top), { cancel: true });
+  assert.equal(events.at(-1)[1].Stopped.url, top.url);
+  filter.openStopped(top.tabId, top.url);
+  assert.deepEqual(await filter.before({ ...top, requestId: "2" }), {});
+  assert.deepEqual(await filter.before({ ...top, requestId: "3" }), {
+    cancel: true,
+  });
+});
+
+test("only verified base bytes ever enter the mobile cache", async () => {
+  const cache = new Map(),
+    sent = [];
+  const stream = transfer(cache, (m) => sent.push(m));
+  const base =
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+  const promise = stream.read(base);
+  await new Promise(setImmediate);
+  assert.deepEqual(sent, [{ type: "need", base }]);
+  stream.chunk({ base, index: 0, data: "YWJj", last: true });
+  assert.equal(new TextDecoder().decode(await promise), "abc");
+  assert.equal(cache.size, 1);
+  assert.equal(new TextDecoder().decode(await stream.read(base)), "abc");
+  assert.equal(sent.length, 1);
+  cache.set(base, new Uint8Array([0]));
+  const bad = stream.read(base);
+  await new Promise((r) => setTimeout(r, 10));
+  stream.chunk({ base, index: 1, data: "YWJj", last: true });
+  await assert.rejects(bad);
+});

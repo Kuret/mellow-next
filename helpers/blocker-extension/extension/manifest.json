@@ -1,0 +1,31 @@
+{
+  "manifest_version": 2,
+  "name": "Mellow Next",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "blocker@mellownext.app" } },
+  "hidden": true,
+  "incognito": "spanning",
+  "permissions": [
+    "<all_urls>",
+    "webRequest",
+    "webRequestBlocking",
+    "webNavigation",
+    "tabs"
+  ],
+  "background": {
+    "scripts": ["background.mjs"],
+    "type": "module",
+    "persistent": true
+  },
+  "content_security_policy": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'",
+  "experiment_apis": {
+    "mellow": {
+      "schema": "schema.json",
+      "parent": {
+        "scopes": ["addon_parent"],
+        "script": "api.js",
+        "paths": [["mellow"]]
+      }
+    }
+  }
+}
