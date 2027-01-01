@@ -357,3 +357,55 @@ fn redirect_resources_must_be_named_public_replacements() {
         }
     }
 }
+
+#[test]
+fn isolated_procedures_observe_the_frame_under_the_top_site_switch() {
+    let rules = "shop.example.test##.sponsor:has-text(Paid):remove()\nshop.example.test##.hide\n##.dynamic\n##.excepted\nshop.example.test#@#.excepted\n||shop.example.test^$csp=script-src 'none'";
+    let p = policy(
+        &[list(rules)],
+        Overlay {
+            sites: vec![SiteRule {
+                host: "disabled.test".into(),
+                exact: false,
+                on: false,
+            }],
+            ..Default::default()
+        },
+    );
+    let off = p.document(TOP, "https://disabled.test/");
+    assert!(off.css.is_empty() && off.procedural.is_empty() && off.csp.is_none() && !off.generic);
+    let doc = p.document(TOP, TOP);
+    assert_eq!(doc.csp.as_deref(), Some("script-src 'none'"));
+    assert_eq!(
+        p.selectors(&doc, &["dynamic", "excepted"], &[]),
+        [".dynamic"]
+    );
+    assert_eq!(doc.procedural.len(), 1);
+    let scripts = page_scripts(TOP, &doc);
+    assert!(scripts.main.is_empty());
+    let code = format!(
+        r#"
+        const assert=require('node:assert/strict');
+        const location=new URL("{TOP}");
+        let removed=false, css="";
+        const ad={{textContent:"Paid",remove(){{removed=true;}}}};
+        const document={{
+            documentElement:{{append(style){{css=style.textContent;}}}},
+            querySelectorAll(s){{return s===".sponsor"?[ad]:[];}},
+            createElement(){{return {{}};}}
+        }};
+        class MutationObserver{{observe(){{}} disconnect(){{}}}}
+        {}
+        assert.match(css,/\.hide/);
+        assert.equal(removed,true);
+    "#,
+        scripts.isolated
+    );
+    assert!(
+        std::process::Command::new("node")
+            .args(["-e", &code])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
