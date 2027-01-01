@@ -73,7 +73,7 @@ pub fn ladybird_text(target: Target, sources: &[Source<'_>]) -> String {
             return out;
         }
         for source in sources {
-            let Some(text) = conditions::expand(source.text, target) else {
+            let Ok(text) = conditions::resolve(source, target) else {
                 return String::new();
             };
             scan(&text, source.trust, |line, rule| match rule {
@@ -127,7 +127,7 @@ impl Layer {
         let mut network = String::new();
         for source in sources {
             scan(
-                &conditions::expand(source.text, target).ok_or(CompileError::Directive)?,
+                &conditions::resolve(source, target)?,
                 source.trust,
                 |line, rule| {
                     if let Rule::Network {

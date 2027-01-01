@@ -82,8 +82,9 @@ pub enum CompileError {
     TooLarge(usize),
     #[error("The lists contain no usable rules.")]
     Empty,
-    #[error("The filter list has an invalid condition or an unresolved include.")]
-    Directive,
+    /// The caller's source ID and the 1-based line in its resolved text.
+    #[error("Filter list {id} has an invalid condition or an unresolved include on line {line}.")]
+    Directive { id: String, line: u32 },
     #[error("The filter rules could not be compiled.")]
     Conversion,
     #[error("Filter compilation is not implemented yet.")]

@@ -177,3 +177,37 @@ fn damaged_lengths_are_rejected_even_with_a_new_digest() {
         }
     }
 }
+
+#[test]
+fn directive_errors_name_the_original_list_and_line() {
+    let source = Source {
+        id: "ok",
+        text: "||ad.test^",
+        trust: Trust::Standard,
+        stop: false,
+    };
+    for (text, line) in [
+        ("! comment\n\n!#if (\n!#endif", 3),
+        ("! comment\n!#if env_chromium\n||bad.test^", 2),
+        ("!#if env_mobile\n!#else\n!#else\n!#endif", 3),
+        ("!#if env_mobile\n!#include unresolved.txt\n!#endif", 2),
+        ("\n!#endif", 2),
+    ] {
+        let sources = [
+            source,
+            Source {
+                id: "custom-7",
+                text,
+                ..source
+            },
+        ];
+        for error in [
+            compile(GECKO, &sources).err(),
+            webkit_lists(GECKO, &sources, "").err(),
+        ] {
+            assert!(
+                matches!(error,Some(CompileError::Directive{id,line:n}) if id=="custom-7"&&n==line)
+            );
+        }
+    }
+}

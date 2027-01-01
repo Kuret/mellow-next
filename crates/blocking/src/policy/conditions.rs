@@ -1,4 +1,4 @@
-use super::{Flavor, Target};
+use super::{CompileError, Flavor, Source, Target};
 
 /// Resolve uBO conditions after the fetcher expands same-directory includes.
 /// Preserve source line numbers. A malformed directive invalidates the list.
@@ -6,40 +6,48 @@ pub fn preprocess(text: &str, target: Target) -> String {
     expand(text, target).unwrap_or_default()
 }
 
-pub(super) fn expand(text: &str, target: Target) -> Option<String> {
+pub(super) fn resolve(source: &Source<'_>, target: Target) -> Result<String, CompileError> {
+    expand(source.text, target).map_err(|line| CompileError::Directive {
+        id: source.id.to_owned(),
+        line,
+    })
+}
+
+fn expand(text: &str, target: Target) -> Result<String, u32> {
     if text.len() > super::LIST_LIMIT {
-        return None;
+        return Err(1);
     }
     let mut result = String::with_capacity(text.len());
     let mut stack = Vec::new();
     let mut active = true;
-    for line in text.trim_start_matches('\u{feff}').lines() {
+    for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+        let number = index as u32 + 1;
         let directive = line.trim();
         if let Some(condition) = directive.strip_prefix("!#if") {
             if stack.len() >= 32 || !condition.starts_with(char::is_whitespace) {
-                return None;
+                return Err(number);
             }
             let mut parser = Condition {
                 text: condition,
                 target,
             };
-            let take = parser.or(0)?;
+            let take = parser.or(0).ok_or(number)?;
             if !parser.text.trim().is_empty() {
-                return None;
+                return Err(number);
             }
-            stack.push((active, false));
+            stack.push((active, false, number));
             active &= take;
         } else if directive == "!#else" {
-            let (parent, seen) = stack.last_mut()?;
+            let (parent, seen, _) = stack.last_mut().ok_or(number)?;
             if *seen {
-                return None;
+                return Err(number);
             }
             *seen = true;
             active = *parent && !active;
         } else if directive == "!#endif" {
-            active = stack.pop()?.0;
+            active = stack.pop().ok_or(number)?.0;
         } else if directive.starts_with("!#include") {
-            return None;
+            return Err(number);
         } else if active {
             result.push_str(line);
         }
@@ -48,7 +56,10 @@ pub(super) fn expand(text: &str, target: Target) -> Option<String> {
     if !text.ends_with('\n') {
         result.pop();
     }
-    stack.is_empty().then_some(result)
+    match stack.last() {
+        Some((_, _, line)) => Err(*line),
+        None => Ok(result),
+    }
 }
 
 struct Condition<'a> {
