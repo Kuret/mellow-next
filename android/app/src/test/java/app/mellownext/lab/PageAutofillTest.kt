@@ -11,6 +11,10 @@ import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.viewinterop.AndroidView
+import app.mellownext.core.MobilePasswords
+import app.mellownext.core.PasswordPolicy
+import app.mellownext.core.PasswordReason
+import app.mellownext.core.PasswordState
 import app.mellownext.core.Session
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.*
@@ -52,7 +56,84 @@ class PageAutofillTest {
             MobileSites(core.mobileSiteId()),
             accessOwner = owner,
             filter = openFilter(),
-        )
+        ).also { tab ->
+            tab.forms.scope = { unconfigured }
+        }
+    }
+
+    @Test
+    fun onlyAllAndUnconfiguredOfferPerPageApproval() {
+        for (state in PasswordState.entries) {
+            for (reason in PasswordReason.entries) {
+                val scope = AutofillScope("", 1uL, PasswordPolicy(state, reason))
+                assertEquals(
+                    state == PasswordState.ELIGIBLE &&
+                        reason in listOf(PasswordReason.UNCONFIGURED, PasswordReason.ALL),
+                    scope.eligible,
+                )
+            }
+        }
+        Session.open(folder.newFolder().path, null).use { plain ->
+            MobilePasswords(plain).use { assertFalse(it.autofillScope("")!!.eligible) }
+        }
+    }
+
+    @Test
+    fun deviceChangesAndLockInvalidatePriorReviewsWithoutAnotherPageLoad() {
+        val window = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            Session.openBrowser(folder.newFolder().path, testStore()).use { core ->
+                MobilePasswords(core).use { settings ->
+                    val tab = create(core)
+                    val forms = tab.forms
+                    val native = ChromiumSurface(window.get(), forms)
+                    window.get().setContentView(native)
+                    window.windowFocusChanged(true)
+                    tab.access.attach(native) { it == address }
+                    tab.lifecycle(true, true)
+                    tab.started()
+                    tab.committed(address, true)
+                    tab.finished(true)
+                    var space = core.sidebar().spaceId
+                    forms.scope = { settings.autofillScope(space) }
+                    val document = requireNotNull(tab.access.current)
+                    val review = requireNotNull(forms.offer)
+                    assertFalse(forms.approved)
+                    assertTrue(forms.approve(review))
+                    assertTrue(forms.provide(native))
+                    settings.setOffersEnabled(false)
+                    settings.setOffersEnabled(true)
+                    assertFalse(forms.accept(native))
+                    assertFalse(forms.approved)
+                    checkPrivateForm(native)
+                    assertFalse(forms.approve(review))
+                    val next = requireNotNull(forms.offer)
+                    assertTrue(forms.approve(next))
+                    assertTrue(forms.provide(native))
+                    space = core.createSpace("Other")
+                    assertFalse(forms.accept(native))
+                    assertFalse(forms.approve(next))
+                    assertTrue(forms.approve(requireNotNull(forms.offer)))
+                    settings.setOffersEnabled(false)
+                    forms.update()
+                    assertFalse(forms.approved)
+                    assertNull(forms.offer)
+                    assertSame(document, tab.access.current)
+                    settings.setOffersEnabled(true)
+                    assertTrue(forms.approve(requireNotNull(forms.offer)))
+                    assertTrue(forms.provide(native))
+                    core.lock()
+                    assertFalse(forms.accept(native))
+                    assertFalse(forms.approved)
+                    assertNull(forms.offer)
+                    assertFalse(tab.edited)
+                    tab.destroy()
+                    native.destroy()
+                }
+            }
+        } finally {
+            window.pause().stop().destroy()
+        }
     }
 
     @Test
@@ -295,6 +376,9 @@ class PageAutofillTest {
         }
     }
 }
+
+internal val unconfigured =
+    AutofillScope("", 1uL, PasswordPolicy(PasswordState.ELIGIBLE, PasswordReason.UNCONFIGURED))
 
 // Chromium itself requires a device. These shadows stand in for the engine and
 // system service at the Android SDK boundary, never for the app's gate.

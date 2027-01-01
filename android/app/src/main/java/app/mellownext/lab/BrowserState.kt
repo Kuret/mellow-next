@@ -191,6 +191,15 @@ internal class BrowserState(
     var side by mutableStateOf(core.readSidebar(initial.spaceId))
         private set
 
+    private val passwords = MobilePasswords(core)
+    var autofillScope by mutableStateOf(passwords.autofillScope(side.spaceId))
+        private set
+
+    private fun refreshAutofill() {
+        autofillScope = passwords.autofillScope(side.spaceId)
+        current?.forms?.update()
+    }
+
     var selected by mutableStateOf(initial.selectedTab.takeIf { side.item(it) != null }.orEmpty())
         private set
 
@@ -572,6 +581,7 @@ internal class BrowserState(
         val space = side.spaceId
         val page = selected.takeIf { following || current?.recovered == false }
         side = core.readSidebar(space, side, page)
+        refreshAutofill()
         downloads.refresh()
         followEnginePreferences()
         if (!side.locked && space != side.spaceId) {
@@ -845,6 +855,7 @@ internal class BrowserState(
         waiting.clear()
         pending.cancel()
         clearPages()
+        passwords.close()
         sitePartition?.close()
         // Protected Spaces lock on pause and leave the window before onStop.
         sites?.saveCookies()
@@ -1000,6 +1011,9 @@ internal class BrowserState(
             )
             .also {
                 it.document.viewedIn(core, side.spaceId)
+                it.forms.scope = {
+                    if (comparing == null) passwords.autofillScope(side.spaceId) else null
+                }
                 if (row.id in mutedTabs) it.mute(true)
             }
 
@@ -1216,6 +1230,7 @@ internal class BrowserState(
         spaceChanges++
         choices[side.spaceId] = selected
         side = core.readSidebar(id)
+        refreshAutofill()
         downloads.refresh()
         followEnginePreferences()
         selected =

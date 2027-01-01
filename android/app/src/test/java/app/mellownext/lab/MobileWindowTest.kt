@@ -42,12 +42,16 @@ class MobileWindowTest {
     private fun window(
         theme: String = "Mist",
         right: Boolean = false,
+        sealed: Boolean = false,
         factory: (MobileTab) -> NativePage = { error("Unexpected load") },
         viewport: () -> Modifier = { Modifier },
         test: BrowserState.() -> Unit,
     ) {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
-        Session.open(folder.newFolder().path, null).use { core ->
+        val directory = folder.newFolder().path
+        val session =
+            if (sealed) Session.openBrowser(directory, testStore()) else Session.open(directory, null)
+        session.use { core ->
             val state = core.collection()
             try {
                 state.home()
@@ -846,7 +850,7 @@ class MobileWindowTest {
 
     @Test
     fun autofillNeedsAnEnabledService() =
-        window(factory = { Surface(it, form = false) }) {
+        window(sealed = true, factory = { Surface(it, form = false) }) {
             compose.runOnIdle {
                 open("https://lake.test")
                 runBlocking { drain() }
@@ -875,7 +879,7 @@ class MobileWindowTest {
 
     @Test
     fun autofillReviewExpiresOnNavigationAndNeverPersistsAnApproval() =
-        window(factory = { Surface(it, form = true) }) {
+        window(sealed = true, factory = { Surface(it, form = true) }) {
             compose.runOnIdle {
                 open("https://lake.test:8443/path?private")
                 runBlocking { drain() }
@@ -920,7 +924,7 @@ class MobileWindowTest {
     @Test
     @Config(qualifiers = "w900dp-h880dp-mdpi")
     fun focusingTheOtherVisiblePaneTurnsAutofillOff() =
-        window(factory = { Surface(it, form = true) }) {
+        window(sealed = true, factory = { Surface(it, form = true) }) {
             val left = side.rows.single { it.title == "The Rust Programming Language" }.id
             val right = side.rows.single { it.title == "MDN Web Docs" }.id
             compose.runOnIdle { select(left) }

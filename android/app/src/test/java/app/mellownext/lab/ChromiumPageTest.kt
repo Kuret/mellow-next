@@ -874,8 +874,9 @@ class ChromiumPageTest {
                 val view = adapter.attach(screen.get()) as WebView
                 val listener = requireNotNull(ShadowWebViewCompat.listeners[view])
                 val forms = tab.forms
+                forms.scope = { unconfigured }
                 tab.lifecycle(true, true)
-                fun approve(): PageTicket {
+                fun approve(): FormOffer {
                     val offer = requireNotNull(forms.offer)
                     assertTrue(forms.approve(offer))
                     assertEquals(
@@ -884,7 +885,7 @@ class ChromiumPageTest {
                     )
                     return offer
                 }
-                fun checkOff(vararg old: PageTicket) {
+                fun checkOff(vararg old: FormOffer) {
                     assertFalse(forms.approved)
                     assertEquals(
                         android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
