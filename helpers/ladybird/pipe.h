@@ -1,5 +1,6 @@
 #pragma once
 
+#include "scheme.h"
 #include "view.h"
 #if defined(AK_OS_WINDOWS)
 #    include <LibCore/Timer.h>
@@ -45,6 +46,8 @@ bool paint(WebView::HeadlessWebView const& view, FILE* output, u32 view_id = 0, 
 
 int run_commands(Core::EventLoop& loop, int input, auto dispatch)
 {
+    // The first page has not received a response yet.
+    set_color_scheme(Core::Environment::get("MELLOW_COLOR_SCHEME"sv).value_or("light"sv));
     // Match mellow_surface::MAX_PACKET even for rejected input.
     char line[96 * 1024] { };
     size_t written = 0;
@@ -74,7 +77,12 @@ int run_commands(Core::EventLoop& loop, int input, auto dispatch)
         for (size_t i = 0; i < static_cast<size_t>(count); ++i) {
             if (buffer[i] == '\n') {
                 StringView command { line, written };
-                if (!dispatch(command)) {
+                // One process serves one profile, so this is not for a view.
+                if (command == "{\"ColorScheme\":\"Light\"}"sv)
+                    set_color_scheme("light"sv);
+                else if (command == "{\"ColorScheme\":\"Dark\"}"sv)
+                    set_color_scheme("dark"sv);
+                else if (!dispatch(command)) {
                     loop.quit(6);
                     return;
                 }
