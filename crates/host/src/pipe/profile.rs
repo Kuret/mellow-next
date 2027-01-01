@@ -169,7 +169,8 @@ impl SiteData {
                 if route.space != Some(key) {
                     return true;
                 }
-                route.state.stop.store(true, Ordering::Release);
+                route.state.discard();
+                route.control.cancel();
                 *route.state.error.lock().unwrap() = Some(rules::UNAVAILABLE.into());
                 route.state.notify_window();
                 false
@@ -1205,6 +1206,7 @@ impl Hub {
                                 Some("The page generated too many events.".into());
                             if let Some(route) = self.routes.lock().unwrap().get(&id) {
                                 self.capture.close(id, Instant::now());
+                                route.control.cancel();
                                 route.control.push(Control::Close);
                                 let _ = wake.try_send(());
                             }
@@ -1230,6 +1232,7 @@ impl Hub {
         drop(routes);
         for route in retiring.into_values() {
             route.state.discard();
+            route.control.cancel();
             *route.state.error.lock().unwrap() = Some(reason.into());
         }
     }
@@ -1993,9 +1996,20 @@ mod tests {
         hub.capture.observe(id, &CaptureEvent::Asked(grant.clone()));
         assert!(hub.capture.authorize(id, &grant));
         control.push(Control::Web(WebAction::Text("private".into())));
+        control.fifo.lock().unwrap().push_back(Message::Private(
+            mellow_surface::forms::Command::InspectUsername { ticket: 1 },
+        ));
         first.publish(frame());
         other.enqueue(WebEvent::Edited);
         hub.invalidate_views("Closed");
+        assert!(
+            control
+                .fifo
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|message| matches!(message, Message::Ordinary(_)))
+        );
         // A receiver could have selected either view before shutdown.
         first.enqueue(WebEvent::Edited);
         other.publish(frame());

@@ -270,7 +270,7 @@ impl Pending {
         None
     }
 
-    fn cancel(&self) {
+    pub(super) fn cancel(&self) {
         self.fifo
             .lock()
             .unwrap()
