@@ -34,6 +34,8 @@ mod chromium_ubo;
 mod comparison;
 #[path = "web/composition.rs"]
 mod composition;
+#[path = "web/consent.rs"]
+mod consent;
 #[path = "web/dialogs.rs"]
 mod dialogs;
 #[path = "web/downloads.rs"]
@@ -132,6 +134,7 @@ impl Site {
                     reader.read_line(&mut request)?;
                     let mut header = String::new();
                     let mut signed_in = false;
+                    let mut host = String::new();
                     let mut length = 0usize;
                     loop {
                         header.clear();
@@ -142,6 +145,9 @@ impl Site {
                             header.to_ascii_lowercase().strip_prefix("content-length:")
                         {
                             length = raw.trim().parse().unwrap_or_default();
+                        }
+                        if let Some(name) = header.to_ascii_lowercase().strip_prefix("host:") {
+                            host = name.trim().to_owned();
                         }
                         if header.to_ascii_lowercase().starts_with("cookie:")
                             && header.contains("signed_in=1")
@@ -178,6 +184,11 @@ impl Site {
                         "/login" => include_bytes!("web/login.html").to_vec(),
                         path if path.split('?').next() == Some("/find") => include_bytes!("web/find.html").to_vec(),
                         "/stray" => include_bytes!("web/stray.html").to_vec(),
+                        path if path.starts_with("/cookies/") => {
+                            let (line, body) = consent::serve(path, request.starts_with("POST "), &remote, &host);
+                            status = line;
+                            body
+                        }
                         "/gutter" => include_bytes!("web/gutter.html").to_vec(),
                         "/sample" => include_bytes!("web/sample.html").to_vec(),
                         "/compare" | "/case/compare" => include_bytes!("web/compare.html").to_vec(),
