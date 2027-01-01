@@ -147,6 +147,7 @@ impl View {
         self.state.expire_capture();
         self.state.send_accessibility();
         self.tools.tick(&self.host, &self.state);
+        self.scheme.tick(&self.host, self.tools.active());
     }
 
     pub fn close(&mut self) {

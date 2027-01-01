@@ -97,6 +97,8 @@ wrap_dev_tools_message_observer! {
 pub(super) struct Override {
     sessions: Sessions,
     observer: Option<Registration>,
+    tools: bool,
+    settle: Option<(Instant, Instant)>,
 }
 
 impl Override {
@@ -111,6 +113,31 @@ impl Override {
             watch(host, "");
             return;
         }
+        self.repeat(host);
+    }
+
+    /// The developer tools clear this setting without a notice, both when
+    /// their own client joins the page and when it leaves. Restore it during
+    /// that time only. Later on, a choice made in the tools should win.
+    pub fn tick(&mut self, host: &BrowserHost, tools: bool) {
+        if self.observer.is_none() {
+            self.tools = tools;
+            return;
+        }
+        let now = Instant::now();
+        if self.tools != tools {
+            self.tools = tools;
+            self.settle = Some((now, now + Duration::from_secs(6)));
+        }
+        if let Some((next, end)) = self.settle
+            && now >= next
+        {
+            self.repeat(host);
+            self.settle = (now < end).then_some((now + Duration::from_millis(250), end));
+        }
+    }
+
+    fn repeat(&self, host: &BrowserHost) {
         recolor(host, "");
         let sessions = self.sessions.lock().unwrap().clone();
         for session in &sessions {
