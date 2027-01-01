@@ -985,10 +985,49 @@ const abouts = {
     h("div", {}, h("b", { role: "radio", "aria-checked": String(n === "Alpha") }, "All files"), h("p", {}, "Choose what should go away here."), spot(h("button", {}, "Delete"))),
 };
 
+test("a button belongs to all of its dialog or card, and to what is selected", () => {
+  for (const [name, make] of Object.entries(abouts)) {
+    const source = page([h("main", {}, make("Beta"))]).hit("Press", 5, 5).Ok.target;
+    assert.ok(page([h("main", {}, make("Beta"))]).hit("Press", 1, 1, source).Ok, name);
+    assert.equal(page([h("main", {}, make("Alpha"))]).hit("Press", 1, 1, source).Err, "Control", name);
+  }
+});
+
+test("a key in a list belongs to the item that is chosen there", () => {
+  const make = (on) => {
+    const list = spot(h("div", { role: "listbox", tabindex: "0", "aria-label": "Projects" }, option("Alpha", on === "Alpha"), option("Beta", on === "Beta")));
+    const p = page([h("main", {}, list)]);
+    p.doc.activeElement = list;
+    return p;
+  };
+  const source = make("Beta").hit("Keyboard", 0, 0).Ok.target;
+  assert.ok(make("Beta").hit("Keyboard", 0, 0, source).Ok);
+  assert.equal(make("Alpha").hit("Keyboard", 0, 0, source).Err, "Control");
+  // And text for a contact belongs to the one that is open.
+  const chat = (on, suggests) => {
+    const field = at([0, 300, 90, 30], h("input", { "aria-label": "Message", ...suggests }));
+    const p = page([h("main", {}, h("p", {}, "Text. ".repeat(300)), h("div", {}, option("Alice", on === "Alice"), option("Bob", on === "Bob")), h("p", {}, "Text. ".repeat(300)), h("div", {}, "Everyone here can read what you write", field))]);
+    p.doc.activeElement = field;
+    return p;
+  };
+  const bob = chat("Bob").hit("Keyboard", 0, 0).Ok.target;
+  assert.ok(chat("Bob").hit("Keyboard", 0, 0, bob).Ok);
+  assert.equal(chat("Alice").hit("Keyboard", 0, 0, bob).Err, "Control");
+  // What a field suggests comes at another moment in each engine.
+  const search = chat("Bob", { role: "combobox" }).hit("Keyboard", 0, 0).Ok.target;
+  assert.ok(chat("Alice", { role: "combobox" }).hit("Keyboard", 0, 0, search).Ok);
+});
 
 
 
-
+test("more than can be read is never the same", () => {
+  const make = (tail) => page([h("main", {}, h("dialog", {}, h("p", {}, "Read this. ".repeat(2000) + tail), spot(h("button", {}, "Delete"))))]);
+  const source = make("Beta").hit("Press", 5, 5).Ok.target;
+  assert.equal(make("Beta").hit("Press", 1, 1, source).Err, "Control");
+  const many = () => page([h("main", {}, h("dialog", {}, ...Array.from({ length: 60100 }, () => h("i", {})), spot(h("button", {}, "Delete"))))]);
+  const large = many().hit("Press", 5, 5).Ok.target;
+  assert.equal(many().hit("Press", 1, 1, large).Err, "Control");
+});
 
 test("paying and signing in wait for the user, also without a button or a field", () => {
   const flags = (...children) => page([h("main", {}, ...children)]).hit("Press", 5, 5).Ok.target.flags & GUARD;

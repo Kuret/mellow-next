@@ -63,6 +63,8 @@ pub struct Context {
     pub values: [u32; 2],
     /// The same for the whole form that it belongs to.
     pub form: [u32; 2],
+    /// Everything that is selected on the page, also outside this block.
+    pub chosen: [u32; 2],
     /// The closest heading before it, and how far out that was found.
     pub scope: u8,
     pub title: [u32; 2],
@@ -413,6 +415,7 @@ mod tests {
             pictures: most,
             values: most,
             form: most,
+            chosen: most,
             scope: u8::MAX,
             title: most,
             place: most,

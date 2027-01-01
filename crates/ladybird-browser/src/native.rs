@@ -73,6 +73,8 @@ struct Content {
     pending: bool,
     values: Vec<String>,
     amount: usize,
+    /// Set if there was too much to read. It is equal to nothing then.
+    unlike: String,
 }
 
 impl Content {
@@ -95,8 +97,11 @@ impl Content {
     /// Text, pictures and values.
     fn sums(&self) -> ([u32; 2], [u32; 2], [u32; 2]) {
         let sum = |text: &str| fingerprint(if text.is_empty() { " " } else { text });
+        if !self.unlike.is_empty() {
+            return (sum(&self.unlike), [0; 2], sum(&self.unlike));
+        }
         (
-            sum(&cut(&self.line(), 20_000)),
+            sum(&self.line()),
             if self.pending {
                 [0; 2]
             } else {
@@ -800,7 +805,8 @@ impl Tree {
         ]
     }
 
-    fn alike(&self, page: &Url, keys: &[[u32; 2]; 7]) -> Vec<usize> {
+    /// With `loose`, also one that leads somewhere else.
+    fn alike(&self, page: &Url, keys: &[[u32; 2]; 7], loose: bool) -> Vec<usize> {
         if self.nodes.len() >= LIMIT {
             return Vec::new();
         }
@@ -809,7 +815,7 @@ impl Tree {
                 self.element(i)
                     && hint(&self.kind(i)) == keys[0]
                     && hint(&self.label(i)) == keys[4]
-                    && hint(&self.destination(page, i)) == keys[5]
+                    && (loose || hint(&self.destination(page, i)) == keys[5])
             })
             .collect::<Vec<_>>();
         // A box around nothing but the control is not a second one.
@@ -892,7 +898,70 @@ impl Tree {
     fn content(&self, page: &Url, live: &Live, block: usize, own: usize) -> Content {
         let mut content = Content::default();
         self.read(page, live, block, own, true, &mut content);
+        // Nobody can say that two pages are the same past what was read.
+        if self.nodes.len() >= LIMIT || content.size() > 20_000 {
+            content.unlike = self.unlike();
+        }
         content
+    }
+
+    /// Equal to nothing in another page.
+    fn unlike(&self) -> String {
+        format!("unlike {}", self.nodes[0].shared)
+    }
+
+    /// Everything that is selected on the page, also far away from a control.
+    fn chosen(&self, live: &Live, i: usize) -> [u32; 2] {
+        if self.nodes.len() >= LIMIT {
+            return hint(&self.unlike());
+        }
+        const SUGGESTS: &[&str] = &[
+            "aria-controls",
+            "aria-owns",
+            "aria-activedescendant",
+            "aria-autocomplete",
+            "list",
+        ];
+        let item = self.switched(i);
+        // What a field suggests comes and goes while someone types in it.
+        let suggests = self.typed(item)
+            && (self.role(item, &["combobox"])
+                || SUGGESTS.iter().any(|name| self.attr(item, name).is_some()));
+        let mut said = (0..self.nodes.len())
+            .filter(|&at| self.element(at) && at != item && !self.within(i, at))
+            .filter(|&at| {
+                let shared = &self.nodes[at].shared;
+                if matches!(self.kind(at).as_str(), "input:checkbox" | "input:radio") {
+                    return live.checked.contains(shared) && live.shows(shared);
+                }
+                self.attr(at, "aria-selected") == Some("true")
+                    || matches!(self.attr(at, "aria-checked"), Some("true" | "mixed"))
+            })
+            .filter(|&at| !(suggests && self.role(at, &["option"])))
+            .filter_map(|at| {
+                let label = self.label(at);
+                // The dots below pictures that change by themselves.
+                let turning = || {
+                    self.chain(at).any(|around| {
+                        let class = self.attr(around, "class").unwrap_or_default();
+                        self.attr(around, "aria-roledescription") == Some("carousel")
+                            || ["carousel", "slider", "swiper", "slick"]
+                                .iter()
+                                .any(|part| class.contains(part))
+                    })
+                };
+                if self.role(at, &["tab"]) && (letters(&label) == 0 || turning()) {
+                    return None;
+                }
+                let row = self.chain(at).find(|&around| {
+                    matches!(self.nodes[around].local.as_str(), "tr" | "li" | "label")
+                        || self.role(around, &["row", "listitem", "option"])
+                });
+                Some(format!("{label}|{}", tidy(&self.text(row.unwrap_or(at)))))
+            })
+            .collect::<Vec<_>>();
+        said.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+        hint(&said.join("\n"))
     }
 
     fn read(
@@ -912,18 +981,29 @@ impl Tree {
         let local = node.local.as_str();
         if i == own {
             out.say(" \u{2022} ", false);
-            if !self.label(i).is_empty() {
+            // What is typed or chosen in it is something else.
+            if local == "input" || self.typed(i) {
                 return;
             }
         } else if self.silent(i) {
             return;
         }
         out.say(" ", false);
-        if i != own
-            && let Some(name) = self.attr(i, "aria-label").filter(|name| !name.is_empty())
-        {
-            out.say(name, counts);
-            out.say(" ", false);
+        if i != own {
+            if let Some(name) = self.attr(i, "aria-label").filter(|name| !name.is_empty()) {
+                out.say(name, counts);
+                out.say(" ", false);
+            }
+            for name in [
+                "aria-selected",
+                "aria-checked",
+                "aria-pressed",
+                "aria-current",
+            ] {
+                if let Some(value) = self.attr(i, name).filter(|value| *value != "false") {
+                    out.say(&format!(" {name}={value} "), false);
+                }
+            }
         }
         if let Some(style) = self
             .attr(i, "style")
@@ -952,7 +1032,9 @@ impl Tree {
                 }
             }
         }
-        counts &= !matches!(local, "button" | "summary" | "input") && !self.role(i, &["button"]);
+        counts &= i != own
+            && !matches!(local, "button" | "summary" | "input")
+            && !self.role(i, &["button"]);
         if let Some(root) = self.shadow(i) {
             for &child in &self.nodes[root].children {
                 self.read(page, live, child, own, counts, out);
@@ -1162,14 +1244,6 @@ impl Tree {
         hint(&parts.join("|"))
     }
 
-    fn ends(&self, i: usize) -> bool {
-        matches!(
-            self.nodes[i].local.as_str(),
-            "li" | "tr" | "form" | "article" | "section"
-        ) || self.role(i, &["row", "listitem"])
-            || self.dialog(i)
-    }
-
     /// Around the page itself, or around all that is in it.
     fn wider(&self, i: usize) -> bool {
         self.page_wide(i) || self.below(i).into_iter().any(|at| self.page_wide(at))
@@ -1212,9 +1286,19 @@ impl Tree {
         keys: &[[u32; 2]; 7],
     ) -> (Context, bool) {
         const PLENTY: usize = 24;
-        let mut others = self.alike(page, keys);
-        others.retain(|&other| !self.within(other, i) && !self.within(i, other));
-        let apart = |block| !others.iter().any(|&other| self.within(block, other));
+        // Two lines of text or a small card. Anything longer is a page.
+        const CARD: usize = 1000;
+        let beside = |other: &usize| !self.within(*other, i) && !self.within(i, *other);
+        let mut others = self.alike(page, keys, false);
+        others.retain(beside);
+        // Another "Open" a row further on ends this row, wherever it leads.
+        let mut akin = if keys[4] == [0; 2] {
+            others.clone()
+        } else {
+            self.alike(page, keys, true)
+        };
+        akin.retain(beside);
+        let apart = |block| !akin.iter().any(|&other| self.within(block, other));
         let chain = self.chain(i).take(65).collect::<Vec<_>>();
         let limit = chain.iter().skip(1).take_while(|&&at| apart(at)).count();
         let peer = |levels: usize, around: &Content| {
@@ -1224,24 +1308,33 @@ impl Tree {
                 })
             })
         };
-        let whole = (!others.is_empty())
+        let whole = (!akin.is_empty())
             .then(|| self.content(page, live, chain[limit], i))
             .filter(|whole| whole.size() <= 2000);
         let mut levels = limit;
         let around = whole.unwrap_or_else(|| {
             let mut around = self.content(page, live, i, i);
             levels = 0;
+            // All of a dialog counts, and all of a card. Nothing marks a card,
+            // so go on while what is around it still reads like one.
+            let dialog = self.chain(i).find(|&at| self.dialog(at));
+            let choice = self.consents(page, top, i);
+            let inside = |at: usize| dialog.is_some_and(|d| d != at && self.within(d, at));
             for (level, &at) in chain.iter().enumerate().take(limit + 1).skip(1) {
                 // The rest of the page has nothing to do with it any more.
-                if around.amount > 0 && self.page_wide(at) {
+                if around.amount > 0 && self.wider(at) {
                     break;
                 }
-                around = self.content(page, live, at, i);
+                let more = self.content(page, live, at, i);
+                let last = chain[level - 1];
+                let enough =
+                    around.amount >= PLENTY || around.amount > 0 && last != i && self.dialog(last);
+                let ends = choice || more.size() > CARD && !inside(last);
+                if enough && ends && !peer(levels, &around) {
+                    break;
+                }
+                around = more;
                 levels = level;
-                let done = around.amount >= PLENTY || around.amount > 0 && self.ends(at);
-                if done && !peer(level, &around) {
-                    break;
-                }
             }
             around
         });
@@ -1264,6 +1357,7 @@ impl Tree {
             pictures,
             values,
             form: self.filled(page, live, i),
+            chosen: self.chosen(live, i),
             scope: scope as u8,
             title,
             place: self.place_in(page, top),
@@ -1293,6 +1387,7 @@ impl Tree {
         text == want.text
             && values == want.values
             && self.filled(page, live, i) == want.form
+            && (consent || self.chosen(live, i) == want.chosen)
             && (if loading {
                 here.amount >= 24
             } else {
@@ -1305,7 +1400,7 @@ impl Tree {
     /// Every control that could be the one the leading page named, and that
     /// is about the same thing. Ids never decide.
     pub fn candidates(&self, page: &Url, top: bool, live: &Live, want: &Target) -> Vec<usize> {
-        let mut found = self.alike(page, &want.keys);
+        let mut found = self.alike(page, &want.keys, false);
         if let Some(context) = &want.context {
             found.retain(|&i| {
                 let consent = want.is(Target::CONSENT) && self.consents(page, top, i);

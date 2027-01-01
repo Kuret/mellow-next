@@ -489,7 +489,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       for (let i = 0; el && i < levels; i++) el = up(el);
       return el;
     };
-    function alike(keys) {
+    // With `loose`, also one that leads somewhere else.
+    function alike(keys, loose) {
       const kinds = new Map();
       const all = everything((el) => {
         const kind = kindOf(el);
@@ -501,7 +502,9 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         return fits;
       });
       if (all.cut) return [];
-      const same = all.filter((el) => strict(describe(el), keys));
+      const same = all.filter((el) =>
+        loose ? equal(hint(labelOf(el)), keys[LABEL]) : strict(describe(el), keys),
+      );
       // A box around nothing but the control is not a second one.
       const around = new Set();
       for (const el of same)
@@ -583,11 +586,16 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
           const get = (name) => part(el, "getAttribute", name);
           if (el === own) {
             say(" \u2022 ");
-            // Too much text for a label. It still says what this is.
-            if (labelOf(el)) return;
+            // Its label can leave out what it shows itself. What is typed
+            // or chosen in it is something else.
+            if (part(el, "matches", "input,select") || editable(el)) return;
           } else if (part(el, "matches", SILENT)) return;
           say(" ");
-          if (el !== own && get("aria-label")) say(get("aria-label") + " ", counts);
+          if (el !== own) {
+            if (get("aria-label")) say(get("aria-label") + " ", counts);
+            for (const name of PICKED)
+              if ((get(name) ?? "false") !== "false") say(" " + name + "=" + get(name) + " ");
+          }
           if (/url\(/.test(get("style") ?? "") && /background/.test(get("style")))
             pictures.push(get("style").match(/url\(["']?([^"')]{0,400})/)?.[1]);
           if (el !== own && part(el, "matches", FIELDS)) return fieldValue(el, tag, get, counts);
@@ -596,7 +604,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
             say((get("alt") ?? "") + " ", counts);
             if (tag === "img" || get("poster")) picture(el);
           }
-          counts &&= !part(el, "matches", PRESSED);
+          counts &&= el !== own && !part(el, "matches", PRESSED);
           for (const child of part(el, "shadowRoot")?.childNodes ?? [])
             walk(child, counts);
         }
@@ -635,14 +643,53 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         if (counts) amount += letters(value);
       }
       const text = words.join("").replace(/\s+/g, " ").trim().toLowerCase();
+      // Nobody can say that two pages are the same past what was read.
+      const rest = budget < 0 || text.length > 20000 ? unlike() : "";
       return {
         amount,
         size: text.length,
-        text: hint(text.slice(0, 20000) || " "),
+        text: hint(rest || text || " "),
         pictures: pending ? NONE : hint(pictures.join(" ") || " "),
-        values: hint(values.join("\n") || " "),
+        values: hint(rest + values.join("\n") || " "),
       };
     }
+    // Equal to nothing in another page.
+    const unlike = () => "unlike " + memory.page.join();
+    const PICKED = ["aria-selected", "aria-checked", "aria-pressed", "aria-current"];
+    // Everything that is selected on the page, also far away from a control.
+    // "Delete" in a toolbar is about the row that was chosen before.
+    function chosen(el) {
+      const item = switched(el);
+      // What a field suggests comes and goes while someone types in it.
+      const suggests =
+        item.getAttribute("role") === "combobox" ||
+        ["aria-controls", "aria-owns", "aria-activedescendant", "aria-autocomplete", "list"].some(
+          (name) => item.hasAttribute(name),
+        );
+      const all = everything((e) =>
+        part(
+          e,
+          "matches",
+          "[aria-selected=true],[aria-checked=true],[aria-checked=mixed],input[type=checkbox],input[type=radio]",
+        ),
+      );
+      if (all.cut) return hint(unlike());
+      const said = [];
+      for (const e of all) {
+        if (e === item || holds(el, e)) continue;
+        if (e.localName === "input" && !(e.checked && visible(e))) continue;
+        const role = part(e, "getAttribute", "role");
+        if (suggests && typed(item) && role === "option") continue;
+        const label = labelOf(e);
+        // The dots below pictures that change by themselves.
+        if (role === "tab" && (!letters(label) || closest(e, TURNING))) continue;
+        const row = closest(e, "tr,li,label,[role=row],[role=listitem],[role=option]") ?? e;
+        said.push(label + "|" + tidy(part(row, "textContent") ?? ""));
+      }
+      return hint(said.sort().join("\n"));
+    }
+    const TURNING =
+      "[aria-roledescription=carousel],[class*=carousel],[class*=slider],[class*=swiper],[class*=slick]";
 
     // The closest heading before a control, or the name of its dialog.
     const HEADING = "h1,h2,h3,h4,h5,h6,[role=heading],legend";
@@ -688,8 +735,9 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     const place = top || guidePort !== undefined
       ? NONE
       : hint(address(doc.URL).split("|").slice(0, 3).join("|"));
-    const ENDS = "li,tr,form,article,section,dialog,[role=row],[role=listitem],[role=dialog],[role=alertdialog]";
     const PLENTY = 24;
+    // Two lines of text or a small card. Anything longer is a page.
+    const CARD = 1000;
     const overlay = (el) =>
       part(el, "matches", DIALOG) ||
       /^(?:fixed|sticky)$/.test(view.getComputedStyle(el).position ?? "");
@@ -723,14 +771,15 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     // whole item if the control repeats, and otherwise the closest block that
     // says something.
     function contextOf(el, keys) {
-      const others = alike(keys).filter(
-        (other) => !holds(other, el) && !holds(el, other) && visible(other),
-      );
-      const apart = (block) => !others.some((other) => holds(block, other));
+      const beside = (other) => !holds(other, el) && !holds(el, other) && visible(other);
+      const others = alike(keys).filter(beside);
+      // Another "Open" a row further on ends this row, wherever that one leads.
+      const akin = blank(keys[LABEL]) ? others : alike(keys, true).filter(beside);
+      const apart = (block) => !akin.some((other) => holds(block, other));
       let levels = 0;
       let around = content(el, el);
       let item = null;
-      if (others.length) {
+      if (akin.length) {
         let card = el;
         for (let next = up(card); next && levels < 64 && apart(next); next = up(card)) {
           card = next;
@@ -749,15 +798,24 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         return !block || same(content(block, other), around);
       };
       if (!item) {
-        for (let next = up(el); next && levels < 64 && apart(next); next = up(next)) {
+        // All of a dialog counts, and all of a card. Nothing marks a card, so
+        // go on for as long as what is around it still reads like one.
+        // A cookie dialog means the same with half of its partners loaded, so
+        // there the block that says something is enough.
+        const box = closest(el, DIALOG);
+        const choice = aboutConsent(el);
+        const inBox = (block) => box && block !== box && holds(box, block);
+        for (let next = up(el), at = el; next && levels < 64 && apart(next); next = up(next)) {
           // The rest of the page has nothing to do with it any more.
-          if (around.amount && part(next, "matches", PAGE_WIDE)) break;
+          if (around.amount && wider(next)) break;
+          const more = content(next, el);
+          const enough =
+            around.amount >= PLENTY || (around.amount && at !== el && overlay(at));
+          const ends = choice || (more.size > CARD && !inBox(at));
+          if (enough && ends && !others.some(peer)) break;
+          at = next;
           levels++;
-          around = content(next, el);
-          const done =
-            around.amount >= PLENTY ||
-            (around.amount && (part(next, "matches", ENDS) || overlay(next)));
-          if (done && !others.some(peer)) break;
+          around = more;
         }
       }
       const twin = others.some(peer);
@@ -774,7 +832,17 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       const { text, pictures, values } = around;
       return {
         twin,
-        context: { up: levels, text, pictures, values, form: filled(el), scope, title, place },
+        context: {
+          up: levels,
+          text,
+          pictures,
+          values,
+          form: filled(el),
+          chosen: chosen(el),
+          scope,
+          title,
+          place,
+        },
       };
     }
     // The same surroundings, or none at all if they can't be read.
@@ -788,6 +856,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         equal(here.text, want.text) &&
         equal(here.values, want.values) &&
         equal(filled(el), want.form) &&
+        // A cookie choice is the same one whatever is selected behind it.
+        (consent || equal(chosen(el), want.chosen)) &&
         // A picture without an address says nothing yet. Enough text does.
         (loading ? here.amount >= PLENTY : equal(here.pictures, want.pictures)) &&
         equal(titleIn(scope, el), want.title) &&
