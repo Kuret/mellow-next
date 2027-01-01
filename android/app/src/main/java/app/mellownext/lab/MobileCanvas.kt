@@ -7,8 +7,10 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -20,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -162,7 +165,7 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
                     page?.failure ?: row?.title.orEmpty(),
                     color = p.ink,
                     textAlign = TextAlign.Center,
-                    maxLines = 2,
+                    maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -232,9 +235,78 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
                 )
             }
         }
+        // The surface stays below. The page before this one may still be there.
+        val stopped = page?.filter?.stopped
+        if (stopped != null && page.failure == null) StoppedPage(state, page, stopped)
         if (split && state.selected == id)
             Box(Modifier.matchParentSize().border(2.dp, p.accent, shape))
         SplitGuide(state, id)
+    }
+}
+
+@Composable
+internal fun StoppedPage(state: BrowserState, page: MobileTab, url: String) {
+    val p = LocalShades.current
+    var confirming by remember(url) { mutableStateOf(false) }
+    Box(
+        Modifier.fillMaxSize()
+            .background(p.panel)
+            .clickable(remember { MutableInteractionSource() }, indication = null) {
+                state.focus(page.id)
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.widthIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Glyph(R.drawable.ic_triangle_alert, size = 30.dp, color = p.error)
+            Text(
+                STOPPED_TITLE,
+                Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
+                color = p.ink,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                url,
+                color = p.quiet,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (confirming)
+                    "This page may steal what you type or harm this device. Open it only if you are sure this warning is wrong."
+                else STOPPED_WHY,
+                color = p.sub,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+                textAlign = TextAlign.Center,
+            )
+            if (confirming) {
+                Button(onClick = { confirming = false }) { Text("Cancel") }
+                TextButton(onClick = { page.filter.openStopped?.invoke() }) {
+                    Text("Open anyway", color = p.error)
+                }
+            } else {
+                Button(
+                    onClick = {
+                        page.filter.stopped = null
+                        if (!page.hasCommit) state.home()
+                    }
+                ) {
+                    Text(if (page.hasCommit) "Back to the page" else "Close")
+                }
+                TextButton(onClick = { confirming = true }) { Text("Open anyway…") }
+            }
+        }
     }
 }
 

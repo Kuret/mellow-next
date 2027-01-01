@@ -184,6 +184,10 @@ class FilterScreenTest {
             shot(Card.CookieLists, wait = "Not now")
             shot(Card.Rules, wait = "Allow trusted rules")
             shot(Card.AddList, wait = "Check list")
+            compose.runOnIdle { dismiss() }
+            compose.runOnIdle { current!!.filter.stopped = "https://bad.example/install" }
+            see(STOPPED_TITLE)
+            compose.onRoot().saveScreen("filters-$name-stopped")
         }
 
     @Test fun foldedLight() = screens("Mist", "folded-light")
@@ -346,5 +350,24 @@ class FilterScreenTest {
             rules.calls,
         )
         assertEquals(0, page.reloads)
+    }
+
+    @Test
+    fun aStoppedPageOpensOnlyAfterASecondQuestion() = window {
+        var opened = 0
+        compose.runOnIdle {
+            current!!.filter.openStopped = { opened++ }
+            current!!.filter.stopped = "https://bad.example/install"
+        }
+        see(STOPPED_TITLE)
+        tap("Open anyway…")
+        assertEquals(0, opened)
+        tap("Cancel")
+        tap("Open anyway…")
+        tap("Open anyway")
+        assertEquals(1, opened)
+        tap("Cancel")
+        tap("Back to the page")
+        compose.onNodeWithText(STOPPED_TITLE).assertDoesNotExist()
     }
 }
