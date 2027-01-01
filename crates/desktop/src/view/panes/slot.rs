@@ -20,7 +20,6 @@ pub(super) fn name(engine: Engine) -> &'static str {
 pub(super) struct Choice {
     pub engine: Engine,
     pub isolated: bool,
-    pub ubo: bool,
     pub filtering: bool,
 }
 
@@ -32,9 +31,6 @@ impl Choice {
             engine,
             isolated,
             filtering: engine == Engine::Chromium && chromium().is_some(),
-            ubo: engine == Engine::Gecko
-                && !isolated
-                && env::var_os("MELLOW_FIREFOX_UBO").is_some(),
         }
     }
     pub fn offscreen(self) -> bool {
@@ -45,15 +41,14 @@ impl Choice {
         if !cfg!(target_os = "linux") && !self.offscreen() {
             return None;
         }
-        let path = match (self.engine, self.ubo) {
-            (Engine::Chromium, false) if self.offscreen() => {
+        let path = match self.engine {
+            Engine::Chromium if self.offscreen() => {
                 return chromium()
                     .map(|chromium| chromium.path)
                     .filter(|p| p.is_file());
             }
-            (Engine::Chromium, false) => "MELLOW_CEF",
-            (Engine::Gecko, true) if !self.isolated => "MELLOW_FIREFOX_UBO",
-            (Engine::Gecko, false) => "MELLOW_FIREFOX",
+            Engine::Chromium => "MELLOW_CEF",
+            Engine::Gecko => "MELLOW_FIREFOX",
             _ => return None,
         };
         env::var_os(path).map(PathBuf::from).filter(|p| p.is_file())
@@ -67,9 +62,7 @@ impl Choice {
             .map(|c| Adapter {
                 engine: c.engine,
                 isolated: true,
-                blocker: if c.ubo {
-                    Blocking::FullUbo
-                } else if c.filtering {
+                blocker: if c.filtering {
                     Blocking::BuiltIn
                 } else {
                     Blocking::None
@@ -108,11 +101,7 @@ impl Live {
                 name(choice.engine)
             )
         })?;
-        let page = if choice.ubo {
-            session.ubo_check()?
-        } else {
-            session.page(choice.isolated)?
-        };
+        let page = session.page(choice.isolated)?;
         let mode = if choice.offscreen() {
             Mode::Offscreen {
                 filtering: choice.filtering,

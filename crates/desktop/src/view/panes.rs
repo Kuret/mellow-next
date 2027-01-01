@@ -326,16 +326,9 @@ impl Shell {
             ),
             Tool::Blocker => slot.start(
                 &self.core,
-                if choice.offscreen() {
-                    Choice {
-                        filtering: !choice.filtering,
-                        ..choice
-                    }
-                } else {
-                    Choice {
-                        ubo: !choice.ubo,
-                        ..choice
-                    }
+                Choice {
+                    filtering: !choice.filtering,
+                    ..choice
                 },
                 false,
                 cx,
@@ -476,8 +469,6 @@ impl Shell {
                 "Isolated"
             } else if choice.filtering {
                 "Built-in filter"
-            } else if choice.ubo {
-                "uBlock Origin"
             } else {
                 "No blocker"
             };
@@ -511,18 +502,6 @@ impl Shell {
                             "Filter off"
                         } else {
                             "Filter on"
-                        },
-                        Tool::Blocker,
-                        cx,
-                    ));
-                }
-                if !choice.isolated && choice.engine == Engine::Gecko {
-                    tools = tools.child(Self::tool_button(
-                        i,
-                        if choice.ubo {
-                            "Disable uBO"
-                        } else {
-                            "Enable uBO"
                         },
                         Tool::Blocker,
                         cx,
