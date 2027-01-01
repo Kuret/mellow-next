@@ -75,6 +75,8 @@ mod ladybird_guide;
 mod ladybird_profiles;
 #[path = "web/linked_safety.rs"]
 mod linked_safety;
+#[path = "web/pace.rs"]
+mod pace;
 #[path = "web/partitions.rs"]
 mod partitions;
 #[cfg(all(target_os = "linux", feature = "patch-tests"))]
@@ -262,6 +264,11 @@ impl Site {
                             if create {status.push_str("\r\nSet-Cookie: signed_in=1; HttpOnly; SameSite=Strict; Path=/");}
                             if save {status.push_str("; Max-Age=86400");}
                             partitions::page(create)
+                        }
+                        path if path.starts_with("/pace-") => {
+                            let (kind, body) = pace::respond(path).unwrap_or_default();
+                            mime = kind;
+                            body
                         }
                         "/reader" => accessibility::PAGE.to_vec(),
                         "/long-reader" => format!("<!doctype html><title>Gazetteer</title><main>{}<button autofocus>Last entry</button></main>", "<p>Other towns</p>".repeat(480)).into_bytes(),

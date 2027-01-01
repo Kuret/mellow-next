@@ -1,0 +1,349 @@
+//! Compare how both engines move, at the boundary where the window takes
+//! its frames. Every frame shows its own scroll position in a colored
+//! ruler, so a repeated or late image cannot count as motion.
+use super::*;
+
+const ROW: f64 = 16.;
+const LENGTH: usize = 60_000;
+const TICK: Duration = Duration::from_micros(400);
+
+fn page(images: bool, query: &str) -> Vec<u8> {
+    let mut ruler = String::new();
+    for i in 0..LENGTH / ROW as usize {
+        ruler += &format!("<i style=background:rgb(165,{},{})></i>", i >> 8, i & 255);
+    }
+    let body = if images {
+        (0..540)
+            .map(|i| {
+                format!(
+                    "<figure><img src=/pace-photo?{}><figcaption>Lake {i}</figcaption></figure>",
+                    i % 24
+                )
+            })
+            .collect::<String>()
+    } else {
+        let words = "Terns follow the ferry out past the breakwater and turn back near \
+            the outer light, where the water runs <a href=/second>cold and green</a> over \
+            the shelf. The <b>keeper</b> logs each crossing in <code>pencil</code> by hand. ";
+        (0..900)
+            .map(|i| format!("<h3>Crossing {i}</h3><p>{}</p>", words.repeat(3)))
+            .collect::<String>()
+    };
+    // Each visit can choose the color of the marker, to tell it from the last.
+    let shade = query.parse::<u8>().unwrap_or(10);
+    format!(
+        r#"<!doctype html><meta charset=utf-8><title>Loading</title>
+        <style>body{{margin:0 0 0 320px;font:16px/1.5 sans-serif;height:{LENGTH}px;overflow-x:hidden}}
+        p{{max-width:70em}} #ruler{{position:absolute;left:0;top:0;width:24px}}
+        i{{display:block;height:{ROW}px}}
+        #mark,#field{{position:fixed;left:40px;width:200px;height:80px;box-sizing:border-box}}
+        #mark{{top:20px;background:rgb({shade},200,40)}} #field{{top:120px}}
+        figure{{display:inline-block;width:30%;margin:1%;box-shadow:0 3px 12px #0006;border-radius:14px;overflow:hidden}}
+        img{{width:100%;height:300px;object-fit:cover;display:block}}</style>
+        <div id=ruler>{ruler}</div><div id=mark></div><textarea id=field></textarea>{body}
+        <script>let on=0;const flip=()=>{{mark.style.background=(on^=1)?'rgb(20,30,220)':'rgb({shade},200,40)'}};
+        mark.onmousedown=flip;field.oninput=flip;onload=()=>document.title='Ready'</script>"#
+    )
+    .into_bytes()
+}
+
+pub(super) fn respond(path: &str) -> Option<(&'static str, Vec<u8>)> {
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let html = "text/html; charset=utf-8";
+    Some(match path {
+        "/pace-text" => (html, page(false, query)),
+        "/pace-images" => (html, page(true, query)),
+        "/pace-photo" => (
+            "image/jpeg",
+            include_bytes!("../../../../artwork/stillwater.jpg").to_vec(),
+        ),
+        _ => return None,
+    })
+}
+
+type Pixel = [u8; 4];
+fn at(frame: &mellow_host::Frame, x: f64, y: f64) -> Pixel {
+    let i = (y as usize * frame.size.width() as usize + x as usize) * 4;
+    frame.pixels[i..i + 4].try_into().unwrap()
+}
+
+/// The scroll position in CSS pixels, from the first complete ruler row.
+fn position(frame: &mellow_host::Frame, scale: f64) -> Option<f64> {
+    let row = |y: usize| {
+        let [b, g, r, _] = at(frame, 12. * scale, y as f64);
+        (r == 165).then_some(usize::from(g) << 8 | usize::from(b))
+    };
+    let first = row(0)?;
+    let edge = (1..(3. * ROW * scale) as usize).find(|&y| row(y) == Some(first + 1))?;
+    Some((first + 1) as f64 * ROW - edge as f64 / scale)
+}
+
+fn percentile(values: &mut [f64], percent: usize) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let last = values.len().saturating_sub(1);
+    values
+        .get(last * percent / 100)
+        .copied()
+        .unwrap_or(f64::NAN)
+}
+
+fn ms(value: Duration) -> f64 {
+    value.as_secs_f64() * 1000.
+}
+
+/// CPU time of the whole control group, including every renderer process.
+/// The runner starts this test in its own scope and names that scope here.
+struct Cpu(Option<u64>, Instant);
+impl Cpu {
+    fn read() -> Option<u64> {
+        let text = std::fs::read_to_string(env::var_os("MELLOW_PACE_CPU")?).ok()?;
+        text.lines()
+            .find_map(|line| line.strip_prefix("usage_usec "))?
+            .parse()
+            .ok()
+    }
+    fn start() -> Self {
+        Self(Self::read(), Instant::now())
+    }
+    /// Milliseconds of CPU time for each second of real time.
+    fn stop(self) -> f64 {
+        let used = self
+            .0
+            .zip(Self::read())
+            .map(|(a, b)| (b - a) as f64 / 1000.);
+        used.unwrap_or(f64::NAN) / self.1.elapsed().as_secs_f64()
+    }
+}
+
+struct Run {
+    tab: Tab,
+    scale: f64,
+}
+
+impl Run {
+    fn frame(&mut self) -> Result<Option<mellow_host::Frame>> {
+        if let Some(reason) = self.tab.host.error() {
+            bail!("{reason}");
+        }
+        Ok(self.tab.host.take_frame())
+    }
+
+    #[track_caller]
+    fn until(&mut self, check: impl Fn(&mellow_host::Frame) -> bool) -> Result<Duration> {
+        let start = Instant::now();
+        let caller = std::panic::Location::caller();
+        while start.elapsed() < Duration::from_secs(20) {
+            if self.frame()?.is_some_and(|frame| check(&frame)) {
+                return Ok(start.elapsed());
+            }
+            thread::sleep(TICK);
+        }
+        bail!("No matching frame at {caller}")
+    }
+
+    fn marker(scale: f64, color: Pixel) -> impl Fn(&mellow_host::Frame) -> bool {
+        move |frame| at(frame, 100. * scale, 60. * scale) == color
+    }
+
+    /// Send the same distance every `every` and follow the page.
+    fn scroll(&mut self, name: &str, wheel: bool, every: Duration, step: f64) -> Result<()> {
+        self.tab.host.send(Input::Motion(900., 500.));
+        thread::sleep(Duration::from_millis(400));
+        let origin = loop {
+            // Nudge an idle page to learn where it is.
+            self.tab.host.send(Input::Scroll(0., 16.));
+            thread::sleep(Duration::from_millis(700));
+            let mut last = None;
+            while let Some(frame) = self.frame()? {
+                last = position(&frame, self.scale);
+            }
+            if let Some(last) = last {
+                break last;
+            }
+        };
+        let seconds = env::var("MELLOW_PACE_SECONDS").map_or(Ok(4.), |v| v.parse())?;
+        let cpu = Cpu::start();
+        let start = Instant::now();
+        let mut sent = Vec::<Instant>::new();
+        let mut seen = Vec::<(Instant, f64)>::new();
+        let mut frames = 0;
+        while start.elapsed().as_secs_f64() < seconds {
+            while start.elapsed() >= every * sent.len() as u32 {
+                let _ = wheel;
+                self.tab.host.send(Input::Scroll(0., step));
+                sent.push(Instant::now());
+            }
+            if let Some(frame) = self.frame()? {
+                frames += 1;
+                let now = Instant::now();
+                if let Some(y) = position(&frame, self.scale)
+                    && seen.last().is_none_or(|(_, last)| (y - last).abs() > 0.4)
+                {
+                    seen.push((now, y));
+                }
+            }
+            thread::sleep(TICK);
+        }
+        let cpu = cpu.stop();
+        ensure!(seen.len() > 3, "The page did not scroll in {name}.");
+        let mut gaps = seen
+            .windows(2)
+            .map(|pair| ms(pair[1].0 - pair[0].0))
+            .collect::<Vec<_>>();
+        let mut steps = seen.windows(2).map(|p| p[1].1 - p[0].1).collect::<Vec<_>>();
+        // How long ago did the newest distance in this image leave the shell?
+        let mut ages = seen
+            .iter()
+            .filter_map(|(when, y)| {
+                let n = ((y - origin) / step - 0.01).ceil() as usize;
+                let from = *sent.get(n.checked_sub(1)?)?;
+                (*when >= from).then(|| ms(*when - from))
+            })
+            .collect::<Vec<_>>();
+        println!(
+            "PACE {name:<16} {:6.1} fps | gap p50 {:5.1} p95 {:5.1} p99 {:5.1} max {:5.1} ms | step p95 {:5.1} px | lag p50 {:5.1} p95 {:5.1} ms | {frames} frames | {cpu:5.0} ms CPU/s",
+            gaps.len() as f64 / (seen.last().unwrap().0 - seen[0].0).as_secs_f64(),
+            percentile(&mut gaps, 50),
+            percentile(&mut gaps, 95),
+            percentile(&mut gaps, 99),
+            percentile(&mut gaps, 100),
+            percentile(&mut steps, 95),
+            percentile(&mut ages, 50),
+            percentile(&mut ages, 95),
+        );
+        Ok(())
+    }
+
+    fn report(name: &str, mut times: Vec<f64>) {
+        println!(
+            "PACE {name:<16} p50 {:6.1} p95 {:6.1} max {:6.1} ms | {} samples",
+            percentile(&mut times, 50),
+            percentile(&mut times, 95),
+            percentile(&mut times, 100),
+            times.len()
+        );
+    }
+
+    /// Alternate between two marker colors, off the beat of any frame timer.
+    fn respond(&mut self, name: &str, mut act: impl FnMut(&mut Tab)) -> Result<()> {
+        let mut times = Vec::new();
+        for i in 0..30u64 {
+            thread::sleep(Duration::from_millis(150 + i * 7 % 17));
+            while self.frame()?.is_some() {}
+            act(&mut self.tab);
+            let color = if i % 2 == 0 {
+                [220, 30, 20, 255]
+            } else {
+                [40, 200, 10, 255]
+            };
+            times.push(ms(self.until(Self::marker(self.scale, color))?));
+        }
+        Self::report(name, times);
+        Ok(())
+    }
+}
+
+fn pace(chromium: bool) -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut profile = mellow_host::SiteData::default();
+    let scale = env::var("MELLOW_PACE_SCALE").map_or(Ok(1f64), |v| v.parse())?;
+    let size = Size::new(1920, 1080).scaled(scale as f32);
+    let mut open = |path: &str| -> Result<Run> {
+        let url = format!("{}{path}", site.origin);
+        let host = if chromium {
+            profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)?
+        } else {
+            profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)?
+        };
+        Ok(Run {
+            tab: Tab {
+                host,
+                seen: Vec::new(),
+            },
+            scale,
+        })
+    };
+    println!(
+        "PACE {} at {scale}x",
+        if chromium { "Chromium" } else { "Gecko" }
+    );
+    let start = Instant::now();
+    let mut text = open("/pace-text")?;
+    text.until(Run::marker(scale, [40, 200, 10, 255]))?;
+    println!("PACE cold start       {:6.0} ms", ms(start.elapsed()));
+    text.tab.title("Ready")?;
+
+    let mut warm = Vec::new();
+    for shade in 40..46 {
+        let start = Instant::now();
+        let mut other = open(&format!("/pace-text?{shade}"))?;
+        other.until(Run::marker(scale, [40, 200, shade, 255]))?;
+        warm.push(ms(start.elapsed()));
+    }
+    Run::report("new tab", warm);
+    let mut loads = Vec::new();
+    for shade in 50..60 {
+        let start = Instant::now();
+        let url = format!("{}/pace-text?{shade}", site.origin);
+        text.tab.host.web(A::Load(url));
+        text.until(Run::marker(scale, [40, 200, shade, 255]))?;
+        loads.push(ms(start.elapsed()));
+        thread::sleep(Duration::from_millis(200));
+    }
+    Run::report("page load", loads);
+    let url = format!("{}/pace-text", site.origin);
+    text.tab.host.web(A::Load(url));
+    text.until(Run::marker(scale, [40, 200, 10, 255]))?;
+
+    let mut photos = open("/pace-images?90")?;
+    photos.until(Run::marker(scale, [40, 200, 90, 255]))?;
+    photos.tab.title("Ready")?;
+    text.tab.host.freeze(true);
+    let mut switches = Vec::new();
+    for i in 0..20 {
+        thread::sleep(Duration::from_millis(210));
+        let (from, to, shade) = if i % 2 == 0 {
+            (&mut photos, &mut text, 10)
+        } else {
+            (&mut text, &mut photos, 90)
+        };
+        from.tab.host.freeze(true);
+        // The window can show the last image at once. Time the first answer
+        // to a click instead, then put the marker back for the next round.
+        let start = Instant::now();
+        to.tab.host.freeze(false);
+        to.tab.click_at(100., 60., Button::Left);
+        to.until(Run::marker(scale, [220, 30, 20, 255]))?;
+        switches.push(ms(start.elapsed()));
+        to.tab.click_at(100., 60., Button::Left);
+        to.until(Run::marker(scale, [40, 200, shade, 255]))?;
+    }
+    Run::report("switch and click", switches);
+
+    photos.scroll("images glide", false, Duration::from_micros(8333), 12.)?;
+    photos.scroll("images wheel", true, Duration::from_millis(110), 120.)?;
+    photos.tab.host.freeze(true);
+    text.tab.host.freeze(false);
+    text.scroll("text glide", false, Duration::from_micros(8333), 12.)?;
+    text.scroll("text wheel", true, Duration::from_millis(110), 120.)?;
+    text.respond("click", |tab| tab.click_at(100., 60., Button::Left))?;
+    text.tab.click_at(100., 150., Button::Left);
+    text.respond("type", |tab| tab.type_key(65, 0, "a"))?;
+    thread::sleep(Duration::from_millis(1500));
+    let cpu = Cpu::start();
+    thread::sleep(Duration::from_secs(3));
+    println!("PACE idle             {:6.1} ms CPU/s", cpu.stop());
+    Ok(())
+}
+
+#[test]
+#[ignore = "a benchmark for scripts/pace.py"]
+fn chromium_pace() -> Result<()> {
+    pace(true)
+}
+
+#[test]
+#[ignore = "a benchmark for scripts/pace.py"]
+fn gecko_pace() -> Result<()> {
+    pace(false)
+}
