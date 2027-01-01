@@ -122,6 +122,30 @@ The [offline build](../scripts/linux-baseline.sh) mounts the Debian root, Rust t
 
 The remaining engine helpers build on the host. Before packaging, the [runtime check](../scripts/linux-runtime.py) scans every ELF file for glibc, libstdc++, C++ ABI and GCC symbol versions beyond the Debian 12 limits. It cannot verify that a machine has the required shared libraries or graphics drivers. Run the [X11 checks](#run-on-x11) on the target distribution too. Optional WebKit still needs WebKitGTK 6.0 version 2.54.6 or later.
 
+### Override the color scheme
+
+To force light or dark pages instead of the operating system’s setting, set `MELLOW_COLOR_SCHEME` to `light` or `dark` before starting the desktop app. Mellow’s own windows do not change. Any other value has no effect. The app also passes the resolved scheme to each page helper in `MELLOW_COLOR_SCHEME`.
+
+The [engine tests](../crates/host/tests/color_scheme.rs) start each engine in light and in dark, switch while pages are open and check the painted colors. Set the helper variables shown in the commands below. Leave `MELLOW_COLOR_SCHEME` unset. Ladybird needs `MELLOW_LADYBIRD_BROWSER` and `MELLOW_LADYBIRD_RUNTIME`.
+
+```sh
+scripts/desktop-lab.sh cargo test --locked -p mellow-host --test color_scheme -- --ignored chromium_pane chromium_tabs chromium_protected chromium_starts gecko_
+MELLOW_GECKO_WAYLAND=0 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test color_scheme -- --ignored gecko_
+MELLOW_CEF_UBO=/absolute/path/to/cef-ubo/mellowcef cargo test --locked -p mellow-host --test color_scheme -- --ignored chromium_ubo
+MELLOW_WEBKIT=/absolute/path/to/mellow-webkit cargo test --locked -p mellow-host --test color_scheme -- --ignored webkit_
+cargo test --locked -p mellow-host --features windows-ladybird --test color_scheme -- --ignored ladybird_
+python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --color-scheme --x11
+```
+
+Run `chromium_tools_keep_the_live_value` on a private Wayland display. It opens the developer tools.
+
+The [window test](../scripts/color-scheme-smoke.py) starts the desktop app with a stand-in portal on a private session bus. It needs the [display tools](#reproduce-the-checks), GNOME Keyring and PyGObject. Use `--x11` for Xvfb.
+
+```sh
+scripts/desktop-lab.sh python3 scripts/color-scheme-smoke.py
+scripts/desktop-lab.sh python3 scripts/color-scheme-smoke.py --x11
+```
+
 ### Test the saved graphics setting
 
 Use the [desktop setting](BROWSER.md#hardware-acceleration) in an ordinary Space. A launch override takes precedence over the saved setting. For a recovery launch, quit all windows and run the command for your system in the extracted folder.

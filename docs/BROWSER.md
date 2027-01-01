@@ -239,6 +239,12 @@ This lets Chromium try the GPU on Windows and on Linux with Wayland. On Linux, G
 
 If pages go blank, quit Mellow Next. Use the [recovery command for your system](BUILD.md#test-the-saved-graphics-setting) to start it with `MELLOW_ACCELERATED=0`. Choose **Use software rendering**, then quit and restart without the override.
 
+### Light and dark pages
+
+Pages follow the light or dark setting of your operating system. When you change it, each visible page updates without reloading. A page in a background tab updates when you select that tab. The choices under **Settings → Appearance** only change Mellow’s own windows. A page that doesn’t provide dark styles stays light.
+
+On Linux, Mellow reads this setting from the [desktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html). Pages stay light if your desktop has no portal or doesn’t report a light or dark preference.
+
 ### Check desktop engines
 
 In an ordinary Space, open **Settings → About Mellow Next → Check engines** or type `> check engines` in Finder. Choose **Run checks**. You can close the menu and open it again while the checks run. **Cancel** closes the test pages.
