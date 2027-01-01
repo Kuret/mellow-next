@@ -15,6 +15,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -25,6 +26,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -343,80 +346,101 @@ private fun Pages(
 ) {
     val p = LocalShades.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val divider = layout?.dividers?.firstOrNull { it.id == layout.pair.dividerId }
-        val stacked = layout?.pair?.vertical == true
-        val fraction = (divider?.firstPercent?.toInt() ?: 50) / 100f
-        var live by
-            remember(layout?.gridId, layout?.revision, divider?.id) {
-                mutableFloatStateOf(fraction)
-            }
-        val size =
-            with(LocalDensity.current) {
-                ((if (stacked) maxHeight else maxWidth) - 8.dp).toPx().coerceAtLeast(1f)
-            }
-        val share = live.coerceIn(.18f, .82f)
+        val shape = layout?.takeIf { state.fullscreen == null }?.shape(ids)
+        // A moved divider stays where it was released until the saved layout arrives.
+        var shown by remember(layout?.gridId, layout?.revision, shape) { mutableStateOf(shape) }
+        val density = LocalDensity.current
+        val gap = with(density) { 8.dp.roundToPx() }
+        val corner = Modifier.align(AbsoluteAlignment.TopLeft)
+        val frame = SplitFrame(constraints.maxWidth, constraints.maxHeight, gap)
         // Keep the selected AndroidView in the same keyed group while the
         // Fold changes size or a synced divider moves. Releasing it tells
         // the engine the page is hidden and dismisses full-screen video.
-        val split = ids.size == 2 && state.fullscreen == null
-        val first = (size * share).roundToInt()
-        for ((index, id) in ids.withIndex()) {
+        for (id in ids) {
             key(id) {
-                val extent =
-                    with(LocalDensity.current) {
-                        if (index == 0) first.toDp() else (size - first).coerceAtLeast(0f).toDp()
-                    }
-                val edge = if (index == 0) Alignment.TopStart else Alignment.BottomEnd
-                val pane =
-                    when {
-                        !split -> Modifier.fillMaxSize()
-                        stacked -> Modifier.align(edge).fillMaxWidth().height(extent)
-                        else -> Modifier.align(edge).fillMaxHeight().width(extent)
-                    }
-                Pane(state, id, actions, pane)
+                val area = shown?.panes?.get(id)
+                Pane(
+                    state,
+                    id,
+                    actions,
+                    if (area == null) Modifier.fillMaxSize()
+                    else corner.place(frame.bounds(area), density),
+                )
             }
         }
-        if (layout != null && divider != null && split) {
-            val space = state.side.spaceId
-            val pos = with(LocalDensity.current) { (size * share).toDp() } - 12.dp
-            val handle =
-                if (stacked)
-                    Modifier.align(Alignment.TopCenter).offset(y = pos).height(32.dp).width(78.dp)
-                else
-                    Modifier.align(Alignment.CenterStart).offset(x = pos).width(32.dp).height(78.dp)
-            Box(
-                handle
-                    .semantics { contentDescription = "Resize split" }
-                    .draggable(
-                        state =
-                            rememberDraggableState { delta ->
-                                live = (live + delta / size).coerceIn(.18f, .82f)
-                            },
-                        orientation = if (stacked) Orientation.Vertical else Orientation.Horizontal,
-                        onDragStopped = {
-                            val percent = (live * 100).roundToInt().toUByte()
-                            if (percent != divider.firstPercent)
-                                state.resizeDivider(
-                                    space,
-                                    layout.gridId,
-                                    layout.revision,
-                                    divider.id,
-                                    percent,
-                                    divider.vertical,
-                                )
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
+        if (layout == null) return@BoxWithConstraints
+        val space = state.side.spaceId
+        for (seam in shown?.seams.orEmpty()) {
+            key(seam.id) {
+                val grip = frame.grip(seam)
+                val (reach, length) = with(density) { 16.dp.roundToPx() to 39.dp.roundToPx() }
+                val center = grip.center
+                val handle =
+                    if (seam.vertical) {
+                        val half = minOf(length, grip.width / 2)
+                        IntRect(
+                            center.x - half,
+                            center.y - reach,
+                            center.x + half,
+                            center.y + reach,
+                        )
+                    } else {
+                        val half = minOf(length, grip.height / 2)
+                        IntRect(
+                            center.x - reach,
+                            center.y - half,
+                            center.x + reach,
+                            center.y + half,
+                        )
+                    }
                 Box(
-                    (if (stacked) Modifier.width(42.dp).height(4.dp)
-                        else Modifier.width(4.dp).height(42.dp))
-                        .background(p.quiet.copy(alpha = .68f), RoundedCornerShape(4.dp))
-                )
+                    corner.place(handle, density)
+                        .semantics { contentDescription = "Resize split" }
+                        .draggable(
+                            state =
+                                rememberDraggableState { delta ->
+                                    val current = shown ?: return@rememberDraggableState
+                                    val now =
+                                        current.seams.firstOrNull { it.id == seam.id }
+                                            ?: return@rememberDraggableState
+                                    val share = now.share + delta / frame.length(now)
+                                    shown = current.moved(seam.id, share)
+                                },
+                            orientation =
+                                if (seam.vertical) Orientation.Vertical else Orientation.Horizontal,
+                            onDragStopped = {
+                                val share = shown?.seams?.firstOrNull { it.id == seam.id }?.share
+                                val percent = ((share ?: seam.share) * 100).roundToInt().toUByte()
+                                val saved = layout.dividers.first { it.id == seam.id }
+                                if (percent != saved.firstPercent)
+                                    state.resizeDivider(
+                                        space,
+                                        layout.gridId,
+                                        layout.revision,
+                                        seam.id,
+                                        percent,
+                                        seam.vertical,
+                                    )
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        (if (seam.vertical) Modifier.width(42.dp).height(4.dp)
+                            else Modifier.width(4.dp).height(42.dp))
+                            .background(p.quiet.copy(alpha = .68f), RoundedCornerShape(4.dp))
+                    )
+                }
             }
         }
     }
 }
+
+/** Counts from the top left in every language, like the shared layout. */
+private fun Modifier.place(box: IntRect, density: Density) =
+    with(density) {
+        absoluteOffset { box.topLeft }.size(box.width.toDp(), box.height.toDp())
+    }
 
 @Composable
 internal fun MobileCanvas(state: BrowserState, actions: MobileActions, modifier: Modifier) {
