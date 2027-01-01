@@ -93,7 +93,7 @@ raw-window-handle = "0.6"
 gpui_renderer_d3d11 = "=0.3.0"
 winreg = "0.56"
 windows-sys = { version = "0.61", features = [
-  "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_RemoteDesktop",
+  "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_RemoteDesktop",
   "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock",
   "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading"
 ] }

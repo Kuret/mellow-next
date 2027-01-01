@@ -2,6 +2,7 @@ use super::*;
 
 #[cfg(target_os = "linux")]
 mod grips;
+mod website;
 
 // Tiling compositors own window placement. Leave the utility row to navigation.
 pub(super) fn captions(w: &Window) -> bool {
@@ -95,7 +96,10 @@ impl Browser {
             cx.notify();
             return;
         }
-        if let Some((id, _)) = &self.mouse_page {
+        if self.move_from_website(e, w, cx) {
+            return;
+        }
+        if let Some((id, _, _)) = &self.mouse_page {
             if let Some(page) = self.pages.get_mut(id) {
                 page.motion(e.position);
             }
@@ -125,7 +129,7 @@ impl Browser {
             return;
         }
         self.field.dragging = false;
-        if let Some((tab, button)) = self.mouse_page.take()
+        if let Some((tab, button, _)) = self.mouse_page.take()
             && let Some(page) = self.pages.get_mut(&tab)
         {
             page.motion(e.position);

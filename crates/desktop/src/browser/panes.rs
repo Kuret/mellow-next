@@ -543,6 +543,7 @@ impl Browser {
                         this.saved();
                     }
                     if let Some(page) = this.pages.get_mut(&tab) {
+                        page.window_grip = None;
                         page.motion(e.position);
                         page.action(Web::Click {
                             button,
@@ -551,7 +552,12 @@ impl Browser {
                             modifiers: flags(e.modifiers),
                         });
                     }
-                    this.mouse_page = Some((tab.clone(), button));
+                    let candidate = (button == WebButton::Left
+                        && e.click_count == 1
+                        && flags(e.modifiers) == 0
+                        && e.position.y <= bounds.top() + bounds.size.height * 0.1)
+                        .then_some(e.position);
+                    this.mouse_page = Some((tab.clone(), button, candidate));
                     cx.notify();
                 }),
             );

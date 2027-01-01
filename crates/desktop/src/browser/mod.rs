@@ -172,7 +172,7 @@ pub struct Browser {
     pointer: choice::Choice,
     choice: choice::Choice,
     choice_scroll: ScrollHandle,
-    mouse_page: Option<(String, WebButton)>,
+    mouse_page: Option<(String, WebButton, Option<Pos>)>,
     importing: bool,
     interrupted: Vec<mellow_session::AddressMove>,
     transfer: Option<transfer::Transfer>,

@@ -99,6 +99,7 @@ pub struct Page {
     texture: Option<gpui_renderer_d3d11::external::Registration>,
     pub failure: Option<String>,
     pub cursor: CursorStyle,
+    pub window_grip: Option<(u16, u16)>,
     pub hover: String,
     pub loading: bool,
     pub back: bool,
@@ -640,6 +641,7 @@ impl Page {
             texture: None,
             failure,
             cursor: CursorStyle::Arrow,
+            window_grip: None,
             hover: String::new(),
             selection: String::new(),
             loading: host.is_some(),
@@ -1238,6 +1240,7 @@ impl Page {
                     same_document,
                 } => {
                     self.context = Arc::new(());
+                    self.window_grip = None;
                     let was_unsaved = self.document.address_unsaved();
                     if self.document.url != url || !share {
                         self.keep_current();
@@ -1311,6 +1314,7 @@ impl Page {
                 WebEvent::Open { url, background } if self.visible && !self.document.detached() => {
                     out.push(Signal::Open(self.link(&url), background))
                 }
+                WebEvent::WindowGrip { x, y } => self.window_grip = Some((x, y)),
                 WebEvent::Cursor(p) => self.cursor = cursor(p),
                 WebEvent::Hover(url) => self.hover = url,
                 WebEvent::Icon {
