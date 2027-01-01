@@ -205,6 +205,7 @@ impl Browser {
     fn change_partition(&mut self, mut other: Partition, cx: &mut Cx) {
         use std::mem::swap;
         self.forget_lock_review();
+        self.blocker.forget();
         self.presentation.forget_panes();
         self.cancel_drag |= cx.has_active_drag();
         self.end_comparison(cx);

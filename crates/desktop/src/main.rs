@@ -331,14 +331,7 @@ fn run() -> Result<()> {
             } else {
                 open(cx, opts, move |w, cx| {
                     cx.new(|cx| {
-                        browser::Browser::new(
-                            session,
-                            inbox,
-                            options.zen,
-                            options.directory.join("updates"),
-                            w,
-                            cx,
-                        )
+                        browser::Browser::new(session, inbox, options.zen, options.directory, w, cx)
                     })
                 })
             };

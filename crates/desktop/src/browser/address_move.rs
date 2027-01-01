@@ -16,7 +16,6 @@ impl Browser {
                 !page.document.private_result
                     && page.document.url == url
                     && page.document.navigation_id() == Some(revision)
-                    && page.panel == BlockerPanel::Closed
                     && page.switching().is_none()
                     && !page.loading
             })

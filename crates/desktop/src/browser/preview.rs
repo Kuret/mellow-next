@@ -15,6 +15,7 @@ impl Browser {
             || self.linked.is_some()
             || self.preview.is_some()
             || self.closing.is_some()
+            || self.blocker.migration.is_some()
             || self.switcher.is_some()
             || self.sidebar.locked
             || self.importing
@@ -96,13 +97,18 @@ impl Browser {
             }
             Op::Menu(Panel::Discard(id)) => id == KEY,
             Op::Menu(
-                Panel::Keep(_) | Panel::Destination(_) | Panel::Protection | Panel::Page(..),
+                Panel::Keep(_)
+                | Panel::Destination(_)
+                | Panel::Protection
+                | Panel::Blocked
+                | Panel::Page(..),
             )
             | Op::KeepIsolated(..)
             | Op::KeepProtected(..)
             | Op::Keep(..)
             | Op::Sheet(Sheet::Go | Sheet::Find)
             | Op::Web(_)
+            | Op::Filter(blocking::Action::Site(..) | blocking::Action::Host(..))
             | Op::Copy(_)
             | Op::Paste
             | Op::FindNext(_)

@@ -1,5 +1,5 @@
 use super::Page;
-use mellow_host::{BlockerPanel, Host, InspectorCommand as Command, InspectorEvent as Event};
+use mellow_host::{Host, InspectorCommand as Command, InspectorEvent as Event};
 
 #[derive(Default)]
 pub(super) struct Inspector {
@@ -51,7 +51,6 @@ impl Page {
     pub fn can_inspect(&self) -> bool {
         self.visible
             && !self.document.detached()
-            && self.panel == BlockerPanel::Closed
             && self.host.as_ref().is_some_and(|host| host.can_inspect())
     }
     pub fn tools_focused(&self) -> bool {

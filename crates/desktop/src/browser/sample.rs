@@ -136,7 +136,7 @@ fn show(
     let mut steps = mellow_desktop::page::comparison::SiteSteps::start(&url, engines, _steps)?;
     let root = tempfile::tempdir()?;
     let session = Arc::new(Session::from_path(root.path(), None)?);
-    let updates = root.path().join("updates");
+    let data = root.path().to_owned();
     let failure = std::rc::Rc::new(std::cell::RefCell::new(None));
     let result = failure.clone();
     #[cfg(target_os = "macos")]
@@ -178,7 +178,7 @@ fn show(
             let opts = window_options(cx, "Compare engines · Mellow Next".into(), false);
             let task = open(cx, opts, move |w, cx| {
                 cx.new(|cx| {
-                    let mut browser = Browser::new(session, Inbox::default(), None, updates, w, cx);
+                    let mut browser = Browser::new(session, Inbox::default(), None, data, w, cx);
                     let bounds = layout::canvas(
                         w.viewport_size(),
                         browser.prefs.sidebar_width,

@@ -45,7 +45,6 @@ impl Page {
         let eligible = enabled
             && self.visible
             && self.host.is_some()
-            && self.panel == BlockerPanel::Closed
             && !self.tools_focused()
             && self.attachment.is_none()
             && self.question.is_none()

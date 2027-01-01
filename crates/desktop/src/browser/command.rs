@@ -13,6 +13,10 @@ pub(super) enum Sheet {
     Split(String, bool),
     History,
     Find,
+    /// The address of a filter list.
+    AddList,
+    /// The owner’s own filter rules, as text.
+    Rules,
 }
 #[derive(Clone, Debug)]
 pub(super) enum Panel {
@@ -51,6 +55,18 @@ pub(super) enum Panel {
     Engine(Edit, String),
     Page(Arc<PageLink>, bool, bool, (u32, u32)),
     Protection,
+    /// What was blocked on the page on screen.
+    Blocked,
+    Filters,
+    FilterGroup(String),
+    FilterList(String),
+    FilterSites,
+    SpaceFilter,
+    CheckList(blocking::lists::Checking),
+    NewList(Arc<blocking::lists::Offer>, bool),
+    CookieLists,
+    ConfirmStopped(String, String),
+    ConfirmUnfiltered(String),
     Passwords(mellow_desktop::page::LoginTarget),
     Media(capture::PanelState),
     About,
@@ -104,6 +120,7 @@ pub(super) enum Op {
     Copy(String),
     Paste,
     Web(Web),
+    Filter(blocking::Action),
     Edit(Edit, String, String),
     SwitchEngine(SwitchRequest),
     Compare(String, String, String),
@@ -185,6 +202,13 @@ pub(super) enum Op {
     Disabled,
 }
 
+/// What a row shows besides its label. Screen readers hear it as well.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum State {
+    Switch(bool),
+    Radio(bool),
+}
+
 #[derive(Clone)]
 pub(super) struct Entry {
     pub glyph: &'static str,
@@ -194,6 +218,9 @@ pub(super) struct Entry {
     pub op: Op,
     pub line: bool,
     pub danger: bool,
+    pub state: Option<State>,
+    /// The note belongs to the name of this row.
+    pub spoken: bool,
 }
 impl Entry {
     pub fn new(glyph: &'static str, label: impl Into<String>, op: Op) -> Self {
@@ -205,7 +232,39 @@ impl Entry {
             op,
             line: false,
             danger: false,
+            state: None,
+            spoken: false,
         }
+    }
+    pub fn switch(mut self, on: bool) -> Self {
+        self.state = Some(State::Switch(on));
+        self.hint(if on { "On" } else { "Off" })
+    }
+    pub fn radio(mut self, on: bool) -> Self {
+        self.glyph = if on { "circle-dot" } else { "circle" };
+        self.state = Some(State::Radio(on));
+        self
+    }
+    pub fn spoken(mut self) -> Self {
+        self.spoken = true;
+        self
+    }
+    /// What a screen reader says for this row.
+    pub fn name(&self) -> String {
+        let mut name = self.label.clone();
+        let extra = match self.state {
+            Some(State::Switch(_)) => "",
+            _ if self.spoken => &self.shortcut,
+            _ => "",
+        };
+        for part in [if self.spoken { &*self.note } else { "" }, extra] {
+            let part = part.trim_end_matches('›').trim();
+            if !part.is_empty() {
+                name.push_str(", ");
+                name.push_str(part);
+            }
+        }
+        name
     }
     pub fn hint(mut self, k: impl Into<String>) -> Self {
         self.shortcut = k.into();
@@ -364,6 +423,14 @@ impl Browser {
     }
 
     pub(super) fn run(&mut self, op: Op, w: &mut Window, cx: &mut Cx) {
+        if self.blocker.migration.is_some()
+            && !matches!(
+                op,
+                Op::Minimize | Op::ZoomWindow | Op::Exit | Op::Fullscreen
+            )
+        {
+            return;
+        }
         if self.closing.is_some()
             || self.field.saving
                 && !matches!(
@@ -430,6 +497,10 @@ impl Browser {
         self.focus.focus(w, cx);
         self.cancel_question();
         self.cancel_picker();
+        let row = self
+            .menu
+            .as_ref()
+            .and_then(|(panel, _)| self.pointer.find(&self.items(panel)));
         // A move from a tab's menu uses what the row showed when it opened.
         let lifted = self.lifted.take().filter(
             |seen| matches!(&self.menu, Some((Panel::Tab(id) | Panel::Move(id), _)) if seen.is(id)),
@@ -462,6 +533,7 @@ impl Browser {
                 | Op::CancelChecks
                 | Op::Menu(Panel::EngineChecks)
                 | Op::ChangeProfile
+                | Op::Sheet(Sheet::AddList)
                 | Op::Protected(_) => return,
                 Op::ImportZen if self.core.is_protected() => return,
                 _ => {}
@@ -510,7 +582,7 @@ impl Browser {
         }
         // A chosen result has already captured its arguments. Clear the
         // overlay for clicks and keyboard submissions, including actions
-        // which stay on this tab (copying, toggling a setting or uBO).
+        // which stay on this tab (copying or toggling a setting).
         if matches!(
             self.editing,
             Some(Sheet::Go | Sheet::New | Sheet::Split(..))
@@ -590,7 +662,11 @@ impl Browser {
                 }
             }
             Op::Retry(id) => {
-                if self.pages.get(&id).is_some_and(|p| p.crashed()) {
+                if self
+                    .pages
+                    .get(&id)
+                    .is_some_and(|p| p.crashed() || p.blocking.unfiltered)
+                {
                     self.retire(&id, cx);
                     self.select(id, cx);
                 } else {
@@ -670,7 +746,11 @@ impl Browser {
                 }
             }
             Op::Paste => self.paste_page(cx),
-            Op::Web(Web::Reload { .. }) if self.page().is_none_or(|p| p.crashed()) => {
+            Op::Web(Web::Reload { .. })
+                if self
+                    .page()
+                    .is_none_or(|p| p.crashed() || p.blocking.unfiltered) =>
+            {
                 let id = self.active.clone();
                 self.retire(&id, cx);
                 self.select(id, cx);
@@ -679,6 +759,7 @@ impl Browser {
                 self.load_in_tab(self.active.clone(), action, at, cx);
             }
             Op::Web(action) => self.web(action),
+            Op::Filter(action) => self.filter(action, row, at, w, cx),
             Op::Edit(Edit::TabEngine, id, value) => {
                 self.change_engine(id, EngineChange::Set(value), at, cx);
             }

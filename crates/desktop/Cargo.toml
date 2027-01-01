@@ -48,6 +48,8 @@ zeroize.workspace = true
 unicode-segmentation = "1"
 mellow-address.workspace = true
 mellow-downloads = { path = "../downloads" }
+mellow-filters.workspace = true
+mellow-surface = { path = "../surface" }
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "font-kit", "runtime_shaders"] }
 mellow-session.workspace = true
@@ -95,5 +97,10 @@ windows-sys = { version = "0.61", features = [
 ] }
 [build-dependencies]
 embed-resource = "3"
+[dev-dependencies]
+# Drives the real window without a display. See browser/blocking/tests.rs.
+gpui = { version = "0.3.0", features = ["test-support"] }
+serde_json.workspace = true
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 naga = { version = "=31.0.1", features = ["wgsl-in", "spv-out"] }
+gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }

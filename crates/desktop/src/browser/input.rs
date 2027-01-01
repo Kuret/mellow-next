@@ -16,9 +16,11 @@ pub(super) struct Field {
     /// here until the save succeeds. Closing the editor clears this.
     pub saving: bool,
     pub dragging: bool,
+    /// Where the lines of “My rules” were painted.
+    pub area: rules::Area,
     image: Option<(Rect, ShapedLine)>,
     scroll: Pixels,
-    lit: bool,
+    pub lit: bool,
     blink: Instant,
 }
 impl Default for Field {
@@ -33,6 +35,7 @@ impl Default for Field {
             current_name: None,
             saving: false,
             dragging: false,
+            area: Default::default(),
             image: None,
             scroll: px(0.),
             lit: true,
@@ -41,6 +44,12 @@ impl Default for Field {
     }
 }
 impl Field {
+    /// Show the caret after it moved.
+    pub fn woke(&mut self) {
+        self.lit = true;
+        self.blink = Instant::now();
+        self.area.follow = true;
+    }
     pub fn pulse(&mut self) -> bool {
         if self.blink.elapsed() < Duration::from_millis(530) {
             return false;
@@ -82,6 +91,9 @@ impl Field {
         self.saving
     }
     fn hit(&self, p: Pos) -> usize {
+        if let Some(index) = self.area.hit(&self.line, p) {
+            return index;
+        }
         self.image.as_ref().map_or(0, |(b, line)| {
             line.closest_index_for_x(p.x - b.left() + self.scroll)
                 .min(self.line.text().len())
@@ -91,8 +103,7 @@ impl Field {
 
 impl Browser {
     pub(super) fn changed(&mut self, w: &mut Window, cx: &mut Cx) {
-        self.field.lit = true;
-        self.field.blink = Instant::now();
+        self.field.woke();
         self.visits.edited();
         let entries = self.choices();
         self.choice.pick(&entries, 0);
@@ -264,8 +275,7 @@ impl Browser {
                 line.undo(k.key == "y" || extend);
                 edited = true;
             }
-            "home" => line.place(0, extend),
-            "end" => line.place(line.text().len(), extend),
+            key @ ("home" | "end") => line.edge(key == "end", cmd, extend),
             "left" | "right" if k.modifiers.platform => line.place(
                 if k.key == "right" {
                     line.text().len()
@@ -285,8 +295,7 @@ impl Browser {
             self.changed(w, cx);
         } else {
             self.choice.edit();
-            self.field.lit = true;
-            self.field.blink = Instant::now();
+            self.field.woke();
             w.notify_text_selection_changed(&self.focus);
             cx.notify();
         }
@@ -489,10 +498,13 @@ impl EntityInputHandler for Browser {
         if self.editing.is_none() && !self.question_input() {
             return Some(self.text_focus()?.anchor(bounds, w.mouse_position()));
         }
+        let bytes = self.field.line.bytes(r);
+        if let Some(found) = self.field.area.bounds_of(&bytes) {
+            return Some(found);
+        }
         let Some((b, image)) = &self.field.image else {
             return Some(bounds);
         };
-        let bytes = self.field.line.bytes(r);
         let x = image.x_for_index(bytes.start) - self.field.scroll;
         let end = image.x_for_index(bytes.end) - self.field.scroll;
         Some(Bounds::new(

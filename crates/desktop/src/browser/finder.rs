@@ -52,6 +52,10 @@ impl Browser {
             self.composition.abandon(None);
             self.compose_page(Web::FinishComposition, w, cx);
         }
+        if matches!(kind, Sheet::Rules) && self.filters().is_none() {
+            self.tell("Couldn’t read your rules.");
+            return;
+        }
         let mut rename = None;
         let initial = match &kind {
             Sheet::Go => self.url(),
@@ -88,6 +92,9 @@ impl Browser {
         }
         self.editing = Some(kind);
         self.field.line = Line::new(&initial);
+        if matches!(self.editing, Some(Sheet::Rules)) {
+            self.open_rules();
+        }
         self.field.tab = self.active.clone();
         self.peek = false;
         self.focus.focus(w, cx);
@@ -179,17 +186,17 @@ impl Browser {
                 .chain(self.saved_menus())
                 .chain(self.partition_entries())
                 .chain(self.items(&Panel::Settings))
+                .chain(self.blocking_commands())
                 .chain(
                     self.items(&Panel::About)
                         .into_iter()
                         .filter(|e| matches!(e.op, Op::Menu(Panel::EngineChecks) | Op::Copy(_))),
                 )
-                .chain(self.items(&Panel::Protection).into_iter().filter(|e| {
-                    matches!(
-                        e.op,
-                        Op::Web(Web::Blocker(_)) | Op::Menu(Panel::Passwords(_))
-                    )
-                }))
+                .chain(
+                    self.items(&Panel::Protection)
+                        .into_iter()
+                        .filter(|e| matches!(e.op, Op::Menu(Panel::Passwords(_)))),
+                )
                 .chain(self.recovered().into_iter().map(|(id, page)| {
                     Entry::new(
                         "hard-drive",
@@ -397,11 +404,23 @@ impl Browser {
                 self.open_isolated(None, text, cx);
                 return;
             }
+            Sheet::AddList => {
+                let at = w.viewport_size();
+                let at = point(at.width * 0.36, at.height * 0.2);
+                // A bare host is as good as the full address. Only HTTPS counts.
+                let address = if text.contains("://") {
+                    text
+                } else {
+                    format!("https://{text}")
+                };
+                self.filter(blocking::Action::Review(address), None, at, w, cx);
+                return;
+            }
             Sheet::NewSpace => self
                 .core
                 .create_space(text)
                 .map(|id| self.switch_space(id, cx)),
-            Sheet::Split(_, _) | Sheet::Find | Sheet::History => return,
+            Sheet::Split(_, _) | Sheet::Find | Sheet::History | Sheet::Rules => return,
         };
         match result {
             Ok(()) => {
@@ -495,6 +514,9 @@ impl Browser {
             cx.stop_propagation();
             cx.notify();
         };
+        if matches!(kind, Sheet::Rules) {
+            return self.rules_view(window, cx);
+        }
         if matches!(kind, Sheet::Find) {
             let (index, total) = self.page().map(|p| p.matches).unwrap_or_default();
             let matches = if cfg!(all(target_os = "macos", feature = "mac-webkit-tabs"))
@@ -558,11 +580,12 @@ impl Browser {
             }
             Sheet::NewSpace => ("layers", "Name this Space"),
             Sheet::NewIsolated => ("box", "Name this isolated Space"),
+            Sheet::AddList => ("list-filter", "Address of a filter list"),
             Sheet::RenameSpace(_) => ("pencil", "Rename Space"),
             Sheet::Rename(_) => ("pencil", "Rename tab or folder"),
             Sheet::Split(_, false) => ("columns-2", "Choose a tab for the other side"),
             Sheet::Split(_, true) => ("rows-2", "Choose a tab to show below"),
-            Sheet::Find => unreachable!(),
+            Sheet::Find | Sheet::Rules => unreachable!(),
         };
         let finder = matches!(kind, Sheet::New | Sheet::Go);
         let history = matches!(kind, Sheet::History);

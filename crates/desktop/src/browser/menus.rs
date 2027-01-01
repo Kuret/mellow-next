@@ -2,6 +2,7 @@ use super::*;
 use Entry as Item;
 use Op::{Menu, Sheet as Show};
 use Panel::*;
+use command::State;
 
 fn marked(yes: bool, glyph: &'static str) -> &'static str {
     if yes { "check" } else { glyph }
@@ -384,6 +385,7 @@ impl Browser {
                     ));
                 }
                 v.push(Item::new("shield", "Page protections", Menu(Protection)));
+                v.push(self.lists_entry());
                 v.push(Item::new("cloud", "Sync", Menu(Sync)).hint(s.status.clone()));
                 if !self.core.is_isolated() {
                     v.push(Item::new("layers", "Isolated Spaces", Menu(Spaces)));
@@ -477,6 +479,15 @@ impl Browser {
                         &s.space_engine
                     }),
                 );
+                if *id == s.space_id {
+                    v.push(
+                        Item::new("shield", "Blocking", Menu(SpaceFilter))
+                            .hint(self.space_filter_hint()),
+                    );
+                    if self.core.is_isolated() {
+                        v.push(self.lists_entry());
+                    }
+                }
                 if self.core.is_isolated() {
                     v.push(
                         Item::new("lock", "Lock Space", Op::Lock)
@@ -713,8 +724,6 @@ impl Browser {
                             && self.pages.get(id).is_some_and(|p| p.engine == name)
                         {
                             "In use"
-                        } else if name == "Gecko" {
-                            "uBlock Origin"
                         } else if name == "Ladybird" {
                             "Alpha"
                         } else {
@@ -1091,51 +1100,9 @@ impl Browser {
                 ));
             }
             Protection => {
-                if let Some(page) = self.page().filter(|p| p.ublock) {
-                    if page.panel != BlockerPanel::Closed {
-                        v.push(
-                            Item::new(
-                                "corner-left-up",
-                                "Return to page",
-                                Op::Web(Web::Blocker(BlockerPanel::Closed)),
-                            )
-                            .hint("Esc"),
-                        );
-                    }
-                    if page.panel != BlockerPanel::Controls {
-                        v.push(Item::new(
-                            "shield",
-                            "Open uBlock Origin",
-                            Op::Web(Web::Blocker(BlockerPanel::Controls)),
-                        ));
-                    }
-                    if page.panel != BlockerPanel::Dashboard {
-                        v.push(Item::new(
-                            "settings",
-                            "Extension dashboard",
-                            Op::Web(Web::Blocker(BlockerPanel::Dashboard)),
-                        ));
-                    }
-                    if page.panel != BlockerPanel::Logger {
-                        v.push(Item::new(
-                            "list-filter",
-                            "uBlock Origin logger",
-                            Op::Web(Web::Blocker(BlockerPanel::Logger)),
-                        ));
-                    }
-                } else if let Some(page) = self.page() {
-                    v.push(Item::new(
-                        "shield",
-                        if page.shield {
-                            "Turn off for this tab"
-                        } else {
-                            "Turn on for this tab"
-                        },
-                        Op::Web(Web::Shield(!page.shield)),
-                    ));
-                }
+                v.extend(self.shield_items());
                 if self.page().is_some() {
-                    v.push(self.sound_item(&self.active));
+                    v.push(self.sound_item(&self.active).gap());
                     if let Some(state) = self.media_panel() {
                         v.push(state.entry());
                     }
@@ -1155,6 +1122,37 @@ impl Browser {
                 if self.preview.is_none() {
                     v.push(Item::new("info", "About Mellow Next", Menu(About)));
                 }
+            }
+            Blocked => return self.blocked_items(),
+            Filters => return self.filter_items(),
+            FilterGroup(group) => return self.group_items(group),
+            FilterList(id) => return self.list_items(id),
+            FilterSites => return self.site_items(),
+            SpaceFilter => return self.space_filter_items(),
+            CheckList(state) => return state.items(),
+            NewList(offer, trusted) => return offer.items(*trusted),
+            CookieLists => return blocking::notice::cookie_items(),
+            ConfirmStopped(id, url) => {
+                v.push(Item::new("x", "Cancel", Op::Disabled).hint("Esc"));
+                v.push(
+                    Item::new(
+                        "triangle-alert",
+                        "Open anyway",
+                        Op::Filter(blocking::Action::OpenStopped(id.clone(), url.clone())),
+                    )
+                    .danger(),
+                );
+            }
+            ConfirmUnfiltered(id) => {
+                v.push(Item::new("x", "Cancel", Op::Disabled).hint("Esc"));
+                v.push(
+                    Item::new(
+                        "shield-off",
+                        "Open without blocking",
+                        Op::Filter(blocking::Action::OpenUnfiltered(id.clone())),
+                    )
+                    .danger(),
+                );
             }
             Updates => v.extend(self.updates.items()),
             EngineChecks => match self.checks.state() {
@@ -1336,7 +1334,7 @@ impl Browser {
         v
     }
 
-    fn header(&self, panel: &Panel) -> (String, String) {
+    pub(super) fn header(&self, panel: &Panel) -> (String, String) {
         let s = &self.sidebar;
         let (title, details) = match panel {
             Settings => ("Settings", ""),
@@ -1640,46 +1638,38 @@ impl Browser {
                 "Remove this folder?",
                 "Its contents will move to the recovered section of this Space.",
             ),
-            Protection
-                if let Some(page) = self.page()
-                    && page.ublock =>
-            {
-                let status = if page.crashed() {
-                    return (
-                        "uBlock Origin".into(),
-                        "Reload the page to start uBlock Origin again.".into(),
-                    );
-                } else if !page.blocker_ready {
-                    return ("uBlock Origin".into(), "Starting uBlock Origin…".into());
-                } else if !page.shield {
-                    "Off for this site".into()
-                } else if page.badge.is_empty() {
-                    "On for this site".into()
-                } else {
-                    format!("{} blocked on this page", page.badge)
-                };
+            Protection => return self.shield_header(),
+            Blocked => return self.blocked_header(),
+            Filters => return self.filter_header(),
+            FilterGroup(group) => return self.group_header(group),
+            FilterList(id) => return self.list_header(id),
+            FilterSites => return self.site_list_header(),
+            SpaceFilter => (
+                "Blocking in this Space",
+                "Follow uses the setting for all Spaces. A site that you switched on or off keeps its own setting.",
+            ),
+            CheckList(state) => return state.header(),
+            NewList(offer, _) => return offer.header(),
+            CookieLists => (
+                blocking::notice::COOKIE_TITLE,
+                blocking::notice::COOKIE_DETAIL,
+            ),
+            ConfirmStopped(_, url) => {
+                let host = mellow_address::page(url).map_or_else(String::new, |page| page.host);
                 return (
-                    "uBlock Origin".into(),
+                    "Open this dangerous page?".into(),
                     format!(
-                        "{status}. Tabs in this {} session share extension settings.",
-                        page.engine
+                        "A malware list says that {host} spreads harmful software or steals passwords. Don’t enter anything there and don’t open files from it. Mellow Next will stop the page again after you restart the browser."
                     ),
                 );
             }
-            Protection => {
-                let info = match self.page() {
-                    Some(p) if p.engine == "WebKit" && cfg!(all(target_os = "macos", feature = "mac-webkit-tabs")) =>
-                        "WebKit filters ad and tracker requests. Reload the tab to apply changes.".into(),
-                    Some(p) if p.engine == "WebKit" =>
-                        "WebKit filters ad and tracker requests. If this page has unsaved changes, reload it when you’re ready to apply the new setting.".into(),
-                    Some(p) => format!("{} requests blocked on this page. Changing protection reloads the tab.", p.blocked),
-                    None => "Mellow Next blocks ad and tracker requests by default.".into(),
-                };
-                return ("Page protections".into(), info);
-            }
+            ConfirmUnfiltered(_) => (
+                "Open this page without blocking?",
+                "Only this page opens, in a temporary window without ad, tracker or malware blocking. You won’t be signed in and nothing is kept. Links, downloads, uploads and permission requests won’t work.",
+            ),
             About => (
                 "Mellow Next",
-                "Experimental browser\nUse synthetic data only. Ordinary Spaces share site data per engine. Each isolated Space keeps its own site data. Check Settings → Site data to see whether it’s kept after you quit or lock a Space. Downloads require confirmation. Camera and microphone access require approval. The device key store protects saved sync credentials. Explicit --profile files and the test host still hold ordinary test keys.\n\nFiltering uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
+                "Experimental browser\nUse synthetic data only. Ordinary Spaces share site data per engine. Each isolated Space keeps its own site data. Check Settings → Site data to see whether it’s kept after you quit or lock a Space. Downloads require confirmation. Camera and microphone access require approval. The device key store protects saved sync credentials. Explicit --profile files and the test host still hold ordinary test keys.\n\nBlocking uses EasyList, EasyPrivacy, the uBlock filters and AdGuard Dutch, with scriptlets from uBlock Origin (GPL-3.0). Icons by Lucide and Feather. See the credits folder for sources and licenses.",
             ),
             _ => ("", ""),
         };
@@ -1717,6 +1707,10 @@ impl Browser {
             | ConfirmSites(_) | SwitchProfile => 346.,
             Sync if self.sidebar.paired => 346.,
             SavedTabs(_) | Devices(_) | ReviewEdits(_) | ChooseEdit(_) => 396.,
+            FilterGroup(_) => 440.,
+            Blocked | FilterSites | CheckList(_) | NewList(..) => 396.,
+            Filters | FilterList(_) | SpaceFilter | CookieLists => 346.,
+            ConfirmStopped(..) | ConfirmUnfiltered(_) => 370.,
             RemoveDevice(_) | CheckingDevices(..) | DevicesError(_) => 346.,
             File(_) => 374.,
             ConfirmMove(_) | ConfirmClose(_) => 370.,
@@ -1731,11 +1725,11 @@ impl Browser {
             _ => 278.,
         };
         let view = window.viewport_size();
-        let row_height = if matches!(panel, SavedTabs(_) | Devices(_) | ReviewEdits(_)) {
-            50.
-        } else {
-            32.
-        };
+        let notes = matches!(
+            panel,
+            SavedTabs(_) | Devices(_) | ReviewEdits(_) | Blocked | FilterGroup(_) | FilterSites
+        );
+        let row_height = if notes { 50. } else { 32. };
         let height = (entries.len() as f32 * row_height
             + 16.
             + entries.iter().filter(|e| e.line).count() as f32 * 11.
@@ -1775,6 +1769,11 @@ impl Browser {
         let top = f32::from(at.y).clamp(9., (f32::from(view.height) - height - 9.).max(9.));
         let mut menu = popup_card(p)
             .id("main-popup")
+            // A warning or a choice about blocking is read out as a whole.
+            .when(blocking::explains(panel), |menu| {
+                menu.role(Role::Dialog)
+                    .aria_label(format!("{title}. {}", detail.replace('\n', " ")))
+            })
             .track_scroll(&self.choice_scroll)
             .occlude()
             .absolute()
@@ -1892,8 +1891,16 @@ impl Browser {
                     .w_full()
                     .h(px(row_height))
                     .flex_none()
-                    .role(Role::Button)
-                    .aria_label(item.label.clone())
+                    .role(match item.state {
+                        Some(State::Switch(_)) => Role::Switch,
+                        Some(State::Radio(_)) => Role::RadioButton,
+                        None => Role::Button,
+                    })
+                    .aria_label(item.name())
+                    .when_some(item.state, |row, state| {
+                        let (State::Switch(on) | State::Radio(on)) = state;
+                        row.aria_toggled(on.into())
+                    })
                     .when(announced && pointed == Some(i), |row| {
                         row.aria_active_descendant()
                     })
@@ -1914,19 +1921,15 @@ impl Browser {
                     } else {
                         p.sub
                     }))
-                    .child(
-                        if matches!(panel, SavedTabs(_) | Devices(_) | ReviewEdits(_))
-                            && !item.note.is_empty()
-                        {
-                            vbox()
-                                .flex_1()
-                                .min_w_0()
-                                .child(ellipsis(item.label).flex_none())
-                                .child(caption(item.note, p.sub).w_full().truncate())
-                        } else {
-                            ellipsis(item.label)
-                        },
-                    )
+                    .child(if notes && !item.note.is_empty() {
+                        vbox()
+                            .flex_1()
+                            .min_w_0()
+                            .child(ellipsis(item.label).flex_none())
+                            .child(caption(item.note, p.sub).w_full().truncate())
+                    } else {
+                        ellipsis(item.label)
+                    })
                     .when(!item.shortcut.is_empty(), |r| {
                         r.child(caption(item.shortcut, p.quiet).max_w(px(125.)).truncate())
                     })

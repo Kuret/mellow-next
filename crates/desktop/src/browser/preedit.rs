@@ -99,6 +99,7 @@ impl Browser {
             && self.gate.is_none()
             && self.menu.is_none()
             && self.closing.is_none()
+            && self.blocker.migration.is_none()
             && !self.sidebar.locked
             && !self.importing
             && self.transfer.is_none()
@@ -116,7 +117,7 @@ impl Browser {
     }
 
     pub(super) fn input_target(&self) -> Option<Weak<()>> {
-        if self.closing.is_some() {
+        if self.closing.is_some() || self.blocker.migration.is_some() {
             return None;
         }
         if let Some(gate) = &self.gate {

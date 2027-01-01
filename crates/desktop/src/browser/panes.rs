@@ -1,6 +1,12 @@
 use super::keys::flags;
 use super::*;
 use gpui::Styled;
+/// Stays on screen for as long as such a page is open.
+const UNFILTERED: &str = "No blocking · Not signed in · Nothing is kept";
+const PREPARING: &str = "Preparing blocking…";
+const STOPPED: &str = "Dangerous page stopped";
+const STOPPED_WHY: &str = "This site is on a list of sites that spread harmful software or steal passwords. Mellow Next didn’t open it.";
+
 impl Browser {
     pub(super) fn rectangles(&self) -> Vec<(String, Rect)> {
         if self.presenting() {
@@ -97,7 +103,8 @@ impl Browser {
             .when(!self.docked() && !self.peek, |info| {
                 info.child(div().mt(px(if small { 16. } else { 25. })).child(field))
             });
-        start.child(info).child(
+        start = start.child(info).children(self.cookie_card(cx));
+        start.child(
             div().absolute().right(px(15.)).bottom(px(14.)).child(
                 self.tool(
                     "customize",
@@ -167,6 +174,76 @@ impl Browser {
                     .child(action)
                     .on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx))),
             )
+    }
+
+    /// A malware list refused this address. The page before it is still there.
+    fn stopped_view(&self, id: &str, url: &str, page: &Page, cx: &mut Cx) -> Div {
+        let p = self.theme;
+        let host = mellow_address::page(url).map_or_else(String::new, |page| page.host);
+        let (glyph, label, op) = if page.document.has_committed() && !page.crashed() {
+            (
+                "arrow-left",
+                "Go back",
+                Op::Filter(blocking::Action::Dismiss(id.to_owned())),
+            )
+        } else {
+            ("x", "Close tab", Op::Close(id.to_owned()))
+        };
+        vbox()
+            .size_full()
+            .justify_center()
+            .items_center()
+            .text_color(p.sub)
+            .gap(px(11.))
+            .child(icon("shield-alert", 32.).text_color(p.danger))
+            .child(
+                div()
+                    .id("stopped-page")
+                    .role(Role::Alert)
+                    .aria_label(format!("{STOPPED} {host}. {STOPPED_WHY}"))
+                    .text_size(px(18.))
+                    .text_color(p.ink)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(STOPPED),
+            )
+            .child(
+                div()
+                    .max_w(relative(0.86))
+                    .text_color(p.ink)
+                    .truncate()
+                    .child(host),
+            )
+            .child(
+                div()
+                    .max_w(px(390.))
+                    .px(px(20.))
+                    .text_center()
+                    .line_height(px(20.))
+                    .child(STOPPED_WHY),
+            )
+            .child(
+                hbox()
+                    .id("leave-stopped")
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .gap(px(7.))
+                    .mt(px(6.))
+                    .px(px(15.))
+                    .h(px(34.))
+                    .text_color(p.ink)
+                    .rounded(px(9.))
+                    .bg(p.hover)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.line))
+                    .child(icon(glyph, 14.).text_color(p.sub))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx))),
+            )
+            .child(self.panel_link(
+                "Open anyway…",
+                Op::Menu(Panel::ConfirmStopped(id.to_owned(), url.to_owned())),
+                cx,
+            ))
     }
 
     fn panel_link(&self, label: &'static str, action: Op, cx: &mut Cx) -> Stateful<Div> {
@@ -244,6 +321,27 @@ impl Browser {
                 cx,
             ));
         }
+        if let Some(url) = &page.blocking.stopped {
+            return card.child(self.stopped_view(&id, url, page, cx));
+        }
+        if page.blocking.unusable {
+            let mut panel = self.panel_message(
+                &id,
+                "Mellow Next couldn’t load its blocking rules, so it didn’t open this page.",
+                "rotate-cw",
+                "Try again",
+                Op::Retry(id.clone()),
+                cx,
+            );
+            if self.preview.is_none() && self.row(&id).is_some() && !self.core.is_protected() {
+                panel = panel.child(self.panel_link(
+                    "Open without blocking…",
+                    Op::Menu(Panel::ConfirmUnfiltered(id)),
+                    cx,
+                ));
+            }
+            return card.child(panel);
+        }
         if let Some(message) = &page.failure {
             if page.crashed() && page.document.detached() && self.preview.is_none() {
                 return card.child(self.panel_message(
@@ -295,7 +393,23 @@ impl Browser {
                     .rounded(radius),
             );
         } else if !mounted {
-            card = card.child(center().size_full().child(self.site_icon(&id, 27.)));
+            card = card.child(
+                center()
+                    .size_full()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(self.site_icon(&id, 27.))
+                    .when(page.preparing(), |el| {
+                        el.child(
+                            div()
+                                .id("preparing")
+                                .role(Role::Status)
+                                .aria_label(PREPARING)
+                                .text_color(p.sub)
+                                .child(PREPARING),
+                        )
+                    }),
+            );
         }
         #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
         if let Some(view) = native {
@@ -310,6 +424,27 @@ impl Browser {
                     .rounded(radius)
                     .border_2()
                     .border_color(p.accent),
+            );
+        }
+        if page.blocking.unfiltered {
+            card = card.child(
+                center().absolute().top(px(12.)).left_0().w_full().child(
+                    hbox()
+                        .id("unfiltered-page")
+                        .role(Role::Status)
+                        .aria_label(UNFILTERED)
+                        .gap(px(8.))
+                        .h(px(30.))
+                        .px(px(12.))
+                        .rounded(px(9.))
+                        .bg(p.danger)
+                        .text_color(p.panel)
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .shadow_md()
+                        .child(icon("shield-off", 14.).text_color(p.panel))
+                        .child(UNFILTERED),
+                ),
             );
         }
         if page.loading {

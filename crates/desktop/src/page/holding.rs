@@ -9,7 +9,7 @@ pub(super) struct Held {
     pub events: Vec<WebEvent>,
     pub frame: Option<Surface>,
     pub between: bool,
-    pub blocked: u32,
+    pub blocking: super::Blocking,
     loading: bool,
 }
 
@@ -29,7 +29,7 @@ impl Held {
                     | Icon { .. }
                     | Loading { running: false, .. } => break,
                     Loading { .. } => self.loading = true,
-                    Failure { .. } => self.loading = false,
+                    Failure { .. } | Stopped { .. } => self.loading = false,
                     _ => {}
                 }
                 start += 1;
@@ -37,18 +37,19 @@ impl Held {
         }
         for event in events.drain(start..) {
             match &event {
-                Blocked => {
-                    self.blocked = self.blocked.saturating_add(1);
+                Filtering {
+                    enabled,
+                    blocked,
+                    recent,
+                } => {
+                    self.blocking.report(*enabled, *blocked, recent.clone());
                     continue;
                 }
                 Loading { running, .. } => {
-                    if *running && !self.loading {
-                        self.blocked = 0;
-                    }
                     self.loading = *running;
                     self.between |= *running;
                 }
-                Failure { .. } => {
+                Failure { .. } | Stopped { .. } => {
                     self.between = true;
                     self.loading = false;
                 }
@@ -57,6 +58,7 @@ impl Held {
                     ..
                 } => {
                     self.between = true;
+                    self.blocking = Default::default();
                     self.events
                         .retain(|e| !matches!(e, Accessibility(_) | SignInField(_)));
                 }
@@ -65,6 +67,7 @@ impl Held {
                 Accessibility(_)
                 | SignInField(_)
                 | Hover(_)
+                | RulesApplied(_)
                 | Cursor(_)
                 | Matches { .. }
                 | Selection(_)
@@ -79,8 +82,10 @@ impl Held {
                 // this document, but never across a history or load boundary.
                 Title { url, .. } | Icon { url, .. } => {
                     if let Some(i) = self.events.iter().rposition(|e| {
-                        matches!(e, Address { .. } | Loading { .. } | Failure { .. })
-                            || discriminant(e) == discriminant(&event)
+                        matches!(
+                            e,
+                            Address { .. } | Loading { .. } | Failure { .. } | Stopped { .. }
+                        ) || discriminant(e) == discriminant(&event)
                     }) && matches!(&self.events[i], Title { url: old, .. } | Icon { url: old, .. } if old == url)
                     {
                         self.events.remove(i);
@@ -109,18 +114,26 @@ mod tests {
         }
     }
 
+    fn report(blocked: u32) -> WebEvent {
+        Filtering {
+            enabled: true,
+            blocked,
+            recent: vec![],
+        }
+    }
+
     #[test]
     fn updates_keep_draining_during_a_slow_save() {
         let mut held = Held::default();
-        let mut first = vec![Blocked, title("High"), Edited];
+        let mut first = vec![report(1), title("High"), Edited];
         held.collect(&mut first, false).unwrap();
-        assert_eq!(first, [Blocked]);
+        assert_eq!(first, [report(1)]);
         for i in 0..1024 {
-            let mut batch = vec![Blocked, Hover(i.to_string()), title(&i.to_string())];
+            let mut batch = vec![report(i), Hover(i.to_string()), title(&i.to_string())];
             held.collect(&mut batch, false).unwrap();
             assert!(batch.is_empty());
         }
-        assert_eq!(held.blocked, 1024);
+        assert_eq!(held.blocking.blocked, 1023);
         assert_eq!(held.events, [Edited, Hover("1023".into()), title("1023")]);
         assert!(!held.between);
     }
@@ -133,7 +146,7 @@ mod tests {
             share: false,
             same_document,
         };
-        let mut batch = vec![title("One"), Blocked, address(true), title("Two")];
+        let mut batch = vec![title("One"), report(7), address(true), title("Two")];
         held.collect(&mut batch, false).unwrap();
         assert!(!held.between);
         let start = Loading {
@@ -145,7 +158,7 @@ mod tests {
             start.clone(),
             address(false),
             title("Three"),
-            Blocked,
+            report(2),
             Open {
                 url: "https://elsewhere.test/".into(),
                 background: false,
@@ -153,7 +166,7 @@ mod tests {
         ];
         held.collect(&mut next, false).unwrap();
         assert!(held.between);
-        assert_eq!(held.blocked, 1);
+        assert_eq!(held.blocking.blocked, 2);
         assert_eq!(
             held.events,
             [

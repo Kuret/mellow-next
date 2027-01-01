@@ -18,15 +18,16 @@ impl Browser {
         &self,
         id: &'static str,
         glyph: &'static str,
-        label: &'static str,
+        label: impl Into<SharedString>,
         op: Op,
         cx: &mut Cx,
     ) -> Stateful<Div> {
         let p = self.theme;
+        let label = label.into();
         center()
             .id(id)
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(label.clone())
             .when(self.menu.is_none() && self.editing.is_none(), |el| {
                 el.tooltip(hint(label))
             })
@@ -228,53 +229,6 @@ impl Browser {
     fn address(&self, cx: &mut Cx) -> Div {
         let p = self.theme;
         let url = self.url();
-        if self.page().is_some_and(|p| p.panel != BlockerPanel::Closed) {
-            return hbox()
-                .w_full()
-                .h(px(35.))
-                .rounded(px(9.))
-                .flex_none()
-                .bg(p.field)
-                .border_1()
-                .border_color(p.border)
-                .px(px(4.))
-                .gap(px(4.))
-                .child(
-                    self.tool(
-                        "protect",
-                        "shield",
-                        "Extension controls",
-                        Op::Menu(Panel::Protection),
-                        cx,
-                    )
-                    .size(px(23.)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(12.5))
-                        .truncate()
-                        .text_color(p.ink)
-                        .child(
-                            if self.page().is_some_and(|p| p.panel == BlockerPanel::Logger) {
-                                "uBlock Origin · Logger"
-                            } else {
-                                "uBlock Origin"
-                            },
-                        ),
-                )
-                .child(
-                    self.tool(
-                        "back-to-page",
-                        "x",
-                        "Return to page",
-                        Op::Web(Web::Blocker(BlockerPanel::Closed)),
-                        cx,
-                    )
-                    .size(px(23.)),
-                );
-        }
         let host = mellow_address::page(&url).map(|d| d.host);
         let label = host
             .as_deref()
@@ -284,7 +238,6 @@ impl Browser {
                     .unwrap_or(h)
             })
             .unwrap_or("Search or enter an address");
-        let protection = self.page().is_none_or(|p| p.shield);
         let mut row = hbox()
             .w_full()
             .h(px(35.))
@@ -295,29 +248,11 @@ impl Browser {
             .border_color(p.border)
             .px(px(4.))
             .gap(px(2.));
-        if host.is_some() && self.page().is_none_or(|page| page.engine != "Ladybird") {
+        if host.is_some() {
+            let (glyph, state) = self.shield_button();
             row = row.child(
-                self.tool(
-                    "protect",
-                    if self
-                        .page()
-                        .is_some_and(|p| p.ublock && (!p.blocker_ready || p.crashed()))
-                    {
-                        "shield"
-                    } else if protection {
-                        "shield-check"
-                    } else {
-                        "shield-off"
-                    },
-                    if self.page().is_some_and(|p| p.ublock) {
-                        "uBlock Origin"
-                    } else {
-                        "Page protections"
-                    },
-                    Op::Menu(Panel::Protection),
-                    cx,
-                )
-                .size(px(23.)),
+                self.tool("protect", glyph, state, Op::Menu(Panel::Protection), cx)
+                    .size(px(23.)),
             );
         }
         let temporary = self.temporary_restart();
@@ -397,7 +332,7 @@ impl Browser {
                     .cursor_pointer()
                     .text_size(px(10.5))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if page.ublock { p.accent } else { p.sub })
+                    .text_color(p.sub)
                     .bg(p.hover)
                     .hover(|a| a.bg(p.line).text_color(p.ink))
                     .when(self.menu.is_none() && self.editing.is_none(), |el| {
@@ -632,7 +567,7 @@ impl Browser {
                         .px(px(5.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_size(px(10.))
-                        .text_color(if page.ublock { p.accent } else { p.sub })
+                        .text_color(p.sub)
                         .child(engine_badge(
                             page.engine,
                             f32::from(self.prefs.sidebar_width) < 230. + nested * 14.,

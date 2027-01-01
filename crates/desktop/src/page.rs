@@ -14,6 +14,7 @@ pub use webkit::cookies::finish_cookie_writes;
 #[cfg(any(test, all(target_os = "macos", feature = "mac-webkit-tabs")))]
 mod native;
 
+pub mod blocking;
 mod capture;
 pub mod comparison;
 pub use capture::{Capture, CaptureStage};
@@ -33,9 +34,10 @@ mod upload;
 #[cfg(any(test, all(target_os = "macos", feature = "native-webkit")))]
 mod webkit;
 use crate::document::{Change, Document};
+use blocking::Blocking;
 use gpui::{App, Bounds, CursorStyle, Pixels, Point, RenderImage, px};
 use image::{Frame, RgbaImage};
-use mellow_host::{BlockerPanel, Host, Input, Pointer, Size, WebAction, WebEvent};
+use mellow_host::{Host, Input, Pointer, Size, WebAction, WebEvent};
 use mellow_session::{Row, Session, Visit};
 use std::{
     sync::Arc,
@@ -96,13 +98,8 @@ pub struct Page {
     pub loading: bool,
     pub back: bool,
     pub forward: bool,
-    pub shield: bool,
-    pub ublock: bool,
-    pub blocker_ready: bool,
+    pub blocking: Blocking,
     muted: bool,
-    pub panel: BlockerPanel,
-    pub badge: String,
-    pub blocked: u32,
     pub matches: (u32, u32),
     pub touched: Instant,
     pub zoom: u16,
@@ -187,6 +184,8 @@ pub enum Signal {
         selection: bool,
     },
     Refused,
+    /// Whether the helper confirmed the new rules or stayed silent.
+    RulesReady(bool),
     InputInterrupted,
     SoundFailed,
     AddressNotSaved,
@@ -449,7 +448,6 @@ impl Page {
     pub fn detached_address(&self) -> Option<&str> {
         (self.document.detached()
             && !self.document.private_result
-            && self.panel == BlockerPanel::Closed
             && !self.loading
             && !self.crashed()
             && self.failure.is_none())
@@ -531,12 +529,74 @@ impl Page {
         } else {
             (launch(storage), None)
         };
+        #[allow(unused_mut)]
+        let mut page = Self::assemble(document, engine, bounds, size, restricted, result);
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        {
+            page.native = native;
+        }
+        page
+    }
+
+    /// A page around a host that is already running. The window tests use
+    /// one without an engine.
+    pub fn attach(
+        row: &Row,
+        engine: &'static str,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        host: Result<Box<dyn Host>, String>,
+    ) -> Self {
+        let visit = Visit {
+            id: row.id.clone(),
+            url: row.url.clone(),
+            navigation_id: row.navigation_id.clone(),
+        };
+        let document = Document::new(visit, row.title.clone());
+        let size = viewport(bounds).scaled(scale);
+        Self::assemble(document, engine, bounds, size, false, host)
+    }
+
+    /// Open one page without any rules, after the owner confirmed it. It runs
+    /// in a temporary helper of its own and can’t go anywhere else.
+    pub fn open_unfiltered(row: &Row, bounds: Bounds<Pixels>, scale: f32) -> Self {
+        let size = viewport(bounds).scaled(scale);
+        let host = unfiltered(row.url.clone(), size);
+        let mut page = Self::attach(row, "Chromium", bounds, scale, host);
+        page.blocking.unfiltered = !page.crashed();
+        page
+    }
+
+    /// The helper still loads its rules and asks nothing of the site. The
+    /// first WebKit start on a device takes a few seconds for that.
+    pub fn preparing(&self) -> bool {
+        use mellow_host::OpeningStatus::{Queued, WaitingForHelper};
+        self.loading
+            && self.started.elapsed() > Duration::from_millis(700)
+            && self.host.as_ref().is_some_and(|host| {
+                matches!(host.opening_status(), Some(Queued | WaitingForHelper))
+            })
+    }
+
+    /// Back to the document that a stopped address was opened from.
+    pub fn leave_stopped(&mut self) {
+        if self.blocking.stopped.take().is_some() {
+            self.failure = None;
+        }
+    }
+
+    fn assemble(
+        document: Document,
+        engine: &'static str,
+        bounds: Bounds<Pixels>,
+        size: Size,
+        restricted: bool,
+        result: Result<Box<dyn Host>, String>,
+    ) -> Self {
         let (host, failure) = match result {
             Ok(host) => (Some(host), None),
             Err(message) => (None, Some(message)),
         };
-        // Stock Chromium has no extension. Gecko drops its own in WP6.
-        let ublock = engine == "Gecko";
         Self {
             preview: document.detached(),
             restricted,
@@ -559,20 +619,15 @@ impl Page {
             loading: host.is_some(),
             back: false,
             forward: false,
-            shield: engine != "Ladybird",
-            ublock,
-            blocker_ready: false,
+            blocking: Blocking::default(),
             muted: false,
-            panel: BlockerPanel::Closed,
-            badge: String::new(),
-            blocked: 0,
             matches: (0, 0),
             touched: Instant::now(),
             zoom: 100,
             bounds,
             host,
             #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
-            native,
+            native: None,
             inspector: Default::default(),
             reader: Default::default(),
             visible: true,
@@ -655,10 +710,7 @@ impl Page {
     }
 
     fn committed_origin(&self) -> Option<String> {
-        (self.document.has_committed()
-            && self.failure.is_none()
-            && self.host.is_some()
-            && self.panel == BlockerPanel::Closed)
+        (self.document.has_committed() && self.failure.is_none() && self.host.is_some())
             .then(|| mellow_address::dialog_origin(&self.document.url))
             .flatten()
     }
@@ -712,7 +764,6 @@ impl Page {
             && self.focused == Some(true)
             && self.host.is_some()
             && self.stalled().is_none()
-            && self.panel == BlockerPanel::Closed
             && !self.tools_focused()
             && self.question.is_none()
             && self.upload.is_none())
@@ -783,7 +834,6 @@ impl Page {
         self.visible
             && !self.preview
             && self.failure.is_none()
-            && self.panel == BlockerPanel::Closed
             && self.host.is_some()
             && !self.document.detached()
             && self.document.has_committed()
@@ -888,8 +938,7 @@ impl Page {
         ) {
             self.keep_current();
         }
-        if self.panel == BlockerPanel::Closed
-            && !self.tools_focused()
+        if !self.tools_focused()
             && matches!(
                 action,
                 WebAction::Click { down: true, .. }
@@ -904,14 +953,15 @@ impl Page {
                     | WebAction::Forward
                     | WebAction::Reload { .. }
                     | WebAction::Load(_)
+                    | WebAction::OpenStopped(_)
             )
         {
             self.document.local_action();
         }
         if matches!(
             action,
-            WebAction::Blocker(_)
-                | WebAction::Load(_)
+            WebAction::Load(_)
+                | WebAction::OpenStopped(_)
                 | WebAction::Reload { .. }
                 | WebAction::Back
                 | WebAction::Forward
@@ -922,19 +972,15 @@ impl Page {
             action,
             WebAction::Click { down: true, .. }
                 | WebAction::Assist { .. }
-                | WebAction::Blocker(_)
                 | WebAction::Load(_)
+                | WebAction::OpenStopped(_)
                 | WebAction::Back
                 | WebAction::Forward
                 | WebAction::Reload { .. }
         ) {
             self.text_focus.reset();
         }
-        if matches!(action, WebAction::Blocker(_)) {
-            self.close_inspector();
-        }
         match &action {
-            _ if self.panel != BlockerPanel::Closed => {}
             WebAction::Key { .. }
             | WebAction::Text(_)
             | WebAction::Compose { .. }
@@ -953,10 +999,6 @@ impl Page {
             | WebAction::FinishComposition
             | WebAction::Paste(_)
             | WebAction::Edit(_) => self.pending_input.send(&action, Instant::now()),
-            WebAction::Shield(active) => {
-                self.shield = *active;
-                self.blocked = 0;
-            }
             WebAction::Leave => self.hover.clear(),
             _ => {}
         }
@@ -1070,12 +1112,15 @@ impl Page {
         } else if !self.held.events.is_empty() {
             let held = std::mem::take(&mut self.held);
             changed = self.apply(core, held.events, None, out, cx);
-            self.blocked = self.blocked.saturating_add(held.blocked);
+            self.blocking.merge(held.blocking);
             if frame.is_none() {
                 frame = held.frame.filter(|p| self.size.accepts(p.size()));
             }
         }
         changed |= self.apply(core, events, frame, out, cx);
+        if self.blocking.overdue(now) {
+            out.push(Signal::RulesReady(false));
+        }
         // Consume queued frames and prompts before deciding whether the
         // engine is late. A hidden or suspended tab can be hours old.
         let painted = self.image.is_some() || self.native_painted();
@@ -1112,6 +1157,17 @@ impl Page {
         }
         changed
     }
+    /// The engine shows no document for the address it was asked to open.
+    fn fail(&mut self, core: &Session, reason: String) {
+        self.document.loaded(core, false);
+        self.leave_fullscreen();
+        self.context = Arc::new(());
+        self.decline_capture();
+        self.cancel_dialog();
+        self.cancel_upload();
+        self.failure = Some(reason);
+        self.loading = false;
+    }
     fn apply(
         &mut self,
         core: &Session,
@@ -1132,7 +1188,7 @@ impl Page {
                 WebEvent::Version(v) => self.version = v,
                 WebEvent::Fullscreen(true) => {
                     self.fullscreen.get_or_insert_with(Instant::now);
-                    if !self.visible || self.panel != BlockerPanel::Closed {
+                    if !self.visible {
                         self.leave_fullscreen();
                     }
                 }
@@ -1166,6 +1222,7 @@ impl Page {
                         self.leave_fullscreen();
                         self.pending_input = PendingInput::default();
                         self.text_focus.reset();
+                        self.blocking.begin();
                         self.document.committed(core, url, share);
                     }
                     if !was_unsaved && self.document.address_unsaved() {
@@ -1186,7 +1243,7 @@ impl Page {
                     if running && !self.loading {
                         self.context = Arc::new(());
                         self.failure = None;
-                        self.blocked = 0;
+                        self.blocking.stopped = None;
                     }
                     self.loading = running;
                     if !running {
@@ -1194,20 +1251,24 @@ impl Page {
                     }
                 }
                 WebEvent::Failure { code, .. } => {
-                    self.document.loaded(core, false);
-                    self.leave_fullscreen();
-                    self.context = Arc::new(());
-                    self.decline_capture();
-                    self.cancel_dialog();
-                    self.cancel_upload();
-                    self.failure = Some(describe_failure(self.engine, code));
-                    self.loading = false;
+                    self.fail(core, describe_failure(self.engine, code));
+                }
+                // The tab keeps its address until the owner opens this one.
+                WebEvent::Stopped { url } => {
+                    self.fail(core, "Mellow Next stopped this page.".into());
+                    self.blocking.stopped = Some(url);
+                }
+                WebEvent::Filtering {
+                    enabled,
+                    blocked,
+                    recent,
+                } => self.blocking.report(enabled, blocked, recent),
+                WebEvent::RulesApplied(n) if self.blocking.confirm(n) => {
+                    out.push(Signal::RulesReady(true))
                 }
                 WebEvent::Open { url, .. } if self.visible && self.preview => {
                     // A user-initiated new window stays in the same disposable profile.
-                    if self.panel == BlockerPanel::Closed
-                        && let Some(dest) = mellow_address::page(&url)
-                    {
+                    if let Some(dest) = mellow_address::page(&url) {
                         self.action(WebAction::Load(dest.url));
                     }
                 }
@@ -1254,22 +1315,6 @@ impl Page {
                     self.keep_current();
                     self.document.dirty = true;
                 }
-                WebEvent::Protection {
-                    enabled,
-                    panel,
-                    badge,
-                } => {
-                    self.shield = enabled;
-                    self.blocker_ready = true;
-                    self.badge = badge;
-                    if panel != self.panel {
-                        self.context = Arc::new(());
-                        self.selection.clear();
-                        self.hover.clear();
-                        self.cursor = CursorStyle::Arrow;
-                        self.panel = panel;
-                    }
-                }
                 WebEvent::Sound {
                     requested,
                     hidden,
@@ -1277,7 +1322,6 @@ impl Page {
                 } if !hidden && self.visible && requested == self.muted && requested != muted => {
                     out.push(Signal::SoundFailed)
                 }
-                WebEvent::Blocked => self.blocked = self.blocked.saturating_add(1),
                 WebEvent::Refused if self.visible => out.push(Signal::Refused),
                 WebEvent::SignInField(field) => self.sign_in.field_changed(field),
                 WebEvent::InputInterrupted => {
@@ -1305,6 +1349,10 @@ impl Page {
         }
         changed
     }
+}
+/// WP4 lands `mellow_host::browse_unfiltered_once`.
+fn unfiltered(_url: String, _size: Size) -> Result<Box<dyn Host>, String> {
+    Err("This build can’t open a page without blocking.".into())
 }
 fn viewport(b: Bounds<Pixels>) -> Size {
     Size::new(

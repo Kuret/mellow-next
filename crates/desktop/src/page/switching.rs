@@ -17,7 +17,7 @@ struct FirstPaint {
     version: bool,
     committed: bool,
     paint: Option<mellow_host::Surface>,
-    blocked: u32,
+    blocking: Blocking,
 }
 
 impl FirstPaint {
@@ -36,6 +36,7 @@ impl FirstPaint {
                 | WebEvent::Dialog(_)
                 | WebEvent::Download(_)
                 | WebEvent::Failure { .. }
+                | WebEvent::Stopped { .. }
                 | WebEvent::Address { share: false, .. } => return Err(()),
                 WebEvent::Version(_) => self.version = true,
                 WebEvent::Address {
@@ -45,8 +46,12 @@ impl FirstPaint {
                 WebEvent::Address { share: true, .. } => {
                     self.committed = true;
                 }
-                WebEvent::Blocked => {
-                    self.blocked = self.blocked.saturating_add(1);
+                WebEvent::Filtering {
+                    enabled,
+                    blocked,
+                    recent,
+                } => {
+                    self.blocking.report(*enabled, *blocked, recent.clone());
                     continue;
                 }
                 WebEvent::Refused
@@ -289,7 +294,7 @@ impl Page {
                     previous.retire(cx);
                 }
                 self.apply(core, pending.pending.events, pending.pending.paint, out, cx);
-                self.blocked = self.blocked.saturating_add(pending.pending.blocked);
+                self.blocking.merge(pending.pending.blocking);
             }
         }
         true
@@ -436,8 +441,21 @@ mod tests {
             )
             .unwrap();
         assert!(state.events.is_empty());
-        state.push(vec![WebEvent::Blocked; 1000], None).unwrap();
-        assert_eq!(state.blocked, 1000);
+        for blocked in 1..=1000 {
+            let report = WebEvent::Filtering {
+                enabled: true,
+                blocked,
+                recent: vec![],
+            };
+            state.push(vec![report], None).unwrap();
+        }
+        assert!(state.events.is_empty());
+        assert_eq!(state.blocking.blocked, 1000);
+        // A replacement that the malware lists refuse never takes the tab over.
+        let stopped = WebEvent::Stopped {
+            url: "https://bad.test/".into(),
+        };
+        assert!(FirstPaint::default().push(vec![stopped], None).is_err());
         assert!(
             state
                 .push(vec![WebEvent::Cursor(Pointer::Hand); 193], None)

@@ -381,6 +381,9 @@ impl Browser {
         if let Some(dialog) = self.close_view(cx) {
             return root.child(dialog);
         }
+        if let Some(note) = self.migration_view(cx) {
+            return root.child(note);
+        }
         self.sync_question();
         self.sync_picker();
         if let Some(card) = self.picker_view(cx) {

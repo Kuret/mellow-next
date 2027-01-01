@@ -110,6 +110,7 @@ impl Browser {
     /// takes their keys. Only a list that still gets them may claim focus.
     pub(super) fn announces_choice(&self) -> bool {
         self.closing.is_none()
+            && self.blocker.migration.is_none()
             && self.gate.is_none()
             && self.transfer.is_none()
             && !self.importing

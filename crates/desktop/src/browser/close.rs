@@ -80,6 +80,7 @@ impl Browser {
     fn space_risk(&self) -> Risk {
         let mut risk = Risk::default();
         risk.add(&self.pages, self.files.pending());
+        risk.local |= self.rules_changed();
         risk.local |= self.linked.as_ref().is_some_and(|s| s.edited);
         risk
     }

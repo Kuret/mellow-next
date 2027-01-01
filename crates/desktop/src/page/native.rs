@@ -102,7 +102,6 @@ impl Host for Port {
                 | WebAction::Stop
                 | WebAction::Reload { .. }
                 | WebAction::Zoom(_)
-                | WebAction::Shield(_)
                 | WebAction::Mute(_)
                 | WebAction::Find { .. }
                 | WebAction::ExitFullscreen
@@ -321,7 +320,7 @@ mod tests {
                 if requests {
                     host.web(WebAction::Forward);
                 } else {
-                    ui.event(WebEvent::Blocked);
+                    ui.event(WebEvent::Refused);
                 }
             }
             assert!(host.error().is_some());

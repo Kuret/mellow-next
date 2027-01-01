@@ -13,7 +13,7 @@ fn menu_opens_a_regular_ladybird_tab() -> Result<()> {
     let core = Arc::new(Session::desktop(dir.path(), None)?);
     let sample = core.page(false)?;
     let tab = core.open_url(String::new(), sample.url.clone())?;
-    let updates = dir.path().join("updates");
+    let data = dir.path().to_owned();
     let result = Rc::new(RefCell::new(Err(anyhow::anyhow!("window closed early"))));
     let finished = result.clone();
     gpui_platform::application()
@@ -23,7 +23,7 @@ fn menu_opens_a_regular_ladybird_tab() -> Result<()> {
             let opened = finished.clone();
             let task = crate::open(cx, opts, move |w, cx| {
                 cx.new(|cx| {
-                    let mut browser = Browser::new(core, Inbox::default(), None, updates, w, cx);
+                    let mut browser = Browser::new(core, Inbox::default(), None, data, w, cx);
                     let choices = browser.items(&Panel::Engine(Edit::TabEngine, tab.id.clone()));
                     let item = choices.into_iter().find(|e| e.label == "Ladybird");
                     if let Some(item) = item {

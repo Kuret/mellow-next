@@ -4,6 +4,7 @@ mod accessibility;
 mod address_move;
 #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
 mod apple;
+mod blocking;
 mod capture;
 mod choice;
 mod close;
@@ -33,6 +34,7 @@ mod panes;
 mod preedit;
 mod presentation;
 mod preview;
+mod rules;
 #[cfg(any(
     all(target_os = "linux", feature = "ladybird-site"),
     feature = "ladybird-guide",
@@ -66,7 +68,7 @@ use mellow_desktop::{
     layout::{self, Pos, Rect, rect},
     page::{Adapters, Page, PageLink, Signal},
 };
-use mellow_host::{BlockerPanel, Button as WebButton, Edit as WebEdit, Input, WebAction as Web};
+use mellow_host::{Button as WebButton, Edit as WebEdit, Input, WebAction as Web};
 use mellow_session::{
     Action as Edit, DropTarget, Layout, Preferences, Row, Session, Sidebar, SpaceChoice, SpaceKind,
     Visit,
@@ -131,6 +133,7 @@ pub struct Browser {
     site_days: u16,
     files: downloads::Files,
     updates: updates::Updates,
+    blocker: blocking::Blocker,
     checks: Checks,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
     icon_generation: u64,
@@ -152,6 +155,7 @@ pub struct Browser {
     editing: Option<Sheet>,
     field: input::Field,
     composition: preedit::Composition,
+    rules: Option<rules::Editor>,
     menu: Option<(Panel, Pos)>,
     /// The row behind an open tab menu, as it looked when the menu opened.
     lifted: Option<drag::Pickup>,
@@ -187,7 +191,7 @@ impl Browser {
         core: Arc<Session>,
         inbox: Inbox,
         zen: Option<Vec<std::path::PathBuf>>,
-        updates: std::path::PathBuf,
+        data: std::path::PathBuf,
         window: &mut Window,
         cx: &mut Cx,
     ) -> Self {
@@ -281,7 +285,9 @@ impl Browser {
             storage: Default::default(),
             site_days: 0,
             files: Default::default(),
-            updates: updates::Updates::new(updates),
+            updates: updates::Updates::new(data.join("updates")),
+            // Before anything can open a profile of an earlier version.
+            blocker: blocking::Blocker::new(&data),
             checks: Checks::default(),
             content: rect(232., 7., 920., 752.),
             scale: window.scale_factor(),
@@ -298,6 +304,7 @@ impl Browser {
             editing: None,
             field: input::Field::default(),
             composition: Default::default(),
+            rules: None,
             menu: None,
             lifted: None,
             pointer: Default::default(),
@@ -588,7 +595,7 @@ impl Browser {
 
     fn restore_local(&mut self, cx: &mut Cx) {
         self.refresh_moves();
-        if self.sidebar.locked {
+        if self.sidebar.locked || self.blocker.migration.is_some() {
             return;
         }
         self.prepare_storage(Some(cx));
@@ -634,6 +641,7 @@ impl Browser {
         }
         isolated::clear_storage(&mut self.storage, cx);
         self.forget_icons(cx);
+        self.blocker.forget();
         self.interrupted.clear();
         self.files = Default::default();
         self.selection.clear();
@@ -698,6 +706,17 @@ impl Browser {
             self.clock_tick = Instant::now();
             change |= self.sidebar.paired
                 && matches!(self.menu, Some((Panel::Sync | Panel::SidebarTiming, _)));
+            // A download reports its progress without an event.
+            if matches!(
+                self.menu,
+                Some((
+                    Panel::Filters | Panel::FilterGroup(_) | Panel::FilterList(_),
+                    _
+                ))
+            ) {
+                self.blocker.forget();
+                change = true;
+            }
             if self.checking_sidebar {
                 self.checking_sidebar = self
                     .ordinary_core()
@@ -783,7 +802,9 @@ impl Browser {
                     if self.gate.is_some()
                         || self.transfer.is_some()
                         || self.importing
-                        || self.field.saving => {}
+                        || self.field.saving
+                        || self.rules.is_some()
+                        || self.blocker.migration.is_some() => {}
                 Signal::Open(link, background) => {
                     self.follow(&id, &link, "Inherit", background, cx);
                 }
@@ -819,6 +840,7 @@ impl Browser {
                     }
                 }
                 Signal::SoundFailed => self.tell("Couldn’t change sound for this tab."),
+                Signal::RulesReady(confirmed) => self.rules_ready(&id, confirmed),
                 Signal::Refused => self.tell("Mellow Next blocked this page’s request."),
                 Signal::InputInterrupted if self.typing.is_some() && !self.review_typing() => {
                     self.tell("Typing paused. Press Escape and check the page before trying again.");
@@ -1106,6 +1128,7 @@ impl Browser {
         self.choice = Default::default();
         self.choice_scroll = ScrollHandle::new();
         self.field = input::Field::default();
+        self.rules = None;
     }
     fn popup(&mut self, panel: Panel, at: Pos) {
         self.dismiss();

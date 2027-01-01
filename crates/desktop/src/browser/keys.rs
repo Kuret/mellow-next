@@ -293,11 +293,9 @@ impl Browser {
             && self.resize.is_none()
             && self.mouse_page.is_none()
             && self.row(&self.active).is_some()
-            && self.page().is_none_or(|page| {
-                page.panel == BlockerPanel::Closed
-                    && !page.tools_focused()
-                    && page.switching().is_none()
-            })
+            && self
+                .page()
+                .is_none_or(|page| !page.tools_focused() && page.switching().is_none())
     }
     fn open_tab_menu(&mut self, w: &mut Window, cx: &mut Cx) {
         let id = self.active.clone();
@@ -330,6 +328,10 @@ impl Browser {
         }
         if self.closing.is_some() {
             self.close_key(e, w, cx);
+            return;
+        }
+        if self.blocker.migration.is_some() {
+            self.migration_key(e, w, cx);
             return;
         }
         if cfg!(target_os = "windows")
@@ -408,6 +410,10 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
+        if self.rules.is_some() {
+            self.rules_key(e, w, cx);
+            return;
+        }
         let tools = keyname == "f12"
             || keyname == "i"
                 && (cmd && shift
@@ -459,8 +465,6 @@ impl Browser {
                 self.prefs.sidebar_width = self.core.preferences().sidebar_width;
             } else if self.exit_presentation() {
                 // The next frame restores the previous window mode and grid.
-            } else if self.page().is_some_and(|p| p.panel != BlockerPanel::Closed) {
-                self.web(Web::Blocker(BlockerPanel::Closed));
             } else if self.preview.is_some() {
                 self.run(Op::Close(preview::KEY.into()), w, cx);
             } else if self.peek {
@@ -493,6 +497,9 @@ impl Browser {
                             | Panel::Destination(_)
                             | Panel::EngineChecks
                             | Panel::Updates
+                            | Panel::NewList(..)
+                            | Panel::ConfirmStopped(..)
+                            | Panel::ConfirmUnfiltered(_)
                     )
                 {
                     cx.stop_propagation();
@@ -552,11 +559,7 @@ impl Browser {
                         cx.stop_propagation();
                         return;
                     }
-                    if self.page().is_some_and(|p| p.panel != BlockerPanel::Closed) {
-                        Some(Op::Web(Web::Blocker(BlockerPanel::Closed)))
-                    } else {
-                        Some(Op::Close(self.active.clone()))
-                    }
+                    Some(Op::Close(self.active.clone()))
                 }
                 "n" if shift => Some(Op::Sheet(Sheet::NewSpace)),
                 "n" => Some(Op::Sheet(Sheet::NewFolder)),
@@ -669,6 +672,9 @@ impl Browser {
                 _ => {}
             }
         }
+        if self.active.is_empty() && self.cookie_key(e, w, cx) {
+            return;
+        }
         match keyname {
             "f5" => self.run(Op::Web(Web::Reload { fresh: shift }), w, cx),
             "f6" => self.run(Op::Sheet(Sheet::Go), w, cx),
@@ -723,6 +729,7 @@ impl Browser {
             && !self.composition.pending()
             && (self.typing.is_none() || !quick_access_key(&e.keystroke))
             && self.closing.is_none()
+            && self.blocker.migration.is_none()
             && self.switcher.is_none()
             && !system_key(&e.keystroke, cfg!(target_os = "windows"))
             && self.gate.is_none()

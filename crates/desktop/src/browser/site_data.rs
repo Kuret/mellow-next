@@ -76,7 +76,7 @@ impl Change {
         (
             title.into(),
             format!(
-                "{details}\n\nThis signs you out of sites in {scope}, resets uBlock Origin and stops downloads. Tabs stay in the sidebar. Unsaved edits and recovery copies will be lost."
+                "{details}\n\nThis signs you out of sites in {scope} and stops downloads. Tabs stay in the sidebar. Unsaved edits and recovery copies will be lost."
             ),
         )
     }
@@ -127,9 +127,9 @@ impl Browser {
 
     pub(super) fn interval_header(&self) -> (String, String) {
         let when = if self.core.is_isolated() {
-            "The next time you open this isolated Space after the interval, Mellow Next will sign you out of its sites in every engine and reset uBlock Origin."
+            "The next time you open this isolated Space after the interval, Mellow Next will sign you out of its sites in every engine."
         } else {
-            "The next time you open this profile after the interval, Mellow Next will sign you out of sites in every ordinary Space on this device and reset uBlock Origin."
+            "The next time you open this profile after the interval, Mellow Next will sign you out of sites in every ordinary Space on this device."
         };
         (
             "Clear site data automatically".into(),
@@ -244,6 +244,10 @@ impl Browser {
     }
 
     pub(super) fn prepare_storage(&mut self, retry: Option<&mut Cx>) -> bool {
+        // Automatic clearing must not take the old rules along either.
+        if self.blocker.migration.is_some() {
+            return false;
+        }
         if self.storage.in_use() {
             return true;
         }
