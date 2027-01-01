@@ -475,3 +475,140 @@ test("capture applies the native UTF-8 byte limit before handing off", () => {
   assert.equal(captured.username, "");
   assert.equal(captured.password.length, 2048);
 });
+
+// Simulate observer batches and monotonic time, including stale queued callbacks.
+function clock(doc) {
+  let now = 0, number = 0;
+  const timers = new Map(), listeners = new Map(), observed = new Set();
+  const scans = [];
+  let notify;
+  Object.assign(doc.view, {
+    performance: { now: () => now },
+    setTimeout(fn, delay) {
+      timers.set(++number, { at: now + delay, fn });
+      return number;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type) { listeners.delete(type); },
+    MutationObserver: class {
+      constructor(fn) { notify = fn; }
+      observe(root) { observed.add(root); }
+      disconnect() { observed.clear(); }
+    },
+  });
+  const create = Document.prototype.createTreeWalker;
+  class TimedDocument extends Document {
+    createTreeWalker(root, mask) {
+      if (root === doc) scans.push(now);
+      return create.call(this, root, mask);
+    }
+  }
+  const timed = Function("mellowWords", "Document", "Node", "Element", "HTMLInputElement",
+    source + "\nreturn mellowForms;")(words, TimedDocument, Node, Element, HTMLInputElement);
+  return {
+    api: timed(doc), timers, listeners, observed, scans,
+    mutate: () => notify(),
+    advance(ms) {
+      const end = now + ms;
+      while (timers.size) {
+        const [id, timer] = [...timers.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+        if (timer.at > end) break;
+        now = timer.at;
+        timers.delete(id);
+        timer.fn();
+      }
+      now = end;
+    },
+  };
+}
+
+test("watch is opt-in, detects delayed shadow forms and never reads values", () => {
+  const { doc, layout } = page();
+  const time = clock(doc);
+  const reports = [];
+  assert.equal(time.observed.size + time.listeners.size + time.timers.size, 0);
+  time.api.watch(report => reports.push(report));
+  assert.deepEqual(reports[0].forms, []);
+  const host = new Element("x-form", {});
+  const pass = password();
+  host.shadow = new Root(form(pass));
+  host.shadow.host = host;
+  doc.append(host);
+  layout(doc);
+  time.mutate();
+  time.advance(100);
+  assert.equal(reports[1].forms[0].purpose, "CurrentPassword");
+  assert.equal(time.observed.has(host.shadow), true);
+  time.listeners.get("focusin")({ isTrusted: false });
+  time.advance(300);
+  assert.equal(reports.length, 2);
+  doc.active = host;
+  host.shadow.active = pass;
+  time.listeners.get("focusin")({ isTrusted: true });
+  time.advance(300);
+  assert.ok(reports[2].forms[0].focused);
+  pass.attrs.type = "hidden";
+  time.mutate();
+  time.advance(300);
+  assert.deepEqual(reports[3].forms, []);
+  assert.equal(pass.reads + pass.writes.length, 0);
+  assert.doesNotMatch(JSON.stringify(reports), /synthetic|ticket|fixture/);
+});
+
+test("a mutation storm coalesces to four rescans per second with a trailing refresh", () => {
+  const field = password();
+  const { doc } = page(form(field));
+  const time = clock(doc), reports = [];
+  time.api.watch(report => reports.push(report));
+  for (let i = 0; i < 2500; i++) {
+    time.mutate();
+    assert.ok(time.timers.size <= 1);
+    time.advance(1);
+  }
+  field.attrs.disabled = "";
+  time.mutate();
+  time.advance(1100);
+  const rescans = time.scans.slice(1);
+  assert.ok(rescans.length >= 3);
+  for (let i = 4; i < rescans.length; i++) assert.ok(rescans[i] - rescans[i - 4] >= 1000);
+  assert.equal(reports.length, 2);
+  assert.deepEqual(reports.at(-1).forms, []);
+  assert.equal(time.timers.size, 0);
+});
+
+test("stop invalidates prepared actions, queued work and observers", () => {
+  const pass = password();
+  const { doc } = action(pass);
+  const time = clock(doc), reports = [];
+  time.api.watch(report => reports.push(report));
+  const target = { revision: reports[0].revision, ...reports[0].forms[0] };
+  assert.equal(time.api.prepare(target), true);
+  time.mutate();
+  const queued = [...time.timers.values()][0].fn;
+  time.api.stop();
+  queued();
+  time.mutate();
+  time.advance(1100);
+  assert.equal(time.observed.size + time.listeners.size + time.timers.size, 0);
+  assert.equal(reports.length, 1);
+  assert.equal(time.api.prepare(target), false);
+});
+
+test("automatic reports stop at the per-document budget, even across watch restarts", () => {
+  const pass = password();
+  const { doc } = page(form(pass));
+  const time = clock(doc), reports = [];
+  const send = report => reports.push(report);
+  time.api.watch(send);
+  for (let i = 0; i < 20; i++) {
+    doc.active = i % 2 ? null : pass;
+    time.mutate();
+    time.advance(300);
+  }
+  time.api.stop();
+  time.api.watch(send);
+  assert.equal(reports.length, 8);
+  assert.equal(time.observed.size + time.timers.size, 0);
+  assert.equal(pass.reads, 0);
+});

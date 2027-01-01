@@ -362,5 +362,65 @@ function mellowForms(doc) {
     }
   }
 
-  return { scan: () => snapshot().report, prepare, fill, capture };
+  // Only watch(callback) starts observation. Coalesce each batch, allow a
+  // short burst for newly rendered forms and keep one trailing refresh.
+  let disconnect, reports = 0;
+  const recent = [];
+  function stop() {
+    disconnect?.();
+    previous = undefined;
+  }
+
+  function watch(callback) {
+    disconnect?.();
+    if (reports >= 8) return;
+    let timer, sent, closed = false;
+    const events = ["focusin", "focusout", "visibilitychange", "resize", "scroll"];
+    const observer = new view.MutationObserver(schedule);
+    function close() {
+      closed = true;
+      observer.disconnect();
+      for (const event of events) view.removeEventListener(event, schedule, true);
+      if (timer !== undefined) view.clearTimeout(timer);
+      disconnect = undefined;
+    }
+    function delay(now) {
+      while (recent.length && recent[0] <= now - 1000) recent.shift();
+      return recent.length === 4 ? Math.ceil(recent[0] + 1000 - now) : 0;
+    }
+    function schedule() {
+      if (closed || timer !== undefined) return;
+      timer = view.setTimeout(refresh, Math.max(16, delay(view.performance.now())));
+    }
+    function refresh() {
+      if (closed) return;
+      timer = undefined;
+      const now = view.performance.now();
+      if (delay(now)) return schedule();
+      recent.push(now);
+      publish();
+    }
+    function publish() {
+      const { report, roots } = snapshot();
+      observer.disconnect();
+      for (const root of roots) observer.observe(root, {
+        subtree: true, childList: true, characterData: true,
+        attributeFilter: [
+          "action", "formaction", "form", "type", "autocomplete", "disabled", "readonly",
+          "inert", "hidden", "class", "style", "role", "aria-disabled", "aria-hidden",
+          "aria-label", "aria-labelledby", "for", "placeholder", "title", "id", "name",
+          "maxlength", "minlength", "pattern", "href",
+        ],
+      });
+      if (sent === report.revision) return;
+      sent = report.revision;
+      if (++reports === 8) close();
+      callback(report);
+    }
+    disconnect = close;
+    for (const event of events) view.addEventListener(event, schedule, true);
+    publish();
+  }
+
+  return { scan: () => snapshot().report, watch, stop, prepare, fill, capture };
 }
