@@ -127,8 +127,10 @@ def inspect_bundle(app, build, root):
     for unit in order:
         if unit.binary.resolve(strict=True) != unit.binary or not unit.binary.is_file():
             raise ValueError(f"Expected a regular executable at {unit.binary}.")
-    with (contents / GECKO / "Contents/Resources/mellow-ubo.xpi").open("rb") as stream:
-        release_gecko.check_blocker(hashlib.file_digest(stream, "sha256").hexdigest())
+    gecko = contents / GECKO / "Contents"
+    release_gecko.check_blocker(
+        (gecko / "Resources/browser/omni.ja").read_bytes(), [path.name for path in gecko.rglob("*")]
+    )
     desktop = order[-1].binary
     CEF["check_app"](app)
     check_distribution(desktop, "stable", build, root)

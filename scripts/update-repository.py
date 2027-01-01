@@ -79,6 +79,7 @@ def check_contents(path, product, build, *, stable_root=None):
         with tarfile.open(path, "r|gz") as archive:
             files = set()
             gecko = {}
+            omni = None
             chromium = release_linux.Chromium()
             for item in archive:
                 if item.isdir():
@@ -103,9 +104,11 @@ def check_contents(path, product, build, *, stable_root=None):
                     gecko[name] = hashlib.file_digest(
                         archive.extractfile(item), "sha256"
                     ).hexdigest()
+                if product == "linux-x64" and name == release_gecko.BLOCKER:
+                    omni = archive.extractfile(item).read()
                 files.add(item.name)
         if product == "linux-x64":
-            release_gecko.check_blocker(gecko.get(release_gecko.BLOCKER))
+            release_gecko.check_blocker(omni, files)
             release_gecko.check_audio(gecko)
             chromium.check()
         if product.startswith("relay-docker-"):

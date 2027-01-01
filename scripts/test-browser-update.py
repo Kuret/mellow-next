@@ -18,19 +18,18 @@ from release_desktop import check_distribution
 from wayland_test import checked, headless_display, wait_for, windows
 
 sys.path.insert(0, str(Path(__file__).parent / "tests"))
-from cef_fixture import linux
+from cef_fixture import gecko_archive, linux
 from release_fixture import ROOT, Authority, mirror
 from release_patch import compare
 
 
 def demo(directory):
     package = directory / "Mellow-Next-Linux-x64.tar.gz"
-    builder = release_gecko.BUILDER
-    builder["CACHE"].mkdir(exist_ok=True, parents=True)
-    extension = builder["fetch"]("ublock.xpi")
     with tarfile.open(package, "w:gz") as archive:
-        archive.add(extension, f"Mellow-Next/{release_gecko.BLOCKER}")
         files = {"Mellow-Next": b"", "gecko/firefox": b"", **linux(vars(release_linux))}
+        gecko = tarfile.TarInfo(f"Mellow-Next/{release_gecko.BLOCKER}")
+        gecko.size = len(gecko_archive())
+        archive.addfile(gecko, io.BytesIO(gecko_archive()))
         for path, text in files.items():
             data = text + os.urandom(96 * 1024)
             member = tarfile.TarInfo(f"Mellow-Next/{path}")

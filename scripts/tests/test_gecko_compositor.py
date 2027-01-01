@@ -114,7 +114,7 @@ class SourceBuild(unittest.TestCase):
         stamp.write_text("stale")
         names = (compositor.HERE / "windows.files").read_text().splitlines()
         self.assertIn("xul.dll", names)
-        self.assertIn("mellow-ubo.xpi", names)
+        self.assertNotIn("mellow-ubo.xpi", names)
         self.assertFalse(any(name.endswith(".sig") for name in names))
         for name in (*names, "firefox.exe.sig", "profile/cookies.sqlite"):
             path = stage / name

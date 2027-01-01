@@ -58,15 +58,11 @@ WINDOWS, WINDOWS_PINS = cef_fixture.windows(signing["release_windows"].PACKAGE)
 
 
 class BrowserArchive(unittest.TestCase):
-    blocker = b"example extension"
+    blocker = cef_fixture.gecko_archive()
 
     def setUp(self):
-        self.enterContext(
-            patch.object(
-                signing["release_gecko"], "BLOCKER_SHA256",
-                hashlib.sha256(self.blocker).hexdigest(),
-            )
-        )
+        # This host can have a real build of the blocker.
+        self.enterContext(patch.object(signing["release_gecko"], "WASM", Path("/nonexistent")))
 
     def examine(
         self, additional=(), content=None, *, include_blocker=True, stable_root=None, skip=""
@@ -78,11 +74,11 @@ class BrowserArchive(unittest.TestCase):
                     "Mellow-Next",
                     *(name for name in LINUX if name != skip),
                     "gecko/firefox",
-                    *(["gecko/mellow-ubo.xpi"] if include_blocker else []),
+                    *(["gecko/browser/omni.ja"] if include_blocker else []),
                     *additional,
                 ):
                     item = tarfile.TarInfo(f"Mellow-Next/{name}")
-                    default = self.blocker if name == "gecko/mellow-ubo.xpi" else b"x"
+                    default = self.blocker if name == "gecko/browser/omni.ja" else b"x"
                     default = LINUX.get(name, default)
                     data = (content or {}).get(name, default)
                     item.size = len(data)
@@ -105,13 +101,32 @@ class BrowserArchive(unittest.TestCase):
     def test_plain_package(self):
         self.examine()
 
-    def test_linux_requires_the_signed_gecko_extension_before_signing(self):
-        with self.assertRaisesRegex(ValueError, "uBlock Origin"):
+    def test_linux_requires_the_blocker_in_gecko_before_signing(self):
+        with self.assertRaisesRegex(ValueError, "missing its blocker|one browser/omni.ja"):
             self.examine(include_blocker=False)
-        with self.assertRaisesRegex(ValueError, "uBlock Origin"):
-            self.examine(content={"gecko/mellow-ubo.xpi": b"older release"})
+        with self.assertRaisesRegex(ValueError, "missing its blocker|one browser/omni.ja"):
+            self.examine(content={"gecko/browser/omni.ja": b"not an archive"})
+        for other in (
+            {"hidden": False}, {"permissions": []}, {"browser_specific_settings": {}},
+            {"program": b"script"},
+        ):
+            with self.subTest(other), self.assertRaisesRegex(ValueError, "another blocker"):
+                self.examine(content={"gecko/browser/omni.ja": cef_fixture.gecko_archive(**other)})
+        for name in ("mellow-ubo.xpi", "uBlock-Origin-license.txt"):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, "former add-on"):
+                self.examine(["gecko/" + name])
 
-    def test_zip_checks_the_signed_gecko_extension_when_gecko_ships(self):
+    def test_gecko_has_the_blocker_that_this_host_built(self):
+        with tempfile.NamedTemporaryFile() as built:
+            built.write(b"\0asm another build")
+            built.flush()
+            with (
+                patch.object(signing["release_gecko"], "WASM", Path(built.name)),
+                self.assertRaisesRegex(ValueError, "another build"),
+            ):
+                self.examine()
+
+    def test_zip_checks_the_blocker_in_gecko_when_gecko_ships(self):
         mac = "Mellow Next.app/Contents/"
         helper = mac + "Helpers/Mellow Gecko.app/Contents/"
 
@@ -131,18 +146,18 @@ class BrowserArchive(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Gecko executable"):
             examine(
                 "macos-arm64",
-                base | {helper + "Resources/mellow-ubo.xpi": self.blocker},
+                base | {helper + "Resources/browser/omni.ja": self.blocker},
             )
         for product, browser, path in (
             (
                 "windows-x64",
                 {"mellow-desktop.exe": web, "gecko/firefox.exe": b"gecko", **WINDOWS, **cef_fixture.blocker()},
-                "gecko/mellow-ubo.xpi",
+                "gecko/browser/omni.ja",
             ),
             (
                 "macos-x64",
                 base | {helper + "MacOS/firefox": b"gecko"},
-                helper + "Resources/mellow-ubo.xpi",
+                helper + "Resources/browser/omni.ja",
             ),
         ):
             with self.subTest(product=product):
@@ -153,13 +168,13 @@ class BrowserArchive(unittest.TestCase):
                     browser | {path: b"old"},
                     valid | {path.upper(): b"second copy"},
                 ):
-                    with self.assertRaisesRegex(ValueError, "uBlock Origin"):
+                    with self.assertRaisesRegex(ValueError, "missing its blocker|one browser/omni.ja"):
                         examine(product, variant)
 
         windows = {
             "mellow-desktop.exe": web,
             "gecko/firefox.exe": b"gecko",
-            "gecko/mellow-ubo.xpi": self.blocker,
+            "gecko/browser/omni.ja": self.blocker,
             **WINDOWS,
             **cef_fixture.blocker(),
         }

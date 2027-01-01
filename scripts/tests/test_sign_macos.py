@@ -12,7 +12,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_macos as mac
-from cef_fixture import blocker
+from cef_fixture import blocker, gecko_archive
 
 tools = runpy.run_path(str(SCRIPTS / "sign-macos.py"))
 TEAM = "TESTTEAM01"
@@ -68,12 +68,10 @@ class SignMac(unittest.TestCase):
             path = self.contents / "Resources" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(body)
-        addon = self.gecko / "Contents/Resources/mellow-ubo.xpi"
-        addon.parent.mkdir(exist_ok=True)
-        addon.write_bytes(b"")
-        self.enterContext(
-            patch.object(mac.release_gecko, "BLOCKER_SHA256", mac.release_gecko.EMPTY)
-        )
+        omni = self.gecko / "Contents/Resources/browser/omni.ja"
+        omni.parent.mkdir(parents=True, exist_ok=True)
+        omni.write_bytes(gecko_archive())
+        self.enterContext(patch.object(mac.release_gecko, "WASM", Path("/nonexistent")))
 
     def inspect(self):
         with (
