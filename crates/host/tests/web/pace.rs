@@ -382,6 +382,35 @@ fn gecko_animates_the_wheel_in_a_leading_pane() -> Result<()> {
     Ok(())
 }
 
+/// The other page looks for what is under the pointer. On a page with
+/// thousands of paragraphs that must not hold up what comes after it.
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_long_page_finds_the_same_place_without_a_pause() -> Result<()> {
+    use mellow_host::compare::{Action, Purpose};
+    let site = Site::new(String::new())?;
+    for leader in [0, 1] {
+        let mut pair = comparison::Group::pair(&format!("{}/pace-text", site.origin))?;
+        pair.title("Ready")?;
+        pair.change_leader(leader);
+        pair.rest(1500)?;
+        // A paragraph, and a row of a list in which every row is empty.
+        for x in [0.5, 0.01] {
+            pair.offsets(0.5, 0.65, Purpose::ScrollY)?;
+            pair.step(x, 0.65, Action::Motion)?;
+            pair.rest(60)?;
+            let start = Instant::now();
+            pair.offsets(0.5, 0.65, Purpose::ScrollY)?;
+            let took = start.elapsed();
+            ensure!(
+                took < Duration::from_millis(900),
+                "Pane {leader} leads at {x}: {took:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// A script that never yields must not stop a page from scrolling. This
 /// also proves that the frames come from Gecko's compositor.
 #[test]

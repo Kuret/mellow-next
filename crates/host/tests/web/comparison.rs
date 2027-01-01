@@ -493,7 +493,7 @@ impl Group {
             .map_err(|e| anyhow::anyhow!("{purpose:?} in pane {pane}: {e:?}"))
     }
 
-    fn offsets(&mut self, x: f64, y: f64, purpose: Purpose) -> Result<Vec<i16>> {
+    pub fn offsets(&mut self, x: f64, y: f64, purpose: Purpose) -> Result<Vec<i16>> {
         (0..self.tabs.len())
             .map(|i| Ok(self.target(i, x, y, purpose)?.offset))
             .collect()
