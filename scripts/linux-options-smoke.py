@@ -30,9 +30,8 @@ def run(root, desktop):
     bundle.mkdir()
     shutil.copy2(desktop, bundle / "mellow-desktop")
     shutil.copy2(BIN / "Mellow-Next", bundle)
-    assert not (BIN / "cef").exists()
     has_webkit = (BIN / "webkit/mellow-webkit").is_file()
-    for name in ("cef-ubo", "gecko", *(["webkit"] if has_webkit else [])):
+    for name in ("cef", "gecko", *(["webkit"] if has_webkit else [])):
         (bundle / name).symlink_to((BIN / name).resolve(strict=True))
 
     home = root / "browser"
@@ -41,7 +40,7 @@ def run(root, desktop):
     # A build with two Chromium engines wrote this.
     record.write_text("chromium-ubo\n")
     record.chmod(0o600)
-    chromium = (bundle / "cef-ubo/mellowcef").resolve(strict=True)
+    chromium = (bundle / "cef/mellowcef").resolve(strict=True)
 
     def choose(row):
         steps = ["-k", "Down", "-s", "90"] * row
@@ -83,14 +82,10 @@ def run(root, desktop):
         key("t", value=base + "/field-check?save")
         window.pixel(lab["BLUE"])
         assert launched(process, chromium)
-        key("t", value="> logger")
-        wait_for(lambda: window.logger_toolbar(245), 15)
-        checked("wtype", "-k", "Escape")
-        window.pixel(lab["BLUE"])
         if has_webkit:
             set_webkit(True, "webkit chromium-ubo")
         stop(process)
-        print("Chromium opened the uBlock Origin logger without any option.")
+        print("Chromium started without any option.")
 
         process, window = open_browser("former-option", "--chromium-ubo")
         key("t", value=base + "/field-check")
@@ -108,22 +103,22 @@ def run(root, desktop):
         assert record.read_text() == "chromium-ubo\n"
         print("The former launch option kept the same sign-in and saved choices.")
 
-        # Simulate an update extracted over an older package with a stock
-        # helper. Without its runtime, the browser must report an error.
-        (bundle / "cef-ubo").unlink()
-        stock = root / "stock"
-        stock.mkdir()
-        shutil.copy2(chromium, stock / "mellowcef")
-        (bundle / "cef").symlink_to(stock)
+        # A package has one Chromium. Without it, pages show an error. They
+        # never open in the one that started this program, which can be older.
+        (bundle / "cef").unlink()
+        earlier = root / "earlier"
+        earlier.mkdir()
+        shutil.copy2(chromium, earlier / "mellowcef")
+        env["MELLOW_CEF_OSR"] = str(earlier / "mellowcef")
         before = requests.copy()
         process, window = open_browser("missing")
         key("t", value=base + "/article")
         window.title("127.0.0.1:" + base.rsplit(":", 1)[1] + " · Mellow Next")
         time.sleep(1)
-        assert not launched(process, stock / "mellowcef") and not launched(process, chromium)
+        assert not launched(process, earlier / "mellowcef") and not launched(process, chromium)
         assert requests == before
         stop(process)
-        (bundle / "cef-ubo").symlink_to((BIN / "cef-ubo").resolve(strict=True))
+        (bundle / "cef").symlink_to((BIN / "cef").resolve(strict=True))
         print("Removing the Chromium runtime blocked the request.")
 
         process, window = open_browser("restored")

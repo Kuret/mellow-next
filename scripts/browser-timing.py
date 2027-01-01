@@ -580,7 +580,7 @@ def page_helper(engine):
     if engine == "Gecko":
         executable = gecko_executable(Path(os.environ.get("MELLOW_GECKO", BIN / "gecko/firefox")))
     else:
-        executable, _ = chromium_helper()
+        executable = chromium_helper()
     return executable.resolve(strict=True)
 
 

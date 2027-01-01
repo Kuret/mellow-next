@@ -913,7 +913,7 @@ def exercise_engine_checks(root, mixed):
         key("t", value=base + "/lake")
         left.title("Lake journal · Mellow Next")
         left.pixel(GECKO if mixed else BLUE)
-        cef, _ = chromium_helper()
+        cef = chromium_helper()
         original = renderer_children(first, cef)
 
         def enter():
@@ -1372,7 +1372,7 @@ def check_private_page():
 
 def helper_binary(mixed):
     if not mixed:
-        return chromium_helper()[0]
+        return chromium_helper()
     return gecko_executable(Path(os.environ.get("MELLOW_GECKO", BIN / "gecko/firefox")).resolve())
 
 
@@ -4482,7 +4482,7 @@ def exercise_search_history(root, mixed):
 
 
 def exercise_windows_engines(left, right, clients, reader, send, base, visits):
-    ubo = Path(os.environ["MELLOW_CEF_UBO"]).resolve(strict=True)
+    chromium = chromium_helper()
     helper = Path(os.environ["MELLOW_LADYBIRD_BROWSER"]).resolve(strict=True)
 
     def press(*args):
@@ -4512,7 +4512,7 @@ def exercise_windows_engines(left, right, clients, reader, send, base, visits):
     left.title(original)
     left.pixel(BLUE)
     assert not renderer_children(clients[0], helper)
-    assert renderer_children(clients[0], ubo)
+    assert renderer_children(clients[0], chromium)
     press("g")
     left.pixel(GREEN)
     key("e")
@@ -4537,15 +4537,14 @@ def exercise_windows_engines(left, right, clients, reader, send, base, visits):
     key("t", value=base + "/notes")
     left.title("Field notes · Mellow Next")
     left.pixel(BLUE)
-    wait("Chromium tab", lambda: renderer_children(clients[0], ubo))
+    wait("Chromium tab", lambda: renderer_children(clients[0], chromium))
     wait("Chromium request", lambda: visits["/notes"] == 1)
     reader.wait(
         lambda nodes: any(
             name.startswith("Rendering engine · Chromium ") for name, _, _ in nodes
         )
     )
-    reader.control("uBlock Origin", reader.roles.BUTTON)
-    print("Chromium loaded the second tab with uBlock Origin.")
+    print("Chromium loaded the second tab.")
 
     rect = left.get()["rect"]
     width, height = rect["width"], rect["height"]
@@ -5693,10 +5692,8 @@ def exercise_login(root, mixed):
 
 def exercise_capture(root, mixed):
     binary = helper_binary(mixed)
-    chromium, ublock = chromium_helper()
-    variable = "MELLOW_CEF_UBO" if ublock else "MELLOW_CEF_OSR"
-    child_env = {variable: str(chromium)}
-    modes = [(variable, "--use-fake-device-for-media-stream")]
+    child_env = {"MELLOW_CEF_OSR": str(chromium_helper())}
+    modes = [("MELLOW_CEF_OSR", "--use-fake-device-for-media-stream")]
     gecko = os.environ.get("MELLOW_GECKO", str(BIN / "gecko/firefox"))
     if mixed or Path(gecko).is_file():
         modes.append(("MELLOW_GECKO", ""))
@@ -6243,12 +6240,7 @@ def exercise_downloads(root, mixed, *, webkit=False):
         print("A direct attachment works in a new tab without visiting it on the peer.")
 
 
-def exercise_storage(root, mixed, *, packaged_ubo=False):
-    command = [BIN / "mellow-desktop"]
-    if packaged_ubo:
-        # An earlier build needed this option. It must not change anything.
-        assert chromium_helper()[1]
-        command = [BIN / "Mellow-Next", "--chromium-ubo"]
+def exercise_storage(root, mixed):
     with (
         site() as (base, visits, requests),
         private_display(root, 2, WIDTH) as (start, db),
@@ -6257,7 +6249,7 @@ def exercise_storage(root, mixed, *, packaged_ubo=False):
         def launch(i, name):
             return start(
                 name,
-                *command,
+                BIN / "mellow-desktop",
                 "--data",
                 root / f"db-{i}",
                 "--profile",
@@ -6277,15 +6269,6 @@ def exercise_storage(root, mixed, *, packaged_ubo=False):
         left.pixel(GREEN)
         assert requests["cookie"] == 1
         assert visits == Counter({"/entry": 1, "/article": 1})
-        if chromium_helper()[1]:
-            key("t", value="> logger")
-            wait("Chromium logger", lambda: left.logger_toolbar(245))
-            checked("wtype", "-s", "90", "-k", "Escape")
-            left.pixel(GREEN)
-            assert visits == Counter({"/entry": 1, "/article": 1})
-            print(
-                "Chromium opened the uBlock Origin logger without navigating the tab."
-            )
         right.focus()
         key("2")
         right.pixel(PLUM)
@@ -6540,15 +6523,11 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         if ladybird:
             assert len(list(home.rglob("ladybird-lab.lock"))) == 2
             assert not list(home.rglob("chromium*.lock"))
-        ublock = chromium_helper()[1] and not (mixed or webkit or ladybird)
-        if ublock:
+        chromium = not (mixed or webkit or ladybird)
+        if chromium:
             stores = list(home.rglob("chromium.lock"))
             assert len(stores) == 2, stores
             assert not list(home.rglob("chromium-ubo*"))
-            key("t", value="> logger")
-            wait("isolated Chromium logger", lambda: window.logger_toolbar(245))
-            checked("wtype", "-s", "90", "-k", "Escape")
-            window.pixel(GREEN)
         key("t", value="> back to spaces")
         window.pixel(GREEN)
         key("q")
@@ -6629,7 +6608,7 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         if ladybird:
             assert len(list(home.rglob("ladybird-lab.lock"))) == 2
             assert not list(home.rglob("chromium*.lock"))
-        if ublock:
+        if chromium:
             assert len(list(home.rglob("chromium.lock"))) == 2
             print("Clearing the isolated Chromium profile left the ordinary profile signed in.")
         # One of the restored tabs has been selected. Restarting its
@@ -9026,7 +9005,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--windows-engines",
         action="store_true",
-        help="switch tabs between Ladybird and Chromium with uBlock Origin on Linux",
+        help="switch tabs between Ladybird and Chromium on Linux",
     )
     mode.add_argument(
         "--cleanup", action="store_true", help="verify cleanup after a crash"
@@ -9049,9 +9028,6 @@ if __name__ == "__main__":
     )
     mode.add_argument(
         "--stall", action="store_true", help="suspend a page helper on Linux"
-    )
-    mode.add_argument(
-        "--packaged-ubo", action="store_true", help="check uBlock Origin in the extracted Linux package"
     )
     mode.add_argument(
         "--storage", action="store_true", help="check site data across Spaces"
@@ -9190,7 +9166,7 @@ if __name__ == "__main__":
     if args.windows_engines:
         if args.mixed or not sys.platform.startswith("linux"):
             cli.error("Use --windows-engines on Linux, without --mixed.")
-        for name in ("MELLOW_LADYBIRD_BROWSER", "MELLOW_LADYBIRD_RUNTIME", "MELLOW_CEF_UBO"):
+        for name in ("MELLOW_LADYBIRD_BROWSER", "MELLOW_LADYBIRD_RUNTIME"):
             path = Path(os.environ.get(name, ""))
             if not (path.is_absolute() and path.is_file()):
                 cli.error(f"Set {name} to an absolute file path.")
@@ -9272,8 +9248,8 @@ if __name__ == "__main__":
             if args.device_sites
             else exercise_persistent
             if args.persistent
-            else partial(exercise_storage, packaged_ubo=args.packaged_ubo)
-            if args.storage or args.packaged_ubo
+            else exercise_storage
+            if args.storage
             else partial(exercise_tools, webkit=args.webkit)
             if args.tools
             else exercise_isolated

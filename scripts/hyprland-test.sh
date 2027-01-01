@@ -5,9 +5,7 @@ cd "$(dirname "$0")/.."
 umask 077
 ulimit -c 0
 bin=${MELLOW_BIN:?Set MELLOW_BIN to the extracted Linux Mellow-Next directory.}
-chromium=cef-ubo
-[[ -d $bin/$chromium ]] || chromium=cef
-for file in mellow-lab mellow-desktop $chromium/mellowcef gecko/firefox; do
+for file in mellow-lab mellow-desktop cef/mellowcef gecko/firefox; do
     if [[ ! -x "$bin/$file" ]]; then
         printf 'Missing test component: %s\n' "$file" >&2
         exit 1

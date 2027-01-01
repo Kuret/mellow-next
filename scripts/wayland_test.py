@@ -19,18 +19,13 @@ BIN = Path(os.environ.get("MELLOW_BIN", ROOT / "target/release")).resolve()
 
 
 def chromium_helper():
-    """Return the one Chromium this browser runs and whether it has uBlock Origin.
-
-    Keep the order of mellow_host::chromium.
-    """
-    for name in ("MELLOW_CEF_UBO", "MELLOW_CEF_OSR"):
-        if path := os.environ.get(name):
-            return Path(path).resolve(strict=True), name == "MELLOW_CEF_UBO"
-    for folder in ("cef-ubo", "cef"):
-        path = BIN / folder / "mellowcef"
-        if path.is_file():
-            return path.resolve(), folder == "cef-ubo"
-    raise SystemExit("Set MELLOW_CEF_UBO or run with scripts/desktop-lab.sh.")
+    """Return the one Chromium this browser runs, as mellow_host::chromium finds it."""
+    if path := os.environ.get("MELLOW_CEF_OSR"):
+        return Path(path).resolve(strict=True)
+    path = BIN / "cef/mellowcef"
+    if path.is_file():
+        return path.resolve()
+    raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
 
 
 def checked(*args):

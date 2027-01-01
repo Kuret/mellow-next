@@ -73,7 +73,7 @@ def rates(before, after, duration):
 
 
 def run(root, port, args):
-    cef, _ = chromium_helper()
+    cef = chromium_helper()
     with headless_display(root, 940, keyring=True) as start:
         start("keys", "wtype", "-k", "Escape", "-s", "3600000")
         time.sleep(0.25)
