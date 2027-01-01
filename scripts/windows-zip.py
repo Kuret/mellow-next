@@ -214,7 +214,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--gecko",
         type=Path,
-        help="include the staged Windows Gecko renderer with signed uBlock Origin",
+        help="include the staged Windows Gecko renderer",
     )
     parser.add_argument(
         "--ladybird",

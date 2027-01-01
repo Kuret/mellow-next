@@ -4,8 +4,7 @@ Mellow Next blocks ads and trackers in every engine except Ladybird. Which block
 
 | Engine | Blocker |
 |---|---|
-| Chromium on Windows, Linux and macOS | Mellow’s built-in blocker |
-| Gecko on Windows and Linux, and in the optional Gecko build for macOS | [uBlock Origin](BROWSER.md#choose-an-engine), which ships with the browser |
+| Chromium and Gecko on Windows, Linux and macOS | Mellow’s built-in blocker |
 | WebKit on Linux, macOS, iPhone and iPad | WebKit content rules made from the same lists as the built-in blocker |
 | GeckoView on Android | uBlock Origin in ordinary Spaces, after you [install it](BROWSER.md#choose-an-engine) |
 | Android System WebView | The built-in blocker, with the [limits below](#limits-per-engine) |
@@ -19,15 +18,13 @@ The built-in blocker uses [adblock-rust](https://github.com/brave/adblock-rust).
 
 The built-in blocker uses [EasyList and EasyPrivacy](https://easylist.to/) and the [AdAway hosts](../crates/address/data/adaway.txt). They ship with Mellow Next and change only when you install a new version. See the [list credits](../crates/blocking/data/NOTICE.txt).
 
-uBlock Origin in Gecko has its own lists and updates them itself.
-
 ## Custom rules
 
-The built-in blocker has no custom rules. In Gecko, choose the shield, then **Extension dashboard**.
+The built-in blocker has no custom rules.
 
 ## Turn blocking off
 
-Choose the shield in the sidebar. On a tab with the built-in blocker, **Turn off for this tab** reloads the page without blocking. In Gecko, choose **Open uBlock Origin** and press the large power button to turn it off for the site.
+Choose the shield in the sidebar. On a tab with the built-in blocker, **Turn off for this tab** reloads the page without blocking.
 
 ## Limits per engine
 

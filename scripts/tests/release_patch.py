@@ -84,26 +84,6 @@ def exercise(binary, before, after, engine):
         raise AssertionError(f"Missing test result for {name}.")
 
 
-def check_saved_extension(before, after):
-    name = "pipe::gecko::saved::tests::upgrade_signed_extension"
-    report = subprocess.check_output(
-        [
-            "cargo", "test", "--locked", "-p", "mellow-host", "--lib",
-            "--features", "patch-tests", "--", "--ignored", "--exact", name,
-        ],
-        env={
-            **os.environ,
-            "MELLOW_PRIOR_XPI": str(before / "mellow-ubo.xpi"),
-            "MELLOW_CURRENT_XPI": str(after / "mellow-ubo.xpi"),
-        },
-        cwd=ROOT,
-        text=True,
-    )
-    print(report)
-    if f"test {name} ... ok" not in report:
-        raise AssertionError(f"Missing test result for {name}.")
-
-
 def compare(work, download, cef, gecko):
     current = work / "Mellow-Next"
     extract(download, work, ("Mellow-Next/cef/", "Mellow-Next/gecko/"))
@@ -119,5 +99,4 @@ def compare(work, download, cef, gecko):
         exercise(binary, old, current / "cef", "chromium")
     if gecko:
         copy_for_test(work / "earlier")
-        check_saved_extension(work / "earlier/gecko", current / "gecko")
         exercise(binary, work / "earlier/gecko", current / "gecko", "gecko")

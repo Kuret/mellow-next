@@ -115,7 +115,7 @@ python3 -B scripts/test-browser-update.py \
   --screenshots "$PWD/target/update-checks"
 ```
 
-Without `--package`, the test builds a small archive that includes the signed copy of uBlock Origin shipped with the desktop browser. It downloads the [pinned extension](../helpers/gecko/build.py) if the build cache is empty. The test confirms that opening the menu sends no request and that each action needs approval. It pauses a transfer, cancels it, starts again and compares the saved file with the original. It then asks the desktop to recheck the same build.
+Without `--package`, the test builds a small archive. The test confirms that opening the menu sends no request and that each action needs approval. It pauses a transfer, cancels it, starts again and compares the saved file with the original. It then asks the desktop to recheck the same build.
 
 ### Check a stable Linux release
 
@@ -178,7 +178,7 @@ python3 -B scripts/test-browser-update.py \
   --prior-cef "$PWD/target/upgrade-fixture/cef-158.0.6.tar.bz2" --prior-gecko
 ```
 
-This runs the previous engines and the engines from the verified download in a network namespace with only loopback. The [test](../crates/host/tests/web/patch.rs) checks the engine versions reported at runtime. It saves a cookie, local storage, IndexedDB, a cache entry and a service worker in one profile. It opens that profile with the newer engine, checks that the saved data survived and confirms that session storage is empty. It then tries the older engine on that profile. The test fails if the test server receives a request or the newer engine can no longer read the saved data. A second profile starts clean and keeps its data when the first is erased. The Gecko upgrade also replaces the [Mozilla-signed uBlock Origin 1.78.0 package](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) with 1.78.2. The browser verifies the replacement before launching Gecko. A missing, damaged or older replacement must leave the saved copy intact. An element picker rule must survive the upgrade. Update the version pairs with each new engine or extension pin.
+This runs the previous engines and the engines from the verified download in a network namespace with only loopback. The [test](../crates/host/tests/web/patch.rs) checks the engine versions reported at runtime. It saves a cookie, local storage, IndexedDB, a cache entry and a service worker in one profile. It opens that profile with the newer engine, checks that the saved data survived and confirms that session storage is empty. It then tries the older engine on that profile. The test fails if the test server receives a request or the newer engine can no longer read the saved data. A second profile starts clean and keeps its data when the first is erased. Update the version pairs with each new engine pin.
 
 The package has one Chromium, in `cef`. `--prior-cef` saves a profile with the earlier Chromium and opens it with the one in the package. The signing tool rejects a package with two Chromium runtimes.
 
@@ -217,7 +217,7 @@ On x86-64 Linux, the upgrade from [28 December](https://github.com/LadybirdBrows
 
 ## Prepare a channel
 
-Before signing a Linux or Windows browser archive, the [release tool](../scripts/release_gecko.py) checks that the Gecko helper includes the signed copy of uBlock Origin pinned for this Gecko build. It also checks Mac packages that include Gecko. If the file is missing or different, rebuild the helper and package the browser again.
+Before signing a Linux or Windows browser archive, the [release tool](../scripts/release_gecko.py) checks that the Gecko helper has Mellow’s own blocker built in and nothing left of the former uBlock Origin add-on. It also checks Mac packages that include Gecko. If the blocker is missing or from another build, rebuild the helper and package the browser again.
 
 Use a separate release directory for each channel. Configure desktop and direct Android distributions **at build time** with all four variables below. Leave them all unset for ordinary local builds. Trial builds reject a release configuration.
 

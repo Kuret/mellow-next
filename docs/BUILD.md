@@ -480,7 +480,7 @@ MELLOW_TEST_REOPEN=1 MELLOW_TEST_STARTS=20 cargo test --locked -p mellow-host --
 
 Times are in milliseconds from launch. The test records the helper version, loopback request, committed address, title, first matching pixels and a signal from the page script. After two seconds it asks the helper and renderer to reply independently. A launch that is still loading at eight seconds counts as a failure. The test keeps collecting results for up to 30 seconds. The test never reloads a stalled page.
 
-On Linux, [compare Gecko reopens of saved profiles](../crates/host/tests/web/saved_start.rs) with the packaged helper and its signed uBlock Origin extension. With `MELLOW_GECKO` set to the packaged helper, run the test in a network namespace with only loopback so filter updates cannot affect the result. It uses four pairs of saved profiles in a temporary directory. In each pair, the first visit ends as soon as the checks pass in one profile and after 75 seconds in the other. The test reopens each profile three times. It reports when the local site received the request and when the host first received a frame with the page color. Each visit must load an ordinary script, block an ad script and hide the ad slot.
+On Linux, [compare Gecko reopens of saved profiles](../crates/host/tests/web/saved_start.rs) with the packaged helper. With `MELLOW_GECKO` set to the packaged helper, run the test in a network namespace with only loopback so filter updates cannot affect the result. It uses four pairs of saved profiles in a temporary directory. In each pair, the first visit ends as soon as the checks pass in one profile and after 75 seconds in the other. The test reopens each profile three times. It reports when the local site received the request and when the host first received a frame with the page color. Each visit must load an ordinary script, block an ad script and hide the ad slot.
 
 ```sh
 test_bin=$(cargo test --offline --locked -p mellow-host --features extension-tests --test web --no-run --message-format=json |
@@ -702,7 +702,6 @@ scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups --mixed --undo-on-peer
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --groups --stale-move
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --engine-inheritance
-scripts/desktop-lab.sh python3 scripts/browser-smoke.py --ubo-picker
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --linked
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --mixed --linked
 scripts/desktop-lab.sh python3 scripts/browser-smoke.py --linked-history
@@ -737,7 +736,7 @@ The `--groups` runs select nonadjacent tabs and move them into a nested folder. 
 
 Run `--groups --stale-move` separately. One window leaves **Move to…** open while the other splits the tab or moves it into a folder. The first window must reject the old choice and accept a fresh one. `--groups` also checks **Split with…** after a peer swaps panes.
 
-Use `--engine-inheritance` with both Chromium and Gecko installed. The two windows check the global default, a Space default and a tab override through a move, reload and restart. In `--ubo-picker`, the uBlock Origin popup and element picker must affect only the focused Gecko pane. The adjacent page has a different host.
+Use `--engine-inheritance` with both Chromium and Gecko installed. The two windows check the global default, a Space default and a tab override through a move, reload and restart.
 
 The `--fullscreen` runs play a muted local video in a split, first on its own page and then in a frame from another origin. They check the compositor’s full-screen flag and the pixels at the screen edges during playback, then check that Escape or the player’s controls restore both panes. Opening a link in Preview should end full screen. Dismissing Preview should restore the split. On a second virtual display, the second window changes the address and then closes the tab during another video. Both actions should end full screen and leave the other pane loaded.
 
