@@ -15,22 +15,26 @@
 
 ## Fill a login
 
+Each time you open the login panel, Mellow Next checks every confirmed account allowed in this Space for changes. Use **Choose a login…** to search by title or website even when no logins match the site.
+
+On desktop, filling works only in the main page over HTTPS. For embedded forms, linked comparisons, and Ladybird, use manual sign-in mode where available.
+
 Choose a login to fill it. If the site asks for a password on a second page, choose **Continue with** followed by the login title. For a code, choose **Fill one-time code**. Check the fields before you sign in. The website can read them as soon as they’re filled, even before you submit the form.
 
-- **Missing login** · Choose **Refresh**. Check the website and autofill behavior in 1Password. If only some vaults have loaded, the list may be incomplete. Use **Choose a login…** to search by title or website. Compare both websites before choosing **Fill once**.
+- **Missing login** · Choose **Refresh**. Check the website and autofill behavior in 1Password. If only some vaults have loaded, the list may be incomplete. Compare both websites before choosing **Fill once**.
 - **Missing field** · Select the field and choose **Fill the selected field** if available. Otherwise, use manual sign-in mode.
 - **Missing account** · Check the account name, the Space’s permissions and the desktop app’s developer setting. Unlock 1Password. If the helper is unavailable, use manual sign-in mode.
 - **Passkeys, cards and addresses** · The desktop integration handles logins only.
 
 ## Save a new login
 
-Before submitting the form, choose **Save the login I typed** where available. Check the website, account and vault, then choose **Save as new**. To change an existing login, edit it in 1Password. If you’re unsure whether a save succeeded, check the vault before trying again.
+On supported sign-up forms, choose **Suggest a password**, check that the website and vault are correct, then choose **Save and fill**. Mellow Next saves the new login before filling the form. If you abandon sign-up, you can delete the unused login in 1Password. If you’re unsure whether a save succeeded, check the vault before trying again.
 
-With **Suggest a password**, choosing **Save and fill** saves the login first. If you abandon sign-up, you can delete the unused login in 1Password. **Ask to save logins after I sign in** is optional. Ladybird can’t offer to save after sign-in.
+To save a password you typed or change an existing login, use the 1Password app. Mellow Next can’t read back a password you typed or offer to save it after you sign in.
 
 ## What stays on your device
 
-To find matches, the helper reads vault names, login titles and websites. It requests usernames for visible results and may read a whole item to check the website and fields. Closing the panel clears the displayed login details. With save suggestions on, Mellow Next can hold a submitted login in memory for up to two minutes while you decide.
+To find matches, the helper reads vault names, login titles and websites. It requests usernames for visible results and may read a whole item to check the website and fields. Closing the panel clears the displayed login details.
 
 Mellow Next keeps protected website hints on this device, even after a restart. They stay until you clear them or disconnect the account. Someone using your unlocked browser may still see that a site has a possible match. A hint can be out of date and never authorizes a fill.
 
