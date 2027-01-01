@@ -16,7 +16,7 @@ def select(paths):
     for path in paths:
         for prefixes, names, groups in SCOPE:
             if path.startswith(tuple(prefixes)):
-                hosted.update(names)
+                hosted.update(ALL if names == ["*"] else names)
                 local.update(groups)
                 break
         else:

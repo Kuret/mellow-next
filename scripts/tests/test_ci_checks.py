@@ -1,3 +1,4 @@
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -5,6 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ci_checks as ci
+import release_check
 
 
 class CheckSelection(unittest.TestCase):
@@ -44,6 +46,58 @@ class CheckSelection(unittest.TestCase):
         ]:
             with self.subTest(path=path):
                 self.assertEqual(ci.checks([path]), ci.ALL)
+
+    def test_signin_shared_contracts_rerun_every_consumer(self):
+        suites = release_check.expand(json.loads(release_check.CONFIG.read_text()))
+        for path in [
+            "crates/forms/src/form.js",
+            "crates/passwords/src/connector.rs",
+            "crates/model/src/passwords.rs",
+            "crates/surface/src/web.rs",
+            "helpers/passwords/testdata/contracts.jsonl",
+            "crates/probe/src/signin/form.html",
+            "crates/host/tests/signin/adapter.rs",
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(ci.select([path]), (ci.ALL, {"*"}, False))
+                selected, unknown = release_check.select(suites, "candidate", [path])
+                self.assertFalse(unknown)
+                self.assertLessEqual({"signin-policy", "signin-connector", "signin-script",
+                                      "signin-cef", "signin-gecko", "signin-webkit",
+                                      "android-unit", "linux-web", "packages"},
+                                     selected.keys())
+
+    def test_signin_platform_paths(self):
+        for path, group in [
+            ("helpers/cef/src/forms.rs", "chromium"),
+            ("helpers/gecko/forms.js", "gecko"),
+            ("scripts/tests/gecko-forms.test.js", "gecko"),
+            ("helpers/webkit/src/forms.rs", "webkit"),
+            ("crates/ladybird-browser/src/input.rs", "ladybird"),
+            ("android/app/src/main/java/app/mellownext/lab/PageAutofill.kt", "android"),
+            ("ios/MellowNext/WebSurface.swift", "ios"),
+            ("crates/desktop/src/page/passwords.rs", "desktop"),
+            ("scripts/test-signin.py", "desktop"),
+            ("helpers/passwords/fake.go", "desktop"),
+        ]:
+            with self.subTest(path=path):
+                _, local, unknown = ci.select([path])
+                self.assertFalse(unknown)
+                self.assertIn(group, local)
+
+    def test_signin_suites_require_isolation_and_track_packaging_inputs(self):
+        suites = release_check.expand(json.loads(release_check.CONFIG.read_text()))
+        for path in ["scripts/password_package.py", "scripts/tests/test_password_package.py"]:
+            self.assertEqual(ci.select([path]), (set(), {"desktop"}, False))
+        self.assertLessEqual({"scripts/password_package.py", "scripts/engine_updates.py",
+                              "scripts/engine_updates.json", "crates/passwords/src/connector.rs",
+                              "helpers/passwords/*"}, set(suites["packages"]["inputs"]))
+        for name in ("signin-cef", "signin-connector", "signin-gecko", "signin-webkit"):
+            self.assertIn("scripts/test-signin.py", suites[name]["command"])
+            self.assertIn("helpers/passwords/*", suites[name]["inputs"])
+            self.assertNotIn("desktop", suites[name]["command"])
+        self.assertEqual(release_check.verdict(suites["signin-connector"], 0,
+                                               "signin guard passed"), ("fail", 0))
 
     def test_compiled_inputs(self):
         for name in ("sync", "session", "wire", "version", "zen"):

@@ -52,11 +52,19 @@
       "docs/PERSONAL-SYNC.md",
       "scripts/install-relay-command.sh.in"
     ],
+    "signin": [
+      "scripts/test-signin.py",
+      "helpers/passwords/*",
+      "crates/host/tests/corpus/tools/trusting-helper.sh",
+      "crates/probe/src/signin/*"
+    ],
     "host": [
       "Cargo.toml",
       "Cargo.lock",
       "rust-toolchain.toml",
       "crates/host/tests/*",
+      "crates/forms/*",
+      "crates/passwords/*",
       "crates/probe/*",
       "crates/compare/*",
       "crates/surface/*"
@@ -172,6 +180,60 @@
       "parallel": true,
       "memory": 3,
       "seconds": 12
+    },
+    "signin-connector": {
+      "command": "python3 -B scripts/test-signin.py connector",
+      "inputs": ["signin", "rust"],
+      "tier": "change",
+      "report": "^signin connector passed$",
+      "uncached": true,
+      "memory": 9,
+      "seconds": 20
+    },
+    "signin-policy": {
+      "command": "cargo test --locked -j4 -p mellow-forms -p mellow-passwords",
+      "inputs": ["rust", "helpers/passwords/*"],
+      "tier": "change",
+      "memory": 5,
+      "seconds": 12
+    },
+    "signin-script": {
+      "command": "node --test --test-reporter=tap crates/forms/tests/*.test.js",
+      "inputs": ["crates/forms/*", "crates/compare/src/words.json"],
+      "tier": "change",
+      "report": "node",
+      "memory": 2,
+      "seconds": 2,
+      "parallel": true
+    },
+    "signin-cef": {
+      "command": "python3 -B scripts/test-signin.py cef",
+      "inputs": ["rust", "signin", "helpers/cef/*", "resources/*"],
+      "profile": "linux-host",
+      "groups": ["desktop", "chromium"],
+      "minimum": 17,
+      "seconds": 60,
+      "timeout": 600
+    },
+    "signin-gecko": {
+      "command": "python3 -B scripts/test-signin.py gecko",
+      "inputs": ["rust", "signin", "helpers/gecko/*", "resources/*"],
+      "profile": "linux-host",
+      "groups": ["desktop", "gecko"],
+      "minimum": 17,
+      "seconds": 90,
+      "timeout": 600
+    },
+    "signin-webkit": {
+      "command": "python3 -B scripts/test-signin.py webkit",
+      "inputs": ["rust", "signin", "helpers/webkit/*", "resources/*"],
+      "artifacts": {"tar": ["Mellow-Next/blocking/*", "Mellow-Next/webkit/*"]},
+      "env": {"MELLOW_WEBKIT": "{linux}/webkit/mellow-webkit"},
+      "groups": ["desktop", "linux", "webkit"],
+      "minimum": 17,
+      "memory": 9,
+      "seconds": 180,
+      "timeout": 600
     },
     "compare": {
       "command": "cargo test --locked -p mellow-compare",
@@ -307,6 +369,11 @@
       "command": "python3 scripts/package-check.py {win} {tar}",
       "inputs": [
         "scripts/package-check.py",
+        "scripts/password_package.py",
+        "scripts/engine_updates.py",
+        "scripts/engine_updates.json",
+        "crates/passwords/src/connector.rs",
+        "helpers/passwords/*",
         "scripts/blocker_files.py",
         "resources/*",
         "scripts/release_linux.py",
@@ -753,6 +820,21 @@
     }
   },
   "paths": [
+    [
+      [
+        "crates/forms/",
+        "crates/passwords/",
+        "crates/model/src/passwords.rs",
+        "crates/probe/src/signin/",
+        "crates/host/tests/signin",
+        "crates/surface/src/web.rs",
+        "helpers/passwords/testdata/"
+      ],
+      ["*"],
+      ["*"]
+    ],
+    [["helpers/passwords/", "scripts/test-signin.py"], ["core", "macos", "windows"], ["desktop"]],
+    [["scripts/password_package.py", "scripts/tests/test_password_package.py"], [], ["desktop"]],
     [["crates/filters/catalog.json"], ["core"], ["core"]],
     [
       ["crates/blocking/", "crates/filters/", "crates/model/src/filters.rs", "resources/ublock/"],
