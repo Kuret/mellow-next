@@ -5,3 +5,6 @@ pub mod policy;
 
 #[cfg(any(feature = "desktop", test))]
 mod hints;
+
+#[cfg(feature = "desktop")]
+pub mod worker;
