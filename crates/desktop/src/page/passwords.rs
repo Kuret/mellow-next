@@ -35,9 +35,12 @@ impl Page {
         self.engine != "Ladybird" || self.host.as_ref().is_some_and(|host| host.ladybird_fill())
     }
 
+    /// A page that a form submission led to counts too. The step after a
+    /// sign-in, such as a one-time code, is usually one. Its address stays
+    /// out of sync and history, but it is the committed HTTPS document, and
+    /// the adapter checks that origin again before every read or write.
     pub fn password_target(&self) -> Option<LoginTarget> {
-        if self.document.private_result
-            || self.fullscreen.is_some()
+        if self.fullscreen.is_some()
             || self.capture.is_some()
             || self.held.between
             || !self.held.events.is_empty()
