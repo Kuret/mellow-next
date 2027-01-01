@@ -150,10 +150,10 @@ function makeSurface() {
   }
   // A page that leaves while we ask it moves to the history cache with its
   // timers stopped, and never answers. Notice that the page has changed.
-  async function repainted(source, revision) {
+  async function repainted(source, revision, question) {
     const reply = source
       .getActor("Mellow")
-      .sendQuery("Painted")
+      .sendQuery(question)
       .then(
         (painted) => ({ painted }),
         () => ({ painted: false }),
@@ -252,7 +252,8 @@ function makeSurface() {
         if (matched && (repeat || readsBack) && active === browser) {
           // A zoom can keep the pixel dimensions. Wait for content to
           // finish painting unless a local debugger has paused the page.
-          const painted = await repainted(source, before);
+          const question = repeat || !readsBack ? "Painted" : "Flushed";
+          const painted = await repainted(source, before, question);
           if (!current(source, before)) return;
           matched = painted || !!toolbox;
         }
@@ -289,7 +290,10 @@ function makeSurface() {
           presentedGeneration = before;
           failures = 0;
           changedAt = Date.now();
-          activeUntil = Math.max(activeUntil, changedAt + (patched ? 110 : 50));
+          // The page announces its own paints. Look once more for movement
+          // that only the compositor knows, and keep looking while it lasts.
+          const tail = patched ? 110 : requestedPaint ? 1 : 50;
+          activeUntil = Math.max(activeUntil, changedAt + tail);
         }
         return;
       }
@@ -346,7 +350,7 @@ function makeSurface() {
       const interval = frames
         ? invalid || activeUntil > Date.now()
           ? 16
-          : patched || Date.now() - changedAt < 2000
+          : patched || Date.now() - changedAt < 300
             ? 220
             : 500
         : invalid

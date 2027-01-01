@@ -148,7 +148,13 @@ async function runBrowser() {
         auxclick: {},
         contextmenu: { capture: true },
         mouseover: { capture: true },
-        ...(!nativeWayland ? { MozAfterPaint: { capture: true } } : {}),
+        ...(!nativeWayland
+          ? {
+              MozAfterPaint: { capture: true },
+              mousedown: { capture: true },
+              keydown: { capture: true },
+            }
+          : {}),
         select: { capture: true },
         focusin: { capture: true },
         focusout: { capture: true },

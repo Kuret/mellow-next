@@ -281,6 +281,20 @@ export class MellowChild extends JSWindowActorChild {
       this.sendAsyncMessage("Paint");
       return;
     }
+    if (event.type === "mousedown" || event.type === "keydown") {
+      // MozAfterPaint comes a whole frame after the page has sent its answer
+      // to the compositor. Announce that first answer as soon as it is sent.
+      if (this.answering) return;
+      this.answering = true;
+      const win = this.contentWindow;
+      win.requestAnimationFrame(() =>
+        win.setTimeout(() => {
+          this.answering = false;
+          this.sendAsyncMessage("Paint");
+        }),
+      );
+      return;
+    }
     const element = event.composedTarget;
     if (event.type === "focusout") {
       this.focusField(null);
@@ -449,6 +463,15 @@ export class MellowChild extends JSWindowActorChild {
           root.addEventListener("MozAfterPaint", painted, true);
         });
       });
+    }
+    if (name === "Flushed") {
+      // Send the current page to the compositor now. Reading back waits for
+      // everything that was sent, so there is no need to see it composited.
+      if (!this.manager.isCurrentGlobal || this.browsingContext.parent)
+        return false;
+      const utils = this.contentWindow.windowUtils;
+      utils.updateLayerTree();
+      return !utils.paintingSuppressed;
     }
     if (name === "Viewport") {
       const { innerWidth, innerHeight, devicePixelRatio, windowUtils } =

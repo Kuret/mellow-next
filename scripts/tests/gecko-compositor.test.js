@@ -396,7 +396,7 @@ test("reading back never shows the previous page under a new address", async () 
   // The same pixels need no second trip.
   await step(1);
   page.innerWindowId++;
-  const gate = hold("Painted");
+  const gate = hold("Flushed");
   surface.wake();
   await step(1);
   frame.pixel = 0x23;
@@ -410,7 +410,7 @@ test("a page that leaves without an answer cannot stop the next one", async () =
     surfaceSetup("readback");
   await step(1);
   page.innerWindowId++;
-  hold("Painted");
+  hold("Flushed");
   surface.wake();
   await step(1);
   surface.active.browsingContext.currentWindowGlobal = {
