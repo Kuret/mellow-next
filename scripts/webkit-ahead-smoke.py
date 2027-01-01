@@ -76,7 +76,9 @@ class Stages:
         """Poll often. True once every list is compiled."""
         if self.browser.poll() is not None:
             log = (self.root / "desktop").read_text(errors="replace")[-800:]
-            raise RuntimeError(f"The desktop stopped ({self.browser.returncode}). {log}")
+            raise RuntimeError(
+                f"The desktop application stopped ({self.browser.returncode}). {log}"
+            )
         children = self.children()
         for pid, line in children.items():
             # Just after its start a child still has its parent's arguments.
@@ -121,7 +123,7 @@ def run(root, site):
         try:
             wait_for(stages.look, seconds=COMPILED)
         except TimeoutError:
-            raise RuntimeError(f"No compiled lists before the first tab: {stages.times}") from None
+            raise RuntimeError(f"No compiled lists before the first tab. {stages.times}") from None
         print(json.dumps(stages.times), flush=True)
 
         focus_window(browser.pid)
@@ -142,7 +144,7 @@ def run(root, site):
         wait_for(lambda: shown("First tab ready"), seconds=20)
         paths = [path for _, path, _ in site.requests]
         assert "/plain.js" in paths and "/ads/cbr.js" not in paths, paths
-        assert waited < FIRST_REQUEST, f"The first page waited {waited:.1f} seconds."
+        assert waited < FIRST_REQUEST, f"WebKit took {waited:.1f} seconds to send its first request."
         key("q")
         assert browser.wait(timeout=15) == 0
         print(f"WebKit sent its first request after {waited:.2f} seconds.")
