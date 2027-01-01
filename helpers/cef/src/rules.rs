@@ -52,7 +52,19 @@ impl Gate {
     }
 
     pub fn update(&mut self, update: RulesUpdate) -> Result<Snapshot> {
-        self.install(update).map_err(|_| Unusable.into())
+        let metrics = env::var_os("MELLOW_RULES_TIMING").is_some();
+        #[cfg(target_os = "linux")]
+        let before = metrics.then(private_kib);
+        let start = Instant::now();
+        let result = self.install(update).map_err(|_| Unusable.into());
+        if metrics {
+            eprintln!("rules gate {} us", start.elapsed().as_micros());
+            #[cfg(target_os = "linux")]
+            if let Some(before) = before {
+                eprintln!("rules private {} KiB", private_kib() - before);
+            }
+        }
+        result
     }
 
     fn install(&mut self, update: RulesUpdate) -> Result<Snapshot> {
@@ -81,4 +93,14 @@ impl Gate {
         self.current = Some(snapshot.clone());
         Ok(snapshot)
     }
+}
+
+#[cfg(target_os = "linux")]
+fn private_kib() -> i64 {
+    std::fs::read_to_string("/proc/self/smaps_rollup")
+        .unwrap_or_default()
+        .lines()
+        .filter(|s| s.starts_with("Private_Clean:") || s.starts_with("Private_Dirty:"))
+        .filter_map(|s| s.split_ascii_whitespace().nth(1)?.parse::<i64>().ok())
+        .sum()
 }

@@ -74,3 +74,120 @@ fn no_request_before_verified_rules() -> Result<()> {
     }
     Ok(())
 }
+
+/// Linux release measurement. No URL, rule or Space setting is logged.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "20 starts with a release CEF helper"]
+fn chromium_rules_budget() -> Result<()> {
+    use anyhow::ensure;
+    use mellow_blocking::{Flavor, Target};
+    use mellow_probe::blocking::{Gate, Site};
+    use mellow_surface::{Control, Packet, ProfileReply, WebAction, WebEvent};
+    use std::{io::BufReader, path::Path, sync::mpsc, thread, time::Instant};
+    let root = tempfile::tempdir()?;
+    let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources");
+    let manager = mellow_filters::Manager::open_on_thread(root.path(), &resources.join("lists"))?;
+    manager.network(true, false);
+    let (base, _guard) = manager.take(Target {
+        flavor: Flavor::Chromium,
+        mobile: false,
+    })?;
+    let binary = fs::canonicalize(env::var("MELLOW_CEF_OSR")?)?;
+    let mut launch = Vec::new();
+    let site = Site::shared();
+    for _ in 0..20 {
+        let home = tempfile::tempdir()?;
+        let gate = Gate::start()?;
+        fs::create_dir(home.path().join("sites"))?;
+        let start = Instant::now();
+        let mut child = Command::new(&binary)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("LD_LIBRARY_PATH", binary.parent().unwrap())
+            .env("HOME", home.path())
+            .env("TMPDIR", home.path())
+            .env("MELLOW_HOST_HOME", home.path())
+            .env("MELLOW_PROFILE", "1")
+            .env("MELLOW_MODE", mellow_surface::WEB_PROTOCOL)
+            .env("MELLOW_RULES_TIMING", "1")
+            .env("MELLOW_SITES", home.path().join("sites"))
+            .env(RULES_DIR, base.path.parent().unwrap())
+            .env(LIBRARY, resources.join("ublock/library.json"))
+            .args([
+                "--ozone-platform=headless",
+                "--disable-gpu",
+                "--disable-background-networking",
+                "--no-first-run",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let (send, events) = mpsc::channel();
+        thread::spawn(move || {
+            while let Ok(reply) = ProfileReply::read(&mut output) {
+                if let Some(ProfileReply {
+                    id,
+                    packet:
+                        Some(
+                            packet @ (Packet::Prepared
+                            | Packet::Event(WebEvent::Loading { running: false, .. })),
+                        ),
+                }) = reply
+                    && send.send((id, packet)).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let id = 1.try_into()?;
+        P::Rules(RulesUpdate {
+            generation: 1,
+            base: base.sha256.clone(),
+            overlay: Default::default(),
+            lists: vec![],
+        })
+        .write(&mut input)?;
+        P::Prepare(id).write(&mut input)?;
+        ensure!(matches!(
+            events.recv_timeout(Duration::from_secs(8))?,
+            (_, Packet::Prepared)
+        ));
+        let open = |id, url| P::Open {
+            space: None,
+            id,
+            size: Size::new(480, 360),
+            url,
+            shield: true,
+            filtering: None,
+            linked: false,
+        };
+        let startup = start.elapsed();
+        gate.ready();
+        open(id, gate.url()).write(&mut input)?;
+        let elapsed = startup + gate.opened(Duration::from_secs(8))?;
+        launch.push(elapsed);
+        eprintln!("rules launch {} us", elapsed.as_micros());
+        let visit = site.open("frames");
+        let view = 2.try_into()?;
+        open(view, visit.url).write(&mut input)?;
+        for round in 0..2 {
+            while events.recv_timeout(Duration::from_secs(8))?.0 != view {}
+            if round == 0 {
+                P::Send {
+                    id: view,
+                    command: Control::Web(WebAction::Reload { fresh: true }),
+                }
+                .write(&mut input)?;
+            }
+        }
+        P::Shutdown.write(&mut input)?;
+        drop(input);
+        ensure!(child.wait()?.success());
+    }
+    launch.sort();
+    eprintln!("launch p95 {:?}", launch[18]);
+    Ok(())
+}
