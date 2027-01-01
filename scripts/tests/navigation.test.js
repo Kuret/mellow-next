@@ -18,7 +18,11 @@ function background(relayed = [], scripts = async () => []) {
   const events = {};
   const register = (name) => ({
     addListener(fn) {
-      events[name] = fn;
+      const before = events[name];
+      events[name] = (...args) => {
+        before?.(...args);
+        return fn(...args);
+      };
     },
   });
   const asks = [];
@@ -35,7 +39,10 @@ function background(relayed = [], scripts = async () => []) {
         relayed.push(structuredClone(args));
       },
     },
-    webNavigation: { onCommitted: register("commit") },
+    webNavigation: {
+      onBeforeNavigate: register("navigate"),
+      onCommitted: register("commit"),
+    },
     webRequest: {
       onBeforeRequest: register("start"),
       onResponseStarted: register("response"),
@@ -1056,7 +1063,7 @@ test("untrusted images stay out of the bridge after a redirect or navigation", a
     if (options.length === 196609) assert.equal(cancelled, true);
   }
 });
-function comparison(allow, top = true) {
+function comparison(allow, top = true, page = {}) {
   const events = {};
   const ports = [];
   const window = {
@@ -1067,6 +1074,14 @@ function comparison(allow, top = true) {
   if (top) window.top = window;
   const browser = {
     runtime: {
+      onMessage: {
+        addListener(fn) {
+          events.message = fn;
+        },
+      },
+      sendMessage: (message) => page.send(message),
+      getFrameId: (element) => page.place(element).frameId,
+      getDocumentId: (element) => page.place(element).documentId,
       sendNativeMessage(app, message) {
         assert.equal(app, "mellow_navigation");
         assert.equal(message, "linked-input");
@@ -1099,9 +1114,9 @@ function comparison(allow, top = true) {
     },
   };
   const doc = {};
-  const mellowTarget = (page, input) => {
-    assert.equal(page, doc);
-    return input.id;
+  const mellowTarget = (at, input, guide, memory) => {
+    assert.equal(at, doc);
+    return page.target?.(input, memory) ?? { id: input.id };
   };
   vm.runInNewContext(source("comparison.js"), {
     window,
@@ -1137,7 +1152,7 @@ test("linked input connects only in a native-approved top document", async () =>
   await settle();
   assert.deepEqual(
     ports.map((p) => p.replies),
-    [["1"], ["3"]],
+    [['{"id":1}'], ['{"id":3}']],
   );
 });
 
@@ -1156,38 +1171,107 @@ test("a late handshake cannot reconnect a departed comparison page", async () =>
   assert.equal(ports.length, 0);
   assert.equal(JSON.parse(source("manifest.json")).incognito, "not_allowed");
 });
-test("only a top page can ask its own frames about a linked control", async () => {
-  const calls = [];
+test("only a top page can ask, and only the document it names answers", async () => {
+  const calls = [], relayed = [];
   let loaded = false;
-  const { ask } = background([], async (tab, script) => {
-    calls.push([tab, script.file ?? "ask"]);
-    assert.equal(script.allFrames, true);
+  const { ask, navigate, commit } = background(relayed, async (tab, script) => {
+    calls.push([tab, script.frameId, script.file ?? "ask"]);
+    assert.equal(script.allFrames, undefined);
     if (script.file) {
       loaded = true;
       return [];
     }
-    return loaded ? [null, null, { id: 5, result: { Ok: {} } }] : [0, null, 0];
+    if (!loaded) return [0];
+    // Run the question the way the frame would.
+    const named = (id) => ({
+      getDocumentId: () => id,
+      getFrameId: () => 12,
+    });
+    return [
+      vm.runInNewContext(script.code, {
+        window: {},
+        document: {},
+        browser: { runtime: named("doc-9") },
+        mellowTarget: (doc, probe, guide, memory) => {
+          assert.equal(memory.frames, true);
+          return { id: probe.id, result: { Ok: {} } };
+        },
+      }),
+    ];
   });
-  const message = { type: "compare-frames", probe: { id: 5, frame: [1] } };
+  const message = {
+    type: "compare-frame",
+    probe: { id: 5, frame: [{ id: 1 }] },
+    frameId: 9,
+    documentId: "doc-9",
+  };
   for (const other of [
     { ...sender, id: "other" },
     { ...sender, frameId: 3 },
     { ...sender, tab: { id: 7, incognito: true } },
   ])
     assert.equal(ask(message, other), undefined);
-  assert.equal(ask({ type: "compare-frames" }, sender), undefined);
+  assert.equal(ask({ ...message, probe: null }, sender), undefined);
+  assert.equal(ask({ ...message, frameId: 0 }, sender), undefined);
+  assert.equal(ask({ ...message, documentId: null }, sender), undefined);
   assert.deepEqual(calls, []);
-  assert.equal((await ask(message, sender)).id, 5);
+  assert.equal((await ask(message, sender)).reply.id, 5);
   // The script is loaded for the first question only.
-  assert.deepEqual(calls, [[7, "ask"], [7, "target.js"], [7, "ask"]]);
-  await ask(message, sender);
-  assert.equal(calls.length, 4);
-  const late = { ...message, probe: { id: 6, frame: [1] } };
-  assert.equal(await ask(late, sender), null);
+  assert.deepEqual(calls, [[7, 9, "ask"], [7, 9, "target.js"], [7, 9, "ask"]]);
+  // Another document took its place.
+  assert.equal(await ask({ ...message, documentId: "doc-8" }, sender), null);
+  // The page around it hears that the frame moves, before and after.
+  relayed.length = 0;
+  navigate({ ...nav, frameId: 9 });
+  commit({ ...nav, frameId: 9, documentId: "doc-10" });
+  navigate({ ...nav, frameId: 4 });
+  assert.deepEqual(relayed, [
+    [7, { type: "compare-moved", frameId: 9 }, { frameId: 0 }],
+    [7, { type: "compare-moved", frameId: 9 }, { frameId: 0 }],
+  ]);
+});
+
+test("a frame gets a number for its document, and loses it with that document", async () => {
+  const element = {};
+  let inside = { frameId: 9, documentId: "a" };
+  const sent = [];
+  const pair = comparison(async () => true, true, {
+    place: () => inside,
+    target: (probe, memory) => {
+      if (probe.frame?.length) assert.fail("the page answered for a frame");
+      memory.frame = element;
+      return { id: probe.id, frame: { id: 0 } };
+    },
+    send: async (message) => {
+      sent.push(message);
+      return { reply: { id: message.probe.id, result: { Ok: {} } }, frame: null };
+    },
+  });
+  await settle();
+  const [port] = pair.ports;
+  const ask = async (probe) => {
+    port.ask({ json: JSON.stringify(probe) });
+    await settle();
+    return JSON.parse(port.replies.at(-1));
+  };
+  assert.equal((await ask({ id: 1 })).frame.id, 1);
+  assert.equal((await ask({ id: 2 })).frame.id, 1);
+  assert.ok((await ask({ id: 3, frame: [{ id: 1 }] })).result.Ok);
+  assert.deepEqual([sent[0].frameId, sent[0].documentId], [9, "a"]);
+  inside = { frameId: 9, documentId: "b" };
+  assert.equal((await ask({ id: 4 })).frame.id, 2);
+  assert.equal((await ask({ id: 5, frame: [{ id: 7 }] })).result.Err, "Page");
+  assert.equal(sent.length, 1);
+  port.replies.length = 0;
+  pair.events.message({ type: "compare-moved", frameId: 9 });
+  assert.deepEqual(port.replies.map(JSON.parse), [{ moved: 1 }, { moved: 2 }]);
+  // Without the name of the document, it is nobody's.
+  inside = { frameId: 9, documentId: null };
+  assert.equal((await ask({ id: 6 })).result.Err, "Page");
 });
 
 test("WebView listens only in a live comparison world", () => {
-  function frame(top = true, url = "https://test.invalid/") {
+  function frame(top = true, url = "https://test.invalid/", target = null) {
     const events = {},
       out = [];
     const window = {
@@ -1195,30 +1279,29 @@ test("WebView listens only in a live comparison world", () => {
         events[name] = fn;
       },
     };
-    window.top = top ? window : {};
+    window.parent = {};
+    window.top = top ? window : window.parent;
     const mellowChecks = { postMessage: (s) => out.push(s) };
     const document = { URL: url };
     vm.runInNewContext(source("webview.js"), {
       window,
       document,
       mellowChecks,
-      mellowTarget(doc, q) {
+      crypto: { getRandomValues: (list) => list.fill(171) },
+      mellowTarget(doc, q, guide, memory) {
         assert.equal(doc, document);
-        return q.id;
+        assert.equal(memory.frames, true);
+        return target ? target(q, memory) : { id: q.id };
       },
     });
-    return { events, out, mellowChecks };
+    return { events, out, mellowChecks, window };
   }
   assert.deepEqual(frame(false, "data:text/plain,foo").events, {});
   assert.deepEqual(frame(true, "data:text/plain,foo").events, {});
   assert.deepEqual(frame(true, "about:blank").events, {});
-  // A frame announces itself as one. It can only answer for itself.
-  const child = frame(false, "about:srcdoc");
-  child.events.pageshow({ isTrusted: true });
-  assert.deepEqual(child.out, ["frame"]);
   const { events, out, mellowChecks } = frame();
   const ask = () => mellowChecks.onmessage({ data: '{"id":4294967295}' });
-  events.pageshow({ isTrusted: false });
+  const answer = '{"id":4294967295}';
   // It answers from the start, and the first pageshow changes nothing.
   assert.deepEqual(out, ["ready"]);
   events.pageshow({ isTrusted: true });
@@ -1227,5 +1310,35 @@ test("WebView listens only in a live comparison world", () => {
   ask();
   events.pageshow({ isTrusted: true });
   ask();
-  assert.deepEqual(out, ["ready", "4294967295", "gone", "ready", "4294967295"]);
+  assert.deepEqual(out, ["ready", answer, "gone", "ready", answer]);
+
+  // The word for a frame goes through its element, past the page inside.
+  const words = [];
+  const inner = { postMessage: (word, to) => words.push([word, to]) };
+  const outer = frame(true, "https://test.invalid/", (q, memory) => {
+    memory.frame = { contentWindow: inner };
+    return { id: q.id, frame: { id: 0 } };
+  });
+  outer.mellowChecks.onmessage({ data: '{"id":4}' });
+  const { hello } = JSON.parse(outer.out.at(-1));
+  assert.deepEqual(words, [["mellow:" + hello, "*"]]);
+  const child = frame(false, "about:srcdoc");
+  assert.deepEqual(child.out, ["frame"]);
+  let stopped = 0;
+  const word = (more) =>
+    child.events.message({
+      isTrusted: true,
+      source: child.window.parent,
+      data: words[0][0],
+      stopImmediatePropagation: () => stopped++,
+      ...more,
+    });
+  // Another frame can't pass the word on, and neither can a script.
+  word({ source: {} });
+  word({ isTrusted: false });
+  word({ data: "hello" });
+  assert.deepEqual(child.out, ["frame"]);
+  word({});
+  assert.equal(stopped, 1);
+  assert.deepEqual(JSON.parse(child.out.at(-1)), { hello });
 });

@@ -6,13 +6,57 @@
   let port;
   let asked = false;
   let generation = 0;
-  async function answer(probe) {
-    if (!probe.frame?.length) return mellowTarget(document, probe);
-    const reply = await browser.runtime
-      .sendMessage({ type: "compare-frames", probe })
-      .catch(() => null);
-    return reply ?? { id: probe.id, result: { Err: "Page" } };
+  const memory = { frames: true };
+  // The app only knows these numbers. Each stands for one document in one
+  // frame, as the browser named it. Another document gets another number.
+  const frames = new Map();
+  function numbered({ frameId, documentId }) {
+    for (const [number, frame] of frames)
+      if (frame.frameId === frameId && frame.documentId === documentId)
+        return number;
+    const number = frames.size + 1;
+    frames.set(number, { frameId, documentId });
+    return number;
   }
+  function here(probe) {
+    const reply = mellowTarget(document, probe, undefined, memory);
+    const frame = reply?.frame && memory.frame;
+    return {
+      reply,
+      frame: frame && {
+        frameId: browser.runtime.getFrameId(frame),
+        documentId: browser.runtime.getDocumentId(frame),
+      },
+    };
+  }
+  async function answer(probe) {
+    const failed = { id: probe.id, result: { Err: "Page" } };
+    const inner = probe.frame?.at(-1);
+    let found;
+    if (!inner) found = here(probe);
+    else {
+      const frame = frames.get(inner.id);
+      if (!frame) return failed;
+      found = await browser.runtime
+        .sendMessage({ type: "compare-frame", probe, ...frame })
+        .catch(() => null);
+    }
+    const reply = found?.reply;
+    if (reply?.id !== probe.id) return failed;
+    if (reply.frame) {
+      if (!(found.frame?.frameId > 0) || !found.frame.documentId) return failed;
+      reply.frame.id = numbered(found.frame);
+    }
+    return reply;
+  }
+  // A frame is about to show something else. Nothing that was meant for it
+  // may go there any more.
+  browser.runtime.onMessage.addListener((message) => {
+    if (message?.type !== "compare-moved") return;
+    for (const [number, frame] of frames)
+      if (frame.frameId === message.frameId)
+        port?.postMessage(JSON.stringify({ moved: number }));
+  });
   async function connect() {
     if (asked) return;
     asked = true;

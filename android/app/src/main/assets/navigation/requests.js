@@ -243,26 +243,47 @@ browser.runtime.onMessage.addListener((message, sender) => {
 });
 
 // A linked comparison can ask about a control inside a frame. Ordinary tabs
-// never load the script for that. Every frame gets the question, and only
-// the one that it names gives an answer.
-async function askFrames(tabId, probe) {
-  const frames = {allFrames: true, matchAboutBlank: true, runAt: "document_start"};
-  const question = JSON.stringify(probe);
-  const ask = () => browser.tabs.executeScript(tabId, {
-    ...frames,
-    code: `typeof mellowTarget === "function" ? mellowTarget(document, ${question}) : 0`,
-  });
-  let replies = await ask();
-  if (replies.includes(0)) {
-    await browser.tabs.executeScript(tabId, {...frames, file: "target.js"});
-    replies = await ask();
+// never load the script for that. Only the one document that the page around
+// it named gets the question.
+const compared = new Map();
+async function askFrame(tabId, {probe, frameId, documentId}) {
+  const place = {frameId, matchAboutBlank: true, runAt: "document_start"};
+  const code = `(() => {
+    if (typeof mellowTarget !== "function") return 0;
+    if (browser.runtime.getDocumentId(window) !== ${JSON.stringify(documentId)}) return null;
+    const memory = (globalThis.mellowMemory ??= {frames: true});
+    const reply = mellowTarget(document, ${JSON.stringify(probe)}, undefined, memory);
+    const inner = reply?.frame && memory.frame;
+    return {reply, frame: inner ? {
+      frameId: browser.runtime.getFrameId(inner),
+      documentId: browser.runtime.getDocumentId(inner),
+    } : null};
+  })()`;
+  const ask = async () => (await browser.tabs.executeScript(tabId, {...place, code}))[0];
+  const seen = compared.get(tabId) ?? new Set();
+  compared.set(tabId, seen.add(frameId));
+  let answer = await ask();
+  if (answer === 0) {
+    await browser.tabs.executeScript(tabId, {...place, file: "target.js"});
+    answer = await ask();
   }
-  return replies.find(reply => reply && reply.id === probe.id) ?? null;
+  return answer || null;
 }
 
 browser.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== browser.runtime.id || !sender.tab || sender.tab.incognito ||
-      sender.frameId !== 0 || message?.type !== "compare-frames" ||
-      !Number.isInteger(message.probe?.id)) return;
-  return askFrames(sender.tab.id, message.probe).catch(() => null);
+      sender.frameId !== 0 || message?.type !== "compare-frame" ||
+      !Number.isInteger(message.probe?.id) || !(message.frameId > 0) ||
+      typeof message.documentId !== "string") return;
+  return askFrame(sender.tab.id, message).catch(() => null);
+});
+
+// Tell the page around a frame before the frame shows something else.
+for (const event of ["onBeforeNavigate", "onCommitted"])
+  browser.webNavigation[event].addListener(({tabId, frameId}) => {
+    if (frameId > 0 && compared.get(tabId)?.has(frameId))
+      browser.tabs.sendMessage(tabId, {type: "compare-moved", frameId}, {frameId: 0}).catch(() => {});
+  });
+browser.tabs.onRemoved.addListener(id => {
+  compared.delete(id);
 });
