@@ -1163,3 +1163,22 @@ fn a_click_never_leaves_the_frame_it_was_meant_for() {
     assert_eq!(click(framed(whole, inside, 0)), 0);
     assert_eq!(click(framed(whole, inside, 8)), 0);
 }
+
+#[test]
+fn a_key_after_a_link_takes_back_what_the_link_allowed() {
+    for stay in [false, true] {
+        let mut lab = Lab::new(2, |_, probe| {
+            let mut target = target(5);
+            target.keys[5] = [5, 5];
+            Some(hit(probe.id, probe.at, target))
+        });
+        if stay {
+            lab.replay.keep_keys();
+        }
+        lab.act(Action::Press);
+        lab.act(Action::Release);
+        // The letter goes to a form. Enter there could open its address.
+        lab.act(typed(1));
+        assert!(!lab.replay.followed_link(0), "{stay}");
+    }
+}

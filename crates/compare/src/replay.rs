@@ -1074,10 +1074,14 @@ impl Replay {
                 },
                 // Without an answer to trust, a key is for this page alone.
                 Action::Typed(_) | Action::Navigation(_) if self.keys_stay => {
+                    if !released(gesture.action) {
+                        self.links[self.leader] = false;
+                    }
                     out.push(self.deliver(self.leader, *gesture));
                     return;
                 }
                 Action::Typed(typed) if typed.local => {
+                    self.links[self.leader] = false;
                     out.push(self.deliver(self.leader, *gesture));
                     return;
                 }
@@ -1227,6 +1231,7 @@ impl Replay {
     ) {
         self.presses = self.presses.wrapping_add(1);
         let number = self.presses;
+        self.links.fill(false);
         self.links[self.leader] = found
             .as_ref()
             .is_some_and(|found| link(&found.sample.target));
@@ -1588,8 +1593,8 @@ impl Replay {
             out.extend(self.stop(self.leader, Reason::Sensitive));
             return;
         }
-        if presses && down {
-            self.links[self.leader] = link(target);
+        if down {
+            self.links[self.leader] = presses && link(target);
         }
         out.push(self.deliver(self.leader, gesture));
         self.key = down.then(|| found.clone());
@@ -1983,8 +1988,8 @@ impl Replay {
                 let toggles = matches!(gesture.action, Action::Typed(typed) if typed.presses);
                 let idle = toggles && want != [0; 2] && have != [0; 2] && want != have;
                 let down = !idle && !released(gesture.action);
-                if toggles && down {
-                    self.links[pane] = link(&found.sample.target);
+                if down {
+                    self.links[pane] = toggles && link(&found.sample.target);
                 }
                 if !idle {
                     self.sent(pane, answer, &record);
