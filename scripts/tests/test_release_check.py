@@ -130,6 +130,21 @@ class Verification(unittest.TestCase):
             self.assertTrue(set(spec["artifacts"]) <= set(config["artifacts"]))
             self.assertTrue(spec["inputs"])
 
+    def test_first_webkit_tab_runs_against_the_candidate_package(self):
+        suites = checks.expand(json.loads(checks.CONFIG.read_text()))
+        script = "scripts/webkit-ahead-smoke.py"
+        selected, unknown = checks.select(suites, "candidate", [script])
+        self.assertFalse(unknown)
+        spec = selected["webkit-ahead"]
+        self.assertEqual(spec["tier"], "candidate")
+        self.assertEqual(spec["command"].split(), ["python3", script])
+        self.assertIn(script, spec["inputs"])
+        self.assertIn("scripts/*_test.py", spec["inputs"])
+        for field in ("artifacts", "env", "report"):
+            self.assertEqual(spec[field], suites["webkit-tools"][field])
+        self.assertEqual(checks.verdict(spec, 0, "Window check passed."), ("pass", 1))
+        self.assertEqual(checks.verdict(spec, 0, "lists ready"), ("fail", 0))
+
     def test_parallel_failure_cannot_turn_green(self):
         cold, warmed = "warm-1", []
 

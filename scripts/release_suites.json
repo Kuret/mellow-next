@@ -128,6 +128,23 @@
       "env": {"MELLOW_BIN": "{linux}"},
       "report": "^Window check passed\\.$"
     },
+    "webkit-window": {
+      "artifacts": {
+        "tar": [
+          "Mellow-Next/cef/*",
+          "Mellow-Next/blocking/*",
+          "Mellow-Next/gecko/*",
+          "Mellow-Next/mellow-desktop",
+          "Mellow-Next/mellow-lab",
+          "Mellow-Next/mellow-relay",
+          "Mellow-Next/Mellow-Next",
+          "Mellow-Next/webkit/*"
+        ]
+      },
+      "env": {"MELLOW_BIN": "{linux}", "MELLOW_WEBKIT": "{linux}/webkit/mellow-webkit"},
+      "report": "^Window check passed\\.$",
+      "memory": 7
+    },
     "wine-host": {
       "platform": "windows",
       "artifacts": {"win": ["cef/*", "gecko/*", "blocking/*", "mellow-desktop.exe"]},
@@ -497,24 +514,15 @@
       "profile": "linux-window"
     },
     "webkit": {
+      "profile": "webkit-window",
       "command": "python3 scripts/browser-smoke.py --webkit",
       "inputs": ["window", "scripts/browser-smoke.py"],
-      "artifacts": {
-        "tar": [
-          "Mellow-Next/cef/*",
-          "Mellow-Next/blocking/*",
-          "Mellow-Next/gecko/*",
-          "Mellow-Next/mellow-desktop",
-          "Mellow-Next/mellow-lab",
-          "Mellow-Next/mellow-relay",
-          "Mellow-Next/Mellow-Next",
-          "Mellow-Next/webkit/*"
-        ]
-      },
-      "env": {"MELLOW_BIN": "{linux}", "MELLOW_WEBKIT": "{linux}/webkit/mellow-webkit"},
-      "report": "^Window check passed\\.$",
-      "memory": 7,
       "variants": {"webkit-tools": "--tools", "webkit-downloads": "--downloads"}
+    },
+    "webkit-ahead": {
+      "profile": "webkit-window",
+      "command": "python3 scripts/webkit-ahead-smoke.py",
+      "inputs": ["window", "scripts/webkit-ahead-smoke.py"]
     },
     "windows-general": {
       "command": "python3 scripts/windows-smoke.py {win} --binary {binary} --lanes {lanes} --output {output}/windows --state {state}",
@@ -753,7 +761,7 @@
     ],
     [["helpers/blocker-extension/"], ["core", "macos", "windows"], ["desktop", "gecko"]],
     [["helpers/cef/"], ["macos"], ["desktop", "chromium"]],
-    [["helpers/webkit/"], [], ["linux", "webkit"]],
+    [["helpers/webkit/", "scripts/webkit-ahead-smoke.py"], [], ["linux", "webkit"]],
     [["crates/ladybird-browser/"], ["ladybird", "windows"], ["desktop", "ladybird"]],
     [
       [
