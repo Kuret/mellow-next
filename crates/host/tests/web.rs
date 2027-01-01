@@ -616,7 +616,7 @@ impl Tab {
             self.seen.extend(self.host.events());
             if starting && !self.seen.is_empty() {
                 starting = false;
-                println!("First event after {} ms", start.elapsed().as_millis());
+                eprintln!("First event after {} ms", start.elapsed().as_millis());
                 start = Instant::now();
             }
             if let Some(i) = self.seen.iter().position(&condition) {
