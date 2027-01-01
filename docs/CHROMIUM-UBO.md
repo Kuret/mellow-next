@@ -17,7 +17,7 @@ A [linked comparison](BROWSER.md#compare-with-linked-input) opens its Chromium p
 
 ## Pages that stay in memory
 
-Chromium doesn’t load unpacked extensions into an off-the-record profile, so uBlock Origin always needs a profile folder. In an ordinary temporary session, that folder is a private directory that Mellow deletes when the session ends. If the browser crashes, the folder stays until the next launch.
+Chromium doesn’t load unpacked extensions into an off-the-record profile, so uBlock Origin always needs a profile folder. If a Space without a password keeps no site data, Mellow makes a private folder for the session under `temporary-sites` in the browser’s data folder. The site data is on disk there until you quit, or until you lock an isolated Space. Then Mellow deletes the folder. After a crash it stays until the next launch, which [deletes it](../crates/host/src/pipe/temporary.rs) before any page opens.
 
 Preview and protected Spaces that keep no site data stay in memory. Their cookies and cache never reach the disk. They run the same helper with the extension off, an in-memory profile and the built-in blocker. That mode refuses to open a saved profile. A protected Space with **Keep site data after quitting** already has its own folder, so it runs uBlock Origin there. Its filter settings stay in that folder and go when you clear the Space’s site data.
 

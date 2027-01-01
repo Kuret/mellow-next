@@ -223,10 +223,12 @@ impl Browser {
         };
         let rule = if self.storage.generation().is_some() {
             "Saved files rely on your operating system for protection."
-        } else if self.core.is_isolated() {
+        } else if self.core.is_protected() {
             "Locking this Space or quitting clears this data."
+        } else if self.core.is_isolated() {
+            "It’s on disk while this Space is open. Locking this Space or quitting deletes it. After a crash, it can stay on disk until you open Mellow Next again."
         } else {
-            "Quitting clears this data."
+            "It’s on disk while Mellow Next is open. Quitting deletes it. After a crash, it can stay on disk until you open Mellow Next again."
         };
         let ladybird = if self.tab_engines().supports("Ladybird") {
             " Ladybird keeps IndexedDB for the current session only."
