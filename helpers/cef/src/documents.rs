@@ -56,27 +56,66 @@ impl Program {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum Decision {
+    Continue,
+    FailNavigation,
+    BlockFrame,
+}
+
+fn decision(main: bool, installed: bool, elapsed: Duration) -> Decision {
+    if installed && elapsed < if main { MAIN_LIMIT } else { FRAME_LIMIT } {
+        Decision::Continue
+    } else if main {
+        Decision::FailNavigation
+    } else {
+        Decision::BlockFrame
+    }
+}
+
+#[test]
+fn a_late_registration_cannot_win_a_race_with_the_expiry_tick() {
+    for (main, limit, refusal) in [
+        (true, MAIN_LIMIT, Decision::FailNavigation),
+        (false, FRAME_LIMIT, Decision::BlockFrame),
+    ] {
+        assert_eq!(
+            decision(main, true, limit - Duration::from_nanos(1)),
+            Decision::Continue
+        );
+        assert_eq!(decision(main, false, Duration::ZERO), refusal);
+        assert_eq!(decision(main, true, limit), refusal);
+        assert_eq!(
+            decision(main, true, limit + Duration::from_millis(1)),
+            refusal
+        );
+    }
+}
+
 struct Held {
     callback: Callback,
     start: Instant,
+    submitted: Duration,
     main: bool,
     url: String,
 }
 
 impl Held {
     fn finish(self, state: &State, ok: bool) {
+        let elapsed = self.start.elapsed();
         if env::var_os("MELLOW_RULES_TIMING").is_some() {
             eprintln!(
-                "rules hold {} {} us",
+                "rules hold {} {} us submitted {} us",
                 if self.main { "main" } else { "frame" },
-                self.start.elapsed().as_micros()
+                elapsed.as_micros(),
+                self.submitted.as_micros()
             );
         }
-        if ok {
-            self.callback.cont();
-        } else {
-            self.callback.cancel();
-            if self.main {
+        match decision(self.main, ok, elapsed) {
+            Decision::Continue => self.callback.cont(),
+            Decision::BlockFrame => self.callback.cancel(),
+            Decision::FailNavigation => {
+                self.callback.cancel();
                 state.emit(WebEvent::Failure {
                     url: self.url,
                     code: mellow_surface::RULES_UNUSABLE,
@@ -393,9 +432,10 @@ wrap_task! {
         fn execute(&self){
             let _guard=Observing::new();
             VIEWS.with_borrow_mut(|views|{
-                let held=Held{callback:self.callback.clone(),start:self.start,main:self.main,url:self.url.clone()};
+                let mut held=Held{callback:self.callback.clone(),start:self.start,submitted:Duration::ZERO,main:self.main,url:self.url.clone()};
                 if let Some(installer)=views.get_mut(&self.browser.identifier()) && let Some(host)=self.browser.host(){
                     installer.request(&host,without_fragment(&self.url),&without_fragment(&self.top),self.policy.clone(),self.state.filtering(),self.main);
+                    held.submitted=self.start.elapsed();
                     installer.held.push(held);
                     installer.flush(&self.state,&host);
                 }else{held.finish(&self.state,false);}
