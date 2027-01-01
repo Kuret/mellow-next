@@ -4,7 +4,7 @@
 mod harness;
 
 use anyhow::{Result, ensure};
-use harness::{Helper, Published, Site, library, source, stored, view};
+use harness::{Helper, Published, Site, ahead, library, source, stored, view};
 use mellow_blocking::Source;
 use mellow_surface::{ProfileCommand, RULES_UNUSABLE, SiteRule, WebAction, WebEvent};
 use std::{
@@ -531,5 +531,65 @@ fn a_crash_leaves_no_own_rules_behind_after_the_next_start() -> Result<()> {
     helper.applied(1, 1)?;
     assert!(stored(helper.home.path(), MARK)?.is_empty());
     assert!(stored(&shared, MARK)?.is_empty());
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires the WebKitGTK runtime"]
+fn lists_compiled_ahead_serve_the_first_tab() -> Result<()> {
+    let site = Site::new(SITE)?;
+    let published = Published::new()?;
+    let big = many();
+    let update = published.add(1, &[source("big", &big), source("ads", ADS)])?;
+    let start = Instant::now();
+    assert!(ahead(&published, &update.lists).status()?.success());
+    let compiled = start.elapsed();
+    let start = Instant::now();
+    let mut helper = Helper::start(&published)?;
+    helper.rules(&update)?;
+    helper.open(1, site.url("page/"), None)?;
+    helper.applied(1, 1)?;
+    eprintln!(
+        "New lists ahead: {compiled:?}, first tab: {:?}",
+        start.elapsed()
+    );
+    helper.title(1, "ran fn")?;
+    helper.shutdown()?;
+
+    // A tab that asks first does not wait for the process in the background.
+    let next = published.add(2, &[source("new", "||new.localhost^"), source("big", &big)])?;
+    fs::remove_dir_all(published.rules().with_file_name("webkit"))?;
+    let before = site.count("new/n.js");
+    let mut background = ahead(&published, &next.lists).spawn()?;
+    let mut helper = Helper::start(&published)?;
+    helper.rules(&next)?;
+    helper.open(1, site.url("page/"), None)?;
+    helper.applied(1, 2)?;
+    helper.title(1, "ran afn")?;
+    assert_eq!(site.count("new/n.js"), before);
+    assert!(background.wait()?.success());
+    // Nothing is started for names that can't be lists.
+    assert!(!ahead(&published, &["../../etc".into()]).status()?.success());
+    Ok(())
+}
+
+/// A separator ends a host and can stand in the middle of a rule. Real
+/// lists depend on both. Without them a rule blocks a longer name, or nothing.
+#[test]
+#[ignore = "Requires the WebKitGTK runtime"]
+fn separators_keep_their_meaning() -> Result<()> {
+    let site = Site::new(SITE)?;
+    let published = Published::new()?;
+    for (rules, title) in [
+        ("||ads.localhost^*/a.js|", "ran fnn"),
+        ("||new.local^\n||fre.localhost^", "ran afnn"),
+        ("/n.js^\n||free.localhost^", "ran an"),
+    ] {
+        let update = published.add(1, &[source("rules", rules)])?;
+        let mut helper = Helper::start(&published)?;
+        helper.rules(&update)?;
+        helper.open(1, site.url("page/"), None)?;
+        helper.title(1, title)?;
+    }
     Ok(())
 }

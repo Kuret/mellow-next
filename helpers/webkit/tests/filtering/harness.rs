@@ -432,6 +432,18 @@ impl Drop for Helper {
     }
 }
 
+/// Fill WebKit's store without a page or a display.
+pub fn ahead(published: &Published, lists: &[String]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mellow-webkit"));
+    command
+        .env_clear()
+        .env("LANG", "C.UTF-8")
+        .env(RULES_DIR, published.rules())
+        .arg("--compile-ahead")
+        .args(lists);
+    command
+}
+
 /// Is this text in any file below the folder?
 pub fn stored(folder: &Path, text: &str) -> Result<Vec<PathBuf>> {
     let mut found = Vec::new();

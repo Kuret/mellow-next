@@ -98,7 +98,18 @@ fn main() -> Result<()> {
             println!("WebKitGTK {a}.{b}.{c}");
             return Ok(());
         }
-        anyhow::bail!("Unknown WebKit option.");
+        ensure!(command == "--compile-ahead", "Unknown WebKit option.");
+        let names = args
+            .map(|name| name.into_string())
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| anyhow::anyhow!("Invalid list name."))?;
+        // New threads inherit this, so it covers WebKit's compiler too.
+        rustix::process::nice(19)?;
+        let folder =
+            PathBuf::from(env::var_os(mellow_surface::RULES_DIR).context("Missing rules folder.")?);
+        let lists = lists::Lists::open(&folder, &format!("{a}.{b}.{c}"))?;
+        glib::MainContext::default().block_on(lists.ahead(&names))?;
+        return Ok(());
     }
     let namespace = env::var("MELLOW_WINDOWS")?;
     let mode = env::var("MELLOW_MODE")?;

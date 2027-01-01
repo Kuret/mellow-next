@@ -7,6 +7,7 @@ use std::{
     fs::{self, File},
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 use webkit6::{UserContentFilter, UserContentFilterStore, gio, glib};
 
@@ -137,6 +138,32 @@ impl Lists {
             .save_future(&name, &glib::Bytes::from_owned(data))
             .await?;
         Ok(())
+    }
+
+    /// Fill the store before a tab needs it. This process has no window and
+    /// the lowest priority. It stands aside for a helper that is at work,
+    /// which doesn't wait for this process either.
+    pub async fn ahead(self: &Rc<Self>, names: &[String]) -> Result<()> {
+        ensure!(
+            !names.is_empty() && names.iter().all(|name| digest(name)),
+            "Invalid list names."
+        );
+        let alone = File::create(self.root.join("ahead"))?;
+        if alone.try_lock().is_err() || self.load(names).await.is_some() {
+            return Ok(());
+        }
+        let busy = File::create(self.root.join("lock"))?;
+        for name in names {
+            loop {
+                match busy.try_lock() {
+                    Ok(()) => break busy.unlock()?,
+                    Err(_) => glib::timeout_future(Duration::from_millis(200)).await,
+                }
+            }
+            self.clone().build(name.clone()).await?;
+        }
+        // Now every list is there, so this only records the set.
+        self.compile(names).await.map(|_| ())
     }
 
     /// WebKit compiles away from the main thread. One helper at a time does this
