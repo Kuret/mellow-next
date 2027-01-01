@@ -1,4 +1,5 @@
 //! Blocking, compared between engines. See README.md in this folder.
+mod budgets;
 mod engines;
 mod fixtures;
 mod gate;
@@ -8,7 +9,7 @@ mod replay;
 macro_rules! engine {
     ($name:ident, $engine:expr, $needs:literal) => {
         mod $name {
-            use crate::{engines, fixtures, gate, replay};
+            use crate::{budgets, engines, fixtures, gate, replay};
             use anyhow::Result;
 
             #[test]
@@ -39,6 +40,12 @@ macro_rules! engine {
             #[ignore = "needs tools/replay.sh as well"]
             fn recorded_pages() -> Result<()> {
                 replay::recorded_pages(&$engine)
+            }
+
+            #[test]
+            #[ignore = "measures time and memory on a quiet machine"]
+            fn budget() -> Result<()> {
+                budgets::budgets(&$engine)
             }
         }
     };
