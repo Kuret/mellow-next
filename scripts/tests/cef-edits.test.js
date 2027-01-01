@@ -9,9 +9,12 @@ const editsSource = fs.readFileSync(
   path.resolve(__dirname, "../../helpers/cef/src/edits.rs"),
   "utf8",
 );
-const match = editsSource.match(/const LISTENER: &str = r#"\(([\s\S]*?)\)"#;/);
+const match = editsSource.match(
+  /const LISTENER: &str = concat!\(\s*r#"([\s\S]*?)"#,\s*include_str!\("([^"]+)"\),\s*r#"([\s\S]*?)"#\s*\);/,
+);
 assert.ok(match, "failed to extract LISTENER from helpers/cef/src/edits.rs");
-const listenerSource = `(${match[1]})`;
+const grip = fs.readFileSync(path.resolve(__dirname, "../../helpers/cef/src", match[2]), "utf8");
+const listenerSource = match[1] + grip + match[3];
 
 function mount() {
   const listeners = new Map();
@@ -78,4 +81,37 @@ test("unedited BFCache document stays clean until a trusted edit happens", () =>
   page.fire("change", { isTrusted: true });
   page.fire("input", { isTrusted: true });
   assert.deepEqual(page.calls, [0]);
+});
+
+test("only empty header space can initiate a window move", () => {
+  const gripAt = vm.runInNewContext(grip + "\nmellowWindowGrip");
+  const document = { documentElement: { clientWidth: 800, clientHeight: 600 } };
+  const win = {
+    document, innerWidth: 800, innerHeight: 600,
+    getComputedStyle: () => ({ cursor: "auto", userSelect: "auto" }),
+    setTimeout: fn => fn(),
+  };
+  win.top = win;
+  const header = {
+    nodeType: 1, localName: "header", ownerDocument: document, isConnected: true,
+    tabIndex: -1, getAttribute: () => null, matches: () => false,
+  };
+  const e = { button: 0, buttons: 1, detail: 1, clientX: 400, clientY: 30,
+    isTrusted: true, composedPath: () => [header] };
+  const reports = [];
+  function press(change) {
+    gripAt({ ...e, ...change }, win, (...args) => reports.push(args));
+  }
+  for (const change of [{ isTrusted: false }, { ctrlKey: true }, { clientY: 61 },
+    { button: 1 }, { detail: 2 }, { defaultPrevented: true }]) press(change);
+  for (const control of [{ draggable: true }, { isContentEditable: true }, { tabIndex: 0 },
+    { getAttribute: () => "link" }, { matches: () => true }]) {
+    press({ composedPath: () => [header, { ...header, ...control }] });
+  }
+  press({});
+  document.caretPositionFromPoint = () => ({ offsetNode: { nodeType: 3, length: 5 }, offset: 2 });
+  document.createRange = () => ({ setStart() {}, setEnd() {},
+    getClientRects: () => [{ left: 398, right: 406, top: 20, bottom: 40 }] });
+  press({});
+  assert.deepEqual(reports, [[5000, 500]]);
 });
