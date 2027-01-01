@@ -114,6 +114,7 @@ impl SiteData {
                 filtering: shield,
                 ublock: false,
                 inspector: !self.restricted && desktop_available(),
+                linked: false,
             },
         )
     }
@@ -158,6 +159,7 @@ impl SiteData {
                 filtering: true,
                 inspector: !self.restricted && desktop_available(),
                 ublock: true,
+                linked: false,
             },
         )
     }
@@ -323,10 +325,12 @@ fn in_memory(backend: Backend, temporary: bool) -> Backend {
             filtering,
             inspector,
             ublock: true,
+            linked,
         } if temporary => Backend::Chromium {
             filtering,
             inspector,
             ublock: false,
+            linked,
         },
         backend => backend,
     }

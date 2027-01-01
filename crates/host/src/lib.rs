@@ -280,6 +280,7 @@ pub fn browse(binary: PathBuf, url: String, size: Size, shield: bool) -> Result<
             filtering: shield,
             ublock: false,
             inspector: false,
+            linked: false,
         },
     )?))
 }
@@ -299,6 +300,7 @@ pub fn browse_inspectable(
             filtering: shield,
             ublock: false,
             inspector: pipe::desktop_available(),
+            linked: false,
         },
     )?))
 }
@@ -541,7 +543,17 @@ pub fn chromium() -> Option<Chromium> {
 pub fn compare_chromium(url: String, size: Size, private: bool) -> Result<Box<dyn Host>> {
     let chromium = chromium().ok_or_else(|| anyhow::anyhow!("The Chromium helper is missing."))?;
     if private || !chromium.ublock {
-        return browse(chromium.path, url, size, true);
+        return Ok(Box::new(PipeHost::launch(
+            chromium.path,
+            url,
+            size,
+            Backend::Chromium {
+                filtering: true,
+                ublock: false,
+                inspector: false,
+                linked: true,
+            },
+        )?));
     }
     anyhow::ensure!(
         chromium.path.is_absolute(),
@@ -555,6 +567,7 @@ pub fn compare_chromium(url: String, size: Size, private: bool) -> Result<Box<dy
             ublock: true,
             filtering: false,
             inspector: false,
+            linked: true,
         },
     )?))
 }

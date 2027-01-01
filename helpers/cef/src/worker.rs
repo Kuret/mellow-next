@@ -843,7 +843,8 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
     if ubo::enabled() {
         profile = Some(profile::context(true)?);
     }
-    let linked = env::var_os("MELLOW_INSPECTABLE").is_none();
+    // Preview and the other standalone pages have no use for that channel.
+    let linked = env::var("MELLOW_LINKED").as_deref() == Ok("1");
     let mut view = view::View::new(size, page, output, web, filtering, profile.as_mut(), linked)?;
     while !view.closed() {
         let turn = pump.begin();

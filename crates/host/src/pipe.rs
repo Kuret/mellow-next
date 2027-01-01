@@ -275,6 +275,8 @@ pub enum Backend {
         filtering: bool,
         inspector: bool,
         ublock: bool,
+        /// A pane of a linked comparison in a process of its own.
+        linked: bool,
     },
     Gecko {
         inspector: bool,
@@ -442,17 +444,25 @@ impl Backend {
                 inspector,
                 gecko::Mode::Dedicated { native },
             ),
-            Self::Chromium { ublock: true, .. } => {
+            Self::Chromium {
+                ublock: true,
+                linked,
+                ..
+            } => {
                 let mut child = command(binary, home, None, false, false);
+                linked_pane(&mut child, linked);
                 child.env(
                     "MELLOW_MODE",
                     format!("{}-ubo-compare", mellow_surface::WEB_PROTOCOL),
                 );
                 Connection::piped(&mut child)
             }
-            Self::Probe { filtering } | Self::Chromium { filtering, .. } => Connection::piped(
-                &mut command(binary, home, probe, filtering, self.inspectable()),
-            ),
+            Self::Probe { filtering } | Self::Chromium { filtering, .. } => {
+                let mut child = command(binary, home, probe, filtering, self.inspectable());
+                let linked = matches!(self, Self::Chromium { linked: true, .. });
+                linked_pane(&mut child, linked);
+                Connection::piped(&mut child)
+            }
         }
     }
 }
@@ -942,6 +952,15 @@ fn mac_fixture(args: &[std::ffi::OsString]) -> bool {
     }
 }
 
+/// Only a pane of a comparison answers questions about its page.
+fn linked_pane(child: &mut Command, linked: bool) {
+    if linked {
+        child.env("MELLOW_LINKED", "1");
+    } else {
+        child.env_remove("MELLOW_LINKED");
+    }
+}
+
 fn command(
     binary: &Path,
     home: &Path,
@@ -1227,6 +1246,19 @@ mod tests {
     }
 
     #[test]
+    fn only_a_pane_of_a_comparison_is_told_so() {
+        for linked in [true, false] {
+            let mut child = Command::new("helper");
+            child.env("MELLOW_LINKED", "1");
+            linked_pane(&mut child, linked);
+            let told = child
+                .get_envs()
+                .any(|(name, value)| name == "MELLOW_LINKED" && value.is_some());
+            assert_eq!(told, linked);
+        }
+    }
+
+    #[test]
     fn a_protected_space_never_lends_its_profile_to_a_comparison() {
         assert!(SiteData::default().for_comparison(false).is_some());
         assert!(SiteData::default().for_comparison(true).is_none());
@@ -1427,6 +1459,7 @@ mod tools {
                 filtering: true,
                 ublock: false,
                 inspector: false,
+                linked: false,
             },
         ] {
             assert!(!backend.inspectable());
@@ -1435,7 +1468,8 @@ mod tools {
             Backend::Chromium {
                 filtering: true,
                 ublock: false,
-                inspector: true
+                inspector: true,
+                linked: false,
             }
             .inspectable()
         );
