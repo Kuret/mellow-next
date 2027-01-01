@@ -197,3 +197,39 @@ async fn starts(engine: &str, launch: Launch) -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires packaged Chromium and Gecko helpers"]
+async fn pair_starts() -> Result<()> {
+    let site = Probe::start().await?;
+    let (_, url) = site.open(false);
+    let mut profile = SiteData::default();
+    let mut panes = vec![];
+    let start = Instant::now();
+    for engine in ["Chromium", "Gecko"] {
+        let host = profile.compare(engine, url.clone(), Size::new(720, 460))?;
+        panes.push((engine, host, Evidence::default()));
+    }
+    loop {
+        let age = start.elapsed();
+        let mut ready = true;
+        for (engine, host, seen) in &mut panes {
+            seen.observe(&**host, &url, age.as_millis());
+            if let Some(reason) = host.error() {
+                anyhow::bail!("{engine} failed: {reason} {seen:?}");
+            }
+            ensure!(seen.error.is_none(), "{engine} failed: {seen:?}");
+            if seen.navigation.is_none() || seen.pixels.is_none() || seen.title.is_none() {
+                ensure!(age < DEADLINE, "{engine} did not load: {seen:?}");
+                ready = false;
+            }
+        }
+        if ready {
+            for (engine, _, seen) in panes {
+                println!("{engine} {seen:?}");
+            }
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+}
