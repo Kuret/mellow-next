@@ -45,7 +45,15 @@ pub const IME_READY: &str = "MellowCompositionReady";
 
 // Create the listener in a closure before any page script runs. No global
 // bridge object is installed. None of the messages contain page text.
-const LISTENER: &str = r#"(notify => {
+pub const WINDOW_GRIP: &str = "MellowWindowGrip";
+const LISTENER: &str = concat!(
+    r#"(notify => {
+"#,
+    include_str!("../../../crates/surface/src/window-grip.js"),
+    r#"
+    addEventListener("mousedown", event => {
+        mellowWindowGrip(event, window, (x,y) => notify(false,false,x,y));
+    }, true);
     // A site may focus another field during composition. Chromium commits
     // the old preedit itself on blur. Invalidate any late IME updates even
     // if compositionend has already run by the time blur fires.
@@ -92,7 +100,8 @@ const LISTENER: &str = r#"(notify => {
         // still owns its draft, even if the user never types in it again.
         if (sent && event.isTrusted && event.persisted) notify();
     }, true);
-})"#;
+})"#
+);
 
 wrap_v8_handler! {
     struct Changed;
@@ -109,6 +118,19 @@ wrap_v8_handler! {
                 0 => EDITED,
                 1 => IME_BLUR,
                 2 => IME_READY,
+                4 => {
+                    if let Some(frame)=v8_context_get_current_context().and_then(|ctx|ctx.frame())
+                        && frame.is_main()==1
+                        && let Some(mut message)=process_message_create(Some(&CefString::from(WINDOW_GRIP)))
+                        && let Some(args)=message.argument_list()
+                        && let Some([_,_,Some(x),Some(y)])=arguments
+                        && x.is_int()==1 && y.is_int()==1
+                        && args.set_int(0,x.int_value())==1 && args.set_int(1,y.int_value())==1
+                    {
+                        frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
+                    }
+                    return 1;
+                }
                 _ => {
                     if let Some(frame) = v8_context_get_current_context().and_then(|ctx|ctx.frame()) {
                         focus::released(&frame);

@@ -152,6 +152,7 @@ async function runBrowser() {
         auxclick: {},
         DOMPopupBlocked: { capture: true },
         contextmenu: { capture: true },
+        mousedown: { capture: true },
         mouseover: { capture: true },
         ...(!nativeWayland
           ? {
@@ -159,7 +160,6 @@ async function runBrowser() {
               playing: { capture: true },
               animationstart: { capture: true },
               transitionstart: { capture: true },
-              mousedown: { capture: true },
               keydown: { capture: true },
             }
           : {}),

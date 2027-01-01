@@ -615,3 +615,29 @@ fn button_tracks_password_focus() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn header_drag_excludes_form_controls() -> Result<()> {
+    let mut host = launch(&Case::Basic.url(LOGIN))?;
+    wait_title(&*host, "ready")?;
+    // Username input, blank space below the header, then adjacent empty header.
+    for (x, y) in [(25., 20.), (280., 130.), (300., 20.)] {
+        click(&mut *host, x, y);
+        thread::sleep(Duration::from_millis(100));
+    }
+    let start = Instant::now();
+    loop {
+        for event in host.events() {
+            if let WebEvent::WindowGrip { x, y } = event {
+                ensure!(
+                    x.abs_diff(4167) < 32 && y.abs_diff(435) < 32,
+                    "interactive or out-of-bounds hit {x} {y}"
+                );
+                return Ok(());
+            }
+        }
+        ensure!(start.elapsed() < Duration::from_secs(3), "no header hit");
+        thread::sleep(Duration::from_millis(12));
+    }
+}

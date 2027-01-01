@@ -115,7 +115,10 @@ function makeInput(view, tools, beforeDispatch, popup) {
   );
   listenToPage(browser, (host, name, data, source) => {
     if (closed || host !== browser || host !== gBrowser.selectedBrowser) return;
-    if (name === "SignInField") {
+    if (name === "WindowGrip") {
+      if (source === browser.browsingContext.currentWindowGlobal)
+        emit({ WindowGrip: data });
+    } else if (name === "SignInField") {
       if (
         source === browser.browsingContext.currentWindowGlobal &&
         Number.isSafeInteger(data) &&

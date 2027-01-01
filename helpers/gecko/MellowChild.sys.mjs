@@ -549,6 +549,11 @@ export class MellowChild extends JSWindowActorChild {
       this.sendAsyncMessage("Paint");
       return;
     }
+    if (event.type === "mousedown") {
+      mellowWindowGrip(event, this.contentWindow, (x, y) => {
+        this.sendAsyncMessage("WindowGrip", { x, y });
+      });
+    }
     if (event.type === "mousedown" || event.type === "keydown") {
       // MozAfterPaint comes a whole frame after the page has sent its answer
       // to the compositor. Announce that first answer as soon as it is sent.

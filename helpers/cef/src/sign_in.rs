@@ -31,6 +31,20 @@ impl State {
             RETAINED if self.field.lock().unwrap().current.is_some() => return true,
             FIELD | RETAINED => frame.is_some_and(|f| f.is_valid() == 1 && f.is_main() == 1),
             BLUR => false,
+            edits::WINDOW_GRIP => {
+                if frame.is_some_and(|f| f.is_valid() == 1 && f.is_main() == 1)
+                    && let Some(args) = message.argument_list()
+                    && args.size() == 2
+                    && (0..=10000).contains(&args.int(0))
+                    && (0..=1000).contains(&args.int(1))
+                {
+                    self.emit(WebEvent::WindowGrip {
+                        x: args.int(0) as u16,
+                        y: args.int(1) as u16,
+                    });
+                }
+                return true;
+            }
             _ => return false,
         };
         self.focus_field(eligible);

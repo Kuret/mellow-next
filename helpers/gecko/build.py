@@ -199,6 +199,7 @@ def modules():
     body = "\n".join((HERE / name).read_text() for name in SCRIPTS)
     host = '(() => { "use strict";\n' + body + "\n})();\n"
     actors = {a: (HERE / a).read_bytes() for a in ACTORS}
+    actors["MellowChild.sys.mjs"] += b"\n" + (REPO / "crates/surface/src/window-grip.js").read_bytes()
     compare = HERE.parents[1] / "crates/compare/src"
     actors["MellowChild.sys.mjs"] += b"\nconst mellowWords = %b;\n%b" % (
         (compare / "words.json").read_bytes(),

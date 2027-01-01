@@ -348,6 +348,11 @@ pub enum WebEvent {
     },
     Hover(String),
     Cursor(Pointer),
+    /// A blank top-level hit at a physical press, in ten-thousandths of the viewport.
+    WindowGrip {
+        x: u16,
+        y: u16,
+    },
     Icon {
         url: String,
         width: u32,
@@ -406,6 +411,7 @@ impl WebEvent {
             | Self::Address { url, .. }
             | Self::Open { url, .. }
             | Self::Failure { url, .. } => web_url(url),
+            Self::WindowGrip { x, y } => *x <= 10000 && *y <= 1000,
             Self::Hover(url) | Self::Context { link: url, .. } => url.is_empty() || web_url(url),
             Self::Version(v) => {
                 v.len() <= 40

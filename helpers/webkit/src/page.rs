@@ -186,6 +186,31 @@ impl Page {
             .build();
         let manager = UserContentManager::new();
         let filtering = Filtering::install(blocking, &manager, out)?;
+        manager.connect_script_message_received(Some("windowGrip"), move |_, value| {
+            if value.is_number() {
+                let position = value.to_int32();
+                if (0..=10011000).contains(&position) {
+                    out.send(Event::WindowGrip {
+                        x: (position % 10001) as u16,
+                        y: (position / 10001) as u16,
+                    });
+                }
+            }
+        });
+        ensure!(manager.register_script_message_handler("windowGrip", Some(WORLD)));
+        manager.add_script(&UserScript::for_world(
+            concat!(
+                include_str!("../../../crates/surface/src/window-grip.js"),
+                r#"
+            addEventListener("mousedown", e=>mellowWindowGrip(e,window,(x,y)=>
+                window.webkit.messageHandlers.windowGrip.postMessage(y*10001+x)),true);"#
+            ),
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            WORLD,
+            &[],
+            &[],
+        ));
         manager.connect_script_message_received(Some("selection"), move |_, value| {
             if !value.is_string() {
                 return;
