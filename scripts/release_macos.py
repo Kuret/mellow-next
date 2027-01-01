@@ -150,6 +150,12 @@ def check_chromium(archive):
         archive.open(f"{nested}Frameworks/{name}.framework/Versions/A/{name}") as framework,
     ):
         CEF["check_parts"](desktop, helper, framework)
+    resources = f"{APP}/Contents/Resources/"
+    names = [
+        name.removeprefix(resources) for name in archive.namelist()
+        if name.startswith(resources + "blocking/") and not name.endswith("/")
+    ]
+    CEF["check_blocker"](names, lambda name: archive.open(resources + name))
 
 
 def check_stable(path, product, build, expected, root):

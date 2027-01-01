@@ -19,6 +19,7 @@ TRIAL = b"https://trial.invalid"
 PACKAGE = runpy.run_path(str(WINDOWS))
 WEB = PACKAGE["WEB"]
 CHROMIUM, PINS = cef_fixture.windows(PACKAGE)
+CHROMIUM |= cef_fixture.blocker()
 LINUX = cef_fixture.linux(runpy.run_path(str(SCRIPT.with_name("release_linux.py"))))
 VANILLA = WEB + b" desktop "
 DESKTOP = VANILLA + WEB + b"-ladybird-session-2 " + WEB + b"-ladybird-view-2"

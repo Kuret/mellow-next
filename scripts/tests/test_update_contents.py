@@ -136,7 +136,7 @@ class BrowserArchive(unittest.TestCase):
         for product, browser, path in (
             (
                 "windows-x64",
-                {"mellow-desktop.exe": web, "gecko/firefox.exe": b"gecko", **WINDOWS},
+                {"mellow-desktop.exe": web, "gecko/firefox.exe": b"gecko", **WINDOWS, **cef_fixture.blocker()},
                 "gecko/mellow-ubo.xpi",
             ),
             (
@@ -161,11 +161,13 @@ class BrowserArchive(unittest.TestCase):
             "gecko/firefox.exe": b"gecko",
             "gecko/mellow-ubo.xpi": self.blocker,
             **WINDOWS,
+            **cef_fixture.blocker(),
         }
         for change, error in (
             ({"cef-ubo/mellowcef.dll": b"patched"}, "two Chromium"),
             ({"cef/libcef.dll": b"another build"}, "minimal distribution"),
             ({"mellow-desktop.exe": b"earlier protocol"}, "Rebuild"),
+            ({"blocking/ublock/library.json": b"{}"}, "blocking/ublock/library.json"),
         ):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
                 examine("windows-x64", windows | change)

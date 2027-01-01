@@ -540,6 +540,10 @@ codesign --verify --deep --strict "$app"
 The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2/mac/en-US/) provides the Intel and Apple Silicon binaries. The [builder](../helpers/gecko/build.py) verifies the image against its pinned [SHA-512 digest](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA512SUMS) and stages a private renderer without the Firefox updater. Only Mellow Next registers for web links. The [inside-out signing order](https://developer.apple.com/library/archive/technotes/tn2206/_index.html) uses local ad hoc signatures. On an Apple Silicon Mac, the locally signed app passed the renderer checks and drew Chromium, Gecko and WebKit side by side. Distribution signing and notarization still need separate checks.
 
 
+### Filter lists in the packages
+
+Every package carries the folders `resources/lists` and `resources/ublock` of this checkout, with their licences. The [packaging scripts](../scripts/blocker_files.py) put them in `blocking` next to `mellow-desktop`, or in `Contents/Resources/blocking` of the Mac app. The Android app has the same files under `assets/blocking`. The release checks compare each file with the checkout and the scriptlet library with its pin.
+
 ### Move to a new CEF
 
 Chromium comes from [CEF](https://cef-builds.spotifycdn.com/index.html) through the [`cef` crate](https://crates.io/crates/cef). Two places name the version: `helpers/cef/Cargo.toml` and [`helpers/cef/sdk.json`](../helpers/cef/sdk.json). The scripts, the Windows helper and the [engine update workflow](UPDATES.md#which-chromium-to-follow) read it there. Wait until CEF has a **stable** build for Linux x64, Windows x64 and both Mac processors, and a release of the `cef` crate for that build. Then run this with the crate version:

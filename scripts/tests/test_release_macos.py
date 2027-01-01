@@ -8,7 +8,9 @@ from pathlib import Path
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_macos as mac
+from cef_fixture import blocker
 
 
 class MacRelease(unittest.TestCase):
@@ -41,6 +43,8 @@ class MacRelease(unittest.TestCase):
                 f"{prefix}{mac.CHROMIUM}/Contents/Frameworks/{name}.framework/Versions/A/{name}",
                 framework,
             )
+            for name, body in blocker().items():
+                archive.writestr(f"{prefix}Resources/{name}", body)
         return hashlib.sha256(self.archive.read_bytes()).hexdigest()
 
     def test_require_the_independently_recorded_digest_and_embedded_root(self):

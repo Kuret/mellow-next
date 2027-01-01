@@ -118,7 +118,7 @@ class WindowsZip(unittest.TestCase):
                 [
                     n
                     for n in archive.namelist()
-                    if not n.startswith(("cef/", "credits/"))
+                    if not n.startswith(("cef/", "credits/", "blocking/"))
                 ],
                 ["Mellow-Next.exe"],
             )
@@ -150,7 +150,7 @@ class WindowsZip(unittest.TestCase):
                 {
                     n
                     for n in archive.namelist()
-                    if not n.startswith(("cef/", "credits/"))
+                    if not n.startswith(("cef/", "credits/", "blocking/"))
                 },
                 {*windows["EXECUTABLES"], "Demo.cmd"},
             )

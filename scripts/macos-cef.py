@@ -135,6 +135,12 @@ def check_parts(desktop, helper, framework):
             raise ValueError(f"{name} isn’t from this build. Build the Mac app again.")
 
 
+def check_blocker(names, read):
+    """Check the filter lists in the resources. `read` opens a name."""
+    blocker = LINUX["blocker_files"]
+    blocker.check({name: blocker.digest(read(name)) for name in names})
+
+
 def check_app(app):
     contents = app / "Contents"
     nested = contents / "Helpers/mellowcef.app/Contents"
@@ -145,6 +151,12 @@ def check_app(app):
         framework.open("rb") as library,
     ):
         check_parts(desktop, helper, library)
+    resources = contents / "Resources"
+    names = [
+        path.relative_to(resources).as_posix()
+        for path in (resources / "blocking").rglob("*") if not path.is_dir()
+    ]
+    check_blocker(names, lambda name: (resources / name).open("rb"))
 
 
 if __name__ == "__main__":

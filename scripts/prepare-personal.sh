@@ -94,6 +94,7 @@ with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
     windows = runpy.run_path(sys.argv[3])
     try:
         windows["verify_chromium"](package, desktop)
+        windows["verify_blocker"](package)
     except ValueError as error:
         sys.exit(str(error))
     standalone(package.read("cef/mellowcef.dll"))
@@ -114,6 +115,11 @@ for apk in folder.glob("*.apk"):
         check(set(package.namelist()), apis)
         for api in apis:
             standalone(package.read(api))
+        if apk.name != "Mellow-Next-Checks.apk":
+            try:
+                windows["verify_apk_blocker"](package)
+            except ValueError as error:
+                sys.exit(str(error))
 
 linux = runpy.run_path(str(windows["ROOT"] / "scripts/release_linux.py"))
 chromium = linux["Chromium"]()

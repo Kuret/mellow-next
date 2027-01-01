@@ -10,7 +10,9 @@ from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_macos as mac
+from cef_fixture import blocker
 
 tools = runpy.run_path(str(SCRIPTS / "sign-macos.py"))
 TEAM = "TESTTEAM01"
@@ -62,6 +64,10 @@ class SignMac(unittest.TestCase):
         for path in ("MacOS/mellowcef", f"Frameworks/{name}.framework/Versions/A/{name}"):
             (self.cef / "Contents" / path).write_bytes(b" ".join(texts))
         self.desktop.write_bytes(b"MellowRelease/v1/stable/42/5\ntrust" + texts[0])
+        for name, body in blocker().items():
+            path = self.contents / "Resources" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
         addon = self.gecko / "Contents/Resources/mellow-ubo.xpi"
         addon.parent.mkdir(exist_ok=True)
         addon.write_bytes(b"")

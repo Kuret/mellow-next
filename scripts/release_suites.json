@@ -275,6 +275,8 @@
       "command": "python3 scripts/package-check.py {win} {tar}",
       "inputs": [
         "scripts/package-check.py",
+        "scripts/blocker_files.py",
+        "resources/*",
         "scripts/release_linux.py",
         "scripts/windows-zip.py",
         "scripts/windows-ladybird.py",
@@ -789,6 +791,7 @@
         "scripts/release_",
         "scripts/engine_updates.",
         "scripts/cef_sdk.py",
+        "scripts/blocker_files.py",
         "scripts/profile-upgrade-smoke.py",
         "scripts/package-check.py",
         ".github/workflows/engine-updates.yml",

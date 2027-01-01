@@ -23,6 +23,7 @@ contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Resources/Credits"
 cp artwork/lucide/LICENSE "$contents/Resources/Credits/lucide-license.txt"
 cp crates/address/data/adaway.txt crates/blocking/data/{NOTICE.txt,MPL-2.0.txt,easylist.txt.gz,easyprivacy.txt.gz} "$contents/Resources/Credits/"
+python3 scripts/blocker_files.py "$contents/Resources"
 cp target/release/mellow-{desktop,lab,relay} "$contents/MacOS/"
 cp artwork/Info.plist "$contents/Info.plist"
 if [[ ${MELLOW_WITH_WEBKIT:-0} != 1 && ${MELLOW_WITH_WEBKIT_TABS:-0} != 1 ]]; then

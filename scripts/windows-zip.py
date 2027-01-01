@@ -48,6 +48,7 @@ SHADERS = [
 
 
 DEMO = b'@echo off\r\n"%~dp0mellow-lab.exe" demo 2\r\nif errorlevel 1 pause\r\n'
+BLOCKER = runpy.run_path(str(ROOT / "scripts/blocker_files.py"))
 LADYBIRD = runpy.run_path(str(ROOT / "scripts/windows-ladybird.py"))
 
 
@@ -102,6 +103,26 @@ def verify_chromium(package, desktop, *, unsigned=True):
             )
 
 
+def verify_blocker(package):
+    BLOCKER["check"]({
+        name: BLOCKER["digest"](package.open(name)) for name in package.namelist()
+        if name.casefold().startswith("blocking/")
+    })
+
+
+def verify_apk_blocker(package):
+    """The Android app has the same files as assets, and its own Gecko blocker."""
+    names = package.namelist()
+    BLOCKER["check"]({
+        name.removeprefix("assets/"): BLOCKER["digest"](package.open(name))
+        for name in names if name.startswith("assets/blocking/")
+    })
+    if not any(name.startswith("assets/blocker/") for name in names):
+        raise ValueError("The Android app is missing its blocker for Gecko.")
+    if any(name.casefold().endswith(".xpi") for name in names):
+        raise ValueError("The Android app still contains a browser add-on.")
+
+
 def verify_shaders(desktop, folder):
     """Match the pinned GPUI D3D11 renderer's eight vertex + pixel programs."""
     executable = desktop.read_bytes()
@@ -142,6 +163,7 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, lady
         verify_ladybird(files["mellow-desktop.exe"].read_bytes(), files[name].read_bytes())
         files.update(LADYBIRD["package_files"](ladybird))
     files.update(credits())
+    files.update(BLOCKER["files"]())
     if gecko is not None:
         renderer = runpy.run_path(str(ROOT / "helpers/gecko/build.py"))
         files.update(renderer["package_files"]("windows", gecko))
@@ -167,6 +189,7 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, lady
             if corrupt:
                 raise ValueError(f"Damaged ZIP entry {corrupt}")
             verify_chromium(check, desktop)
+            verify_blocker(check)
         os.replace(archive, destination)
     print(destination)
 

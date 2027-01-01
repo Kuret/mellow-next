@@ -43,6 +43,7 @@ EXPECTED = {
     "Demo.cmd",
     *PACKAGE["EXECUTABLES"],
     *PACKAGE["credits"](),
+    *PACKAGE["BLOCKER"]["files"](),
     *CHROMIUM_FILES,
     *release_gecko.BUILDER["support_files"]("credits"),
     *(
@@ -91,6 +92,7 @@ def check_vendor(archive):
 
 def check_chromium(archive, *, unsigned=True):
     PACKAGE["verify_chromium"](archive, archive.read(DESKTOP), unsigned=unsigned)
+    PACKAGE["verify_blocker"](archive)
 
 
 def stage(archive, work, build, root, *, unsigned):

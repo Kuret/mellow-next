@@ -14,6 +14,7 @@ PACKAGE = runpy.run_path(str(Path(__file__).with_name("windows-zip.py")))
 try:
     with ZipFile(windows) as archive:
         PACKAGE["verify_chromium"](archive, archive.read("mellow-desktop.exe"))
+        PACKAGE["verify_blocker"](archive)
     print("Package check passed.", windows.name)
     release_linux.main(linux)
     print("Package check passed.", linux.name)

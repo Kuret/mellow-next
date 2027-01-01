@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Check that a Linux package has one Chromium: the pinned CEF and our helper.
+"""Check that a Linux package has one Chromium, the pinned CEF with our helper.
+
+It also has to carry the filter lists of this checkout.
 
 The library is stripped, so its digest differs from the one in the download.
 It does name its own version. File names show none of this.
@@ -10,6 +12,9 @@ import re
 import sys
 import tarfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import blocker_files
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = re.search(
@@ -63,11 +68,14 @@ class Chromium:
     def __init__(self):
         self.names = set()
         self.stale = set()
+        self.blocker = {}
 
     def read(self, name, stream):
         self.names.add(name)
         if name in PARTS and missing(stream, PARTS[name]):
             self.stale.add(name)
+        elif name.startswith(APP + "blocking/"):
+            self.blocker[name.removeprefix(APP)] = blocker_files.digest(stream)
 
     def check(self):
         if any(name.startswith(APP + "cef-ubo/") for name in self.names):
@@ -78,6 +86,7 @@ class Chromium:
             raise ValueError(
                 f"{min(self.stale)} isn’t from this build. Build the Linux package again."
             )
+        blocker_files.check(self.blocker)
 
 
 def main(path):
