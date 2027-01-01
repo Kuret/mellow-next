@@ -254,6 +254,13 @@ impl Browser {
                 self.tool("protect", glyph, state, Op::Menu(Panel::Protection), cx)
                     .size(px(23.)),
             );
+            if let Some(panel) = self.native_menu() {
+                row = row.child(
+                    self.tool("logins", "key-round", "1Password", Op::Menu(panel), cx)
+                        .debug_selector(|| "logins".into())
+                        .size(px(23.)),
+                );
+            }
         }
         let temporary = self.temporary_restart();
         if temporary {
@@ -1005,6 +1012,9 @@ impl Browser {
         let url = self.address(cx).id("essentials-target");
         rail = rail.child(self.destination(url, DropTarget::Essentials, String::new(), cx));
         rail = rail.child(self.scrolling_tabs(cx));
+        if let Some(question) = self.save_question(cx) {
+            rail = rail.child(question);
+        }
         if let Some(card) = self.download_card(cx) {
             rail = rail.child(card);
         }

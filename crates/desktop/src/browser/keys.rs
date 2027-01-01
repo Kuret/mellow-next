@@ -493,6 +493,7 @@ impl Browser {
                         panel,
                         Panel::Media(_)
                             | Panel::Passwords(_)
+                            | Panel::Logins(_)
                             | Panel::PasswordSettings(_)
                             | Panel::Keep(_)
                             | Panel::Destination(_)
@@ -531,7 +532,13 @@ impl Browser {
                 "l" | "k" => Some(Op::Sheet(Sheet::Go)),
                 "r" => Some(Op::Web(Web::Reload { fresh: shift })),
                 "b" => Some(Op::Compact),
-                "p" if shift && self.editing.is_none() => self.password_menu().map(Op::Menu),
+                "p" if shift && self.editing.is_none() => {
+                    if e.is_held {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    self.password_menu().map(Op::Menu)
+                }
                 "m" if shift && self.editing.is_none() => self
                     .media_panel()
                     .map(|state| Op::Menu(Panel::Media(state))),
@@ -628,8 +635,11 @@ impl Browser {
             match keyname {
                 // A held Enter must not open a visit from the page it turned to.
                 "enter"
-                    if e.is_held && matches!(sheet, Sheet::History | Sheet::PasswordAccount(_)) => {
-                }
+                    if e.is_held
+                        && matches!(
+                            sheet,
+                            Sheet::History | Sheet::LoginInput(_) | Sheet::PasswordAccount(_)
+                        ) => {}
                 "enter" => {
                     let op = if matches!(sheet, Sheet::Find) {
                         Op::FindNext(!shift)

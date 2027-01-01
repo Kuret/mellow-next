@@ -608,9 +608,11 @@ impl Browser {
             }
             let focused = shown.is_some()
                 && id == &self.active
-                && self.editing.is_none()
+                // Keep the selected form focused behind browser chrome. The
+                // menu/editor still owns all keyboard, pointer and IME input.
+                && matches!(self.editing, None | Some(Sheet::LoginInput(_)))
                 && self.switcher.is_none()
-                && self.menu.is_none()
+                && matches!(self.menu, None | Some((Panel::Logins(_), _)))
                 && self.gate.is_none()
                 && self.transfer.is_none()
                 && !self.importing

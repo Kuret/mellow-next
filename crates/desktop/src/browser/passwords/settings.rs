@@ -16,6 +16,7 @@ pub(in crate::browser) enum Setting {
     Remove(Id, Id),
     Access(String, Id, PasswordAccess),
     Suggestions(bool),
+    Forget,
     Include(String, String),
 }
 
@@ -76,13 +77,13 @@ impl Browser {
         let Ok(current) = self.core.password_settings(&self.sidebar.space_id) else {
             return (
                 "1Password".into(),
-                "Open an unlocked, encrypted profile to set up 1Password.".into(),
+                "Open and unlock an encrypted profile to set up 1Password.".into(),
             );
         };
         match *screen {
-            Settings => ("1Password".into(), "Fill and save logins with the 1Password app on this computer. Mellow Next keeps website hints on this device for this Space. Closing the panel clears login titles and usernames.".into()),
-            Space => ("1Password in this Space".into(), "Choose all accounts or select individual accounts below. Turn this off to disconnect this Space.".into()),
-            Exclusions => ("Never ask to save".into(), "Choose a site to allow save suggestions again in this Space.".into()),
+            Settings => ("1Password".into(), "Fill and save logins with the 1Password app on this device. Mellow Next stores website hints on this device for this Space. Closing the panel clears login titles and usernames.".into()),
+            Space => ("1Password in this Space".into(), "Choose all accounts or select individual accounts below. Turn this setting off to disconnect this Space.".into()),
+            Exclusions => ("Never ask to save".into(), "Choose a site to allow save suggestions for it again in this Space.".into()),
             Account(id, prior) | Remove(id, prior) => {
                 let Some(a) = account(&current,id,prior) else {
                     return ("Account changed".into(), "Open 1Password settings again.".into());
@@ -156,6 +157,12 @@ impl Browser {
                             .hint(current.exclusions.len().to_string()),
                     );
                 }
+                rows.push(
+                    Entry::new("x", "Forget now", Op::ConfigurePasswords(Setting::Forget))
+                        .note("Disconnect and clear this Space’s website hints")
+                        .spoken()
+                        .gap(),
+                );
                 rows.push(Entry::new(
                     "arrow-left",
                     "Back to Settings",
@@ -209,13 +216,15 @@ impl Browser {
                 );
                 for a in &current.accounts {
                     let checked =
-                        matches!(&current.access,PasswordAccess::Only(ids) if ids.contains(&a.id));
+                        matches!(&current.access, PasswordAccess::Only(ids) if ids.contains(&a.id));
                     rows.push(
                         Entry::new(
                             "key-round",
                             name(a),
                             set(allowed_only(&current.access, a.id)),
                         )
+                        .note("Selected accounts only")
+                        .spoken()
                         .switch(checked),
                     );
                 }
@@ -240,7 +249,8 @@ impl Browser {
     }
 
     pub(in crate::browser) fn configure_passwords(&mut self, setting: Setting, at: Pos) {
-        let space = &self.sidebar.space_id;
+        let space_owned = self.sidebar.space_id.clone();
+        let space = &space_owned;
         let Ok(current) = self.core.password_settings(space) else {
             return;
         };
@@ -257,6 +267,19 @@ impl Browser {
                 self.core.set_password_access(space, prior, access)
             }
             Setting::Suggestions(on) => self.core.set_password_suggestions(on),
+            Setting::Forget => {
+                self.stop_offers();
+                self.passwords.forget();
+                let mut result = Ok(());
+                for account in current
+                    .accounts
+                    .iter()
+                    .filter(|a| a.confirmed && current.allowed.contains(&a.id))
+                {
+                    result = result.and(self.core.clear_password_hints(space, account.id));
+                }
+                result
+            }
             Setting::Include(expected, key)
                 if &expected == space && current.exclusions.contains(&key) =>
             {

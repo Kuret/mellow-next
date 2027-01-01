@@ -199,9 +199,9 @@ impl Browser {
                         .filter(|e| matches!(e.op, Op::Menu(Panel::EngineChecks) | Op::Copy(_))),
                 )
                 .chain(
-                    self.items(&Panel::Protection)
-                        .into_iter()
-                        .filter(|e| matches!(e.op, Op::Menu(Panel::Passwords(_)))),
+                    self.items(&Panel::Protection).into_iter().filter(|e| {
+                        matches!(e.op, Op::Menu(Panel::Passwords(_) | Panel::Logins(_)))
+                    }),
                 )
                 .chain(self.recovered().into_iter().map(|(id, page)| {
                     Entry::new(
@@ -326,6 +326,11 @@ impl Browser {
             return;
         }
         let result = match kind {
+            Sheet::LoginInput(kind) => {
+                self.submit_login_input(kind, text, w);
+                cx.notify();
+                return;
+            }
             Sheet::PasswordAccount(prior) => {
                 self.submit_account(prior, text, w.mouse_position());
                 cx.notify();
@@ -586,6 +591,12 @@ impl Browser {
             Sheet::Go if self.preview.is_some() => ("eye", "Open in Preview"),
             Sheet::New | Sheet::Go => ("search", "Search or enter an address"),
             Sheet::History => ("history", "Search history"),
+            Sheet::LoginInput(passwords::InputKind::Search) => {
+                ("search", "Search by title or website")
+            }
+            Sheet::LoginInput(passwords::InputKind::Username) => {
+                ("key-round", "Username for the new login")
+            }
             Sheet::PasswordAccount(_) => ("key-round", "1Password account name"),
             Sheet::NewFolder | Sheet::Subfolder(_) | Sheet::Group(_) => {
                 ("folder-plus", "Name this folder")

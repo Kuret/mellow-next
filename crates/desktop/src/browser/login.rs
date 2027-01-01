@@ -41,6 +41,10 @@ impl Browser {
     }
 
     pub(super) fn password_menu(&self) -> Option<Panel> {
+        self.native_menu().or_else(|| self.manual_menu())
+    }
+
+    pub(super) fn manual_menu(&self) -> Option<Panel> {
         Some(Panel::Passwords(self.login_page()?.login_target()?))
     }
 

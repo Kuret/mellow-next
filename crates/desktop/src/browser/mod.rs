@@ -109,6 +109,7 @@ pub struct Browser {
     login: vault::Watch,
     releasing_media: bool,
     typing: Option<login::Typing>,
+    passwords: passwords::Passwords,
     gate: Option<vault::Gate>,
     parked: isolated::Parked,
     space_swipe: workspaces::Swipe,
@@ -263,6 +264,7 @@ impl Browser {
             shield: Default::default(),
             releasing_media: false,
             typing: None,
+            passwords: Default::default(),
             gate: None,
             parked: isolated::Parked::default(),
             space_swipe: Default::default(),
@@ -640,6 +642,7 @@ impl Browser {
     }
 
     fn drop_all(&mut self, cx: &mut Cx) {
+        self.forget_passwords();
         self.presentation.forget_panes();
         self.checks.cancel();
         self.cancel_drag |= cx.has_active_drag();
@@ -910,6 +913,7 @@ impl Browser {
             change |= self.sync_question();
             change |= self.sync_picker();
         }
+        change |= self.poll_passwords();
         if change {
             cx.notify();
         }
@@ -917,6 +921,7 @@ impl Browser {
             7
         } else if !subscribed
             || self.core.is_protected()
+            || self.passwords.busy()
             || self.edge.is_some()
             || self.outlet.is_some()
             || self.editing.is_some()
@@ -1059,6 +1064,7 @@ impl Browser {
         }
     }
     fn switch_space(&mut self, id: String, cx: &mut Cx) {
+        self.forget_passwords();
         self.selection.clear();
         self.history
             .insert(self.sidebar.space_id.clone(), self.active.clone());
@@ -1139,6 +1145,7 @@ impl Browser {
         }
     }
     fn dismiss(&mut self) {
+        self.dismiss_passwords();
         self.dismiss_media();
         self.visits.reset();
         self.switcher = None;

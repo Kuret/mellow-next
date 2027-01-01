@@ -217,6 +217,7 @@ impl Browser {
 
     fn change_partition(&mut self, mut other: Partition, cx: &mut Cx) {
         use std::mem::swap;
+        self.forget_passwords();
         self.forget_lock_review();
         self.blocker.forget();
         self.presentation.forget_panes();

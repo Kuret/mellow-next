@@ -1101,6 +1101,7 @@ impl Browser {
                 }
             }
             Media(state) => return state.entries(),
+            Logins(_) => return self.login_items(),
             Passwords(target) => {
                 v.push(Item::new("x", "Cancel", Op::Disabled).hint("Esc"));
                 v.push(Item::new(
@@ -1358,6 +1359,7 @@ impl Browser {
             #[cfg(any(windows, target_os = "linux"))]
             WebLinks(review) => review.header(),
             Media(state) => return state.header(),
+            Logins(_) => return self.login_header(),
             Passwords(target) => ("Password manager", login::help(&target.origin)),
             Sites => return self.site_header(),
             SiteInterval => return self.interval_header(),
@@ -1689,7 +1691,7 @@ impl Browser {
         let Some((panel, _)) = &self.menu else {
             return false;
         };
-        if matches!(panel, Media(_) | PasswordSettings(_)) {
+        if matches!(panel, Media(_) | PasswordSettings(_) | Logins(_)) {
             return false;
         }
         let entries = self.items(panel);
@@ -1725,6 +1727,7 @@ impl Browser {
             Page(link, ..) if !link.url.is_empty() => 330.,
             Protection | Destination(_) | LinkedEngines(..) | LinkedSetup(..)
             | LeaveTestPage(_) | ReturnToStart(_) | DiscardComparison(_) | ConfirmMirror => 336.,
+            Logins(_) => 410.,
             Media(_) | Passwords(_) | PasswordSettings(_) => 370.,
             #[cfg(any(windows, target_os = "linux"))]
             WebLinks(_) => 358.,
@@ -1735,7 +1738,8 @@ impl Browser {
         let view = window.viewport_size();
         let notes = matches!(
             panel,
-            PasswordSettings(_)
+            Logins(_)
+                | PasswordSettings(_)
                 | SavedTabs(_)
                 | Devices(_)
                 | ReviewEdits(_)
@@ -1757,7 +1761,7 @@ impl Browser {
             }
             + match panel {
                 Media(state) => origin_height(state.origin()),
-                Passwords(target) => origin_height(&target.origin),
+                Logins(target) | Passwords(target) => origin_height(&target.origin),
                 _ => 0.,
             }
             + origin
@@ -1784,10 +1788,18 @@ impl Browser {
         let mut menu = popup_card(p)
             .id("main-popup")
             // A warning or a choice about blocking is read out as a whole.
-            .when(blocking::explains(panel), |menu| {
-                menu.role(Role::Dialog)
-                    .aria_label(format!("{title}. {}", detail.replace('\n', " ")))
-            })
+            .when(
+                blocking::explains(panel) || matches!(panel, Logins(_) | PasswordSettings(_)),
+                |menu| {
+                    let title = if let Logins(target) = panel {
+                        format!("{title}. {}", target.origin)
+                    } else {
+                        title.clone()
+                    };
+                    menu.role(Role::Dialog)
+                        .aria_label(format!("{title}. {}", detail.replace('\n', " ")))
+                },
+            )
             .track_scroll(&self.choice_scroll)
             .occlude()
             .absolute()
@@ -1868,7 +1880,9 @@ impl Browser {
                 header = header.child(div().mx(px(7.)).my(px(4.)).h(px(1.)).bg(p.line));
             }
             Media(state) => header = header.child(origin_row(state.origin(), p)),
-            Passwords(target) => header = header.child(origin_row(&target.origin, p)),
+            Logins(target) | Passwords(target) => {
+                header = header.child(origin_row(&target.origin, p))
+            }
             _ => {}
         }
         if !detail.is_empty() {
@@ -1899,9 +1913,17 @@ impl Browser {
             if item.line {
                 menu = menu.child(div().flex_none().mx(px(7.)).my(px(5.)).h(px(1.)).bg(p.line));
             }
+            // Keep a press bound to the same action if another login
+            // arrives between mouse down and mouse up.
+            let element_id = match &item.op {
+                Op::Password(screen, action) => {
+                    ElementId::from(SharedString::from(format!("login-{screen}-{action:?}")))
+                }
+                _ => ElementId::from(("menu", i)),
+            };
             menu = menu.child(
                 hbox()
-                    .id(("menu", i))
+                    .id(element_id)
                     .w_full()
                     .h(px(row_height))
                     .flex_none()

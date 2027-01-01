@@ -133,6 +133,7 @@ impl Browser {
     }
 
     pub(super) fn lock_session(&mut self, cx: &mut Cx) {
+        self.forget_passwords();
         self.release_gate(cx);
         self.expire_partitions(true, cx);
         cx.notify();
@@ -159,6 +160,7 @@ impl Browser {
             if let Some(main) = this.ordinary_core() {
                 let _ = main.lock_protected_spaces();
             }
+            this.forget_passwords();
             this.end_comparison(cx);
             this.release_gate(cx);
             this.dismiss_transfer();
@@ -176,6 +178,7 @@ impl Browser {
 
     fn deactivate(&mut self, window: &mut Window, cx: &mut Cx) {
         cx.stop_active_drag(window);
+        self.pause_passwords();
         self.pause_comparison();
         if let Some(page) = self.page_mut() {
             page.decline_capture();

@@ -5,6 +5,7 @@ use super::{Entry, Op, Panel};
 #[derive(Debug, PartialEq)]
 enum Key {
     Submit,
+    Login(u64, super::passwords::Action),
     Tab(String),
     Partner(String, String),
     Address(String),
@@ -16,6 +17,7 @@ impl Key {
     fn of(entry: &Entry) -> Self {
         match &entry.op {
             Op::Submit => Self::Submit,
+            Op::Password(screen, action) => Self::Login(*screen, *action),
             // Titles, folders and Spaces can change without changing the tab.
             Op::Switch(_, id) | Op::Select(id) => Self::Tab(id.clone()),
             Op::Split(_, pick, _) => Self::Partner(pick.id.clone(), pick.position_id.clone()),

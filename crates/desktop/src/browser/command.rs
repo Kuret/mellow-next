@@ -15,6 +15,7 @@ pub(super) enum Sheet {
     Find,
     /// The address of a filter list.
     AddList,
+    LoginInput(passwords::InputKind),
     PasswordAccount(Option<(mellow_model::Id, mellow_model::Id)>),
     /// The owner’s own filter rules, as text.
     Rules,
@@ -23,6 +24,7 @@ pub(super) enum Sheet {
 pub(super) enum Panel {
     App,
     Settings,
+    Logins(mellow_desktop::page::LoginTarget),
     PasswordSettings(passwords::Screen),
     #[cfg(any(windows, target_os = "linux"))]
     Acceleration(bool),
@@ -101,6 +103,8 @@ pub(super) enum Op {
     StartChecks,
     CancelChecks,
     SignIn(mellow_desktop::page::LoginTarget),
+    Password(u64, passwords::Action),
+    SaveOffer(u64, u64, passwords::Answer),
     ConfigurePasswords(passwords::Setting),
     #[cfg(any(windows, target_os = "linux"))]
     ConfigureLinks(web_links::Action),
@@ -501,6 +505,24 @@ impl Browser {
         self.focus.focus(w, cx);
         self.cancel_question();
         self.cancel_picker();
+        if let Op::SaveOffer(generation, ticket, answer) = op {
+            cx.stop_propagation();
+            self.answer_offer(generation, ticket, answer, w, cx);
+            cx.notify();
+            return;
+        }
+        if let Op::Password(screen, action) = op {
+            cx.stop_propagation();
+            self.login_action(screen, action, w, cx);
+            cx.notify();
+            return;
+        }
+        if !matches!(op, Op::Submit) {
+            self.dismiss_passwords();
+            if matches!(self.editing, Some(Sheet::LoginInput(_))) {
+                self.dismiss();
+            }
+        }
         let row = self
             .menu
             .as_ref()
@@ -605,6 +627,8 @@ impl Browser {
                 self.preview_reload(self.url(), cx);
             }
             Op::Sheet(kind) => self.show_editor(kind, w, cx),
+            Op::Password(..) | Op::SaveOffer(..) => unreachable!(),
+            Op::Menu(Panel::Logins(anchor)) => self.open_logins(anchor, at, cx),
             Op::Menu(panel) => {
                 // “Move to…” continues the gesture that opened the tab's menu.
                 let same = matches!(&panel, Panel::Tab(id) | Panel::Move(id)
