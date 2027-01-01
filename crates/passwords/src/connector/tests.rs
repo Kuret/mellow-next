@@ -223,3 +223,34 @@ fn go_transcript() {
     }
     assert!(input.is_empty());
 }
+
+#[test]
+fn rejects_stale_pages_and_wrong_site_matches() {
+    let page = r#"{"id":4,"op":"page","data":{"items":[{"reference":{"vault":"a","item":"b","snapshot":4},"title":"A","vault_label":"A","sites":[{"origin":"https://login.example.test","behavior":"exact"}]}],"next":null}}"#;
+    for msg in [
+        page.replace("login.example.test", "unrelated.test"),
+        page.replace("exact", "never"),
+        page.replace(r#""snapshot":4"#, r#""snapshot":5"#),
+        page.replace("https:", "http:"),
+        page.replace("login.example.test", "login.example.test/private"),
+    ] {
+        let mut c = session(reply(&msg));
+        assert_eq!(c.matches(&dest(), 0), Err(Error::Protocol));
+        assert_eq!(c.names(&[item()]), Err(Error::Stale));
+    }
+}
+
+#[test]
+fn permission_refusal_purges_snapshots_and_unknown_errors_are_private() {
+    for (reason, expected) in [
+        ("locked", Error::Locked),
+        ("denied", Error::Denied),
+        ("raw-private", Error::Protocol),
+    ] {
+        let mut c = session(reply(&format!(
+            r#"{{"id":4,"op":"error","data":"{reason}"}}"#
+        )));
+        assert_eq!(c.names(&[item()]), Err(expected));
+        assert_eq!(c.names(&[item()]), Err(Error::Stale));
+    }
+}

@@ -35,15 +35,11 @@ fn text(s: &str, limit: usize) -> bool {
 }
 
 fn origin(s: &str) -> bool {
-    s.len() <= 512
-        && s.starts_with("https://")
-        && url::Url::parse(s).is_ok_and(|u| u.origin().ascii_serialization() == s)
+    s.len() <= 512 && crate::policy::destination(s).is_some_and(|d| d.origin == s)
 }
+
 fn destination(d: &Destination) -> bool {
-    origin(&d.origin)
-        && d.domain
-            .as_deref()
-            .is_none_or(|s| !s.is_empty() && s.len() <= 253 && s.is_ascii())
+    d.origin.len() <= 512 && crate::policy::destination(&d.origin).as_ref() == Some(d)
 }
 
 impl Client {
@@ -246,11 +242,20 @@ impl Client {
         if !destination(dest) {
             return Err(Error::Invalid);
         }
-        self.page(
+        let page = self.page(
             "match",
             serde_json::json!({"destination":dest,"cursor":cursor}),
             cursor,
-        )
+        )?;
+        if page
+            .items
+            .iter()
+            .any(|item| !item.sites.iter().any(|s| crate::policy::matches(s, dest)))
+        {
+            self.close();
+            return Err(Error::Protocol);
+        }
+        Ok(page)
     }
 
     pub fn search(&mut self, query: &str, cursor: u64) -> Result<Page, Error> {
@@ -306,14 +311,26 @@ impl Client {
         {
             return Err(Error::Invalid);
         }
-        let result=self.run(Phase::Connected,|w|{
-            w.send("get",serde_json::json!({"item":item,"destination":dest,"roles":roles,"fill_once":fill_once}),None)?;
-            let mut values=Vec::new();
-            for &role in roles{
-                let value=w.value(role).map_err(|e|if values.is_empty(){e}else{Error::Protocol})?;
-                values.push((role,value));
+        let result = self.run(Phase::Connected, |w| {
+            let request = serde_json::json!({
+                "item": item,
+                "destination": dest,
+                "roles": roles,
+                "fill_once": fill_once,
+            });
+            w.send("get", request, None)?;
+            let mut values = Vec::new();
+            for &role in roles {
+                let value = w.value(role).map_err(|e| {
+                    if values.is_empty() {
+                        e
+                    } else {
+                        Error::Protocol
+                    }
+                })?;
+                values.push((role, value));
             }
-            w.ok().map_err(|_|Error::Protocol)?;
+            w.ok().map_err(|_| Error::Protocol)?;
             Ok(values)
         });
         if matches!(result, Err(Error::Stale)) {
