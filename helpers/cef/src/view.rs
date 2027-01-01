@@ -10,6 +10,7 @@ pub(super) struct View {
     #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
     blocker: ubo::Guard,
     tools: inspector::Dock,
+    scheme: scheme::Override,
     inspectable: bool,
     closing: bool,
     muted: bool,
@@ -92,6 +93,8 @@ impl View {
             .host()
             .context("CEF did not create a browser host.")?;
         host.set_focus(1);
+        let mut scheme = scheme::Override::default();
+        scheme.follow(&host);
 
         let inspectable = web && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
         #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
@@ -104,11 +107,18 @@ impl View {
             host,
             seat: input::Seat::default(),
             tools: inspector::Dock::default(),
+            scheme,
             inspectable,
             closing: false,
             muted: false,
             hidden: false,
         })
+    }
+
+    pub fn recolor(&mut self) {
+        if !self.closing && !self.closed() {
+            self.scheme.follow(&self.host);
+        }
     }
 
     pub fn closed(&self) -> bool {
@@ -364,6 +374,10 @@ impl View {
                         host.invalidate(PaintElementType::VIEW);
                     }
                 }
+            }
+            Control::ColorScheme(value) => {
+                scheme::set(value);
+                self.recolor();
             }
             Control::Close => self.close(),
         }

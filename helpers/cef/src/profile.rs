@@ -219,6 +219,12 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
             Ok(ProfileCommand::Received(_)) => unreachable!("receipt forwarded by frame reader"),
             #[cfg(target_os = "linux")]
             Ok(ProfileCommand::SettleInput(_)) => break, // Only valid for WebKitGTK.
+            Ok(ProfileCommand::ColorScheme(value)) => {
+                scheme::set(value);
+                for view in views.values_mut() {
+                    view.recolor();
+                }
+            }
             Ok(ProfileCommand::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }

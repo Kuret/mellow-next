@@ -187,6 +187,20 @@ wrap_render_process_handler! {
     }
 }
 
+/// Fix the native theme before Chromium reads the system's own. This never
+/// turns on the separate feature that darkens pages without dark styles.
+fn start_scheme(kind: Option<&CefString>, line: Option<&mut CommandLine>) {
+    if kind.is_none_or(|kind| kind.to_string().is_empty())
+        && let Some(line) = line
+    {
+        let name = match mellow_surface::ColorScheme::from_env().unwrap_or_default() {
+            mellow_surface::ColorScheme::Light => "force-light-mode",
+            mellow_surface::ColorScheme::Dark => "force-dark-mode",
+        };
+        line.append_switch(Some(&CefString::from(name)));
+    }
+}
+
 pub(super) type Schedule = Option<std::sync::Arc<dyn Fn(i64) + Send + Sync>>;
 
 wrap_app! {
@@ -194,12 +208,14 @@ wrap_app! {
         schedule: Schedule,
     }
     impl App {
-        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         fn on_before_command_line_processing(
             &self,
             kind: Option<&CefString>,
             line: Option<&mut CommandLine>,
         ) {
+            let mut line = line;
+            start_scheme(kind, line.as_deref_mut());
+            #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
             super::ubo::configure(kind, line);
         }
         fn browser_process_handler(&self)->Option<BrowserProcessHandler>{Some(secondary::SinglePage::new(self.schedule.clone()))}

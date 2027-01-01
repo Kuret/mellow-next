@@ -58,6 +58,8 @@ mod profile;
 mod pump;
 #[path = "saved.rs"]
 mod saved;
+#[path = "scheme.rs"]
+mod scheme;
 #[path = "sign_in.rs"]
 mod sign_in;
 #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]

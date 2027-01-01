@@ -937,6 +937,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "rustix",
+ "serde_json",
  "sha2",
  "tempfile",
  "url",
