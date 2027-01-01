@@ -5,6 +5,10 @@ use mellow_blocking::{Flavor, Target};
 use mellow_filters::{InUse, Manager, Ready};
 use mellow_surface::{Overlay, ProfileCommand, ProfileReply, RulesUpdate};
 use std::sync::{OnceLock, atomic::AtomicU64};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU32 as SpaceKey,
+};
 
 struct Installed {
     manager: Arc<Manager>,
@@ -129,6 +133,19 @@ impl Default for Settings {
 }
 
 impl Settings {
+    // Ensure an accepted overlay fits even the largest WebKit envelope after
+    // a list refresh. A later update must never silently retain old settings.
+    pub fn validate(&self) -> Result<()> {
+        let packet = RulesUpdate {
+            generation: u64::MAX,
+            base: "0".repeat(64),
+            lists: (0..32).map(|i| format!("{i:064x}")).collect(),
+            overlay: self.overlay.clone(),
+        };
+        ensure!(packet.valid(), UNAVAILABLE);
+        Ok(())
+    }
+
     pub fn packet(&self, files: &Files) -> Result<RulesUpdate> {
         let mut overlay = self.overlay.clone();
         if let Some(on) = self.filtering {
@@ -259,6 +276,9 @@ struct Active {
     settings: Settings,
     files: Option<Files>,
     pending: Option<RulesUpdate>,
+    spaces: BTreeMap<SpaceKey, Settings>,
+    changed: BTreeSet<SpaceKey>,
+    retired: BTreeSet<SpaceKey>,
     published: u64,
     webkit: bool,
     // Any earlier document may still be using its mapping until helper exit.
@@ -275,9 +295,26 @@ impl Delivery {
             ..Default::default()
         }
     }
-    pub fn filtering(&self) -> Option<bool> {
-        self.inner.lock().unwrap().settings.filtering
+    pub fn update_space(&self, key: SpaceKey, settings: &Settings, opening: bool) -> bool {
+        let mut active = self.inner.lock().unwrap();
+        match active.spaces.get(&key) {
+            Some(current) if current.generation >= settings.generation => return false,
+            None if !opening => return false,
+            _ => {}
+        }
+        active.spaces.insert(key, settings.clone());
+        active.changed.insert(key);
+        true
     }
+
+    pub fn drop_space(&self, key: SpaceKey) {
+        let mut active = self.inner.lock().unwrap();
+        if active.spaces.remove(&key).is_some() {
+            active.changed.remove(&key);
+            active.retired.insert(key);
+        }
+    }
+
     pub fn set(&self, settings: Settings) {
         let mut active = self.inner.lock().unwrap();
         if let Some((ready, library)) = &settings.explicit
@@ -293,6 +330,7 @@ impl Delivery {
                 return;
             }
             active.files = Some(new);
+            active.changed = active.spaces.keys().copied().collect();
         }
         active.pending = active
             .files
@@ -300,8 +338,24 @@ impl Delivery {
             .and_then(|files| settings.packet(files).ok());
         active.settings = settings;
     }
-    pub fn next(&self) -> Option<RulesUpdate> {
-        self.inner.lock().unwrap().pending.take()
+    pub fn next(&self) -> Vec<ProfileCommand> {
+        let mut active = self.inner.lock().unwrap();
+        let mut batch: Vec<_> = std::mem::take(&mut active.retired)
+            .into_iter()
+            .map(ProfileCommand::DropSpace)
+            .collect();
+        if let Some(update) = active.pending.take() {
+            batch.push(ProfileCommand::Rules(update));
+        }
+        if active.files.is_some() {
+            for space in std::mem::take(&mut active.changed) {
+                let update = active.spaces[&space]
+                    .packet(active.files.as_ref().unwrap())
+                    .expect("validated policy with verified files");
+                batch.push(ProfileCommand::RulesFor { space, update });
+            }
+        }
+        batch
     }
     pub fn applied(&self, generation: u64) {
         self.status.applied.fetch_max(generation, Ordering::Release);
@@ -345,6 +399,10 @@ impl Delivery {
             active.previous.push(files);
         }
         active.pending = Some(packet);
+        for settings in active.spaces.values_mut() {
+            settings.generation = generation();
+        }
+        active.changed = active.spaces.keys().copied().collect();
         true
     }
     pub fn start(

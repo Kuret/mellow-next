@@ -41,6 +41,7 @@ pub use upload::{FileSelection, PreparedUpload, UploadTarget};
 
 #[derive(Default)]
 struct State {
+    view_rules_failed: AtomicBool,
     rules: Arc<rules::Status>,
     window: std::sync::OnceLock<std::task::Waker>,
     frame: Mutex<Option<Surface>>,
@@ -118,7 +119,7 @@ impl State {
             ..
         } = &event
         {
-            self.rules.unusable.store(true, Ordering::Release);
+            self.view_rules_failed.store(true, Ordering::Release);
         }
         if matches!(event, WebEvent::RendererProcess(_)) {
             return true;
@@ -648,7 +649,8 @@ impl PipeHost {
 
 impl Host for PipeHost {
     fn rules_unusable(&self) -> bool {
-        self.state.rules.unusable.load(Ordering::Acquire)
+        self.state.view_rules_failed.load(Ordering::Acquire)
+            || self.state.rules.unusable.load(Ordering::Acquire)
     }
     fn rules_fallback(&self) -> Option<crate::RulesFallback> {
         *self.state.rules.fallback.lock().unwrap()

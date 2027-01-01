@@ -5,12 +5,17 @@ use super::*;
 use mellow_sites::{Engine, Store};
 use mellow_surface::{ProfileCommand, ProfileReply, ViewId};
 use std::collections::BTreeMap;
+use std::num::NonZeroU32 as SpaceKey;
 
 const LIMIT: usize = 32;
 const SAVE_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct SiteData {
+    keyed: bool,
+    last_key: u32,
+    selected: Option<mellow_model::Id>,
+    spaces: BTreeMap<mellow_model::Id, (SpaceKey, rules::Settings)>,
     settings: rules::Settings,
     restricted: bool,
     /// The next view is a pane of a linked comparison.
@@ -27,6 +32,153 @@ pub struct SiteData {
 }
 
 impl SiteData {
+    /// Shared storage requires a named policy for every view, including panes
+    /// and popups. Only the opaque key reaches a helper.
+    pub fn keyed(saved: Option<Store>) -> Self {
+        Self {
+            keyed: true,
+            saved,
+            ..Self::default()
+        }
+    }
+
+    /// Register the Space before opening its first view. Updates reach all its
+    /// engines, including processes that are starting or draining. Each view
+    /// acknowledges on its own route and changes policy on its next navigation.
+    pub fn set_rules_for(
+        &mut self,
+        space: mellow_model::Id,
+        overlay: mellow_surface::Overlay,
+        filtering: Option<bool>,
+    ) -> Result<u64> {
+        ensure!(self.keyed, rules::UNAVAILABLE);
+        if let Some((_, current)) = self.spaces.get(&space)
+            && current.overlay == overlay
+            && current.filtering == filtering
+        {
+            return Ok(current.generation);
+        }
+        let settings = rules::Settings {
+            overlay,
+            filtering,
+            ..Default::default()
+        };
+        settings.validate()?;
+        let key = if let Some((key, _)) = self.spaces.get(&space) {
+            *key
+        } else {
+            ensure!(
+                self.spaces.len() < mellow_surface::MAX_SPACE_KEYS,
+                rules::UNAVAILABLE
+            );
+            self.last_key = self.last_key.checked_add(1).context(rules::UNAVAILABLE)?;
+            SpaceKey::new(self.last_key).unwrap()
+        };
+        let generation = settings.generation;
+        for pool in self.pools() {
+            if pool.hub.delivery.update_space(key, &settings, false) {
+                let _ = pool.wake.try_send(());
+            }
+        }
+        self.spaces.insert(space, (key, settings));
+        Ok(generation)
+    }
+
+    /// Scope only this synchronous open. The returned host retains its key
+    /// independently of focus, even if a different Space opens the next view.
+    pub fn in_space<T>(
+        &mut self,
+        space: mellow_model::Id,
+        open: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        ensure!(
+            self.keyed && self.spaces.contains_key(&space),
+            rules::UNAVAILABLE
+        );
+        let previous = self.selected.replace(space);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open(self)));
+        self.selected = previous;
+        match result {
+            Ok(value) => value,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    }
+
+    pub fn open_chromium_in(
+        &mut self,
+        space: mellow_model::Id,
+        chromium: &crate::Chromium,
+        url: String,
+        size: Size,
+    ) -> Result<Box<dyn Host>> {
+        self.in_space(space, |profile| profile.open_chromium(chromium, url, size))
+    }
+
+    pub fn gecko_in(
+        &mut self,
+        space: mellow_model::Id,
+        binary: PathBuf,
+        url: String,
+        size: Size,
+    ) -> Result<Box<dyn Host>> {
+        self.in_space(space, |profile| profile.gecko(binary, url, size))
+    }
+
+    pub fn compare_in(
+        &mut self,
+        space: mellow_model::Id,
+        engine: &str,
+        url: String,
+        size: Size,
+    ) -> Result<Box<dyn Host>> {
+        self.in_space(space, |profile| profile.compare(engine, url, size))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn webkit_in(
+        &mut self,
+        space: mellow_model::Id,
+        binary: PathBuf,
+        url: String,
+        size: Size,
+        shield: bool,
+    ) -> Result<Box<dyn Host>> {
+        self.in_space(space, |profile| profile.webkit(binary, url, size, shield))
+    }
+
+    #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+    pub fn ladybird_in(
+        &mut self,
+        space: mellow_model::Id,
+        binary: PathBuf,
+        url: String,
+        size: Size,
+    ) -> Result<Box<dyn Host>> {
+        self.in_space(space, |profile| profile.ladybird(binary, url, size))
+    }
+
+    /// Retire the key on Space deletion or close. A later registration of the
+    /// same Space receives a fresh number. Never recycle a number for this pool.
+    pub fn drop_space(&mut self, space: mellow_model::Id) {
+        let Some((key, _)) = self.spaces.remove(&space) else {
+            return;
+        };
+        for pool in self.pools() {
+            let mut routes = pool.hub.routes.lock().unwrap();
+            routes.retain(|_, route| {
+                if route.space != Some(key) {
+                    return true;
+                }
+                route.state.stop.store(true, Ordering::Release);
+                *route.state.error.lock().unwrap() = Some(rules::UNAVAILABLE.into());
+                route.state.notify_window();
+                false
+            });
+            pool.hub.delivery.drop_space(key);
+            let _ = pool.wake.try_send(());
+        }
+    }
+
     /// Fixture hook. Call before opening the first view. The receiver signals
     /// that the helper connected. Send () to release the first rules write.
     #[doc(hidden)]
@@ -43,13 +195,23 @@ impl SiteData {
     ///
     /// Each open view acknowledges the generation with RulesApplied. Initial
     /// opens do too. Unchanged settings reuse the generation without sending.
-    pub fn set_rules(&mut self, overlay: mellow_surface::Overlay, filtering: Option<bool>) -> u64 {
+    pub fn set_rules(
+        &mut self,
+        overlay: mellow_surface::Overlay,
+        filtering: Option<bool>,
+    ) -> Result<u64> {
+        ensure!(!self.keyed, rules::UNAVAILABLE);
         if self.settings.overlay == overlay && self.settings.filtering == filtering {
-            return self.settings.generation;
+            return Ok(self.settings.generation);
         }
-        self.settings.overlay = overlay;
-        self.settings.filtering = filtering;
-        self.publish()
+        let next = rules::Settings {
+            overlay,
+            filtering,
+            ..self.settings.clone()
+        };
+        next.validate()?;
+        self.settings = next;
+        Ok(self.publish())
     }
     fn publish(&mut self) -> u64 {
         self.settings.generation = rules::generation();
@@ -168,6 +330,7 @@ impl SiteData {
     #[must_use]
     pub fn retire(&mut self) -> Self {
         let retired = std::mem::take(self);
+        self.keyed = retired.keyed;
         for pool in retired.pools() {
             pool.stop();
         }
@@ -291,6 +454,12 @@ impl SiteData {
         backend: Backend,
     ) -> Result<Box<dyn Host>> {
         ensure!(web_url(&url), "This web address cannot open here.");
+        let named = if self.keyed {
+            let id = self.selected.context(rules::UNAVAILABLE)?;
+            Some(self.spaces.get(&id).context(rules::UNAVAILABLE)?)
+        } else {
+            None
+        };
         let linked = self.linking;
         self.draining.retain(Pool::running);
         let (slot, engine, shield) = match backend {
@@ -352,7 +521,7 @@ impl SiteData {
             )?);
         }
         let pool = slot.as_mut().unwrap();
-        Ok(Box::new(pool.open(url, size, shield, linked)?))
+        Ok(Box::new(pool.open(url, size, shield, linked, named)?))
     }
 }
 
@@ -372,6 +541,7 @@ enum Phase {
 }
 
 struct Route {
+    space: Option<SpaceKey>,
     linked: bool,
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
     file_fixture: Option<String>,
@@ -688,10 +858,10 @@ impl Hub {
     // At most one command for each tab on each pass. Never hold a lock
     // over a pipe or socket write. Opening IDs must be sent in order.
     fn next(&self) -> Vec<ProfileCommand> {
-        let mut batch = vec![];
-        if let Some(update) = self.delivery.next() {
-            batch.push(ProfileCommand::Rules(update));
-        }
+        // Open and DropSpace take these locks in the same order. No new
+        // route may appear between draining its RulesFor and sending Open.
+        let mut routes = self.routes.lock().unwrap();
+        let mut batch = self.delivery.next();
         #[cfg(target_os = "windows")]
         if let Some(graphics) = self.graphics.get()
             && let Some(number) = graphics.lock().unwrap().take_receipt()
@@ -702,7 +872,7 @@ impl Hub {
             batch.push(ProfileCommand::ColorScheme(scheme));
         }
         let mut earlier_pending = false;
-        self.routes.lock().unwrap().retain(|&id, route| {
+        routes.retain(|&id, route| {
             if let Some(first) = &mut route.open {
                 if route.state.stop.load(Ordering::Acquire) {
                     return false;
@@ -718,11 +888,12 @@ impl Hub {
                     Phase::Ready if !earlier_pending => {
                         let first = route.open.take().unwrap();
                         batch.push(ProfileCommand::Open {
-                            space: None,
+                            space: route.space,
                             id,
                             size: first.size,
                             shield: first.shield,
-                            filtering: self.delivery.filtering(),
+                            // The snapshot already contains the merged switch.
+                            filtering: None,
                             linked: first.linked,
                             url: first.url,
                         });
@@ -1038,7 +1209,7 @@ pub fn browse_webkit(binary: PathBuf, url: String, size: Size) -> Result<Box<dyn
         true,
         rules::Settings::default(),
     )?);
-    let mut host = pool.open(url, size, true, false)?;
+    let mut host = pool.open(url, size, true, false, None)?;
     host.owner = Some(pool);
     host.view = None;
     Ok(Box::new(host))
@@ -1133,7 +1304,14 @@ impl Pool {
         self.hub.stopping() || self.hub.retired.load(Ordering::Acquire) || !self.running()
     }
 
-    fn open(&mut self, url: String, size: Size, shield: bool, linked: bool) -> Result<PipeHost> {
+    fn open(
+        &mut self,
+        url: String,
+        size: Size,
+        shield: bool,
+        linked: bool,
+        named: Option<&(SpaceKey, rules::Settings)>,
+    ) -> Result<PipeHost> {
         let state = Arc::new(State {
             rules: self.hub.delivery.status.clone(),
             #[cfg(target_os = "linux")]
@@ -1161,9 +1339,13 @@ impl Pool {
         if let Some(check) = renderer::Check::for_page(self.engine, id, &url) {
             let _ = self.hub.renderer.set(check);
         }
+        if let Some((key, settings)) = named {
+            self.hub.delivery.update_space(*key, settings, true);
+        }
         routes.insert(
             id,
             Route {
+                space: named.map(|(key, _)| *key),
                 linked,
                 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
                 file_fixture: (self.hub.test_files
@@ -1549,6 +1731,46 @@ fn supervise(
 mod tests {
     use super::*;
     #[test]
+    fn keyed_profiles_require_a_live_space_even_in_release_builds() -> Result<()> {
+        let mut data = SiteData::keyed(None);
+        let id = mellow_model::Id::new_v4();
+        let open = |data: &mut SiteData| {
+            data.chromium(
+                "unused".into(),
+                "https://example.test/".into(),
+                Size::new(340, 280),
+                true,
+            )
+        };
+        assert!(data.set_rules(Default::default(), None).is_err());
+        assert!(data.in_space(id, open).is_err());
+        let generation = data.set_rules_for(id, Default::default(), Some(false))?;
+        assert_eq!(
+            generation,
+            data.set_rules_for(id, Default::default(), Some(false))?
+        );
+        assert!(open(&mut data).is_err());
+        assert!(!data.in_use());
+        data.in_space(id, |_| Ok(()))?;
+        assert!(open(&mut data).is_err());
+        let first = data.spaces[&id].0;
+        data.drop_space(id);
+        assert!(data.in_space(id, open).is_err());
+        data.set_rules_for(id, Default::default(), None)?;
+        assert_ne!(first, data.spaces[&id].0);
+        for _ in 1..mellow_surface::MAX_SPACE_KEYS {
+            data.set_rules_for(mellow_model::Id::new_v4(), Default::default(), None)?;
+        }
+        let other = mellow_model::Id::new_v4();
+        assert!(data.set_rules_for(other, Default::default(), None).is_err());
+        data.drop_space(id);
+        data.set_rules_for(other, Default::default(), None)?;
+        let _retired = data.retire();
+        assert!(open(&mut data).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn reopening_a_space_waits_for_the_previous_writer_on_its_worker() -> Result<()> {
         let home = tempfile::tempdir()?;
         let store = Store::reserve(home.path(), mellow_model::Id::new_v4())?;
@@ -1616,6 +1838,7 @@ mod tests {
         hub.routes.lock().unwrap().insert(
             id,
             Route {
+                space: None,
                 linked: false,
                 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
                 file_fixture: None,

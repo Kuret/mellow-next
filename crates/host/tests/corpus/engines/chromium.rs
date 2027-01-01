@@ -30,6 +30,16 @@ fn install(
     rules: &Rules,
     broken: Option<Option<&[u8]>>,
 ) -> Result<u64> {
+    profile.set_rules(rules.overlay.clone(), None)?;
+    install_base(profile, store, rules, broken)
+}
+
+fn install_base(
+    profile: &mut SiteData,
+    store: &Path,
+    rules: &Rules,
+    broken: Option<Option<&[u8]>>,
+) -> Result<u64> {
     let file = compile(TARGET, rules.sources)?;
     let sha256 = file
         .sha256
@@ -47,7 +57,6 @@ fn install(
     let library = std::env::var_os(mellow_surface::LIBRARY)
         .map(PathBuf::from)
         .unwrap_or(library);
-    profile.set_rules(rules.overlay.clone(), None);
     profile.set_compiled_rules(
         Ready {
             generation: 1,
@@ -126,4 +135,92 @@ impl Running for Page {
             .chromium(binary("MELLOW_CEF_OSR")?, url.into(), size(), true)?;
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "requires stock CEF"]
+fn ordinary_spaces_share_storage_without_sharing_policies() -> Result<()> {
+    use crate::fixtures::{finish, rules};
+    use mellow_host::{WebAction, WebEvent};
+    use mellow_model::Id;
+    use mellow_probe::blocking::{Limits, Site};
+
+    fn wait(host: &dyn Host, condition: impl Fn(&WebEvent) -> bool) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            if host.events().iter().any(&condition) {
+                return Ok(());
+            }
+            ensure!(host.error().is_none(), "{:?}", host.error());
+            ensure!(
+                start.elapsed() < Duration::from_secs(10),
+                "missing view event"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    let site = Site::shared();
+    let lists = site.lists();
+    let sources = lists.sources();
+    let limits = Limits::of("chromium").unwrap();
+    let store = tempfile::tempdir()?;
+    let mut profile = SiteData::keyed(None);
+    install_base(&mut profile, store.path(), &rules(&sources), None)?;
+    let (a, b) = (Id::new_v4(), Id::new_v4());
+    let on = profile.set_rules_for(b, Default::default(), Some(true))?;
+    let off = profile.set_rules_for(a, Default::default(), Some(false))?;
+    let browser = mellow_host::Chromium {
+        path: binary("MELLOW_CEF_OSR")?,
+    };
+    let background = site.open("frames");
+    let front = site.open("frames");
+    assert!(
+        profile
+            .open_chromium(&browser, front.url.clone(), size())
+            .is_err()
+    );
+    let mut second = profile.open_chromium_in(b, &browser, background.url.clone(), size())?;
+    let mut first = profile.open_chromium_in(a, &browser, front.url.clone(), size())?;
+    wait(&*second, |e| *e == WebEvent::RulesApplied(on))?;
+    wait(&*first, |e| *e == WebEvent::RulesApplied(off))?;
+    finish(site, &front, &mut *first, false, &limits)?;
+    site.check(&front, false, &limits)?;
+    finish(site, &background, &mut *second, true, &limits)?;
+    site.check(&background, true, &limits)?;
+    second.web(WebAction::Reload { fresh: true });
+    wait(
+        &*second,
+        |e| matches!(e, WebEvent::Filtering {enabled:true, blocked, ..} if *blocked >= 4),
+    )?;
+    let popup = site.open("popup");
+    second.web(WebAction::Load(popup.url.clone()));
+    finish(site, &popup, &mut *second, true, &limits)?;
+    site.check(&popup, true, &limits)?;
+    let changed = profile.set_rules_for(b, Default::default(), Some(false))?;
+    wait(&*second, |e| *e == WebEvent::RulesApplied(changed))?;
+    let next = site.open("frames");
+    second.web(WebAction::Load(next.url.clone()));
+    finish(site, &next, &mut *second, false, &limits)?;
+    site.check(&next, false, &limits)?;
+    assert!(!first.events().contains(&WebEvent::RulesApplied(changed)));
+    profile.drop_space(b);
+    assert!(
+        profile
+            .open_chromium_in(b, &browser, front.url.clone(), size())
+            .is_err()
+    );
+    first.web(WebAction::Reload { fresh: true });
+    wait(&*first, |e| {
+        matches!(
+            e,
+            WebEvent::Filtering {
+                enabled: false,
+                blocked: 0,
+                ..
+            }
+        )
+    })?;
+    assert!(!first.rules_unusable());
+    Ok(())
 }

@@ -43,7 +43,7 @@ fn install(space: &mut SiteData, rules: &Rules, file: Ready) -> Result<u64> {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/ublock/library.json")
         });
     space.set_compiled_rules(file, library)?;
-    Ok(space.set_rules(rules.overlay.clone(), None))
+    space.set_rules(rules.overlay.clone(), None)
 }
 
 fn start(
