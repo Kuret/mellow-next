@@ -122,8 +122,23 @@ fn private_permissions_never_copy_selectors_or_site_exclusions_across_streams() 
     let reopened = unlock(&root, &partition).unwrap();
     assert_eq!(reopened.password_settings("").unwrap().allowed, [id]);
     root.remove_password_account(id, revision).unwrap();
+    let replacement = root
+        .add_password_account(Some("Replacement".into()))
+        .unwrap();
     for child in [&isolated, &reopened] {
-        assert!(child.password_settings("").unwrap().allowed.is_empty());
+        let settings = child.password_settings("").unwrap();
+        assert!(settings.allowed.is_empty());
+        assert_eq!(settings.access, PasswordAccess::Off);
+        // The editor can immediately select another account without sending
+        // a removed ID back to the stream or widening to All.
+        child
+            .set_password_access(
+                "",
+                settings.revision,
+                PasswordAccess::Only([replacement].into()),
+            )
+            .unwrap();
+        assert_eq!(child.password_settings("").unwrap().allowed, [replacement]);
     }
     drop(root);
     assert!(isolated.password_settings("").is_err());

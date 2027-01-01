@@ -183,7 +183,7 @@ impl Session {
             shared.clone()
         };
         let settings = &own.spaces.get(&id).ok_or(LabError::Space)?.passwords;
-        let access = settings
+        let mut access = settings
             .access
             .value
             .clone()
@@ -192,6 +192,19 @@ impl Session {
             } else {
                 PasswordAccess::All
             });
+        // The child stream can retain references to retired accounts. Never
+        // offer them to the editor or send them back with a later selection.
+        if let PasswordAccess::Only(ids) = &mut access {
+            ids.retain(|id| {
+                shared
+                    .password_accounts
+                    .get(id)
+                    .is_some_and(|field| field.value.is_some())
+            });
+            if ids.is_empty() {
+                access = PasswordAccess::Off;
+            }
+        }
         let mut accounts = Vec::new();
         let mut allowed = Vec::new();
         for (&id, field) in &shared.password_accounts {
