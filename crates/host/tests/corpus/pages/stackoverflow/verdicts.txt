@@ -1,0 +1,4 @@
+12 block script https://stackoverflow.com/px.js?ch=1
+13 block script https://stackoverflow.com/px.js?ch=2
+39 replace:application/javascript:2808 script https://www.googletagmanager.com/gtag/js?id=x
+53 block fetch https://region1.google-analytics.com/g/collect?v=2&tid=x&gtm=x&_p=x&gcs=x&gcd=x&npa=1&dma_cps=x&dma=1&_eu=x&cid=x&frm=0&pscdl=denied&rcb=19&sr=x&uaa=x&uab=64&uafvl=x&uam=&uamb=0&uap=Linux&uapv=&uaw=0&ul=en-us&gaf=2&_s=1&tag_exp=x&sid=x&sct=1&seg=0&dl=x&dr=x&dt=x&en=page_view&_fv=1&_nsi=1&_ss=1&_ee=1&ep.requestid=x&ep.routename=x&ep.ads_blocked=false&tfd=990

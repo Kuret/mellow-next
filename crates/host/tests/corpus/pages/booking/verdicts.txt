@@ -1,0 +1,4 @@
+6 block script https://cdn.cookielaw.org/consent/x-x-x-x-x/OtAutoBlock.js
+19 block fetch https://sink.gw.booking.com/v1/sink
+20 block other https://sink.gw.booking.com/v1/sink
+40 block fetch https://x.edge.sdk.awswaf.com/x/x/telemetry

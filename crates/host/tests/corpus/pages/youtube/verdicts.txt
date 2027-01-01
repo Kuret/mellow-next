@@ -1,0 +1,2 @@
+53 block image https://www.youtube.com/generate_204?x
+81 block fetch https://www.youtube.com/youtubei/v1/log_event?alt=json

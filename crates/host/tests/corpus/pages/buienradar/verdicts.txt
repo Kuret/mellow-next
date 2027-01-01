@@ -1,0 +1,5 @@
+74 block fetch https://nmortlendpoint.2cnt.net/?vendor=snowplow&cs_fpid=x&c12=not_set
+78 block other https://sp.buienradar.nl/com.snowplowanalytics.snowplow/tp2
+79 block fetch https://sp.buienradar.nl/com.snowplowanalytics.snowplow/tp2
+87 block other https://c.dpgmedia.net/com.snowplowanalytics.snowplow/tp2
+88 block fetch https://c.dpgmedia.net/com.snowplowanalytics.snowplow/tp2

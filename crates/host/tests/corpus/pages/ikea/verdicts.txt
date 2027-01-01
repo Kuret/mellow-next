@@ -1,0 +1,1 @@
+318 block ping https://eu.x.com/web/v2/log?hasConsent=x&url=x&property=ikea_com_gb&environment=production&jurisdiction=gb&tenant=ikea_eu&dver=x&event_type=once_identities&ids=x&region=NL

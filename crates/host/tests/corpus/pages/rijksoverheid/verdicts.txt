@@ -1,0 +1,3 @@
+20 block script https://statistiek.rijksoverheid.nl/containers/x-x-x-x-x.js?use_secure_cookies
+21 block script https://statistiek.rijksoverheid.nl/ppms.js
+23 block ping https://statistiek.rijksoverheid.nl/ppms.php

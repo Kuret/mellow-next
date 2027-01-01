@@ -1,0 +1,3 @@
+193 block fetch https://r.stripe.com/0
+200 replace:application/javascript:2808 script https://www.googletagmanager.com/gtm.js?id=x
+205 block fetch https://r.stripe.com/b

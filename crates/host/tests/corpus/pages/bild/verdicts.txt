@@ -1,0 +1,5 @@
+4 block script https://html-load.com/sdk.js
+74 block fetch https://as.bild.de/id?d_visid_ver=x&d_fieldgroup=A&mcorgid=x&mid=x&d_coppa=true&ts=x
+83 block image https://as.bild.de/b/ss/axelspringerbild/1/JS-2.22.3/x
+93 block ping https://rusty-heartbeat.services.ps.axelspringer.de/
+101 replace:image/gif:43 image https://as.bild.de/b/ss/axelspringerbild/1/JS-2.22.3/x?AQB=1&ndh=1&pf=1&t=x&mid=x&ce=x&ns=axelspringer&cdp=2&pageName=x&g=x&cc=EUR&server=www.bild.de&c1=x&v1=x&c2=desktop&v2=desktop&c3=home&v3=home&c4=x&v4=x&v5=home&c29=false&c30=false&v37=Direct&c47=cmp_interactions&c48=click&c49=cm_layer_shown&v49=x&c59=Direct&v67=BILD.de&v71=x&v81=false&v82=false&v83=false&v84=false&v87=false&v170=cmp_interactions&v171=click&v172=cm_layer_shown&v212=false&pe=lnk_o&pev2=cmp_interactions&s=x&c=24&j=x&v=N&k=Y&bw=x&bh=900&mcorgid=x&lrt=39&AQE=1

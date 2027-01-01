@@ -1,0 +1,2 @@
+27 block fetch https://developer.mozilla.org/pong/get
+29 block ping https://developer.mozilla.org/pong/viewed?code=x&version=2

@@ -1,0 +1,5 @@
+20 block fetch https://cmp.lemonde.fr/html/lemonde/wall.html?css=x
+44 block frame https://eus.rubiconproject.com/account/19358.html
+51 block other https://cmp.lemonde.fr/api/impression
+52 block fetch https://cmp.lemonde.fr/api/impression
+53 block fetch https://cdn.amplitude.com/libs/amplitude-4.2.1-min.gz.js

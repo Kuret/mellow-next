@@ -1,0 +1,7 @@
+22 block script https://cp.chip.de/now.js
+24 block script https://a.bf-ad.net/adengine/chip/adengine.js
+29 block script https://app.varify.io/varify.js
+30 block script https://assets.sp.chip.de/3.23.0/emitter.js
+42 block other https://sp.chip.de/com.snowplowanalytics.snowplow/tp2
+43 block fetch https://sp.chip.de/com.snowplowanalytics.snowplow/tp2
+53 replace:application/javascript:4275 script https://securepubads.g.doubleclick.net/tag/js/gpt.js
