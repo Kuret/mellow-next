@@ -11,7 +11,7 @@ impl Browser {
             Stage::Browse => {
                 if let Some(vault) = &list.matching_vault {
                     detail.push(format!("Possible match · {}", label(vault)));
-                } else if view.hint
+                } else if !view.hints.is_empty()
                     && list.rows.is_empty()
                     && !list.complete()
                     && list.query.is_none()
@@ -33,6 +33,13 @@ impl Browser {
                     } else {
                         format!("No logins for {}", view.dest.origin)
                     });
+                }
+                if list.accounts.len() > 1
+                    && !list.busy()
+                    && list.accounts.iter().all(|a| !a.opened)
+                    && view.offer.is_none()
+                {
+                    detail.push("Choose an account to see its current logins. Mellow Next checks the live login before filling.".into());
                 }
                 if list.accounts.iter().any(|a| !a.opened) {
                     detail.push("Approving a request gives Mellow Next temporary access to your entire account. Check the app and account shown in the 1Password prompt.".into());
@@ -218,11 +225,35 @@ impl Browser {
                 if !list.busy() {
                     for account in &list.accounts {
                         if !account.opened {
-                            rows.push(Entry::new(
-                                "key-round",
-                                format!("Connect {}", account.name),
-                                op(Action::Connect(account.id)),
-                            ));
+                            let hints = view
+                                .hints
+                                .get(&account.id)
+                                .filter(|_| list.query.is_none() && account.problem.is_none());
+                            let connect = format!("Connect {}", account.name);
+                            if let Some(names) = hints.filter(|names| !names.is_empty()) {
+                                for (index, name) in names.iter().enumerate() {
+                                    rows.push(
+                                        Entry::new(
+                                            "key-round",
+                                            label(name),
+                                            op(Action::Remembered(account.id, index)),
+                                        )
+                                        .note(connect.clone())
+                                        .spoken(),
+                                    );
+                                }
+                            } else {
+                                let row = Entry::new(
+                                    "key-round",
+                                    connect,
+                                    op(Action::Connect(account.id)),
+                                );
+                                rows.push(if hints.is_some() {
+                                    row.note("Possible match for this site").spoken()
+                                } else {
+                                    row
+                                });
+                            }
                         } else if let Some(cursor) = account.next {
                             rows.push(Entry::new(
                                 "plus",

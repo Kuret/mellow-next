@@ -56,6 +56,7 @@ pub(super) struct List {
     pub rows: Vec<Login>,
     pub query: Option<String>,
     pub matching_vault: Option<String>,
+    pub preferred: Option<(Id, String)>,
     pub queue: VecDeque<(Id, Read)>,
     pub reading: Option<(u64, Id, Read)>,
     sequence: u64,
@@ -111,6 +112,7 @@ impl List {
         self.rows.clear();
         self.matching_vault = None;
         self.query = query;
+        self.preferred = None;
         let waiting: Vec<_> = self
             .queue
             .drain(..)
@@ -185,6 +187,12 @@ impl List {
                     {
                         row.username = name;
                     }
+                }
+                if let Some((account, name)) = &self.preferred
+                    && *account == id
+                {
+                    self.rows
+                        .sort_by_key(|r| !(r.account == id && r.username.as_ref() == Some(name)));
                 }
             }
             (Read::Names(_), _) => {

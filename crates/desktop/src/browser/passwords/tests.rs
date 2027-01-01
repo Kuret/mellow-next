@@ -53,8 +53,15 @@ impl Worker {
     pub fn installed() -> bool {
         !MISSING.get()
     }
-    pub fn hint(_: &Session, _: &str, _: Id, _: &str) -> bool {
-        false
+    pub fn cached(session: &Session, space: &str, _: Id, _: &str) -> (bool, Vec<String>) {
+        if session
+            .password_settings(space)
+            .is_ok_and(|s| s.cache == mellow_session::PasswordCache::Usernames)
+        {
+            (true, vec!["old name".into()])
+        } else {
+            (false, vec![])
+        }
     }
     pub fn dismiss(&mut self) {
         self.pending = None;
@@ -1621,4 +1628,48 @@ fn the_cache_chooser_changes_the_device_preference_and_clears_the_worker() {
             assert!(!this.passwords.worker.opened);
         }
     })
+}
+
+#[test]
+fn a_remembered_name_can_only_open_its_own_account() {
+    let mut app = WindowTest::new();
+    app.setup();
+    let chosen = app.edit(|this, _, _| {
+        let id = this.core.add_password_account(Some("Work".into())).unwrap();
+        let settings = this.core.password_settings(&this.sidebar.space_id).unwrap();
+        for a in settings.accounts {
+            this.core
+                .confirm_password_account(a.id, a.revision)
+                .unwrap();
+        }
+        this.core
+            .set_password_cache(mellow_session::PasswordCache::Usernames)
+            .unwrap();
+        this.passwords.worker.matched = true;
+        id
+    });
+    app.settle();
+    app.keys("ctrl-shift-p");
+    app.edit(move |this, _, _| {
+        assert!(this.passwords.worker.calls.is_empty());
+        let rows = this.login_items();
+        assert_eq!(
+            rows.iter().filter(|e| e.label.contains("old name")).count(),
+            2
+        );
+        assert!(rows.iter().any(
+            |e| matches!(e.op,super::Op::Password(_, Action::Remembered(id, 0)) if id == chosen)
+        ));
+    });
+    app.act(Action::Remembered(chosen, 0));
+    app.edit(move |this, _, _| {
+        assert_eq!(this.passwords.worker.requested, [chosen]);
+        assert_eq!(this.passwords.worker.calls, ["open", "name"]);
+        assert!(
+            this.login_items()
+                .iter()
+                .any(|e| e.note.contains("synthetic user"))
+        );
+    });
+    assert!(app.page.filled.lock().unwrap().is_empty());
 }

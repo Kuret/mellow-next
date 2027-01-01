@@ -51,6 +51,7 @@ const NO_FIELD: &str = "Select a sign-in field and try again. You can also use s
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Action {
     Connect(Id),
+    Remembered(Id, usize),
     Refresh,
     More(Id, u64),
     Search,
@@ -76,6 +77,7 @@ impl Action {
                 | Self::Matches
                 | Self::Refresh
                 | Self::Connect(_)
+                | Self::Remembered(..)
                 | Self::More(..)
                 | Self::Back
         )
@@ -153,7 +155,7 @@ struct View {
     anchor: LoginTarget,
     dest: connector::Destination,
     at: Pos,
-    hint: bool,
+    hints: std::collections::BTreeMap<Id, Vec<String>>,
     caps: forms::Capabilities,
     watching: bool,
     focused: Option<Focused>,
@@ -441,26 +443,34 @@ impl Browser {
             .filter(|a| a.confirmed && settings.allowed.contains(&a.id))
             .map(|a| a.id)
             .collect();
-        if !accounts.is_empty() {
+        if !accounts.is_empty() && settings.cache != mellow_session::PasswordCache::Off {
             let session = Arc::downgrade(&self.core);
             let space = self.sidebar.space_id.clone();
             let origin = anchor.origin.clone();
             let task = cx.background_executor().spawn(async move {
-                accounts.into_iter().any(|id| {
-                    session
-                        .upgrade()
-                        .is_some_and(|session| Worker::hint(&session, &space, id, &origin))
-                })
+                let mut hits = std::collections::BTreeMap::new();
+                for id in accounts {
+                    let Some(session) = session.upgrade() else {
+                        break;
+                    };
+                    let (hit, names) = Worker::cached(&session, &space, id, &origin);
+                    if hit {
+                        hits.insert(id, names);
+                    }
+                }
+                hits
             });
             cx.spawn(async move |this, cx| {
-                if task.await {
+                let hits = task.await;
+                if !hits.is_empty() {
                     let _ = this.update(cx, |this, cx| {
                         if this.scope_current()
                             && let Some(view) = &mut this.passwords.panel
                             && view.generation == generation
                             && matches!(view.stage, Stage::Browse)
+                            && view.offer.is_none()
                         {
-                            view.hint = true;
+                            view.hints = hits;
                             cx.notify();
                         }
                     });
@@ -482,7 +492,7 @@ impl Browser {
             anchor: anchor.clone(),
             dest,
             at,
-            hint: false,
+            hints: Default::default(),
             caps: Default::default(),
             watching: false,
             focused: None,
@@ -909,6 +919,15 @@ impl Browser {
                 return;
             }
             Action::Connect(id) => self.connect_password_account(id),
+            Action::Remembered(id, index) => {
+                let Some(name) = view.hints.get(&id).and_then(|names| names.get(index)) else {
+                    return;
+                };
+                // A local name may be stale or duplicated. It can rank the
+                // live results, never request a value or choose a login.
+                view.list.preferred = Some((id, name.clone()));
+                self.connect_password_account(id);
+            }
             Action::Search | Action::Suggest => {
                 if action == Action::Suggest {
                     view.mode = Mode::Suggest;
