@@ -7,11 +7,25 @@
 ## Set up a computer
 
 1. In the 1Password desktop app, select your account or collection at the top of the sidebar. Under **Settings → Developer**, look for **Integrate with 1Password SDKs**. The integration needs this setting. Your organization may restrict it.
-2. In an unlocked, encrypted Mellow Next profile, open **Settings → 1Password → Add account…**. Enter the account name exactly as it appears in the 1Password sidebar. Add each account separately.
+2. In an unlocked, encrypted Mellow Next profile, open **Settings → 1Password**. Choose [**Find accounts…**](#find-accounts) or **Add account by name…**. If you add an account by name, enter the account name exactly as it appears in the 1Password sidebar. Add each account once, using either method.
 3. Choose **1Password in this Space** to limit which accounts the Space can use. Ordinary Spaces start with all accounts. Isolated and protected Spaces start with 1Password off.
 4. On an HTTPS sign-in page, open the key menu or press **Ctrl+Shift+P** (**⌘⇧P** on Mac). Check the website and port. Choose **Connect** for the account you want.
 
 **Approval gives temporary access to the entire account**, including every vault you can use. Check the app and account in each prompt. Cancel if either is unfamiliar or you didn’t request this access. Each account needs separate approval. After ten minutes without a request to 1Password, you may need to approve access again.
+
+### Find accounts
+
+**Find accounts…** needs [1Password CLI](https://www.1password.dev/cli/get-started). Mellow Next runs `op account list` only when you choose **Find accounts…** or **Find again**. The command lists the accounts on this device and doesn’t read your vaults. Choose an account, check its email address and sign-in address, then choose **Use this account on this device**.
+
+Mellow Next saves only the 1Password account ID, and the account appears under that ID in Settings. If you use sync, the ID syncs to your other devices in encrypted form, and each device asks you to choose **Use this account on this device**. The email address, the sign-in address and the accounts you didn’t choose aren’t saved.
+
+Mellow Next looks for 1Password CLI only in these locations:
+
+- **Linux** · `/usr/bin/op` or `/usr/local/bin/op`, owned by root
+- **Mac** · `/usr/local/bin/op` or `/opt/homebrew/bin/op`
+- **Windows** · `C:\Program Files\1Password CLI\op.exe`. A WinGet installation may be somewhere else.
+
+If 1Password CLI is installed somewhere else, or two people use the same 1Password account on this device, choose **Add account by name…**.
 
 ## Fill a login
 
@@ -46,7 +60,7 @@ To find matches, the helper reads vault names, login titles and websites. It req
 
 Mellow Next keeps protected website hints on this device, even after a restart. They stay until you clear them or disconnect the account. Someone using your unlocked browser may still see that a site has a possible match. A hint can be out of date and never authorizes a fill.
 
-If you use sync, account names, Space permissions and sites you excluded from save suggestions sync in encrypted form. Website hints stay on this device. Mellow Next doesn’t sync your login details. 1Password may collect usage and error information. Your organization may keep activity records.
+If you use sync, account names or IDs, Space permissions and sites you excluded from save suggestions sync in encrypted form. Website hints stay on this device. Mellow Next doesn’t sync your login details. 1Password may collect usage and error information. Your organization may keep activity records.
 
 ## Disconnect
 
