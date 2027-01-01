@@ -68,7 +68,7 @@ internal class Blocker(
         start()
     }
 
-    private fun start() {
+    internal fun start() {
         phase.value = GeckoProtection.Checking
         scope.launch {
             val started =

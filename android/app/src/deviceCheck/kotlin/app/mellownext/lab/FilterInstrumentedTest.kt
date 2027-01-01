@@ -535,8 +535,9 @@ class FilterInstrumentedTest {
         withTimeoutOrNull(40_000) { while (!installed()) delay(200) }
         controller.promptDelegate = null
         assumeTrue(installed())
-        // The same start as in a new process.
-        Blocker(app.blocker.runtime)
+        // Reuse the runtime's blocker. A second one would receive future
+        // connections after a crash while the app still waits on the first.
+        app.blocker.start()
         withTimeoutOrNull(20_000) { while (installed()) delay(100) }
         assertFalse(installed())
     }
