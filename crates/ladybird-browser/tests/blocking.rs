@@ -170,7 +170,9 @@ struct Folders {
 impl Folders {
     fn new() -> Result<Self> {
         let root = tempfile::tempdir()?;
-        let path = root.path().canonicalize()?;
+        // Match the host. canonicalize() adds a verbatim prefix on Windows
+        // that Ladybird rejects as a non-absolute --profile-path.
+        let path = std::path::absolute(root.path())?;
         let [home, shared, sites] = ["home", "blocking", "ladybird"].map(|name| path.join(name));
         for dir in [&home, &shared, &sites] {
             fs::create_dir(dir)?;
