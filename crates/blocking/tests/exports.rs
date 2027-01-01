@@ -81,3 +81,64 @@ fn ladybird_keeps_only_supported_resources_and_plain_styles() {
         "||one.test^$redirect=noop.js\n||two.test^$image\nshop.test##.ad\n||ads.test^\n"
     );
 }
+
+#[test]
+fn webkit_important_beats_a_list_exception_in_every_chunk() {
+    use std::fmt::Write;
+    let mut rules = String::from("||priority.test^$script,important\n");
+    for i in 0..40001 {
+        writeln!(rules, "||ad{i}.test^$image").unwrap();
+    }
+    let lists = webkit_lists(
+        WEBKIT,
+        &[
+            source(&rules),
+            Source {
+                id: "exception",
+                ..source("@@||priority.test^$script")
+            },
+        ],
+        "",
+    )
+    .unwrap();
+    assert!(lists.len() > 1);
+    for list in lists {
+        let json: Vec<Value> = serde_json::from_str(&list.json).unwrap();
+        assert!(json.len() <= 40000);
+        let matching: Vec<_> = json
+            .iter()
+            .filter(|rule| {
+                rule["trigger"]["url-filter"]
+                    .as_str()
+                    .unwrap()
+                    .contains("priority")
+            })
+            .map(|r| r["action"]["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(matching, ["ignore-previous-rules", "block"]);
+        assert_eq!(
+            json.last().unwrap()["trigger"]["load-context"][0],
+            "top-frame"
+        );
+    }
+}
+
+#[test]
+fn webkit_owner_overrides_still_win_over_a_list() {
+    let rules = "||priority.test^$script,important\n@@||ordinary.test^$script";
+    let lists = webkit_lists(
+        WEBKIT,
+        &[source(rules)],
+        "@@||priority.test^$script\n||ordinary.test^$script",
+    )
+    .unwrap();
+    let json: Vec<Value> = serde_json::from_str(&lists[0].json).unwrap();
+    for (name, expected) in [("priority", "ignore-previous-rules"), ("ordinary", "block")] {
+        let last = json
+            .iter()
+            .rev()
+            .find(|r| r["trigger"]["url-filter"].as_str().unwrap().contains(name))
+            .unwrap();
+        assert_eq!(last["action"]["type"], expected);
+    }
+}

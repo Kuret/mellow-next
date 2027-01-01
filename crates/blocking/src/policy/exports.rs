@@ -1,5 +1,9 @@
 use super::*;
-use adblock::{FilterSet, content_blocking::CbType};
+use adblock::{
+    content_blocking::{CbRuleEquivalent, CbType},
+    filters::network::NetworkFilterMask,
+    lists::parse_filters,
+};
 use files::{check_limits, push};
 use input::{Rule, scan};
 use serde_json::{Value, json};
@@ -88,7 +92,8 @@ pub fn ladybird_text(target: Target, sources: &[Source<'_>]) -> String {
 /// For isolated or protected Spaces pass empty sources and the Space's own
 /// overlay rules. Keep the result in memory. An empty result is valid when
 /// there are no convertible blocks. Each id is the SHA-256 of the UTF-8 JSON.
-/// Repeat all exceptions after blocks in every list of at most 40,000 entries.
+/// Repeat exceptions after ordinary blocks and before important blocks in
+/// every list of at most 40,000 entries. Apply the owner layer last.
 /// Omit method and document-only rules that would broaden during conversion.
 pub fn webkit_lists(
     target: Target,
@@ -99,17 +104,29 @@ pub fn webkit_lists(
         if rules.len() > 48 * 1024 || rules.lines().any(|l| l.len() > 4096) {
             return Err(CompileError::TooLarge(48 * 1024));
         }
-        let mut all = sources.to_vec();
-        all.push(Source {
+        let owner = Source {
             id: "owner",
             text: rules,
             trust: Trust::Standard,
             stop: false,
-        });
-        check_limits(&all)?;
-        let mut filters = FilterSet::new(true);
-        for source in all {
-            let mut network = String::new();
+        };
+        Layer::new(target, sources)?.split(Layer::new(target, &[owner])?)
+    })
+    .unwrap_or(Err(CompileError::Conversion))
+}
+
+#[derive(Default)]
+struct Layer {
+    blocks: Vec<String>,
+    exceptions: Vec<String>,
+    important: Vec<String>,
+}
+
+impl Layer {
+    fn new(target: Target, sources: &[Source<'_>]) -> Result<Self, CompileError> {
+        check_limits(sources)?;
+        let mut network = String::new();
+        for source in sources {
             scan(
                 &preprocess(source.text, target),
                 source.trust,
@@ -128,54 +145,110 @@ pub fn webkit_lists(
                     }
                 },
             );
-            filters.add_filter_list(network, Default::default());
+            if network.len() > input::TOTAL * 2 {
+                return Err(CompileError::TooLarge(input::TOTAL * 2));
+            }
         }
-        convert(filters)
-    })
-    .unwrap_or(Err(CompileError::Conversion))
-}
+        Self::parse(&network)
+    }
 
-fn convert(filters: FilterSet) -> Result<Vec<WebKitList>, CompileError> {
-    let (converted, _) = filters
-        .into_content_blocking()
-        .map_err(|_| CompileError::Conversion)?;
-    let mut blocks = Vec::new();
-    let mut exceptions = Vec::new();
-    for rule in converted {
-        let group = match rule.action.typ {
-            CbType::Block => &mut blocks,
-            CbType::IgnorePreviousRules => &mut exceptions,
-            _ => continue,
+    fn parse(network: &str) -> Result<Self, CompileError> {
+        // FilterSet::into_content_blocking loses the important bit. Use
+        // the same per-filter converter, retaining priority until splitting.
+        let (filters, _) = parse_filters(network.lines(), true, Default::default());
+        let disabled: std::collections::HashSet<_> = filters
+            .iter()
+            .filter(|f| f.is_badfilter())
+            .map(|f| f.get_id())
+            .collect();
+        let mut layer = Self::default();
+        for filter in filters {
+            if filter.is_badfilter() || disabled.contains(&filter.get_id()) {
+                continue;
+            }
+            let important = filter.mask.contains(NetworkFilterMask::IS_IMPORTANT);
+            let Ok(converted) = CbRuleEquivalent::try_from(filter) else {
+                continue;
+            };
+            for rule in converted {
+                let group = match rule.action.typ {
+                    CbType::Block if important => &mut layer.important,
+                    CbType::Block => &mut layer.blocks,
+                    CbType::IgnorePreviousRules => &mut layer.exceptions,
+                    _ => continue,
+                };
+                let mut value = serde_json::to_value(rule).map_err(|_| CompileError::Conversion)?;
+                if let Some(Value::Array(types)) = value["trigger"].get_mut("resource-type") {
+                    types.sort_unstable_by(|a, b| a.as_str().cmp(&b.as_str()));
+                }
+                group.push(serde_json::to_string(&value).map_err(|_| CompileError::Conversion)?);
+            }
+        }
+        Ok(layer)
+    }
+
+    fn split(self, owner: Self) -> Result<Vec<WebKitList>, CompileError> {
+        if self.blocks.is_empty()
+            && self.important.is_empty()
+            && owner.blocks.is_empty()
+            && owner.important.is_empty()
+        {
+            return Ok(Vec::new());
+        }
+        // WebKit's ignore-previous-rules clears only earlier actions in
+        // this list. The final top-frame exception must override both layers.
+        let mut tail = owner.blocks;
+        tail.extend(owner.exceptions);
+        tail.extend(owner.important);
+        tail.push(json!({
+            "trigger":{"url-filter":".*", "resource-type":["document"],"load-context":["top-frame"]},
+            "action":{"type":"ignore-previous-rules"}
+        }).to_string());
+        let capacity = MAX_ENTRIES.saturating_sub(self.exceptions.len() + tail.len());
+        let repeat = capacity.saturating_sub(self.important.len());
+        let mut result: Vec<WebKitList> = Vec::new();
+        let mut total = 0;
+        let mut emit = |ordinary: &[String], important: &[String]| {
+            let entries: Vec<_> = ordinary
+                .iter()
+                .chain(&self.exceptions)
+                .chain(important)
+                .chain(&tail)
+                .map(String::as_str)
+                .collect();
+            if entries.len() > MAX_ENTRIES || result.len() == MAX_LISTS {
+                return Err(CompileError::Conversion);
+            }
+            total += entries.iter().map(|s| s.len() + 1).sum::<usize>() + 1;
+            if total > 256 * 1024 * 1024 {
+                return Err(CompileError::TooLarge(256 * 1024 * 1024));
+            }
+            let json = format!("[{}]", entries.join(","));
+            let id = format!("{:x}", Sha256::digest(json.as_bytes()));
+            if !result.iter().any(|list| list.id == id) {
+                result.push(WebKitList { id, json });
+            }
+            Ok(())
         };
-        let mut value = serde_json::to_value(rule).map_err(|_| CompileError::Conversion)?;
-        // The converter uses a HashSet. Keep identifiers stable across builds.
-        if let Some(Value::Array(types)) = value["trigger"].get_mut("resource-type") {
-            types.sort_unstable_by(|a, b| a.as_str().cmp(&b.as_str()));
+        if self.blocks.is_empty() && self.important.len() <= capacity {
+            emit(&[], &self.important)?;
+        } else if repeat > 0 && self.blocks.len().div_ceil(repeat) <= MAX_LISTS {
+            for chunk in self.blocks.chunks(repeat) {
+                emit(chunk, &self.important)?;
+            }
+        } else {
+            // A large important-only list may itself span several chunks.
+            // A block in any list wins. Exceptions remain local to each.
+            if capacity == 0 {
+                return Err(CompileError::Conversion);
+            }
+            for chunk in self.blocks.chunks(capacity) {
+                emit(chunk, &[])?;
+            }
+            for chunk in self.important.chunks(capacity) {
+                emit(&[], chunk)?;
+            }
         }
-        group.push(serde_json::to_string(&value).map_err(|_| CompileError::Conversion)?);
+        Ok(result)
     }
-    if blocks.is_empty() {
-        return Ok(vec![]);
-    }
-    exceptions.push(json!({
-        "trigger":{"url-filter":".*", "resource-type":["document"],"load-context":["top-frame"]},
-        "action":{"type":"ignore-previous-rules"}
-    }).to_string());
-    let size = MAX_ENTRIES.saturating_sub(exceptions.len());
-    if size == 0 || blocks.len().div_ceil(size) > MAX_LISTS {
-        return Err(CompileError::Conversion);
-    }
-    let suffix = exceptions.join(",");
-    let mut result = Vec::new();
-    let mut total = 0;
-    for chunk in blocks.chunks(size) {
-        total += chunk.iter().map(|s| s.len() + 1).sum::<usize>() + suffix.len() + 2;
-        if total > 256 * 1024 * 1024 {
-            return Err(CompileError::TooLarge(256 * 1024 * 1024));
-        }
-        let json = format!("[{},{suffix}]", chunk.join(","));
-        let id = format!("{:x}", Sha256::digest(json.as_bytes()));
-        result.push(WebKitList { id, json });
-    }
-    Ok(result)
 }
