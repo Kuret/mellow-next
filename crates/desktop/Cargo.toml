@@ -5,8 +5,6 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-# For packages that ship the patched Chromium with uBlock Origin.
-bundled-ubo = ["mellow-host/bundled-ubo"]
 windows-ladybird = ["mellow-host/windows-ladybird"]
 # The native target accepts only a built-in guide. The Linux site lab
 # can use a developer's files inside a private network namespace.
