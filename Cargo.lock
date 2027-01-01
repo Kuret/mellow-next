@@ -4323,6 +4323,7 @@ dependencies = [
  "mellow-address",
  "mellow-blocking",
  "mellow-compare",
+ "mellow-filters",
  "mellow-model",
  "mellow-probe",
  "mellow-relay",

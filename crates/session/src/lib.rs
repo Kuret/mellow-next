@@ -47,6 +47,8 @@ mod peers;
 pub use local::{Preferences, Recent, SavedTab};
 mod form_check;
 pub use form_check::FormStatus;
+mod filters;
+pub use filters::*;
 mod filter_check;
 pub use filter_check::{FilterOutcome, FilterReport};
 mod layout;
@@ -192,6 +194,8 @@ pub enum LabError {
     RecoveryClosed,
     #[error("The name changed. Review the current name and try again.")]
     NameChanged,
+    #[error("Filter settings are not implemented yet.")]
+    FiltersNotImplemented,
 }
 
 #[derive(uniffi::Record)]
