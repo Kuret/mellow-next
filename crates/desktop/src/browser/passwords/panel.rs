@@ -53,7 +53,7 @@ impl Browser {
                 {
                     detail.push(NO_FIELD.into());
                 }
-                match view.mode {
+                match view.fill_mode() {
                     Mode::Capture => "Save in 1Password",
                     Mode::Selected => "Fill the selected field",
                     Mode::Code => "Fill one-time code",
@@ -184,6 +184,7 @@ impl Browser {
                 if view.mode != Mode::Login {
                     rows.push(Entry::new("arrow-left", "Back to logins", op(Action::Back)));
                 }
+                let code = view.fill_mode() == Mode::Code;
                 for row in &list.rows {
                     let account = list.account(row.account);
                     let mut title = label(&row.candidate.title);
@@ -195,6 +196,9 @@ impl Browser {
                             && c.login == row.identity()
                     }) {
                         title = format!("Continue with {title}");
+                    }
+                    if code {
+                        title = format!("Fill one-time code · {title}");
                     }
                     let name = row
                         .username
@@ -239,13 +243,6 @@ impl Browser {
                 // the highlight while rows and other actions arrive around it.
                 rows.push(Entry::new("search", "Choose a login…", op(Action::Search)).gap());
                 if !list.busy() {
-                    if view.mode == Mode::Login && view.target(Mode::Code).is_some() {
-                        rows.push(Entry::new(
-                            "key-round",
-                            "Fill one-time code",
-                            op(Action::Code),
-                        ));
-                    }
                     if view.mode == Mode::Login && view.target(Mode::Selected).is_some() {
                         rows.push(Entry::new(
                             "key-round",

@@ -10,6 +10,8 @@ use mellow_host::{Host, Input, WebAction, WebEvent};
 use std::cell::Cell;
 use std::sync::Mutex;
 
+pub(super) mod find;
+
 const ORIGIN: &str = "https://shop.test:8443";
 const OTHER: &str = "https://accounts.example:9443";
 
@@ -352,6 +354,7 @@ struct FakePage {
     forms: Arc<Mutex<Vec<Event>>>,
     filled: Arc<Mutex<Vec<Vec<forms::Role>>>>,
     signup: Arc<Mutex<bool>>,
+    code: Arc<Mutex<bool>>,
     fill: Arc<Mutex<Fill>>,
     submit_watches: Arc<Mutex<u32>>,
     takes: Arc<Mutex<u32>>,
@@ -390,7 +393,12 @@ impl Host for FakePage {
                 forms: true,
                 ..
             } => {
-                let t = target(generation, *self.signup.lock().unwrap());
+                let mut t = target(generation, *self.signup.lock().unwrap());
+                if *self.code.lock().unwrap() {
+                    t.purpose = forms::Purpose::Code;
+                    t.fields.truncate(1);
+                    t.fields[0].role = forms::Role::Code;
+                }
                 events.push(Event::Capabilities(forms::Capabilities {
                     fill: true,
                     ..Default::default()
@@ -445,7 +453,13 @@ impl Host for FakePage {
                 target,
                 values,
             } => {
-                assert!(values.len() == 2 && target.document.origin == ORIGIN);
+                assert_eq!(target.document.origin, ORIGIN);
+                if *self.code.lock().unwrap() {
+                    assert_eq!(values.len(), 1);
+                    assert_eq!(values[0].0, forms::Role::Code);
+                } else {
+                    assert_eq!(values.len(), 2);
+                }
                 let mut roles = target.roles();
                 match *self.fill.lock().unwrap() {
                     Fill::All => {}
@@ -1526,4 +1540,26 @@ fn vault_progress_is_bound_to_the_open_and_never_selects_a_login() {
     app.settle();
     app.edit(|this, _, _| assert!(!this.login_header().1.contains("First vault")));
     assert!(app.page.filled.lock().unwrap().is_empty());
+}
+
+#[test]
+fn selecting_a_login_on_a_code_field_requests_only_the_code() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.confirm();
+    *app.page.code.lock().unwrap() = true;
+    app.edit(|this, _, _| this.passwords.worker.matched = true);
+    app.keys("ctrl-shift-p");
+    app.edit(|this, _, _| {
+        assert_eq!(this.login_header().0, "Fill one-time code");
+        assert!(
+            this.login_items()[1]
+                .label
+                .starts_with("Fill one-time code · ")
+        );
+        assert_eq!(this.passwords.worker.calls, ["open", "name"]);
+    });
+    app.keys("down enter");
+    assert_eq!(*app.page.filled.lock().unwrap(), [vec![forms::Role::Code]]);
+    app.edit(|this, _, _| assert_eq!(this.passwords.worker.calls, ["open", "name", "get"]));
 }

@@ -58,7 +58,6 @@ pub(super) enum Action {
     Once(u64),
     Back,
     Selected,
-    Code,
     Suggest,
     Capture,
     Vault(Id, usize),
@@ -188,11 +187,22 @@ impl View {
         .then_some(target)
     }
 
+    // The row and the operation must agree on what the user's click means.
+    // A changed focus replaces the screen and invalidates the old click.
+    fn fill_mode(&self) -> Mode {
+        if self.mode == Mode::Login && self.target(Mode::Code).is_some() {
+            Mode::Code
+        } else {
+            self.mode
+        }
+    }
+
     fn begin(&mut self, ticket: u64, intent: Intent) -> Effect {
-        let Some(target) = self.target(self.mode) else {
+        let mode = self.fill_mode();
+        let Some(target) = self.target(mode) else {
             return Effect::Failed(NO_FIELD);
         };
-        let mut op = Operation::new(ticket, target, self.mode, intent);
+        let mut op = Operation::new(ticket, target, mode, intent);
         let effect = if let Some(offer) = &self.offer {
             op.take(offer.ticket, offer.until)
         } else {
@@ -206,7 +216,7 @@ impl View {
         let Some(login) = self.list.rows.iter().find(|r| r.id == row) else {
             return Effect::Failed(CHANGED);
         };
-        if self.target(self.mode).is_none() {
+        if self.target(self.fill_mode()).is_none() {
             return Effect::Failed(NO_FIELD);
         }
         if login.once.is_some() && !confirmed {
@@ -901,7 +911,6 @@ impl Browser {
             Action::Matches => view.list.search(None),
             Action::More(id, cursor) => view.list.queue.push_front((id, Read::More(cursor))),
             Action::Selected => view.mode = Mode::Selected,
-            Action::Code => view.mode = Mode::Code,
             Action::Back => {
                 view.stage = Stage::Browse;
                 view.mode = Mode::Login;
