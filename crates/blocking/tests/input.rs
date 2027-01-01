@@ -34,7 +34,7 @@ fn nested_conditions_select_the_engine_and_form_factor() {
 #[test]
 fn list_preview_reports_original_lines_without_echoing_content() {
     let summary = inspect(
-        "! comment\n127.0.0.1 ads.test\n\nshop.test##.ad\nshop.test##+js(noop)\nshop.test##+js(trusted-foo)\nshop.test##.ad:style(background:url(secret))",
+        "! comment\n127.0.0.1 ads.test\n\nshop.test##.ad\nshop.test##+js(noop)\nshop.test##+js(trusted-set-cookie)\nshop.test##.ad:style(background:url(secret))",
         Trust::Standard,
     );
     assert_eq!(
@@ -210,4 +210,30 @@ fn directive_errors_name_the_original_list_and_line() {
             );
         }
     }
+}
+
+#[test]
+fn preview_reads_the_permission_of_each_pinned_name_and_alias() {
+    let bytes = include_bytes!("../../../resources/ublock/library.json");
+    let resources: Vec<adblock::resources::Resource> = serde_json::from_slice(bytes).unwrap();
+    let mut unprefixed = Vec::new();
+    for r in resources
+        .into_iter()
+        .filter(|r| r.permission.to_bits() == 1)
+    {
+        if !r.name.starts_with("trusted-") {
+            unprefixed.push(r.name.clone());
+        }
+        for name in std::iter::once(&r.name).chain(&r.aliases) {
+            let rule = format!("example.test##+js({name}, arg)");
+            assert_eq!(inspect(&rule, Trust::Standard).needs_trust, 1, "{name}");
+            assert_eq!(inspect(&rule, Trust::Trusted).needs_trust, 0, "{name}");
+        }
+    }
+    assert!(
+        unprefixed
+            .iter()
+            .any(|name| name == "prevent-clipboard-write.js")
+    );
+    assert!(unprefixed.iter().any(|name| name == "google-ima-dai.js"));
 }

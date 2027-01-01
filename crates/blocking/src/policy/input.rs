@@ -162,14 +162,10 @@ fn classify(line: &str, trust: Trust) -> Result<(Cow<'_, str>, Rule), Rejection>
             {
                 return Err(Unsupported);
             }
-            // These non-prefixed names and aliases also have permission
-            // bit 1 in the shipped library. The runtime verifies permissions
-            // independently, even if the preview metadata gets out of date.
-            let privileged = name.starts_with("trusted-")
-                || matches!(
-                    name.strip_suffix(".js").unwrap_or(name),
-                    "prevent-clipboard-write" | "replace-node-text" | "rpnt" | "google-ima-dai"
-                );
+            const PRIVILEGED: &[&str] = include!(concat!(env!("OUT_DIR"), "/privileged.rs"));
+            let privileged = PRIVILEGED
+                .binary_search(&name.strip_suffix(".js").unwrap_or(name))
+                .is_ok();
             if privileged && trust != Trust::Trusted {
                 return Err(NeedsTrust);
             }

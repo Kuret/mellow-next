@@ -9,6 +9,29 @@ use std::{env, fs, io::Read, path::PathBuf};
 #[cfg(feature = "webkit")]
 mod webkit;
 
+// Preview runs before any runtime library is open. Export only names and
+// aliases requiring permission. No resource body is linked into the app.
+fn permissions(hash: &str) {
+    let path = "../../resources/ublock/library.json";
+    println!("cargo:rerun-if-changed={path}");
+    let bytes = fs::read(path).expect("shipped resource library");
+    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), hash);
+    let entries: Vec<adblock::resources::Resource> =
+        serde_json::from_slice(&bytes).expect("valid resources");
+    let mut names = std::collections::BTreeSet::new();
+    for entry in entries {
+        if entry.permission.to_bits() & 1 == 0 {
+            continue;
+        }
+        for name in std::iter::once(entry.name).chain(entry.aliases) {
+            names.insert(name.strip_suffix(".js").unwrap_or(&name).to_owned());
+        }
+    }
+    let names: Vec<_> = names.into_iter().collect();
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("privileged.rs"), format!("&{names:?}")).expect("write scriptlet names");
+}
+
 fn main() {
     let pin = "../../resources/ublock/pin.json";
     println!("cargo:rerun-if-changed={pin}");
@@ -24,6 +47,7 @@ fn main() {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     );
     println!("cargo:rustc-env=MELLOW_LIBRARY_SHA256={hash}");
+    permissions(hash);
     // Never download or compile third-party data on a user's first navigation.
     let mut set = FilterSet::new(false);
     #[cfg(feature = "webkit")]
