@@ -317,6 +317,53 @@ With [client-side decorations on Sway](BUILD.md#resize-a-floating-window), dragg
 
 **Session lock** · On Hyprland with Chromium and Gecko, a [simulated session lock](BUILD.md#run-on-hyprland) closed a protected Space during a tab drag. The tab title disappeared and the stalled renderer exited. The ordinary page stayed open without reloading. The test also covered leaving the active session, sleep with a protected Space in the background, wake and a restart of the login manager. A lock request for a different session left the page alone. Chromium passed the same checks on Sway.
 
+### Gecko and Chromium side by side
+
+Gecko was slower than Chromium. On 1 January 2027, the [pace benchmark](BUILD.md#compare-gecko-with-chromium) compared both engines on the same pages at 1920 × 1080, before and after the changes below. It measures frames at the browser window, not on the display.
+
+| Linux, two runs each | Gecko before | Gecko now | Chromium |
+|---|---:|---:|---:|
+| Mouse wheel, a notch every 110 ms | 9 fps | 60 fps | 58–60 fps |
+| Touchpad, long text | 58 fps | 60 fps | 59–60 fps |
+| Touchpad, many images | 57 fps | 59 fps | 58–60 fps |
+| Touchpad, scripts busy 45 of every 60 ms | 28–30 fps | 60 fps | 59–60 fps |
+| Touchpad, beside an open comparison pane | 58 fps | 60 fps | 60 fps |
+| Scroll step until it shows, long text | 39 ms | 20–24 ms | 112–138 ms |
+| Click until the page shows it | 44 ms | 17–19 ms | 12–16 ms |
+| Key until the page shows it | 28 ms | 13–15 ms | 10–15 ms |
+| New tab after a pause | 260–360 ms | 158 ms | 71–134 ms |
+| CPU time per second, idle page with a caret | 70–90 ms | 20 ms | 38–51 ms |
+
+The Chromium column covers stock CEF and the patched runtime with uBlock Origin. Chromium animates touchpad steps too, so each step takes longer to arrive. In five cold starts before the changes and five after, the median Gecko start took 2.3 s and 2.0 s, which is within the noise. Two starts of the patched Chromium took 2.5 s and 3.4 s. Stock CEF took 0.7 s.
+
+| Windows build under Wine, two runs or more | Gecko before | Gecko now | Gecko from source, now | Chromium |
+|---|---:|---:|---:|---:|
+| Mouse wheel, long text | 9 fps | 36–46 fps | 61 fps | 59–60 fps |
+| Mouse wheel, many images | 9 fps | 35–48 fps | 59 fps | 60 fps |
+| Touchpad, long text | 33–49 fps | 37–50 fps | 62 fps | 47–60 fps |
+| Touchpad, many images | 15–33 fps | 31–54 fps | 60 fps | 60 fps |
+| Touchpad, busy scripts | 16–21 fps | 25–33 fps | 62 fps | 51–60 fps |
+| Touchpad, beside an open comparison pane | 24–37 fps | 26–46 fps | 62 fps | 49–60 fps |
+| Click until the page shows it | 20–30 ms | 22–32 ms | 19 ms | 14–22 ms |
+| New tab after a pause | 260–890 ms | 190–220 ms | 190 ms | 175 ms |
+| CPU time per second, idle page with a caret | 78–123 ms | 210–280 ms | 77 ms | 92–109 ms |
+
+Other builds kept this host 20–60% busy during most Wine runs. The [source build](BUILD.md#test-webrender-output-from-source) had one run, on a host that was 16% busy. Without Wine, the same headless path on Linux reached 57 to 63 fps in all four scroll tests, against 9 to 52 fps before. An idle page costs more CPU time than before on this path, because each check for a new frame copies the whole image.
+
+**What made Gecko slow**
+
+- **The mouse wheel.** The window sent each notch as a distance in pixels. Chromium animates that. Gecko treated those pixels as touchpad input and jumped 120 pixels at once, about nine times a second. It now gets lines and animates the same distance.
+- **The Windows path.** For every frame Mellow asked the page to record itself again and replayed that recording on Gecko’s main thread. Mellow now [reads back](../helpers/gecko/compositor.js) what Gecko’s own compositor has drawn. This works with Mozilla’s unmodified binaries and software rendering. The next frame also no longer waits 12 ms when the last one is still on its way.
+- **Busy pages.** Scrolling went straight to the page’s own thread. Gecko’s compositor now handles it, so a page keeps moving while its scripts run.
+- **The private Wayland compositor on Linux.** A finished frame waited for the next tick of a shared clock. Frames now go to the window as they arrive.
+- **New tabs.** Each tab built a whole browser window. One blank window is now ready in advance.
+
+Cold starts did not change. About a second goes to uBlock Origin, which loads its filters before the first request. Reading its package only once and starting it earlier made no measurable difference.
+
+**Limits.** Wine on Linux is not Windows, so check the Windows numbers on a PC. Other builds were running on this host, and a busy host can halve every frame rate. When a page’s scripts are stuck after a scroll, Gecko can still give a click to the element that was there before the scroll. A linked comparison still scrolls Gecko in steps, because both panes get the same distances.
+
+**Android.** On an API 35 emulator with software graphics, six flings through a long page drew 45 to 122 frames in four runs with GeckoView in a `TextureView`, which the app uses. Two `SurfaceView` runs drew 128 and 162 frames, with about 15% less CPU time. That is [a build option](BUILD.md#mobile) for now. Debug and release builds scrolled and started equally fast there. The emulator’s WebView was too old to compare Chromium, and no phone was tested.
+
 ### Gecko compositor experiment
 
 The [optional source build](BUILD.md#test-webrender-output-from-source) sends completed WebRender frames from a headless window. This build passed 39 Gecko host tests on Linux and 38 Windows Gecko tests under Wine. The Linux browser also passed checks for full-screen video, isolated Spaces, saved sign-ins and linked input. A scale test exposed a dropdown that could select the wrong option. The test now checks the selected value at 100%, 125%, 150% and 200% while a sibling pane animates.
