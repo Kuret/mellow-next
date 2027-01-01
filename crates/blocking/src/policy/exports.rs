@@ -164,7 +164,7 @@ impl Layer {
             .map(|f| f.get_id())
             .collect();
         let mut layer = Self::default();
-        for filter in filters {
+        for mut filter in filters {
             if filter.is_badfilter() || disabled.contains(&filter.get_id()) {
                 continue;
             }
@@ -180,6 +180,21 @@ impl Layer {
                     .is_some_and(|s| s.split('$').next().is_some_and(|p| p.ends_with('^')));
             let trailing = matches!(&filter.filter, FilterPart::Simple(s) if s.ends_with('^'));
             let anchored = filter.mask.contains(NetworkFilterMask::IS_RIGHT_ANCHOR);
+            // The converter predates WebKit's ping and websocket types.
+            // Carry them through as raw, so even a ping-only rule converts
+            // and document splitting still works. Restore the exact types
+            // on the non-document side before serializing.
+            use NetworkFilterMask as Mask;
+            let mask = filter.mask;
+            let extra = !mask.contains(Mask::FROM_NETWORK_TYPES)
+                && mask.intersects(Mask::FROM_PING | Mask::FROM_WEBSOCKET);
+            if extra {
+                filter.mask.insert(Mask::FROM_XMLHTTPREQUEST);
+                // Don't let adding the placeholder turn $~xhr into all types.
+                if filter.mask.contains(Mask::FROM_NETWORK_TYPES) {
+                    filter.mask.remove(Mask::FROM_PING);
+                }
+            }
             let Ok(converted) = CbRuleEquivalent::try_from(filter) else {
                 continue;
             };
@@ -193,6 +208,11 @@ impl Layer {
                 let url = &mut rule.trigger.url_filter;
                 if url.contains(r"\^") {
                     *url = url.replace(r"\^", SEPARATOR);
+                }
+                if url == "^https?://" && mask.contains(Mask::FROM_WEBSOCKET) {
+                    // A patternless rule (e.g. $websocket,domain=...) also
+                    // applies to ws(s). Leave scheme-specific rules alone.
+                    *url = ".*".into();
                 }
                 // A serialized HTTP(S) or WS(S) URL always has a slash or
                 // port after the host. A path may also end at the separator.
@@ -212,6 +232,17 @@ impl Layer {
                 }
                 let mut value = serde_json::to_value(rule).map_err(|_| CompileError::Conversion)?;
                 if let Some(Value::Array(types)) = value["trigger"].get_mut("resource-type") {
+                    if extra && types.iter().any(|t| t == "raw") {
+                        if !mask.contains(Mask::FROM_XMLHTTPREQUEST) {
+                            types.retain(|t| t != "raw");
+                        }
+                        if mask.contains(Mask::FROM_PING) {
+                            types.push("ping".into());
+                        }
+                        if mask.contains(Mask::FROM_WEBSOCKET) {
+                            types.push("websocket".into());
+                        }
+                    }
                     types.sort_unstable_by(|a, b| a.as_str().cmp(&b.as_str()));
                 }
                 group.push(serde_json::to_string(&value).map_err(|_| CompileError::Conversion)?);

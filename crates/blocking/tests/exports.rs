@@ -174,3 +174,45 @@ fn webkit_preserves_separators_in_blocks_and_exceptions() {
         "ignore-previous-rules"
     );
 }
+
+#[test]
+fn webkit_keeps_websocket_and_ping_types_without_broadening_them() {
+    for (options, expected) in [
+        ("ping", vec!["ping"]),
+        ("websocket", vec!["websocket"]),
+        ("ping,websocket,script", vec!["ping", "script", "websocket"]),
+        ("ping,xhr", vec!["ping", "raw"]),
+    ] {
+        let entries = triggers(&format!("||ads.localhost^${options}"));
+        assert_eq!(
+            entries[0]["trigger"]["resource-type"],
+            serde_json::json!(expected)
+        );
+    }
+    let entries = triggers("||ads.localhost^$subdocument,websocket\n@@||ads.localhost^$ping");
+    assert_eq!(
+        entries[0]["trigger"]["resource-type"],
+        serde_json::json!(["websocket"])
+    );
+    assert_eq!(
+        entries[1]["trigger"]["resource-type"],
+        serde_json::json!(["document"])
+    );
+    assert_eq!(
+        entries[2]["trigger"]["resource-type"],
+        serde_json::json!(["ping"])
+    );
+    assert_eq!(entries[2]["action"]["type"], "ignore-previous-rules");
+}
+
+#[test]
+fn webkit_does_not_add_xhr_for_negated_or_patternless_types() {
+    let rules = triggers("||ads.localhost^$~xhr\n*$websocket,domain=shop.test");
+    let types = rules[0]["trigger"]["resource-type"].as_array().unwrap();
+    assert!(types.iter().any(|t| t == "ping"));
+    assert!(types.iter().any(|t| t == "websocket"));
+    assert!(!types.iter().any(|t| t == "raw"));
+    let last = &rules.last().unwrap()["trigger"];
+    assert_eq!(last["url-filter"], ".*");
+    assert_eq!(last["resource-type"], serde_json::json!(["websocket"]));
+}
