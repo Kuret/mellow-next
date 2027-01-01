@@ -144,6 +144,10 @@ fn report(error: &anyhow::Error) {
 }
 
 fn main() -> std::process::ExitCode {
+    // The list manager starts this program again to compile the lists.
+    if let Some(code) = mellow_filters::worker() {
+        return code;
+    }
     if std::env::args_os().skip(1).eq(["--version"]) {
         println!("Mellow Next {}", mellow_session::build_label());
         return std::process::ExitCode::SUCCESS;
