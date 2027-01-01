@@ -16,10 +16,10 @@ mod view;
 use anyhow::{Result, ensure};
 use browser::{Browser, Rejected};
 use mellow_surface::{
-    Control, Input, Packet, ProfileCommand as Command, ProfileReply, RULES_UNUSABLE, ViewId,
-    WebAction, WebEvent,
+    Control, Input, Packet, ProfileCommand as Command, ProfileReply, RULES_UNUSABLE, RulesUpdate,
+    ViewId, WebAction, WebEvent,
 };
-use rules::{Rules, Space, Unusable};
+use rules::{Key, Rules, Space, Unusable};
 use std::{
     collections::BTreeMap,
     env, io,
@@ -131,6 +131,43 @@ fn run() -> Result<()> {
     result.and(closed)
 }
 
+fn apply(
+    browser: &mut Browser,
+    views: &mut BTreeMap<ViewId, View>,
+    key: Key,
+    update: RulesUpdate,
+) -> Result<()> {
+    if !browser.set_rules(key, update)? {
+        return close(browser, views, key, true);
+    }
+    if let Some(generation) = browser.generation(key) {
+        for view in views.values().filter(|view| view.space == key) {
+            view.event(WebEvent::RulesApplied(generation))?;
+        }
+    }
+    Ok(())
+}
+
+/// Close the pages of one Space, and then no longer count its settings.
+fn close(
+    browser: &mut Browser,
+    views: &mut BTreeMap<ViewId, View>,
+    key: Key,
+    failed: bool,
+) -> Result<()> {
+    let ids = views.iter().filter(|(_, view)| view.space == key);
+    for id in ids.map(|(id, _)| *id).collect::<Vec<_>>() {
+        if let Some(view) = views.remove(&id) {
+            browser.close(&view.context)?;
+            match failed {
+                true => view.refuse()?,
+                false => view::gone(id)?,
+            }
+        }
+    }
+    browser.combine()
+}
+
 fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -> Result<()> {
     let single = ViewId::MIN;
     let mut views = BTreeMap::<ViewId, View>::new();
@@ -181,6 +218,7 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -
                     view::send(Some(id), Packet::Prepared)?;
                 }
                 Command::Open {
+                    space: key,
                     id,
                     size,
                     url,
@@ -190,21 +228,25 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -
                 } => {
                     ensure!(!views.contains_key(&id));
                     let route = profile.then_some(id);
+                    // Never fall back to the rules of another Space.
+                    if browser.generation(key).is_none() {
+                        view::refuse(route, url)?;
+                        continue;
+                    }
                     let space = Space {
-                        key: None,
+                        key,
                         choice: filtering,
                     };
                     let view = View::open(browser, route, size, url, space, linked)?;
                     views.insert(id, view);
                 }
-                Command::Rules(update) => {
-                    let key = None;
-                    browser.set_rules(key, update)?;
-                    if let Some(generation) = browser.generation(key) {
-                        for view in views.values().filter(|view| view.space == key) {
-                            view.event(WebEvent::RulesApplied(generation))?;
-                        }
-                    }
+                Command::Rules(update) => apply(browser, &mut views, None, update)?,
+                Command::RulesFor { space, update } => {
+                    apply(browser, &mut views, Some(space), update)?
+                }
+                Command::DropSpace(space) => {
+                    browser.retire(space);
+                    close(browser, &mut views, Some(space), false)?;
                 }
                 Command::ColorScheme(scheme)
                 | Command::Send {

@@ -584,13 +584,26 @@ impl Browser {
         self.rules.generation(key)
     }
 
-    /// Returns once every later request meets the new rules.
-    pub fn set_rules(&mut self, key: Key, update: RulesUpdate) -> Result<()> {
+    /// Returns once every later request meets the new rules. False means
+    /// that this Space has none now. Its pages must go, and no others.
+    pub fn set_rules(&mut self, key: Key, update: RulesUpdate) -> Result<bool> {
         if Some(update.generation) <= self.generation(key) {
-            return Ok(());
+            return Ok(true);
         }
-        self.rules.update(key, update)?;
-        self.combine()
+        let updated = self.rules.update(key, update);
+        if let Some(key) = key
+            && updated.is_err()
+        {
+            self.rules.fail(key);
+            return Ok(false);
+        }
+        updated?;
+        self.combine()?;
+        Ok(true)
+    }
+
+    pub fn retire(&mut self, key: std::num::NonZeroU32) {
+        self.rules.retire(key);
     }
 
     /// Call when a Space got its first page or lost its last one.

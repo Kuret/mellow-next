@@ -2,7 +2,7 @@
 //! come from a verified file in the shared folder. Everything the owner set
 //! stays in this helper's temporary home and never reaches that folder.
 use anyhow::{Context, Result, ensure};
-use mellow_surface::{RULES_DIR, RulesUpdate};
+use mellow_surface::{MAX_SPACE_KEYS, RULES_DIR, RulesUpdate};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -56,6 +56,8 @@ struct Policy {
 /// A Space can get more filtering than it asked for, and never less.
 pub struct Rules {
     spaces: BTreeMap<Key, Policy>,
+    /// The host never uses a number twice. Neither does this helper.
+    retired: HashSet<NonZeroU32>,
     /// The lists and owner rules in the two files now, or none at all.
     written: Option<(String, String)>,
     /// Changes with every set of files. A page can't guess it.
@@ -154,6 +156,7 @@ impl Rules {
     pub fn new(key: Key, update: RulesUpdate) -> Result<Self> {
         let mut rules = Self {
             spaces: BTreeMap::new(),
+            retired: HashSet::new(),
             written: None,
             mark: String::new(),
         };
@@ -167,11 +170,29 @@ impl Rules {
     /// Lists that nobody uses yet must be good as well.
     pub fn update(&mut self, key: Key, update: RulesUpdate) -> Result<()> {
         ensure!(update.valid(), Unusable);
+        if let Some(number) = key {
+            let full = self.spaces.keys().flatten().count() >= MAX_SPACE_KEYS;
+            let known = self.spaces.contains_key(&key);
+            ensure!(
+                !self.retired.contains(&number) && (known || !full),
+                Unusable
+            );
+        }
         if !self.spaces.values().any(|p| p.update.base == update.base) {
             load(&update.base).map_err(|_| Unusable)?;
         }
         self.spaces.insert(key, Policy::new(update));
         Ok(())
+    }
+
+    /// Nothing of this Space loads until it has good rules again.
+    pub fn fail(&mut self, key: NonZeroU32) {
+        self.spaces.remove(&Some(key));
+    }
+
+    pub fn retire(&mut self, key: NonZeroU32) {
+        self.fail(key);
+        self.retired.insert(key);
     }
 
     /// Before the first page every known Space counts.
@@ -356,6 +377,7 @@ mod tests {
     fn rules(policies: Vec<Policy>) -> Rules {
         Rules {
             spaces: (1..).map(NonZeroU32::new).zip(policies).collect(),
+            retired: HashSet::new(),
             written: None,
             mark: String::new(),
         }

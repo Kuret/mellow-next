@@ -26,6 +26,17 @@ pub fn send(id: Option<ViewId>, packet: Packet) -> Result<()> {
     }
 }
 
+/// Report a page that may not load, and that its view is gone.
+pub fn refuse(id: Option<ViewId>, url: String) -> Result<()> {
+    let code = mellow_surface::RULES_UNUSABLE;
+    send(id, Packet::Event(E::Failure { url, code }))?;
+    id.map_or(Ok(()), gone)
+}
+
+pub fn gone(id: ViewId) -> Result<()> {
+    ProfileReply { id, packet: None }.write(&mut io::stdout().lock())
+}
+
 pub struct View {
     pub context: String,
     pub space: Key,
@@ -94,6 +105,10 @@ impl View {
         view.resize(browser, size, 100)?;
         view.navigate(browser, W::Load(url))?;
         Ok(view)
+    }
+
+    pub fn refuse(&self) -> Result<()> {
+        refuse(self.id, self.destination.clone())
     }
 
     pub fn event(&self, event: E) -> Result<()> {

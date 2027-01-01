@@ -186,7 +186,8 @@ impl Folders {
 struct Helper {
     child: Child,
     input: Option<ChildStdin>,
-    events: mpsc::Receiver<(ViewId, Packet)>,
+    /// A view without a packet is gone.
+    events: mpsc::Receiver<(ViewId, Option<Packet>)>,
 }
 
 impl Drop for Helper {
@@ -231,10 +232,7 @@ impl Helper {
         let (sender, events) = mpsc::channel();
         thread::spawn(move || {
             while let Ok(reply) = ProfileReply::read(&mut output) {
-                if let Some(ProfileReply {
-                    id,
-                    packet: Some(packet),
-                }) = reply
+                if let Some(ProfileReply { id, packet }) = reply
                     && sender.send((id, packet)).is_err()
                 {
                     break;
@@ -261,10 +259,39 @@ impl Helper {
         }))
     }
 
+    fn rules_for(
+        &mut self,
+        space: u32,
+        generation: u64,
+        base: &str,
+        overlay: Overlay,
+    ) -> Result<()> {
+        let (base, lists) = (base.to_owned(), Vec::new());
+        self.send(P::RulesFor {
+            space: view(space),
+            update: RulesUpdate {
+                generation,
+                base,
+                lists,
+                overlay,
+            },
+        })
+    }
+
     fn open(&mut self, id: u32, url: String, filtering: Option<bool>) -> Result<()> {
+        self.open_in(None, id, url, filtering)
+    }
+
+    fn open_in(
+        &mut self,
+        space: Option<u32>,
+        id: u32,
+        url: String,
+        filtering: Option<bool>,
+    ) -> Result<()> {
         self.send(P::Prepare(view(id)))?;
         self.send(P::Open {
-            space: None,
+            space: space.map(view),
             id: view(id),
             size: Size::new(480, 320),
             url,
@@ -288,6 +315,17 @@ impl Helper {
         })
     }
 
+    /// The page reports that it has no rules, and its view goes.
+    fn refused(&mut self, id: u32, url: &str) -> Result<()> {
+        self.until(
+            id,
+            |e| matches!(e, E::Failure { url: u, code } if u == url && *code == RULES_UNUSABLE),
+        )?;
+        let limit = Duration::from_secs(5);
+        while !matches!(self.events.recv_timeout(limit)?, (from, None) if from == view(id)) {}
+        Ok(())
+    }
+
     fn until(&mut self, id: u32, mut found: impl FnMut(&E) -> bool) -> Result<()> {
         let end = Instant::now() + Duration::from_secs(20);
         let mut seen = Vec::new();
@@ -299,7 +337,7 @@ impl Helper {
                     anyhow::bail!("{error}, exit {:?}, saw {seen:?}", self.child.try_wait())
                 }
             };
-            if let Packet::Event(event) = packet
+            if let Some(Packet::Event(event)) = packet
                 && from == view(id)
             {
                 if found(&event) {
@@ -588,6 +626,77 @@ fn a_space_that_blocks_is_never_unfiltered_by_another() -> Result<()> {
     helper.title(1, OPEN)?;
     helper.web(2, W::Reload { fresh: false })?;
     helper.title(2, OPEN)?;
+    helper.quit()
+}
+
+#[test]
+#[ignore = "requires a Ladybird runtime"]
+fn spaces_in_one_profile_keep_their_own_rules_apart_where_it_matters() -> Result<()> {
+    let (site, folders) = (Site::start()?, Folders::new()?);
+    let base = folders.publish(b"||nothing.localhost^\n")?;
+    let mut helper = Helper::start(&folders, false)?;
+    helper.rules(1, &base, Overlay::default())?;
+    // No rules for this key, so no page. Not even with the first ones.
+    let url = site.url("news", "/");
+    helper.open_in(Some(7), 1, url.clone(), None)?;
+    helper.refused(1, &url)?;
+    assert_eq!(site.count("news/"), 0);
+
+    let own = |rules: &str| Overlay {
+        rules: rules.into(),
+        ..Default::default()
+    };
+    // Alone, a Space gets exactly what it asked for.
+    helper.rules_for(
+        1,
+        2,
+        &base,
+        own("||ads.localhost^\n@@||ads.localhost^*/ad.js\n"),
+    )?;
+    helper.open_in(Some(1), 2, url.clone(), None)?;
+    helper.applied(2, 2)?;
+    helper.title(2, OPEN)?;
+    // The blocking rules of a second Space count for both, and the
+    // exception of the first one no longer does.
+    helper.rules_for(2, 3, &base, own("###banner\n"))?;
+    helper.open_in(Some(2), 3, url.clone(), None)?;
+    helper.until(3, |e| {
+        assert_ne!(*e, E::RulesApplied(2));
+        *e == E::RulesApplied(3)
+    })?;
+    helper.title(3, BLOCKED)?;
+    helper.web(2, W::Reload { fresh: false })?;
+    helper.title(2, BLOCKED)?;
+    // An exception that both have does.
+    helper.rules_for(2, 4, &base, own("###banner\n@@||ads.localhost^*/ad.js\n"))?;
+    helper.until(3, |e| *e == E::RulesApplied(4))?;
+    helper.web(2, W::Reload { fresh: false })?;
+    helper.until(2, |e| {
+        assert!(!matches!(e, E::RulesApplied(_)), "only for its own rules");
+        matches!(e, E::Title { title, .. } if title == "ad true, own true, banner none")
+    })?;
+
+    // Lists that are no good end one Space. The other one goes on.
+    helper.rules_for(2, 5, &"c".repeat(64), Overlay::default())?;
+    helper.refused(3, &url)?;
+    helper.open_in(Some(2), 4, url.clone(), None)?;
+    helper.refused(4, &url)?;
+    helper.web(2, W::Reload { fresh: false })?;
+    helper.title(2, OPEN)?;
+    helper.rules_for(2, 6, &base, own("###banner\n"))?;
+    helper.open_in(Some(2), 5, url.clone(), None)?;
+    helper.title(5, BLOCKED)?;
+
+    // A Space that is gone takes its pages and its rules along.
+    helper.send(P::DropSpace(view(2)))?;
+    while !matches!(helper.events.recv_timeout(Duration::from_secs(5))?, (id, None) if id == view(5))
+    {
+    }
+    helper.web(2, W::Reload { fresh: false })?;
+    helper.title(2, OPEN)?;
+    helper.rules_for(2, 7, &base, Overlay::default())?;
+    helper.open_in(Some(2), 6, url.clone(), None)?;
+    helper.refused(6, &url)?;
     helper.quit()
 }
 
