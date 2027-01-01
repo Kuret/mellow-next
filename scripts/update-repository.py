@@ -160,6 +160,9 @@ def check_contents(path, product, build, *, stable_root=None):
                 release_gecko.check_zip(archive, product)
             if product.startswith("windows-"):
                 release_windows.check_chromium(archive)
+            nested = f"{release_macos.APP}/Contents/{release_macos.CHROMIUM}/Contents/MacOS/mellowcef"
+            if product.startswith("macos-") and nested in files:
+                release_macos.check_chromium(archive)
         if product == "android":
             subprocess.run(["apksigner", "verify", path], check=True)
             if version_code(path) != build:
