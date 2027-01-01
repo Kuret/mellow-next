@@ -1,0 +1,270 @@
+//! The files and site switches behind Ladybird's own content blocker. Lists
+//! come from a verified file in the shared folder. Everything the owner set
+//! stays in this helper's temporary home and never reaches that folder.
+use anyhow::{Context, Result, ensure};
+use mellow_surface::{RULES_DIR, RulesUpdate};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    hash::{BuildHasher, Hasher, RandomState},
+    io,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+
+// Ladybird reads these two paths at every reload, and only takes them when it
+// starts. They are relative to the home that it shares with this helper.
+pub const LISTS: &str = "mellow-lists.txt";
+pub const OVERLAY: &str = "mellow-rules.txt";
+
+/// The browser cannot run with the rules it was given.
+#[derive(Debug)]
+pub struct Unusable;
+
+impl std::fmt::Display for Unusable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("filter rules")
+    }
+}
+
+impl std::error::Error for Unusable {}
+
+pub struct Rules {
+    update: RulesUpdate,
+    /// Changes with every set of files. A page can't guess it.
+    pub mark: String,
+}
+
+fn load(hash: &str) -> Result<Vec<u8>> {
+    let folder = PathBuf::from(env::var_os(RULES_DIR).context("folder")?);
+    ensure!(folder.is_absolute());
+    let path = folder.join(format!("{hash}.txt"));
+    ensure!(path.symlink_metadata()?.is_file());
+    let bytes = fs::read(path)?;
+    let digest = Sha256::digest(&bytes);
+    ensure!(
+        digest
+            .iter()
+            .flat_map(|b| [b >> 4, b & 15])
+            .map(|digit| char::from_digit(digit.into(), 16))
+            .eq(hash.chars().map(Some))
+    );
+    // Ladybird drops everything if one byte isn't UTF-8.
+    let text = std::str::from_utf8(&bytes)?;
+    ensure!(
+        text.lines()
+            .any(|line| !line.trim().is_empty() && !line.trim_start().starts_with(['!', '[']))
+    );
+    Ok(bytes)
+}
+
+/// Windows refuses to replace a file while Ladybird is reading it.
+fn replace(name: &str, bytes: &[u8]) -> Result<()> {
+    let part = format!("{name}.part");
+    fs::write(&part, bytes)?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while let Err(error) = fs::rename(&part, name) {
+        if !cfg!(windows) || Instant::now() >= deadline {
+            return Err(error.into());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+/// Ladybird matches a page's address against every rule, and `adblock` lets a
+/// plain rule for a host match a page there. Only `important` rules, which
+/// the malware lists use, may refuse a page.
+fn overlay(rules: &str, mark: &str) -> String {
+    format!("@@*$document\n{rules}\n##.{mark}\n")
+}
+
+impl Rules {
+    pub fn new(update: RulesUpdate) -> Result<Self> {
+        let mut rules = Self {
+            update,
+            mark: String::new(),
+        };
+        rules.write(true).map_err(|_| Unusable)?;
+        Ok(rules)
+    }
+
+    /// Returns whether Ladybird has to read its files again.
+    pub fn replace(&mut self, update: RulesUpdate) -> Result<bool> {
+        let lists = update.base != self.update.base;
+        let changed = lists || update.overlay.rules != self.update.overlay.rules;
+        self.update = update;
+        if changed {
+            self.write(lists).map_err(|_| Unusable)?;
+        }
+        Ok(changed)
+    }
+
+    fn write(&mut self, lists: bool) -> Result<()> {
+        ensure!(self.update.valid());
+        if lists {
+            replace(LISTS, &load(&self.update.base)?)?;
+        }
+        self.mark = format!("mellow-{:016x}", RandomState::new().build_hasher().finish());
+        replace(
+            OVERLAY,
+            overlay(&self.update.overlay.rules, &self.mark).as_bytes(),
+        )
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.update.generation
+    }
+
+    /// The most specific switch decides. A Space that made its own choice
+    /// takes the place of the global switch only.
+    pub fn active(&self, host: &str, space: Option<bool>) -> bool {
+        self.update
+            .overlay
+            .sites
+            .iter()
+            .filter(|site| {
+                site.host == host
+                    || !site.exact
+                        && host
+                            .strip_suffix(site.host.as_str())
+                            .is_some_and(|rest| rest.ends_with('.'))
+            })
+            .max_by_key(|site| (site.host.len(), site.exact))
+            .map_or(space.unwrap_or(self.update.overlay.enabled), |site| site.on)
+    }
+
+    /// Whether a page could need the blocker at all.
+    pub fn enabled(&self) -> bool {
+        self.update.overlay.enabled || self.update.overlay.sites.iter().any(|site| site.on)
+    }
+
+    /// Ladybird compares whole hosts. These are known before any visit.
+    pub fn seeds(&self) -> BTreeSet<String> {
+        self.update
+            .overlay
+            .sites
+            .iter()
+            .filter(|site| !site.on)
+            .flat_map(|site| {
+                let www = (!site.exact).then(|| format!("www.{}", site.host));
+                [Some(site.host.clone()), www]
+            })
+            .flatten()
+            .filter(|host| !self.active(host, None))
+            .collect()
+    }
+}
+
+/// The host as Ladybird compares it.
+pub fn host(url: &str) -> Option<String> {
+    let url = url::Url::parse(url).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?;
+    Some(host.strip_suffix('.').unwrap_or(host).to_owned())
+}
+
+/// The home goes with its host. Don't wait for that.
+pub fn forget() {
+    for name in [LISTS, OVERLAY] {
+        for path in [name.to_owned(), format!("{name}.part")] {
+            match fs::remove_file(path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    debug_assert!(false, "{error}");
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mellow_surface::{Overlay, SiteRule};
+
+    fn rules(enabled: bool, sites: &[(&str, bool, bool)]) -> Rules {
+        let sites = sites
+            .iter()
+            .map(|&(host, exact, on)| SiteRule {
+                host: host.into(),
+                exact,
+                on,
+            })
+            .collect();
+        Rules {
+            update: RulesUpdate {
+                generation: 1,
+                base: "a".repeat(64),
+                overlay: Overlay {
+                    enabled,
+                    sites,
+                    ..Default::default()
+                },
+            },
+            mark: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_most_specific_switch_decides() {
+        let rules = rules(
+            true,
+            &[
+                ("example.nl", false, false),
+                ("shop.example.nl", true, true),
+                ("help.example.nl", false, true),
+                ("help.example.nl", true, false),
+            ],
+        );
+        for (host, on) in [
+            ("example.nl", false),
+            ("www.example.nl", false),
+            ("shop.example.nl", true),
+            ("a.shop.example.nl", false),
+            ("help.example.nl", false),
+            ("a.help.example.nl", true),
+            ("myexample.nl", true),
+            ("example.nl.test", true),
+        ] {
+            assert_eq!(rules.active(host, None), on, "{host}");
+        }
+        assert_eq!(
+            rules.seeds().into_iter().collect::<Vec<_>>(),
+            ["example.nl", "help.example.nl", "www.example.nl"]
+        );
+    }
+
+    #[test]
+    fn a_space_replaces_the_global_switch_only() {
+        let rules = rules(false, &[("on.nl", false, true), ("off.nl", false, false)]);
+        for (host, space, on) in [
+            ("a.nl", None, false),
+            ("a.nl", Some(true), true),
+            ("on.nl", Some(false), true),
+            ("off.nl", Some(true), false),
+        ] {
+            assert_eq!(rules.active(host, space), on, "{host} {space:?}");
+        }
+        assert!(rules.enabled());
+    }
+
+    #[test]
+    fn hosts_are_compared_the_way_ladybird_does() {
+        assert_eq!(
+            host("https://Shop.Example.nl.:8443/a").unwrap(),
+            "shop.example.nl"
+        );
+        assert_eq!(host("http://[::1]:80/").unwrap(), "[::1]");
+        assert_eq!(host("about:blank"), None);
+    }
+
+    #[test]
+    fn owner_rules_cannot_undo_the_lines_around_them() {
+        assert_eq!(overlay("||a.nl^", "m"), "@@*$document\n||a.nl^\n##.m\n");
+    }
+}

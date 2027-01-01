@@ -56,11 +56,13 @@ impl View {
         id: Option<ViewId>,
         size: Size,
         url: String,
+        filtering: Option<bool>,
         linked: bool,
     ) -> Result<Self> {
         ensure!(web_url(&url));
         // The first window stays blank. Ladybird opens others only from there.
         let context = browser.new_tab()?;
+        browser.join(&context, filtering);
         let mut view = Self {
             context,
             id,
@@ -84,6 +86,7 @@ impl View {
             active: Instant::now() + Duration::from_secs(2),
         };
         view.event(E::Version("2026.53.0".into()))?;
+        view.event(E::RulesApplied(browser.generation()))?;
         view.resize(browser, size, 100)?;
         view.navigate(browser, W::Load(url))?;
         Ok(view)
@@ -125,13 +128,17 @@ impl View {
 
     fn navigate(&mut self, browser: &mut Browser, action: W) -> Result<()> {
         self.pressed = None;
+        if let W::Load(url) | W::OpenStopped(url) = &action {
+            let allow = matches!(action, W::OpenStopped(_));
+            browser.visit(&self.context, url, allow)?;
+        }
         let mut window = browser.window(&self.context);
         self.input.release(&mut window)?;
         self.loading(true)?;
         self.state.loading = true;
         self.state.failed = false;
         match action {
-            W::Load(url) => {
+            W::Load(url) | W::OpenStopped(url) => {
                 ensure!(web_url(&url));
                 self.destination.clone_from(&url);
                 window.load(&url)?;
@@ -153,6 +160,18 @@ impl View {
     }
 
     fn update(&mut self, state: State) -> Result<()> {
+        if self.state.stops != state.stops {
+            self.state.stops = state.stops;
+            self.event(E::Stopped {
+                url: state.stopped.clone(),
+            })?;
+            (self.state.back, self.state.forward) = (state.back, state.forward);
+            self.loading(false)?;
+            self.state.failed = true;
+        }
+        if state.refused {
+            return Ok(());
+        }
         if state.failed || (!web_url(&state.url) && state.url != "about:blank") {
             if !self.state.failed {
                 self.event(E::Failure {
@@ -222,7 +241,7 @@ impl View {
         if browser.take_dismissal(&self.context) {
             self.event(E::Refused)?;
         }
-        let valid = !state.failed && web_url(&state.url);
+        let valid = !state.failed && !state.refused && web_url(&state.url);
         self.update(state)?;
         if !valid {
             return Ok(());
@@ -354,9 +373,9 @@ impl View {
             Control::Input(Input::Scroll(x, y)) => {
                 self.input.scroll(&mut window, x * scale_x, y * scale_y)?
             }
-            Control::Web(web @ (W::Load(_) | W::Back | W::Forward | W::Reload { .. })) => {
-                self.navigate(browser, web)?
-            }
+            Control::Web(
+                web @ (W::Load(_) | W::OpenStopped(_) | W::Back | W::Forward | W::Reload { .. }),
+            ) => self.navigate(browser, web)?,
             Control::Web(W::Stop) => {
                 window.evaluate("window.stop()")?;
                 self.loading(false)?;

@@ -1,11 +1,31 @@
 //! Native browser commands and replies for the pinned Ladybird build.
 //! Events can arrive while a different tab is waiting for its reply.
-use crate::ipc::{self, Channel, string, take};
+use crate::{
+    ipc::{self, Channel, string, take},
+    rules::{self, Rules, Unusable},
+};
 use anyhow::{Context, Result, ensure};
-use mellow_surface::{ColorScheme, unsafe_text, web_url};
+use mellow_surface::{ColorScheme, RulesUpdate, unsafe_text, web_url};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
+
+/// Ladybird sends its settings here after it has applied them.
+const SETTINGS: &str = "document.addEventListener('WebUIMessage', ({detail}) => {
+    const blocking = detail.name === 'loadSettings' && detail.data.contentBlockers;
+    if (blocking) window.mellow = {
+        enabled: blocking.enabled,
+        disabledSites: blocking.disabledSites ?? [],
+        customFilters: blocking.customFilters ?? ''
+    };
+}), ladybird.sendMessage('refreshSettings'), 0";
+const HOSTS: usize = 256;
+const SEEDS: usize = 32;
+
+fn switch(host: &str, on: bool) -> String {
+    let data = json!({"site":host,"enabled":on});
+    format!("ladybird.sendMessage('setContentBlockerEnabledForSite',{data})")
+}
 
 pub const CHECK_DIALOG: Duration = Duration::from_millis(220);
 
@@ -70,14 +90,34 @@ struct Navigation {
     failed: bool,
     /// Started, and the old document is still there.
     leaving: bool,
+    /// A Space that made its own choice about blocking.
+    space: Option<bool>,
+    /// The owner opened this malicious host for one visit.
+    allowed: Option<String>,
+    going: Option<String>,
+    at: Option<String>,
+    request: Option<String>,
+    stops: u64,
+    stopped: String,
+    /// Ladybird shows an error page of its own in place of the one before.
+    /// Report neither until another page is there.
+    refused: bool,
 }
 
 impl Navigation {
+    fn on(&self, host: &str) -> bool {
+        [&self.going, &self.at]
+            .iter()
+            .any(|h| h.as_deref() == Some(host))
+    }
+
     fn event(&mut self, name: &str, data: &Value) {
         let id = data["navigation"].as_str();
         let url = data["url"].as_str().unwrap_or_default();
         match name {
             "browsingContext.navigationStarted" => {
+                self.request = id.map(str::to_owned);
+                self.going = rules::host(url);
                 self.pending = id.map(str::to_owned);
                 self.chain = Some(GetChain::default());
                 self.failed = false;
@@ -85,6 +125,21 @@ impl Navigation {
             }
             "network.responseStarted" if id.is_some() && self.pending.as_deref() == id => {
                 self.chain = self.chain.take().and_then(|chain| chain.response(data));
+                self.going = data["request"]["url"].as_str().and_then(rules::host);
+            }
+            // Ladybird's own text for a request that its blocker refused.
+            "network.fetchError"
+                if id.is_some()
+                    && self.request.as_deref() == id
+                    && data["errorText"] == "Request was blocked" =>
+            {
+                self.stops += 1;
+                self.stopped = data["request"]["url"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                self.refused = true;
+                self.request = None;
             }
             "browsingContext.navigationCommitted" => {
                 let share = id.is_some()
@@ -99,6 +154,12 @@ impl Navigation {
                 self.stamp = self.stamp.wrapping_add(1);
                 self.committed = self.stamp;
                 self.failed = !web_url(url);
+                self.at = rules::host(url);
+                self.going = None;
+                if self.allowed != self.at {
+                    self.allowed = None;
+                }
+                self.refused &= self.failed;
             }
             "browsingContext.fragmentNavigated" | "browsingContext.historyUpdated" => {
                 self.leaving = false;
@@ -117,6 +178,8 @@ impl Navigation {
                 self.leaving = false;
                 if name == "browsingContext.navigationFailed" {
                     self.failed = true;
+                    // The request is still there unless the blocker took it.
+                    self.refused &= self.request.is_none();
                 }
             }
             _ => {}
@@ -169,6 +232,9 @@ impl Navigation {
             stamp: self.stamp,
             committed: self.committed,
             leaving: self.leaving,
+            stops: self.stops,
+            stopped: self.stopped.clone(),
+            refused: self.refused,
         })
     }
 }
@@ -186,6 +252,19 @@ pub struct State {
     pub stamp: u64,
     pub committed: u64,
     pub leaving: bool,
+    /// How often a malicious page was not opened, and the last one.
+    pub stops: u64,
+    pub stopped: String,
+    pub refused: bool,
+}
+
+/// What Ladybird's settings say, as its settings page last reported it.
+#[derive(Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Switches {
+    enabled: bool,
+    disabled_sites: BTreeSet<String>,
+    custom_filters: String,
 }
 
 pub struct Browser {
@@ -197,6 +276,13 @@ pub struct Browser {
     windows: BTreeMap<String, Navigation>,
     anchor: String,
     extra: BTreeSet<String>,
+    rules: Rules,
+    /// What Ladybird was last told.
+    blocking: bool,
+    off: BTreeSet<String>,
+    /// A hidden window with Ladybird's settings, while it has switches to keep.
+    settings: Option<String>,
+    settle: Instant,
 }
 
 pub struct Window<'a> {
@@ -205,8 +291,9 @@ pub struct Window<'a> {
 }
 
 impl Browser {
-    pub fn start(profile: bool) -> Result<Self> {
-        let channel = Channel::start(profile)?;
+    pub fn start(profile: bool, rules: Rules, wake: impl Fn() + Send + 'static) -> Result<Self> {
+        let (blocking, off) = (rules.enabled(), rules.seeds());
+        let channel = Channel::start(profile, blocking, &off, wake)?;
         let msg = channel.read(ipc::TIMEOUT)?.context("browser startup")?;
         ensure!((msg.endpoint, msg.kind, msg.sequence) == (ipc::SERVER, ipc::NEW, 0));
         let anchor = take(&mut &msg.data[..])?.to_owned();
@@ -217,8 +304,13 @@ impl Browser {
             dismissals: BTreeMap::new(),
             open: BTreeSet::new(),
             windows: [(anchor.clone(), Navigation::default())].into(),
-            anchor,
+            anchor: anchor.clone(),
             extra: BTreeSet::new(),
+            rules,
+            blocking,
+            off,
+            settings: None,
+            settle: Instant::now() + Duration::from_secs(2),
         };
         let events = [
             "browsingContext.navigationStarted",
@@ -229,6 +321,7 @@ impl Browser {
             "browsingContext.navigationFailed",
             "browsingContext.navigationAborted",
             "network.responseStarted",
+            "network.fetchError",
         ];
         let mut data = (events.len() as u32).to_le_bytes().to_vec();
         for name in events {
@@ -236,6 +329,9 @@ impl Browser {
         }
         data.extend_from_slice(&0u32.to_le_bytes()); // no per-context filters
         browser.channel.send(ipc::SUBSCRIBE, 0, &data)?;
+        if blocking {
+            browser.verify(&anchor)?;
+        }
         Ok(browser)
     }
 
@@ -312,60 +408,78 @@ impl Browser {
                 check = now + CHECK_DIALOG;
             }
             let wait = deadline.min(check);
-            let Some(msg) = self.channel.read(wait.saturating_duration_since(now))? else {
-                continue;
-            };
-            let mut payload = msg.data.as_slice();
-            if msg.endpoint == ipc::CLIENT {
-                if msg.kind == ipc::CONTENT + 1 {
-                    let id = self
-                        .dismissals
-                        .remove(&msg.sequence)
-                        .context("unexpected reply")?;
-                    if payload.first() == Some(&0)
-                        && let Some(w) = self.windows.get_mut(&id)
-                    {
-                        w.dismissed = true;
-                    }
-                    continue;
-                }
-                if msg.kind == ipc::COMMAND + 1 && self.open.remove(&msg.sequence) {
-                    continue;
-                }
-                ensure!(msg.sequence == sequence && msg.kind == kind + 1);
-                let Some((&status, rest)) = payload.split_first() else {
-                    anyhow::bail!("IPC reply")
-                };
-                if status == 1 {
-                    // Error data and stack traces can contain private text.
-                    return Err(Rejected.into());
-                }
-                ensure!(status == 0);
-                return Ok(serde_json::from_str(take(&mut &rest[..])?)?);
-            }
-            ensure!(msg.endpoint == ipc::SERVER && msg.sequence == 0);
-            let name = take(&mut payload)?;
-            match msg.kind {
-                ipc::NEW => {
-                    ensure!(self.extra.len() < 64 && !name.is_empty() && name.len() <= 128);
-                    self.extra.insert(name.to_owned());
-                }
-                ipc::CLOSED => {
-                    self.extra.remove(name);
-                    self.windows.remove(name);
-                }
-                ipc::EVENT => {
-                    let params: Value = serde_json::from_str(take(&mut payload)?)?;
-                    if let Some(state) = params["context"]
-                        .as_str()
-                        .and_then(|id| self.windows.get_mut(id))
-                    {
-                        state.event(name, &params);
-                    }
-                }
-                _ => anyhow::bail!("IPC event"),
+            if let Some(msg) = self.channel.read(wait.saturating_duration_since(now))?
+                && let Some(value) = self.receive(msg, Some((kind, sequence)))?
+            {
+                return Ok(value);
             }
         }
+    }
+
+    /// Take what Ladybird reported while nobody waited for it.
+    pub fn catch_up(&mut self) -> Result<()> {
+        while let Some(msg) = self.channel.read(Duration::ZERO)? {
+            self.receive(msg, None)?;
+        }
+        Ok(())
+    }
+
+    fn receive(
+        &mut self,
+        msg: ipc::Message,
+        expected: Option<(u32, u64)>,
+    ) -> Result<Option<Value>> {
+        let mut payload = msg.data.as_slice();
+        if msg.endpoint == ipc::CLIENT {
+            if msg.kind == ipc::CONTENT + 1 {
+                let id = self
+                    .dismissals
+                    .remove(&msg.sequence)
+                    .context("unexpected reply")?;
+                if payload.first() == Some(&0)
+                    && let Some(w) = self.windows.get_mut(&id)
+                {
+                    w.dismissed = true;
+                }
+                return Ok(None);
+            }
+            if msg.kind == ipc::COMMAND + 1 && self.open.remove(&msg.sequence) {
+                return Ok(None);
+            }
+            ensure!(expected == Some((msg.kind - 1, msg.sequence)));
+            let Some((&status, rest)) = payload.split_first() else {
+                anyhow::bail!("IPC reply")
+            };
+            if status == 1 {
+                // Error data and stack traces can contain private text.
+                return Err(Rejected.into());
+            }
+            ensure!(status == 0);
+            return Ok(Some(serde_json::from_str(take(&mut &rest[..])?)?));
+        }
+        ensure!(msg.endpoint == ipc::SERVER && msg.sequence == 0);
+        let name = take(&mut payload)?;
+        match msg.kind {
+            ipc::NEW => {
+                ensure!(self.extra.len() < 64 && !name.is_empty() && name.len() <= 128);
+                self.extra.insert(name.to_owned());
+            }
+            ipc::CLOSED => {
+                self.extra.remove(name);
+                self.windows.remove(name);
+            }
+            ipc::EVENT => {
+                let params: Value = serde_json::from_str(take(&mut payload)?)?;
+                if let Some(id) = params["context"].as_str()
+                    && let Some(state) = self.windows.get_mut(id)
+                {
+                    state.event(name, &params);
+                    self.follow(id)?;
+                }
+            }
+            _ => anyhow::bail!("IPC event"),
+        }
+        Ok(None)
     }
 
     fn command(&mut self, method: &str, params: Value) -> Result<Value> {
@@ -409,19 +523,51 @@ impl Browser {
 
     /// Ladybird reads its settings file only once. Its own settings page is
     /// the one way to change a running browser, and updates open documents.
-    pub fn recolor(&mut self, scheme: ColorScheme) -> Result<()> {
+    fn settings(&mut self) -> Result<String> {
+        if let Some(id) = &self.settings
+            && self.windows.contains_key(id)
+        {
+            return Ok(id.clone());
+        }
         let id = self.new_tab()?;
+        let mut page = self.window(&id);
+        let opened = page
+            .command(
+                "browsingContext.navigate",
+                json!({"url":"about:settings","wait":"complete"}),
+            )
+            .and_then(|_| page.evaluate(SETTINGS));
+        if let Err(error) = opened {
+            self.close(&id)?;
+            return Err(error);
+        }
+        self.settings = Some(id.clone());
+        Ok(id)
+    }
+
+    /// Keep that page only as long as a new address may need a switch.
+    pub fn tidy(&mut self) -> Result<()> {
+        let needed = self.enabled()
+            && (self.windows.values().any(|w| w.space.is_some())
+                || !self.rules.active("", None)
+                || !self.rules.seeds().is_empty());
+        if needed && self.settings.is_none() && Instant::now() >= self.settle {
+            self.settings()?;
+        } else if !needed && let Some(id) = self.settings.take() {
+            self.close(&id)?;
+        }
+        Ok(())
+    }
+
+    pub fn recolor(&mut self, scheme: ColorScheme) -> Result<()> {
+        let id = self.settings()?;
         let changed = self.recolor_from(&id, scheme);
-        self.close(&id)?;
+        self.tidy()?;
         changed
     }
 
     fn recolor_from(&mut self, id: &str, scheme: ColorScheme) -> Result<()> {
         let mut page = self.window(id);
-        page.command(
-            "browsingContext.navigate",
-            json!({"url":"about:settings","wait":"complete"}),
-        )?;
         page.evaluate(&format!(
             "ladybird.sendMessage('setAppearance', {}), 0",
             ipc::appearance(scheme)
@@ -436,6 +582,192 @@ impl Browser {
                 return Err(Rejected.into());
             }
             std::thread::sleep(Duration::from_millis(15));
+        }
+        Ok(())
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.rules.generation()
+    }
+
+    /// Returns once every later request meets the new rules.
+    pub fn set_rules(&mut self, update: RulesUpdate) -> Result<()> {
+        if update.generation <= self.generation() {
+            return Ok(());
+        }
+        let reload = self.rules.replace(update)?;
+        self.sync(reload).map_err(|_| Unusable.into())
+    }
+
+    /// Call before the page is asked for, so that its site is known.
+    pub fn visit(&mut self, id: &str, url: &str, allow: bool) -> Result<()> {
+        let window = self.windows.get_mut(id).context("closed view")?;
+        window.going = rules::host(url);
+        window.allowed = window.going.clone().filter(|_| allow);
+        self.sync(false).map_err(|_| Unusable.into())
+    }
+
+    pub fn join(&mut self, id: &str, space: Option<bool>) {
+        if let Some(window) = self.windows.get_mut(id) {
+            window.space = space;
+        }
+    }
+
+    fn enabled(&self) -> bool {
+        self.rules.enabled() || self.windows.values().any(|w| w.space == Some(true))
+    }
+
+    fn unfiltered(&self, window: &Navigation, host: &str) -> bool {
+        window.allowed.as_deref() == Some(host) || !self.rules.active(host, window.space)
+    }
+
+    /// Ladybird has one set of switches for all its windows, and compares
+    /// whole hosts. Where two Spaces disagree about a site they both have
+    /// open, it stays off for both.
+    fn targets(&self, now: &BTreeSet<String>) -> BTreeSet<String> {
+        let mut targets = now
+            .iter()
+            .filter(|host| {
+                !self.rules.active(host, None) && !self.windows.values().any(|w| w.on(host))
+            })
+            .take(HOSTS)
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        for window in self.windows.values() {
+            targets.extend(
+                [&window.going, &window.at]
+                    .into_iter()
+                    .flatten()
+                    .filter(|host| self.unfiltered(window, host))
+                    .cloned(),
+            );
+        }
+        // Every change makes Ladybird read its lists again. Leave the rest
+        // of a long list to the first visit.
+        let new = self
+            .rules
+            .seeds()
+            .into_iter()
+            .filter(|host| !now.contains(host));
+        targets.extend(new.take(SEEDS));
+        targets
+    }
+
+    /// A page is on its way to a host that Ladybird does not know as
+    /// switched off. Nobody waits for this, so it can arrive too late.
+    fn follow(&mut self, id: &str) -> Result<()> {
+        let Some(window) = self.windows.get(id) else {
+            return Ok(());
+        };
+        let Some(host) = window.going.as_ref().or(window.at.as_ref()) else {
+            return Ok(());
+        };
+        if !self.blocking || self.off.contains(host) || !self.unfiltered(window, host) {
+            return Ok(());
+        }
+        let host = host.clone();
+        let Some(page) = self
+            .settings
+            .clone()
+            .filter(|id| self.windows.contains_key(id))
+        else {
+            return Ok(());
+        };
+        let source = format!("{}, 0", switch(&host, false));
+        self.off.insert(host);
+        self.window(&page).begin(
+            "script.evaluate",
+            json!({"target":{"context":page},"expression":source,"awaitPromise":false}),
+        )?;
+        Ok(())
+    }
+
+    fn sync(&mut self, reload: bool) -> Result<()> {
+        let enabled = self.enabled();
+        if !reload && enabled == self.blocking && (!enabled || self.targets(&self.off) == self.off)
+        {
+            return self.tidy();
+        }
+        let page = self.settings()?;
+        let now = self.switches(&page)?;
+        let targets = self.targets(&now.disabled_sites);
+        let mut messages = now
+            .disabled_sites
+            .symmetric_difference(&targets)
+            .map(|host| switch(host, now.disabled_sites.contains(host)))
+            .collect::<Vec<_>>();
+        if now.enabled != enabled {
+            messages.push(format!(
+                "ladybird.sendMessage('setContentBlockerEnabled',{enabled})"
+            ));
+        }
+        let custom_filters = if reload {
+            // Ladybird reads the files again for any changed setting, but
+            // compiles them only if the whole text is different.
+            let comment = format!("! {}", self.rules.mark);
+            messages.push(format!(
+                "ladybird.sendMessage('setCustomContentBlockerFilters',{})",
+                json!(comment)
+            ));
+            comment
+        } else {
+            now.custom_filters
+        };
+        for messages in messages.chunks(128) {
+            self.window(&page)
+                .evaluate(&format!("{}, 0", messages.join(",")))?;
+        }
+        let expected = Switches {
+            enabled,
+            disabled_sites: targets,
+            custom_filters,
+        };
+        let deadline = Instant::now() + ipc::TIMEOUT;
+        while self.switches(&page)? != expected {
+            ensure!(Instant::now() < deadline, "settings");
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        self.blocking = enabled;
+        self.off = expected.disabled_sites;
+        if enabled && reload {
+            self.verify(&page)?;
+        }
+        self.tidy()
+    }
+
+    fn switches(&mut self, page: &str) -> Result<Switches> {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            let state = self
+                .window(page)
+                .evaluate("JSON.stringify(window.mellow ?? null)")?;
+            if let Some(now) = serde_json::from_str(state.as_str().context("settings")?)? {
+                return Ok(now);
+            }
+            ensure!(Instant::now() < deadline, "settings");
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    }
+
+    /// Ladybird only logs a list that it cannot use, and then goes on
+    /// without it. Look for the last rule of the last file on a page that
+    /// has no site, so that no switch can hide the answer.
+    fn verify(&mut self, id: &str) -> Result<()> {
+        let source = format!(
+            "(() => {{ const e = document.createElement('div'); e.className = '{}'; \
+             document.documentElement.append(e); \
+             const hidden = getComputedStyle(e).display === 'none'; \
+             e.remove(); return hidden }})()",
+            self.rules.mark
+        );
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while !self
+            .window(id)
+            .evaluate(&source)
+            .is_ok_and(|hidden| hidden == true)
+        {
+            ensure!(Instant::now() < deadline, Unusable);
+            std::thread::sleep(Duration::from_millis(4));
         }
         Ok(())
     }

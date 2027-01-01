@@ -10,13 +10,16 @@ mod ipc;
 mod native;
 mod pixels;
 mod point;
+mod rules;
 mod view;
 
 use anyhow::{Result, ensure};
 use browser::{Browser, Rejected};
 use mellow_surface::{
-    Control, Input, Packet, ProfileCommand as Command, ProfileReply, ViewId, WebAction,
+    Control, Input, Packet, ProfileCommand as Command, ProfileReply, RULES_UNUSABLE, ViewId,
+    WebAction, WebEvent,
 };
+use rules::{Rules, Unusable};
 use std::{
     collections::BTreeMap,
     env, io,
@@ -26,6 +29,70 @@ use std::{
 };
 use view::View;
 
+// The queue holds 64 of these at most.
+#[allow(clippy::large_enum_variant)]
+enum Turn {
+    Host(Command),
+    /// Ladybird has something to say.
+    Browser,
+}
+
+fn read(profile: bool, writer: &mpsc::SyncSender<Turn>) {
+    let single = ViewId::MIN;
+    let mut pipe = io::stdin().lock();
+    if profile {
+        while let Ok(command) = Command::read(&mut pipe) {
+            if matches!(command, Command::Shutdown) || writer.send(Turn::Host(command)).is_err() {
+                break;
+            }
+        }
+    } else {
+        let mut size = None;
+        let url = loop {
+            match Control::read(&mut pipe) {
+                Ok(Control::Rules(update)) => {
+                    if writer.send(Turn::Host(Command::Rules(update))).is_err() {
+                        return;
+                    }
+                }
+                Ok(Control::Input(Input::Resize(new))) => size = Some(new),
+                Ok(Control::Web(WebAction::Load(url))) => break url,
+                _ => return,
+            }
+        };
+        let Some(size) = size else {
+            return;
+        };
+        if writer
+            .send(Turn::Host(Command::Open {
+                space: None,
+                id: single,
+                size,
+                url,
+                shield: false,
+                filtering: None,
+                linked: true,
+            }))
+            .is_err()
+        {
+            return;
+        }
+        while let Ok(command) = Control::read(&mut pipe) {
+            let command = match command {
+                Control::Close => break,
+                Control::Rules(update) => Command::Rules(update),
+                command => Command::Send {
+                    id: single,
+                    command,
+                },
+            };
+            if writer.send(Turn::Host(command)).is_err() {
+                break;
+            }
+        }
+    }
+}
+
 fn run() -> Result<()> {
     ensure!(env::args_os().len() == 1);
     let profile = match env::var("MELLOW_MODE") {
@@ -33,56 +100,28 @@ fn run() -> Result<()> {
         Ok(mode) if mode == mellow_surface::ladybird_protocol(true) => true,
         _ => anyhow::bail!("launch"),
     };
-    let single = ViewId::MIN;
     let (writer, commands) = mpsc::sync_channel(64);
+    let wake = writer.clone();
     thread::spawn(move || {
-        let mut pipe = io::stdin().lock();
-        if profile {
-            while let Ok(command) = Command::read(&mut pipe) {
-                if matches!(command, Command::Shutdown) || writer.send(command).is_err() {
-                    break;
-                }
-            }
-        } else {
-            let Ok(Control::Input(Input::Resize(size))) = Control::read(&mut pipe) else {
-                return;
-            };
-            let Ok(Control::Web(WebAction::Load(url))) = Control::read(&mut pipe) else {
-                return;
-            };
-            if writer
-                .send(Command::Open {
-                    space: None,
-                    id: single,
-                    size,
-                    url,
-                    shield: false,
-                    filtering: None,
-                    linked: true,
-                })
-                .is_err()
-            {
-                return;
-            }
-            while let Ok(command) = Control::read(&mut pipe) {
-                if matches!(command, Control::Close)
-                    || writer
-                        .send(Command::Send {
-                            id: single,
-                            command,
-                        })
-                        .is_err()
-                {
-                    break;
-                }
-            }
-        }
+        read(profile, &writer);
+        // The browser can still wake this helper, so the queue stays open.
+        let _ = writer.send(Turn::Host(Command::Shutdown));
     });
-    let mut browser = Browser::start(profile)?;
+    // No browser runs without rules, so that none can open a page too early.
+    let rules = match commands.recv() {
+        Ok(Turn::Host(Command::Rules(update))) => Rules::new(update)?,
+        Ok(Turn::Host(Command::Shutdown)) | Err(_) => return Ok(()),
+        Ok(_) => return Err(Unusable.into()),
+    };
+    let mut browser = Browser::start(profile, rules, move || {
+        // A full queue wakes the helper as well.
+        let _ = wake.try_send(Turn::Browser);
+    })?;
     // The host can close its reply pipe while the last frame is in flight.
     // Still ask the UI process to finish saving the profile before it exits.
     let result = serve(&mut browser, profile, commands);
     let closed = browser.shutdown();
+    rules::forget();
     if result.as_ref().is_err_and(|e| {
         e.downcast_ref::<io::Error>()
             .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
@@ -92,7 +131,7 @@ fn run() -> Result<()> {
     result.and(closed)
 }
 
-fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Command>) -> Result<()> {
+fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -> Result<()> {
     let single = ViewId::MIN;
     let mut views = BTreeMap::<ViewId, View>::new();
     let mut heartbeat = Instant::now() + Duration::from_secs(1);
@@ -111,6 +150,11 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Command>
             }
             next = next.min(view.next);
         }
+        if let Err(error) = browser.tidy()
+            && !error.is::<Rejected>()
+        {
+            return Err(error);
+        }
         if browser.close_extra()?
             && !profile
             && let Some(view) = views.get(&single)
@@ -122,48 +166,57 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Command>
         let mut wait = next.saturating_duration_since(Instant::now());
         let mut until = None;
         loop {
-            match commands.recv_timeout(wait) {
-                Ok(
-                    Command::RulesFor { .. }
-                    | Command::DropSpace(_)
-                    | Command::Open { space: Some(_), .. },
-                ) => anyhow::bail!("Unsupported Space policy"),
-                Ok(Command::Prepare(id)) => {
+            let command = match commands.recv_timeout(wait) {
+                Ok(Turn::Host(command)) => command,
+                Ok(Turn::Browser) => {
+                    browser.catch_up()?;
+                    break;
+                }
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => break 'serving,
+            };
+            match command {
+                Command::Prepare(id) => {
                     browser.window(&browser.first()).history()?;
                     view::send(Some(id), Packet::Prepared)?;
                 }
-                Ok(Command::Open {
-                    space: None,
+                Command::Open {
                     id,
                     size,
                     url,
+                    filtering,
                     linked,
                     ..
-                }) => {
+                } => {
                     ensure!(!views.contains_key(&id));
-                    let view = View::open(browser, profile.then_some(id), size, url, linked)?;
+                    let route = profile.then_some(id);
+                    let view = View::open(browser, route, size, url, filtering, linked)?;
                     views.insert(id, view);
                 }
-                Ok(
-                    Command::ColorScheme(scheme)
-                    | Command::Send {
-                        command: Control::ColorScheme(scheme),
-                        ..
-                    },
-                ) => match browser.recolor(scheme) {
+                Command::Rules(update) => {
+                    browser.set_rules(update)?;
+                    for view in views.values() {
+                        view.event(WebEvent::RulesApplied(browser.generation()))?;
+                    }
+                }
+                Command::ColorScheme(scheme)
+                | Command::Send {
+                    command: Control::ColorScheme(scheme),
+                    ..
+                } => match browser.recolor(scheme) {
                     Err(error) if !error.is::<Rejected>() => return Err(error),
                     // A page keeps the previous colors if Ladybird refuses.
                     _ => {}
                 },
-                Ok(Command::Send {
+                Command::Send {
                     id,
                     command: Control::Close,
-                }) => {
+                } => {
                     if let Some(view) = views.remove(&id) {
                         browser.close(&view.context)?;
                     }
                 }
-                Ok(Command::Send { id, command }) => {
+                Command::Send { id, command } => {
                     if let Some(view) = views.get_mut(&id)
                         && let Err(error) = view.control(browser, command)
                     {
@@ -173,8 +226,7 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Command>
                         view.interrupted(browser)?;
                     }
                 }
-                Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break 'serving,
-                Err(RecvTimeoutError::Timeout) => break,
+                Command::Shutdown => break 'serving,
                 _ => anyhow::bail!("unexpected command"),
             }
             let until = *until.get_or_insert_with(|| Instant::now() + Duration::from_millis(25));
@@ -192,7 +244,10 @@ fn main() {
         // Never log addresses, command data, headers or page text.
         #[cfg(debug_assertions)]
         eprintln!("Ladybird adapter stopped. {error:#}");
-        let _ = error;
-        std::process::exit(1);
+        std::process::exit(if error.is::<Unusable>() {
+            RULES_UNUSABLE
+        } else {
+            1
+        });
     }
 }

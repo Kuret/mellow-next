@@ -6,6 +6,7 @@ use mellow_surface::ColorScheme;
 use serde_json::{Value, json};
 use socket2::{Domain, SockAddr, Socket, Type};
 use std::{
+    collections::BTreeSet,
     env, fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -164,8 +165,30 @@ pub fn appearance(scheme: ColorScheme) -> Value {
     json!({"interfaceTheme":scheme.name(),"websiteColorScheme":scheme.name()})
 }
 
+/// Only the lists on the command line count. Ladybird's own stay off, and so
+/// do its other background downloads.
+fn blocking(enabled: bool, sites: &BTreeSet<String>) -> [(&'static str, Value); 2] {
+    [
+        (
+            "contentBlockers",
+            json!({"enabled":enabled,"disabledSites":sites}),
+        ),
+        (
+            "backgroundNetworking",
+            json!({"enabled":false,"features":{
+                "contentBlockerSubscriptionUpdates":false,"updateChecks":false
+            }}),
+        ),
+    ]
+}
+
 // Ladybird owns the rest of this file in a saved profile.
-fn save_scheme(sites: &Path, scheme: ColorScheme) -> Result<()> {
+fn save_settings(
+    sites: &Path,
+    scheme: ColorScheme,
+    enabled: bool,
+    off: &BTreeSet<String>,
+) -> Result<()> {
     let folder = sites.join("config");
     fs::create_dir_all(&folder)?;
     let path = folder.join("Settings.json");
@@ -176,6 +199,9 @@ fn save_scheme(sites: &Path, scheme: ColorScheme) -> Result<()> {
     };
     if !settings.is_object() {
         settings = json!({});
+    }
+    for (name, value) in blocking(enabled, off) {
+        settings[name] = value;
     }
     if !settings["appearance"].is_object() {
         settings["appearance"] = json!({});
@@ -193,10 +219,18 @@ pub struct Channel {
     socket: Arc<Socket>,
     replies: mpsc::Receiver<Result<Message>>,
     browser: Process,
+    sites: PathBuf,
+    scheme: ColorScheme,
 }
 
 impl Channel {
-    pub fn start(profile: bool) -> Result<Self> {
+    /// Calls `wake` for every event, so that an idle helper reads it in time.
+    pub fn start(
+        profile: bool,
+        enabled: bool,
+        off: &BTreeSet<String>,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<Self> {
         let home = PathBuf::from(env::var_os("HOME").context("home")?);
         ensure!(home.is_absolute() && env::current_dir()?.canonicalize()? == home.canonicalize()?);
         ensure!(env::var_os("TMPDIR").as_deref() == Some(home.as_os_str()));
@@ -214,7 +248,8 @@ impl Channel {
             }
             None => home.join("sites"),
         };
-        save_scheme(&sites, ColorScheme::from_env().unwrap_or_default())?;
+        let scheme = ColorScheme::from_env().unwrap_or_default();
+        save_settings(&sites, scheme, enabled, off)?;
         let listener = Socket::new(Domain::UNIX, Type::STREAM, None)?;
         listener.bind(&SockAddr::unix(ENDPOINT)?)?;
         listener.listen(1)?;
@@ -225,11 +260,17 @@ impl Channel {
                 "--headless",
                 "--webdriver-browser-path",
                 ENDPOINT,
+                "--content-blocker-list",
+                crate::rules::LISTS,
+                "--content-blocker-list",
+                crate::rules::OVERLAY,
                 "--profile-path",
             ])
-            .arg(sites)
+            .arg(&sites)
             .env_remove("MELLOW_MODE")
             .env_remove("MELLOW_SITES")
+            .env_remove(mellow_surface::RULES_DIR)
+            .env_remove(mellow_surface::LIBRARY)
             .env_remove("MELLOW_LADYBIRD_RUNTIME")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -300,8 +341,12 @@ impl Channel {
                 loop {
                     let reply = receive(&reader).and_then(Message::parse);
                     let failed = reply.is_err();
+                    let event = reply.as_ref().is_ok_and(|reply| reply.endpoint == SERVER);
                     if sender.send(reply).is_err() || failed {
                         break;
+                    }
+                    if event {
+                        wake();
                     }
                 }
             })?;
@@ -309,6 +354,8 @@ impl Channel {
             browser,
             socket,
             replies,
+            sites,
+            scheme,
         })
     }
 
@@ -346,7 +393,8 @@ impl Channel {
             ensure!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(10));
         }
-        Ok(())
+        // The next start writes the switches again. Don't leave them behind.
+        save_settings(&self.sites, self.scheme, true, &BTreeSet::new())
     }
 }
 
@@ -359,20 +407,28 @@ mod tests {
         let home = env::temp_dir().join(format!("mellow-scheme-{}", std::process::id()));
         let path = home.join("config/Settings.json");
         let read = || -> Result<Value> { Ok(serde_json::from_slice(&fs::read(&path)?)?) };
-        save_scheme(&home, ColorScheme::Dark)?;
-        assert_eq!(read()?, json!({"appearance":appearance(ColorScheme::Dark)}));
+        let none = BTreeSet::new();
+        save_settings(&home, ColorScheme::Dark, true, &none)?;
+        assert_eq!(read()?["appearance"], appearance(ColorScheme::Dark));
         fs::write(
             &path,
-            r#"{"languages":["nl"],"appearance":{"colorTheme":"blue","websiteColorScheme":"dark"}}"#,
+            r##"{"languages":["nl"],"appearance":{"colorTheme":"blue","websiteColorScheme":"dark"},
+                "contentBlockers":{"builtInLists":{"easyList":true},"customFilters":"a.nl##p"}}"##,
         )?;
-        save_scheme(&home, ColorScheme::Light)?;
+        let off = BTreeSet::from(["example.nl".to_owned()]);
+        save_settings(&home, ColorScheme::Light, true, &off)?;
         let saved = read()?;
         assert_eq!(saved["languages"], json!(["nl"]));
         assert_eq!(saved["appearance"]["colorTheme"], "blue");
         assert_eq!(saved["appearance"]["websiteColorScheme"], "light");
+        assert_eq!(
+            saved["contentBlockers"],
+            json!({"enabled":true,"disabledSites":["example.nl"]})
+        );
+        assert_eq!(saved["backgroundNetworking"]["enabled"], false);
         // Ladybird ignores a damaged file too.
         fs::write(&path, "{")?;
-        save_scheme(&home, ColorScheme::Dark)?;
+        save_settings(&home, ColorScheme::Dark, false, &none)?;
         assert_eq!(read()?["appearance"]["interfaceTheme"], "dark");
         fs::remove_dir_all(home)?;
         Ok(())

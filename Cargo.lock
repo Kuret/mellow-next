@@ -4320,8 +4320,11 @@ dependencies = [
  "mellow-surface",
  "png",
  "rustix 1.1.7",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "socket2",
+ "tempfile",
  "unicode-normalization",
  "url",
 ]
