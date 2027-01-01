@@ -104,6 +104,22 @@ impl Target {
         self.document.valid() && self.revision != 0 && self.id != 0 && valid_fields(&self.fields)
     }
 
+    /// Saving requires exactly a username and the intended password.
+    /// A confirmation, old password on a change form, or code cannot substitute.
+    pub fn save_source(&self) -> bool {
+        use Role::*;
+        let password = match self.purpose {
+            Purpose::NewAccount | Purpose::Change => NewPassword,
+            Purpose::SignIn => CurrentPassword,
+            _ => return false,
+        };
+        self.document.top_level()
+            && self.valid()
+            && self.fields.len() == 2
+            && self.roles().contains(&Username)
+            && self.roles().contains(&password)
+    }
+
     /// Split codes consume a single value.
     pub fn roles(&self) -> Vec<Role> {
         let mut roles = Vec::new();

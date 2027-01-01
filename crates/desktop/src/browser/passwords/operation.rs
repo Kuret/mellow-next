@@ -199,7 +199,7 @@ impl Operation {
             Event::Submitted { ticket, source }
                 if ticket == id && matches!(self.step, Step::Capture) =>
             {
-                if source != self.target || !fields::save_source(&source) {
+                if source != self.target || !source.save_source() {
                     return Effect::Failed(CHANGED);
                 }
                 self.step = Step::Take;

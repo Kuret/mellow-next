@@ -105,7 +105,7 @@ impl Browser {
                         && ticket != 0
                         && source.document.generation == obs.generation
                         && source.document.origin == obs.anchor.origin
-                        && fields::save_source(&source))
+                        && source.save_source())
                     .then(|| Offer {
                         ticket,
                         source,

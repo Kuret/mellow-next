@@ -69,26 +69,12 @@ impl Focused {
         });
         if !result.fields.iter().any(|field| field.id == self.focused)
             || mode == Mode::Suggest && !result.roles().contains(&NewPassword)
-            || mode == Mode::Capture && !save_source(&result)
+            || mode == Mode::Capture && !result.save_source()
         {
             return None;
         }
         Some(result)
     }
-}
-
-pub(super) fn save_source(source: &Target) -> bool {
-    use Role::*;
-    let password = match source.purpose {
-        Purpose::NewAccount | Purpose::Change => NewPassword,
-        Purpose::SignIn => CurrentPassword,
-        _ => return false,
-    };
-    source.document.top_level()
-        && source.valid()
-        && source.fields.len() == 2
-        && source.roles().contains(&Username)
-        && source.roles().contains(&password)
 }
 
 pub(super) fn generate(target: &Target) -> Option<connector::Secret> {
