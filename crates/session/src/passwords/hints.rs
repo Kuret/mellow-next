@@ -138,11 +138,10 @@ impl Session {
             && let Some(device) = &self.password_device
         {
             device
-                .hint_key
-                .lock()
+                .unlocked
+                .write()
                 .unwrap_or_else(|e| e.into_inner())
                 .take();
-            device.offers.store(false, Ordering::Release);
         }
     }
 
@@ -202,12 +201,12 @@ impl Session {
         let revision = selector(settings, account)?;
         let key = self
             .hint_device()?
-            .hint_key
-            .lock()
+            .unlocked
+            .read()
             .map_err(|_| LabError::Locked)?;
         self.client
             .password_hint_keys(
-                key.as_ref().ok_or(LabError::Locked)?,
+                &key.as_ref().ok_or(LabError::Locked)?.hint_key,
                 settings.space,
                 account,
                 revision,

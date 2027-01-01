@@ -40,13 +40,7 @@ pub struct MobilePasswords {
 impl MobilePasswords {
     fn enabled(&self) -> Result<bool, LabError> {
         self.session.password_directory()?;
-        Ok(self
-            .session
-            .password_device
-            .as_ref()
-            .ok_or(LabError::Profile)?
-            .offers
-            .load(Ordering::Acquire))
+        Ok(!self.session.password_local()?.0.offers_disabled)
     }
 
     fn resolve(&self, space: &str) -> Result<(PasswordState, PasswordReason), LabError> {

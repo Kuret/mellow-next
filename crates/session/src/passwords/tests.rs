@@ -366,3 +366,31 @@ fn peer_rename_and_policy_changes_revoke_local_bindings_and_retire_files() {
     );
     task.abort();
 }
+
+#[test]
+fn password_policy_reads_do_not_wait_for_the_sqlite_writer() {
+    use std::{sync::mpsc::channel, time::Duration};
+    let dir = tempdir().unwrap();
+    let root = Arc::new(Session::managed(dir.path(), Arc::new(MemoryStore::default())).unwrap());
+    let client = root.client.clone();
+    let (writer, started) = channel();
+    let (done, ready) = channel();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            client
+                .update_local(LOCAL, |_: &mut Local| {
+                    writer.send(()).unwrap();
+                    ready.recv_timeout(Duration::from_secs(3)).unwrap();
+                })
+                .unwrap();
+        });
+        started.recv().unwrap();
+        let phone = MobilePasswords::new(root.clone());
+        let _ = phone.revision(String::new());
+        assert_eq!(phone.policy(String::new()).state, PasswordState::Eligible);
+        assert!(phone.offers_enabled());
+        let _ = root.password_revision();
+        assert!(root.password_settings("").unwrap().accounts.is_empty());
+        done.send(()).unwrap();
+    });
+}

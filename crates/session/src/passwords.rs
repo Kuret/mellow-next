@@ -25,14 +25,18 @@ const LOCAL: u32 = 50;
 #[derive(Default)]
 pub(super) struct Device {
     generation: AtomicU64,
-    offers: AtomicBool,
     writes: std::sync::Mutex<()>,
-    hint_key: std::sync::Mutex<Option<crate::Key>>,
+    unlocked: std::sync::RwLock<Option<Unlocked>>,
     hints: std::path::PathBuf,
     has_hints: AtomicBool,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+struct Unlocked {
+    hint_key: crate::Key,
+    local: Local,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
 struct Local {
     confirmed: BTreeMap<Id, Id>,
     suggest_saves: bool,
@@ -111,30 +115,38 @@ impl Session {
 
     pub(super) fn load_password_device(&self, key: Option<crate::Key>) {
         if let Some(device) = &self.password_device {
-            let enabled = self
-                .client
-                .read_local::<Local>(LOCAL)
-                .is_ok_and(|local| !local.offers_disabled);
-            let mut slot = device.hint_key.lock().unwrap_or_else(|e| e.into_inner());
+            let _writer = device.writes.lock().unwrap_or_else(|e| e.into_inner());
+            let local = self.client.read_local::<Local>(LOCAL).ok();
+            let mut slot = device.unlocked.write().unwrap_or_else(|e| e.into_inner());
             if self.client.snapshot().model.is_some() {
-                *slot = key;
-                device.offers.store(enabled, Ordering::Release);
+                *slot = key
+                    .zip(local)
+                    .map(|(hint_key, local)| Unlocked { hint_key, local });
+                self.invalidate_passwords();
             }
         }
+    }
+
+    fn password_local(&self) -> Result<(Local, u64), LabError> {
+        let device = self.password_device.as_ref().ok_or(LabError::Profile)?;
+        let slot = device.unlocked.read().map_err(|_| LabError::Locked)?;
+        let local = slot.as_ref().ok_or(LabError::Locked)?.local.clone();
+        Ok((local, device.generation.load(Ordering::Acquire)))
     }
 
     fn update_password_local(&self, update: impl FnOnce(&mut Local)) -> Result<(), LabError> {
         let directory = self.password_directory()?;
         let device = self.password_device.as_ref().ok_or(LabError::Profile)?;
         let _writer = device.writes.lock().map_err(|_| LabError::Save)?;
-        let mut enabled = false;
+        let mut saved = None;
         directory
             .update_local(LOCAL, |local: &mut Local| {
                 update(local);
-                enabled = !local.offers_disabled;
+                saved = Some(local.clone());
             })
             .map_err(save_error)?;
-        device.offers.store(enabled, Ordering::Release);
+        let mut slot = device.unlocked.write().map_err(|_| LabError::Locked)?;
+        slot.as_mut().ok_or(LabError::Locked)?.local = saved.ok_or(LabError::Save)?;
         self.invalidate_passwords();
         Ok(())
     }
@@ -163,7 +175,7 @@ impl Session {
     pub fn password_settings(&self, space: &str) -> Result<PasswordSettings, LabError> {
         let id = self.password_space(space)?;
         let directory = self.password_directory()?;
-        let local: Local = directory.read_local(LOCAL).map_err(save_error)?;
+        let (local, generation) = self.password_local()?;
         let shared = available(&directory)?;
         let own = if self.is_isolated() {
             available(&self.client)?
@@ -218,12 +230,7 @@ impl Session {
             revision: settings.access.revision,
             exclusions,
             suggest_saves: local.suggest_saves,
-            generation: self
-                .password_device
-                .as_ref()
-                .ok_or(LabError::Profile)?
-                .generation
-                .load(Ordering::Acquire),
+            generation,
         })
     }
 
@@ -242,16 +249,28 @@ impl Session {
         {
             return Err(LabError::NameTooLong);
         }
-        directory
-            .edit_with(LOCAL, |_, local: &mut Local| {
-                local.confirmed.remove(&id);
-                Ok(Command::Password(PasswordEdit::Account {
-                    id,
-                    prior,
-                    selector,
-                }))
-            })
-            .map_err(save_error)?;
+        let device = self.password_device.as_ref().ok_or(LabError::Profile)?;
+        {
+            let _writer = device.writes.lock().map_err(|_| LabError::Save)?;
+            directory
+                .edit_with(LOCAL, |_, local: &mut Local| {
+                    local.confirmed.remove(&id);
+                    Ok(Command::Password(PasswordEdit::Account {
+                        id,
+                        prior,
+                        selector,
+                    }))
+                })
+                .map_err(save_error)?;
+            if let Some(state) = device
+                .unlocked
+                .write()
+                .map_err(|_| LabError::Locked)?
+                .as_mut()
+            {
+                state.local.confirmed.remove(&id);
+            }
+        }
         self.prune_password_hints();
         Ok(())
     }
