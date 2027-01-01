@@ -236,9 +236,9 @@ Desktop Gecko skips Firefox’s sponsored tiles, automatic country lookup and ad
 
 ### Hardware acceleration
 
-On Windows or Linux, open **Settings → Hardware acceleration** in an ordinary Space, or type `> hardware acceleration` in Finder. Choose **Use hardware acceleration** and restart Mellow Next. The choice stays with this profile on this device. Choose **Use software rendering** and restart to return to the default.
+On Windows, and on Linux with Wayland, Mellow Next uses the GPU for pages when the GPU and its driver support it. To turn that off, open **Settings → Hardware acceleration** in an ordinary Space, or type `> hardware acceleration` in Finder. Choose **Use software rendering** and restart Mellow Next. The choice stays with this profile on this device. Choose **Use hardware acceleration** and restart to return to the default. If you already saved a choice in an earlier version, Mellow Next keeps that choice.
 
-This lets Chromium try the GPU on Windows and on Linux with Wayland. On Linux, Gecko also tries the GPU if it finds exactly one graphics device it can use. Your driver and the page determine whether the browser can use it. Preview and protected Spaces keep using software rendering for pages. The setting does not affect the sidebar.
+On Linux, Gecko also uses the GPU if it finds exactly one graphics device it can use. Your driver and the page determine whether the browser can use it. If Mellow Next finds no graphics device it can use, or the driver can’t use the GPU, pages use software rendering. Preview and protected Spaces keep using software rendering for pages. The setting does not affect the sidebar.
 
 If pages go blank, quit Mellow Next. Use the [recovery command for your system](BUILD.md#test-the-saved-graphics-setting) to start it with `MELLOW_ACCELERATED=0`. Choose **Use software rendering**, then quit and restart without the override.
 

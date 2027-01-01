@@ -219,7 +219,7 @@ For Windows, run the [window test](../scripts/windows-ui.py) with `--saved-setti
 
 ### Chromium graphics on Linux
 
-The browser uses software rendering for Chromium pages by default. On Wayland, set `MELLOW_ACCELERATED=1` to let Chromium use a supported GPU for ordinary and passwordless isolated tabs. That mode still sends pixels to the desktop window. Set `MELLOW_ACCELERATED=shared` to try sharing GPU buffers. Preview and protected Spaces keep using software rendering. Quit all windows and unset the variable to use the saved setting.
+On Wayland, Chromium uses a supported GPU for ordinary and passwordless isolated tabs and shares GPU buffers with the desktop window, unless you chose software rendering in Settings. If Mellow Next can’t open a DRM render node, pages use software rendering. Set `MELLOW_ACCELERATED=1` to let Chromium use the GPU and still send pixels to the desktop window. Set `MELLOW_ACCELERATED=shared` to share GPU buffers regardless of the saved setting. Set it to `0` to force software rendering. Preview and protected Spaces keep using software rendering. Quit all windows and unset the variable to use the saved setting.
 
 The helper copies CEF’s borrowed image into a separate linear DMA-BUF while the paint callback is running. GPUI imports that copy as a Vulkan texture. If the window driver cannot import the buffer, the shell reads the same frame into memory. The [vendored GPUI renderer](../vendor/gpui_renderer_wgpu/Cargo.toml) comes from gpui_renderer_wgpu 0.3.0 at revision `531fd5d`. The local changes add external images, enable an optional Vulkan device extension and fix shader validation for SPIR-V 1.6.
 
