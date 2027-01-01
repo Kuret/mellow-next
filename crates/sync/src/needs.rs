@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned, de::IgnoredAny};
 use std::fmt;
 
 const FILTERS: &str = "filters";
-const KNOWN: &[&str] = &[FILTERS];
+const PASSWORDS: &str = "passwords";
+const KNOWN: &[&str] = &[FILTERS, PASSWORDS];
 
 /// This copy was saved by a newer build. Nothing was changed or adopted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,7 +40,16 @@ fn of(model: &Model) -> Vec<&'static str> {
             .spaces
             .values()
             .any(|space| space.filters.value.is_some() || !space.filters.revision.is_nil());
-    filters.then_some(FILTERS).into_iter().collect()
+    let passwords = !model.password_accounts.is_empty()
+        || model
+            .spaces
+            .values()
+            .any(|space| !space.passwords.is_default());
+    filters
+        .then_some(FILTERS)
+        .into_iter()
+        .chain(passwords.then_some(PASSWORDS))
+        .collect()
 }
 
 /// A later copy of the same stream can only have gained settings. One that

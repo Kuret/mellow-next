@@ -210,3 +210,41 @@ async fn an_earlier_build_pauses_at_the_log_and_never_shares_a_copy_without_sett
         assert_eq!(updated.client.snapshot().conflicts, 0);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "Requires an earlier build. Run crates/session/tests/previous/test.sh."]
+async fn an_earlier_build_pauses_on_password_policy_until_upgraded() {
+    use mellow_model::{PasswordAccess, PasswordEdit};
+    let (dir, owner) = setup().await;
+    let (mut invite, mut joining) = owner.invite().await;
+    joining.advance().await.unwrap();
+    invite.advance(&owner.profile).await.unwrap();
+    let profile = joining.finish().unwrap();
+    let file = dir.path().join("joining.json");
+    std::fs::write(&file, serde_json::to_vec(&joining).unwrap()).unwrap();
+    let db = dir.path().join(profile.binding.device.to_string());
+    let mut earlier = Earlier::start(&db, &file);
+    earlier.wait("Connected", 0, |n| n == 0);
+    owner
+        .client
+        .edit(Command::Password(PasswordEdit::Access {
+            space: HOME,
+            prior: HOME,
+            access: PasswordAccess::Off,
+        }))
+        .unwrap();
+    earlier.wait(PAUSED, 0, |n| n == 0);
+    earlier.edit();
+    earlier.wait(PAUSED, 1, |n| n == 0);
+    earlier.stop();
+    let upgraded = Peer::start(&dir, &joining).await;
+    for peer in [&owner, &upgraded] {
+        until(&peer.client, |s| s.applied == 2 && s.pending == 0).await;
+        let model = peer.client.snapshot().model.clone().unwrap();
+        assert_eq!(
+            model.spaces[&HOME].passwords.access.value,
+            Some(PasswordAccess::Off)
+        );
+        assert_eq!(model.spaces.len(), 2);
+    }
+}

@@ -208,3 +208,48 @@ async fn a_shared_copy_with_an_unknown_need_waits_for_an_update() {
             .value
     );
 }
+
+#[test]
+fn password_tombstones_and_private_policy_each_require_an_aware_reader() {
+    use mellow_model::{PasswordAccess, PasswordEdit, PasswordSelector};
+    let mut model = Model::default();
+    let id = Id::new_v4();
+    let rev = Id::new_v4();
+    for (op, prior, selector) in [
+        (rev, None, Some(PasswordSelector { name: None })),
+        (Id::new_v4(), Some(rev), None),
+    ] {
+        model
+            .apply(
+                op,
+                &Command::Password(PasswordEdit::Account {
+                    id,
+                    prior,
+                    selector,
+                }),
+            )
+            .unwrap();
+        assert_eq!(of(&model), [PASSWORDS]);
+        assert!(!kept(&model, &Model::default()));
+    }
+    let mut child = Model::default();
+    child
+        .apply(
+            Id::new_v4(),
+            &Command::Password(PasswordEdit::Access {
+                space: HOME,
+                prior: HOME,
+                access: PasswordAccess::Only([id].into()),
+            }),
+        )
+        .unwrap();
+    assert_eq!(of(&child), [PASSWORDS]);
+    child.apply(Id::new_v4(), &off(&child)).unwrap();
+    assert_eq!(of(&child), [FILTERS, PASSWORDS]);
+    for saved in [model, child] {
+        let key = Key::generate();
+        let data = key.seal("test", &Form::new(&saved, &saved)).unwrap();
+        assert!(key.open::<Model>("test", &data).is_err());
+        assert_eq!(open::<Model>(&key, "test", &data).unwrap(), saved);
+    }
+}

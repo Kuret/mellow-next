@@ -581,3 +581,6 @@ mod restore_tests;
 mod resume;
 #[path = "devices/visits.rs"]
 mod visits;
+
+#[path = "devices/passwords.rs"]
+mod passwords;
