@@ -41,7 +41,17 @@ async function installBlocker() {
   channel.disconnect = () => {
     if (!closed && !Services.startup.shuttingDown) unusable();
   };
-  channel.report = (tabId, data) => views.get(tabId)?.receive(data);
+  const measure = Services.prefs.getBoolPref(
+    "browser.dom.window.dump.enabled",
+    false,
+  );
+  channel.report = (tabId, data) => {
+    if (measure && Number.isFinite(data.heldMs)) {
+      dump("Mellow document ms " + data.heldMs + "\n");
+      return;
+    }
+    views.get(tabId)?.receive(data);
+  };
   return {
     async rules(update) {
       if (
@@ -50,11 +60,10 @@ async function installBlocker() {
         !/^[0-9a-f]{64}$/.test(update.base)
       )
         throw Error("rules");
-      const result = await channel.send({ ...update, type: "rules" });
+      const result = await channel.send({ ...update, type: "rules", measure });
       if (!result) throw Error("policy");
       generation = update.generation;
-      if (Services.prefs.getBoolPref("browser.dom.window.dump.enabled", false))
-        dump("Mellow policy " + JSON.stringify(result) + "\n");
+      if (measure) dump("Mellow policy " + JSON.stringify(result) + "\n");
       for (const view of views.values()) view.applied(generation);
     },
     bind(win, host, emit, filtering) {

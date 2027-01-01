@@ -25,7 +25,8 @@ const loading = Promise.all([
   .then(([wasm, library]) => engine(wasm, library))
   .then((core) => ({ core, wasm: performance.now() - started }))
   .catch(() => null);
-let port;
+let port,
+  measure = false;
 function send(message) {
   port?.postMessage(message);
 }
@@ -74,7 +75,13 @@ browser.webRequest.onBeforeRequest.addListener(
 browser.webRequest.onHeadersReceived.addListener(
   guard(async (d, key) => {
     const page = once.pages.get(d.tabId);
-    if (!page) return filter.headers(d, key);
+    if (!page) {
+      if (!measure) return filter.headers(d, key);
+      const start = performance.now();
+      const result = await filter.headers(d, key);
+      api.report(d.tabId, { heldMs: performance.now() - start });
+      return result;
+    }
     if (
       page.ended ||
       !page.requestId ||
@@ -182,6 +189,7 @@ if (!mobile) {
   api.onCommand.addListener((command) =>
     enqueue(async () => {
       if (command.type === "rules") {
+        measure = command.measure === true;
         const result = await install(command, "", read);
         latest = command;
         for (const context of ["on", "off"])
