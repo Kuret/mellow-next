@@ -105,8 +105,7 @@ pub(super) fn exercise(
 #[test]
 #[ignore = "Requires the Chromium helper"]
 fn browser_downloads() -> Result<()> {
-    let binary = env::var("MELLOW_CEF_OSR")?;
-    exercise(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
+    exercise(installed)
 }
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
@@ -194,8 +193,7 @@ pub(super) fn restricted(
 #[test]
 #[ignore = "Requires the Chromium helper"]
 fn browser_protected_downloads() -> Result<()> {
-    let binary = env::var("MELLOW_CEF_OSR")?;
-    restricted(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
+    restricted(installed)
 }
 
 #[test]

@@ -260,11 +260,7 @@ pub(super) fn exercise(
 #[test]
 #[ignore = "Requires Chromium with the local file chooser"]
 fn browser_uploads() -> Result<()> {
-    let path = env::var("MELLOW_CEF_OSR")?;
-    exercise(
-        |profile, url, size| profile.chromium(path.clone().into(), url, size, true),
-        Tab::open,
-    )
+    exercise(installed, Tab::open)
 }
 #[test]
 #[ignore = "Requires Gecko with the local file chooser"]
@@ -308,8 +304,7 @@ pub(super) fn restricted(
 #[test]
 #[ignore = "Requires Chromium with the local file chooser"]
 fn browser_protected_uploads() -> Result<()> {
-    let path = env::var("MELLOW_CEF_OSR")?;
-    restricted(|profile, url, size| profile.chromium(path.clone().into(), url, size, true))
+    restricted(installed)
 }
 #[test]
 #[ignore = "Requires Gecko with the local file chooser"]
