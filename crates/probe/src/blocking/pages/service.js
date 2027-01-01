@@ -6,5 +6,7 @@ const get = url => fetch(url, { cache: 'no-store' }).then(r => r.text()).then(()
 self.addEventListener('install', event => event.waitUntil((async () => {
   await note('fetch', await get(ads + 'blocked.json'))
   await note('fetch-control', await get(ads + 'allowed.json'))
-  await note('redirect', await get(here + 'hop-page-last.json'))
+  // From the third party to itself. In WebKitGTK a redirect from this site to
+  // another one failed even without rules.
+  await note('redirect', await get(ads + 'hop-ads-last.json'))
 })()))
