@@ -6,6 +6,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
   let y = 0;
   let local = [0, 0];
   let buttons = 0;
+  let hovering = "";
   let permittedUntil = 0;
   let contextUntil = 0;
   let hover = "";
@@ -216,8 +217,13 @@ function makeInput(view, protection, tools, beforeDispatch) {
       if (input.Motion) {
         local = input.Motion;
         [x, y] = view.point(...local);
-        if (!tools.motion(y, buttons) && !view.menu.motion(x, y))
-          mouse("mousemove");
+        if (!tools.motion(y, buttons) && !view.menu.motion(x, y)) {
+          // The shell repeats the position before each press. Gecko holds a
+          // move until the next frame, and the press would wait behind it.
+          const spot = x + "," + y + "," + buttons;
+          if (spot !== hovering) mouse("mousemove");
+          hovering = spot;
+        } else hovering = "";
       } else if (input.Scroll) {
         const [dx, dy] = input.Scroll;
         if (view.menu.scroll(dy)) return view.wake();
@@ -372,6 +378,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
         tools.leave();
         hover = "";
         x = y = -1;
+        hovering = "";
         mouse("mousemove");
       }
     },
@@ -389,6 +396,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
       }
     }
     buttons = 0;
+    hovering = "";
     permittedUntil = contextUntil = 0;
     cancelComposition();
   }
