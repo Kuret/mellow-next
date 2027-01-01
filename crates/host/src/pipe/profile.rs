@@ -76,6 +76,18 @@ impl SiteData {
         self.settings.explicit = Some((ready, library));
         Ok(self.publish())
     }
+    /// As above, for WebKit. Each name is the SHA-256 of a JSON list in the
+    /// same folder, in attach order.
+    #[doc(hidden)]
+    pub fn set_compiled_webkit_rules(
+        &mut self,
+        ready: mellow_filters::Ready,
+        lists: Vec<String>,
+        library: PathBuf,
+    ) -> Result<u64> {
+        self.settings.explicit_lists = lists;
+        self.set_compiled_rules(ready, library)
+    }
     /// At least one view in this engine has acknowledged this generation.
     pub fn rules_applied(&self, engine: crate::Engine, generation: u64) -> bool {
         self.pools().any(|p| {

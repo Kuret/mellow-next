@@ -100,6 +100,8 @@ pub(super) struct Settings {
     pub overlay: Overlay,
     pub filtering: Option<bool>,
     pub explicit: Option<(Ready, PathBuf)>,
+    /// For WebKit only, beside the explicit rules file.
+    pub explicit_lists: Vec<String>,
     pub defer: Option<Deferred>,
 }
 
@@ -111,6 +113,7 @@ impl Default for Settings {
             overlay: Overlay::default(),
             filtering: None,
             explicit: None,
+            explicit_lists: vec![],
             defer: None,
         }
     }
@@ -196,7 +199,11 @@ fn managed(target: Target, installed: &Installed) -> Result<Files> {
 
 pub(super) fn obtain(target: Target, settings: &Settings) -> Result<Files> {
     if let Some((ready, library)) = &settings.explicit {
-        return Files::from_ready(ready, library);
+        let mut files = Files::from_ready(ready, library)?;
+        if target == WEBKIT {
+            files.lists = settings.explicit_lists.clone();
+        }
+        return Ok(files);
     }
     if let Some(installed) = INSTALLED.get() {
         return managed(target, installed);
@@ -232,6 +239,7 @@ struct Active {
     files: Option<Files>,
     pending: Option<RulesUpdate>,
     published: u64,
+    webkit: bool,
     // Any earlier document may still be using its mapping until helper exit.
     previous: Vec<Files>,
 }
@@ -254,9 +262,12 @@ impl Delivery {
         if let Some((ready, library)) = &settings.explicit
             && let Some(files) = &active.files
         {
-            let Ok(new) = Files::from_ready(ready, library) else {
+            let Ok(mut new) = Files::from_ready(ready, library) else {
                 return;
             };
+            if active.webkit {
+                new.lists = settings.explicit_lists.clone();
+            }
             if files.dir != new.dir || files.library != new.library {
                 return;
             }
@@ -346,6 +357,7 @@ impl Delivery {
             if let Some(connection) = prepare(connection, update, stop, &mut tick)? {
                 let mut active = self.inner.lock().unwrap();
                 active.published = published;
+                active.webkit = target == WEBKIT;
                 if active.settings.generation != settings.generation {
                     active.pending =
                         Some(active.settings.packet(&files).map_err(|_| self.failed())?);
