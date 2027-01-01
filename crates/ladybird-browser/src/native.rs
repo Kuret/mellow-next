@@ -268,11 +268,25 @@ const RISKS: &[&str] = &["sign_in", "pay", "order", "confirm"];
 /// Nothing but a choice about cookies, such as "Accept all". One other word
 /// can make it do something else.
 fn choice(text: &str) -> bool {
+    if text.chars().any(price) {
+        return false;
+    }
     let words = words_in(text, 1000);
     words.iter().any(|word| listed("consent_words", word))
         && words
             .iter()
             .all(|word| listed("consent_words", word) || listed("consent_fillers", word))
+}
+
+/// A price, or a part of something.
+fn price(c: char) -> bool {
+    matches!(
+        c,
+        '$' | '%' | '\u{a2}'..='\u{a5}' | '\u{58f}' | '\u{60b}' | '\u{66a}' | '\u{7fe}' | '\u{7ff}'
+            | '\u{9f2}' | '\u{9f3}' | '\u{9fb}' | '\u{af1}' | '\u{bf9}' | '\u{e3f}' | '\u{17db}'
+            | '\u{2030}' | '\u{20a0}'..='\u{20cf}' | '\u{a838}' | '\u{fdfc}' | '\u{fe69}' | '\u{fe6a}'
+            | '\u{ff04}' | '\u{ff05}' | '\u{ffe0}' | '\u{ffe1}' | '\u{ffe5}' | '\u{ffe6}'
+    )
 }
 
 /// The windows of the consent platforms and the buttons in them, as the

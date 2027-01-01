@@ -135,7 +135,7 @@ add(["div", { role: "dialog" }, ["h2", {}, "We use cookies"], go({}, "Accept")],
 add(["ytd-consent-bump-v2-lightbox", {}, ["div", { class: "eom-buttons" }, go({ "aria-label": "Accept" }, "Accept and pay")]], ["ytd-consent-bump-v2-lightbox", {}, ["div", { class: "eom-buttons" }, go({}, "Reject all")]]);
 add(["div", { id: "usercentrics-root", "#shadow": [["p", {}, "We value your privacy"], ["input", { type: "checkbox", "#on": 1 }], go({ "data-testid": "uc-save-button" }, "Save settings")] }]);
 
-// Dialogs that only mention cookies.
+// Dialogs that only mention cookies, and prices.
 const head = (text, hidden) => ["h2", hidden ? { "#box": [0, 0, 0, 0] } : {}, text];
 for (const [attrs, text, ...heads] of [
   [{ "aria-label": "Updates to our Terms of Service and Cookie Policy" }, "I agree"], [{ "aria-label": "Algemene voorwaarden en cookiebeleid" }, "Akkoord"],
@@ -149,6 +149,10 @@ for (const [attrs, text, ...heads] of [
 for (const inner of [{ role: "dialog", "aria-label": "Delete account?" }, { role: "dialog" }, { role: "alertdialog", "aria-label": "Are you sure?" }])
   add(["div", { role: "dialog", "aria-label": "Cookie settings" }, ["div", inner, go({}, "Yes, confirm")]]);
 add(["div", { id: "didomi-host" }, ["div", { role: "dialog", "aria-label": "Privacy" }, go({ class: "didomi-components-button" }, "Accept")]]);
+for (const text of ["Ablehnen für 3,99 €", "Accept €12", "Accept $5", "Accept 5₺", "Reject all 100%", "Accept ＄5", "Accept 12 EUR"]) {
+  add(["div", { role: "dialog", "aria-label": "Cookie settings" }, go({}, text)], ["div", { role: "dialog", "aria-label": "Cookie settings" }, go({ "aria-label": "Accept" }, text)]);
+  pages.push({ url: "https://cdn.privacy-mgmt.com/index.html?consentUUID=1", top: false, children: [go({}, text)] });
+}
 
 // Everything on the page that is selected.
 const row = (name, attrs, ...more) => ["tr", attrs, ["td", {}, name], ...more];

@@ -947,7 +947,11 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
 
     // Nothing but a choice about cookies, such as "Accept all" or "Alleen
     // noodzakelijke cookies". One other word can make it do something else.
+    // A price is the other thing.
+    const PRICE =
+      /[$%\u00a2-\u00a5\u058f\u060b\u066a\u07fe\u07ff\u09f2\u09f3\u09fb\u0af1\u0bf9\u0e3f\u17db\u2030\u20a0-\u20cf\ua838\ufdfc\ufe69\ufe6a\uff04\uff05\uffe0\uffe1\uffe5\uffe6]/;
     function choice(text) {
+      if (PRICE.test(text)) return false;
       const words = wordsOf(text, 1000);
       const among = (name) => (word) => list(name).includes(word);
       return (

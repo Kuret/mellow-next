@@ -1375,3 +1375,15 @@ test("a dialog that also mentions cookies is not about them", () => {
   // A platform has its own sign, whatever its dialog is called.
   assert.equal(consents("Accept", (b) => h("div", { id: "didomi-host" }, h("div", { role: "dialog", "aria-label": "Privacy" }, h("span", { class: "didomi-components-button" }, b)))), CONSENT);
 });
+
+test("a choice with a price is a purchase", () => {
+  const sourcepoint = { url: "https://cdn.privacy-mgmt.com/index.html?consentUUID=1", parent: {} };
+  const dialog = (b) => h("div", { role: "dialog", "aria-label": "Cookie settings" }, b);
+  for (const text of ["Ablehnen für 3,99 €", "Accept €12", "Accept $5", "Accept £1", "Reject all 100%", "Accept ¥500", "Accept 5₺", "Accept ＄5",
+    "Accept 12 EUR", "Accept EUR12", "Accept USD 5", "Accept 5 CHF", "Accept 9 kr"])
+    for (const [around, options] of [[dialog, undefined], [undefined, sourcepoint]]) {
+      assert.equal(consents(text, around, options) & CONSENT, 0, text);
+      assert.equal(consents(h("button", { "aria-label": "Accept" }, text), around, options) & CONSENT, 0, text);
+    }
+  assert.equal(consents("Ablehnen", undefined, sourcepoint), CONSENT);
+});
