@@ -4398,6 +4398,7 @@ dependencies = [
  "mellow-probe",
  "mellow-relay",
  "mellow-sites",
+ "mellow-surface",
  "mellow-sync",
  "mellow-version",
  "mellow-wire",

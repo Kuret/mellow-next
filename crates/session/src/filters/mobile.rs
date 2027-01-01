@@ -609,14 +609,7 @@ mod tests {
         child
             .save_rules(String::new(), "||marker-only.test^".into())
             .unwrap();
-        let files = phone.webkit_files(String::new());
-        if mellow_blocking::webkit_lists(filters.target(Flavor::WebKit), &[], "||a.test^").is_err()
-        {
-            // The core can't convert rules yet. Then there is nothing to use.
-            assert!(matches!(files, Err(LabError::Filters)));
-            return;
-        }
-        let files = files.unwrap();
+        let files = phone.webkit_files(String::new()).unwrap();
         assert!(!files.is_empty());
         for file in &files {
             assert_eq!(sha(&file.path), file.id);

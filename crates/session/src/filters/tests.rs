@@ -316,7 +316,17 @@ fn every_site_and_rule_within_the_limits_fits_one_update() {
     };
     add(0..2000, "a-realistic-name");
     save(&s, &vec!["a\"".repeat(511); 48].join("\n")).unwrap();
-    assert_eq!(s.filter_overlay("").unwrap().sites.len(), 2000);
+    let overlay = s.filter_overlay("").unwrap();
+    assert_eq!(overlay.sites.len(), 2000);
+    let update = mellow_surface::RulesUpdate {
+        generation: u64::MAX,
+        base: "0".repeat(64),
+        lists: (0..32).map(|n| format!("{n:064x}")).collect(),
+        overlay,
+    };
+    assert!(update.valid());
+    let room = mellow_surface::MAX_RULES_UPDATE - super::OVERLAY_LIMIT;
+    assert!((2048..4096).contains(&room));
     let new = || site(&s, "https://new.test/", false, Some(false));
     assert!(matches!(new(), Err(LabError::TooManySites)));
     // An existing entry can still change, and its place can be reused.

@@ -82,3 +82,51 @@ pub fn filter_capabilities(engine: PhoneEngine) -> Capabilities {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mellow_surface as shared;
+
+    /// Both records are taken apart by name, so a field that only one of
+    /// them has does not compile.
+    #[test]
+    fn the_phone_record_has_the_fields_of_the_desktop_record() {
+        for engine in [
+            PhoneEngine::GeckoView,
+            PhoneEngine::AndroidWebView,
+            PhoneEngine::WebKit,
+        ] {
+            let Capabilities {
+                network,
+                websockets,
+                redirects,
+                removeparam,
+                cosmetic,
+                procedural,
+                scriptlets,
+                csp,
+                stop,
+                counts,
+                site_scope,
+            } = filter_capabilities(engine);
+            let desktop = shared::Capabilities {
+                network,
+                websockets,
+                redirects,
+                removeparam,
+                cosmetic,
+                procedural,
+                scriptlets,
+                csp,
+                stop,
+                counts,
+                site_scope: match site_scope {
+                    SiteScope::Domain => shared::SiteScope::Domain,
+                    SiteScope::ExactHost => shared::SiteScope::ExactHost,
+                },
+            };
+            assert!(desktop.network && desktop.cosmetic && desktop.stop);
+        }
+    }
+}

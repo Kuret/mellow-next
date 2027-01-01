@@ -51,4 +51,5 @@ futures-lite = "2"
 axum = "0.8"
 sha2 = "0.11"
 mellow-relay.workspace = true
+mellow-surface = { path = "../surface" }
 rusqlite.workspace = true
