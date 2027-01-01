@@ -849,6 +849,47 @@ class MobileWindowTest {
     }
 
     @Test
+    fun deviceAutofillSwitchRevokesConsentWithoutApprovingAnyPage() =
+        window(sealed = true, factory = { Surface(it, form = true) }) {
+            compose.runOnIdle {
+                open("https://lake.test")
+                runBlocking { drain() }
+            }
+            val tab = compose.runOnIdle {
+                val tab = current!!
+                tab.committed(tab.url, true)
+                tab.finished(true)
+                assertTrue(tab.forms.approve(requireNotNull(tab.forms.offer)))
+                show(Card.Settings)
+                tab
+            }
+            fun toggle() {
+                compose
+                    .onNodeWithText("Offer Android Autofill on this device")
+                    .performScrollTo()
+                    .performClick()
+                compose.runOnIdle {
+                    runBlocking { drain() }
+                    show(Card.Shield)
+                }
+            }
+            toggle()
+            compose.onNodeWithText("Android Autofill…").assertDoesNotExist()
+            compose
+                .onNodeWithText("Android Autofill is off on this device.", substring = true)
+                .assertExists()
+            compose.runOnIdle {
+                assertFalse(tab.forms.approved)
+                assertNull(tab.forms.offer)
+                show(Card.Settings)
+            }
+            toggle()
+            compose.onNodeWithText("Android Autofill…").assertExists()
+            compose.onNodeWithText("Allow Autofill for this page").assertDoesNotExist()
+            compose.runOnIdle { assertFalse(tab.forms.approved) }
+        }
+
+    @Test
     fun autofillNeedsAnEnabledService() =
         window(sealed = true, factory = { Surface(it, form = false) }) {
             compose.runOnIdle {

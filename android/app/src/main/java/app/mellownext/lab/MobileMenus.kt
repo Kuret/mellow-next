@@ -22,6 +22,7 @@ import app.mellownext.core.Action
 import app.mellownext.core.DropTarget
 import app.mellownext.core.EditReview
 import app.mellownext.core.LinkStep
+import app.mellownext.core.PasswordReason
 import app.mellownext.core.SpaceKind
 import app.mellownext.core.buildLabel
 import app.mellownext.core.searchEngines
@@ -944,6 +945,23 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     Divider()
     Option(R.drawable.ic_shield, "Page protections") { state.show(Card.Shield) }
     BlockingLink(state)
+    if (!state.separate) {
+        val reason = state.autofillScope?.policy?.reason
+        if (
+            reason != null &&
+                reason != PasswordReason.UNAVAILABLE &&
+                reason != PasswordReason.LOCKED
+        ) {
+            Option(
+                R.drawable.ic_key_round,
+                "Offer Android Autofill on this device",
+                status(state.autofillOffers),
+            ) {
+                state.changeAutofillOffers(!state.autofillOffers)
+            }
+            Note("You still need to allow Android Autofill for each page in Page protections.")
+        }
+    }
     Option(R.drawable.ic_history, "Remember visits", status(prefs.rememberHistory)) {
         state.preferences { it.copy(rememberHistory = !it.rememberHistory) }
     }
@@ -1192,6 +1210,21 @@ private fun TabSound(state: BrowserState, id: String) {
 
 @Composable
 private fun FormPermission(state: BrowserState, page: MobileTab) {
+    if (page.access.current == null) return
+    val scope = state.autofillScope ?: return
+    if (!scope.eligible) {
+        when (scope.policy.reason) {
+            PasswordReason.DEVICE ->
+                Note("Android Autofill is off on this device. You can turn it on in Settings.")
+            PasswordReason.SUBSET ->
+                Note(
+                    "Android Autofill can’t limit suggestions to the accounts selected for this Space, so it’s off here."
+                )
+            PasswordReason.DISABLED -> Note("Android Autofill is off in this Space.")
+            else -> Unit
+        }
+        return
+    }
     val forms = page.forms
     val site = forms.offer ?: return
     var review by remember(site) { mutableStateOf(false) }
@@ -1212,7 +1245,7 @@ private fun FormPermission(state: BrowserState, page: MobileTab) {
                     .getOrDefault(false)
         if (enabled) {
             Note(
-                "Your Autofill service can read form details on this page, including forms embedded from other sites. Check the website in the suggestion before filling. Use test logins only."
+                "Your Autofill service can read forms on this page, including forms from other sites. Check the website in each suggestion. Don’t use a suggestion for the browser itself. Use test logins only."
             )
             Note(
                 "Autofill turns off when you reload, change the address, switch panes or tabs, or leave Mellow Next."

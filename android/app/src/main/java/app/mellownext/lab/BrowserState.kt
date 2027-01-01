@@ -195,9 +195,33 @@ internal class BrowserState(
     var autofillScope by mutableStateOf(passwords.autofillScope(side.spaceId))
         private set
 
+    var autofillOffers by mutableStateOf(passwords.offersEnabled())
+        private set
+
+    private var changingOffers by mutableStateOf(false)
+
     private fun refreshAutofill() {
-        autofillScope = passwords.autofillScope(side.spaceId)
-        current?.forms?.update()
+        autofillOffers = passwords.offersEnabled()
+        val next = passwords.autofillScope(side.spaceId)
+        if (autofillScope != next) {
+            autofillScope = next
+            // An Essential can stay loaded across a Space change, even in a hidden pane.
+            tabs.values.forEach { it.forms.revoke() }
+        }
+    }
+
+    fun changeAutofillOffers(enabled: Boolean) {
+        if (!active || !foreground || separate || side.locked || changingOffers || detached()) return
+        changingOffers = true
+        tabs.values.forEach { it.forms.revoke() }
+        queue {
+            try {
+                withContext(io) { passwords.setOffersEnabled(enabled) }
+            } finally {
+                changingOffers = false
+                if (active) refreshAutofill()
+            }
+        }
     }
 
     var selected by mutableStateOf(initial.selectedTab.takeIf { side.item(it) != null }.orEmpty())
@@ -1012,7 +1036,8 @@ internal class BrowserState(
             .also {
                 it.document.viewedIn(core, side.spaceId)
                 it.forms.scope = {
-                    if (comparing == null) passwords.autofillScope(side.spaceId) else null
+                    if (comparing == null && !changingOffers) passwords.autofillScope(side.spaceId)
+                    else null
                 }
                 if (row.id in mutedTabs) it.mute(true)
             }
