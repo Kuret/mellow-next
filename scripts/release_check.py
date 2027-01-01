@@ -35,7 +35,9 @@ def sha(path):
 def expand(config):
     suites = {}
     for group, base in config["suites"].items():
-        base = {**config["defaults"], **base}
+        profile = config.get("profiles", {}).get(base.get("profile"), {})
+        base = {**config["defaults"], **profile, **base}
+        base["env"] = {**profile.get("env", {}), **base.get("env", {})}
         variants = base.pop("variants", {group: ""})
         for name, changes in variants.items():
             if name in suites:
@@ -45,9 +47,13 @@ def expand(config):
             spec = {**base, **changes}
             spec["command"] += " " + spec.pop("args", "")
             spec["inputs"] = [
-                path for item in spec["inputs"]
+                path for item in spec.get("inputs", [])
                 for path in config["inputs"].get(item, [item])
             ]
+            for part in shlex.split(spec["command"]):
+                if part.startswith(("scripts/", "helpers/")) and not any(
+                        fnmatch.fnmatchcase(part, p) for p in spec["inputs"]):
+                    spec["uncached"] = True
             if spec["inputs"]:
                 spec["inputs"].extend(["scripts/release_check.py", "scripts/release_jobs.py"])
             suites[name] = spec
@@ -98,7 +104,7 @@ def members(path, extracted=None):
 
 def digest(spec, sources, packages, binary=None):
     """A missing pattern or an unclassified file leaves no reusable identity."""
-    if not spec.get("inputs") or spec.get("uncached"):
+    if not spec.get("inputs"):
         return None
     data = {"suite": spec, "files": {}, "packages": {}}
     for pattern in spec["inputs"]:
@@ -293,7 +299,7 @@ def verify(args, config, suites, force, directory, work):
             key = row["digest"] = digest(spec, sources, packages, binary)
             index = cache / f"{name}-{key}.json"
             old = json.loads(index.read_text()) if key and index.is_file() else None
-            if reusable(old, key, force):
+            if reusable(old, key, force or spec.get("uncached")):
                 rows.append({**old, "run": "reused", "verified_commit": old["commit"],
                              "commit": commit, "seconds": 0})
                 continue
@@ -332,6 +338,10 @@ def verify(args, config, suites, force, directory, work):
         row["seconds"] = round(time.monotonic() - start, 3)
         return row
 
+    times = args.results / "seconds.json"
+    durations = json.loads(times.read_text()) if times.is_file() else {}
+    for name in queue:
+        queue[name]["seconds"] = durations.get(name, queue[name]["seconds"])
     retries = []
     for row in schedule(queue, args.jobs, run, lambda n: run(n, True)):
         if (row["result"] == "fail" and args.jobs > 1 and queue[row["suite"]]["parallel"]
@@ -351,15 +361,23 @@ def verify(args, config, suites, force, directory, work):
     for row in rows:
         if row["run"] == "reused":
             continue
+        if row["result"] == "pass":
+            durations[row["suite"]] = row["seconds"]
         if row["digest"]:
             path = cache / f"{row['suite']}-{row['digest']}.json"
             temp = directory / (row["suite"] + ".json")
             temp.write_text(json.dumps(row))
             temp.replace(path)
+    scratch = directory / "seconds.json"
+    scratch.write_text(json.dumps(durations, indent=2))
+    scratch.replace(times)
     if args.final:
         for name, value in sums.items():
-            if sha(paths[name]) != value:
-                raise RuntimeError(f"{name} changed during verification")
+            if not paths[name].is_file() or sha(paths[name]) != value:
+                log = directory / f"{name}-changed.log"
+                log.write_text(f"{name} changed during verification")
+                rows.append(dict(suite=name, commit=commit, result="fail", tests=0, seconds=0,
+                                 digest=None, run="rerun", log=str(log)))
     summary(directory, commit, rows, sums)
     return int(len(rows) != len(suites) or any(row["result"] != "pass" for row in rows))
 

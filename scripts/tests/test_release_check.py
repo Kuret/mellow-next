@@ -111,7 +111,13 @@ class Verification(unittest.TestCase):
                                               reader=lambda *_: False)), ["a"])
 
     def test_tiers(self):
-        suites = checks.expand(json.loads(checks.CONFIG.read_text()))
+        config = json.loads(checks.CONFIG.read_text())
+        suites = checks.expand(config)
+        gecko, _ = checks.select(suites, "candidate", ["helpers/gecko/profile.js"])
+        self.assertIn("linux-web", gecko)
+        self.assertNotIn("android-unit", gecko)
+        self.assertFalse(suites["javascript"]["artifacts"])
+        self.assertFalse(suites["android-unit"]["artifacts"])
         self.assertIn("matcher", checks.select(suites, "change", ["crates/compare/src/lib.rs"])[0])
         self.assertNotIn("matcher", checks.select(suites, "change", ["docs/BUILD.md"])[0])
         chosen, unknown = checks.select(suites, "candidate", ["new-platform/code"])
@@ -121,7 +127,7 @@ class Verification(unittest.TestCase):
         self.assertIn("linux-cold", checks.select(suites, "nightly")[0])
         self.assertNotIn("windows-general", checks.select(suites, "candidate")[0])
         for spec in suites.values():
-            self.assertTrue(set(spec["artifacts"]) <= set(json.loads(checks.CONFIG.read_text())["artifacts"]))
+            self.assertTrue(set(spec["artifacts"]) <= set(config["artifacts"]))
             self.assertTrue(spec["inputs"])
 
     def test_parallel_failure_cannot_turn_green(self):
