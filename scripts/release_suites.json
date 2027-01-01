@@ -198,8 +198,8 @@
       "seconds": 12
     },
     "signin-script": {
-      "command": "node --test --test-reporter=tap crates/forms/tests/*.test.js",
-      "inputs": ["crates/forms/*", "crates/compare/src/words.json"],
+      "command": "node --test --test-reporter=tap crates/forms/tests/*.test.js crates/desktop/src/page/webkit/sign_in.test.js",
+      "inputs": ["crates/forms/*", "crates/compare/src/words.json", "crates/desktop/src/page/webkit/sign_in*.js"],
       "tier": "change",
       "report": "node",
       "memory": 2,

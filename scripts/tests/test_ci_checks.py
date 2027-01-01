@@ -87,6 +87,8 @@ class CheckSelection(unittest.TestCase):
 
     def test_signin_suites_require_isolation_and_track_packaging_inputs(self):
         suites = release_check.expand(json.loads(release_check.CONFIG.read_text()))
+        self.assertIn("crates/desktop/src/page/webkit/sign_in.test.js",
+                      suites["signin-script"]["command"])
         for path in ["scripts/password_package.py", "scripts/tests/test_password_package.py"]:
             self.assertEqual(ci.select([path]), (set(), {"desktop"}, False))
         self.assertLessEqual({"scripts/password_package.py", "scripts/engine_updates.py",
