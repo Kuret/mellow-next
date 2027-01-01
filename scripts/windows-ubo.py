@@ -14,6 +14,8 @@ TREE = "625de6ccf84bbc8b6755afe08cdcc4a4000aa82ea427703d5dcc29eb8805c29b"
 PREFIX = "cef-ubo/"
 ADDON = PREFIX + "mellow-ublock/"
 EXPORTS = (b"cef_mellow_blocker_status_v2", b"cef_mellow_background_v1")
+# crates/host/src/lib.rs compiles this in with the bundled-ubo feature.
+MARKER = b"mellow-chromium/bundled-ubo/1"
 NOTICES = {
     "NOTICE.txt": "WINDOWS-NOTICE.txt",
     "ublock-origin.patch": "ublock-origin.patch",
@@ -34,8 +36,7 @@ def runtime(names):
 
 
 def enabled(desktop):
-    # crates/host/src/lib.rs compiles this in with the bundled-ubo feature.
-    return b"mellow-chromium/bundled-ubo/1" in desktop
+    return MARKER in desktop
 
 
 def helper_matches(binary, web):
@@ -90,15 +91,16 @@ def write_extension(output, archive):
             output.writestr(ADDON + name, source.read(entry))
 
 
-def has_exports(source):
-    missing = set(EXPORTS)
+def missing(source, wanted):
+    """Return the texts that a large file doesn't contain."""
+    missing = set(wanted)
     overlap = max(map(len, missing)) - 1
     tail = b""
     while missing and (chunk := source.read(1024 * 1024)):
         text = tail + chunk
         missing = {name for name in missing if name not in text}
         tail = text[-overlap:]
-    return not missing
+    return missing
 
 
 def required_files(names):
@@ -122,7 +124,7 @@ def verify_archive(package, desktop, names, web):
     if not helper_matches(package.read(PREFIX + "mellowcef.dll"), web):
         raise ValueError("Rebuild the Windows helper with full uBlock Origin.")
     with package.open(PREFIX + "libcef.dll") as library:
-        if not has_exports(library):
+        if missing(library, EXPORTS):
             raise ValueError("Use the patched CEF build with uBlock Origin support.")
     tree = hashlib.sha256()
     for path in sorted(files - required):
