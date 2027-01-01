@@ -201,17 +201,17 @@ pub enum LabError {
     NameChanged,
     #[error("The blocker couldn’t load its rules.")]
     Filters,
-    #[error("Change this setting outside this Space. It applies to every Space.")]
+    #[error("Change this in an ordinary Space. It applies to every Space.")]
     FilterScope,
     #[error("Your rules are longer than 48 KB. Remove some lines and save again.")]
     RulesTooLong,
-    #[error("There are too many rules and site exceptions. Remove some of them first.")]
+    #[error("There are too many rules and sites. Remove some of them first.")]
     FiltersTooLarge,
     #[error("You can set blocking for up to 2,000 sites. Remove one first.")]
     TooManySites,
-    #[error("You can add up to 64 lists. Remove one first.")]
+    #[error("You can add up to 64 lists of your own. Remove one first.")]
     TooManyLists,
-    #[error("This list is already in your lists.")]
+    #[error("This list is already added.")]
     ListExists,
     #[error("Enter the address of a list. It must start with https://.")]
     ListAddress,

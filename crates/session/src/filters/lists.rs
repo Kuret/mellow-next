@@ -67,13 +67,13 @@ fn switch_list(
 
 pub(super) fn fetch_error(error: FetchError) -> &'static str {
     match error {
-        FetchError::Offline => "Couldn’t reach the server. Check your connection and try again.",
+        FetchError::Offline => "Couldn’t download the list. Check your connection and try again.",
         FetchError::Address => "This address can’t be used for a list.",
         FetchError::Refused => "The server didn’t return the list.",
-        FetchError::TooLarge => "This list is too large.",
+        FetchError::TooLarge => "This list is too large, or your lists together are.",
         FetchError::NotAList => "This address doesn’t contain a filter list.",
         FetchError::Shrunk => {
-            "More than half of this list disappeared, so the previous copy stays in use."
+            "This list lost more than half its rules, so the previous copy stays in use."
         }
     }
 }

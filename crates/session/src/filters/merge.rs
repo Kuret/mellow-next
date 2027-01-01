@@ -38,7 +38,10 @@ pub(super) fn usable(
         if line.len() > LINE_LIMIT {
             bad.insert(i, "This line is longer than 4 KB.".to_owned());
         } else if line.chars().any(|c| c.is_control() && c != '\t') {
-            bad.insert(i, "This line contains a control character.".to_owned());
+            bad.insert(
+                i,
+                "This line contains a character that isn’t allowed.".to_owned(),
+            );
         }
     }
     // Blank out rejected lines, so the others keep their number.

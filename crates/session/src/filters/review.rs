@@ -96,7 +96,7 @@ fn review(
         }
         FilterEdit::Space { id, on: mine, .. } if *id == space => {
             let field = &model.spaces.get(id)?.filters;
-            let label = |value: Option<bool>| value.map_or("Follow", on).to_owned();
+            let label = |value: Option<bool>| value.map_or("Follow every Space", on).to_owned();
             (
                 "Blocking in this Space",
                 label(field.value),
@@ -150,7 +150,8 @@ fn review(
                 Some(host) => format!("Only {host}"),
                 None => site.clone(),
             };
-            let label = |value: Option<bool>| format!("{name} · {}", value.map_or("Default", on));
+            let label =
+                |value: Option<bool>| format!("{name} · {}", value.map_or("No site setting", on));
             (
                 "Blocking on a site",
                 label(field.and_then(|f| f.value)),
@@ -180,7 +181,10 @@ fn review(
                 return None;
             }
             let used = rule_bytes(&filters.rules).div_ceil(1024);
-            let mut mine = format!("{} lines from this device", add.len());
+            let mut mine = match add.len() {
+                1 => "1 line from this device".to_owned(),
+                count => format!("{count} lines from this device"),
+            };
             for line in add.iter().take(3) {
                 mine.push('\n');
                 mine.extend(line.text.chars().take(80));
