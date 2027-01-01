@@ -25,6 +25,13 @@ pub enum Case {
     Frame,
     Sandbox,
     Spoof,
+    Save,
+    SaveSpa,
+    SaveMoved,
+    SaveShadow,
+    SaveRejected,
+    SaveScripted,
+    SaveLeave,
 }
 
 impl Case {

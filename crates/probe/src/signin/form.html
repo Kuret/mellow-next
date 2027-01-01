@@ -29,11 +29,12 @@ const cases = {
   decoys: username + password + '<input hidden type=password><input readonly type=password><input disabled>'
 };
 const form = document.createElement("form");
-form.innerHTML = cases[scenario] ?? (username + password);
+const saving = scenario.startsWith("save");
+form.innerHTML = cases[scenario] ?? (username + password + (saving ? "<button>Sign in</button>" : ""));
 const fields = [...form.querySelectorAll("input")];
 let submitted = false;
 const events = [];
-form.addEventListener("submit", e => { e.preventDefault(); submitted = true; });
+form.addEventListener("submit", e => { e.preventDefault(); submitted = true; if (saving) finish(); });
 for (const type of ["input", "change"]) form.addEventListener(type, e => {
   events.push(type[0] + fields.indexOf(e.target));
   if (scenario === "selection" && type === "input" && e.target === fields[0]) {
@@ -68,6 +69,51 @@ function result() {
 }
 // Only a fixed verdict leaves this document. Never put field contents in an event or URL.
 document.querySelector("#audit").onclick = () => { document.title = result(); };
+// A save scenario ends its sign-in like a real site. Audit then brings the
+// empty form back, so a test can show that the same page still makes offers.
+let attempts = 0, moved = false;
+function finish() {
+  // A missing offer means nothing if the login never arrived here.
+  if (fields[0].value !== "fixture-" + "user" || fields[1].value !== "fixture-" + "password") {
+    document.title = "bad";
+    return;
+  }
+  if (scenario === "saveleave") {
+    location.href = "https://unrelated.test:8443/signin#save";
+    return;
+  }
+  if (scenario === "saverejected" && ++attempts === 1) {
+    document.title = "kept";
+    return;
+  }
+  if (scenario === "savespa") history.pushState(null, "", "/signin#done");
+  form.remove();
+  document.title = "gone";
+}
+function restore(root) {
+  if (form.isConnected) {
+    if (scenario !== "savescripted") return;
+    // Everything a page can do without the owner's typing or submit gesture.
+    fields[0].value = "fixture-" + "user";
+    fields[1].value = "fixture-" + "password";
+    for (const field of fields)
+      field.dispatchEvent(new InputEvent("input", {bubbles: true, inputType: "insertText"}));
+    form.dispatchEvent(new KeyboardEvent("keydown", {bubbles: true, key: "Enter"}));
+    window.postMessage({type: "Submitted", ticket: 1}, location.origin);
+    form.querySelector("button").click();
+    return;
+  }
+  // Here the address changes only after the offer.
+  if (scenario === "savemoved" && !moved) {
+    moved = true;
+    history.pushState(null, "", "/signin#done");
+    document.title = "moved";
+    return;
+  }
+  form.reset();
+  root.append(form);
+  requestAnimationFrame(() => requestAnimationFrame(() => { document.title = "ready"; }));
+}
 function install() {
   if (scenario === "copy") {
     const text = document.createTextNode("Ordinary article");
@@ -96,8 +142,12 @@ function install() {
   if (window !== parent) window.onmessage = event => {
     if (event.source === parent && event.data === "audit") parent.postMessage(result(), "*");
   };
-  const root = scenario === "shadow" ? main.attachShadow({mode: "open"}) : main;
+  const root = ["shadow", "saveshadow"].includes(scenario) ? main.attachShadow({mode: "open"}) : main;
+  // Page styles stop at a shadow root. Keep every button where the clicks land.
+  if (scenario === "saveshadow") for (const control of form.elements)
+    control.style.cssText = "display: block; width: 220px; height: 44px; box-sizing: border-box";
   root.append(form);
+  if (saving) document.querySelector("#audit").onclick = () => restore(root);
   fields[scenario === "signup" || scenario === "change" ? 1 : 0].focus();
   if (scenario === "spoof") {
     window.postMessage({type: "Prepared", ticket: 1}, location.origin);
