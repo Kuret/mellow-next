@@ -77,18 +77,9 @@ val buildArtwork = tasks.register<Exec>("buildArtwork") {
         repository.resolve("crates/address/data/adaway.txt"), fileTree(repository.resolve("crates/blocking/data")))
     outputs.dir(art)
 }
-val buildCore = tasks.register<Exec>("buildCore") {
+fun Exec.configureCore(mode: String) {
     workingDir = repository
-    commandLine("bash", "scripts/android-core.sh")
-    // A native or UI change can move HEAD without touching a Rust source.
-    // In a source archive the revision is already a tracked input below.
-    if (repository.resolve(".git").exists()) {
-        val revision = providers.exec {
-            workingDir = repository
-            commandLine("git", "rev-parse", "--verify", "HEAD")
-        }.standardOutput.asText.map { it.trim() }
-        inputs.property("revision", revision)
-    }
+    commandLine("bash", "scripts/android-core.sh", mode)
     inputs.files(fileTree(repository.resolve("crates")), repository.resolve("Cargo.lock"),
         repository.resolve("Cargo.toml"), repository.resolve("rust-toolchain.toml"),
         repository.resolve("scripts/android-core.sh"))
@@ -99,7 +90,28 @@ val buildCore = tasks.register<Exec>("buildCore") {
         environment(releaseConfig)
         inputs.file(releaseConfig.getValue("MELLOW_RELEASE_ROOT"))
     }
-    outputs.dirs(generated.resolve("jniLibs"), generated.resolve("kotlin"))
+}
+
+// JVM test peers have no release identity. A new commit alone must not
+// change the native libraries and executables on the test classpath.
+val testRevision = "0".repeat(40)
+val buildBindings = tasks.register<Exec>("buildBindings") {
+    configureCore("--bindings")
+    environment("MELLOW_BUILD_REVISION", testRevision)
+    outputs.dir(generated.resolve("kotlin"))
+}
+val buildCore = tasks.register<Exec>("buildCore") {
+    configureCore("--jni")
+    // A native or UI change can move HEAD without touching a Rust source.
+    // In a source archive the revision is already a tracked input below.
+    if (repository.resolve(".git").exists()) {
+        val revision = providers.exec {
+            workingDir = repository
+            commandLine("git", "rev-parse", "--verify", "HEAD")
+        }.standardOutput.asText.map { it.trim() }
+        inputs.property("revision", revision)
+    }
+    outputs.dir(generated.resolve("jniLibs"))
 }
 
 android {
@@ -147,7 +159,10 @@ android {
     packaging.jniLibs.keepDebugSymbols += "**/libjnidispatch.so"
     packaging.resources.excludes += listOf("META-INF/DEPENDENCIES", "META-INF/{AL2.0,LGPL2.1}")
 }
-tasks.named("preBuild").configure { dependsOn(buildCore, buildArtwork, buildPromptTemplates) }
+tasks.named("preBuild").configure { dependsOn(buildBindings, buildArtwork, buildPromptTemplates) }
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
+    .configureEach { dependsOn(buildCore) }
 
 dependencies {
     if (deviceTests) {
@@ -172,7 +187,8 @@ dependencies {
 }
 val buildTestRelay = tasks.register<Exec>("buildTestRelay") {
     workingDir = repository
-    dependsOn(buildCore)
+    dependsOn(buildBindings)
+    environment("MELLOW_BUILD_REVISION", testRevision)
     commandLine("cargo", "build", "--locked", "-p", "mellow-lab", "-p", "mellow-relay",
         "-p", "mellow-session", "-p", "mellow-android-update")
 }
@@ -190,6 +206,10 @@ tasks.register("prepareHandoff") {
 
 tasks.withType<Test>().configureEach {
     dependsOn(buildTestRelay)
+    // Keep tests that share a screenshot directory or an external peer serial.
+    if (listOf("mellowScreens", "mellowSwiftPeer", "mellowReleaseExercise").none { project.hasProperty(it) }) {
+        maxParallelForks = 2
+    }
     val binaries = repository.resolve("target/debug")
     val relay = binaries.resolve("mellow-lab")
     val personal = binaries.resolve("mellow-relay")
