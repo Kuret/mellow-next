@@ -2,7 +2,9 @@
 //! account identity stay in the shell, bound to the route and generation.
 #![forbid(unsafe_code)]
 
+mod focus;
 mod reader;
+pub use focus::FieldBox;
 pub use reader::Reader;
 mod secret;
 mod wire;
