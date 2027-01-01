@@ -459,6 +459,25 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       const value = el.localName === "button" ? el.getAttribute("value") : "";
       return action || value ? "form " + address(action || "") + " " + (value || "") : "";
     }
+    // How many siblings of the same name come before it. Lists can be long,
+    // so count on from the nearest one whose place is known.
+    const places = new Map();
+    function placeOf(el, name) {
+      let index = 0;
+      for (
+        let p = part(el, "previousElementSibling");
+        p && index < 2048;
+        p = part(p, "previousElementSibling")
+      ) {
+        if (part(p, "localName") !== name) continue;
+        const known = places.get(p);
+        index += 1 + (known ?? 0);
+        if (known !== undefined) break;
+      }
+      index = Math.min(index, 2048);
+      places.set(el, index);
+      return index;
+    }
     function pathOf(el) {
       const parts = [];
       for (let e = el; e && parts.length < 160; ) {
@@ -468,14 +487,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
           parts.push("#", String(id).replace(/\d+/g, "#"));
           break;
         }
-        let index = 0;
-        for (
-          let p = part(e, "previousElementSibling");
-          p && index < 2048;
-          p = part(p, "previousElementSibling")
-        )
-          if (part(p, "localName") === name) index++;
-        parts.push(name, index);
+        parts.push(name, placeOf(e, name));
         const next = part(e, "parentElement");
         const host = next ? null : part(e, "getRootNode")?.host;
         if (host) parts.push("shadow");
@@ -569,9 +581,14 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         return fits;
       });
       if (all.cut) return [];
-      const same = all.filter((el) =>
-        loose ? equal(hint(labelOf(el)), keys[LABEL]) : strict(describe(el), keys),
-      );
+      // Its place in the page takes long to describe. Look at that later, and
+      // only for what says the same.
+      const same = all.filter((el) => {
+        if (loose) return equal(hint(labelOf(el)), keys[LABEL]);
+        if (el === root && scrolling) return strict(describe(el), keys);
+        const label = scrolling ? NONE : hint(labelOf(el));
+        return equal(label, keys[LABEL]) && equal(hint(destination(el)), keys[HREF]);
+      });
       // A box around nothing but the control is not a second one.
       const around = new Set();
       for (const el of same)
