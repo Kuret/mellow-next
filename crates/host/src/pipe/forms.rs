@@ -371,16 +371,24 @@ impl State {
     }
 
     pub(super) fn form_navigation(&self, event: &WebEvent) {
-        if matches!(
-            event,
-            WebEvent::Loading { running: true, .. }
-                | WebEvent::Address {
-                    same_document: false,
-                    ..
+        match event {
+            WebEvent::Loading { running: true, .. } => {
+                // Chromium also starts loading for pushState. An offer is tied
+                // to the live document in the adapter. A real commit below
+                // always revokes it, even on a reload of the same URL.
+                let mut route = self.forms.lock().unwrap();
+                if route.watch_forms || !route.watch_submits {
+                    route.invalidate();
                 }
-                | WebEvent::Failure { .. }
-        ) {
-            self.forms.lock().unwrap().invalidate();
+            }
+            WebEvent::Address {
+                same_document: false,
+                ..
+            }
+            | WebEvent::Failure { .. } => {
+                self.forms.lock().unwrap().invalidate();
+            }
+            _ => {}
         }
     }
 }
@@ -769,6 +777,36 @@ mod tests {
                 (Role::Username, Secret::new(b"fixture".to_vec()).unwrap()),
                 (role, Secret::new(b"fixture".to_vec()).unwrap()),
             ],
+        }
+    }
+
+    #[test]
+    fn only_a_same_document_history_change_keeps_a_submission_offer() {
+        for same_document in [true, false] {
+            let (host, _reader) = test_host(crate::Engine::Chromium);
+            observe(&mut host.state.forms.lock().unwrap(), true);
+            host.state.form_event(Event::Submitted {
+                ticket: 11,
+                source: login_target(),
+            });
+            host.state.enqueue(WebEvent::Loading {
+                running: true,
+                back: false,
+                forward: false,
+            });
+            host.state.enqueue(WebEvent::Address {
+                url: login_target().document.origin,
+                share: true,
+                same_document,
+            });
+            assert_eq!(
+                host.state
+                    .forms
+                    .lock()
+                    .unwrap()
+                    .authorize(&Command::Take { ticket: 11 }, Instant::now()),
+                same_document
+            );
         }
     }
 
