@@ -42,7 +42,59 @@ pub struct Questions {
     answers: VecDeque<Answer>,
     /// The frames around the control of the last click.
     path: Vec<u32>,
-    pressed: Option<Control>,
+    pressed: Option<Held>,
+}
+
+/// The button is down on this control.
+struct Held {
+    control: Control,
+    /// The pointer moved on in the leading pane, which can mean that the user
+    /// took the click back.
+    slid: bool,
+}
+
+/// What a list of input does with a control.
+#[derive(Debug, PartialEq, Eq)]
+enum Turn {
+    Down,
+    Up,
+    /// Let go of the button somewhere else, so nothing is clicked.
+    Away,
+    /// Part of a click, without anything to do for it.
+    Nothing,
+    Refuse,
+}
+
+/// A click goes to an element, never to a point. So moving only says that the
+/// pointer may have left the control.
+fn turn(steps: &[Step], held: Option<&mut bool>) -> Turn {
+    let mut buttons = steps.iter().filter_map(|step| match step {
+        Step::Motion(..) => None,
+        Step::Act(W::Click {
+            button: Button::Left,
+            down,
+            ..
+        }) => Some(Some(*down)),
+        _ => Some(None),
+    });
+    match (buttons.next(), held) {
+        (None, None) => Turn::Nothing,
+        (None, Some(slid)) => {
+            *slid = true;
+            Turn::Nothing
+        }
+        (Some(None), _) => Turn::Refuse,
+        _ if buttons.next().is_some() => Turn::Refuse,
+        (Some(Some(true)), _) => Turn::Down,
+        (Some(Some(false)), None) => Turn::Nothing,
+        (Some(Some(false)), Some(slid)) => {
+            if *slid {
+                Turn::Away
+            } else {
+                Turn::Up
+            }
+        }
+    }
 }
 
 pub enum Outcome {
@@ -407,51 +459,82 @@ impl Questions {
             }
             return Ok(Outcome::Dropped);
         };
-        for step in steps {
-            match (step, &control) {
-                // A drag has no place of its own here.
-                (Step::Motion(..), Some(_)) => {}
-                (Step::Motion(x, y), None) => {
-                    input.motion(&mut browser.window(window), css, x * scale.0, y * scale.1)?
-                }
-                (Step::Scroll(x, y), None) => {
-                    input.scroll(&mut browser.window(window), x * scale.0, y * scale.1)?
-                }
-                (
-                    Step::Act(W::Click {
-                        button: Button::Left,
-                        down,
-                        ..
-                    }),
-                    Some(control),
-                ) => {
-                    if down {
-                        // See once more, right before the button goes down.
-                        let tree = tree(&mut browser.window(&control.context))?;
-                        let there = match tree.find(&control.shared) {
-                            Some(i) => {
-                                reaches(&mut browser.window(&control.context), &tree, i, false)?
-                            }
-                            None => false,
-                        };
-                        if !there {
-                            return Ok(Outcome::Dropped);
-                        }
-                        self.pressed = Some(control.clone());
-                        if control.opens.is_some() {
-                            continue;
-                        }
-                    } else if self.pressed.take().is_none() {
-                        continue;
-                    } else if let Some(url) = &control.opens {
-                        return Ok(Outcome::Open(url.clone()));
+        let Some(control) = control else {
+            for step in steps {
+                match step {
+                    Step::Motion(x, y) => {
+                        input.motion(&mut browser.window(window), css, x * scale.0, y * scale.1)?
                     }
-                    input.button(&mut browser.window(&control.context), down)?;
+                    Step::Scroll(x, y) => {
+                        input.scroll(&mut browser.window(window), x * scale.0, y * scale.1)?
+                    }
+                    Step::Act(_) => return Ok(Outcome::Dropped),
                 }
-                _ => return Ok(Outcome::Dropped),
+            }
+            return Ok(Outcome::Done);
+        };
+        match turn(&steps, self.pressed.as_mut().map(|held| &mut held.slid)) {
+            Turn::Nothing => {}
+            Turn::Refuse => return Ok(Outcome::Dropped),
+            Turn::Down => {
+                // See once more, right before the button goes down.
+                let tree = tree(&mut browser.window(&control.context))?;
+                let there = match tree.find(&control.shared) {
+                    Some(i) => reaches(&mut browser.window(&control.context), &tree, i, false)?,
+                    None => false,
+                };
+                if !there {
+                    return Ok(Outcome::Dropped);
+                }
+                let opens = control.opens.is_some();
+                let context = control.context.clone();
+                self.pressed = Some(Held {
+                    control,
+                    slid: false,
+                });
+                if !opens {
+                    input.button(&mut browser.window(&context), true)?;
+                }
+            }
+            Turn::Up => {
+                self.pressed = None;
+                if let Some(url) = control.opens {
+                    return Ok(Outcome::Open(url));
+                }
+                input.button(&mut browser.window(&control.context), false)?;
+            }
+            Turn::Away => {
+                let held = self.pressed.take().unwrap().control;
+                if held.opens.is_none() && self.leave(browser, window, css, input, &held)? {
+                    input.button(&mut browser.window(&held.context), false)?;
+                }
+                return Ok(Outcome::Dropped);
             }
         }
         Ok(Outcome::Done)
+    }
+
+    /// Move to a corner that isn't part of the control. The button stays down
+    /// if there is none, because letting go would be a click.
+    fn leave(
+        &self,
+        browser: &mut Browser,
+        window: &str,
+        css: Size,
+        input: &mut input::Input,
+        held: &Control,
+    ) -> Result<bool> {
+        let (right, bottom) = (css.width() as f64 - 1., css.height() as f64 - 1.);
+        for (x, y) in [(0., 0.), (right, bottom), (right, 0.), (0., bottom)] {
+            input.motion(&mut browser.window(window), css, x, y)?;
+            let tree = tree(&mut browser.window(&held.context))?;
+            let hit = hovered(&mut browser.window(&held.context), &tree)?;
+            let on = tree.find(&held.shared);
+            if !matches!((hit, on), (Some(hit), Some(on)) if tree.within(on, hit)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -481,5 +564,66 @@ fn framed(id: NonZeroU32, frame: u32, target: Target) -> Reply {
         area: Area::WHOLE,
         at: MIDDLE,
         target,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_that_was_taken_back_is_never_finished() {
+        let click = |button, down| {
+            Step::Act(W::Click {
+                button,
+                down,
+                count: 1,
+                modifiers: 0,
+            })
+        };
+        let (down, up) = (click(Button::Left, true), click(Button::Left, false));
+        let away = Step::Motion(1., 1.);
+        // Input in the order it comes in, and what becomes of each.
+        for (lists, turns) in [
+            (vec![vec![&down], vec![&up]], vec![Turn::Down, Turn::Up]),
+            // A pointer that moves along with the button is the click itself.
+            (
+                vec![vec![&away, &down], vec![&away, &up]],
+                vec![Turn::Down, Turn::Up],
+            ),
+            (
+                vec![vec![&down], vec![&away], vec![&up]],
+                vec![Turn::Down, Turn::Nothing, Turn::Away],
+            ),
+            (
+                vec![vec![&down], vec![&away, &away], vec![&away, &up]],
+                vec![Turn::Down, Turn::Nothing, Turn::Away],
+            ),
+            // Nothing is held.
+            (
+                vec![vec![&away], vec![&up]],
+                vec![Turn::Nothing, Turn::Nothing],
+            ),
+            (vec![vec![&down, &up]], vec![Turn::Refuse]),
+        ] {
+            let mut held = None;
+            for (steps, want) in lists.into_iter().zip(turns) {
+                let steps = steps.into_iter().cloned().collect::<Vec<_>>();
+                let have = turn(&steps, held.as_mut());
+                assert_eq!(have, want, "{steps:?}");
+                match have {
+                    Turn::Down => held = Some(false),
+                    Turn::Up | Turn::Away => held = None,
+                    _ => {}
+                }
+            }
+        }
+        for other in [
+            click(Button::Right, true),
+            Step::Scroll(0., 1.),
+            Step::Act(W::Text("a".into())),
+        ] {
+            assert_eq!(turn(&[other], None), Turn::Refuse);
+        }
     }
 }
