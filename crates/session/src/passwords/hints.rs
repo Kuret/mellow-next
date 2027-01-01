@@ -1,6 +1,6 @@
 //! Sealed, replaceable, local files. The session does not interpret tags.
 //! Both the filename and the keys change when either grant is replaced.
-use super::{Device, PasswordSettings, save_error};
+use super::{Choice, Device, PasswordCache, PasswordSettings, save_error};
 use crate::{Files, Id, LabError, Session, private_directory, storage::Storage};
 use mellow_sync::{Connection, PasswordHintKeys, Snapshot};
 use mellow_wire::Stop;
@@ -32,6 +32,16 @@ fn selector(settings: &PasswordSettings, account: Id) -> Result<Id, LabError> {
         .ok_or(LabError::Changed)
 }
 
+/// Fails while the cache is off, so nothing can name or open an index.
+fn index(settings: &PasswordSettings, account: Id) -> Result<Id, LabError> {
+    Choice {
+        mode: settings.cache,
+        epoch: settings.epoch,
+    }
+    .selector(selector(settings, account)?)
+    .ok_or(LabError::Changed)
+}
+
 impl Device {
     pub(crate) fn for_files(files: &Files) -> Option<Arc<Self>> {
         if !matches!(files.storage, Storage::Device(_)) {
@@ -47,17 +57,22 @@ impl Device {
 
     fn path(&self, settings: &PasswordSettings, account: Id) -> Result<PathBuf, LabError> {
         let scope = partition(settings.partition);
-        let account = Id::new_v5(&scope, selector(settings, account)?.as_bytes());
+        let account = Id::new_v5(&scope, index(settings, account)?.as_bytes());
         let access = grant(scope, settings.space, settings.revision);
         Ok(self.hints.join(format!("{scope}.{account}.{access}")))
     }
 
-    fn directory(&self) -> Result<(), LabError> {
+    pub(super) fn directory(&self) -> Result<(), LabError> {
         if self.hints.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             Ok(())
         } else {
             Err(LabError::Save)
         }
+    }
+
+    fn choice(&self) -> Option<Choice> {
+        let slot = self.unlocked.read().unwrap_or_else(|e| e.into_inner());
+        slot.as_ref().map(|state| state.cache)
     }
 }
 
@@ -70,7 +85,9 @@ struct Revisions {
 }
 
 impl Revisions {
-    fn current(view: &Snapshot, root: bool) -> Option<Self> {
+    /// Without a choice, between an unlock and loading it, no account can be
+    /// matched with its files. Loading prunes again.
+    fn current(view: &Snapshot, root: bool, choice: Option<Choice>) -> Option<Self> {
         if view.connection == Connection::Paused(Stop::Access) {
             return Some(Self {
                 accounts: root.then(Vec::new),
@@ -82,12 +99,12 @@ impl Revisions {
             return None;
         }
         Some(Self {
-            accounts: root.then(|| {
+            accounts: choice.filter(|_| root).map(|choice| {
                 model
                     .password_accounts
                     .values()
                     .filter(|f| f.value.is_some())
-                    .map(|f| f.revision)
+                    .filter_map(|f| choice.selector(f.revision))
                     .collect()
             }),
             spaces: model
@@ -163,7 +180,9 @@ impl Session {
                         let Ok(_writer) = device.writes.lock() else {
                             break;
                         };
-                        let current = Revisions::current(&updates.borrow_and_update(), root);
+                        let choice = device.choice();
+                        let current =
+                            Revisions::current(&updates.borrow_and_update(), root, choice);
                         if current != last {
                             if let Some(active) = &current {
                                 active.prune(&device, scope);
@@ -183,7 +202,11 @@ impl Session {
         if let Some(device) = &self.password_device
             && device.has_hints.load(Ordering::Acquire)
             && let Ok(_writer) = device.writes.lock()
-            && let Some(active) = Revisions::current(&self.client.snapshot(), !self.is_isolated())
+            && let Some(active) = Revisions::current(
+                &self.client.snapshot(),
+                !self.is_isolated(),
+                device.choice(),
+            )
         {
             active.prune(device, partition(self.files.binding.stream.scope));
         }
@@ -198,7 +221,7 @@ impl Session {
         settings: &PasswordSettings,
         account: Id,
     ) -> Result<PasswordHintKeys, LabError> {
-        let revision = selector(settings, account)?;
+        let revision = index(settings, account)?;
         let key = self
             .hint_device()?
             .unlocked
@@ -228,6 +251,7 @@ impl Session {
         Ok(keys.tags())
     }
 
+    #[cfg(test)]
     pub(super) fn hint_path(&self, space: &str, account: Id) -> Result<PathBuf, LabError> {
         self.hint_device()?
             .path(&self.password_settings(space)?, account)
@@ -236,6 +260,9 @@ impl Session {
     pub fn password_hints(&self, space: &str, account: Id) -> Result<Option<Vec<u8>>, LabError> {
         let settings = self.password_settings(space)?;
         let device = self.hint_device()?;
+        if settings.cache == PasswordCache::Off {
+            return selector(&settings, account).map(|_| None);
+        }
         let path = device.path(&settings, account)?;
         if !path.try_exists().map_err(|_| LabError::Save)? {
             return Ok(None);
@@ -265,7 +292,13 @@ impl Session {
     pub fn clear_password_hints(&self, space: &str, account: Id) -> Result<(), LabError> {
         let device = self.hint_device()?;
         let _writer = device.writes.lock().map_err(|_| LabError::Save)?;
-        let path = self.hint_path(space, account)?;
+        let settings = self.password_settings(space)?;
+        if settings.cache == PasswordCache::Off {
+            selector(&settings, account)?;
+            self.invalidate_passwords();
+            return device.sweep();
+        }
+        let path = device.path(&settings, account)?;
         self.invalidate_passwords();
         if !device.hints.try_exists().map_err(|_| LabError::Save)? {
             return Ok(());

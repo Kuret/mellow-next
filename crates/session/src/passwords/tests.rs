@@ -413,3 +413,184 @@ fn password_policy_reads_do_not_wait_for_the_sqlite_writer() {
         done.send(()).unwrap();
     });
 }
+
+/// A managed profile with one usable account.
+fn with_account(dir: &std::path::Path, store: &Arc<MemoryStore>) -> (Session, Id) {
+    let root = Session::managed(dir, store.clone()).unwrap();
+    let id = root.add_password_account(Some("Synthetic".into())).unwrap();
+    let rev = root.password_settings("").unwrap().accounts[0].revision;
+    root.confirm_password_account(id, rev).unwrap();
+    (root, id)
+}
+
+fn cache(root: &Session) -> PasswordCache {
+    root.password_settings("").unwrap().cache
+}
+
+fn saved(root: &Session) -> usize {
+    std::fs::read_dir(&root.password_device.as_ref().unwrap().hints).map_or(0, Iterator::count)
+}
+
+#[test]
+fn switching_the_cache_retires_every_index_and_outstanding_write() {
+    use PasswordCache::*;
+    let dir = tempdir().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let (root, id) = with_account(dir.path(), &store);
+    assert_eq!(cache(&root), Websites);
+    let second = root.create_space("Extra".into()).unwrap();
+    let private = new_space(&root);
+    private
+        .set_password_access("", HOME, PasswordAccess::All)
+        .unwrap();
+    let partition = private.partition_id().unwrap();
+    private.save_password_hints("", id, b"private").unwrap();
+    root.save_password_hints("", id, b"tags").unwrap();
+    root.save_password_hints(&second, id, b"tags").unwrap();
+    let original = root.hint_path("", id).unwrap();
+    let bytes = std::fs::read(&original).unwrap();
+    let key = root.password_hint_key("", id).unwrap();
+    let before = root.password_settings("").unwrap();
+    let pending = root.client.snapshot().pending;
+    let model = root.client.snapshot().model.clone();
+
+    // Choosing the current mode keeps the indexes and pending approvals.
+    root.set_password_cache(Websites).unwrap();
+    assert!(root.password_settings("").unwrap() == before && saved(&root) == 3);
+
+    root.lock_protected_spaces().unwrap();
+    drop(private);
+    let token = root.password_revision();
+    root.set_password_cache(Usernames).unwrap();
+    assert_eq!((cache(&root), saved(&root)), (Usernames, 0));
+    assert_ne!(root.password_revision(), token);
+    assert!(root.password_hint_key("", id).unwrap() != key);
+    assert!(
+        root.save_password_hints_if_current("", id, b"late", &before)
+            .is_err()
+    );
+    // Nothing goes to the shared stream.
+    assert_eq!(root.client.snapshot().pending, pending);
+    assert_eq!(root.client.snapshot().model, model);
+    let private = unlock(&root, &partition).unwrap();
+    assert_eq!(cache(&private), Usernames);
+    assert!(private.password_hints("", id).unwrap().is_none());
+    private.save_password_hints("", id, b"names").unwrap();
+    root.save_password_hints("", id, b"names").unwrap();
+    let named = root.hint_path("", id).unwrap();
+    let names = std::fs::read(&named).unwrap();
+
+    // A Space can switch the device too. Returning to an earlier mode does
+    // not bring back its name, its key or a file restored from a backup.
+    private.set_password_cache(Websites).unwrap();
+    assert_eq!((cache(&root), saved(&root)), (Websites, 0));
+    let current = root.hint_path("", id).unwrap();
+    assert!(current != original && current != named);
+    assert!(root.password_hint_key("", id).unwrap() != key);
+    for (path, old) in [(&original, &bytes), (&named, &names)] {
+        std::fs::write(path, old).unwrap();
+        assert!(root.password_hints("", id).unwrap().is_none());
+        std::fs::write(&current, old).unwrap();
+        assert!(root.password_hints("", id).is_err());
+        std::fs::remove_file(&current).unwrap();
+    }
+    root.save_password_hints("", id, b"new").unwrap();
+    drop((private, root));
+    let root = Session::managed(dir.path(), store).unwrap();
+    assert!(!original.exists() && !named.exists());
+    assert_eq!(root.password_hints("", id).unwrap().unwrap(), b"new");
+}
+
+#[test]
+fn a_cache_that_is_off_stores_nothing_and_survives_an_earlier_build() {
+    use PasswordCache::*;
+    let dir = tempdir().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let (root, id) = with_account(dir.path(), &store);
+    root.save_password_hints("", id, b"tags").unwrap();
+    let legacy = root.hint_path("", id).unwrap();
+    let bytes = std::fs::read(&legacy).unwrap();
+    root.set_password_cache(Off).unwrap();
+    let off = |root: &Session| {
+        assert_eq!((cache(root), saved(root)), (Off, 0));
+        assert!(root.password_hint_key("", id).is_err());
+        assert!(root.save_password_hints("", id, b"tags").is_err());
+        assert!(root.password_hints("", id).unwrap().is_none());
+        assert!(root.password_hints("", Id::new_v4()).is_err());
+        root.clear_password_hints("", id).unwrap();
+        assert_eq!(saved(root), 0);
+    };
+    off(&root);
+    root.lock().unwrap();
+    assert!(root.set_password_cache(Usernames).is_err());
+    // An earlier build rewrites the shared local record and saves its own
+    // index, or stops before it can rename a temporary file.
+    std::fs::write(&legacy, &bytes).unwrap();
+    std::fs::write(legacy.with_file_name(".tmpSynthetic"), &bytes).unwrap();
+    root.unlock().unwrap();
+    off(&root);
+    root.update_password_local(|local| local.suggest_saves = true)
+        .unwrap();
+    std::fs::write(&legacy, &bytes).unwrap();
+    drop(root);
+    let root = Session::managed(dir.path(), store.clone()).unwrap();
+    off(&root);
+    // A choice that this build can't read never turns the cache on.
+    root.client.replace_local(cache::SLOT, &"Later").unwrap();
+    drop(root);
+    let root = Session::managed(dir.path(), store).unwrap();
+    off(&root);
+    root.set_password_cache(Usernames).unwrap();
+    root.save_password_hints("", id, b"names").unwrap();
+    // The prune of an earlier build knows only the plain revisions.
+    let scope = Id::new_v5(&root.files.binding.stream.scope, b"password-hints");
+    let revision = root.password_settings("").unwrap().accounts[0].revision;
+    let plain = Id::new_v5(&scope, revision.as_bytes()).to_string();
+    let path = root.hint_path("", id).unwrap();
+    assert!(!path.to_str().unwrap().contains(&plain));
+    assert!(legacy.to_str().unwrap().contains(&plain));
+}
+
+#[test]
+fn a_failed_cleanup_is_reported_and_can_be_retried() {
+    let dir = tempdir().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let (root, id) = with_account(dir.path(), &store);
+    root.save_password_hints("", id, b"tags").unwrap();
+    let path = root.hint_path("", id).unwrap();
+    let hints = path.parent().unwrap();
+    let blocked = hints.join("synthetic-directory");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(root.set_password_cache(PasswordCache::Usernames).is_err());
+    assert_eq!(cache(&root), PasswordCache::Usernames);
+    assert!(!path.exists() && root.password_hints("", id).unwrap().is_none());
+    assert!(root.set_password_cache(PasswordCache::Usernames).is_err());
+    std::fs::remove_dir(&blocked).unwrap();
+    root.set_password_cache(PasswordCache::Usernames).unwrap();
+    assert_eq!(saved(&root), 0);
+
+    let plain = tempdir().unwrap();
+    let plain = Session::desktop(plain.path(), None).unwrap();
+    assert!(plain.set_password_cache(PasswordCache::Off).is_err());
+}
+
+#[test]
+fn a_save_that_races_a_switch_never_lands() {
+    let dir = tempdir().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let (root, id) = with_account(dir.path(), &store);
+    let large = vec![7; 1024 * 1024];
+    for _ in 0..8 {
+        root.set_password_cache(PasswordCache::Usernames).unwrap();
+        let before = root.password_settings("").unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    let _ = root.save_password_hints_if_current("", id, &large, &before);
+                });
+            }
+            root.set_password_cache(PasswordCache::Off).unwrap();
+        });
+        assert_eq!(saved(&root), 0);
+    }
+}

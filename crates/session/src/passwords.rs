@@ -1,7 +1,10 @@
 //! Only selectors live in the ordinary directory. A separate Space resolves
 //! the IDs in its own policy against that directory while both are unlocked.
+mod cache;
 mod hints;
 mod mobile;
+use cache::Choice;
+pub use cache::PasswordCache;
 pub use mobile::*;
 #[cfg(test)]
 mod tests;
@@ -29,11 +32,13 @@ pub(super) struct Device {
     unlocked: std::sync::RwLock<Option<Unlocked>>,
     hints: std::path::PathBuf,
     has_hints: AtomicBool,
+    unswept: AtomicBool,
 }
 
 struct Unlocked {
     hint_key: crate::Key,
     local: Local,
+    cache: Choice,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -62,6 +67,9 @@ pub struct PasswordSettings {
     pub revision: Id,
     pub exclusions: Vec<String>,
     pub suggest_saves: bool,
+    /// What this device may keep between lookups. Never synced.
+    pub cache: PasswordCache,
+    epoch: Id,
     // Invalidates an outstanding comparison even across lock + unlock.
     generation: u64,
     partition: Id,
@@ -115,23 +123,36 @@ impl Session {
 
     pub(super) fn load_password_device(&self, key: Option<crate::Key>) {
         if let Some(device) = &self.password_device {
-            let _writer = device.writes.lock().unwrap_or_else(|e| e.into_inner());
+            let writer = device.writes.lock().unwrap_or_else(|e| e.into_inner());
             let local = self.client.read_local::<Local>(LOCAL).ok();
+            let cache = Choice::load(&self.client);
             let mut slot = device.unlocked.write().unwrap_or_else(|e| e.into_inner());
             if self.client.snapshot().model.is_some() {
-                *slot = key
-                    .zip(local)
-                    .map(|(hint_key, local)| Unlocked { hint_key, local });
+                *slot = key.zip(local).map(|(hint_key, local)| Unlocked {
+                    hint_key,
+                    local,
+                    cache,
+                });
+                let off = slot.is_some() && cache.mode == PasswordCache::Off;
                 self.invalidate_passwords();
+                drop(slot);
+                // Finish an interrupted switch, or clear what an earlier
+                // build saved after it. Neither can hold up an unlock.
+                if off {
+                    let _ = device.sweep();
+                }
+                drop(writer);
+                self.prune_password_hints();
             }
         }
     }
 
-    fn password_local(&self) -> Result<(Local, u64), LabError> {
+    fn password_local(&self) -> Result<(Local, Choice, u64), LabError> {
         let device = self.password_device.as_ref().ok_or(LabError::Profile)?;
         let slot = device.unlocked.read().map_err(|_| LabError::Locked)?;
-        let local = slot.as_ref().ok_or(LabError::Locked)?.local.clone();
-        Ok((local, device.generation.load(Ordering::Acquire)))
+        let state = slot.as_ref().ok_or(LabError::Locked)?;
+        let (local, cache) = (state.local.clone(), state.cache);
+        Ok((local, cache, device.generation.load(Ordering::Acquire)))
     }
 
     fn update_password_local(&self, update: impl FnOnce(&mut Local)) -> Result<(), LabError> {
@@ -175,7 +196,7 @@ impl Session {
     pub fn password_settings(&self, space: &str) -> Result<PasswordSettings, LabError> {
         let id = self.password_space(space)?;
         let directory = self.password_directory()?;
-        let (local, generation) = self.password_local()?;
+        let (local, cache, generation) = self.password_local()?;
         let shared = available(&directory)?;
         let own = if self.is_isolated() {
             available(&self.client)?
@@ -243,6 +264,8 @@ impl Session {
             revision: settings.access.revision,
             exclusions,
             suggest_saves: local.suggest_saves,
+            cache: cache.mode,
+            epoch: cache.epoch,
             generation,
         })
     }
