@@ -12,6 +12,8 @@ pub(super) struct View {
     tools: inspector::Dock,
     scheme: scheme::Override,
     inspectable: bool,
+    /// May answer questions about its controls.
+    linked: bool,
     closing: bool,
     muted: bool,
     hidden: bool,
@@ -25,6 +27,7 @@ impl View {
         web: bool,
         filtering: bool,
         profile: Option<&mut RequestContext>,
+        linked: bool,
     ) -> Result<Self> {
         let state = Arc::new(State::new(
             size,
@@ -96,7 +99,9 @@ impl View {
         let mut scheme = scheme::Override::default();
         scheme.follow(&host);
 
-        let inspectable = web && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
+        // A linked pane can sit next to tabs with developer tools. Its own
+        // stay off, so nothing else can take the input meant for its page.
+        let inspectable = web && !linked && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
         #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
         let blocker = ubo::Guard::new(&browser, &state).inspect_err(|_| host.close_browser(1))?;
         Ok(Self {
@@ -109,6 +114,7 @@ impl View {
             tools: inspector::Dock::default(),
             scheme,
             inspectable,
+            linked,
             closing: false,
             muted: false,
             hidden: false,
@@ -216,6 +222,7 @@ impl View {
             ref mut tools,
             ref mut seat,
             inspectable,
+            linked,
             ..
         } = *self;
         let command = match command {
@@ -326,7 +333,7 @@ impl View {
         match command {
             Control::Input(Input::Resize(size)) => state.resize(host, size),
             Control::Input(input) => seat.apply(input, host),
-            Control::Web(WebAction::Compare(query)) if web && !inspectable && !self.hidden => {
+            Control::Web(WebAction::Compare(query)) if web && linked && !self.hidden => {
                 compare::query(browser, state, query);
             }
             Control::Web(WebAction::Mute(value)) if web => {

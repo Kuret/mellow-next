@@ -30,6 +30,9 @@ pub fn send(id: Option<ViewId>, packet: Packet) -> Result<()> {
 pub struct View {
     pub context: String,
     id: Option<ViewId>,
+    /// A pane of a linked comparison. Other tabs are never asked about
+    /// their controls.
+    linked: bool,
     input: input::Input,
     size: Size,
     css: Size,
@@ -54,6 +57,7 @@ impl View {
         id: Option<ViewId>,
         size: Size,
         url: String,
+        linked: bool,
     ) -> Result<Self> {
         ensure!(web_url(&url));
         // The first window stays blank. Ladybird opens others only from there.
@@ -61,6 +65,7 @@ impl View {
         let mut view = Self {
             context,
             id,
+            linked,
             input: input::Input::default(),
             size,
             css: size,
@@ -378,7 +383,7 @@ impl View {
                 }
                 self.select(browser)?;
             }
-            Control::Web(W::Compare(probe)) => {
+            Control::Web(W::Compare(probe)) if self.linked => {
                 let reply = match window.evaluate(&probe.expression()) {
                     Ok(value) => value
                         .as_str()

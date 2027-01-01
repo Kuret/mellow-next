@@ -39,6 +39,10 @@ pub enum ProfileCommand {
         size: Size,
         url: String,
         shield: bool,
+        /// A pane of a linked comparison. Only such a view may answer
+        /// questions about its controls, and it has no developer tools.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        linked: bool,
     },
     Send {
         id: ViewId,
@@ -245,6 +249,7 @@ mod tests {
             size: Size::new(211, 171).scaled(1.25),
             url: "https://site.test/a".into(),
             shield: true,
+            linked: false,
         };
         message.write(&mut bytes).unwrap();
         assert_eq!(

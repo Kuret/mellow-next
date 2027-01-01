@@ -469,6 +469,7 @@ pub struct PipeHost {
     view: Option<mellow_surface::ViewId>,
     size: Size,
     web: bool,
+    linked: bool,
     inspectable: bool,
     capture: bool,
 }
@@ -529,6 +530,7 @@ impl PipeHost {
             view: None,
             size,
             web: backend.web_channel(),
+            linked: false,
             inspectable: backend.inspectable(),
             capture: false,
         })
@@ -568,9 +570,10 @@ impl Host for PipeHost {
         self.profile.as_ref()?.upgrade()?.opening_status(self.view?)
     }
     fn web(&self, action: WebAction) {
-        // Only dedicated, disposable views can take part in linked input.
+        // An ordinary tab never answers questions about its controls. Only
+        // a pane opened for linked input does, and its inspector stays off.
         if matches!(action, WebAction::Compare(_))
-            && (self.profile.is_some() && self.owner.is_none() || self.inspectable)
+            && (self.profile.is_some() && self.owner.is_none() && !self.linked || self.inspectable)
         {
             return;
         }

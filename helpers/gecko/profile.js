@@ -50,7 +50,7 @@ function profileController(blocker, owners, transfers, media) {
       }
     }
   }
-  async function launch({ id, size, url, shield }) {
+  async function launch({ id, size, url, shield, linked }) {
     if (!Number.isInteger(id) || id <= last || id > 0xffffffff)
       throw new Error("Invalid page ID.");
     last = id;
@@ -93,7 +93,8 @@ function profileController(blocker, owners, transfers, media) {
         id,
         nativeWayland,
         textures,
-        inspectable,
+        inspectable: inspectable && linked !== true,
+        comparable: linked === true,
         blocker,
         owners,
         transfers,

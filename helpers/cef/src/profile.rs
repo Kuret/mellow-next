@@ -187,6 +187,7 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
                 size,
                 url,
                 shield,
+                linked,
             }) => {
                 if id.get() <= highest {
                     break;
@@ -197,7 +198,7 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
                     continue;
                 }
                 let output = writer.open(Some(id));
-                match view::View::new(size, url, output.clone(), true, shield, Some(&mut profile)) {
+                match view::View::new(size, url, output.clone(), true, shield, Some(&mut profile), linked) {
                     Ok(view) => {
                         views.insert(id, view);
                     }

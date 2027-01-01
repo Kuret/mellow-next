@@ -54,6 +54,7 @@ fn run() -> Result<()> {
                     size,
                     url,
                     shield: false,
+                    linked: true,
                 })
                 .is_err()
             {
@@ -117,9 +118,16 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Command>
                 browser.window(&browser.first()).history()?;
                 view::send(Some(id), Packet::Prepared)?;
             }
-            Ok(Command::Open { id, size, url, .. }) => {
+            Ok(Command::Open {
+                id,
+                size,
+                url,
+                linked,
+                ..
+            }) => {
                 ensure!(!views.contains_key(&id));
-                views.insert(id, View::open(browser, profile.then_some(id), size, url)?);
+                let view = View::open(browser, profile.then_some(id), size, url, linked)?;
+                views.insert(id, view);
             }
             Ok(
                 Command::ColorScheme(scheme)

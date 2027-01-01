@@ -472,6 +472,7 @@ mod tests {
             size: Size::new(720, 460),
             url: "https://example.test/".into(),
             shield: true,
+            linked: false,
         })?;
         let mut blur = ProfileCommand::Send {
             id,
@@ -513,7 +514,8 @@ mod tests {
                 id,
                 url: "https://site.test".into(),
                 size: Size::new(700, 400).scaled(factor),
-                shield: true
+                shield: true,
+                linked: false,
             })?);
         }
         for n in [2, 1] {

@@ -846,7 +846,16 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
     let mut profile = Some(profile::context(true)?);
     #[cfg(not(all(any(target_os = "linux", windows), feature = "experimental-ubo")))]
     let mut profile: Option<RequestContext> = None;
-    let mut view = view::View::new(size, page, output, web, filtering, profile.as_mut())?;
+    let linked = env::var_os("MELLOW_INSPECTABLE").is_none();
+    let mut view = view::View::new(
+        size,
+        page,
+        output,
+        web,
+        filtering,
+        profile.as_mut(),
+        linked,
+    )?;
     while !view.closed() {
         let turn = pump.begin();
         if !pump::run() {

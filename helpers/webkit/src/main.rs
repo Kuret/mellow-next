@@ -194,6 +194,7 @@ fn main() -> Result<()> {
                     size,
                     url,
                     shield,
+                    ..
                 } => {
                     ensure!(
                         Some(id) > last_id && pages.len() < 32 && (!dedicated || last_id.is_none()),

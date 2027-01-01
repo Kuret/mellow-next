@@ -12,6 +12,8 @@ const SAVE_GRACE: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub struct SiteData {
     restricted: bool,
+    /// The next view is a pane of a linked comparison.
+    linking: bool,
     saved: Option<Store>,
     chromium: Option<Pool>,
     chromium_ubo: Option<Pool>,
@@ -37,6 +39,20 @@ impl SiteData {
 
     pub fn is_restricted(&self) -> bool {
         self.restricted
+    }
+
+    /// Open a pane of a linked comparison in this same profile. It shares
+    /// the sign-ins and site data of the tabs here. The pane can answer
+    /// questions about its controls. Other tabs in the process never can.
+    /// It gets no files, camera, microphone or developer tools.
+    pub(crate) fn linked(
+        &mut self,
+        open: impl FnOnce(&mut Self) -> Result<Box<dyn Host>>,
+    ) -> Result<Box<dyn Host>> {
+        self.linking = true;
+        let host = open(self);
+        self.linking = false;
+        host
     }
 
     pub fn saved(store: Store) -> Self {
@@ -220,6 +236,7 @@ impl SiteData {
         backend: Backend,
     ) -> Result<Box<dyn Host>> {
         ensure!(web_url(&url), "This web address cannot open here.");
+        let linked = self.linking;
         self.draining.retain(Pool::running);
         let (slot, engine, shield) = match backend {
             Backend::Chromium { ublock: true, .. } => {
@@ -279,13 +296,15 @@ impl SiteData {
                 self.restricted,
             )?);
         }
-        Ok(Box::new(slot.as_mut().unwrap().open(url, size, shield)?))
+        let pool = slot.as_mut().unwrap();
+        Ok(Box::new(pool.open(url, size, shield, linked)?))
     }
 }
 
 struct Opening {
     size: Size,
     shield: bool,
+    linked: bool,
     url: String,
     phase: Phase,
 }
@@ -298,6 +317,7 @@ enum Phase {
 }
 
 struct Route {
+    linked: bool,
     #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
     file_fixture: Option<String>,
     open: Option<Opening>,
@@ -404,6 +424,9 @@ impl Route {
                     return None;
                 }
                 Some(Control::Upload(UploadReply::cancel(request.id)))
+            }
+            WebEvent::Capture(crate::CaptureEvent::Asked(request)) if self.linked => {
+                Some(Control::Capture(crate::CaptureCommand::Cancel(request.id)))
             }
             _ => None,
         }
@@ -638,6 +661,7 @@ impl Hub {
                             id,
                             size: first.size,
                             shield: first.shield,
+                            linked: first.linked,
                             url: first.url,
                         });
                         return true;
@@ -828,7 +852,7 @@ impl Hub {
                 };
                 // Do not register a request or issue a ticket for any
                 // transfer that the Space's policy forbids.
-                if !self.can_transfer_files
+                if (!self.can_transfer_files || route.linked)
                     && let Some(Packet::Event(event)) = &packet
                     && let Some(cancel) = route.refuse_files(event)
                 {
@@ -944,7 +968,7 @@ pub fn browse_webkit(binary: PathBuf, url: String, size: Size) -> Result<Box<dyn
         None,
         true,
     )?);
-    let mut host = pool.open(url, size, true)?;
+    let mut host = pool.open(url, size, true, false)?;
     host.owner = Some(pool);
     host.view = None;
     Ok(Box::new(host))
@@ -1032,7 +1056,7 @@ impl Pool {
         self.hub.stopping() || self.hub.retired.load(Ordering::Acquire) || !self.running()
     }
 
-    fn open(&mut self, url: String, size: Size, shield: bool) -> Result<PipeHost> {
+    fn open(&mut self, url: String, size: Size, shield: bool, linked: bool) -> Result<PipeHost> {
         let state = Arc::new(State {
             #[cfg(target_os = "linux")]
             output: self
@@ -1062,6 +1086,7 @@ impl Pool {
         routes.insert(
             id,
             Route {
+                linked,
                 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
                 file_fixture: (self.hub.test_files
                     && (url.ends_with("/uploads") || url.ends_with("/files")))
@@ -1070,6 +1095,7 @@ impl Pool {
                     phase: Phase::Queued,
                     size,
                     shield,
+                    linked,
                     url,
                 }),
                 state: state.clone(),
@@ -1089,8 +1115,9 @@ impl Pool {
             owner: None,
             size,
             web: true,
-            inspectable: self.inspectable,
-            capture: self.hub.can_capture,
+            linked,
+            inspectable: self.inspectable && !linked,
+            capture: self.hub.can_capture && !linked,
         })
     }
 }
@@ -1433,6 +1460,7 @@ mod tests {
         hub.routes.lock().unwrap().insert(
             id,
             Route {
+                linked: false,
                 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
                 file_fixture: None,
                 open: Some(Opening {
@@ -1440,6 +1468,7 @@ mod tests {
                     size: Size::new(410, 290),
                     url: "https://water.test".into(),
                     shield: true,
+                    linked: false,
                 }),
                 state: state.clone(),
                 control: control.clone(),

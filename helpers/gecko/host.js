@@ -30,6 +30,9 @@ if (
   return;
 
 const inspectable = attached?.inspectable ?? localToolsEnabled();
+// Only a pane of a linked comparison may be asked about its controls. It
+// can share this process and profile with tabs that never are.
+const comparable = attached?.comparable ?? !manager;
 const browser = gBrowser.selectedBrowser;
 const socket =
   attached?.socket ??
@@ -498,8 +501,7 @@ function startView({ extension, action }, owners) {
     const source = browser.browsingContext?.currentWindowGlobal;
     const valid = () =>
       !hidden &&
-      !attached &&
-      !manager &&
+      comparable &&
       view.active === browser &&
       source &&
       source === browser.browsingContext?.currentWindowGlobal &&
