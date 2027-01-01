@@ -62,6 +62,7 @@ final class PasswordRequest {
 @MainActor @Observable
 final class SpaceAccess {
   private let root: Session
+  private let folders: PageFilters.Folders?
   @ObservationIgnored weak var primary: Browsing?
   private(set) var prompt: PasswordRequest? {
     didSet { if prompt != nil { primary?.capture.leave() } }
@@ -136,8 +137,9 @@ final class SpaceAccess {
   }
   @ObservationIgnored private var request: UUID?
 
-  init(root: Session) {
+  init(root: Session, folders: PageFilters.Folders? = nil) {
     self.root = root
+    self.folders = folders
   }
 
   func start(_ entry: ProtectedEntry? = nil, title: String = "", snapshots: [URL] = []) {
@@ -182,7 +184,7 @@ final class SpaceAccess {
   }
 
   private func park(_ session: Session, id: String) -> Browsing {
-    let window = Browsing(session: session)
+    let window = Browsing(session: session, folders: folders)
     window.lockWindow = { [weak self, weak window] in
       guard let self, let window else { return }
       if window.protectedSpace { lock(window) } else if window === isolated { leave() }

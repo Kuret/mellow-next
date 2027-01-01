@@ -20,7 +20,18 @@ extension LabError {
       .LinkMismatch(let message), .LinkChanged(let message), .DeviceAccess(let message),
       .ServerCode(let message), .ServerHistory(let message),
       .DeviceChanged(let message), .DeviceMissing(let message), .DeviceInvalid(let message),
-      .DeviceFull(let message), .RecoveryExists(let message), .RecoveryClosed(let message):
+      .DeviceFull(let message), .RecoveryExists(let message), .RecoveryClosed(let message),
+      .NeedsUpdate(let message),
+      .Filters(let message),
+      .FilterScope(let message),
+      .RulesTooLong(let message),
+      .FiltersTooLarge(let message),
+      .TooManySites(let message),
+      .TooManyLists(let message),
+      .ListExists(let message),
+      .ListAddress(let message),
+      .FilterList(let message),
+      .ListPreview(let message):
       return message
     }
   }

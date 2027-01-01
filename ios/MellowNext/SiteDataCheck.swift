@@ -237,10 +237,13 @@
 
     private init(
       root: Session,
+      directory: URL,
       erase: @escaping (UUID) async throws -> Void,
       load: @escaping (SiteVisit) async throws -> Void
     ) throws {
-      let browser = Browsing(session: root)
+      let browser = Browsing(
+        session: root,
+        folders: PageFilters.Folders(data: directory, shipped: Bundle.main.bundleURL))
       guard let access = browser.access else { throw SiteCheckError.space }
       self.ordinary = browser
       self.spaces = access
@@ -257,7 +260,7 @@
         UUID().uuidString)
       defer { try? FileManager.default.removeItem(at: directory) }
       let root = try Session.open(directory: directory.path, profile: nil)
-      let test = try SiteDataCheck(root: root, erase: erase, load: load)
+      let test = try SiteDataCheck(root: root, directory: directory, erase: erase, load: load)
       test.record = record
       let result: Result<Void, Error>
       do {
@@ -285,7 +288,7 @@
       guard saved?.valid != false else { throw SiteCheckError.store }
       let root = try Session.open(directory: directory.path, profile: nil)
       let test = try SiteDataCheck(
-        root: root, erase: { _ in throw SiteCheckError.cleanup }, load: load)
+        root: root, directory: directory, erase: { _ in throw SiteCheckError.cleanup }, load: load)
       defer { test.ordinary.dispose() }
       test.port = saved?.port ?? 0
       test.record = record

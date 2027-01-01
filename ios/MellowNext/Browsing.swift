@@ -13,7 +13,7 @@ enum Panel: Hashable, Identifiable {
   case group(TabPickup)
   case position(TabPickup, Bool)
   case rename(RenameEditor)
-  case settings, history, find, keep, sync, protections, importZen, beforeImport, copyLocal
+  case settings, history, find, keep, sync, protections, filters, importZen, beforeImport, copyLocal
   case split(SplitSource)
   case move(TabPickup)
   case unfinished
@@ -74,6 +74,12 @@ protocol PageDriver: AnyObject {
   func leaveFullScreen(_ completion: (@MainActor @Sendable () -> Void)?)
   func updatePlayback()
   func destroy()
+  /// Open the address that was just stopped, this once.
+  func openStopped(_ address: String)
+}
+
+extension PageDriver {
+  func openStopped(_ address: String) {}
 }
 
 @MainActor @Observable
@@ -102,6 +108,12 @@ final class BrowserPage {
   var pendingAddresses = 0
   var needsRecovery: Bool { edited || addressUnsaved }
   var failure: String?
+  /// The address of a malicious page that was not opened.
+  var stopped: String?
+  /// The Space whose blocking settings apply here.
+  var space = ""
+  /// The owner turned blocking off because this site didn't work.
+  var unblocked = false
   var local = false
   var previous = false
   var closed = false
@@ -125,6 +137,12 @@ final class BrowserPage {
     title = link.host
     preview = true
     document = nil
+  }
+
+  func stop(at address: String) {
+    guard !closed else { return }
+    stopped = address
+    loading = false
   }
 
   func input() {
@@ -450,6 +468,9 @@ final class Browsing {
   @ObservationIgnored weak var offeredLink: PageLink?
   let capture = SiteCapture()
   let icons = SiteIcons()
+  let filters: PageFilters
+  /// The one question about cookie notices, in the ordinary window.
+  var askAboutCookies = false
   var question: SiteQuestion? { didSet { if question != nil { offeredLink = nil } } }
   var upload: SiteUpload? { didSet { if upload != nil { offeredLink = nil } } }
   var download: FileDownload? { didSet { if download != nil { offeredLink = nil } } }
@@ -484,8 +505,9 @@ final class Browsing {
   @ObservationIgnored private var profileChanges = 0
   var changingProfile: Bool { profileChanges > 0 }
 
-  init(session: Session) {
+  init(session: Session, folders: PageFilters.Folders? = nil) {
     self.session = session
+    filters = PageFilters(session: session, folders: folders)
     protectedSpace = session.isProtected()
     // Never fall back to WebKit's default store. Only an explicit local
     // opt-in gives a protected Space its own persistent identifier.
@@ -500,7 +522,7 @@ final class Browsing {
       }
     #endif
     isolatedID = session.isolatedId()
-    access = session.isIsolated() ? nil : SpaceAccess(root: session)
+    access = session.isIsolated() ? nil : SpaceAccess(root: session, folders: folders)
     let prefs = session.preferences()
     self.prefs = prefs
     currentRevision = session.revision()
@@ -890,6 +912,7 @@ final class Browsing {
       pages[key] = page
     }
     pages[key]?.document?.viewedIn(session: session, space: side.spaceId)
+    pages[key]?.space = side.spaceId
     counter &+= 1
     pages[key]?.lastUse = counter
   }
@@ -1205,7 +1228,8 @@ final class Browsing {
   }
 
   func retry(_ id: String) {
-    guard let page = pages[id], !page.local, page.failure != nil else { return }
+    guard let page = pages[id], !page.local, page.failure != nil || page.stopped != nil
+    else { return }
     drop(id)
     select(id)
   }
@@ -1232,6 +1256,7 @@ final class Browsing {
     waitingForPlayer = nil
     preview?.close()
     preview = BrowserPage(preview: link)
+    preview?.space = side.spaceId
     for page in pages.values { page.driver?.active(false) }
   }
 
@@ -1438,8 +1463,44 @@ final class Browsing {
     write { try $0.unlock() }
   }
 
+  /// Save a blocking choice, then reload the page it was made for. New
+  /// documents in other tabs use it too.
+  func changeFilters(
+    reload page: BrowserPage? = nil, _ edit: @escaping @Sendable (Session) throws -> Void
+  ) {
+    let space = page?.space ?? side.spaceId
+    write(edit) { [weak self, weak page] in
+      guard let self else { return }
+      Task {
+        _ = await self.filters.prepare(space)
+        self.filters.changed()
+        if let page, !page.closed { page.driver?.reload() }
+      }
+    }
+  }
+
+  /// `exact` is a choice for this host only. Otherwise it covers the site.
+  func block(_ on: Bool, on page: BrowserPage, exact: Bool) {
+    let (space, url) = (page.space, page.url)
+    guard !page.closed, let current = filters.page(space, url: url) else { return }
+    let settings = filters.settings(space)
+    let general = settings.map { $0.spaceEnabled ?? $0.enabled } ?? true
+    let edits = SiteChoice.edits(current, general: general, exact: exact, on: on)
+    changeFilters(reload: page) { core in
+      for edit in edits {
+        try core.setSiteFiltering(space: space, url: url, exact: edit.exact, on: edit.on)
+      }
+    }
+  }
+
+  func answerCookies(hide: Bool) {
+    askAboutCookies = false
+    changeFilters { try $0.answerCookieLists(hide: hide) }
+  }
+
   func dispose() {
     live = false
+    filters.close()
     access?.dispose()
     clear()
     lockWindow = nil

@@ -2,45 +2,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
-@MainActor
-private enum WebFilters {
-  static var cached: Task<WKContentRuleList, Error>?
-
-  static func list() async throws -> WKContentRuleList {
-    if let cached { return try await cached.value }
-    let task = Task { @MainActor in
-      let identifier = webkitFilterId()
-      guard let store = WKContentRuleListStore.default() else {
-        throw URLError(.cannotLoadFromNetwork)
-      }
-      if let saved = try? await store.contentRuleList(forIdentifier: identifier) {
-        return saved
-      }
-      // Decompress the shared rule list only on a cache miss. The first
-      // request, including in Preview, waits for WebKit to install it.
-      let json = try await Task.detached(priority: .userInitiated) {
-        guard let rules = webkitRequestRules() else { throw URLError(.cannotDecodeRawData) }
-        return rules
-      }.value
-      return try await withCheckedThrowingContinuation { continuation in
-        store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) {
-          rules, error in
-          if let rules {
-            continuation.resume(returning: rules)
-          } else {
-            continuation.resume(throwing: error ?? URLError(.cannotDecodeContentData))
-          }
-        }
-      }
-    }
-    cached = task
-    do { return try await task.value } catch {
-      cached = nil
-      throw error
-    }
-  }
-}
-
 /// Pages follow the system's light or dark setting. A look for Mellow sets
 /// the style of the whole window, and pages would pick that up instead. The
 /// window scene always has the system's own value.
@@ -265,8 +226,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   private var titleChanges: NSKeyValueObservation?
   private var documentToken: UUID? { navigation.document }
   private var iconDocument: UUID?
-  private var styled: UUID?
-  private var styling: Task<Void, Never>?
+  private let filtering: WebFiltering
   private var documentCheckPending = false
   private var ready = false
   private var queued: URL?
@@ -280,20 +240,22 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     let config = WKWebViewConfiguration()
     config.websiteDataStore = browser.websiteData(for: page)
     let user = config.userContentController
+    let script: WKUserScript
     if page.preview {
-      // Keep the isolated world alive for document checks and filtering,
-      // without installing a message handler in a disposable Preview.
-      user.addUserScript(
-        WKUserScript(
-          source: "globalThis.__mellowDocument = null;", injectionTime: .atDocumentStart,
-          forMainFrameOnly: true, in: .defaultClient))
+      // Keep the isolated world alive for document checks, without
+      // reporting edits in a disposable Preview.
+      script = WKUserScript(
+        source: "globalThis.__mellowDocument = null;", injectionTime: .atDocumentStart,
+        forMainFrameOnly: true, in: .defaultClient)
     } else {
       user.add(EditListener(page), contentWorld: .defaultClient, name: "edited")
-      user.addUserScript(
-        WKUserScript(
-          source: EditListener.observer, injectionTime: .atDocumentStart, forMainFrameOnly: false,
-          in: .defaultClient))
+      script = WKUserScript(
+        source: EditListener.observer, injectionTime: .atDocumentStart, forMainFrameOnly: false,
+        in: .defaultClient)
     }
+    if page.space.isEmpty { page.space = browser.side.spaceId }
+    filtering = WebFiltering(
+      page, filters: browser.filters, controller: user, scripts: [script])
     config.allowsInlineMediaPlayback = true
     config.preferences.isElementFullscreenEnabled = true
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -319,17 +281,24 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     }
     load(page.url)
     first = Task { @MainActor [weak self] in
-      do {
-        let list = try await WebFilters.list()
-        guard let self, self.page?.closed == false, !Task.isCancelled else { return }
-        view.configuration.userContentController.add(list)
-        ready = true
-        if let queued { view.load(URLRequest(url: queued)) }
-        queued = nil
-      } catch {
-        if !Task.isCancelled { self?.failed("Couldn’t start tracker blocking.") }
+      let usable = await self?.filtering.ready() == true
+      guard let self, self.page?.closed == false, !Task.isCancelled else { return }
+      guard usable else {
+        failed("Couldn’t load the blocking rules.")
+        return
       }
+      ready = true
+      if let queued { view.load(URLRequest(url: queued)) }
+      queued = nil
     }
+  }
+
+  func openStopped(_ address: String) {
+    guard page?.stopped == address else { return }
+    filtering.confirm(address)
+    page?.stopped = nil
+    page?.loading = true
+    load(address)
   }
 
   func load(_ address: String) {
@@ -397,8 +366,6 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     cancelRequests()
     downloads.cancel()
     first?.cancel()
-    styling?.cancel()
-    styling = nil
     first = nil
     progress = nil
     addressChanges = nil
@@ -416,8 +383,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     view.pauseAllMediaPlayback()
     let user = view.configuration.userContentController
     user.removeScriptMessageHandler(forName: "edited", contentWorld: .defaultClient)
-    user.removeAllUserScripts()
-    user.removeAllContentRuleLists()
+    filtering.detach()
     view.removeFromSuperview()
   }
 
@@ -472,28 +438,8 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
       guard sameWebOrigin(first: page.url, second: url.url) else { return }
       navigation.record(currentEntry(for: raw), url: url.url, share: page.shareable)
       browser?.inPage(page, url: url.url, title: view.title)
-      hideAds(token, address: raw)
       collectIcon(token, page: page, address: raw)
       history()
-    }
-  }
-
-  private func hideAds(_ token: UUID, address: String) {
-    guard styled != token, let origin = siteOrigin(page: address) else { return }
-    styled = token
-    styling?.cancel()
-    styling = Task { @MainActor [weak self] in
-      let style = await Task.detached(priority: .userInitiated) {
-        webkitCosmeticStyle(url: origin)
-      }.value
-      guard !Task.isCancelled, let self, documentToken == token, let style, !style.isEmpty else {
-        return
-      }
-      view.callAsyncJavaScript(
-        WebCosmetics.install,
-        arguments: [
-          "expectedDocument": token.uuidString, "expectedOrigin": origin, "css": style,
-        ], in: nil, in: .defaultClient, completionHandler: nil)
     }
   }
 
@@ -628,11 +574,20 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     if [.linkActivated, .backForward, .reload].contains(action.navigationType) {
       page.document?.localAction()
     }
-    decisionHandler(
+    guard
       navigation.request(
         url: raw, method: method, hasBody: hasBody,
         traversal: action.navigationType == .backForward || action.navigationType == .reload)
-        ? .allow : .cancel)
+    else {
+      decisionHandler(.cancel)
+      return
+    }
+    Task { @MainActor [weak self] in
+      let stop = await self?.filtering.stops(raw) ?? true
+      decisionHandler(stop ? .cancel : .allow)
+      // A page that stays on screen can go on after this.
+      if stop { self?.resumeVisiblePage() }
+    }
   }
 
   func webView(
@@ -661,19 +616,32 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
       decisionHandler(.cancel)
       return
     }
-    if response.isForMainFrame {
-      guard let url = response.response.url?.absoluteString, navigation.response(url: url) else {
+    let url = response.response.url?.absoluteString
+    let main = response.isForMainFrame
+    if main {
+      guard let url, navigation.response(url: url) else {
         decisionHandler(.cancel)
         return
       }
     }
-    decisionHandler(.allow)
+    // This is the last moment before the new document. Its rules go first.
+    Task { @MainActor [weak self] in
+      guard let filtering = self?.filtering else {
+        decisionHandler(.cancel)
+        return
+      }
+      var allowed = true
+      if main {
+        allowed = await filtering.document(url ?? "")
+      } else if let url {
+        await filtering.frame(url)
+      }
+      decisionHandler(allowed ? .allow : .cancel)
+    }
   }
 
   func webView(_ webView: WKWebView, didStartProvisionalNavigation slot: WKNavigation!) {
     navigation.start(slot)
-    styling?.cancel()
-    styled = nil
     capture?.leave()
     cancelRequests()
     page?.dialogsLeft = 3
@@ -692,6 +660,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     guard let page, let url = webView.url?.absoluteString,
       let share = navigation.commit(slot, url: url, item: currentEntry(for: url))
     else { return }
+    filtering.committed(url)
     browser?.commit(page, url: url, share: share)
     observeDocument(install: true)
     history()
@@ -719,6 +688,10 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
   ) {
     guard navigation.end(slot, committed: false) else { return }
     let code = (error as NSError).code
+    if page?.stopped != nil {
+      resumeVisiblePage()
+      return
+    }
     if code == NSURLErrorCancelled || (changingToFile && code == 102) {
       resumeVisiblePage()
       return

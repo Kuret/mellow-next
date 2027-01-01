@@ -17,39 +17,137 @@ private final class TestDeviceStorage: DeviceStorage, @unchecked Sendable {
   }
 }
 
-private func exerciseWebKitRules() throws {
-  precondition(webkitCosmeticStyle(url: "file:///test") == nil)
-  let style = webkitCosmeticStyle(url: "http://rules.localhost:9900")!
-  precondition(style.contains(".ad-slot{display:none!important}"))
-  precondition(!webkitCosmeticStyle(url: "http://127.0.0.1:9900")!.contains(".ad-slot{"))
-  let key = webkitFilterId()
-  precondition(key.hasPrefix("mellow-") && key.utf8.count == 71)
-  let rules = webkitRequestRules()!
-  let encoded = try JSONSerialization.jsonObject(with: Data(rules.utf8)) as! [[String: Any]]
-  precondition(encoded.count > 100_000 && encoded.count <= 150_000)
-  let last = encoded.last!
-  precondition((last["action"] as? [String: String])?["type"] == "ignore-previous-rules")
-  let context = last["trigger"] as! [String: Any]
-  precondition(context["resource-type"] as? [String] == ["document"])
-  precondition(context["load-context"] as? [String] == ["top-frame"])
+private func exerciseRuleSets() {
+  let digest = { (c: String) in String(repeating: c, count: 64) }
+  let old = RuleSets.names([digest("a"), digest("b")])
+  let new = RuleSets.names([digest("a"), digest("c"), digest("d")])
+  precondition(Set(old).isDisjoint(with: new) && new == RuleSets.names([digest("a"), digest("c"), digest("d")]))
+  var known = [new[2], old[1], new[0], old[0], "another-app", "mellow-" + digest("e")]
+  precondition(RuleSets.complete(known) == [old])
+  known.append(new[1])
+  precondition(RuleSets.complete(known).contains(new))
+  let surplus = RuleSets.surplus(known, keeping: new)
+  precondition(surplus.count == 3 && !surplus.contains("another-app"))
+  precondition(RuleSets.complete([]).isEmpty && RuleSets.complete(["mellow---", "mellow-1-0-0-x"]).isEmpty)
+}
 
-  // AdAway follows the network filters and their exceptions. Read the actual
-  // expression that iOS sends to WebKit, including the host boundaries.
-  let hosts = filterDomains()
-  let index = hosts.firstIndex(of: "doubleclick.net")!
-  let blocked = encoded[encoded.count - hosts.count - 1 + index]
-  precondition((blocked["action"] as? [String: String])?["type"] == "block")
-  let trigger = blocked["trigger"] as! [String: Any]
-  let tracker = try NSRegularExpression(pattern: trigger["url-filter"] as! String)
-  for url in [
-    "https://ads.doubleclick.net/banner", "http://foo.bar.doubleclick.net.:8080/track",
-    "https://doubleclick.net/", "https://example.test/doubleclick.net/",
-    "https://doubleclick.net.example/", "https://notdoubleclick.net/",
-    "https://doubleclick.net@example.com/",
-  ] {
-    let matched = tracker.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil
-    precondition(matched == blockedRequest(url: url))
+private func exerciseSiteChoices() {
+  func page(site: Bool?, host: Bool?) -> PageFilter {
+    PageFilter(
+      site: "example.nl", host: "shop.example.nl", on: host ?? site ?? true, decidedBy: .global,
+      siteOn: site, hostOn: host)
   }
+  typealias Edit = SiteChoice.Edit
+  func edits(_ page: PageFilter, general: Bool = true, exact: Bool, on: Bool) -> [Edit] {
+    SiteChoice.edits(page, general: general, exact: exact, on: on)
+  }
+  precondition(edits(page(site: nil, host: nil), exact: false, on: false) == [Edit(exact: false, on: false)])
+  precondition(edits(page(site: false, host: nil), exact: false, on: true) == [Edit(exact: false, on: nil)])
+  precondition(edits(page(site: nil, host: nil), general: false, exact: false, on: true) == [Edit(exact: false, on: true)])
+  // One host can differ from its site, in both directions.
+  precondition(edits(page(site: false, host: nil), exact: true, on: true) == [Edit(exact: true, on: true)])
+  precondition(edits(page(site: nil, host: false), exact: true, on: true) == [Edit(exact: true, on: nil)])
+  // A choice for the site must not stay hidden behind the one for the host.
+  precondition(
+    edits(page(site: nil, host: false), exact: false, on: true)
+      == [Edit(exact: false, on: nil), Edit(exact: true, on: nil)])
+}
+
+/// The real lists, library and settings, through the calls the app makes.
+@MainActor
+private func exerciseFilters() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let shipped = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    .appendingPathComponent("resources")
+  let folders = PageFilters.Folders(data: directory, shipped: shipped)
+  let root = try Session.open(directory: directory.path, profile: nil)
+  let browser = Browsing(session: root, folders: folders)
+  browser.filters.network(metered: true, online: false)
+  let space = browser.side.spaceId
+  let prepared = await browser.filters.prepare(space)
+  precondition(prepared, "The shipped rules must open without a network.")
+  let core = await browser.filters.open()!
+  let url = "https://news.example.nl/today"
+  // WebKit's lists block the requests. The policy decides per page whether
+  // they apply, which scripts go in and which pages are dangerous.
+  func contents(_ files: [RuleFile]) throws -> String {
+    try files.map { try String(contentsOfFile: $0.path, encoding: .utf8) }.joined()
+  }
+  let files = try core.webkitFiles(space: space)
+  let shared = try contents(files)
+  precondition(shared.contains("criteo") && shared.contains("ignore-previous-rules"))
+  let none = try core.webkitPrivateRules(space: space)
+  precondition(none.isEmpty)
+  func scripts(_ space: String) -> MobileDocument { core.document(space: space, url: url, top: url) }
+  precondition(core.active(space: space, top: url) && scripts(space).generic)
+
+  // Ordinary Spaces share a window. Each keeps its own choice, whichever
+  // one is in front or was used last.
+  let quiet = try root.createSpace(title: "Unfiltered")
+  try root.setSpaceFiltering(space: quiet, on: false)
+  for _ in 0..<2 {
+    for (id, on) in [(space, true), (quiet, false)] {
+      let prepared = await browser.filters.prepare(id)
+      precondition(prepared)
+      precondition(core.active(space: space, top: url) && !core.active(space: quiet, top: url))
+      precondition(scripts(space).generic && !scripts(quiet).generic)
+      precondition(core.active(space: id, top: url) == on)
+    }
+  }
+
+  // The switch in the shield, for the site and then for one host.
+  let page = BrowserPage(preview: webAddress(url: url)!)
+  page.space = space
+  let driver = TestDriver()
+  page.driver = driver
+  func settle() async {
+    await browser.drain()
+    for _ in 0..<100 where driver.requests == 0 { try? await Task.sleep(for: .milliseconds(20)) }
+  }
+  precondition(browser.filters.page(space, url: url)?.site == "example.nl")
+  browser.block(false, on: page, exact: false)
+  await settle()
+  precondition(driver.requests == 1 && !core.active(space: space, top: url))
+  precondition(!scripts(space).generic)
+  precondition(browser.filters.settings(space)?.sites.map(\.host) == ["example.nl"])
+  browser.block(true, on: page, exact: false)
+  await browser.drain()
+  precondition(core.active(space: space, top: url))
+  precondition(browser.filters.settings(space)?.sites.isEmpty == true)
+
+  // A Space's own rules stay out of the shared files.
+  let child = try root.createIsolated(title: "Work")
+  let window = Browsing(session: child, folders: folders)
+  let own = window.side.spaceId
+  let marker = "own-rule-4e2a.example"
+  let errors = try child.saveEditedRules(space: own, opened: "", text: "||\(marker)^")
+  precondition(errors.isEmpty)
+  let ready = await window.filters.prepare(own)
+  precondition(ready)
+  let inner = await window.filters.open()!
+  let lists = try inner.webkitPrivateRules(space: own)
+  precondition(lists.count == 1 && lists[0].json.contains("own-rule-4e2a"))
+  let after = try contents(inner.webkitFiles(space: own))
+  precondition(!after.contains("own-rule-4e2a") && after.contains("criteo"))
+  let store = FileManager.default.enumerator(
+    at: directory.appendingPathComponent("blocking"), includingPropertiesForKeys: nil)!
+  for case let file as URL in store {
+    let data = (try? Data(contentsOf: file)) ?? Data()
+    precondition(data.range(of: Data(marker.utf8)) == nil, "\(file.path)")
+  }
+  window.dispose()
+  let closed = await window.filters.open()
+  precondition(closed == nil)
+  browser.dispose()
+
+  // No rules means no page, never an unfiltered one.
+  let bare = Browsing(session: root)
+  let usable = await bare.filters.prepare(space)
+  precondition(!usable)
+  let limits = filterCapabilities(engine: .webKit).limits
+  precondition(limits.hasPrefix("WebKit can’t ") && limits.contains("count what it blocks"))
 }
 
 private func exerciseWebHistoryVisits() {
@@ -236,7 +334,9 @@ func exerciseBrowser() async throws {
   let browser = Browsing(session: session)
   let home = browser.side.spaceId
 
-  try exerciseWebKitRules()
+  exerciseRuleSets()
+  exerciseSiteChoices()
+  try await exerciseFilters()
   exerciseWebNavigation()
 
   let remote = try session.openUrl(space: home, url: "https://first.example/test")

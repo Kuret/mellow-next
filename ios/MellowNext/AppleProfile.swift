@@ -11,13 +11,25 @@ final class AppleProfile {
   var foreground = false
   var resigning = false
   @ObservationIgnored private let opener: @Sendable (URL?, Session?) throws -> Session
+  @ObservationIgnored private let folders: PageFilters.Folders?
+  @ObservationIgnored private var connection: (metered: Bool, online: Bool)?
   // The newest address that no window has opened. It is never read back
   // from a Preview, so nothing from a previous profile can end up here.
   @ObservationIgnored private var incoming: String?
   @ObservationIgnored private var waitingForDownload = false
 
-  init(opener: @escaping @Sendable (URL?, Session?) throws -> Session) {
+  init(
+    folders: PageFilters.Folders? = nil,
+    opener: @escaping @Sendable (URL?, Session?) throws -> Session
+  ) {
+    self.folders = folders
     self.opener = opener
+  }
+
+  /// List downloads follow this. A new window starts with the latest state.
+  func network(metered: Bool, online: Bool) {
+    connection = (metered, online)
+    browser?.filters.network(metered: metered, online: online)
   }
 
   func load(_ source: URL? = nil) {
@@ -59,7 +71,10 @@ final class AppleProfile {
       return
     }
     browser?.dispose()
-    let next = Browsing(session: session)
+    let next = Browsing(session: session, folders: folders)
+    if let connection {
+      next.filters.network(metered: connection.metered, online: connection.online)
+    }
     next.host = self
     browser = next
   }

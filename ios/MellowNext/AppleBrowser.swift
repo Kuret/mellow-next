@@ -2,11 +2,19 @@ import Network
 import SwiftUI
 
 extension AppleProfile {
-  nonisolated static func open(_ source: URL?, current: Session?) throws -> Session {
-    var directory = URL.applicationSupportDirectory.appending(path: "Browser")
+  nonisolated static var directory: URL {
     #if MELLOW_SITE_CHECK && targetEnvironment(simulator)
-      if let check = BrowserCheck.directory { directory = check }
+      if let check = BrowserCheck.directory { return check }
     #endif
+    return URL.applicationSupportDirectory.appending(path: "Browser")
+  }
+
+  nonisolated static var filters: PageFilters.Folders {
+    PageFilters.Folders(data: directory, shipped: Bundle.main.bundleURL)
+  }
+
+  nonisolated static func open(_ source: URL?, current: Session?) throws -> Session {
+    var directory = Self.directory
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try FileManager.default.setAttributes(
       [.protectionKey: FileProtectionType.complete], ofItemAtPath: directory.path)
@@ -55,7 +63,9 @@ private struct LabWindow: View {
 }
 
 struct AppleBrowser: View {
-  @State private var profile = AppleProfile { try AppleProfile.open($0, current: $1) }
+  @State private var profile = AppleProfile(folders: AppleProfile.filters) {
+    try AppleProfile.open($0, current: $1)
+  }
   @Environment(\.colorScheme) private var scheme
   @Environment(\.scenePhase) private var phase
 
@@ -73,6 +83,8 @@ struct AppleBrowser: View {
     for await path in paths {
       guard !Task.isCancelled else { break }
       defer { previous = path }
+      profile.network(
+        metered: path.isExpensive || path.isConstrained, online: path.status == .satisfied)
       // The first callback describes the current path. A transition from
       // unavailable back to the same interface still needs a fresh socket.
       if let previous, previous != path, path.status == .satisfied {
@@ -218,13 +230,17 @@ struct AppleBrowser: View {
       }
       browser.present(active)
     }
-    .task { profile.load() }
+    .task {
+      WebRuleStore.cleanUp()
+      profile.load()
+    }
     .task { await followNetwork() }
     .task(id: phase) {
       guard phase == .active else { return }
       while !Task.isCancelled {
         profile.browser?.access?.poll()
         profile.browser?.refresh()
+        if let window = profile.browser?.access?.current { window.filters.poll(window.side.spaceId) }
         profile.openIncoming()
         do { try await Task.sleep(for: .milliseconds(16)) } catch { break }
       }
