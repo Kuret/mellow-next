@@ -1,0 +1,221 @@
+{
+  "about": "What an update of each engine takes. scripts/engine_updates.py reads this file. notify is the lowest class that opens an issue: routine, security, urgent or never. Versions never belong here.",
+  "places": {
+    "linux": "Linux workstation",
+    "mac": "MacBook",
+    "github": "GitHub-hosted runner"
+  },
+  "engines": {
+    "chromium": {
+      "name": "Chromium",
+      "notify": "routine",
+      "docs": "docs/CHROMIUM-UBO.md",
+      "steps": [
+        {
+          "what": "Patched Chromium runtime for Linux x64",
+          "where": "linux",
+          "time": "several hours",
+          "run": [
+            "python3 helpers/cef/experimental/build.py --jobs 12",
+            "python3 helpers/cef/experimental/bundle.py",
+            "helpers/cef/experimental/check.sh"
+          ]
+        },
+        {
+          "what": "Patched Chromium runtime for Windows x64",
+          "where": "linux",
+          "time": "several hours",
+          "run": ["python3 helpers/cef/experimental/windows.py --jobs 8"]
+        },
+        {
+          "what": "Linux package",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["MELLOW_CHROMIUM_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/linux-package.sh"]
+        },
+        {
+          "what": "Windows ZIP",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["MELLOW_WINDOWS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/windows-cross.sh"]
+        },
+        {
+          "what": "Mac app with stock CEF",
+          "where": "mac",
+          "time": "not measured",
+          "run": ["MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh"]
+        }
+      ]
+    },
+    "ublock-chromium": {
+      "name": "uBlock Origin for Chromium",
+      "notify": "routine",
+      "docs": "docs/CHROMIUM-UBO.md",
+      "steps": [
+        {
+          "what": "Patched Chromium runtimes, because the patch names the extension version",
+          "where": "linux",
+          "time": "an incremental compile, or several hours from a clean tree",
+          "run": [
+            "python3 helpers/cef/experimental/build.py --jobs 12",
+            "python3 helpers/cef/experimental/bundle.py",
+            "helpers/cef/experimental/check.sh",
+            "python3 helpers/cef/experimental/windows.py --jobs 8"
+          ]
+        },
+        {
+          "what": "Linux package",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["MELLOW_CHROMIUM_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/linux-package.sh"]
+        },
+        {
+          "what": "Windows ZIP",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["MELLOW_WINDOWS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/windows-cross.sh"]
+        }
+      ]
+    },
+    "ublock-firefox": {
+      "name": "uBlock Origin for Gecko",
+      "notify": "routine",
+      "docs": "docs/BUILD.md",
+      "steps": [
+        {
+          "what": "Gecko helpers for Linux, Windows and macOS",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["python3 helpers/gecko/build.py linux windows macos"]
+        },
+        {
+          "what": "Android APK",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug"]
+        },
+        {
+          "what": "Ladybird lab",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["JOBS=8 scripts/ladybird-lab.sh --snapshot"]
+        },
+        {
+          "what": "Windows and Mac desktop tests",
+          "where": "github",
+          "time": "about 7 to 15 minutes each",
+          "workflow": "checks.yml",
+          "inputs": [{"checks": "windows"}, {"checks": "macos"}]
+        }
+      ]
+    },
+    "gecko": {
+      "name": "Gecko",
+      "notify": "routine",
+      "docs": "docs/BUILD.md",
+      "steps": [
+        {
+          "what": "Gecko helpers for Linux, Windows and macOS",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["python3 helpers/gecko/build.py linux windows macos"]
+        },
+        {
+          "what": "Linux package with page audio",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["MELLOW_GECKO_AUDIO=1 MELLOW_WITH_WEBKIT=1 scripts/linux-package.sh"]
+        },
+        {
+          "what": "Windows ZIP",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["scripts/windows-cross.sh"]
+        },
+        {
+          "what": "Mac app",
+          "where": "mac",
+          "time": "not measured",
+          "run": ["MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh"]
+        },
+        {
+          "what": "Windows and Mac desktop tests",
+          "where": "github",
+          "time": "about 7 to 15 minutes each",
+          "workflow": "checks.yml",
+          "inputs": [{"checks": "windows"}, {"checks": "macos"}]
+        }
+      ]
+    },
+    "geckoview": {
+      "name": "GeckoView",
+      "notify": "routine",
+      "docs": "docs/BUILD.md",
+      "steps": [
+        {
+          "what": "Android APK",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug"]
+        }
+      ]
+    },
+    "ladybird-windows": {
+      "name": "Ladybird for Windows",
+      "notify": "routine",
+      "docs": "docs/LADYBIRD.md",
+      "steps": [
+        {
+          "what": "Ladybird checks on Windows",
+          "where": "github",
+          "time": "about 2 minutes",
+          "workflow": "checks.yml",
+          "inputs": [{"checks": "ladybird"}]
+        },
+        {
+          "what": "Windows ZIP with the official runtime",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["scripts/windows-cross.sh"]
+        }
+      ]
+    },
+    "ladybird-lab": {
+      "name": "Ladybird lab",
+      "notify": "routine",
+      "max_age_days": 30,
+      "docs": "docs/LADYBIRD.md",
+      "steps": [
+        {
+          "what": "Ladybird snapshot and its package",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["JOBS=8 scripts/ladybird-lab.sh --snapshot", "scripts/ladybird-package.sh"]
+        }
+      ]
+    },
+    "webkitgtk": {
+      "name": "WebKitGTK",
+      "notify": "security",
+      "docs": "docs/BUILD.md",
+      "steps": [
+        {
+          "what": "WebKit helper with a higher minimum version. Linux distributions ship the engine itself",
+          "where": "linux",
+          "time": "not measured",
+          "run": ["scripts/webkit-lab.sh"]
+        }
+      ]
+    },
+    "android-webview": {
+      "name": "Android System WebView",
+      "notify": "never",
+      "steps": []
+    },
+    "wkwebview": {
+      "name": "WKWebView",
+      "notify": "never",
+      "steps": []
+    }
+  }
+}
