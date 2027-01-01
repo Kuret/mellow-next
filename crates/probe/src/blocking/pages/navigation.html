@@ -2,8 +2,9 @@
 <html lang="en">
 <meta charset="utf-8">
 <title>running</title>
-<style>a { position: fixed; inset: 0 }</style>
+<style>a { position: fixed; inset: 0; background: white }</style>
 <body>
+<a>Continue</a>
 <div class="nav-home"></div><div class="nav-away"></div>
 <script>
 // Read both hosts' markers in the very first inline script. Inheriting
@@ -17,9 +18,8 @@ const firstStyle = identify(hidden('.nav-home'), hidden('.nav-away'))
 const file = location.pathname.split('/').pop().split('.')[0]
 const steps = ['same', 'other', 'post', 'timer', 'redirect', 'back', 'forward', 'meta', 'frame']
 const link = async (target, signal) => {
-  const a = document.createElement('a')
+  const a = document.querySelector('a')
   a.href = target
-  document.body.append(a)
   await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
   await note(...signal)
 }
