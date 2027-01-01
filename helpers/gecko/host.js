@@ -182,7 +182,7 @@ async function runBrowser() {
   enforcePolicy(owners);
   listenForCommands(
     manager
-      ? profileController(blocker, owners, transfers, media)
+      ? profileController(blocker, owners, transfers, media, spareWindow())
       : startView(blocker, owners),
   );
 }

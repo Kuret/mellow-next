@@ -1,12 +1,86 @@
+// Building a browser window takes longer than loading most pages. Keep one
+// blank window ready for the next tab. It has no route and no address, and
+// it is used once. Nothing from a closed tab ever returns to it.
+function spareWindow() {
+  const { BrowserWindowTracker } = ChromeUtils.importESModule(
+    "resource:///modules/BrowserWindowTracker.sys.mjs",
+  );
+  let spare = null;
+  let timer = 0;
+  let touched = 0;
+  function open({ width, height }) {
+    const args = Cc["@mozilla.org/supports-string;1"].createInstance(
+      Ci.nsISupportsString,
+    );
+    args.data = "about:blank";
+    return BrowserWindowTracker.promiseOpenWindow({
+      args,
+      openerWindow: window,
+      features: `width=${width},height=${height},suppressanimation`,
+    });
+  }
+  // An extension may pick this window for a tab of its own. Close that tab
+  // at once, as the coordinator does, until a page takes the window over.
+  function refuse({ target }) {
+    target.linkedBrowser?.stop();
+    queueMicrotask(() => {
+      if (target.isConnected)
+        target.ownerGlobal.gBrowser.removeTab(target, {
+          animate: false,
+          skipPermitUnload: true,
+        });
+    });
+  }
+  function untouched(child) {
+    const { tabs, currentURI } = child.gBrowser;
+    return tabs.length === 1 && currentURI.spec === "about:blank";
+  }
+  function prepare(size) {
+    spare ??= open(size)
+      .then((child) => {
+        child.gBrowser.tabContainer.addEventListener("TabOpen", refuse);
+        return child;
+      })
+      .catch((error) => {
+        logFailure(error);
+        spare = null;
+      });
+  }
+  function later(size) {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (closed || spare) return;
+      // This blocks every page of the profile for a moment. Wait until
+      // nobody is scrolling or typing.
+      if (Date.now() - touched < 900) later(size);
+      else prepare(size);
+    }, 1000);
+  }
+  return {
+    prepare,
+    touch() {
+      touched = Date.now();
+    },
+    async take(size) {
+      const ready = spare;
+      spare = null;
+      const child = await ready;
+      later(size);
+      if (!child || child.closed) return open(size);
+      child.gBrowser.tabContainer.removeEventListener("TabOpen", refuse);
+      if (untouched(child)) return child;
+      child.close();
+      return open(size);
+    },
+  };
+}
+
 // A single signed extension and browser profile back a set of independent
 // privileged windows. Only browser chrome can bind a window to a local
 // route. A page URL, tab title or window name never selects a route.
-function profileController(blocker, owners, transfers, media) {
+function profileController(blocker, owners, transfers, media, spare) {
   const { bindView } = ChromeUtils.importESModule(
     "chrome://browser/content/MellowParent.sys.mjs",
-  );
-  const { BrowserWindowTracker } = ChromeUtils.importESModule(
-    "resource:///modules/BrowserWindowTracker.sys.mjs",
   );
   Services.prefs.setBoolPref("browser.zoom.siteSpecific", false);
   const slots = new Map();
@@ -60,16 +134,8 @@ function profileController(blocker, owners, transfers, media) {
     }
     const slot = { id, queue: [] };
     slots.set(id, slot);
-    const args = Cc["@mozilla.org/supports-string;1"].createInstance(
-      Ci.nsISupportsString,
-    );
-    args.data = "about:blank";
     try {
-      const child = await BrowserWindowTracker.promiseOpenWindow({
-        args,
-        openerWindow: window,
-        features: `width=${size.width},height=${size.height},suppressanimation`,
-      });
+      const child = await spare.take(size);
       if (closed || !slots.has(id)) {
         child.close();
         return;
@@ -147,6 +213,7 @@ function profileController(blocker, owners, transfers, media) {
       const { id, command } = data.Send;
       const slot = slots.get(id);
       if (!slot) return;
+      if (command.Input || command.Web) spare.touch();
       if (command === "Close") finish(slot);
       else {
         if (command.Pulse) notice(0);
