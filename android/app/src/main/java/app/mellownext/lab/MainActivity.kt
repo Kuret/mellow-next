@@ -46,6 +46,7 @@ open class LabApplication : Application() {
     internal open fun deviceStorage() = AndroidStorage()
 
     internal val profiles by lazy { BrowserProfiles(this, deviceStorage()) }
+    internal val formerBlocker by lazy { FormerBlocker(this) }
     internal open fun createFilters() =
         Filters(
             kotlinx.coroutines.MainScope(),
@@ -58,6 +59,8 @@ open class LabApplication : Application() {
     internal fun looseFilter() = filters.loose(profiles::open)
 
     private val engine = lazy {
+        // GeckoView opens its profile here. The owner first hears what gets lost.
+        check(!formerBlocker.pending)
         Blocker(org.mozilla.geckoview.GeckoRuntime.create(this, geckoSettings()))
     }
     internal val blocker by engine

@@ -152,9 +152,10 @@ class BrowserActivity : ComponentActivity() {
             val chooseZen by rememberUpdatedState(rememberZenPicker(state, additional = false))
             val chooseOpenTabs by rememberUpdatedState(rememberZenPicker(state, additional = true))
             LaunchedEffect(Unit) { owner.connect() }
-            LaunchedEffect(Unit) { app.comparisons.reap() }
-            LaunchedEffect(state, state?.sites, state?.side?.locked) {
-                state?.removeRetiredSites { old, separate -> app.eraseSites(old, separate) }
+            val former = app.formerBlocker.pending
+            LaunchedEffect(former) { if (!former) app.comparisons.reap() }
+            LaunchedEffect(state, state?.sites, state?.side?.locked, former) {
+                if (!former) state?.removeRetiredSites { old, separate -> app.eraseSites(old, separate) }
             }
             LaunchedEffect(awake, sensitive, hiding) {
                 if (!awake) return@LaunchedEffect
@@ -198,7 +199,8 @@ class BrowserActivity : ComponentActivity() {
                     controller.isAppearanceLightNavigationBars = !cover && !p.dark
                 }
                 Box(Modifier.fillMaxSize().background(if (cover) Color(0xff27344f) else p.top)) {
-                    if (access.asking) access.Challenge()
+                    if (former) FormerBlockerNote(::finishAndRemoveTask, app.formerBlocker::accept)
+                    else if (access.asking) access.Challenge()
                     else if (cover) {
                         WelcomeScreen(
                             joining = welcome,

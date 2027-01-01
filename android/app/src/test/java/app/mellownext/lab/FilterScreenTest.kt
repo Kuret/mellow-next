@@ -5,6 +5,7 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -369,5 +370,26 @@ class FilterScreenTest {
         tap("Cancel")
         tap("Back to the page")
         compose.onNodeWithText(STOPPED_TITLE).assertDoesNotExist()
+    }
+
+    @Test
+    fun theNoteComesBeforeAnythingElse() {
+        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        var quit = 0
+        val accepted = mutableStateOf(false)
+        try {
+            screen.get().setContent {
+                MellowTheme("Mist") {
+                    if (!accepted.value) FormerBlockerNote({ quit++ }) { accepted.value = true }
+                }
+            }
+            compose.onRoot().saveScreen("filters-former")
+            compose.onNodeWithText("Quit").performClick()
+            assertEquals(1, quit)
+            compose.onNodeWithText("Continue").performClick()
+            compose.onNodeWithText("Continue").assertDoesNotExist()
+        } finally {
+            screen.pause().stop().destroy()
+        }
     }
 }

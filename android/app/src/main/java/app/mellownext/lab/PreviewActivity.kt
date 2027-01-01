@@ -48,6 +48,10 @@ class PreviewActivity : ComponentActivity() {
         setBrowserContent {
             MellowTheme("System") {
                 val page = current ?: return@MellowTheme
+                if (app.formerBlocker.pending) {
+                    FormerBlockerNote(::dismiss, app.formerBlocker::accept)
+                    return@MellowTheme
+                }
                 key(page) {
                     if (page.fullScreenOrigin != null) ImmersiveVideo(window)
                     BackHandler { if (!page.previous()) dismiss() }

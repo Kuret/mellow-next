@@ -50,6 +50,10 @@ internal fun EnginePanel(
 ) {
     val context = LocalContext.current
     val app = remember { context.applicationContext as LabApplication }
+    if (app.formerBlocker.pending) {
+        Text("Open the browser once before using this lab.", modifier = Modifier.padding(12.dp))
+        return
+    }
     val blocker = remember { app.blocker }
     val filter = remember { app.looseFilter() }
     var isolated by remember { mutableStateOf(false) }
