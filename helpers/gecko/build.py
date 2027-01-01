@@ -2,12 +2,12 @@
 """Build a private Gecko test renderer from a pinned release using mach artifacts."""
 
 import argparse
-import hashlib
 import functools
-import runpy
+import hashlib
 import json
 import os
 import plistlib
+import runpy
 import shutil
 import subprocess
 import sys
@@ -508,7 +508,10 @@ def package_modules(stage):
     path = stage / "browser/omni.ja"
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         target = Path(tmp) / path.name
-        with ZipFile(path) as old, ZipFile(target, "w", ZIP_DEFLATED, compresslevel=1) as new:
+        with (
+            ZipFile(path) as old,
+            ZipFile(target, "w", ZIP_DEFLATED, compresslevel=1) as new,
+        ):
             for name in old.namelist():
                 if name not in additions and not name.startswith("mellow-blocker/"):
                     new.writestr(name, old.read(name))
