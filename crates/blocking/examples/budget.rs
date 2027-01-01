@@ -70,6 +70,24 @@ fn main() {
         );
         assert!(s.network + s.cosmetic + s.scriptlets > 0);
     }
+    let start = Instant::now();
+    if target.flavor == Flavor::WebKit {
+        let chunks = webkit_lists(target, &sources, "").unwrap();
+        println!(
+            "webkit_export={:?} chunks={} json_bytes={}",
+            start.elapsed(),
+            chunks.len(),
+            chunks.iter().map(|list| list.json.len()).sum::<usize>()
+        );
+    }
+    if target.flavor == Flavor::Ladybird {
+        let text = ladybird_text(target, &sources);
+        println!(
+            "ladybird_export={:?} text_bytes={}",
+            start.elapsed(),
+            text.len()
+        );
+    }
     let path = env::temp_dir().join(format!("mellow-budget-{}.rules", std::process::id()));
     std::io::Write::write_all(&mut fs::File::create_new(&path).unwrap(), &compiled.bytes).unwrap();
     let mapping = map(path.to_str().unwrap());
