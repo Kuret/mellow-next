@@ -137,6 +137,14 @@ private func exerciseFilters() async throws {
     let data = (try? Data(contentsOf: file)) ?? Data()
     precondition(data.range(of: Data(marker.utf8)) == nil, "\(file.path)")
   }
+  // A lock that the window did not ask for takes the rules along as well.
+  let epoch = window.filters.epoch
+  try child.lock()
+  window.refresh()
+  precondition(window.side.locked && window.filters.epoch > epoch)
+  precondition((try? inner.webkitPrivateRules(space: own)) == nil)
+  let locked = await window.filters.prepare(own)
+  precondition(!locked)
   window.dispose()
   let closed = await window.filters.open()
   precondition(closed == nil)

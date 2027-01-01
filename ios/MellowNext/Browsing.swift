@@ -750,6 +750,7 @@ final class Browsing {
     update(neighbor: neighbor, following: follow.contains(selected))
     if side.locked {
       clear()
+      filters.lock()
     } else {
       if locked { icons.restore(in: self) }
       for key in panes where follow.contains(key) { stage(key, following: true) }

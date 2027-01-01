@@ -182,6 +182,7 @@ extension PageFilters {
   }
 
   private func load(_ space: String) async -> Bool {
+    let epoch = self.epoch
     guard let core = await open() else { return false }
     let revision = session.revision()
     let found = await Task.detached(priority: .userInitiated) {
@@ -191,7 +192,7 @@ extension PageFilters {
       else { return nil }
       return (files, own)
     }.value
-    guard !closed else { return false }
+    guard !closed, epoch == self.epoch else { return false }
     let before = WebRuleStore.shared.generation
     guard let found, let shared = await WebRuleStore.shared.lists(found.files) else {
       // An update that fails keeps the rules in use.
@@ -205,9 +206,10 @@ extension PageFilters {
         return rules.lists != nil
       }
       // Locked while WebKit was at work. Keep nothing.
-      guard !closed else { return false }
+      guard !closed, epoch == self.epoch else { return false }
       rules.own = (ids, lists)
     }
+    guard epoch == self.epoch else { return false }
     rules.lists = shared + rules.own.lists
     if rules.revision != revision || before != WebRuleStore.shared.generation { changed() }
     rules.revision = revision

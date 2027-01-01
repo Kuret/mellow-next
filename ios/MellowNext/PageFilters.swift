@@ -79,6 +79,8 @@ final class PageFilters {
   @ObservationIgnored private var opening: Task<MobileFilters?, Never>?
   @ObservationIgnored private var connection: (metered: Bool, online: Bool)?
   @ObservationIgnored private(set) var closed = false
+  /// Changes with every lock. Work that started before one keeps nothing.
+  @ObservationIgnored private(set) var epoch = 0
   #if os(iOS)
     @ObservationIgnored var rules = WebRuleState()
   #endif
@@ -142,13 +144,20 @@ final class PageFilters {
     return session.filterSite(space: space, url: url)
   }
 
-  func close() {
-    closed = true
+  /// The session has locked and dropped its policies. Drop what WebKit
+  /// compiled from this Space's own rules as well.
+  func lock() {
+    epoch += 1
     state = .starting
-    opening = nil
     #if os(iOS)
       rules = WebRuleState()
     #endif
+  }
+
+  func close() {
+    closed = true
+    opening = nil
+    lock()
   }
 }
 
