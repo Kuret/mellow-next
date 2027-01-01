@@ -462,7 +462,8 @@ impl Chromium {
         if let Some(path) = explicit {
             return Some(Self { path, ublock: true });
         }
-        if let Some(path) = stock {
+        // Stock Chromium is for a source build. A package has its own runtime.
+        if let Some(path) = stock.filter(|_| !bundled) {
             return Some(Self {
                 path,
                 ublock: false,
@@ -620,6 +621,11 @@ fn a_broken_ublock_runtime_never_falls_back_to_stock_chromium() -> Result<()> {
     assert_eq!((source.path.as_path(), source.ublock), (&*stock, false));
     std::fs::create_dir(dir.join("cef-ubo"))?;
     assert_eq!(find(false), Some(patched));
+    // A terminal or file manager that an earlier version started passes on
+    // the stock helper of that version.
+    let inherited = PathBuf::from("/earlier/cef/mellowcef");
+    let launched = Chromium::resolve(None, Some(inherited), Some(&dir), true);
+    assert_eq!(launched, find(true));
     let elsewhere = PathBuf::from("/elsewhere");
     let explicit = Chromium::resolve(Some(elsewhere.clone()), Some(stock), Some(&dir), true);
     assert_eq!(

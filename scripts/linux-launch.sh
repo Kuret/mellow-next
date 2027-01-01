@@ -4,6 +4,9 @@ set -euo pipefail
 umask 077
 root=$(cd -P "$(dirname "$0")" && pwd)
 export MELLOW_FIREFOX="$root/firefox/firefox"
+# Earlier versions passed their own Chromium on to every program they started,
+# such as a file manager that now opens this one.
+unset MELLOW_CEF MELLOW_CEF_OSR MELLOW_CEF_UBO
 while [[ $# -gt 0 ]]; do
     case "$1" in
         # Chromium always runs uBlock Origin. Shortcuts from earlier builds
