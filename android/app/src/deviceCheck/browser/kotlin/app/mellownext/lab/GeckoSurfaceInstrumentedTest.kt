@@ -23,6 +23,7 @@ import androidx.compose.runtime.MutableState
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.mellownext.core.Action
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -113,7 +114,9 @@ class GeckoSurfaceInstrumentedTest {
             it.owner.welcome = false
             state = requireNotNull(it.owner.partitions).root
             state.preferences { prefs -> prefs.copy(appearance = "System") }
+            state.action(Action.GLOBAL_ENGINE, "", "Gecko")
         }
+        until("Gecko is the default") { state.side.globalEngine == "Gecko" }
     }
 
     @After
