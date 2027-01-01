@@ -31,6 +31,10 @@ impl Page {
         std::sync::Arc::downgrade(&self.submission_document)
     }
 
+    pub fn supports_login_panel(&self) -> bool {
+        self.engine != "Ladybird" || self.host.as_ref().is_some_and(|host| host.ladybird_fill())
+    }
+
     pub fn password_target(&self) -> Option<LoginTarget> {
         if self.document.private_result
             || self.fullscreen.is_some()

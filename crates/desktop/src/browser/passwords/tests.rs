@@ -354,8 +354,12 @@ struct FakePage {
     signup: Arc<Mutex<bool>>,
     fill: Arc<Mutex<Fill>>,
     submit_watches: Arc<Mutex<u32>>,
+    bound_writes: Arc<Mutex<bool>>,
 }
 impl Host for FakePage {
+    fn ladybird_fill(&self) -> bool {
+        *self.bound_writes.lock().unwrap()
+    }
     fn frozen(&self) -> bool {
         false
     }
@@ -1022,6 +1026,28 @@ fn unavailable_engines_do_not_offer_an_account_prompt() {
         assert!(this.native_menu().is_none());
         assert!(this.passwords.worker.calls.is_empty());
     });
+}
+
+#[test]
+fn ladybird_requires_bound_writes_before_offering_logins() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.confirm();
+    app.edit(|this, _, _| {
+        this.page_mut().unwrap().engine = "Ladybird";
+        this.core.set_password_suggestions(true).unwrap();
+    });
+    app.settle();
+    assert!(app.edit(|this, _, _| this.native_menu().is_none()));
+    *app.page.bound_writes.lock().unwrap() = true;
+    app.settle();
+    app.edit(|this, _, _| {
+        assert!(this.native_menu().is_some());
+        assert!(this.passwords.worker.calls.is_empty());
+    });
+    assert_eq!(*app.page.submit_watches.lock().unwrap(), 0);
+    *app.page.bound_writes.lock().unwrap() = false;
+    assert!(app.edit(|this, _, _| this.native_menu().is_none()));
 }
 
 #[test]

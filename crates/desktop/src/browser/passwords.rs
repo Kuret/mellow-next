@@ -306,7 +306,7 @@ impl Browser {
             return None;
         }
         let page = self.native_page()?;
-        if page.engine == "Ladybird" {
+        if !page.supports_login_panel() {
             return None;
         }
         let anchor = page.password_target()?;
@@ -393,7 +393,10 @@ impl Browser {
     fn password_page(&self) -> Option<&Page> {
         let view = self.passwords.panel.as_ref()?;
         let page = self.native_page()?;
-        (view.tab == self.active && page.accepts_passwords(&view.anchor)).then_some(page)
+        (view.tab == self.active
+            && page.supports_login_panel()
+            && page.accepts_passwords(&view.anchor))
+        .then_some(page)
     }
 
     pub(super) fn open_logins(&mut self, anchor: LoginTarget, at: Pos, cx: &mut Cx) {
