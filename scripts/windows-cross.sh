@@ -67,18 +67,18 @@ root="$PWD/target/windows-cef"
 mkdir -p "$root"
 work=$(mktemp -d "$root/stage.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-hash=023833365c59078555fc083642083dfdd047213bc91f2fbf54074089bfc3e9af
-url='https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_windows64_minimal.tar.bz2'
-archive="$root/$hash.tar.bz2"
+hash=$(jq -er .windows64.sha256 helpers/cef/sdk.json)
+url=$(jq -er .windows64.url helpers/cef/sdk.json)
+archive="$root/$hash.tar"
 if [[ ! -f $archive ]]; then
     if [[ -n ${MELLOW_WINDOWS_CEF_ARCHIVE:-} ]]; then
-        cp --reflink=auto "$MELLOW_WINDOWS_CEF_ARCHIVE" "$work/sdk.tbz"
+        cp --reflink=auto "$MELLOW_WINDOWS_CEF_ARCHIVE" "$work/sdk.tar"
     else
         curl --fail --show-error --silent --location --retry 2 --proto '=https' --proto-redir '=https' \
-            "$url" --output "$work/sdk.tbz"
+            "$url" --output "$work/sdk.tar"
     fi
-    printf '%s  %s\n' "$hash" "$work/sdk.tbz" | sha256sum --check
-    mv "$work/sdk.tbz" "$archive"
+    printf '%s  %s\n' "$hash" "$work/sdk.tar" | sha256sum --check
+    mv "$work/sdk.tar" "$archive"
 fi
 printf '%s  %s\n' "$hash" "$archive" | sha256sum --check
 sdk="$work/sdk"

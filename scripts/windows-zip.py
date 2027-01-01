@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import runpy
@@ -18,11 +19,10 @@ WEB = re.search(
 # The bootstrap requires the same signer on chrome_elf and the host DLL.
 # The unsigned preview uses one complete x64 minimal distribution. The
 # separately signed runtime is incompatible even at the same ABI version.
+CEF = json.loads((ROOT / "helpers/cef/sdk.json").read_text())
 MINIMAL = {
     name: digest
-    for digest, name in (
-        line.split() for line in (ROOT / "scripts/windows-cef.sha256").read_text().splitlines()
-    )
+    for name, digest in CEF["windows64"]["files"].items() if name.endswith((".exe", ".dll"))
 }
 EXECUTABLES = ("mellow-desktop.exe", "mellow-lab.exe", "mellow-relay.exe")
 RUNTIME = (
@@ -97,7 +97,7 @@ def verify_runtime(bundle):
             for chunk in iter(lambda: source.read(1024 * 1024), b""):
                 digest.update(chunk)
         if digest.hexdigest() != expected:
-            raise ValueError(f"{name} doesn’t match the CEF 158.0.7 x64 minimal distribution.")
+            raise ValueError(f"{name} doesn’t match the x64 minimal distribution of CEF {CEF['version']}.")
 
 
 def verify_shaders(desktop, folder):
