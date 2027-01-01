@@ -35,7 +35,7 @@ pub use pipe::texture_probe;
 use pipe::{Backend, PipeHost};
 pub use pipe::{
     FileSelection, PreparedUpload, RendererStatus, SiteData, UploadTarget,
-    cleanup_temporary_profiles, wait_for_renderers,
+    cleanup_temporary_profiles, keep_temporary_sites_in, wait_for_renderers,
 };
 pub use scheme::{color_scheme, forced_color_scheme, set_color_scheme};
 use std::path::PathBuf;

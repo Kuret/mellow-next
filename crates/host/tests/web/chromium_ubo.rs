@@ -1,7 +1,7 @@
 //! Same checks as Gecko. The ordinary CEF build must never claim success
 //! just because its built-in block lists recognized the fixture.
 use super::*;
-use mellow_host::SiteData;
+use std::path::Path;
 
 fn launch(owner: &mut SiteData, url: String, size: Size) -> Result<Box<dyn Host>> {
     owner.chromium_ubo(env::var("MELLOW_CEF_UBO")?.into(), url, size)
@@ -94,8 +94,6 @@ fn saved_filter_after_update() -> Result<()> {
 #[ignore = "requires a separate CEF build with uBlock Origin"]
 fn modified_extension_cannot_load_a_tab() -> Result<()> {
     use std::fs;
-    #[cfg(not(target_os = "macos"))]
-    use std::path::Path;
     #[cfg(target_os = "macos")]
     use std::process::Command;
 
@@ -283,19 +281,27 @@ fn on_disk(root: &std::path::Path, text: &[u8]) -> Result<bool> {
 /// Chromium loads an unpacked extension only into a profile with a folder.
 /// Preview and a protected Space that keeps no site data stay in memory
 /// instead, in the same runtime with Mellow's own blocker.
-#[cfg(unix)]
 #[test]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
 fn pages_that_must_stay_in_memory_leave_no_site_data_on_disk() -> Result<()> {
     const WRITE: &str = "Ready cookie local page index cache worker";
     let size = Size::new(720, 460);
     let binary = || env::var("MELLOW_CEF_UBO").map(std::path::PathBuf::from);
-    // Long temporary paths, as on a Mac, don't fit Chromium's socket.
-    let name = format!("mellow-next-{}", rustix::process::geteuid().as_raw());
+    #[cfg(unix)]
+    let folders = {
+        // Long temporary paths, as on a Mac, don't fit Chromium's socket.
+        let name = format!("mellow-next-{}", rustix::process::geteuid().as_raw());
+        [env::temp_dir().join(&name), Path::new("/tmp").join(name)]
+    };
+    // A helper that ignored its own folders would use one of these.
+    #[cfg(windows)]
+    let folders = [
+        env::temp_dir(),
+        env::var_os("LOCALAPPDATA").unwrap_or_default().into(),
+    ];
     let on_disk = |text: &[u8]| -> Result<bool> {
-        for folder in [env::temp_dir(), "/tmp".into()] {
-            let folder = folder.join(&name);
-            if folder.is_dir() && on_disk(&folder, text)? {
+        for folder in &folders {
+            if folder.is_dir() && on_disk(folder, text)? {
                 return Ok(true);
             }
         }
@@ -333,8 +339,59 @@ fn pages_that_must_stay_in_memory_leave_no_site_data_on_disk() -> Result<()> {
         println!("{name}: uBlock Origin {ublock}, site data on disk {found}");
         ensure!(found == *ublock, "{name}");
     }
+    let origins: Vec<_> = pages.iter().map(|page| page.2.origin.clone()).collect();
     drop((pages, ordinary, protected));
-    ensure!(!on_disk(origin.as_bytes())?);
+    for origin in origins {
+        ensure!(!on_disk(origin.as_bytes())?, "Left after closing.");
+    }
+    Ok(())
+}
+
+/// A Space that keeps no site data still has it on disk while it is open.
+/// The browser puts it in its own data folder, and a browser that crashed
+/// leaves it there. The next launch has to delete it before its first page.
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn a_crash_leaves_temporary_site_data_only_until_the_next_launch() -> Result<()> {
+    const DATA: &str = "MELLOW_TEST_DATA";
+    const SITE: &str = "MELLOW_TEST_SITE";
+    let size = Size::new(720, 460);
+    if let (Some(data), Ok(origin)) = (env::var_os(DATA), env::var(SITE)) {
+        let root = Path::new(&data).join("temporary-sites");
+        let found = mellow_host::keep_temporary_sites_in(data.as_ref())?;
+        assert_eq!(std::fs::read_dir(&root)?.count(), 0);
+        let mut space = SiteData::default();
+        let mut page = tab(&mut space, &format!("{origin}/write-state"), size)?;
+        page.title("Ready cookie local page index cache worker")?;
+        let start = Instant::now();
+        while !on_disk(&root, origin.as_bytes())? {
+            ensure!(start.elapsed() < Duration::from_secs(45), "Nothing saved.");
+            thread::sleep(Duration::from_millis(100));
+        }
+        if found == 0 {
+            std::process::abort();
+        }
+        return Ok(());
+    }
+    let data = tempfile::tempdir()?;
+    let site = Site::new(String::new())?;
+    let root = data.path().join("temporary-sites");
+    let launch = || {
+        std::process::Command::new(env::current_exe()?)
+            .args(["--ignored", "--exact", "--test-threads", "1"])
+            .arg("chromium_ubo::a_crash_leaves_temporary_site_data_only_until_the_next_launch")
+            .env(DATA, data.path())
+            .env(SITE, &site.origin)
+            .output()
+    };
+    let crashed = launch()?;
+    ensure!(!crashed.status.success());
+    ensure!(on_disk(&root, site.origin.as_bytes())?, "{crashed:?}");
+    // Its helper notices that the browser is gone and lets go of the files.
+    thread::sleep(Duration::from_secs(1));
+    let next = launch()?;
+    ensure!(next.status.success(), "{next:?}");
+    assert_eq!(std::fs::read_dir(&root)?.count(), 0);
     Ok(())
 }
 
