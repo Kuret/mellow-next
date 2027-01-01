@@ -68,7 +68,7 @@ def exercise(binary, before, after, engine):
     env = {"HOME": "/tmp", "LANG": "C.UTF-8", "PATH": "/usr/bin:/bin"}
     if engine == "chromium":
         env.update(
-            MELLOW_CEF_PRIOR="/prior/mellowcef", MELLOW_CEF_OSR="/current/mellowcef"
+            MELLOW_CEF_PRIOR="/prior/mellowcef", MELLOW_CEF_UBO="/current/mellowcef"
         )
     elif engine == "ubo":
         check_ubo_pair(before, after)
@@ -134,13 +134,28 @@ def check_ubo_pair(before, after):
     print("Chromium · uBlock Origin 1.78.0 → 1.78.2")
 
 
+def stock_helper():
+    # Packages no longer ship it. Build the one that runs stock CEF, as an
+    # earlier package did, from this checkout.
+    target = ROOT / "target/cef"
+    subprocess.run(
+        [
+            "cargo", "build", "--locked", "--release", "--bin", "mellowcef",
+            "--manifest-path", ROOT / "helpers/cef/Cargo.toml",
+        ],
+        env={
+            "CEF_PATH": str(target / "sdk"), **os.environ, "CARGO_TARGET_DIR": str(target),
+        },
+        cwd=ROOT,
+        check=True,
+    )
+    return target / "release/mellowcef"
+
+
 def compare(work, download, cef, gecko, ubo=False, prior_ubo=None):
     ubo = ubo or prior_ubo is not None
     current = work / "Mellow-Next"
-    prefixes = ["Mellow-Next/cef/", "Mellow-Next/gecko/"]
-    if ubo:
-        prefixes.append("Mellow-Next/cef-ubo/")
-    extract(download, work, tuple(prefixes))
+    extract(download, work, ("Mellow-Next/cef-ubo/", "Mellow-Next/gecko/"))
     if ubo:
         subprocess.run(
             [ROOT / "helpers/cef/experimental/check.sh"],
@@ -164,9 +179,9 @@ def compare(work, download, cef, gecko, ubo=False, prior_ubo=None):
                 raise ValueError("Use the pinned CEF 158.0.6 Linux client archive.")
         extract(cef, work, (f"{CEF_PRIOR}/Release/",))
         old = work / CEF_PRIOR / "Release"
-        # Same CEF API, different Chromium patch. The helper is identical.
-        shutil.copy2(current / "cef/mellowcef", old / "mellowcef")
-        exercise(binary, old, current / "cef", "chromium")
+        # Same CEF API, different Chromium patch and no extension.
+        shutil.copy2(stock_helper(), old / "mellowcef")
+        exercise(binary, old, current / "cef-ubo", "chromium")
     if gecko:
         copy_for_test(work / "earlier")
         check_saved_extension(work / "earlier/gecko", current / "gecko")

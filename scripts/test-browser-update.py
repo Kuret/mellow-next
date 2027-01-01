@@ -175,7 +175,7 @@ def main():
     parser.add_argument(
         "--chromium-ubo",
         action="store_true",
-        help="Test the optional Chromium uBlock Origin helper in the downloaded Linux package.",
+        help="Run the uBlock Origin tests on Chromium from the downloaded Linux package.",
     )
     parser.add_argument(
         "--prior-ubo",

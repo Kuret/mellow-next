@@ -7,11 +7,20 @@ use std::path::PathBuf;
 #[test]
 #[ignore = "run with scripts/test-browser-update.py --prior-cef"]
 fn chromium_profile_patch() -> Result<()> {
+    // Earlier packages used stock CEF for ordinary tabs. The update opens the
+    // same profile in the patched runtime and adds uBlock Origin to it.
+    let prior = PathBuf::from(env::var("MELLOW_CEF_PRIOR")?);
     profile_patch(
         "Chromium",
         ("MELLOW_CEF_PRIOR", "158.0.8127.89"),
-        ("MELLOW_CEF_OSR", "158.0.8127.108"),
-        |profile, binary, url, size| profile.chromium(binary, url, size, true),
+        ("MELLOW_CEF_UBO", "158.0.8127.108"),
+        |profile, binary, url, size| {
+            if binary == prior {
+                profile.chromium(binary, url, size, true)
+            } else {
+                profile.chromium_ubo(binary, url, size)
+            }
+        },
     )
 }
 
