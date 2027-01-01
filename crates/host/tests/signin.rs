@@ -1,6 +1,7 @@
 //! Run only under scripts/test-signin.py. No profile or connector path from the environment.
 use anyhow::{Result, ensure};
 use mellow_host::{Host, Size, WebAction, WebEvent};
+use mellow_probe::signin::{Case, LOGIN, OTHER, SIBLING};
 use std::{
     path::Path,
     thread,
@@ -17,7 +18,12 @@ fn isolated() -> Result<()> {
 fn chromium(url: &str) -> Result<Box<dyn Host>> {
     isolated()?;
     mellow_host::test_resources("/resources".into());
-    let host = mellow_host::browse("/cef/mellowcef".into(), url.into(), Size::new(720, 460), true)?;
+    let host = mellow_host::browse(
+        "/cef/mellowcef".into(),
+        url.into(),
+        Size::new(720, 460),
+        true,
+    )?;
     host.web(WebAction::Focus(true));
     Ok(host)
 }
@@ -39,6 +45,11 @@ fn wait_title(host: &dyn Host, expected: &str) -> Result<()> {
 #[test]
 #[ignore = "scripts/test-signin.py tls"]
 fn chromium_tls() -> Result<()> {
-    let host = chromium("https://login.example.test/signin")?;
-    wait_title(host.as_ref(), "ready")
+    let host = chromium(&Case::Basic.url(LOGIN))?;
+    wait_title(host.as_ref(), "ready")?;
+    for origin in [SIBLING, OTHER] {
+        host.web(WebAction::Load(Case::Basic.url(origin)));
+        wait_title(host.as_ref(), "ready")?;
+    }
+    Ok(())
 }

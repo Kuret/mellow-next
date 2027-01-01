@@ -1,1 +1,83 @@
-<!doctype html><meta charset=utf-8><title>ready</title><form><input autocomplete=username autofocus><input type=password autocomplete=current-password></form>
+<!doctype html>
+<meta charset=utf-8>
+<title>loading</title>
+<style>
+  body { margin: 0 }
+  input, button { display: block; width: 220px; height: 44px; box-sizing: border-box }
+  #audit { position: fixed; top: 0; left: 350px }
+  #cover { background: white; position: absolute; inset: 0 auto auto 0; width: 240px; height: 100px }
+</style>
+<button id=audit type=button>Audit</button>
+<main></main>
+<script>
+"use strict";
+const scenario = location.hash.slice(1);
+const main = document.querySelector("main");
+const username = '<input autocomplete=username>';
+const password = '<input type=password autocomplete=current-password>';
+const fresh = '<input type=password autocomplete=new-password>';
+const code = '<input autocomplete=one-time-code>';
+const cases = {
+  first: username,
+  second: password,
+  signup: username + fresh + fresh,
+  change: password + fresh + fresh,
+  selected: username + password + code,
+  split: '<input autocomplete=one-time-code maxlength=1>'.repeat(6),
+  decoys: username + password + '<input hidden type=password><input readonly type=password><input disabled>'
+};
+const form = document.createElement("form");
+form.innerHTML = cases[scenario] ?? (username + password);
+const fields = [...form.querySelectorAll("input")];
+let submitted = false;
+const events = [];
+form.addEventListener("submit", e => { e.preventDefault(); submitted = true; });
+for (const type of ["input", "change"]) form.addEventListener(type, e => {
+  events.push(type[0] + fields.indexOf(e.target));
+  if (scenario === "mutation" && events.length === 1) {
+    fields[1].replaceWith(fields[1].cloneNode());
+  }
+});
+function result() {
+  const values = fields.map(f => f.value);
+  const untouched = start => values.slice(start).every(v => !v);
+  const sequence = events.join("");
+  const user = values[0] === "fixture-" + "user";
+  const pass = "fixture-" + "password";
+  if (submitted || [...form.querySelectorAll("input")].some(f => !fields.includes(f) && f.value))
+    return "bad";
+  if (untouched(0) && !sequence) return "empty";
+  if (sequence === "i0" && user && untouched(1)) return "partial";
+  if (sequence === "i0c0" && user && untouched(1)) return "user";
+  if (sequence === "i0c0" && values[0] === pass && untouched(1)) return "password";
+  if (sequence === "i0c0i1c1" && user && values[1] === pass && untouched(2)) return "pair";
+  if (sequence === "i0c0i1c1i2c2i3c3i4c4i5c5" && values.join("") === "123456") return "split";
+  return "bad";
+}
+// Only a fixed verdict leaves this document. Never put field contents in an event or URL.
+document.querySelector("#audit").onclick = () => { document.title = result(); };
+function install() {
+  if (scenario === "mixed") form.action = "http://login.example.test/";
+  if (scenario === "readonly") fields.forEach(f => f.readOnly = true);
+  if (scenario === "hidden") form.hidden = true;
+  if (scenario === "covered") main.innerHTML = '<div id=cover></div>';
+  if (scenario === "frame" || scenario === "sandbox") {
+    const frame = document.createElement("iframe");
+    frame.src = "https://unrelated.test:8443/signin#basic";
+    if (scenario === "sandbox") frame.sandbox = "allow-scripts";
+    main.append(frame);
+    frame.onload = () => { document.title = "ready"; };
+    return;
+  }
+  const root = scenario === "shadow" ? main.attachShadow({mode: "open"}) : main;
+  root.append(form);
+  fields[0].focus();
+  if (scenario === "spoof") {
+    window.postMessage({type: "Prepared", ticket: 1}, location.origin);
+    window.postMessage({type: "Submitted", ticket: 1}, location.origin);
+  }
+  document.title = "ready";
+}
+if (scenario === "delayed") setTimeout(install, 100);
+else install();
+</script>
