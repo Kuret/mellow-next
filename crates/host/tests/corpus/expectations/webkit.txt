@@ -1,2 +1,6 @@
 # page kind address: core -> engine | reason
 # The outcomes are allowed, rewritten, blocked and replaced. Use * for any part.
+* * *: replaced -> blocked | Content rules can block a request but not answer it.
+bild ping *: blocked -> allowed | EasyPrivacy blocks every third-party ping. A beacon has WebKit's type "other", which a rule without an address can't name safely.
+ikea ping *: blocked -> allowed | EasyPrivacy blocks every third-party ping. A beacon has WebKit's type "other", which a rule without an address can't name safely.
+nrc ping *: blocked -> allowed | EasyPrivacy blocks every third-party ping. A beacon has WebKit's type "other", which a rule without an address can't name safely.

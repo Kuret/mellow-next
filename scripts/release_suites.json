@@ -702,7 +702,8 @@
       "timeout": 600,
       "variants": {
         "blocker-fixtures-chromium": {"args": "chromium::", "groups": ["desktop", "chromium"], "seconds": 60},
-        "blocker-fixtures-gecko": {"args": "gecko::", "groups": ["desktop", "gecko"], "seconds": 135}
+        "blocker-fixtures-gecko": {"args": "gecko::", "groups": ["desktop", "gecko"], "seconds": 135},
+        "blocker-fixtures-webkit": {"args": "webkit::", "groups": ["linux", "webkit"], "seconds": 60, "artifacts": {"tar": ["Mellow-Next/blocking/*", "Mellow-Next/webkit/*"]}, "env": {"MELLOW_WEBKIT": "{linux}/webkit/mellow-webkit"}}
       }
     },
     "blocker-corpus": {
@@ -715,7 +716,8 @@
       "timeout": 1200,
       "variants": {
         "blocker-corpus-chromium": {"args": "chromium::recorded_pages", "groups": ["desktop", "chromium"], "seconds": 300},
-        "blocker-corpus-gecko": {"args": "gecko::recorded_pages", "groups": ["desktop", "gecko"], "seconds": 60}
+        "blocker-corpus-gecko": {"args": "gecko::recorded_pages", "groups": ["desktop", "gecko"], "seconds": 60},
+        "blocker-corpus-webkit": {"args": "webkit::recorded_pages", "groups": ["linux", "webkit"], "seconds": 180, "artifacts": {"tar": ["Mellow-Next/blocking/*", "Mellow-Next/webkit/*"]}, "env": {"MELLOW_WEBKIT": "{linux}/webkit/mellow-webkit"}}
       }
     }
   },
