@@ -2,8 +2,10 @@ package app.mellownext.lab
 
 import android.annotation.SuppressLint
 import android.app.ActivityManager
+import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
@@ -163,6 +165,18 @@ internal class ChromiumPage(
     @Volatile private var document = page.url
     private var browser: WebView? = null
     private var window: MutableContextWrapper? = null
+    private var application: Context? = null
+
+    // WebView looks up the theme again after a configuration change. A
+    // parked tab has no window to receive one from.
+    private val colors =
+        object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                browser?.takeIf { !it.isAttachedToWindow }?.dispatchConfigurationChanged(newConfig)
+            }
+
+            @Deprecated("Deprecated in Java") override fun onLowMemory() {}
+        }
     private val requests = NavigationPolicy()
     private lateinit var locations: ChromiumLocation
     private var committed: String? = null
@@ -601,10 +615,11 @@ internal class ChromiumPage(
         }
         // Keep the live WebView through a configuration change without holding
         // the previous Activity as its base context while the tab is parked.
-        val host = MutableContextWrapper(context)
+        val host = PageContext(context)
         val native = create(host)
         window = host
         browser = native
+        application = context.applicationContext.also { it.registerComponentCallbacks(colors) }
         connectForms(native)
         muteOutput(!visible || page.muted)
         go(page.url)
@@ -662,6 +677,8 @@ internal class ChromiumPage(
         page.fullscreenEnded(this)
         page.comparison?.close()
         closed = true
+        application?.unregisterComponentCallbacks(colors)
+        application = null
         edits.close()
         page.links.reset()
         page.questions.cancel()
