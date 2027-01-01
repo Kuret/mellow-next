@@ -38,8 +38,9 @@ fn state(scene: &Comparison) -> String {
         .collect::<Vec<_>>()
         .join("  ");
     format!(
-        "leader={} stopped={:?}  {panes}",
+        "leader={} idle={} stopped={:?}  {panes}",
         scene.leader(),
+        scene.can_inspect(),
         scene.stopped()
     )
 }
@@ -122,6 +123,12 @@ impl Lab {
                         down,
                     });
                 }
+            }
+            ["sample", x, y] => {
+                let pos = at(x, y)?;
+                scene.motion(pos);
+                scene.toggle_sample();
+                scene.press(lead, pos);
             }
             ["reload"] => scene.reload(false),
             ["back"] => {
