@@ -1218,3 +1218,47 @@ fn a_frame_that_still_moves_gets_no_click_yet() {
     assert_eq!(lab.got(1), [Action::Press, Action::Release]);
     assert!(lab.replay.settled());
 }
+
+#[test]
+fn a_step_that_a_pane_missed_keeps_the_next_one_from_it() {
+    // The button isn't there in the other pane, or it has another page.
+    for frame in [false, true] {
+        let missing = move |pane: usize, probe: &Probe| {
+            if pane == 1 && probe.frame.is_empty() != frame {
+                return Some(Reply::stopped(probe.id, Reason::Control));
+            }
+            choice(probe, probe.at, false, frame)
+        };
+        let mut lab = Lab::new(2, missing);
+        lab.act(Action::Press);
+        lab.act(Action::Release);
+        lab.wait(6000);
+        assert!(lab.got(1).is_empty());
+        // The form in front posts to its own address. Both pages now say Next.
+        let next = Place {
+            document: if frame { 1 } else { 2 },
+            ..here(1, 1)
+        };
+        if !frame {
+            lab.replay.invalidate(0, Reason::Page);
+            lab.replay.place(0, next);
+        }
+        lab.documents[0] = 2;
+        lab.page = Box::new(move |_, probe| choice(probe, probe.at, false, frame));
+        for _ in 0..2 {
+            lab.act(Action::Press);
+            lab.act(Action::Release);
+            lab.wait(9000);
+            assert!(lab.got(1).is_empty(), "frame: {frame}");
+        }
+        // It follows again once it has moved on as well.
+        if !frame {
+            lab.replay.invalidate(1, Reason::Page);
+            lab.replay.place(1, next);
+        }
+        lab.documents[1] = 2;
+        lab.act(Action::Press);
+        lab.act(Action::Release);
+        assert_eq!(lab.got(1).len(), 2, "frame: {frame}");
+    }
+}

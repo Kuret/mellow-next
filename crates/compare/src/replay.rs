@@ -348,14 +348,85 @@ struct Lane {
     typing: Option<NonZeroU32>,
     /// The page and its count of keys, before it got the last one.
     beat: Option<([u32; 2], u32)>,
-    /// The documents in front and in this pane at the last action.
-    step: Option<(u64, u64)>,
+    /// What was in front and in this pane at the last action.
+    step: Option<Step>,
+    /// The same for each frame that the user did something in.
+    frames: VecDeque<FrameStep>,
     /// Recent input, in case its page turns out to be gone.
     sent: VecDeque<(NonZeroU32, Work)>,
     missed: Option<Reason>,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Step {
+    address: u64,
+    lead: u64,
+    own: u64,
+}
+
+impl Step {
+    /// The page in front moved on at the same address, and this one didn't.
+    /// That is the next step of a form here, and the one before it there.
+    fn behind(step: Option<Self>, here: Place, page: Place) -> bool {
+        step.is_some_and(|step| {
+            step.address == page.address && step.lead != page.document && step.own == here.document
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct FrameStep {
+    path: Vec<FrameRef>,
+    lead: [u32; 2],
+    /// Not known if this pane never answered from there.
+    own: Option<[u32; 2]>,
+}
+
 impl Lane {
+    /// Remember which two documents belong together, also if this pane can't
+    /// follow what happened there.
+    fn note(&mut self, page: Place) {
+        if !Step::behind(self.step, self.place, page) {
+            self.step = Some(Step {
+                address: page.address,
+                lead: page.document,
+                own: self.place.document,
+            });
+        }
+    }
+
+    fn note_frame(&mut self, found: &Found) {
+        let path = path(&found.hops);
+        if path.is_empty() || self.frames.iter().any(|step| step.path == path) {
+            return;
+        }
+        if self.frames.len() >= 16 {
+            self.frames.pop_front();
+        }
+        self.frames.push_back(FrameStep {
+            path,
+            lead: found.sample.page,
+            own: None,
+        });
+    }
+
+    /// The same for a page inside a frame, which has no address here.
+    fn frame_behind(&mut self, want: &Found, have: &Found) -> bool {
+        self.note_frame(want);
+        let path = path(&want.hops);
+        let Some(step) = self.frames.iter_mut().find(|step| step.path == path) else {
+            return false;
+        };
+        let own = have.sample.page;
+        if step.lead != want.sample.page && step.own.is_none_or(|old| old == own) {
+            step.own = Some(own);
+            return true;
+        }
+        step.lead = want.sample.page;
+        step.own = Some(own);
+        false
+    }
+
     fn clear(&mut self) {
         *self = Self {
             place: self.place,
@@ -748,7 +819,7 @@ impl Replay {
 
     fn sent(&mut self, pane: usize, answer: NonZeroU32, work: &Work) {
         let lane = &mut self.lanes[pane];
-        lane.step = Some((work.page.document, lane.place.document));
+        lane.note(work.page);
         if lane.sent.len() >= 8 {
             lane.sent.pop_front();
         }
@@ -1237,6 +1308,13 @@ impl Replay {
         self.links[self.leader] = found
             .as_ref()
             .is_some_and(|found| link(&found.sample.target));
+        let page = self.lanes[self.leader].place;
+        for pane in self.followers() {
+            self.lanes[pane].note(page);
+            if let Some(found) = &found {
+                self.lanes[pane].note_frame(found);
+            }
+        }
         out.push(self.deliver(self.leader, gesture));
         self.key = None;
         self.hover = None;
@@ -1597,6 +1675,11 @@ impl Replay {
         }
         if down {
             self.links[self.leader] = presses && link(target);
+            let page = self.lanes[self.leader].place;
+            for pane in self.followers() {
+                self.lanes[pane].note(page);
+                self.lanes[pane].note_frame(&found);
+            }
         }
         out.push(self.deliver(self.leader, gesture));
         self.key = down.then(|| found.clone());
@@ -1678,11 +1761,7 @@ impl Replay {
             let allowed = |page: Place, exact: bool| {
                 here.ready
                     && here.origin == page.origin
-                    && (!exact
-                        || here.address == page.address
-                            && !step.is_some_and(|(lead, own)| {
-                                lead != page.document && own == here.document
-                            }))
+                    && (!exact || here.address == page.address && !Step::behind(step, here, page))
             };
             lane.owed.retain(|(_, press)| {
                 let keep = now < press.until;
@@ -1881,6 +1960,16 @@ impl Replay {
         if private {
             return self.failed(now, pane, work, Reason::Sensitive, out);
         }
+        if let Job::Press(Press { found: want, .. })
+        | Job::Type { found: want, .. }
+        | Job::Choose(want) = &work.job
+            && !want.roams()
+        {
+            let want = want.clone();
+            if self.lanes[pane].frame_behind(&want, &found) {
+                return self.failed(now, pane, work, Reason::Page, out);
+            }
+        }
         // A busy page can still have the last key in its queue. What has
         // focus now is then not where the next one would go.
         if matches!(work.job, Job::Type { .. })
@@ -2057,6 +2146,9 @@ impl Replay {
 
     fn failed(&mut self, now: u64, pane: usize, mut work: Work, reason: Reason, out: &mut Out) {
         let lane = &mut self.lanes[pane];
+        if work.job.lasting() {
+            lane.note(work.page);
+        }
         match &mut work.job {
             Job::Press(press) => {
                 // A release may already be waiting behind this press.
