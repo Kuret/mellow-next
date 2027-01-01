@@ -65,7 +65,7 @@ impl Engines {
         let mut lists = BTreeMap::new();
         let mut usable = false;
         for source in sources {
-            let text = preprocess(source.text, target);
+            let text = conditions::expand(source.text, target).ok_or(CompileError::Directive)?;
             let mut rules = String::new();
             let mut strict = String::new();
             let mut exceptions = String::new();

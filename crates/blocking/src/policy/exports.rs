@@ -73,15 +73,14 @@ pub fn ladybird_text(target: Target, sources: &[Source<'_>]) -> String {
             return out;
         }
         for source in sources {
-            scan(
-                &preprocess(source.text, target),
-                source.trust,
-                |line, rule| match rule {
-                    Rule::Network { redirect: true, .. } => redirect(&mut out, line, true),
-                    Rule::Network { .. } | Rule::Cosmetic { plain: true } => push(&mut out, line),
-                    _ => {}
-                },
-            );
+            let Some(text) = conditions::expand(source.text, target) else {
+                return String::new();
+            };
+            scan(&text, source.trust, |line, rule| match rule {
+                Rule::Network { redirect: true, .. } => redirect(&mut out, line, true),
+                Rule::Network { .. } | Rule::Cosmetic { plain: true } => push(&mut out, line),
+                _ => {}
+            });
         }
         out
     })
@@ -128,7 +127,7 @@ impl Layer {
         let mut network = String::new();
         for source in sources {
             scan(
-                &preprocess(source.text, target),
+                &conditions::expand(source.text, target).ok_or(CompileError::Directive)?,
                 source.trust,
                 |line, rule| {
                     if let Rule::Network {

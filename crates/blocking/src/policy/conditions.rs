@@ -6,7 +6,7 @@ pub fn preprocess(text: &str, target: Target) -> String {
     expand(text, target).unwrap_or_default()
 }
 
-fn expand(text: &str, target: Target) -> Option<String> {
+pub(super) fn expand(text: &str, target: Target) -> Option<String> {
     if text.len() > super::LIST_LIMIT {
         return None;
     }

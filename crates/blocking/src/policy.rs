@@ -82,7 +82,9 @@ pub enum CompileError {
     TooLarge(usize),
     #[error("The lists contain no usable rules.")]
     Empty,
-    #[error("WebKit could not use these rules.")]
+    #[error("The filter list has an invalid condition or an unresolved include.")]
+    Directive,
+    #[error("The filter rules could not be compiled.")]
     Conversion,
     #[error("Filter compilation is not implemented yet.")]
     NotImplemented,

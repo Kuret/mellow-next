@@ -127,3 +127,53 @@ fn compile_applies_conditions_before_counting_hosts() {
     assert_eq!(result.lists["test"].network, 1);
     assert_eq!(result.lists["test"].cosmetic, 0);
 }
+
+#[test]
+fn a_broken_directive_cannot_silently_drop_one_list() {
+    let source = Source {
+        id: "ok",
+        text: "||ad.test^",
+        trust: Trust::Standard,
+        stop: false,
+    };
+    for text in [
+        "!#if env_mobile\n||bad.test^",
+        "!#include unresolved.txt",
+        "!#else",
+    ] {
+        let sources = [
+            source,
+            Source {
+                id: "broken",
+                text,
+                ..source
+            },
+        ];
+        assert!(compile(GECKO, &sources).is_err());
+        assert!(webkit_lists(GECKO, &sources, "").is_err());
+        assert!(ladybird_text(GECKO, &sources).is_empty());
+    }
+}
+
+#[test]
+fn damaged_lengths_are_rejected_even_with_a_new_digest() {
+    use sha2::{Digest, Sha256};
+    let compiled = compile(
+        GECKO,
+        &[Source {
+            id: "list",
+            text: "||ads.test^",
+            trust: Trust::Standard,
+            stop: false,
+        }],
+    )
+    .unwrap();
+    for pos in [68, 72, 76] {
+        for size in [0u32, 1, 39, 40, 41, u32::MAX] {
+            let mut bytes = compiled.bytes.clone();
+            bytes[pos..pos + 4].copy_from_slice(&size.to_le_bytes());
+            let sha256 = Sha256::digest(&bytes).into();
+            assert!(Base::open(bytes, sha256).is_err());
+        }
+    }
+}
