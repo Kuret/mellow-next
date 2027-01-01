@@ -40,6 +40,7 @@ fn launch(url: &str) -> Result<Box<dyn Host>> {
 
 fn wait_title(host: &dyn Host, expected: &str) -> Result<()> {
     let start = Instant::now();
+    let mut last = String::new();
     loop {
         let mut found = false;
         for event in host.events() {
@@ -53,15 +54,19 @@ fn wait_title(host: &dyn Host, expected: &str) -> Result<()> {
             if let WebEvent::Failure { code, .. } = event {
                 anyhow::bail!("fixture navigation failed ({code})");
             }
-            if matches!(event, WebEvent::Title { ref title, .. } if title == expected) {
-                found = true;
+            if let WebEvent::Title { title, .. } = event {
+                found |= title == expected;
+                last = title;
             }
         }
         if found {
             return Ok(());
         }
         ensure!(host.error().is_none(), "engine stopped");
-        ensure!(start.elapsed() < Duration::from_secs(45), "fixture timeout");
+        ensure!(
+            start.elapsed() < Duration::from_secs(45),
+            "fixture timeout, expected {expected:?} after {last:?}"
+        );
         thread::sleep(Duration::from_millis(8));
     }
 }
