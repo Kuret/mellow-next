@@ -768,7 +768,7 @@ class MobileComparisonTest {
         i: Int,
         fail: String? = null,
         mapped: Pair<Int, Int>? = null,
-        flags: Int = 16,
+        flags: Int = 272,
     ) {
         val q = receivers[i].queries.removeAt(0)
         val at =
@@ -784,7 +784,7 @@ class MobileComparisonTest {
     }
 
     /** Answer every open question, the leading pane first. */
-    private fun MobileComparison.settle(flags: Int = 16) {
+    private fun MobileComparison.settle(flags: Int = 272) {
         while (true) {
             val i = listOf(leader, 1 - leader).firstOrNull { receivers[it].queries.isNotEmpty() }
             reply(i ?: return, flags = flags)

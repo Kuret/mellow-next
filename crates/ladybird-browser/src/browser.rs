@@ -521,6 +521,28 @@ impl Window<'_> {
         Ok(())
     }
 
+    /// Call a function with what is wanted from some elements, and the
+    /// elements. It runs in the page's own world.
+    pub fn ask_page(&mut self, function: &str, wanted: &[&str], all: &[&str]) -> Result<Value> {
+        let wanted = wanted
+            .iter()
+            .map(|wanted| json!({"type":"string","value":wanted}))
+            .collect::<Vec<_>>();
+        let mut arguments = vec![json!({"type":"array","value":wanted})];
+        arguments.extend(all.iter().map(|id| json!({"sharedId":id})));
+        let result = self.browser.command(
+            "script.callFunction",
+            json!({
+                "functionDeclaration":function,"awaitPromise":false,
+                "target":{"context":self.id},"arguments":arguments
+            }),
+        )?;
+        if result["type"] != "success" {
+            return Err(Rejected.into());
+        }
+        Ok(result["result"]["value"].clone())
+    }
+
     pub fn evaluate(&mut self, source: &str) -> Result<Value> {
         let result = self.browser.command(
             "script.evaluate",

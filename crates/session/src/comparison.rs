@@ -81,6 +81,22 @@ impl From<Reason> for ComparisonPause {
     }
 }
 
+/// What a key can do, without which key it is.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct ComparisonKey {
+    pub ticket: u32,
+    /// Enter, which can send a form.
+    pub submits: bool,
+    /// Enter or Space, which can press a button.
+    pub presses: bool,
+    pub down: bool,
+    /// Writes something.
+    pub text: bool,
+    /// Scrolls, moves focus or closes something. Nothing else may go to a
+    /// page where no field has focus.
+    pub moves: bool,
+}
+
 #[derive(Clone, uniffi::Record)]
 pub struct ComparisonStep {
     pub pane: i32,
@@ -368,25 +384,18 @@ impl ComparisonInput {
     }
 
     /// A key from a hardware keyboard. The app holds the event itself.
-    pub fn typed(
-        &self,
-        pane: i32,
-        ticket: u32,
-        submits: bool,
-        presses: bool,
-        down: bool,
-        text: bool,
-    ) -> ComparisonBatch {
+    pub fn typed(&self, pane: i32, key: ComparisonKey) -> ComparisonBatch {
         self.update(|pair, now| {
             pair.follow.acted(now);
             let gesture = Gesture {
                 at: Point::default(),
                 action: Action::Typed(Typed {
-                    ticket,
-                    submits,
-                    presses,
-                    down,
-                    text,
+                    ticket: key.ticket,
+                    submits: key.submits,
+                    presses: key.presses,
+                    down: key.down,
+                    text: key.text,
+                    moves: key.moves,
                     local: false,
                 }),
             };
@@ -499,6 +508,16 @@ impl ComparisonInput {
 mod tests {
     use super::*;
     use mellow_compare::{Area, Probe, Sample, Target};
+    fn key(ticket: u32) -> ComparisonKey {
+        ComparisonKey {
+            ticket,
+            submits: false,
+            presses: false,
+            down: true,
+            text: true,
+            moves: false,
+        }
+    }
     fn answer(s: &ComparisonStep) -> String {
         heard(s, 0)
     }
@@ -517,7 +536,7 @@ mod tests {
                     origin: [1, 2],
                     keys: [[5, 6]; 7],
                     within: point,
-                    flags: Target::LABELLED,
+                    flags: Target::LABELLED | Target::ORDINARY,
                     ..Target::default()
                 },
                 page: [1, s.pane as u32],
@@ -575,7 +594,7 @@ mod tests {
     #[test]
     fn a_key_waits_for_the_leading_field_and_a_password_keeps_it() {
         let input = pair();
-        let asked = input.typed(1, 7, false, false, true, true);
+        let asked = input.typed(1, key(7));
         let sent = input.answer(1, answer(&asked.steps[0]));
         assert_eq!(
             (sent.steps[0].action, sent.steps[0].ticket),
@@ -589,8 +608,8 @@ mod tests {
         assert_ne!(step.answer, 0);
         assert!(input.dropped(0, step.answer).steps.is_empty());
         assert_eq!(input.tick().standings[0], ComparisonStanding::Missed);
-        let asked = input.typed(1, 8, false, false, true, true);
-        let secret = answer(&asked.steps[0]).replace("\"flags\":16", "\"flags\":17");
+        let asked = input.typed(1, key(8));
+        let secret = answer(&asked.steps[0]).replace("\"flags\":272", "\"flags\":17");
         let kept = input.answer(1, secret);
         assert_eq!(kept.steps.len(), 1);
         assert!(kept.kept_private);

@@ -501,7 +501,10 @@ def site(
                   sample.id="query";
                   sample.type="search";
                   sample.style.cssText="left:33vw;top:8vh;width:16vw;height:14vh";
-                  document.body.appendChild(sample);
+                  const shelf=document.createElement("section");
+                  shelf.innerHTML="<small>Look for anything on board this ship</small>";
+                  shelf.appendChild(sample);
+                  document.body.appendChild(shelf);
                   sample.onclick=()=>signal("sample-click");
                   sample.onfocus=()=>signal("sample-focus");
                   sample.onbeforeinput=e=>signal("sample-before");

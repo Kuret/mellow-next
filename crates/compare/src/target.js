@@ -206,17 +206,18 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       }
       return leaf;
     }
-    // Every element that passes a cheap test, in the order of the page.
+    // Every element that passes a cheap test, in the order of the page. On a
+    // page too large to read, nothing can be said about what is left.
     function everything(wanted) {
       const found = [];
       const trees = [null];
       let budget = 60000;
-      for (let i = 0; i < trees.length && i < 256; i++) {
+      for (let i = 0; i < trees.length; i++) {
         const all = trees[i]
           ? trees[i].querySelectorAll("*")
           : page("querySelectorAll", "*");
         for (const el of all) {
-          if (--budget < 0 || found.length >= 8192) return found;
+          if (--budget < 0) return Object.assign(found, { cut: true });
           if (wanted(el)) found.push(el);
           const inner = shadow(el);
           if (inner) trees.push(inner);
@@ -300,8 +301,14 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
           el.querySelector("[alt]")?.getAttribute("alt") ||
           el.querySelector("[aria-label]")?.getAttribute("aria-label") ||
           el.querySelector("title")?.textContent ||
-          "",
+          iconOf(el),
       );
+    }
+    // A bin and a pencil are different buttons, even without a word.
+    function iconOf(el) {
+      const use = el.querySelector("use")?.getAttribute("href");
+      const drawn = el.querySelector("path")?.getAttribute("d");
+      return use || drawn ? "icon " + (use || drawn) : "";
     }
     const testOf = (el) =>
       el.getAttribute("data-testid") ||
@@ -433,21 +440,13 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     const strict = (mine, want) =>
       [KIND, LABEL, HREF].every((i) => equal(mine[i], want[i]));
     const nameless = (keys) => keys.slice(ID, PATH).every(blank);
-    const wording = (el) =>
-      hint(
-        (part(el, "textContent") || "")
-          .replace(/\s+/g, " ")
-          .trim()
-          .toLowerCase()
-          .slice(0, 4000) || " ",
-      );
     const climb = (el, levels) => {
       for (let i = 0; el && i < levels; i++) el = up(el);
       return el;
     };
     function alike(keys) {
       const kinds = new Map();
-      return everything((el) => {
+      const all = everything((el) => {
         const kind = kindOf(el);
         let fits = kinds.get(kind);
         if (fits === undefined) {
@@ -455,66 +454,306 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
           kinds.set(kind, fits);
         }
         return fits;
-      }).filter((el) => strict(describe(el), keys));
+      });
+      if (all.cut) return [];
+      const same = all.filter((el) => strict(describe(el), keys));
+      // A box around nothing but the control is not a second one.
+      const around = new Set();
+      for (const el of same)
+        for (let e = up(el); e && !around.has(e); e = up(e)) around.add(e);
+      // A field with another name is another field. What says nothing and
+      // leads nowhere is only the same in the same place. An id is no help:
+      // frameworks number those by position.
+      const has = (i) => !blank(keys[i]);
+      const silent = !has(LABEL) && !has(HREF);
+      return same.filter((el) => {
+        if (around.has(el)) return false;
+        const field = part(el, "matches", FIELDS);
+        const mine = describe(el);
+        if (field && has(NAME)) return blank(mine[NAME]) || equal(mine[NAME], keys[NAME]);
+        return !silent || equal(mine[PATH], keys[PATH]);
+      });
     }
-    // A list repeats its buttons. What tells them apart is the text around
-    // each: the largest part of the page that holds no second one. A button
-    // that is alone can still belong to a row, so name that too.
-    function rowOf(el, keys) {
-      const others = alike(keys).filter((other) => other !== el && visible(other));
+
+    // What surrounds a control says what it is about: "Delete" next to one
+    // order is not "Delete" next to another. Read a block the way a person
+    // does, without the control itself. Leave out what differs between two
+    // visits to the same page: spacing, sessions in links, and pictures that
+    // still have to load.
+    const SILENT =
+      "script,style,noscript,template,head,link,meta,option,datalist,[hidden]";
+    const PRESSED = "button,summary,[role=button],input";
+    const letters = (text) => (text.match(/[\p{L}\p{N}]/gu) ?? []).length;
+    const SIZES = /^(?:w|h|width|height|q|quality|dpr|fm|format|auto|fit|crop|v|ver)$/;
+    function pictureOf(el) {
+      const given = [
+        "data-src",
+        "data-original",
+        "data-lazy-src",
+        "data-srcset",
+        "src",
+        "poster",
+      ]
+        .map((name) => el.getAttribute(name)?.trim().split(/[\s,]/)[0])
+        .find((raw) => raw && !/^(?:data|blob):/i.test(raw));
+      if (given) {
+        const [home, path, query] = address(given).split("|");
+        const rest = (query ?? "")
+          .split("&")
+          .filter((item) => item && !SIZES.test(item.split("=")[0]));
+        return [home, path, rest.join("&")].join("|");
+      }
+      // A short one is a placeholder for a picture that comes later.
+      const raw = el.getAttribute("src") ?? "";
+      return raw.length >= 200 ? raw : null;
+    }
+    // The page a link leads to. Long values in its query are often for this
+    // visit only. Short numbers name an item.
+    function leadsTo(raw) {
+      const [home, path, query] = address(raw).split("|");
+      const items = (query ?? "").split("&").filter((item) => /=\d{1,12}$/.test(item));
+      return path === undefined ? "" : [home, path, items.join("&")].join("|");
+    }
+    function content(block, own) {
+      const words = [];
+      const pictures = [];
+      const values = [];
+      let amount = 0;
+      let pending = false;
+      let budget = 60000;
+      const say = (text, counts) => {
+        words.push(text);
+        if (counts) amount += letters(text);
+      };
+      const picture = (el) => {
+        const found = pictureOf(el);
+        if (found === null) pending = true;
+        else pictures.push(found);
+      };
+      (function walk(node, counts) {
+        if (--budget < 0) return;
+        if (node.nodeType === 3) return say(node.data, counts);
+        if (node.nodeType === 1) {
+          const el = node;
+          const tag = part(el, "localName");
+          const get = (name) => part(el, "getAttribute", name);
+          if (el === own) {
+            say(" \u2022 ");
+            // Too much text for a label. It still says what this is.
+            if (labelOf(el)) return;
+          } else if (part(el, "matches", SILENT)) return;
+          say(" ");
+          if (el !== own && get("aria-label")) say(get("aria-label") + " ", counts);
+          if (/url\(/.test(get("style") ?? "") && /background/.test(get("style")))
+            pictures.push(get("style").match(/url\(["']?([^"')]{0,400})/)?.[1]);
+          if (el !== own && part(el, "matches", FIELDS)) return fieldValue(el, tag, get, counts);
+          if (tag === "a" && get("href")) say(" >" + leadsTo(get("href")) + " ");
+          if (tag === "img" || tag === "video") {
+            say((get("alt") ?? "") + " ", counts);
+            if (tag === "img" || get("poster")) picture(el);
+          }
+          counts &&= !part(el, "matches", PRESSED);
+          for (const child of part(el, "shadowRoot")?.childNodes ?? [])
+            walk(child, counts);
+        }
+        for (const child of part(node, "childNodes") ?? []) walk(child, counts);
+        say(" ");
+      })(block, true);
+      // A field counts for what it shows. Nothing private is read, and what
+      // the user put in an unknown field makes this block unlike any other.
+      function fieldValue(el, tag, get, counts) {
+        const type = tag === "input" ? el.type : "";
+        if (type === "hidden") {
+          const value = get("value") ?? "";
+          if (/^\d{1,12}$/.test(value)) say(" =" + value + " ");
+          return;
+        }
+        if (/^(?:button|submit|reset|image)$/.test(type)) {
+          say(" " + (get("value") ?? get("alt") ?? "") + " ");
+          return;
+        }
+        if (secret(el)) return say(" * ");
+        say(" _" + (get("placeholder") ?? "") + " ");
+        if (/^(?:checkbox|radio)$/.test(type)) {
+          values.push(el.checked ? "on" : "off");
+          return;
+        }
+        let value;
+        if (tag === "select")
+          value = el.options?.[el.selectedIndex]?.textContent?.trim() ?? "";
+        else if (tag === "input" || tag === "textarea") value = String(el.value ?? "");
+        else value = part(el, "textContent")?.trim() ?? "";
+        if (!ordinary(el)) {
+          const written = tag === "input" ? (get("value") ?? "") : "";
+          value = value === written ? written : "changed " + memory.page.join();
+        }
+        values.push(value.replace(/\s+/g, " ").trim());
+        if (counts) amount += letters(value);
+      }
+      const text = words.join("").replace(/\s+/g, " ").trim().toLowerCase();
+      return {
+        amount,
+        size: text.length,
+        text: hint(text.slice(0, 20000) || " "),
+        pictures: pending ? NONE : hint(pictures.join(" ") || " "),
+        values: hint(values.join("\n") || " "),
+      };
+    }
+
+    // The closest heading before a control, or the name of its dialog.
+    const HEADING = "h1,h2,h3,h4,h5,h6,[role=heading],legend";
+    const DIALOG = "dialog,[role=dialog],[role=alertdialog]";
+    const nameOf = (el) => {
+      const ref = el.getAttribute("aria-labelledby")?.split(/\s/)[0];
+      const named = ref && part(el, "getRootNode")?.getElementById?.(ref);
+      return tidy(el.getAttribute("aria-label") || named?.textContent || "");
+    };
+    let headings;
+    function titleIn(block, el) {
+      // Everything up to the control, in the order of the page.
+      headings ??= everything((e) => part(e, "matches", HEADING));
+      let last = null;
+      for (const heading of headings)
+        if (holds(block, heading) && !holds(heading, el) && before(heading, el))
+          last = heading;
+      const dialog = part(block, "matches", DIALOG) ? nameOf(block) : "";
+      const text = last ? tidy(part(last, "textContent") || "") : "";
+      return text || dialog ? hint(dialog + "|" + text) : NONE;
+    }
+    function before(a, b) {
+      // Compare them in the closest tree that holds both.
+      const line = (e) => {
+        const all = [];
+        for (; e; e = up(e)) all.unshift(e);
+        return all;
+      };
+      const [x, y] = [line(a), line(b)];
+      let i = 0;
+      while (x[i] && x[i] === y[i]) i++;
+      if (!i || !x[i] || !y[i]) return false;
+      for (let e = x[i]; e; e = part(e, "nextElementSibling")) if (e === y[i]) return true;
+      // A shadow tree comes before what its host holds itself.
+      return !!part(x[i], "getRootNode")?.host && !part(x[i], "parentElement") &&
+        !!part(y[i], "parentElement");
+    }
+
+    // Pages inside a frame have no address that the app knows of.
+    const place = top || guidePort !== undefined
+      ? NONE
+      : hint(address(doc.URL).split("|").slice(0, 3).join("|"));
+    const ENDS = "li,tr,form,article,section,dialog,[role=row],[role=listitem],[role=dialog],[role=alertdialog]";
+    const PLENTY = 24;
+    const overlay = (el) =>
+      part(el, "matches", DIALOG) ||
+      /^(?:fixed|sticky)$/.test(view.getComputedStyle(el).position ?? "");
+    // A button answers for everything that was filled in with it, and so does
+    // Enter in one of the fields. Each engine can have other fields that
+    // don't show, so those don't make a form.
+    function filled(el) {
+      const item = switched(el);
+      let box = item.form ?? closest(item, "form");
+      if (!box && presses(el)) {
+        const fields = everything(
+          (e) =>
+            e !== item &&
+            part(e, "matches", FIELDS) &&
+            e.type !== "hidden" &&
+            visible(e),
+        );
+        box = up(item);
+        while (box && !part(box, "matches", PAGE_WIDE) && !fields.some((e) => holds(box, e)))
+          box = up(box);
+        if (box && part(box, "matches", PAGE_WIDE)) box = null;
+      }
+      return box && (presses(el) || typed(item)) ? content(box, el).values : NONE;
+    }
+
+    // The leading page chooses how much around a control counts. That is the
+    // whole item if the control repeats, and otherwise the closest block that
+    // says something.
+    function contextOf(el, keys) {
+      const others = alike(keys).filter(
+        (other) => !holds(other, el) && !holds(el, other) && visible(other),
+      );
+      const apart = (block) => !others.some((other) => holds(block, other));
+      let levels = 0;
+      let around = content(el, el);
+      let item = null;
       if (others.length) {
-        let card = el,
-          levels = 0;
-        for (let next = up(card); next && levels < 64; next = up(card)) {
-          if (others.some((other) => holds(next, other))) break;
+        let card = el;
+        for (let next = up(card); next && levels < 64 && apart(next); next = up(card)) {
           card = next;
           levels++;
         }
-        const key = wording(card);
-        const twin = others.some((other) => {
-          const peer = climb(other, levels);
-          // An id can still tell two equal rows apart.
-          const id = describe(other)[ID];
-          return (
-            (!peer || equal(wording(peer), key)) &&
-            (blank(id) || blank(keys[ID]) || equal(id, keys[ID]))
-          );
-        });
-        return { row: { up: levels, key }, twin };
+        const whole = content(card, el);
+        if (whole.size <= 2000) {
+          item = card;
+          around = whole;
+        } else levels = 0;
       }
-      for (let e = el, levels = 0; e && levels < 12; e = up(e), levels++)
-        if (part(e, "matches", "li,tr,[role=row],[role=listitem]"))
-          return (part(e, "textContent") || "").length <= 600
-            ? { row: { up: levels, key: wording(e) }, twin: false }
-            : null;
-      return null;
+      const same = (a, b) =>
+        ["text", "pictures", "values"].every((key) => equal(a[key], b[key]));
+      const peer = (other) => {
+        const block = climb(other, levels);
+        return !block || same(content(block, other), around);
+      };
+      if (!item) {
+        for (let next = up(el); next && levels < 64 && apart(next); next = up(next)) {
+          // The rest of the page has nothing to do with it any more.
+          if (around.amount && part(next, "matches", PAGE_WIDE)) break;
+          levels++;
+          around = content(next, el);
+          const done =
+            around.amount >= PLENTY ||
+            (around.amount && (part(next, "matches", ENDS) || overlay(next)));
+          if (done && !others.some(peer)) break;
+        }
+      }
+      const twin = others.some(peer);
+      // Look for a heading in there first, and then further out.
+      let scope = 0;
+      let title = NONE;
+      for (let box = el; box && scope < 64; box = up(box)) {
+        title = titleIn(box, el);
+        if (!blank(title)) break;
+        const next = up(box);
+        if (!next || (overlay(box) && content(box, el).amount)) break;
+        scope++;
+      }
+      const { text, pictures, values } = around;
+      return {
+        twin,
+        context: { up: levels, text, pictures, values, form: filled(el), scope, title, place },
+      };
+    }
+    // The same surroundings, or none at all if they can't be read.
+    function surrounded(el, want, consent) {
+      const block = climb(el, want.up);
+      const scope = climb(el, want.scope);
+      if (!block || !scope) return false;
+      const here = content(block, el);
+      const loading = blank(here.pictures) || blank(want.pictures);
+      return (
+        equal(here.text, want.text) &&
+        equal(here.values, want.values) &&
+        equal(filled(el), want.form) &&
+        // A picture without an address says nothing yet. Enough text does.
+        (loading ? here.amount >= PLENTY : equal(here.pictures, want.pictures)) &&
+        equal(titleIn(scope, el), want.title) &&
+        (consent || equal(place, want.place))
+      );
     }
     // Exactly one control may be left. Two that can't be told apart are as
-    // good as none, wherever they are on the page.
+    // good as none, wherever they are on the page and whatever their ids.
     function search(want, usable) {
       let found = alike(want.keys).filter(usable);
-      if (want.row)
-        found = found.filter((el) => {
-          const row = climb(el, want.row.up);
-          return row && equal(wording(row), want.row.key);
-        });
-      const has = (i) => !blank(want.keys[i]);
-      const same = (el, i) => equal(describe(el)[i], want.keys[i]);
-      // Without a name of its own, only the exact same place will do.
-      if (nameless(want.keys) || (want.flags & FLAG.still && found.length > 1))
-        found = found.filter((el) => same(el, PATH));
-      for (const i of [ID, TEST, NAME])
-        if (found.length > 1 && has(i)) {
-          const named = found.filter((el) => same(el, i));
-          if (named.length) found = named;
-        }
-      if (found.length !== 1) return null;
-      // A field with another name is another field. Frames often get a random
-      // one, and their address already had to match.
-      const [el] = found;
-      const field = part(el, "matches", FIELDS);
-      const name = describe(el)[NAME];
-      return field && has(NAME) && !blank(name) && !same(el, NAME) ? null : el;
+      if (want.context) {
+        const consent = !top && !!(want.flags & FLAG.consent);
+        found = found.filter((el) =>
+          surrounded(el, want.context, consent && aboutConsent(el)),
+        );
+      }
+      return found.length === 1 ? found[0] : null;
     }
 
     const CONSENT =
@@ -539,21 +778,47 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     }
 
     // Passwords, one-time codes and card details stay where they are typed.
-    // Read every name that a field has, in the languages people sign in with.
-    const PASSWORD =
-      /(?:^|user|login|new|old|current|confirm|repeat|your|account|my)pass(?:$|\d|word|code|phrase|wd|wort)|pass(?:word|code|phrase|wd|wort)|p(?:s)?wd|wachtwoord|kennwort|losenord|motdepasse|contrasen|(?:^|\W)senha|adgangskode|passord|salasana|heslo|jelszo|hasło|haslo|parola|парол|密码|密碼|パスワード|暗証番号|비밀번호/;
-    const PAYMENT =
-      /cardn|cardholder|ccnum|ccno|(?:credit|debit)card|kaartnummer|creditkaart|karten(?:nummer|prufnummer)|kreditkarte|numerode(?:la)?(?:carte|tarjeta)|numerod(?:ell)?acarta|numerodocartao|cartebancaire|tarjetade|cc(?:name|exp|csc)|cv[cv]2?(?:$|code)|csc$|expir(?:y|ation|es)|vervaldatum|gultigbis|ablaufdatum|mm\/?(?:yy|jj|aa)|prufziffer|cryptogramme|iban|(?:bank|account|routing|rekening|konto)(?:number|nummer)|burgerservicenummer|^bsn$|^ssn$|socialsecurity/;
-    const ONETIME =
-      /(?:security|verification|verify|confirmation|authentication|authenticator|auth|sms|onetime|access|beveiligings|verificatie|bevestigings|toegangs|sicherheits|bestatigungs|einmal)(?:code|password|passwort|kennwort)|codede(?:verification|securite|confirmation)|codigode(?:verificacion|seguridad)|codicedi(?:verifica|sicurezza)|onetime|(?:^|\W)t?otp(?:$|\W|code)|otp$|2fa|mfa|twofactor|^pin(?:code|number|nummer)?$|pincode/;
-    const plain = (text) =>
-      String(text)
-        .slice(0, 200)
+    // These lists catch what people call them. They are not the safeguard: a
+    // field that nothing is known about counts as private too. The Ladybird
+    // helper reads the same lists from this file.
+    const PRIVATE_PARTS =
+      "password|passwd|passphrase|passcode|passwort|passwrd|wachtwoord|kennwort|losenord|motdepasse|contrasen|senha|adgangskode|kodeord|passord|salasana|heslo|jelszo|haslo|parola|sifre|парол|密码|密碼|パスワード|暗証番号|비밀번호|" +
+      "cardn|cardholder|ccnum|ccno|ccname|ccexp|cccsc|creditcard|debitcard|kaartnummer|creditkaart|kartennummer|kartenprufnummer|kreditkarte|numerodecarte|numerodelacarte|numerodetarjeta|numerodelatarjeta|numerocarta|numerodellacarta|numerodocartao|cartebancaire|tarjetade|cardcode|cardcvc|cardcvv|expiry|expirat|expires|expdate|vervaldatum|gultigbis|ablaufdatum|mmyy|mmjj|mmaa|prufziffer|cryptogramme|" +
+      "bankaccount|accountnumber|routingnumber|sortcode|rekeningnummer|kontonummer|burgerservicenummer|socialsecurity|nationalid|" +
+      "onetime|2fa|twofactor|authenticator|pincode|mnemonic|seedphrase";
+    const PRIVATE_WORDS =
+      "pass|pw|pwd|psw|pin|otp|totp|hotp|tan|puk|mfa|cc|ccv|cvc|cvv|csc|cvn|exp|iban|bic|swift|ssn|bsn|cpf|nif|token|secret|key|keys|card|kaart|karte|carte|tarjeta|cartao|kort|karta|creditcard";
+    const CODE_WORDS = "code|kode|kod|codigo|codice|код|コード|代码|代碼|驗證碼|验证码|코드";
+    const HARMLESS_CODES =
+      "post|postal|zip|plz|country|land|area|region|language|lang|currency|promo|promotion|promotional|discount|coupon|voucher|referral|korting|kortings|actie|rabatt|gutschein|aktions|reduction|descuento|sconto|product|item|article|artikel|sort|source|status|color|colour|qr|bar|hs|dial|dialling|airport|station|course|campaign|en|de|geo|uni";
+    // Words that come with any field, or that fit a card just as well.
+    const EMPTY_WORDS =
+      "field|input|text|textbox|textarea|textfield|value|val|data|box|item|element|form|txt|ctl|control|edit|editor|main|enter|your|the|please|type|here|optional|required|number|nummer|numero|num|digit|digits|month|year|maand|jaar|monat|jahr|mois|annee|mes|ano|mese|anno|yyyy|aria|label|name|react|select|dropdown|choose|choice|option";
+    const RISKY_WORDS =
+      "sign in|signin|log in|login|log on|logon|sign on|inloggen|aanmelden|anmelden|einloggen|se connecter|connexion|s identifier|iniciar sesion|acceder|ingresar|entrar|iniciar sessao|accedi|logga in|log ind|logg inn|logg pa|kirjaudu|zaloguj|prihlasit|bejelentkezes|giris yap|oturum ac|autentificare|войти|登录|登錄|登入|ログイン|サインイン|로그인|" +
+      "pay|payment|betaal|betalen|afrekenen|bezahlen|zahlen|zahlungspflichtig|zur kasse|payer|paiement|pagar|pago|paga|pagamento|betala|betal|maksa|zaplac|zaplatit|fizetes|odeme|plateste|donate|transfer|оплатить|оплата|支付|付款|結帳|支払|결제|" +
+      "place order|place your order|place my order|order now|submit order|complete order|complete your order|complete purchase|buy|purchase|checkout|check out|bestel|bestellen|bestelling plaatsen|kopen|koop|kaufen|commander|acheter|comprar|realizar pedido|finalizar compra|acquista|ordina|kjop|kob|bestall|osta|tilaa|kup|zamow|koupit|objednat|vasarlas|megrendeles|satin al|siparis ver|купить|заказать|购买|購買|下单|購入|注文|구매|주문|" +
+      "confirm|confirmation|bevestig|bevestigen|bestatigen|confirmer|valider|confirmar|conferma|bekrafta|bekraeft|bekreft|vahvista|potwierdz|potvrdit|megerosites|onayla|подтвердить|确认|確認|確定|확인";
+    const PAYING_PARTS =
+      "stripe|adyen|mollie|braintree|klarna|worldpay|buckaroo|checkoutcom|cryptogram|hostedfield|cardnumber|cardnr|ccnumber";
+    const FOLDED = { ł: "l", ø: "o", ı: "i", ß: "ss", æ: "ae", đ: "d" };
+    const fold = (text) =>
+      text
         .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .normalize("NFC")
+        .replace(/[łŁøØıßæÆđĐ]/g, (c) => FOLDED[c] ?? FOLDED[c.toLowerCase()]);
+    const list = (text) => new Set(fold(text).split("|"));
+    const parts = (text) => fold(text).split("|");
+    const simple = (text) => fold(String(text).slice(0, 200));
+    const plain = (text) => simple(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    // "txtPass", "user-pass" and "Pass 2" all hold the word "pass".
+    const wordsOf = (text) =>
+      simple(text)
+        .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
         .toLowerCase()
-        .replace(/[-_\s.:*()]+/g, "");
+        .split(/[^\p{L}]+/u)
+        .filter(Boolean);
     function namesOf(el) {
       const root = part(el, "getRootNode");
       const refs = (el.getAttribute("aria-labelledby") || "").split(/\s+/);
@@ -566,67 +831,221 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         ...refs.map((ref) => ref && root?.getElementById?.(ref)?.textContent),
       ].filter(Boolean);
     }
+    function sensitive(name) {
+      const squeezed = plain(name);
+      if (parts(PRIVATE_PARTS).some((part) => squeezed.includes(part))) return true;
+      const words = wordsOf(name);
+      const known = list(PRIVATE_WORDS);
+      if (words.some((word) => known.has(word))) return true;
+      // "userpass", but not "compass".
+      if (words.some((word) => /pass$/.test(word) && !/^(?:com|by|tres|over|under|sur)pass$/.test(word)))
+        return true;
+      // A code is private unless it is known to be about something else.
+      const harmless = list(HARMLESS_CODES);
+      const code = words.map(
+        (word) => parts(CODE_WORDS).find((end) => word.endsWith(end) || word === end + "s"),
+      );
+      return words.some(
+        (word, i) =>
+          code[i] &&
+          !harmless.has(word.slice(0, word.lastIndexOf(code[i]))) &&
+          !words.some((other) => harmless.has(other)),
+      );
+    }
+    const completes = (el) =>
+      (el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const typed = (el) => editable(el) || el.localName === "select";
     function secret(el) {
       if (!el || el.nodeType === 9) return false;
       if (memory.passwords.has(el)) return true;
       if (el.localName === "input" && /^(?:password|file)$/.test(el.type))
         return true;
-      const complete = (el.getAttribute("autocomplete") || "").toLowerCase();
       if (
-        /(?:^|\s)(?:cc-[a-z-]+|one-time-code|current-password|new-password)(?:\s|$)/.test(
-          complete,
+        completes(el).some((word) =>
+          /^(?:cc-[a-z-]+|one-time-code|current-password|new-password)$/.test(word),
         )
       )
         return true;
-      if (!editable(el)) return false;
+      if (!typed(el)) return false;
       // One box per digit of a code.
       if (el.maxLength === 1) return true;
       const style = view.getComputedStyle(el);
       if (style.webkitTextSecurity && style.webkitTextSecurity !== "none")
         return true;
-      return namesOf(el)
-        .map(plain)
-        .some((name) => [PASSWORD, PAYMENT, ONETIME].some((set) => set.test(name)));
+      return namesOf(el).some(sensitive);
+    }
+    // Something says what goes in here, and it isn't private. A field without
+    // such a word is unknown, and then it stays in the leading pane.
+    function ordinary(el) {
+      if (!el || secret(el)) return false;
+      if (!typed(el))
+        return el.localName === "input" && !/^(?:image|submit|button|reset)$/.test(el.type);
+      if (el.type === "search" || el.getAttribute("role") === "searchbox") return true;
+      if (
+        completes(el).some((word) =>
+          /^(?:name|given-name|family-name|additional-name|nickname|email|username|tel.*|street-address|address-.*|postal-code|country.*|organization.*|language|bday.*|url)$/.test(word),
+        )
+      )
+        return true;
+      const empty = list(EMPTY_WORDS);
+      return namesOf(el).some(
+        (name) =>
+          /^(?:q|s|k)$/i.test(name.trim()) ||
+          wordsOf(name).some(
+            (word) => !empty.has(word) && (word.length > 2 || /[^\p{Script=Latin}]/u.test(word)),
+          ),
+      );
     }
     // A component that shows nothing of what it holds. There could be a
     // password in it.
     const opaque = (el) =>
       !!el && /-/.test(part(el, "localName") ?? "") && !shadow(el) && !editable(el);
+    // Focus can't rest on a plain element. Something closed inside it has it.
+    const veiled = (el) =>
+      !frames(el) &&
+      (opaque(el) ||
+        (!typed(el) && !part(el, "matches", SOLID + "," + LOOSE) && !scrolls(el)));
     const BUTTON =
       "button,summary,input[type=submit],input[type=image],input[type=button],[role=button]";
     const submits = (el) =>
       (el.localName === "button" && !!el.form && el.type === "submit") ||
       (el.localName === "input" && /^(?:submit|image)$/.test(el.type));
+    const TOGGLES = "[role=checkbox],[role=radio],[role=switch],[role=slider]";
     // Something a person presses, seen from whatever they hit inside it. A
-    // link without an address is a button too, and so is a label for one.
+    // link without an address is a button too, or one that stays on the page,
+    // and so is a label for one.
     function presses(el) {
       const item = switched(el);
       if (closest(item, BUTTON)) return true;
       const link = closest(item, "a,area,[role=link]");
-      if (link) return !destination(link);
-      if (closest(item, FIELDS)) return false;
+      if (link) {
+        const to = destination(link);
+        const page = (url) => address(url).split("|").slice(0, 3).join("|");
+        return !to || page(link.getAttribute("href") ?? "") === page(doc.URL);
+      }
+      if (closest(item, FIELDS + "," + TOGGLES)) return false;
       return (
-        !!closest(item, LOOSE) ||
+        !!closest(item, SOLID + "," + LOOSE) ||
         view.getComputedStyle(item).cursor === "pointer"
       );
     }
     // One pane holds the password. Sending the other panes' copies of that
-    // form would only submit an incomplete sign-in or payment. Scripts can
-    // submit a form from any button, and a sign-in doesn't need a form.
+    // form would only submit an incomplete sign-in or payment. So a button
+    // waits for the user unless what is around it is known to be harmless.
+    const PAGE_WIDE = "html,body,main,[role=main]";
+    const BARS =
+      "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
+    const LANDMARK = PAGE_WIDE + "," + BARS;
+    function risky(text) {
+      const words = wordsOf(text);
+      if (!words.length || text.length > 120) return false;
+      if (words.join(" ") === "order") return true;
+      const line = " " + words.join(" ") + " ";
+      return parts(RISKY_WORDS).some((word) =>
+        /^[a-z ]+$/.test(word) ? line.includes(" " + word + " ") : line.includes(word),
+      );
+    }
+    // What a page in a frame could ask for. Its own page can't tell.
+    function frameRisk(el) {
+      if (!visible(el)) return null;
+      const src = el.getAttribute("src") || el.getAttribute("data") || "";
+      let inner;
+      try {
+        inner = el.contentDocument;
+      } catch {
+        inner = null;
+      }
+      const from = address(src).split("|")[0];
+      const foreign = inner === null || (/^https?:/.test(from) && from !== String(view.origin));
+      const names = [src.split(/[?#]/)[0], ...["title", "name", "id", "aria-label"].map((n) => el.getAttribute(n))]
+        .filter(Boolean)
+        .join(" ");
+      const asks =
+        parts(PAYING_PARTS).some((part) => plain(names).includes(part)) ||
+        wordsOf(names).some((word) =>
+          /^pay|pay$|^(?:card|kaart|karte|carte|tarjeta|cvc|cvv|iban|checkout)s?$/.test(word),
+        );
+      if (asks && !CONSENT.test(names)) return "asks";
+      if (!foreign)
+        return inner?.querySelector?.("input[type=password],[autocomplete^=cc-]")
+          ? "asks"
+          : null;
+      // As low as a field, and not one of the usual sizes of an advertisement.
+      const { width, height } = part(el, "getBoundingClientRect");
+      const ad = [[320, 50], [320, 100], [300, 50], [468, 60], [728, 90], [970, 90]]
+        .some(([w, h]) => Math.abs(width - w) < 2 && Math.abs(height - h) < 2);
+      return height <= 130 && width >= 60 && !ad ? "field" : "foreign";
+    }
     function guarded(el) {
       const item = switched(el);
-      const fields = everything((e) => part(e, "matches", FIELDS));
-      const hidden = fields.filter(secret);
-      if (!hidden.length) return false;
+      const acts = presses(el);
+      const consent = aboutConsent(item);
+      if (acts && !consent && risky(labelOf(item))) return true;
+      const fields = [], framed = [], titles = [];
+      const all = everything(
+        (e) =>
+          part(e, "matches", [FIELDS, FRAMES, BUTTON, HEADING, LANDMARK].join()) ||
+          /-/.test(part(e, "localName")) ||
+          memory.passwords.has(e),
+      );
+      if (all.cut) return true;
+      const marks = all.filter((e) => part(e, "matches", LANDMARK));
+      for (const e of all) {
+        const closed = memory.passwords.has(e) || (opaque(e) && vault(e));
+        if (closed || editable(e) || (part(e, "matches", FIELDS) && secret(e))) {
+          if (e.type !== "hidden") fields.push([e, closed || secret(e)]);
+        } else if (part(e, "matches", FRAMES)) {
+          const risk = frameRisk(e);
+          if (risk) framed.push([e, risk]);
+        } else if (part(e, "matches", BUTTON + "," + HEADING)) titles.push(e);
+      }
       const around = (e) => e.form || closest(e, "form");
       const form = around(item);
-      if (form) return hidden.some((field) => around(field) === form);
-      if (aboutConsent(item)) return false;
-      for (let box = up(item); box && box !== body; box = up(box))
-        if (fields.some((field) => holds(box, field)))
-          return hidden.some((field) => holds(box, field));
-      // The whole page is not a sign-in, unless it has nothing around it.
-      return hidden.some((field) => up(field) === body);
+      const holdsField = (box) =>
+        fields.some(([e, hidden]) => e !== item && (hidden || visible(e)) && holds(box, e));
+      const wide = (box) => {
+        if (part(box, "matches", PAGE_WIDE)) return true;
+        const size = part(box, "getBoundingClientRect");
+        return (
+          marks.some((mark) => mark !== box && holds(box, mark)) ||
+          (size.width >= view.innerWidth * 0.9 && size.height >= view.innerHeight)
+        );
+      };
+      // The form, or else the smallest box with something to fill in.
+      let group = form;
+      if (!form || !fields.some(([e]) => around(e) === form))
+        for (group = up(form ?? item); group; group = up(group)) {
+          if (wide(group)) {
+            group = null;
+            break;
+          }
+          if (holdsField(group) || framed.some(([e]) => holds(group, e))) break;
+        }
+      const within = (e) => (group && holds(group, e)) || (form && around(e) === form);
+      if (fields.some(([e, hidden]) => hidden && within(e))) return true;
+      if (framed.some(([e]) => within(e))) return true;
+      // A bar with a search field often has a link to sign in as well.
+      const bar = group && part(group, "matches", BARS);
+      if (!consent && group && !bar && titles.some((e) => within(e) && risky(labelOf(e)))) return true;
+      if (consent) return false;
+      // Nothing smaller than the page. Anything private that shows counts.
+      if (framed.some(([, risk]) => risk === "asks")) return true;
+      return (
+        !group &&
+        (fields.some(([e, hidden]) => hidden && visible(e)) ||
+          framed.some(([, risk]) => risk === "field"))
+      );
+    }
+    // A closed component the size of a field, with nothing in it to read.
+    function vault(el) {
+      const box = part(el, "getBoundingClientRect");
+      return (
+        box.width >= 80 &&
+        box.height >= 16 &&
+        box.height <= 200 &&
+        !part(el, "textContent")?.trim() &&
+        !part(el, "childElementCount")
+      );
     }
 
     const switched = (el) =>
@@ -832,6 +1251,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       acts: 32,
       twin: 64,
       still: 128,
+      ordinary: 256,
+      unknown: 512,
     };
     // Text or empty space, where a click does nothing by itself.
     const still = (el) =>
@@ -855,7 +1276,11 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       };
       if (scrolling) return target;
       let flags = 0;
-      if (secret(switched(el)) || (keyboard && opaque(el))) flags |= FLAG.secret;
+      if (keyboard && !idle(el) && veiled(el)) memory.passwords.add(el);
+      const item = switched(el);
+      if (secret(item)) flags |= FLAG.secret;
+      else if (ordinary(item)) flags |= FLAG.ordinary;
+      else if (typed(item)) flags |= FLAG.unknown;
       const acts = presses(el);
       if (acts) flags |= FLAG.acts;
       if ((press || keyboard) && (acts || keyboard) && guarded(el))
@@ -864,16 +1289,23 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       if (switched(el).localName === "select") flags |= FLAG.select;
       if (!nameless(keys)) flags |= FLAG.labelled;
       if (press && still(el)) flags |= FLAG.still;
-      else if (!expected && purpose !== "Hover" && !idle(el)) {
+      if (!expected && purpose !== "Hover" && !idle(el)) {
         // Every key asks about the same field again.
         const before = memory.named;
-        const row =
-          before?.el === el && before.keys.every((key, i) => equal(key, keys[i]))
-            ? before.row
-            : rowOf(el, keys);
-        if (keyboard) memory.named = { el, keys, row };
-        if (row) target.row = row.row;
-        if (row?.twin) flags |= FLAG.twin;
+        // Suggestions can open below it in the meantime. A new heading is
+        // another step of the page.
+        const same =
+          keyboard &&
+          before?.el === el &&
+          before.keys.every((key, i) => equal(key, keys[i])) &&
+          equal(titleIn(climb(el, before.found.context.scope), el), before.found.context.title);
+        const around = same
+          ? { ...before.found, context: { ...before.found.context, form: filled(el) } }
+          : contextOf(el, keys);
+        if (keyboard) memory.named = { el, keys, found: around };
+        target.context = around.context;
+        if (around.twin) flags |= FLAG.twin;
+        if (item.localName === "select") memory.picked = el;
       }
       return { ...target, flags };
     }
@@ -894,9 +1326,18 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     // has corners that belong to other text. Try its middle and its lines
     // before giving up, and bring it into view once if it is below the fold.
     function aim(el, within, reveal) {
+      // Another control can lie inside this one, such as a checkbox in a
+      // block of text. That one has a meaning of its own.
       const owns = (p) => {
         const leaf = leafAt(p);
-        return !!leaf && (holds(el, leaf) || control(leaf) === el);
+        if (!leaf) return false;
+        if (scrolling) return holds(el, leaf);
+        const mine = control(leaf);
+        return (
+          mine === el ||
+          mine === switched(el) ||
+          (holds(el, leaf) && still(el) && still(leaf))
+        );
       };
       for (let turn = 0; turn < (reveal ? 2 : 1); turn++) {
         const box = boxOf(el);
@@ -1038,16 +1479,22 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         active = body || page("documentElement");
       } else {
         // The next key for a field that was looked up just before.
-        const wanted = JSON.stringify([expected.keys, expected.row]);
+        const wanted = JSON.stringify([expected.keys, expected.context]);
         const known =
           !idle(active) &&
           memory.field?.el === active &&
           memory.field.wanted === wanted &&
-          strict(describe(active), expected.keys);
+          strict(describe(active), expected.keys) &&
+          (!expected.context ||
+            (equal(filled(active), expected.context.form) &&
+              equal(
+                titleIn(climb(active, expected.context.scope), active),
+                expected.context.title,
+              )));
         const el = known ? active : search(expected, visible);
         if (!el) return fail("Control");
         memory.field = { el, wanted };
-        if (secret(el)) return fail("Sensitive");
+        if (secret(el) || (typed(el) && !ordinary(el))) return fail("Sensitive");
         if (disabled(el)) return fail("Control");
         if (el !== active) {
           el.focus?.();
@@ -1078,8 +1525,14 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     // Compare which option ended up selected instead.
     function choose() {
       if (!expected) return fail("Interrupted");
-      const el = search(expected, () => true);
-      if (!el || secret(el)) return fail("Control");
+      // The leading page asks about the list that was opened there, whatever
+      // changed around it since.
+      const mine = purpose === "Choice" && memory.picked;
+      const el =
+        mine && mine.isConnected !== false && equal(describe(mine)[KIND], expected.keys[KIND])
+          ? mine
+          : search(expected, () => true);
+      if (!el || !ordinary(switched(el))) return fail("Control");
       if (purpose === "Choose" && !equal(stateOf(el), expected.state)) {
         if (el.multiple || disabled(el)) return fail("Control");
         const options = [...el.options].slice(0, 4096);
@@ -1225,7 +1678,9 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       const active = activeField();
       const p = point(at);
       let el;
-      if (expected && !inserting) el = search(expected, visible);
+      // This is one fixed, public text. It only goes into an empty field, so
+      // what the other fields hold doesn't matter.
+      if (expected && !inserting) el = search({ ...expected, context: null }, visible);
       else el = leafAt(p);
       if (!el) return fail(expected ? "Control" : "Layout");
       if (!emptyField(el)) return fail("Sensitive");

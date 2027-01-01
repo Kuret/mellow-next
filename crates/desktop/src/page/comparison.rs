@@ -1217,6 +1217,15 @@ impl Comparison {
                 Web::Text(_) | Web::Paste(_) | Web::CommitComposition(_) => true,
                 _ => false,
             },
+            // Tab, Escape, Space and everything from Page Up to the arrows.
+            moves: matches!(
+                &action,
+                Web::Key {
+                    code: 9 | 27 | 32..=40,
+                    modifiers: 0,
+                    ..
+                }
+            ),
             local: others.is_none(),
         };
         self.strokes.insert(
@@ -1744,7 +1753,11 @@ mod tests {
     static BEAT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
     fn answer(scene: &mut Comparison, pane: usize, host: &RecordedHost) -> Vec<Web> {
-        answer_as(scene, pane, host, Default::default())
+        let field = mellow_host::compare::Target {
+            flags: mellow_host::compare::Target::ORDINARY,
+            ..Default::default()
+        };
+        answer_as(scene, pane, host, field)
     }
 
     fn answer_as(

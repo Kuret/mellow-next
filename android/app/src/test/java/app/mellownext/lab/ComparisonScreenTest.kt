@@ -73,7 +73,7 @@ class ComparisonScreenTest {
                                                 hit(
                                                     query.getString("at"),
                                                     page = page.engine.ordinal,
-                                                    flags = if (secret) 2 else 16,
+                                                    flags = if (secret) 2 else 272,
                                                 )
                                         channel.receive(page, """{"id":$id,"result":$result}""")
                                     }

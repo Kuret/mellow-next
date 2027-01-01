@@ -294,11 +294,11 @@ impl Site {
                         "/select" => br#"<!doctype html>
                           <title>Pick</title><style>body{margin:0;background:#1470d0}
                           select{display:block;font:24px sans-serif;width:224px;height:40px}</style>
-                          <select onchange="document.title='Chosen '+this.value">
+                          <select aria-label=Bird onchange="document.title='Chosen '+this.value">
                            <option>Puffin</option><option>Guillemot</option><option>Razorbill</option>
                            <option>Gannet</option><option>Fulmar</option>
                           </select>
-                          <input style="position:absolute;top:270px;left:8px;width:180px;height:40px"
+                          <input aria-label=Note style="position:absolute;top:270px;left:8px;width:180px;height:40px"
                                  oninput="document.title='Typed '+this.value">"#.to_vec(),
                         "/underlay" => br#"<!doctype html>
                           <title>Before opening controls</title>

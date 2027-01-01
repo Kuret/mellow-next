@@ -54,6 +54,9 @@ pub struct Typed {
     pub down: bool,
     /// Writes something. It may only go where the leading page put it.
     pub text: bool,
+    /// Scrolls the page or closes what is open, such as Page Down, Space and
+    /// Escape. Nothing else is for a page where no field has focus.
+    pub moves: bool,
     /// An unfinished composition belongs to the leading pane alone.
     pub local: bool,
 }
@@ -1408,14 +1411,19 @@ impl Replay {
         gone: bool,
         after: Option<&Found>,
     ) {
-        let text = matches!(gesture.action, Action::Typed(typed) if typed.text);
+        // Space presses a button, and writes only in a field.
+        let text = matches!(gesture.action, Action::Typed(typed) if typed.text)
+            && found.sample.target.is(Target::ORDINARY);
         let stayed = after.is_some_and(|after| {
             let (was, is) = (&found.sample, &after.sample);
             path(&found.hops) == path(&after.hops)
                 && was.page == is.page
                 && was.target.keys == is.target.keys
         });
-        let private = after.is_some_and(|after| after.sample.target.is(Target::SECRET));
+        let private = after.is_some_and(|after| {
+            let target = &after.sample.target;
+            target.is(Target::SECRET) || !target.is(Target::ORDINARY)
+        });
         if text && (!stayed || private) || !text && after.is_none() && !gone {
             self.key = None;
             if private {
@@ -1538,7 +1546,7 @@ impl Replay {
                 Action::Press => {
                     let select = target.is(Target::SELECT);
                     self.kept = None;
-                    if select {
+                    if select && target.is(Target::ORDINARY) {
                         self.choosing = Some(Choosing {
                             found: found.clone(),
                             open: true,
@@ -1683,8 +1691,22 @@ impl Replay {
         }
         out.push(self.deliver(self.leader, gesture));
         self.key = down.then(|| found.clone());
-        if target.is(Target::SECRET) {
+        if target.is(Target::SECRET) || target.is(Target::UNKNOWN) {
             self.kept = Some(Reason::Sensitive);
+            return;
+        }
+        // Nothing but a field that is known to be ordinary takes text. A
+        // letter for the page itself can be a shortcut, and delete whatever
+        // each pane happens to have selected.
+        let moves = match gesture.action {
+            Action::Typed(typed) => typed.moves,
+            _ => true,
+        };
+        let presses = presses && !target.unfocused();
+        if !target.is(Target::ORDINARY) && !presses && !moves {
+            for pane in self.followers().filter(|_| down) {
+                self.lanes[pane].missed = Some(Reason::Focus);
+            }
             return;
         }
         self.kept = None;
@@ -1949,8 +1971,14 @@ impl Replay {
         let have = &found.sample.target;
         let private = match &work.job {
             Job::Press(_) => have.is(Target::SECRET) || have.is(Target::GUARD),
-            Job::Type { gesture, .. } => {
+            Job::Choose(_) => !have.is(Target::ORDINARY),
+            Job::Type {
+                found: want,
+                gesture,
+            } => {
                 have.is(Target::SECRET)
+                    || have.is(Target::UNKNOWN)
+                    || want.sample.target.is(Target::ORDINARY) && !have.is(Target::ORDINARY)
                     || have.is(Target::GUARD)
                         && matches!(gesture.action, Action::Typed(typed)
                             if typed.submits || typed.presses && have.is(Target::ACTS))
@@ -2171,8 +2199,13 @@ impl Replay {
                     }
                 }
                 let target = &press.found.sample.target;
-                // Empty space. A click there does nothing, here or anywhere.
+                // Text or empty space. Most often a click there does nothing.
+                // Words could still act as a button, so say that they were
+                // missed.
                 if target.is(Target::STILL) {
+                    if target.is(Target::LABELLED) {
+                        lane.missed = Some(reason);
+                    }
                     return;
                 }
                 if target.is(Target::LABELLED) && reason != Reason::Sensitive && now < press.until {
@@ -2270,10 +2303,14 @@ fn question(
 fn search(pane: usize, ask: &Ask, job: &Job) -> Instruction {
     let (found, purpose) = job.goal().expect("a job with a target");
     let reveal = matches!(job, Job::Press(_) | Job::Type { .. });
-    let (purpose, target) = match found.hops.get(ask.hops.len()) {
-        Some(hop) => (Purpose::Frame, &hop.target),
-        None => (purpose, &found.sample.target),
+    let (purpose, mut target) = match found.hops.get(ask.hops.len()) {
+        Some(hop) => (Purpose::Frame, hop.target.clone()),
+        None => (purpose, found.sample.target.clone()),
     };
+    // A cookie dialog lies over any page. What is around its frame differs.
+    if purpose == Purpose::Frame && found.roams() {
+        target.context = None;
+    }
     Instruction {
         pane,
         command: Command::Inspect(Probe {
@@ -2282,7 +2319,7 @@ fn search(pane: usize, ask: &Ask, job: &Job) -> Instruction {
             purpose,
             frame: path(&ask.hops),
             reveal,
-            expected: Some(target.clone()),
+            expected: Some(target),
         }),
         answer: None,
     }

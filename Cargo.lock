@@ -4246,6 +4246,7 @@ dependencies = [
  "rustix 1.1.7",
  "serde_json",
  "socket2",
+ "unicode-normalization",
  "url",
 ]
 

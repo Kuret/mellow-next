@@ -9,7 +9,7 @@ fn target(name: u32) -> Target {
         origin: [7, 7],
         keys: [[1, 1], [name, 1], [0; 2], [0; 2], [name, 9], [0; 2], [3, 3]],
         within: HERE,
-        flags: Target::LABELLED,
+        flags: Target::LABELLED | Target::ORDINARY,
         ..Target::default()
     }
 }
@@ -37,6 +37,7 @@ fn typed(ticket: u32) -> Action {
         presses: false,
         down: true,
         text: true,
+        moves: false,
         local: false,
     })
 }
@@ -54,6 +55,9 @@ struct Lab {
     /// Keys that each page has handled, and the document it shows.
     beats: Vec<u32>,
     documents: Vec<u32>,
+    /// Questions, and if one about a frame came with its surroundings.
+    asked: Vec<(usize, Purpose)>,
+    frames: Vec<(usize, bool)>,
     /// This pane's page is too busy to handle a key.
     busy: Option<usize>,
 }
@@ -72,6 +76,8 @@ impl Lab {
             tied: Vec::new(),
             beats: vec![0; count],
             documents: vec![1; count],
+            asked: Vec::new(),
+            frames: Vec::new(),
             busy: None,
         }
     }
@@ -85,6 +91,11 @@ impl Lab {
         }) = queue.pop_front()
         {
             if let Command::Inspect(probe) = &command {
+                self.asked.push((pane, probe.purpose));
+                if probe.purpose == Purpose::Frame {
+                    let context = probe.expected.as_ref().unwrap().context;
+                    self.frames.push((pane, context.is_some()));
+                }
                 if let Some(mut reply) = (self.page)(pane, probe) {
                     if let Reply::Hit {
                         result: Ok(sample), ..
@@ -403,6 +414,7 @@ fn text_for_a_password_stays_and_enter_does_not_send_it() {
         presses: true,
         down: true,
         text: false,
+        moves: false,
         local: false,
     });
     lab.act(enter);
@@ -419,6 +431,7 @@ fn an_unfinished_word_stays_in_the_leading_pane() {
         presses: false,
         down: true,
         text: false,
+        moves: false,
         local: true,
     });
     lab.act(preedit);
@@ -785,6 +798,7 @@ fn a_key_is_looked_up_once_and_comes_up_where_it_went_down() {
             presses: false,
             down: false,
             text: false,
+            moves: false,
             local: false,
         })
     };
@@ -951,6 +965,7 @@ fn space_on_a_sign_in_button_stops_like_a_click_on_it() {
             presses: true,
             down,
             text: true,
+            moves: false,
             local: false,
         })
     };
@@ -1057,6 +1072,7 @@ fn enter_follows_even_if_the_page_is_gone_by_then() {
         presses: true,
         down: true,
         text: false,
+        moves: false,
         local: false,
     });
     let mut lab = Lab::new(2, |pane, probe| {
@@ -1165,61 +1181,6 @@ fn a_click_never_leaves_the_frame_it_was_meant_for() {
 }
 
 #[test]
-fn a_key_after_a_link_takes_back_what_the_link_allowed() {
-    for stay in [false, true] {
-        let mut lab = Lab::new(2, |_, probe| {
-            let mut target = target(5);
-            target.keys[5] = [5, 5];
-            Some(hit(probe.id, probe.at, target))
-        });
-        if stay {
-            lab.replay.keep_keys();
-        }
-        lab.act(Action::Press);
-        lab.act(Action::Release);
-        // The letter goes to a form. Enter there could open its address.
-        lab.act(typed(1));
-        assert!(!lab.replay.followed_link(0), "{stay}");
-    }
-}
-
-#[test]
-fn a_frame_that_still_moves_gets_no_click_yet() {
-    use std::cell::Cell;
-    thread_local!(static LEFT: Cell<i32> = const { Cell::new(4) });
-    LEFT.set(4);
-    let mut lab = Lab::new(2, |pane, probe| {
-        let cover = probe.purpose == Purpose::Cover;
-        if !probe.frame.is_empty() && !cover {
-            return Some(hit(probe.id, THERE, target(5)));
-        }
-        // Each look finds the banner a little higher, until it is there.
-        let top = if pane == 1 { LEFT.get() * 2000 } else { 0 };
-        if cover {
-            LEFT.set((LEFT.get() - 1).max(0));
-        }
-        let top = if cover && pane == 1 {
-            LEFT.get() * 2000
-        } else {
-            top
-        };
-        Some(Reply::Frame {
-            id: probe.id,
-            frame: FrameRef { id: 4 },
-            area: Area([0, top, 65535, 65535]),
-            at: HERE,
-            target: target(9),
-        })
-    });
-    lab.act(Action::Press);
-    lab.act(Action::Release);
-    assert!(lab.got(1).is_empty());
-    lab.wait(3000);
-    assert_eq!(lab.got(1), [Action::Press, Action::Release]);
-    assert!(lab.replay.settled());
-}
-
-#[test]
 fn a_step_that_a_pane_missed_keeps_the_next_one_from_it() {
     // The button isn't there in the other pane, or it has another page.
     for frame in [false, true] {
@@ -1260,5 +1221,190 @@ fn a_step_that_a_pane_missed_keeps_the_next_one_from_it() {
         lab.act(Action::Press);
         lab.act(Action::Release);
         assert_eq!(lab.got(1).len(), 2, "frame: {frame}");
+    }
+}
+
+#[test]
+fn a_frame_that_still_moves_gets_no_click_yet() {
+    use std::cell::Cell;
+    thread_local!(static LEFT: Cell<i32> = const { Cell::new(4) });
+    LEFT.set(4);
+    let mut lab = Lab::new(2, |pane, probe| {
+        let cover = probe.purpose == Purpose::Cover;
+        if !probe.frame.is_empty() && !cover {
+            return Some(hit(probe.id, THERE, target(5)));
+        }
+        // Each look finds the banner a little higher, until it is there.
+        let top = if pane == 1 { LEFT.get() * 2000 } else { 0 };
+        if cover {
+            LEFT.set((LEFT.get() - 1).max(0));
+        }
+        let top = if cover && pane == 1 {
+            LEFT.get() * 2000
+        } else {
+            top
+        };
+        Some(Reply::Frame {
+            id: probe.id,
+            frame: FrameRef { id: 4 },
+            area: Area([0, top, 65535, 65535]),
+            at: HERE,
+            target: target(9),
+        })
+    });
+    lab.act(Action::Press);
+    lab.act(Action::Release);
+    assert!(lab.got(1).is_empty());
+    lab.wait(3000);
+    assert_eq!(lab.got(1), [Action::Press, Action::Release]);
+    assert!(lab.replay.settled());
+}
+
+#[test]
+fn a_key_for_the_page_itself_only_scrolls() {
+    let key = |text, presses, moves| {
+        Action::Typed(Typed {
+            ticket: 1,
+            submits: false,
+            presses,
+            down: true,
+            text,
+            moves,
+            local: false,
+        })
+    };
+    let ordinary = Target::ORDINARY;
+    let button = Target::ACTS;
+    // (text, presses, moves), and what has focus: nothing, an ordinary field,
+    // an unknown one, a private one, a button, and a link.
+    for (action, follows) in [
+        (
+            key(true, false, false),
+            [false, true, false, false, false, false],
+        ),
+        (
+            key(false, false, false),
+            [false, true, false, false, false, false],
+        ),
+        (
+            key(true, true, true),
+            [true, true, false, false, true, true],
+        ),
+        (
+            key(false, true, false),
+            [false, true, false, false, true, true],
+        ),
+        (
+            key(false, false, true),
+            [true, true, false, false, true, true],
+        ),
+        (
+            Action::Navigation(Key::Down),
+            [true, true, false, false, true, true],
+        ),
+    ] {
+        for (i, follows) in follows.into_iter().enumerate() {
+            let flags = [0, ordinary, Target::UNKNOWN, Target::SECRET, button, 0][i];
+            let mut lab = Lab::new(2, move |_, probe| {
+                let mut target = target(5);
+                target.flags = Target::LABELLED | flags;
+                if i == 0 {
+                    target.keys = [[0; 2]; 7];
+                }
+                Some(hit(probe.id, probe.at, target))
+            });
+            lab.act(action);
+            assert_eq!(lab.got(0), [action]);
+            assert_eq!(lab.got(1).len(), usize::from(follows), "{action:?} {i}");
+        }
+    }
+}
+
+#[test]
+fn text_needs_a_field_that_both_pages_know() {
+    for (lead, other, follows) in [
+        (Target::ORDINARY, Target::ORDINARY, true),
+        (Target::ORDINARY, Target::UNKNOWN, false),
+        (Target::ORDINARY, Target::SECRET, false),
+        (Target::ORDINARY, 0, false),
+        (Target::UNKNOWN, Target::ORDINARY, false),
+        (Target::SECRET, Target::ORDINARY, false),
+    ] {
+        let page = move |pane: usize, probe: &Probe| {
+            let mut target = target(5);
+            target.flags = Target::LABELLED | if pane == 0 { lead } else { other };
+            Some(hit(probe.id, probe.at, target))
+        };
+        let mut lab = Lab::new(2, page);
+        lab.act(typed(1));
+        lab.wait(4000);
+        assert_eq!(lab.got(1).len(), usize::from(follows), "{lead} {other}");
+        assert_eq!(lab.replay.kept_private(), lead != Target::ORDINARY);
+        // A list only passes on what was chosen under the same rule.
+        let mut lab = Lab::new(2, move |pane, probe| {
+            let Some(Reply::Hit {
+                id,
+                result: Ok(mut sample),
+            }) = page(pane, probe)
+            else {
+                return None;
+            };
+            sample.target.flags |= Target::SELECT;
+            if probe.purpose == Purpose::Choice {
+                sample.target.state = [4, 4];
+            }
+            Some(Reply::Hit {
+                id,
+                result: Ok(sample),
+            })
+        });
+        lab.act(Action::Navigation(Key::Down));
+        lab.sent.clear();
+        lab.wait(1000);
+        let asked = lab
+            .asked
+            .iter()
+            .any(|(pane, purpose)| (*pane, *purpose) == (1, Purpose::Choose));
+        assert_eq!(asked, lead == Target::ORDINARY, "{lead} {other}");
+    }
+}
+
+#[test]
+fn a_key_after_a_link_takes_back_what_the_link_allowed() {
+    for stay in [false, true] {
+        let mut lab = Lab::new(2, |_, probe| {
+            let mut target = target(5);
+            target.keys[5] = [5, 5];
+            Some(hit(probe.id, probe.at, target))
+        });
+        if stay {
+            lab.replay.keep_keys();
+        }
+        lab.act(Action::Press);
+        lab.act(Action::Release);
+        // The letter goes to a form. Enter there could open its address.
+        lab.act(typed(1));
+        assert!(!lab.replay.followed_link(0), "{stay}");
+    }
+}
+
+#[test]
+fn what_surrounds_the_frame_of_a_cookie_dialog_may_differ() {
+    for consent in [true, false] {
+        let mut lab = Lab::new(2, move |_, probe| {
+            let mut reply = choice(probe, probe.at, consent, true)?;
+            if let Reply::Frame { target, .. } = &mut reply {
+                target.context = Some(Context::default());
+            }
+            Some(reply)
+        });
+        lab.act(Action::Press);
+        let asked = lab
+            .frames
+            .iter()
+            .filter(|(pane, _)| *pane == 1)
+            .collect::<Vec<_>>();
+        assert!(!asked.is_empty());
+        assert!(asked.iter().all(|(_, context)| *context != consent));
     }
 }

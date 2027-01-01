@@ -1,12 +1,12 @@
 package app.mellownext.lab
 
 /**
- * What the page script answers for the same labelled control in both engines. `page` marks the
+ * What the page script answers for the same labelled, ordinary field in both engines. `page` marks the
  * document and `beat` counts the keys it has handled.
  */
 internal fun hit(
     at: String,
-    flags: Int = 16,
+    flags: Int = 272,
     state: String = "[0,0]",
     control: Int = 5,
     page: Int = 1,

@@ -49,13 +49,25 @@ pub struct ScrollAnchor {
     pub viewport: u16,
 }
 
-/// The part of the page that one of several equal controls belongs to, such
-/// as its row: how many levels up it is, and a checksum of what it says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What a control is about, in checksums. Another page has to show the same
+/// before it gets a click, a choice or a key there. Ids never settle it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Row {
+pub struct Context {
+    /// How many levels up the block around it is.
     pub up: u8,
-    pub key: [u32; 2],
+    pub text: [u32; 2],
+    /// Zero while one of them has no address yet.
+    pub pictures: [u32; 2],
+    /// What the fields around it show. Never what a private one holds.
+    pub values: [u32; 2],
+    /// The same for the whole form that it belongs to.
+    pub form: [u32; 2],
+    /// The closest heading before it, and how far out that was found.
+    pub scope: u8,
+    pub title: [u32; 2],
+    /// The page inside a frame. The app compares the address of the top one.
+    pub place: [u32; 2],
 }
 
 /// The checksum that target.js makes of a name. Zero means no name.
@@ -82,9 +94,9 @@ pub struct Target {
     pub within: Point,
     /// A switch, disclosure or the selected option.
     pub state: [u32; 2],
-    pub flags: u8,
+    pub flags: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub row: Option<Row>,
+    pub context: Option<Context>,
     /// Signed for right-to-left horizontal scroll containers.
     pub offset: i16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,20 +105,25 @@ pub struct Target {
 
 impl Target {
     /// A password, one-time code, card detail or local file.
-    pub const SECRET: u8 = 1;
-    /// Submits a form that holds such a field.
-    pub const GUARD: u8 = 2;
-    pub const CONSENT: u8 = 4;
-    pub const SELECT: u8 = 8;
-    pub const LABELLED: u8 = 16;
+    pub const SECRET: u16 = 1;
+    /// Could sign in, pay or confirm something. Anything around it that is
+    /// private, or that can't be looked into, is enough.
+    pub const GUARD: u16 = 2;
+    pub const CONSENT: u16 = 4;
+    pub const SELECT: u16 = 8;
+    pub const LABELLED: u16 = 16;
     /// A button. Space and Enter press it while it has focus.
-    pub const ACTS: u8 = 32;
+    pub const ACTS: u16 = 32;
     /// Nothing on the page tells this control from another one.
-    pub const TWIN: u8 = 64;
+    pub const TWIN: u16 = 64;
     /// Text or empty space.
-    pub const STILL: u8 = 128;
+    pub const STILL: u16 = 128;
+    /// A field or list that is known to hold nothing private.
+    pub const ORDINARY: u16 = 256;
+    /// A field that nothing says anything about. Treat it as private.
+    pub const UNKNOWN: u16 = 512;
 
-    pub fn is(&self, flag: u8) -> bool {
+    pub fn is(&self, flag: u16) -> bool {
         self.flags & flag != 0
     }
 
@@ -316,11 +333,26 @@ impl Reply {
 /// The same fixed DOM routine runs in Chromium, Gecko and the mobile adapters.
 pub const TARGET_SCRIPT: &str = include_str!("target.js");
 
+/// The same without comments and indentation. Ladybird takes no more than
+/// 64 KB at a time.
+fn compact() -> &'static str {
+    static SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        TARGET_SCRIPT
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("//"))
+            .flat_map(|line| [line, "\n"])
+            .collect()
+    });
+    &SCRIPT
+}
+
 /// Prepares a world that the page's scripts can't reach. It keeps what it
 /// has seen of its document until that document goes away.
 pub fn world_script() -> String {
     format!(
-        "{{{TARGET_SCRIPT}\nconst memory = {{frames: true}};\nglobalThis.mellowAsk = (probe) => JSON.stringify(mellowTarget(document, probe, undefined, memory));\nglobalThis.mellowFrame = () => memory.frame;}}"
+        "{{{}\nconst memory = {{frames: true}};\nglobalThis.mellowAsk = (probe) => JSON.stringify(mellowTarget(document, probe, undefined, memory));\nglobalThis.mellowFrame = () => memory.frame;}}",
+        compact()
     )
 }
 
@@ -335,7 +367,8 @@ impl Probe {
     /// has to remember stays with the document, in the world that it ran in.
     pub fn expression(&self) -> String {
         format!(
-            "JSON.stringify(({TARGET_SCRIPT})(document,{},undefined,globalThis.mellowSeen??={{}}))",
+            "JSON.stringify(({})(document,{},undefined,globalThis.mellowSeen??={{}}))",
+            compact(),
             self.json()
         )
     }
@@ -356,6 +389,15 @@ impl Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_script_fits_in_one_message() {
+        assert!(compact().len() < 60_000, "{}", compact().len());
+        // Nothing but whole lines is left out.
+        assert!(!TARGET_SCRIPT.contains("/*") && compact().starts_with("function mellowTarget"));
+        assert!(compact().lines().all(|line| TARGET_SCRIPT.contains(line)));
+    }
+
     #[test]
     fn edges_stay_in_view() {
         let end = Point::from_ratio(1., 1.).unwrap();

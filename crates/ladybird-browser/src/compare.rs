@@ -173,7 +173,7 @@ fn reaches(window: &mut Window<'_>, tree: &native::Tree, i: usize, reveal: bool)
     for turn in 0..2 {
         if move_to(window, tree.shared(i))?
             && let Some(hit) = hovered(window, tree)?
-            && tree.within(i, hit)
+            && tree.owns(i, hit)
         {
             return Ok(true);
         }
@@ -330,8 +330,9 @@ impl Questions {
         let Some(leaf) = hovered(&mut browser.window(context), &tree)? else {
             return no(Reason::Layout);
         };
+        let live = live(&mut browser.window(context), &tree)?;
         if tree.is_frame(leaf) {
-            let target = tree.target(&url, probe.frame.is_empty(), leaf, &[]);
+            let target = tree.target(&url, context == window, leaf, &live);
             let element = tree.shared(leaf).to_owned();
             return match self.inside(browser, context, &element)? {
                 Some(id) => Ok((framed(probe.id, id, target), None)),
@@ -341,8 +342,7 @@ impl Questions {
         let Some(control) = tree.control(leaf) else {
             return no(Reason::Control);
         };
-        let checked = checked(&mut browser.window(context))?;
-        let target = tree.target(&url, context == window, control, &checked);
+        let target = tree.target(&url, context == window, control, &live);
         if target.is(Target::SELECT) {
             return no(Reason::Control);
         }
@@ -358,7 +358,7 @@ impl Questions {
                 1000,
             ]),
         };
-        Ok((hit(probe.id, probe.at, area, target), None))
+        Ok((hit(probe.id, probe.at, area, target, &tree), None))
     }
 
     fn frame(
@@ -373,16 +373,18 @@ impl Questions {
             return no(Reason::Page);
         };
         let tree = tree(&mut browser.window(context))?;
+        let live = live(&mut browser.window(context), &tree)?;
+        let top = probe.frame.is_empty();
         let mut found = Vec::new();
-        for i in tree.candidates(&url, want).into_iter().take(6) {
+        for i in tree.candidates(&url, top, &live, want).into_iter().take(6) {
             if tree.is_frame(i) && move_to(&mut browser.window(context), tree.shared(i))? {
                 found.push(i);
             }
         }
-        let Some(i) = tree.only(found, want) else {
+        let [i] = found[..] else {
             return no(Reason::Control);
         };
-        let target = tree.target(&url, probe.frame.is_empty(), i, &[]);
+        let target = tree.target(&url, top, i, &live);
         if target.origin != want.origin {
             return no(Reason::Page);
         }
@@ -406,7 +408,9 @@ impl Questions {
             return no(Reason::Page);
         };
         let tree = tree(&mut browser.window(context))?;
-        let candidates = tree.candidates(&url, want);
+        let live = live(&mut browser.window(context), &tree)?;
+        let top = context == window;
+        let candidates = tree.candidates(&url, top, &live, want);
         if candidates.len() > 8 {
             return no(Reason::Control);
         }
@@ -418,11 +422,10 @@ impl Questions {
                 found.push(i);
             }
         }
-        let Some(i) = tree.only(found, want) else {
+        let [i] = found[..] else {
             return no(Reason::Control);
         };
-        let checked = checked(&mut browser.window(context))?;
-        let target = tree.target(&url, context == window, i, &checked);
+        let target = tree.target(&url, top, i, &live);
         if target.origin != want.origin {
             return no(Reason::Page);
         }
@@ -434,7 +437,7 @@ impl Questions {
         };
         // The point stands for nothing. The click goes to the element.
         let area = Area([32768, 32768, 1, 1]);
-        Ok((hit(probe.id, MIDDLE, area, target), Some(control)))
+        Ok((hit(probe.id, MIDDLE, area, target, &tree), Some(control)))
     }
 
     /// Input for a page that gave an answer.
@@ -538,20 +541,76 @@ impl Questions {
     }
 }
 
-fn checked(window: &mut Window<'_>) -> Result<Vec<String>> {
-    Ok(locate(window, css(":checked"), Some(0), None)?
+/// What the fields hold that may be read, and how large the frames are. The
+/// page itself says so. It can only keep its own controls from matching.
+const LIVE: &str = r#"(wanted, ...all) => JSON.stringify(all.map((e, i) => {
+    const { width, height } = e.getBoundingClientRect();
+    const size = getComputedStyle(e).visibility === "hidden" ? [0, 0] : [width, height];
+    if (wanted[i] === "size") return size;
+    const value = e.localName === "select"
+        ? (e.options[e.selectedIndex]?.textContent ?? "").trim()
+        : /^(?:input|textarea)$/.test(e.localName) ? String(e.value ?? "") : e.textContent.trim();
+    const written = e.localName === "input" ? (e.getAttribute("value") ?? "") : "";
+    return [...size, wanted[i] === "value" || value === written ? value : null];
+}).concat([[innerWidth, innerHeight]]))"#;
+
+fn live(window: &mut Window<'_>, tree: &native::Tree) -> Result<native::Live> {
+    let mut live = native::Live {
+        checked: locate(window, css(":checked"), Some(0), None)?
+            .iter()
+            .map(shared)
+            .collect(),
+        ..native::Live::default()
+    };
+    let asked = tree.living();
+    if asked.len() > 2000 {
+        return Ok(live);
+    }
+    let wanted = asked
         .iter()
-        .map(shared)
-        .collect())
+        .map(|(_, wanted)| match wanted {
+            native::Wanted::Size => "size",
+            native::Wanted::Value => "value",
+            native::Wanted::Written => "written",
+        })
+        .collect::<Vec<_>>();
+    let elements = asked.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>();
+    let said = allow(window.ask_page(LIVE, &wanted, &elements))?;
+    let mut said = said
+        .as_ref()
+        .and_then(Value::as_str)
+        .and_then(|said| serde_json::from_str::<Vec<Value>>(said).ok())
+        .filter(|said| said.len() == asked.len() + 1)
+        .unwrap_or_default();
+    let pair = |value: &Value| {
+        let side = |i: usize| value.get(i).and_then(Value::as_f64);
+        side(0).zip(side(1))
+    };
+    live.window = said
+        .pop()
+        .as_ref()
+        .and_then(pair)
+        .unwrap_or((f64::MAX, f64::MAX));
+    for ((id, _), value) in asked.iter().zip(said) {
+        if let Some(size) = pair(&value) {
+            live.sizes.insert(id.clone(), size);
+        }
+        if let Some(value) = value.get(2) {
+            live.values
+                .insert(id.clone(), value.as_str().map(str::to_owned));
+        }
+    }
+    Ok(live)
 }
 
-fn hit(id: NonZeroU32, at: Point, area: Area, target: Target) -> Reply {
+fn hit(id: NonZeroU32, at: Point, area: Area, target: Target, tree: &native::Tree) -> Reply {
     Reply::Hit {
         id,
         result: Ok(Sample {
             at,
             area,
             target,
+            page: tree.mark(),
             ..Sample::default()
         }),
     }

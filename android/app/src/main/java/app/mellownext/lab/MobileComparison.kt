@@ -470,7 +470,8 @@ internal class MobileComparison(
                     event.keyCode == KeyEvent.KEYCODE_V && event.isCtrlPressed
             val letter = event.unicodeChar != 0 && !event.isCtrlPressed
             val text = down && !enter && (paste || letter)
-            input.typed(i, ticket, enter && down, presses, down, text)
+            val moves = event.hasNoModifiers() && event.keyCode in MOVING
+            input.typed(i, ComparisonKey(ticket, enter && down, presses, down, text, moves))
         }
 
     /** The on-screen keyboard talks to the leading page by itself. */
@@ -652,5 +653,21 @@ internal class MobileComparison(
 
     private companion object {
         const val MAX_KEYS = 256
+
+        /** Tab, Escape, Space and everything that scrolls or moves a cursor. */
+        val MOVING =
+            setOf(
+                KeyEvent.KEYCODE_TAB,
+                KeyEvent.KEYCODE_ESCAPE,
+                KeyEvent.KEYCODE_SPACE,
+                KeyEvent.KEYCODE_PAGE_UP,
+                KeyEvent.KEYCODE_PAGE_DOWN,
+                KeyEvent.KEYCODE_MOVE_HOME,
+                KeyEvent.KEYCODE_MOVE_END,
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_DOWN,
+            )
     }
 }

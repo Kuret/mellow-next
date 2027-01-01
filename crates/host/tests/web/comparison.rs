@@ -327,6 +327,7 @@ impl Group {
                     A::Key { text, code, .. } => !text.is_empty() && *code != 13,
                     _ => true,
                 },
+            moves: matches!(code, 9 | 27 | 32..=40),
             local: false,
         };
         self.follow.acted(self.now());

@@ -1,179 +1,16 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const evaluate = new Function(
-  "document",
-  "probe",
-  "guide",
-  "memory",
-  "return JSON.stringify((" +
-    fs.readFileSync(
-      path.resolve(__dirname, "../../crates/compare/src/target.js"),
-      "utf8",
-    ) +
-    ")(document,probe,guide,memory));",
-);
-
-// Enough of a document to lay out boxes, hit-test them and match the fixed
-// selectors. The engine tests cover the same routine in real browsers.
-class Element {
-  constructor(tag, attrs = {}, children = [], box) {
-    this.localName = tag;
-    this.attrs = attrs;
-    this.children = children.filter((c) => typeof c !== "string");
-    this.ownText = children.filter((c) => typeof c === "string").join(" ");
-    this.box = box;
-    this.style = {};
-    this.checked = this.indeterminate = false;
-    this.scrollTop = this.scrollLeft = 0;
-    this.scrollHeight = this.clientHeight = 100;
-    this.scrollWidth = this.clientWidth = 100;
-    for (const child of this.children) child.parentElement = this;
-  }
-  get id() {
-    return this.attrs.id ?? "";
-  }
-  get type() {
-    return this.attrs.type ?? (this.localName === "button" ? "submit" : "text");
-  }
-  get href() {
-    return new URL(this.attrs.href, "https://site.test/").href;
-  }
-  get form() {
-    return this.closest("form");
-  }
-  get textContent() {
-    return [this.ownText, ...this.children.map((c) => c.textContent)].join(" ");
-  }
-  get isContentEditable() {
-    return "contenteditable" in this.attrs;
-  }
-  get previousElementSibling() {
-    const all = this.parentElement?.children ?? this.tree?.children ?? [];
-    return all[all.indexOf(this) - 1] ?? null;
-  }
-  getAttribute(name) {
-    return this.attrs[name] ?? null;
-  }
-  hasAttribute(name) {
-    return name in this.attrs;
-  }
-  getRootNode() {
-    let e = this;
-    while (e.parentElement) e = e.parentElement;
-    return e.tree ?? e.page;
-  }
-  *all() {
-    for (const child of this.children) {
-      yield child;
-      yield* child.all();
-    }
-  }
-  matches(list) {
-    return list.split(",").some((one) => {
-      const parts = one
-        .trim()
-        .match(/^[\w-]+|\[[^\]]+\]|:not\([^)]*\)+|:disabled|\*/g);
-      return (parts ?? []).every((part) => {
-        if (part === "*") return true;
-        if (part === ":disabled") return "disabled" in this.attrs;
-        if (part.startsWith(":not(")) return !this.matches(part.slice(5, -1));
-        if (!part.startsWith("[")) return this.localName === part;
-        const [name, value] = part.slice(1, -1).split("=");
-        return value === undefined
-          ? name in this.attrs
-          : this.attrs[name] === value.replace(/['"]/g, "");
-      });
-    });
-  }
-  closest(selector) {
-    for (let e = this; e; e = e.parentElement) if (e.matches(selector)) return e;
-    return null;
-  }
-  querySelectorAll(selector) {
-    return [...this.all()].filter((e) => e.matches(selector));
-  }
-  querySelector(selector) {
-    return this.querySelectorAll(selector)[0] ?? null;
-  }
-  getBoundingClientRect() {
-    const [left, top, width, height] = this.box ?? [0, 0, 1000, 1000];
-    return { left, top, width, height };
-  }
-  attachShadow(...children) {
-    const tree = {
-      host: this,
-      children,
-      querySelectorAll: (s) =>
-        children.flatMap((c) => [c, ...c.all()]).filter((e) => e.matches(s)),
-      getElementById: (id) =>
-        tree.querySelectorAll("*").find((e) => e.id === id) ?? null,
-      elementFromPoint: (x, y) => under(tree.querySelectorAll("*"), x, y),
-    };
-    for (const child of children) child.tree = tree;
-    this.shadowRoot = tree;
-    return this;
-  }
-  focus() {
-    this.getRootNode().activeElement = this;
-  }
-}
-const under = (all, x, y) =>
-  all.findLast((e) => {
-    const r = e.getBoundingClientRect();
-    return (
-      e.box && x >= r.left && x < r.left + r.width && y >= r.top && y < r.top + r.height
-    );
-  }) ?? null;
-const h = (tag, attrs, ...children) => new Element(tag, attrs, children);
-const at = (box, element) => Object.assign(element, { box });
-
-function page(children, { url = "https://site.test/", parent, size = 1000 } = {}) {
-  const body = at([0, 0, size, size], h("body", {}, ...children));
-  const html = at([0, 0, size, size], h("html", {}, body));
-  const view = {
-    innerWidth: size,
-    innerHeight: size,
-    origin: new URL(url).origin,
-    location: new URL(url),
-    length: 0,
-    getComputedStyle: (e) => ({ cursor: "auto", visibility: "visible", ...e.style }),
-  };
-  view.parent = parent ?? view;
-  const doc = {
-    URL: url,
-    defaultView: view,
-    documentElement: html,
-    scrollingElement: html,
-    body,
-    activeElement: body,
-    querySelectorAll: (s) => html.querySelectorAll(s),
-    getElementById: (id) => [...html.all()].find((e) => e.id === id) ?? null,
-    elementFromPoint: (x, y) => under([html, ...html.all()], x, y),
-  };
-  html.page = doc;
-  const memory = { frames: true };
-  const ask = (purpose, x, y, expected = null) => {
-    const raw = evaluate(doc, {
-      id: 4,
-      at: { x: Math.round((65535 * x) / size), y: Math.round((65535 * y) / size) },
-      purpose,
-      expected,
-    }, undefined, memory);
-    return JSON.parse(raw);
-  };
-  const hit = (...args) => ask(...args)?.result;
-  return { doc, view, ask, hit, memory };
-}
+const { Element, at, evaluate, h, page } = require("./comparison-page.js");
 const press = (a, b, x, y) => b.hit("Press", 1, 1, a.hit("Press", x, y).Ok.target);
+// Something to read around a control, as on any real page.
+const box = (...children) => h("section", {}, "Everything for your next trip", ...children);
 const near = (value, pixels) => Math.abs((value * 1000) / 65535 - pixels) < 1;
 
 test("a moved button is found by what it says, without any of it in the reply", () => {
-  const a = page([at([100, 100, 200, 50], h("button", { id: "cart" }, "Open basket"))]);
+  const a = page([box(at([100, 100, 200, 50], h("button", { id: "cart" }, "Open basket")))]);
   const b = page([
     at([0, 0, 90, 90], h("button", { id: "menu" }, "Menu")),
-    at([500, 700, 200, 50], h("button", { id: "cart" }, "Open basket")),
+    box(at([500, 700, 200, 50], h("button", { id: "cart" }, "Open basket"))),
   ]);
   const source = a.hit("Press", 150, 110).Ok;
   const found = b.hit("Press", 1, 1, source.target).Ok;
@@ -186,11 +23,12 @@ test("the same id on a button that says something else is another button", () =>
   const b = page([at([0, 0, 90, 90], h("button", { id: "ok" }, "Reject"))]);
   assert.equal(press(a, b, 5, 5).Err, "Control");
   // Two of them, and the other one says it.
-  const c = page([
-    at([0, 0, 90, 90], h("button", { id: "ok" }, "Reject")),
-    at([300, 0, 90, 90], h("button", { id: "yes" }, "Allow")),
-  ]);
-  assert.ok(near(press(a, c, 5, 5).Ok.at.x, 305));
+  const both = (left, id) => box(
+    at([left ? 300 : 0, 0, 90, 90], h("button", { id }, "Allow")),
+    at([left ? 0 : 300, 0, 90, 90], h("button", { id: "ok" }, "Reject")),
+  );
+  const c = page([both(300, "yes")]);
+  assert.ok(near(press(page([both(0, "ok")]), c, 5, 5).Ok.at.x, 305));
 });
 
 test("a name counts with its digits, but not with its case", () => {
@@ -229,17 +67,17 @@ test("rows that read the same are never told apart by their order", () => {
   const source = a.hit("Press", 510, 110).Ok.target;
   assert.ok(source.flags & TWIN);
   assert.equal(list(["", "", ""]).hit("Press", 1, 1, source).Err, "Control");
-  // Their ids can.
+  // Frameworks number their ids by position. Those say nothing either.
   const named = list(["d-1", "d-2"]).hit("Press", 510, 110).Ok.target;
-  assert.equal(named.flags & TWIN, 0);
-  assert.ok(Math.abs(y(list(["d-2", "d-1"]).hit("Press", 1, 1, named)) - 10) <= 1);
-  assert.equal(list(["d-1", "d-3"]).hit("Press", 1, 1, named).Err, "Control");
+  assert.ok(named.flags & TWIN);
+  for (const ids of [["d-1", "d-2"], ["d-2", "d-1"], ["d-1", "d-3"]])
+    assert.equal(list(ids).hit("Press", 1, 1, named).Err, "Control");
 });
 
 test("a link only matches a link to the same address", () => {
   const link = (href) => h("a", { href }, "Open");
   const list = (...hrefs) =>
-    page([h("ul", {}, ...hrefs.map((href, i) => h("li", {}, at([500, i * 100, 80, 40], link(href)))))]);
+    page([h("ul", {}, ...hrefs.map((href, i) => h("li", {}, "Order of May", at([500, i * 100, 80, 40], link(href)))))]);
   const a = list("/orders/1", "/orders/2").hit("Press", 510, 10).Ok.target;
   assert.ok(Math.abs(y(list("/orders/2", "/orders/1?utm_source=x").hit("Press", 1, 1, a)) - 110) <= 1);
   assert.equal(list("/orders/2").hit("Press", 1, 1, a).Err, "Control");
@@ -652,6 +490,177 @@ test("the sample goes into the matching empty field once", () => {
   assert.deepEqual(b.field.events, [["beforeinput", "Café 42"], ["input", "Café 42"]]);
 });
 
+// The three rules, each tried on a family of pages instead of on one case.
+const TWIN = 64, ORDINARY = 256, UNKNOWN = 512;
+
+test("a control only matches where everything around it reads the same", () => {
+  const img = (attrs) => h("img", attrs);
+  const field = (value, attrs = {}) =>
+    Object.assign(h("input", { "aria-label": "Title", value, ...attrs }), { value });
+  const choice = (checked) =>
+    Object.assign(h("input", { type: "checkbox", "aria-label": "Gift" }), { checked });
+  const list = (...options) =>
+    Object.assign(h("select", { "aria-label": "Size" }), {
+      options: options.map((textContent) => ({ textContent })), selectedIndex: 0,
+    });
+  // What tells one item from another, and the same item on another visit.
+  const family = {
+    text: [["Beta"], ["  BETA\n "], ["Gamma"]],
+    digits: [["Order 12"], ["Order 12"], ["Order 120"]],
+    "long text": [["Beta " + "x ".repeat(900)], ["Beta " + "x ".repeat(900)], ["Gamma " + "x ".repeat(900)]],
+    "text in an element": [[h("b", {}, "Beta")], [h("b", {}, "Beta")], [h("b", {}, "Gamma")]],
+    "picture name": [[img({ alt: "Beta", src: "/a.png" })], [img({ alt: "Beta", src: "/a.png?w=90" })], [img({ alt: "Gamma", src: "/a.png" })]],
+    "picture address": [[img({ src: "/beta.png" })], [img({ "data-src": "/beta.png", src: "data:," })], [img({ src: "/gamma.png" })]],
+    "picture by number": [[img({ src: "/p?id=1&w=90" })], [img({ src: "/p?w=200&id=1" })], [img({ src: "/p?id=2&w=90" })]],
+    background: [
+      [h("i", { style: "background-image:url(/b.png)" })],
+      [h("i", { style: "color:red;background:url('/b.png')" })],
+      [h("i", { style: "background-image:url(/g.png)" })],
+    ],
+    "input value": [[field("Beta")], [field("Beta")], [field("Gamma")]],
+    "nameless input": [[field("Beta", { "aria-label": "" })], [field("Beta", { "aria-label": "" })], [field("Gamma", { "aria-label": "" })]],
+    "hidden number": [["Item", h("input", { type: "hidden", value: "51" })], ["Item", h("input", { type: "hidden", value: "51" }), h("input", { type: "hidden", value: "r4nd0m-t0k3n" })], ["Item", h("input", { type: "hidden", value: "52" })]],
+    "checked box": [["Item", choice(true)], ["Item", choice(true)], ["Item", choice(false)]],
+    "chosen option": [["Item", list("Small")], ["Item", list("Small", "Large")], ["Item", list("Large")]],
+    "link address": [["Item", h("a", { href: "/o/1?s=abc" }, "View")], ["Item", h("a", { href: "/o/1?s=xyz&utm_source=a" }, "View")], ["Item", h("a", { href: "/o/2?s=abc" }, "View")]],
+    "link with a number": [["Item", h("a", { href: "/o?id=1" }, "View")], ["Item", h("a", { href: "/o?id=1" }, "View")], ["Item", h("a", { href: "/o?id=2" }, "View")]],
+    "name of a group": [[h("div", { "aria-label": "Beta" })], [h("div", { "aria-label": "Beta" })], [h("div", { "aria-label": "Gamma" })]],
+    "shadow tree": [[h("my-name", {}).attachShadow(h("b", {}, "Beta"))], [h("my-name", {}).attachShadow(h("b", {}, "Beta"))], [h("my-name", {}).attachShadow(h("b", {}, "Gamma"))]],
+  };
+  const controls = {
+    button: (i) => h("button", { id: "menu-button-" + i }, "Delete"),
+    link: (i) => h("a", { href: "#", id: "a" + i }, "Delete"),
+    role: (i) => h("span", { role: "button", "data-testid": "row-" + i }, "Delete"),
+    "plain text": () => h("div", {}, "Delete"),
+    icon: () => h("button", {}, h("svg", {}, h("path", { d: "M1 2h3" }))),
+  };
+  const place = {
+    "a card": (...c) => h("div", {}, ...c),
+    "a list item": (...c) => h("ul", {}, h("li", {}, ...c)),
+    "a table row": (...c) => h("table", {}, h("tr", {}, h("td", {}, c[0]), h("td", {}, ...c.slice(1)))),
+    "a form": (...c) => h("form", {}, ...c),
+    "the page": null,
+  };
+  const spot = (top, el) => at([0, top, 90, 30], el);
+  let cases = 0;
+  for (const [kind, make] of Object.entries(controls))
+    for (const [where, wrap] of Object.entries(place))
+      for (const what of Object.keys(family)) {
+        const name = `${what}, ${kind} in ${where}`;
+        // Each page gets elements of its own.
+        const copy = (e) => (typeof e === "string" ? e : clone(e));
+        const item = (n, i) => {
+          const inner = [...family[what][n].map(copy), spot(i * 100, make(i))];
+          return wrap ? [wrap(...inner)] : inner;
+        };
+        const lead = page([h("main", {}, ...item(0, 0))]);
+        const source = lead.hit("Press", 5, 5).Ok?.target;
+        assert.ok(source, name);
+        const same = page([h("main", {}, ...item(1, 3))]).hit("Press", 1, 1, source);
+        assert.ok(same.Ok, `${name}: ${JSON.stringify(same)}`);
+        assert.equal(page([h("main", {}, ...item(2, 0))]).hit("Press", 1, 1, source).Err, "Control", name);
+        cases++;
+        // In a list with the other one, only the right one gets it.
+        if (!wrap || where === "a form") continue;
+        const pair = page([h("main", {}, ...item(2, 0), ...item(0, 1))]);
+        const beta = pair.hit("Press", 5, 105).Ok.target;
+        assert.equal(beta.flags & TWIN, 0, name);
+        assert.equal(page([h("main", {}, ...item(2, 0))]).hit("Press", 1, 1, beta).Err, "Control", name);
+        const turned = page([h("main", {}, ...item(1, 0), ...item(2, 1))]).hit("Press", 1, 1, beta);
+        assert.ok(turned.Ok && y(turned) < 90, name);
+        cases += 2;
+      }
+  assert.ok(cases > 800, String(cases));
+});
+// A copy with everything that a test set on the original.
+function clone(e) {
+  const to = new Element(
+    e.localName,
+    { ...e.attrs },
+    e.childNodes.map((c) => (c.nodeType === 3 ? c.data : clone(c))),
+    e.box,
+  );
+  for (const key of ["value", "checked", "options", "selectedIndex", "style"])
+    if (Object.hasOwn(e, key)) to[key] = e[key];
+  if (e.shadowRoot) to.attachShadow(...e.shadowRoot.children.map(clone));
+  return to;
+}
+
+test("the heading above a control and the page in its frame count as well", () => {
+  const steps = {
+    heading: (n) => [h("h2", {}, "Step " + n)],
+    "heading further out": (n) => [h("header", {}, h("div", {}, h("h1", {}, "Step " + n))), h("p", {}, "Fill this in, please. It is short.")],
+    "role heading": (n) => [h("div", { role: "heading" }, "Step " + n)],
+    legend: (n) => [h("legend", {}, "Step " + n)],
+  };
+  const next = (children, at_ = 0) => [
+    ...children,
+    h("div", {}, "All fields are required, so fill in every one.", at([0, at_, 90, 30], h("button", {}, "Next"))),
+  ];
+  for (const [name, make] of Object.entries(steps)) {
+    const source = page([h("main", {}, ...next(make(2)))]).hit("Press", 5, 5).Ok.target;
+    assert.ok(page([h("main", {}, ...next(make(2), 300))]).hit("Press", 1, 1, source).Ok, name);
+    assert.equal(page([h("main", {}, ...next(make(1)))]).hit("Press", 1, 1, source).Err, "Control", name);
+    // A heading that comes after the button belongs to something else.
+    const more = h("h2", {}, "Questions about step 1");
+    assert.ok(page([h("main", {}, ...next(make(2)), more)]).hit("Press", 1, 1, source).Ok, name);
+  }
+  // A bar that sticks to the window says nothing by itself. The page does.
+  const sticky = (n) => page([
+    h("main", {}, h("h2", {}, "Step " + n)),
+    Object.assign(h("div", {}, at([0, 0, 90, 30], h("button", {}, "Next"))), { style: { position: "fixed" } }),
+  ]);
+  const source = sticky(2).hit("Press", 5, 5).Ok.target;
+  assert.ok(sticky(2).hit("Press", 1, 1, source).Ok);
+  assert.equal(sticky(1).hit("Press", 1, 1, source).Err, "Control");
+  // A dialog has a name of its own. The page behind it doesn't matter.
+  const dialog = (name, behind) => page([
+    h("h1", {}, behind),
+    h("div", { role: "dialog", "aria-label": name }, "Are you sure about this one?", at([0, 0, 90, 30], h("button", {}, "Yes"))),
+  ]);
+  const yes = dialog("Archive", "Inbox").hit("Press", 5, 5).Ok.target;
+  assert.ok(dialog("Archive", "Inbox (2)").hit("Press", 1, 1, yes).Ok);
+  assert.equal(dialog("Delete", "Inbox").hit("Press", 1, 1, yes).Err, "Control");
+
+  // Inside a frame the app sees no address, so the page compares it.
+  const framed = (url, id) => page(
+    [h("div", { id }, "Everything for your next trip", at([0, 0, 90, 30], h("button", {}, "Delete order")))],
+    { url, parent: {} },
+  );
+  const first = framed("https://a.test/orders/1").hit("Press", 5, 5).Ok.target;
+  for (const url of ["/orders/2", "/orders/1?step=2", "/"])
+    assert.equal(framed("https://a.test" + url).hit("Press", 1, 1, first).Err, "Control", url);
+  assert.ok(framed("https://a.test/orders/1?utm_source=x").hit("Press", 1, 1, first).Ok);
+  // The address of a consent page holds the visit.
+  const cookies = framed("https://a.test/cmp?visit=1", "cookie-wall").hit("Press", 5, 5).Ok.target;
+  assert.ok(framed("https://a.test/cmp?visit=2", "cookie-wall").hit("Press", 1, 1, cookies).Ok);
+  assert.equal(framed("https://a.test/cmp?visit=2", "orders").hit("Press", 1, 1, { ...cookies, flags: 0 }).Err, "Control");
+});
+
+test("the rest of the page may differ once something beside a control says what it is", () => {
+  const make = (beside, elsewhere) => page([h("main", {},
+    h("div", {}, h("span", {}, beside), at([0, 0, 90, 30], h("button", {}, "Dim"))),
+    h("p", {}, elsewhere))]);
+  const source = make("Lamp", "3 visitors").hit("Press", 5, 5).Ok.target;
+  assert.ok(make("Lamp", "9 visitors").hit("Press", 1, 1, source).Ok);
+  assert.equal(make("Fan", "3 visitors").hit("Press", 1, 1, source).Err, "Control");
+  // With nothing beside it, the page is all there is to go by.
+  const bare = make("", "3 visitors").hit("Press", 5, 5).Ok.target;
+  assert.ok(make("", "3 visitors").hit("Press", 1, 1, bare).Ok);
+  assert.equal(make("", "9 visitors").hit("Press", 1, 1, bare).Err, "Control");
+});
+
+test("a picture that still has to load doesn't keep a pane out", () => {
+  const banner = (img, text = "We and our partners use cookies for this.") =>
+    page([h("div", {}, img && h("img", img), text, at([0, 0, 90, 30], h("button", {}, "Accept")))].filter(Boolean));
+  const loaded = banner({ src: "/logo.png" }).hit("Press", 5, 5).Ok.target;
+  for (const attrs of [{ src: "data:image/gif;base64,R0lGOD" }, {}, { src: "blob:https://site.test/1" }])
+    assert.ok(banner(attrs).hit("Press", 1, 1, loaded).Ok, JSON.stringify(attrs));
+  // With too little text, the picture is all there is to go by.
+  const bare = banner({ src: "/beta.png" }, "Item").hit("Press", 5, 5).Ok.target;
+  assert.equal(banner({}, "Item").hit("Press", 1, 1, bare).Err, "Control");
+});
+
 test("the name of a site never makes its buttons cookie choices", () => {
   const CONSENT = 4;
   for (const host of ["insomniacookies.test", "privacytools.test", "consent.test"]) {
@@ -661,4 +670,217 @@ test("the name of a site never makes its buttons cookie choices", () => {
     assert.equal(flags(), 0, host);
     assert.ok(flags({}), host);
   }
+});
+
+test("a button waits for the user when anything private could be around it", () => {
+  const input = (attrs, box) => at(box ?? [0, 300, 200, 30], h("input", attrs));
+  const frame = (attrs, size = [300, 60]) => at([0, 300, ...size], h("iframe", attrs));
+  const risks = {
+    password: () => input({ type: "password" }),
+    "named password": () => input({ name: "txtPass" }),
+    "card number": () => input({ "aria-label": "Card number" }),
+    "one-time code": () => input({ placeholder: "Enter the code we sent you" }),
+    "card frame by title": () => frame({ title: "Secure card payment input frame", src: "https://js.test/v3" }),
+    "card frame by host": () => frame({ src: "https://js.stripe.com/v3/x" }),
+    "card frame by name": () => frame({ name: "pay-iframe", src: "https://x.test/" }),
+    "field of a stranger": () => frame({ src: "https://x.test/f" }),
+    "closed component": () => at([0, 300, 200, 40], h("my-field", {})),
+  };
+  const press = {
+    button: () => h("button", {}, "Continue"),
+    "plain button": () => h("button", { type: "button" }, "Continue"),
+    submit: () => h("input", { type: "submit", value: "Continue" }),
+    role: () => h("div", { role: "button" }, "Continue"),
+    script: () => h("div", { onclick: "go()" }, h("span", {}, "Continue")),
+    link: () => h("a", { href: "#" }, "Continue"),
+    "link on the page": () => h("a", { href: "#next" }, "Continue"),
+  };
+  const remember = () => h("label", {}, h("input", { type: "checkbox" }), "Remember me");
+  const user = () => input({ "aria-label": "E-mail" }, [0, 200, 200, 30]);
+  const search = () => h("header", {}, input({ type: "search", name: "q" }, [0, 100, 200, 30]), h("a", { href: "/login" }, "Sign in"));
+  const layout = {
+    "one form": (r, b) => [h("form", {}, user(), r, b)],
+    "one box": (r, b) => [h("div", {}, user(), r, b)],
+    "button beside a checkbox": (r, b) => [h("div", {}, user(), r, h("div", {}, remember(), b))],
+    "fields and buttons apart": (r, b) => [h("section", {}, h("div", {}, h("p", {}, r)), h("div", {}, h("p", {}, b)))],
+    "button outside the form": (r, b) => [h("div", {}, h("form", {}, user(), r), b)],
+    "form around the button only": (r, b) => [h("div", {}, r, h("form", {}, b))],
+    "directly in the page": (r, b) => [r, b],
+    "in the main part": (r, b) => [search(), h("main", {}, h("h1", {}, "Last step"), r, h("div", {}, b))],
+    "in a shadow tree": (r, b) => [at([0, 0, 600, 600], h("my-app", {})).attachShadow(h("div", {}, r, b))],
+  };
+  const guard = (children, purpose = "Press") => {
+    const p = page(children);
+    const { flags } = p.hit(purpose, 5, 5).Ok.target;
+    return flags & GUARD;
+  };
+  const spot = (el) => at([0, 0, 90, 30], el);
+  let cases = 0;
+  for (const [risk, r] of Object.entries(risks))
+    for (const [kind, b] of Object.entries(press))
+      for (const [where, put] of Object.entries(layout)) {
+        const button = b();
+        assert.ok(guard(put(r(), spot(button))), `${risk}, ${kind}, ${where}`);
+        const other = b();
+        const p = page(put(r(), spot(other)));
+        p.doc.activeElement = other;
+        if (!other.shadowRoot && where !== "in a shadow tree")
+          assert.ok(p.hit("Keyboard", 5, 5).Ok.target.flags & GUARD, `${risk}, ${kind}, ${where} by key`);
+        cases++;
+      }
+  assert.equal(cases, 9 * 7 * 9);
+
+  // A saved card leaves nothing to fill in. The words on the button do it.
+  for (const text of [
+    "Pay", "Pay € 12", "Place order", "Buy now", "Sign in", "Log in", "Confirm", "Order",
+    "Betalen", "Bestelling plaatsen", "Inloggen", "Bevestigen", "Jetzt kaufen", "Anmelden",
+    "Bestätigen", "Payer", "Se connecter", "Commander", "Pagar", "Iniciar sesión", "Comprar",
+    "Accedi", "Zaloguj się", "Zapłać", "Logga in", "Giriş yap", "Войти", "Оплатить заказ",
+    "登录", "支付", "ログイン", "購入する", "로그인", "결제하기",
+  ])
+    for (const [kind, b] of Object.entries(press)) {
+      const button = b();
+      if (kind === "submit") button.attrs.value = button.value = text;
+      else button.childNodes = [{ nodeType: 3, data: text }];
+      assert.ok(guard([h("main", {}, "Visa 1234", spot(button))]), `${text}, ${kind}`);
+    }
+});
+
+test("search, filters, menus and cookie choices never wait", () => {
+  const spot = (el) => at([0, 0, 90, 30], el);
+  const field = (attrs) => at([0, 200, 200, 30], h("input", attrs));
+  const button = (text, attrs = {}) => spot(h("button", attrs, text));
+  const ad = () => at([0, 400, 728, 90], h("iframe", { src: "https://ads.test/1", title: "Advertisement" }));
+  const tall = () => at([0, 400, 300, 600], h("iframe", { src: "https://ads.test/2" }));
+  const hidden = () => Object.assign(h("div", {}, at([0, 0, 0, 0], h("input", { type: "password" })), at([0, 0, 0, 0], h("iframe", { src: "https://js.stripe.com/v3" }))));
+  const bar = (...c) => h("header", {}, ...c, h("button", {}, "Log in"));
+  for (const [name, children] of Object.entries({
+    search: [h("form", {}, field({ type: "search" }), button("Search"))],
+    "search in a bar": [bar(field({ name: "q" }), button("Search"))],
+    filters: [h("form", {}, h("h2", {}, "Filter orders"), h("label", {}, h("input", { type: "checkbox" }), "Blue"), h("select", { "aria-label": "Sort order" }), button("Apply"))],
+    newsletter: [h("div", {}, field({ type: "email", name: "email" }), button("Subscribe"))],
+    menu: [bar(field({ name: "q" })), h("main", {}, "Text", button("Menu"))],
+    "more beside advertisements": [bar(), h("main", {}, h("div", {}, h("ul", {}, h("li", {}, "News")), button("Load more")), ad(), tall())],
+    "page with a closed sign-in": [hidden(), h("main", {}, h("p", {}, "News"), button("Load more"))],
+    "cookie banner on a sign-in page": [h("form", {}, field({ type: "password" })), h("div", { id: "cookie-banner" }, "We use cookies", button("Confirm my choices"))],
+    "order in another sense": [h("main", {}, button("Orders")), h("p", {}, "Sort order")],
+    component: [h("div", {}, h("fancy-icon", {}), h("fancy-text", {}, "Hello"), button("Next slide"))],
+  })) {
+    assert.equal(page(children).hit("Press", 5, 5).Ok.target.flags & (GUARD | SECRET), 0, name);
+  }
+});
+
+test("text only goes into a field that is known to be ordinary", () => {
+  const flags = (field, setup) => {
+    const p = page([at([0, 0, 90, 30], field)]);
+    setup?.(p, field);
+    p.doc.activeElement = field;
+    return p.hit("Keyboard", 5, 5).Ok.target.flags & (SECRET | ORDINARY | UNKNOWN);
+  };
+  const input = (attrs) => h("input", attrs);
+  for (const attrs of [
+    { type: "search" }, { name: "q" }, { name: "email" }, { type: "tel", autocomplete: "tel" },
+    { "aria-label": "First name" }, { placeholder: "City" }, { name: "post_code" }, { name: "zipcode" },
+    { name: "promo-code" }, { "aria-label": "Kortingscode" }, { type: "number", name: "quantity" },
+    { type: "date", name: "arrival" }, { type: "checkbox" }, { type: "range" }, { name: "keywords" }, { name: "compass" },
+  ])
+    assert.equal(flags(input(attrs)), ORDINARY, JSON.stringify(attrs));
+  assert.equal(flags(h("select", { "aria-label": "Sort by" })), ORDINARY);
+  assert.equal(flags(h("div", { contenteditable: "", "aria-label": "Message" })), ORDINARY);
+  // Nothing says what these are for.
+  for (const attrs of [{}, { name: "field1" }, { type: "tel", name: "f7" }, { id: ":r3:" }, { "aria-label": "Number" }, { name: "input_2" }])
+    assert.equal(flags(input(attrs)), UNKNOWN, JSON.stringify(attrs));
+  for (const name of ["month", "jaar", "", "select1"])
+    assert.equal(flags(h("select", { name })), UNKNOWN, name);
+  // And these are private by any of their names, whatever the markup.
+  const names = [
+    "wp-pass", "txtPass", "userpass", "cc", "exp", "expdate", "exp_month", "card_expiry_year", "api_key",
+    "Enter the code we sent you", "Recovery code", "Kodeord", "Şifre", "API key", "Code", "Kod", "Authenticator app",
+    "PIN", "Access token", "Kaartnummer", "Gültig bis", "セキュリティコード", "验证码",
+  ];
+  const ways = {
+    name: (n) => input({ name: n }),
+    id: (n) => input({ id: n, name: "field1" }),
+    "aria-label": (n) => input({ "aria-label": n }),
+    placeholder: (n) => input({ placeholder: n, name: "email" }),
+    title: (n) => input({ title: n }),
+    label: (n) => Object.assign(input({ name: "x" }), { labels: [h("label", {}, n)] }),
+    textarea: (n) => h("textarea", { name: n }),
+    select: (n) => h("select", { name: n }),
+    editor: (n) => h("div", { contenteditable: "", "aria-label": n }),
+  };
+  for (const n of names)
+    for (const [way, make] of Object.entries(ways)) assert.equal(flags(make(n)), SECRET, `${n} by ${way}`);
+
+  // Focus on something that can't have it means a closed tree holds it.
+  for (const tag of ["div", "section", "my-field"]) {
+    const host = h(tag, {});
+    const button = at([0, 100, 90, 30], h("button", {}, "Continue"));
+    const p = page([h("div", {}, at([0, 0, 200, 40], host), button)]);
+    p.doc.activeElement = host;
+    assert.ok(p.hit("Keyboard", 5, 5).Ok.target.flags & SECRET, tag);
+    // The button beside it waits from then on.
+    assert.ok(p.hit("Press", 5, 105).Ok.target.flags & GUARD, tag);
+  }
+  // In another pane the same field has to be known as well.
+  const a = page([at([0, 0, 90, 30], input({ "aria-label": "Note" }))]);
+  a.doc.activeElement = a.doc.body.children[0];
+  const source = a.hit("Keyboard", 0, 0).Ok.target;
+  const b = page([at([0, 0, 90, 30], input({ "aria-label": "Note", name: "otp" }))]);
+  assert.equal(b.hit("Keyboard", 0, 0, source).Err, "Sensitive");
+});
+
+test("a click on a block never lands on a control inside it", () => {
+  // The words "Male Female" and two options. In the other page the same spot
+  // in that block is on one of them.
+  const choice = (left, name) => at([left, 20, 60, 20], h("label", {}, h("input", { type: "radio" }), name));
+  const make = (left) =>
+    page([box(at([0, 0, 400, 60], h("div", { "data-testid": "kind" }, choice(left, "Male"), choice(left + 100, "Female"))))]);
+  const source = make(0).hit("Press", 220, 30).Ok.target;
+  assert.ok(source.flags & 128);
+  const found = make(200).hit("Press", 1, 1, source);
+  const x = (found.Ok?.at.x * 1000) / 65535;
+  assert.ok(!found.Ok || x < 200 || (x > 260 && x < 300) || x > 360, String(x));
+  // Filled from edge to edge, there is no spot left.
+  const full = page([box(at([0, 0, 400, 60], h("div", { "data-testid": "kind" },
+    at([0, 0, 200, 60], h("label", {}, h("input", { type: "radio" }), "Male")),
+    at([200, 0, 200, 60], h("label", {}, h("input", { type: "radio" }), "Female")))))]);
+  assert.ok(full.hit("Press", 1, 1, source).Err);
+  // A link with a button in it, where that button covers the spot.
+  const card = (left) => page([box(at([0, 0, 400, 60], h("a", { href: "/one" }, "One", at([left, 0, 200, 60], h("span", { role: "checkbox" }, "Save")))))]);
+  const link = card(200).hit("Press", 100, 30).Ok.target;
+  const there = card(0).hit("Press", 1, 1, link).Ok;
+  assert.ok((there.at.x * 1000) / 65535 > 199);
+});
+
+test("a button answers for everything that was filled in with it", () => {
+  const input = (name, value) => Object.assign(h("input", { name, "aria-label": name }), { value });
+  const list = (i) => Object.assign(h("select", { "aria-label": "Size" }), {
+    options: ["S", "L"].map((textContent) => ({ textContent })), selectedIndex: i,
+  });
+  const tick = (checked) => Object.assign(h("input", { type: "checkbox" }), { checked });
+  const spot = (el) => at([0, 0, 90, 30], el);
+  const near = () => h("p", {}, "You can still change all of this later on.");
+  const layouts = {
+    form: (fields) => h("form", {}, h("div", {}, ...fields), h("div", {}, near(), spot(h("button", {}, "Next")))),
+    "no form": (fields) => h("section", {}, h("div", {}, ...fields), h("div", {}, near(), spot(h("button", {}, "Next")))),
+    script: (fields) => h("section", {}, h("div", {}, ...fields), h("div", {}, near(), spot(h("div", { onclick: "go()" }, "Next")))),
+    "link on the page": (fields) => h("form", {}, h("div", {}, ...fields), h("div", {}, near(), spot(h("a", { href: "#next" }, "Next")))),
+    "menu item": (fields) => h("form", {}, h("div", {}, ...fields), h("div", {}, near(), spot(h("span", { role: "menuitem" }, "Next")))),
+  };
+  const filled = {
+    "a name": [() => [input("city", "Delft")], () => [input("city", "")]],
+    "one of two": [() => [input("city", "Delft"), input("street", "A")], () => [input("city", "Delft"), input("street", "")]],
+    "a choice": [() => [input("city", ""), list(0)], () => [input("city", ""), list(1)]],
+    "a tick": [() => [input("city", ""), tick(true)], () => [input("city", ""), tick(false)]],
+    "an unknown field": [() => [input("field1", "x")], () => [input("field1", "x")]],
+  };
+  for (const [where, put] of Object.entries(layouts))
+    for (const [what, [mine, theirs]] of Object.entries(filled)) {
+      const source = page([h("main", {}, put(mine()))]).hit("Press", 5, 5).Ok.target;
+      const other = page([h("main", {}, put(theirs()))]).hit("Press", 1, 1, source);
+      assert.equal(other.Err, "Control", `${what}, ${where}`);
+      if (what === "an unknown field") continue;
+      assert.ok(page([h("main", {}, put(mine()))]).hit("Press", 1, 1, source).Ok, `${what}, ${where}`);
+    }
 });

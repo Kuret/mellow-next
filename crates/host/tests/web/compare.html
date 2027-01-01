@@ -4,7 +4,11 @@
 <title>Harbor</title>
 <style>
   body { margin: 0; background: #1470d0; overflow: hidden }
-  body > * { position: absolute; box-sizing: border-box }
+  body > *, nav > *, section > * { position: absolute; box-sizing: border-box }
+  nav, section { display: contents }
+  #find, #crate { left: 0; bottom: 0; width: 3vw; height: 4vh }
+  #crate { left: 4vw }
+  small { right: 0; bottom: 0; font-size: 1px }
   #next { top: 8vh; left: 8vw; width: 23vw; height: 14vh; }
   #rail { left: 10vw; top: 30vh; height: 12vh; width: 80vw; background: #aaa; touch-action: none }
   #list { left: 8vw; width: 84vw; top: 50vh; height: 30vh; overflow-y: scroll; background: #eee }
@@ -20,11 +24,11 @@
     #items { height: 330vh }
   }
 </style>
-<button id="next" type="button">View ship</button>
-<div id="rail"></div>
+<nav><small>All ships in the harbor today</small><input id="find" type="search"><button id="next" type="button">View ship</button></nav>
+<section><small>Drag along the rail to follow the coast</small><div id="rail"></div></section>
 <div id="list"><div id="items"></div></div>
 <form id="private"><input id="secret" type="password"></form>
-<button id="other" type="button">Remove</button>
+<section><small>What to do with the crates on deck</small><input id="crate" type="search"><button id="other" type="button">Remove</button></section>
 <form><button>Submit</button></form>
 <script>
   const next = document.getElementById("next");
