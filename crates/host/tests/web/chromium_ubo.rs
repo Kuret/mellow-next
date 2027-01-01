@@ -57,7 +57,7 @@ fn picker_rules_stay_in_one_partition() -> Result<()> {
 #[test]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
 fn stalled_restart_preserves_saved_data() -> Result<()> {
-    partitions::stalled_restart(mellow_sites::Engine::ChromiumUblock, launch)
+    partitions::stalled_restart(mellow_sites::Engine::Chromium, launch)
 }
 
 #[test]
@@ -190,45 +190,198 @@ fn chromium_dynamic_rule() -> Result<()> {
 #[ignore = "requires a separate CEF build with uBlock Origin"]
 fn comparison_blocks_on_first_load() -> Result<()> {
     check_ubo_blocking(|url, size| {
-        let host = mellow_host::compare_chromium_ubo(url.into(), size)?;
+        let host = mellow_host::compare_chromium(url.into(), size, false)?;
         assert!(!host.can_request_capture());
         assert!(!host.can_inspect());
         Ok(Tab { host, seen: vec![] })
     })?;
     let mut space = SiteData::default();
     check_ubo_blocking(|url, size| {
-        let host = space.compare("Chromium + uBO", url.into(), size)?;
+        let host = space.compare("Chromium", url.into(), size)?;
         assert!(!host.can_request_capture());
         assert!(!host.can_inspect());
         Ok(Tab { host, seen: vec![] })
     })
 }
 
+/// Before the two Chromium engines became one, a Space could keep its site
+/// data in a stock profile. The patched runtime opens the same folder and
+/// installs the extension there. The unused profile never changes.
 #[test]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
-fn stock_and_extension_tabs_have_distinct_live_profiles() -> Result<()> {
+fn a_stock_profile_keeps_its_sign_ins_and_gains_ublock() -> Result<()> {
+    const WRITE: &str = "Ready cookie local page index cache worker";
+    const SIGNED_IN: &str = "Ready cookie local - index cache worker";
+    let dir = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
     let site = Site::new(String::new())?;
     let size = Size::new(720, 460);
     let url = |route: &str| format!("{}/{route}", site.origin);
-    let stock = |profile: &mut SiteData| -> Result<Tab> {
-        let host = profile.chromium(
-            env::var("MELLOW_CEF_OSR")?.into(),
-            url("read-state"),
-            size,
-            true,
-        )?;
-        Ok(Tab { host, seen: vec![] })
-    };
-    let mut profile = SiteData::default();
-    let mut normal = stock(&mut profile)?;
-    normal.title("Ready guest - - - - -")?;
-    let mut extension = tab(&mut profile, &url("write-state"), size)?;
-    extension.title("Ready cookie local page index cache worker")?;
-    stock(&mut profile)?.title("Ready guest - - - - -")?;
-    tab(&mut profile, &url("read-state"), size)?
-        .title("Ready cookie local - index cache worker")?;
-    ensure!(normal.host.error().is_none() && extension.host.error().is_none());
+    let mut profile = SiteData::saved(store.clone());
+    let binary = env::var("MELLOW_CEF_OSR")?;
+    let host = profile.chromium(binary.into(), url("write-saved"), size, true)?;
+    assert!(!host.has_ublock());
+    Tab { host, seen: vec![] }.title(WRITE)?;
+    drop(profile.retire());
+    let root = store
+        .claim(mellow_sites::Engine::Chromium)?
+        .path()
+        .to_owned();
+    assert!(root.ends_with("chromium"));
+    // The other engine's folder, last used long before this one.
+    let former = root.with_file_name("chromium-ubo");
+    std::fs::create_dir(&former)?;
+    let record = former.join("Local State");
+    std::fs::write(&record, "unused")?;
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(90_000);
+    let times = std::fs::FileTimes::new().set_modified(long_ago);
+    std::fs::File::options()
+        .write(true)
+        .open(&record)?
+        .set_times(times)?;
+    #[cfg(unix)]
+    std::fs::File::open(&former)?.set_times(times)?;
+    #[cfg(unix)]
+    for _ in 0..2 {
+        profile = SiteData::saved(store.clone());
+        let mut page = tab(&mut profile, &url("read-state"), size)?;
+        page.title(SIGNED_IN)?;
+        assert!(page.host.has_ublock());
+        let origin = site.origin.replace("127.0.0.1", "rules.localhost");
+        tab(&mut profile, &format!("{origin}/protection"), size)?.title("blocked hidden")?;
+        drop(page);
+        drop(profile.retire());
+        assert_eq!(std::fs::read_dir(&former)?.count(), 1);
+        assert_eq!(std::fs::read_to_string(&record)?, "unused");
+    }
+    store.erase()?;
+    assert!(!root.exists() && !former.exists());
     Ok(())
+}
+
+fn on_disk(root: &std::path::Path, text: &[u8]) -> Result<bool> {
+    for entry in std::fs::read_dir(root)?.flatten() {
+        // Chromium replaces and removes its own files while this runs.
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            if on_disk(&entry.path(), text).unwrap_or(false) {
+                return Ok(true);
+            }
+        } else if kind.is_file()
+            && let Ok(bytes) = std::fs::read(entry.path())
+            && bytes.windows(text.len()).any(|part| part == text)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Chromium loads an unpacked extension only into a profile with a folder.
+/// Preview, a private comparison and a protected Space that keeps no site
+/// data stay in memory instead, in the same runtime with its own blocker.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn pages_that_must_stay_in_memory_leave_no_site_data_on_disk() -> Result<()> {
+    const WRITE: &str = "Ready cookie local page index cache worker";
+    let size = Size::new(720, 460);
+    let binary = || env::var("MELLOW_CEF_UBO").map(std::path::PathBuf::from);
+    let temporary = env::temp_dir().join(format!(
+        "mellow-next-{}",
+        rustix::process::geteuid().as_raw()
+    ));
+    let mut ordinary = SiteData::default();
+    let mut protected = SiteData::restricted(None);
+    // Each site has its own port, so a file names exactly one of them.
+    let mut pages = Vec::new();
+    for (name, ublock) in [
+        ("ordinary", true),
+        ("protected", false),
+        ("preview", false),
+        ("private comparison", false),
+    ] {
+        let site = Site::new(String::new())?;
+        let url = format!("{}/write-state", site.origin);
+        let host = match name {
+            "ordinary" => launch(&mut ordinary, url, size)?,
+            "protected" => launch(&mut protected, url, size)?,
+            "preview" => mellow_host::browse(binary()?, url, size, true)?,
+            _ => mellow_host::compare_chromium(url, size, true)?,
+        };
+        assert_eq!(host.has_ublock(), ublock, "{name}");
+        assert!(ublock || !host.can_inspect() && !host.can_request_capture());
+        let mut page = Tab { host, seen: vec![] };
+        page.title(WRITE)?;
+        pages.push((name, ublock, site, page));
+    }
+    let start = Instant::now();
+    let origin = pages[0].2.origin.clone();
+    // The ordinary page proves that this search can find site data.
+    while !on_disk(&temporary, origin.as_bytes())? {
+        ensure!(start.elapsed() < Duration::from_secs(45), "Nothing saved.");
+        thread::sleep(Duration::from_millis(250));
+    }
+    thread::sleep(Duration::from_secs(3));
+    for (name, ublock, site, page) in &pages {
+        ensure!(page.host.error().is_none(), "{name}");
+        let found = on_disk(&temporary, site.origin.as_bytes())?;
+        println!("{name}: uBlock Origin {ublock}, site data on disk {found}");
+        ensure!(found == *ublock, "{name}");
+    }
+    drop((pages, ordinary, protected));
+    ensure!(!on_disk(&temporary, origin.as_bytes())?);
+    Ok(())
+}
+
+/// The mode without the extension exists only for pages in memory. It must
+/// never open a Space's saved sign-ins without uBlock Origin.
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn a_saved_profile_never_opens_without_the_extension() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    partitions::rejected_store(store.clone(), |profile, url, size| {
+        profile.chromium(env::var("MELLOW_CEF_UBO")?.into(), url, size, true)
+    })?;
+    let lease = store.claim(mellow_sites::Engine::Chromium)?;
+    assert!(lease.path().read_dir()?.next().is_none());
+    Ok(())
+}
+
+/// Same runtime, other blocker. An ad request still never leaves.
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn preview_uses_the_built_in_blocker() -> Result<()> {
+    check_built_in_blocking(|url, size| {
+        let host = browse(env::var("MELLOW_CEF_UBO")?.into(), url.into(), size, true)?;
+        assert!(!host.has_ublock());
+        Ok(Tab { host, seen: vec![] })
+    })
+}
+
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn ordinary_isolated_and_protected_profiles() -> Result<()> {
+    partitions::ordinary_and_two_isolated_profiles(|profile, url, size| {
+        let host = launch(profile, url, size)?;
+        assert!(host.has_ublock());
+        Ok(host)
+    })
+}
+
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn protected_downloads_stay_blocked() -> Result<()> {
+    downloads::restricted(launch)
+}
+
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn protected_file_choices_stay_blocked() -> Result<()> {
+    uploads::restricted(launch)
 }
 
 #[test]
@@ -240,11 +393,12 @@ fn a_linked_pane_shares_the_extension_profile_of_its_space() -> Result<()> {
     let mut profile = SiteData::default();
     let mut ordinary = tab(&mut profile, &load("write-state"), size)?;
     ordinary.title("Ready cookie local page index cache worker")?;
-    let host = profile.compare("Chromium + uBO", load("read-state"), size)?;
+    let host = profile.compare("Chromium", load("read-state"), size)?;
+    assert!(host.has_ublock());
     let mut pane = Tab { host, seen: vec![] };
     pane.title("Ready cookie local - index cache worker")?;
     // A protected Space still compares in a profile that disappears.
-    let host = mellow_host::compare_chromium_ubo(load("read-state"), size)?;
+    let host = mellow_host::compare_chromium(load("read-state"), size, true)?;
     let mut apart = Tab { host, seen: vec![] };
     apart.title("Ready guest - - - - -")?;
     drop((pane, apart));
@@ -287,9 +441,7 @@ fn a_helper_of_its_own_refuses_the_profile_that_tabs_use() -> Result<()> {
             .output()?;
         assert!(!out.status.success());
         assert!(out.stdout.is_empty());
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("Start the experimental Chromium helper")
-        );
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Start the Chromium helper"));
         assert!(saved.path().read_dir()?.next().is_none());
     }
     Ok(())

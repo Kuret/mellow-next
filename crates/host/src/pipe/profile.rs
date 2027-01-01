@@ -16,7 +16,6 @@ pub struct SiteData {
     linking: bool,
     saved: Option<Store>,
     chromium: Option<Pool>,
-    chromium_ubo: Option<Pool>,
     gecko: Option<Pool>,
     webkit: Option<Pool>,
     #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
@@ -67,12 +66,7 @@ impl SiteData {
     }
 
     fn pools(&self) -> impl Iterator<Item = &Pool> {
-        let active = self
-            .chromium
-            .iter()
-            .chain(&self.chromium_ubo)
-            .chain(&self.gecko)
-            .chain(&self.webkit);
+        let active = self.chromium.iter().chain(&self.gecko).chain(&self.webkit);
         #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
         let active = active.chain(&self.ladybird_browser);
         #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
@@ -118,9 +112,28 @@ impl SiteData {
         )
     }
 
-    /// Ordinary and passwordless isolated Spaces have separate profile owners.
-    /// Protected Spaces and incoming previews stay on the standard helper.
-    #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
+    /// Open a page in this installation's only Chromium runtime.
+    pub fn open_chromium(
+        &mut self,
+        chromium: &crate::Chromium,
+        url: String,
+        size: Size,
+    ) -> Result<Box<dyn Host>> {
+        let binary = chromium.path.clone();
+        if chromium.ublock {
+            self.chromium_ubo(binary, url, size)
+        } else {
+            self.chromium(binary, url, size, true)
+        }
+    }
+
+    /// Whether a new Chromium page here gets uBlock Origin.
+    pub fn uses_ublock(&self, chromium: &crate::Chromium) -> bool {
+        chromium.ublock && !(self.restricted && self.saved.is_none())
+    }
+
+    /// The patched runtime with uBlock Origin. `open` turns the extension
+    /// off for a protected Space that keeps no site data. See `in_memory`.
     pub fn chromium_ubo(
         &mut self,
         binary: PathBuf,
@@ -128,20 +141,16 @@ impl SiteData {
         size: Size,
     ) -> Result<Box<dyn Host>> {
         ensure!(
-            !self.restricted,
-            "Protected Spaces use the standard Chromium helper."
-        );
-        ensure!(
             binary.is_absolute(),
-            "The Chromium + uBO helper path must be absolute."
+            "The Chromium helper path must be absolute."
         );
         self.open(
             binary,
             url,
             size,
             Backend::Chromium {
-                filtering: false,
-                inspector: desktop_available(),
+                filtering: true,
+                inspector: !self.restricted && desktop_available(),
                 ublock: true,
             },
         )
@@ -239,9 +248,6 @@ impl SiteData {
         let linked = self.linking;
         self.draining.retain(Pool::running);
         let (slot, engine, shield) = match backend {
-            Backend::Chromium { ublock: true, .. } => {
-                (&mut self.chromium_ubo, Engine::ChromiumUblock, false)
-            }
             Backend::Chromium { filtering, .. } => {
                 (&mut self.chromium, Engine::Chromium, filtering)
             }
@@ -290,7 +296,7 @@ impl SiteData {
         if slot.is_none() {
             *slot = Some(Pool::start(
                 binary,
-                backend,
+                in_memory(backend, self.restricted && store.is_none()),
                 engine,
                 store,
                 self.restricted,
@@ -298,6 +304,25 @@ impl SiteData {
         }
         let pool = slot.as_mut().unwrap();
         Ok(Box::new(pool.open(url, size, shield, linked)?))
+    }
+}
+
+/// Chromium can't load an unpacked extension into an off-the-record profile,
+/// so uBlock Origin would put this session's cookies and cache in a folder
+/// on disk. A protected Space that keeps no site data, including one whose
+/// saved profile is stalled, stays in memory with the built-in blocker.
+fn in_memory(backend: Backend, temporary: bool) -> Backend {
+    match backend {
+        Backend::Chromium {
+            filtering,
+            inspector,
+            ublock: true,
+        } if temporary => Backend::Chromium {
+            filtering,
+            inspector,
+            ublock: false,
+        },
+        backend => backend,
     }
 }
 
@@ -981,6 +1006,7 @@ pub(super) struct Pool {
     wake: SyncSender<()>,
     next: u32,
     inspectable: bool,
+    ublock: bool,
 }
 impl Pool {
     fn start(
@@ -1037,6 +1063,7 @@ impl Pool {
             // The GTK helper hosts a native inspector on its private display.
             // Only the ordinary, file-capable profile receives that permission.
             inspectable: backend.inspectable() || (engine == Engine::WebKit && !restricted),
+            ublock: backend.ublock(),
         })
     }
 
@@ -1117,6 +1144,7 @@ impl Pool {
             web: true,
             linked,
             inspectable: self.inspectable && !linked,
+            ublock: self.ublock,
             capture: self.hub.can_capture && !linked,
         })
     }
@@ -1441,17 +1469,28 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
+    /// This only looks at the chosen mode. No page ever opens: the "helper"
+    /// is the test runner, which exits on the first unknown argument.
     #[test]
-    fn protected_spaces_cannot_launch_experimental_chromium() {
-        let mut restricted = SiteData::restricted(None);
-        let result = restricted.chromium_ubo(
-            std::env::current_exe().unwrap(),
-            "https://example.test/".into(),
-            Size::new(720, 460),
-        );
-        assert!(result.is_err());
-        assert!(!restricted.in_use());
+    fn a_protected_space_without_saved_data_never_gets_a_profile_folder() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let store = || Store::reserve(home.path(), mellow_model::Id::new_v4());
+        for (mut profile, ublock) in [
+            (SiteData::default(), true),
+            (SiteData::saved(store()?), true),
+            (SiteData::restricted(Some(store()?)), true),
+            (SiteData::restricted(None), false),
+        ] {
+            let restricted = profile.is_restricted();
+            let page = profile.chromium_ubo(
+                std::env::current_exe()?,
+                "https://example.test/".into(),
+                Size::new(720, 460),
+            )?;
+            assert_eq!(page.has_ublock(), ublock);
+            assert!(!restricted || !page.can_inspect() && !page.can_request_capture());
+        }
+        Ok(())
     }
 
     fn insert(hub: &Hub, id: ViewId) -> (Arc<State>, Arc<Pending>) {

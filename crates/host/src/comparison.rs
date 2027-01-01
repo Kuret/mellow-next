@@ -13,20 +13,9 @@ impl SiteData {
                 self.linked(|tabs| tabs.gecko(binary, url, size))
             }
             "Chromium" => {
-                // Follow the helper that ordinary tabs use on Linux. The
-                // other bundles show the extension as an engine of its own.
-                #[cfg(all(target_os = "linux", not(feature = "windows-ubo")))]
-                if let Some(binary) = super::ubo_helper().filter(|_| !self.is_restricted()) {
-                    return self.linked(|tabs| tabs.chromium_ubo(binary, url, size));
-                }
-                let binary = super::cef_helper().context("The Chromium helper is missing.")?;
-                self.linked(|tabs| tabs.chromium(binary, url, size, true))
-            }
-            #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
-            "Chromium + uBO" => {
-                let binary =
-                    super::ubo_helper().context("The Chromium + uBO helper is missing.")?;
-                self.linked(|tabs| tabs.chromium_ubo(binary, url, size))
+                // The same runtime and the same blocker as the tabs here.
+                let chromium = super::chromium().context("The Chromium helper is missing.")?;
+                self.linked(|tabs| tabs.open_chromium(&chromium, url, size))
             }
             #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
             "Ladybird" => {

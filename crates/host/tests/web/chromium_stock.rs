@@ -14,7 +14,7 @@ fn unavailable_extension_stops_both_launch_paths() -> Result<()> {
     let mut profile = SiteData::default();
     for comparison in [false, true] {
         let host = if comparison {
-            mellow_host::compare_chromium_ubo(url.clone(), size)?
+            mellow_host::compare_chromium(url.clone(), size, false)?
         } else {
             profile.chromium_ubo(binary.clone().into(), url.clone(), size)?
         };

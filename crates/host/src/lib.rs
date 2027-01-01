@@ -95,6 +95,10 @@ pub trait Host: Send {
     fn can_inspect(&self) -> bool {
         false
     }
+    /// This Chromium page runs full uBlock Origin, with its own controls.
+    fn has_ublock(&self) -> bool {
+        false
+    }
     /// True only when this view uses the Space's saved engine profile.
     fn uses_saved_site_data(&self) -> bool {
         false
@@ -427,47 +431,103 @@ fn webkit_requires_the_exact_helper_protocol() {
     assert!(probe_webkit(&path));
 }
 
-/// The separate extension-capable browser lives next to the stock CEF
-/// folder. A missing helper must never route its URLs into stock Chromium.
-pub fn ubo_helper() -> Option<PathBuf> {
-    #[cfg(target_os = "linux")]
-    return optional::Helper::ChromiumUbo.requested();
-    #[cfg(all(windows, feature = "windows-ubo"))]
-    {
-        if let Some(path) = std::env::var_os("MELLOW_CEF_UBO") {
-            return Some(path.into());
+/// The only Chromium this installation runs. Builds for Linux and Windows
+/// ship a patched runtime with uBlock Origin. A source tree without one and
+/// the Mac app use stock CEF with the built-in blocker.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Chromium {
+    pub path: PathBuf,
+    pub ublock: bool,
+}
+
+impl Chromium {
+    /// A configured uBlock Origin runtime counts even when its files are
+    /// gone. Its pages then fail with an error. They never open in another
+    /// Chromium, which would have other sign-ins and no uBlock Origin.
+    pub fn configured(&self) -> bool {
+        self.ublock || self.path.is_file()
+    }
+
+    fn resolve(
+        explicit: Option<PathBuf>,
+        stock: Option<PathBuf>,
+        dir: Option<&std::path::Path>,
+        bundled: bool,
+    ) -> Option<Self> {
+        if let Some(path) = explicit {
+            return Some(Self { path, ublock: true });
         }
-        let binary = std::env::current_exe()
-            .ok()?
-            .with_file_name("cef-ubo")
-            .join("mellowcef.exe");
-        binary.is_file().then_some(binary)
+        if let Some(path) = stock {
+            return Some(Self {
+                path,
+                ublock: false,
+            });
+        }
+        let dir = dir?;
+        #[cfg(target_os = "macos")]
+        let (patched, stock) = (
+            None::<PathBuf>,
+            dir.parent()?
+                .join("Helpers/mellowcef.app/Contents/MacOS/mellowcef"),
+        );
+        #[cfg(not(target_os = "macos"))]
+        let (patched, stock) = {
+            use std::env::consts::EXE_SUFFIX;
+            let helper = |name| dir.join(name).join(format!("mellowcef{EXE_SUFFIX}"));
+            (
+                (bundled || dir.join("cef-ubo").symlink_metadata().is_ok())
+                    .then(|| helper("cef-ubo")),
+                helper("cef"),
+            )
+        };
+        let _ = bundled;
+        if let Some(path) = patched {
+            return Some(Self { path, ublock: true });
+        }
+        #[cfg(all(target_os = "linux", debug_assertions))]
+        let stock = if stock.is_file() {
+            stock
+        } else {
+            dir.parent()?.join("cef/debug/mellowcef")
+        };
+        stock.is_file().then_some(Self {
+            path: stock,
+            ublock: false,
+        })
     }
-    #[cfg(not(any(target_os = "linux", all(windows, feature = "windows-ubo"))))]
-    None
 }
 
-/// Linux's optional helper preference is kept for existing installations.
-/// The Windows bundle exposes two separate Chromium engines.
-pub fn compare_chromium(url: String, size: Size) -> Result<Box<dyn Host>> {
-    #[cfg(all(target_os = "linux", not(feature = "windows-ubo")))]
-    if ubo_helper().is_some() {
-        return compare_chromium_ubo(url, size);
-    }
-    let binary = cef_helper().ok_or_else(|| anyhow::anyhow!("The Chromium helper is missing."))?;
-    browse(binary, url, size, true)
+/// Developers and tests can point to a helper outside the package. An empty
+/// variable is the same as an unset one.
+pub fn chromium() -> Option<Chromium> {
+    use std::env;
+    let var = |name| {
+        env::var_os(name)
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+    };
+    let exe = env::current_exe().ok();
+    Chromium::resolve(
+        var("MELLOW_CEF_UBO"),
+        var("MELLOW_CEF_OSR"),
+        exe.as_deref().and_then(|path| path.parent()),
+        cfg!(feature = "bundled-ubo"),
+    )
 }
 
-#[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
-pub fn compare_chromium_ubo(url: String, size: Size) -> Result<Box<dyn Host>> {
-    let binary =
-        ubo_helper().ok_or_else(|| anyhow::anyhow!("The Chromium + uBO helper is missing."))?;
+/// One disposable comparison pane. A private comparison comes from a
+/// protected Space and keeps its site data in memory, like Preview.
+pub fn compare_chromium(url: String, size: Size, private: bool) -> Result<Box<dyn Host>> {
+    let chromium = chromium().ok_or_else(|| anyhow::anyhow!("The Chromium helper is missing."))?;
+    if private || !chromium.ublock {
+        return browse(chromium.path, url, size, true);
+    }
     anyhow::ensure!(
-        binary.is_absolute(),
-        "The Chromium + uBO helper path must be absolute."
+        chromium.path.is_absolute(),
+        "The Chromium helper path must be absolute."
     );
     Ok(Box::new(PipeHost::launch(
-        binary,
+        chromium.path,
         url,
         size,
         Backend::Chromium {
@@ -478,37 +538,39 @@ pub fn compare_chromium_ubo(url: String, size: Size) -> Result<Box<dyn Host>> {
     )?))
 }
 
-pub fn cef_helper() -> Option<PathBuf> {
-    use std::env;
-    if let Some(configured) = env::var_os("MELLOW_CEF_OSR") {
-        return Some(configured.into());
-    }
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    if let Some(dir) = env::current_exe()
-        .ok()
-        .as_deref()
-        .and_then(|path| path.parent())
-    {
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        let helper = dir
-            .join("cef")
-            .join(format!("mellowcef{}", env::consts::EXE_SUFFIX));
-        #[cfg(target_os = "macos")]
-        let helper = dir
-            .parent()?
-            .join("Helpers/mellowcef.app/Contents/MacOS/mellowcef");
-        if helper.is_file() {
-            return Some(helper);
-        }
-    }
-    #[cfg(all(target_os = "linux", debug_assertions))]
-    if let Some(debug) = env::current_exe().ok().and_then(|path| {
-        path.parent()?
-            .parent()
-            .map(|p| p.join("cef/debug/mellowcef"))
-    }) && debug.is_file()
-    {
-        return Some(debug);
-    }
-    None
+#[cfg(all(test, not(target_os = "macos")))]
+#[test]
+fn a_broken_ublock_runtime_never_falls_back_to_stock_chromium() -> Result<()> {
+    use std::env::consts::EXE_SUFFIX;
+    let home = tempfile::tempdir()?;
+    let dir = home.path().join("app");
+    let name = format!("mellowcef{EXE_SUFFIX}");
+    let find = |bundled| Chromium::resolve(None, None, Some(&dir), bundled);
+    std::fs::create_dir_all(dir.join("cef"))?;
+    assert_eq!(find(false), None);
+    let patched = Chromium {
+        path: dir.join("cef-ubo").join(&name),
+        ublock: true,
+    };
+    // A packaged build, without any of its Chromium files.
+    assert_eq!(find(true), Some(patched.clone()));
+    assert!(patched.configured());
+    // An older package left its stock helper in the same folder.
+    let stock = dir.join("cef").join(&name);
+    std::fs::write(&stock, "")?;
+    assert_eq!(find(true), Some(patched.clone()));
+    let source = find(false).unwrap();
+    assert_eq!((source.path.as_path(), source.ublock), (&*stock, false));
+    std::fs::create_dir(dir.join("cef-ubo"))?;
+    assert_eq!(find(false), Some(patched));
+    let elsewhere = PathBuf::from("/elsewhere");
+    let explicit = Chromium::resolve(Some(elsewhere.clone()), Some(stock), Some(&dir), true);
+    assert_eq!(
+        explicit,
+        Some(Chromium {
+            path: elsewhere,
+            ublock: true
+        })
+    );
+    Ok(())
 }

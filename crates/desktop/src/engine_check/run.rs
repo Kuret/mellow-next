@@ -19,12 +19,13 @@ pub(super) async fn engines(mut send: impl FnMut(Row)) -> State {
     };
     let mut found = false;
     for (name, helper) in [
-        ("Chromium", mellow_host::cef_helper()),
+        (
+            "Chromium",
+            mellow_host::chromium().map(|chromium| chromium.path),
+        ),
         ("Gecko", mellow_host::gecko_helper()),
         #[cfg(target_os = "linux")]
         ("WebKit", mellow_host::webkit_helper()),
-        #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
-        ("Chromium + uBO", mellow_host::ubo_helper()),
         #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
         ("Ladybird", mellow_host::ladybird_browser_helper()),
     ] {
@@ -69,12 +70,13 @@ impl Check<'_> {
     fn open(&self, owner: &mut SiteData, url: String) -> Result<Box<dyn Host>> {
         let binary = self.binary.clone();
         match self.row.engine {
-            "Chromium" => owner.chromium(binary, url, size(), true),
+            "Chromium" => {
+                let chromium = mellow_host::chromium().ok_or("couldn’t start")?;
+                owner.open_chromium(&chromium, url, size())
+            }
             "Gecko" => owner.gecko(binary, url, size()),
             #[cfg(target_os = "linux")]
             "WebKit" => owner.webkit(binary, url, size(), true),
-            #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
-            "Chromium + uBO" => owner.chromium_ubo(binary, url, size()),
             #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
             "Ladybird" => owner.ladybird(binary, url, size()),
             _ => return Err("unsupported"),
@@ -278,9 +280,9 @@ impl Check<'_> {
                 .map_err(|_| "couldn’t create a test profile")
         };
         let mut stores = [reserve()?, reserve()?, reserve()?];
-        // Engines unavailable in protected Spaces still have to keep
+        // Ladybird is unavailable in protected Spaces. It still has to keep
         // two passwordless isolated Spaces separate.
-        let restrict_last = !matches!(self.row.engine, "Chromium + uBO" | "Ladybird");
+        let restrict_last = self.row.engine != "Ladybird";
         let open_all = |stores: &[Store; 3]| {
             [
                 SiteData::saved(stores[0].clone()),

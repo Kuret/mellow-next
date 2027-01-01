@@ -180,7 +180,6 @@ mod tests {
     fn only_a_matching_namespace_is_counted() {
         assert!(matches_task(SAMPLE, Engine::Chromium, Some(1)));
         assert!(!matches_task(SAMPLE, Engine::Chromium, Some(4)));
-        assert!(!matches_task(SAMPLE, Engine::ChromiumUblock, Some(67)));
         assert!(matches_task(SAMPLE, Engine::Gecko, Some(67)));
         assert!(!matches_task(SAMPLE, Engine::Gecko, Some(1)));
         assert!(matches_task(

@@ -88,10 +88,7 @@ impl Check {
         if id != ViewId::MIN
             || !cfg!(any(windows, target_os = "linux", target_os = "macos"))
             || cfg!(target_os = "macos") && !matches!(engine, Engine::Chromium | Engine::Gecko)
-            || !matches!(
-                engine,
-                Engine::Chromium | Engine::ChromiumUblock | Engine::Gecko | Engine::WebKit
-            )
+            || !matches!(engine, Engine::Chromium | Engine::Gecko | Engine::WebKit)
             || !url.ends_with("/wheel")
             || mellow_surface::validate(url).is_err()
         {

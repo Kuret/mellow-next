@@ -134,7 +134,7 @@ def check_window(env, browser, helper):
     output = subprocess.check_output(
         [
             "cargo", "test", "--locked", "-p", "mellow-desktop", "--bin", "mellow-desktop",
-            "--features", "windows-ladybird,windows-ubo", "--no-run",
+            "--features", "windows-ladybird,bundled-ubo", "--no-run",
             "--message-format=json-render-diagnostics",
         ],
         cwd=ROOT, env=env,

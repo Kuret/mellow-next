@@ -319,21 +319,39 @@ fn chromium_protected_tabs() -> Result<()> {
 }
 
 #[test]
-#[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
 #[ignore = "Set MELLOW_CEF_UBO to the patched helper"]
 fn chromium_ubo_pane() -> Result<()> {
     helper("MELLOW_CEF_UBO")?;
-    follow_single(&mut mellow_host::compare_chromium_ubo)
+    follow_single(&mut |url, size| mellow_host::compare_chromium(url, size, false))
 }
 
 #[test]
-#[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
 #[ignore = "Set MELLOW_CEF_UBO to the patched helper"]
 fn chromium_ubo_tabs() -> Result<()> {
     follow_tabs(
         |space, url, size| space.chromium_ubo(helper("MELLOW_CEF_UBO")?, url, size),
         SiteData::default,
     )
+}
+
+#[test]
+#[ignore = "Set MELLOW_CEF_UBO to the patched helper"]
+fn chromium_ubo_protected_tabs() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    // With saved site data uBlock Origin runs. Without, the page stays in
+    // memory and uses the built-in blocker.
+    for saved in [Some(store), None] {
+        follow_tabs(
+            |space, url, size| {
+                let host = space.chromium_ubo(helper("MELLOW_CEF_UBO")?, url, size)?;
+                assert_eq!(host.has_ublock(), saved.is_some());
+                Ok(host)
+            },
+            || SiteData::restricted(saved.clone()),
+        )?;
+    }
+    Ok(())
 }
 
 // Run these again with MELLOW_GECKO_WAYLAND=0 for the headless path that

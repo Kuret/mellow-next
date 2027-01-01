@@ -44,7 +44,7 @@ async fn renderer_restrictions() -> Result<()> {
     for (name, binary) in [
         (
             "Chromium",
-            mellow_host::cef_helper().context("Chromium missing")?,
+            mellow_host::chromium().context("Chromium missing")?.path,
         ),
         (
             "Gecko",
@@ -56,8 +56,6 @@ async fn renderer_restrictions() -> Result<()> {
         [
             #[cfg(target_os = "linux")]
             mellow_host::webkit_helper().map(|b| ("WebKit", b)),
-            #[cfg(target_os = "linux")]
-            mellow_host::ubo_helper().map(|b| ("Chromium + uBO", b)),
             None,
         ]
         .into_iter()
@@ -65,12 +63,13 @@ async fn renderer_restrictions() -> Result<()> {
     ) {
         let mut profile = SiteData::default();
         let host = match name {
-            "Chromium" => profile.chromium(binary, site.wheel(), size, true)?,
+            "Chromium" => {
+                let chromium = mellow_host::chromium().context("Chromium missing")?;
+                profile.open_chromium(&chromium, site.wheel(), size)?
+            }
             "Gecko" => profile.gecko(binary, site.wheel(), size)?,
             #[cfg(target_os = "linux")]
             "WebKit" => profile.webkit(binary, site.wheel(), size, true)?,
-            #[cfg(target_os = "linux")]
-            "Chromium + uBO" => profile.chromium_ubo(binary, site.wheel(), size)?,
             _ => unreachable!(),
         };
         let observed = inspect(&*host).await;

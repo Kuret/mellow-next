@@ -247,18 +247,16 @@ impl Adapters {
     // by inspecting a regular tab's address or a synced engine name.
     const GUIDE: u8 = 8;
     const LADYBIRD: u8 = 16;
-    const CHROMIUM_UBO: u8 = 32;
     const NAMES: &'static [(u8, &'static str)] = &[
         (Self::CHROMIUM, "Chromium"),
         (Self::GECKO, "Gecko"),
         (Self::WEBKIT, "WebKit"),
         (Self::GUIDE | Self::LADYBIRD, "Ladybird"),
-        (Self::CHROMIUM_UBO, "Chromium + uBO"),
     ];
 
     pub fn installed() -> Self {
         let mut adapters = Self(0);
-        if mellow_host::cef_helper().is_some_and(|p| p.is_file()) {
+        if mellow_host::chromium().is_some_and(|c| c.configured()) {
             adapters.0 |= Self::CHROMIUM;
         }
         if mellow_host::gecko_helper().is_some_and(|p| p.is_file()) {
@@ -270,9 +268,6 @@ impl Adapters {
         if mellow_host::ladybird_browser_helper().is_some() {
             adapters.0 |= Self::LADYBIRD;
         }
-        if cfg!(feature = "windows-ubo") && mellow_host::ubo_helper().is_some() {
-            adapters.0 |= Self::CHROMIUM_UBO;
-        }
         #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
         if apple::available() {
             adapters.0 |= Self::WEBKIT;
@@ -283,7 +278,7 @@ impl Adapters {
     pub fn for_tabs(self, restricted: bool) -> Self {
         let mut enabled = self.0 & !Self::GUIDE;
         if restricted {
-            enabled &= !(Self::LADYBIRD | Self::CHROMIUM_UBO);
+            enabled &= !Self::LADYBIRD;
         }
         Self(enabled)
     }
@@ -370,10 +365,7 @@ impl Adapters {
     pub fn resolve(self, requested: &str) -> &'static str {
         self.available()
             .find(|&name| name == requested)
-            .or_else(|| {
-                self.available()
-                    .find(|&name| !matches!(name, "Ladybird" | "Chromium + uBO"))
-            })
+            .or_else(|| self.available().find(|&name| name != "Ladybird"))
             .unwrap_or("Chromium")
     }
 
@@ -483,14 +475,7 @@ impl Page {
         } else {
             engine
         };
-        // Keep the existing Linux preference. Windows can run both CEF
-        // builds concurrently, each in its own pool and storage directory.
-        let extension = engine == "Chromium + uBO"
-            || (cfg!(all(target_os = "linux", not(feature = "windows-ubo")))
-                && !restricted
-                && engine == "Chromium"
-                && mellow_host::ubo_helper().is_some());
-        let ublock = engine == "Gecko" || extension;
+        let chromium = (engine == "Chromium").then(mellow_host::chromium).flatten();
         let path = match engine {
             "Gecko" => mellow_host::gecko_helper(),
             "WebKit" => mellow_host::webkit_helper(),
@@ -499,8 +484,7 @@ impl Page {
                 std::env::var_os("MELLOW_LADYBIRD").map(std::path::PathBuf::from)
             }
             "Ladybird" => mellow_host::ladybird_browser_helper(),
-            _ if extension => mellow_host::ubo_helper(),
-            _ => mellow_host::cef_helper(),
+            _ => chromium.as_ref().map(|chromium| chromium.path.clone()),
         };
         let launch = |storage: Option<&mut Storage>| {
             path
@@ -523,11 +507,11 @@ impl Page {
                     ("WebKit", Some(profile)) => profile.webkit(path, url, size, true),
                     #[cfg(target_os = "linux")]
                     ("WebKit", None) => mellow_host::browse_webkit(path, url, size),
-                    #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
-                    (_, Some(profile)) if extension => profile.chromium_ubo(path, url, size),
                     #[cfg(not(target_os = "linux"))]
                     ("WebKit", _) => Err(anyhow::anyhow!("This build can’t open WebKit in a tab.")),
-                    ("Chromium", Some(profile)) => profile.chromium(path, url, size, true),
+                    ("Chromium", Some(profile)) if let Some(chromium) = &chromium => {
+                        profile.open_chromium(chromium, url, size)
+                    }
                     ("Chromium", None) => mellow_host::browse(path, url, size, true),
                     _ => Err(anyhow::anyhow!("This engine is unavailable on this device.")),
                 }
@@ -551,6 +535,11 @@ impl Page {
             Ok(host) => (Some(host), None),
             Err(message) => (None, Some(message)),
         };
+        let ublock = engine == "Gecko"
+            || host.as_ref().map_or_else(
+                || !restricted && chromium.is_some_and(|chromium| chromium.ublock),
+                |host| host.has_ublock(),
+            );
         Self {
             preview: document.detached(),
             restricted,
@@ -1377,7 +1366,7 @@ mod tests {
 
     #[test]
     fn comparisons_only_offer_distinct_installed_engines() {
-        for mask in 0..(Adapters::CHROMIUM_UBO << 1) {
+        for mask in 0..(Adapters::LADYBIRD << 1) {
             if mask & Adapters::GUIDE != 0 && mask & Adapters::LADYBIRD != 0 {
                 continue; // The offline guide replaces the normal adapter.
             }
@@ -1385,7 +1374,7 @@ mod tests {
             let options = installed.comparisons();
             let count = installed.available().count();
             let all = (1 << count) - count - 1;
-            assert_eq!(options.len(), all - usize::from(count == 5));
+            assert_eq!(options.len(), all);
             if (2..=4).contains(&count) {
                 assert_eq!(options[0], installed);
             }
@@ -1478,17 +1467,20 @@ mod tests {
     #[test]
     fn optional_tab_engines_never_replace_defaults_or_run_in_protected_spaces() {
         let stock = Adapters(3);
-        let local = Adapters(3 | Adapters::LADYBIRD | Adapters::CHROMIUM_UBO);
-        for name in ["Ladybird", "Chromium + uBO"] {
-            assert_eq!(local.for_tabs(false).resolve(name), name);
-            assert_eq!(local.for_tabs(true).resolve(name), "Chromium");
-            assert_eq!(local.resolve_live(name, "Gecko"), name);
-            assert_eq!(stock.resolve_live(name, "Gecko"), "Gecko");
-            assert_eq!(stock.resolve(name), "Chromium");
-        }
+        let local = Adapters(3 | Adapters::LADYBIRD);
+        let name = "Ladybird";
+        assert_eq!(local.for_tabs(false).resolve(name), name);
+        assert_eq!(local.for_tabs(true).resolve(name), "Chromium");
+        assert_eq!(local.resolve_live(name, "Gecko"), name);
+        assert_eq!(stock.resolve_live(name, "Gecko"), "Gecko");
+        assert_eq!(stock.resolve(name), "Chromium");
+        assert_eq!(
+            local.available().collect::<Vec<_>>(),
+            ["Chromium", "Gecko", "Ladybird"]
+        );
         assert_eq!(local.resolve("Inherit"), "Chromium");
         assert_eq!(Adapters(Adapters::LADYBIRD).resolve("Inherit"), "Chromium");
-        assert_eq!(local.comparisons().len(), 11);
+        assert_eq!(local.comparisons().len(), 4);
         assert!(local.comparisons().iter().all(|group| !group.guide()));
         assert_eq!(
             local.for_comparison("http://127.0.0.1:8080/case/guide", true),

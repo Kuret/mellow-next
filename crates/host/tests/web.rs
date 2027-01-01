@@ -754,10 +754,14 @@ fn browser_navigation() -> Result<()> {
 #[test]
 #[ignore = "Run via scripts/desktop-lab.sh with the sandboxed CEF helper"]
 fn browser_protection() -> Result<()> {
+    check_built_in_blocking(Tab::at)
+}
+
+fn check_built_in_blocking(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> {
     let a = Site::new(String::new())?;
     // Generic cosmetic blocking is disabled on 127.0.0.1 by EasyList.
     let origin = a.origin.replace("127.0.0.1", "rules.localhost");
-    let mut tab = Tab::open(&format!("{origin}/protection"))?;
+    let mut tab = open(&format!("{origin}/protection"), Size::new(720, 460))?;
     tab.wait(|e| matches!(e, E::Blocked))?;
     tab.title("blocked hidden")?;
     tab.host.web(A::Shield(false));

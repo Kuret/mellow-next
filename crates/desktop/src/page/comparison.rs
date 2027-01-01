@@ -245,9 +245,9 @@ impl Pane {
         match engine {
             "Gecko" => mellow_host::gecko_helper()
                 .and_then(|path| mellow_host::browse_gecko(path, url.into(), size).ok()),
-            "Chromium" => mellow_host::compare_chromium(url.into(), size).ok(),
-            #[cfg(all(feature = "windows-ubo", any(windows, target_os = "linux")))]
-            "Chromium + uBO" => mellow_host::compare_chromium_ubo(url.into(), size).ok(),
+            // Only a protected Space gets here with a page of its own. Its
+            // Chromium pane stays in memory.
+            "Chromium" => mellow_host::compare_chromium(url.into(), size, !_embedded).ok(),
             #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
             "Ladybird" if !_embedded => mellow_host::ladybird_browser_helper()
                 .and_then(|path| mellow_host::browse_ladybird(&path, url, size).ok()),

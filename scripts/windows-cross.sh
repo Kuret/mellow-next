@@ -53,7 +53,7 @@ if (( ! fixture )); then
             echo 'Chromium + uBO is only available in a personal Windows build.' >&2
             exit 2
         fi
-        packages+=(--features mellow-desktop/windows-ubo)
+        packages+=(--features mellow-desktop/bundled-ubo)
         options+=(--ubo-work "$MELLOW_WINDOWS_UBO_WORK")
         if [[ -n ${MELLOW_UBO_EXTENSION:-} ]]; then
             options+=(--ubo-extension "$MELLOW_UBO_EXTENSION")

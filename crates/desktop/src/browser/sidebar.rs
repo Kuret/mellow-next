@@ -9,7 +9,6 @@ fn engine_badge(engine: &str, compact: bool) -> &str {
         (true, "Gecko") => "Ge",
         (true, "WebKit") => "Wk",
         (true, "Ladybird") => "Lb",
-        (true, "Chromium + uBO") => "Cr+",
         _ => engine,
     }
 }
@@ -381,7 +380,6 @@ impl Browser {
             let engine = page.engine;
             // Keep space for the host, especially in a narrow rail or with the HTTP warning.
             let fixed = match engine {
-                "Chromium + uBO" => 165,
                 "Chromium" | "Ladybird" => 124,
                 _ => 102,
             } + if url.starts_with("http://") { 22 } else { 0 };

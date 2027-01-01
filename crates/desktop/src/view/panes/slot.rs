@@ -24,21 +24,21 @@ pub(super) struct Choice {
     pub filtering: bool,
 }
 
-use mellow_host::cef_helper;
+use mellow_host::chromium;
 
 impl Choice {
     pub fn new(engine: Engine, isolated: bool) -> Self {
         Self {
             engine,
             isolated,
-            filtering: engine == Engine::Chromium && cef_helper().is_some(),
+            filtering: engine == Engine::Chromium && chromium().is_some(),
             ubo: engine == Engine::Gecko
                 && !isolated
                 && env::var_os("MELLOW_FIREFOX_UBO").is_some(),
         }
     }
     pub fn offscreen(self) -> bool {
-        self.engine == Engine::Chromium && cef_helper().is_some()
+        self.engine == Engine::Chromium && chromium().is_some()
     }
 
     pub fn binary(self) -> Option<PathBuf> {
@@ -47,7 +47,9 @@ impl Choice {
         }
         let path = match (self.engine, self.ubo) {
             (Engine::Chromium, false) if self.offscreen() => {
-                return cef_helper().filter(|p| p.is_file());
+                return chromium()
+                    .map(|chromium| chromium.path)
+                    .filter(|p| p.is_file());
             }
             (Engine::Chromium, false) => "MELLOW_CEF",
             (Engine::Gecko, true) if !self.isolated => "MELLOW_FIREFOX_UBO",

@@ -316,6 +316,10 @@ impl Backend {
         )
     }
 
+    fn ublock(self) -> bool {
+        matches!(self, Self::Chromium { ublock: true, .. })
+    }
+
     fn label(self) -> &'static str {
         match self {
             #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
@@ -402,7 +406,6 @@ impl Backend {
                 inspector,
                 gecko::Mode::Dedicated { native },
             ),
-            #[cfg(any(target_os = "linux", all(windows, feature = "windows-ubo")))]
             Self::Chromium { ublock: true, .. } => {
                 let mut child = command(binary, home, None, false, false);
                 child.env(
@@ -471,6 +474,7 @@ pub struct PipeHost {
     web: bool,
     linked: bool,
     inspectable: bool,
+    ublock: bool,
     capture: bool,
 }
 
@@ -532,6 +536,7 @@ impl PipeHost {
             web: backend.web_channel(),
             linked: false,
             inspectable: backend.inspectable(),
+            ublock: backend.ublock(),
             capture: false,
         })
     }
@@ -695,6 +700,10 @@ impl Host for PipeHost {
             .context("Downloads are unavailable here.")?;
         let length = self.state.transfer.lock().unwrap().take(id)?;
         download::take_file(directory, view, id, length)
+    }
+
+    fn has_ublock(&self) -> bool {
+        self.ublock
     }
 
     fn can_inspect(&self) -> bool {
