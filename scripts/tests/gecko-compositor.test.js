@@ -215,6 +215,10 @@ function surfaceSetup(mode = "compositor") {
   const style = { setProperty() {} };
   const viewport = [320, 240, 1];
   let timer, rect, held;
+  let due = 0;
+  let reads = 0;
+  let wakeups = 0;
+  let drawn = 0;
   let painted = 0;
   const pauses = [];
   let now = 1000;
@@ -247,8 +251,9 @@ function surfaceSetup(mode = "compositor") {
       }
     },
     Date: { now: () => now },
-    setTimeout(fn) {
+    setTimeout(fn, ms) {
       timer = fn;
+      due = now + ms;
       return 1;
     },
     clearTimeout() {
@@ -279,6 +284,9 @@ function surfaceSetup(mode = "compositor") {
             // Gecko silently leaves the page out if one of these is missing.
             assert.equal(args[6], 15);
             painted = frame.pixel;
+            reads++;
+            // Gecko draws again to answer.
+            drawn += 4;
           },
           getImageData: (x, y, w, h) => {
             const data = new Uint8ClampedArray(w * h * 4);
@@ -303,6 +311,8 @@ function surfaceSetup(mode = "compositor") {
       resizeTo: size,
       docShell: { treeOwner: { QueryInterface: () => ({ setSize: size }) } },
       windowUtils: {
+        startFrameTimeRecording: () => drawn,
+        stopFrameTimeRecording: (start) => new Array(drawn - start),
         takeMellowFrame(w, h, repeat) {
           if (
             w !== frame.width ||
@@ -349,6 +359,24 @@ function surfaceSetup(mode = "compositor") {
     hold(name) {
       held = { name };
       return held;
+    },
+    get reads() {
+      return reads;
+    },
+    get wakeups() {
+      return wakeups;
+    },
+    // Let the time pass. Something can happen on every millisecond.
+    async run(ms, each = () => {}) {
+      for (const end = now + ms; now < end; now++) {
+        if (each(now)) drawn++;
+        if (!timer || due > now) continue;
+        const draw = timer;
+        timer = null;
+        wakeups++;
+        draw();
+        await idle();
+      }
     },
     async step(count) {
       now += 1500;
@@ -427,14 +455,89 @@ test("a page that leaves without an answer cannot stop the next one", async () =
 });
 
 test("a single new pixel anywhere is enough to send a frame", async () => {
-  const { frame, sent, step } = surfaceSetup("readback");
+  const { surface, frame, sent, step } = surfaceSetup("readback");
   await step(1);
   await step(1);
   for (const at of [1, 60, 62, 320 * 240 - 1]) {
     frame.dot = at;
+    surface.invalidate();
     await step(sent.length + 1);
     await step(sent.length);
   }
+});
+
+test("a page at rest is never read back", async () => {
+  const s = surfaceSetup("readback");
+  await s.step(1);
+  // The first seconds can hold a few questions. After that, one every two
+  // seconds is left for movement that no page announces.
+  await s.run(1_000);
+  const before = s.reads;
+  await s.run(120_000);
+  assert.equal(s.reads, before);
+  assert.ok(s.wakeups < 80, s.wakeups + " wakeups in two minutes");
+  // A hidden tab has nothing to do at all.
+  s.surface.suspend(true);
+  const asleep = s.wakeups;
+  await s.run(60_000);
+  assert.ok(s.wakeups - asleep <= 1);
+});
+
+test("an image that lands right behind a look is not lost", async () => {
+  const s = surfaceSetup("readback");
+  await s.step(1);
+  await s.run(5_000);
+  const before = s.reads;
+  s.frame.dot = 5;
+  s.surface.invalidate();
+  await s.run(20, () => s.reads > before && s.frame.dot === 5 && (s.frame.dot = 9));
+  assert.equal(s.frame.dot, 9);
+  assert.equal(s.sent.length, 2);
+  await s.run(1_000);
+  assert.equal(s.sent.length, 3);
+  // One more look at the new image, and then none.
+  const after = s.reads;
+  await s.run(60_000);
+  assert.ok(s.reads - after <= 1);
+});
+
+test("a caret costs one look for each blink", async () => {
+  const s = surfaceSetup("readback");
+  await s.step(1);
+  const before = s.reads;
+  await s.run(10_000, (now) => {
+    if (now % 500) return false;
+    s.frame.dot = s.frame.dot ? 0 : 77;
+    s.surface.invalidate();
+    return true;
+  });
+  assert.ok(s.reads - before <= 21, s.reads - before + " reads");
+});
+
+test("movement in the compositor alone is found and followed", async () => {
+  const s = surfaceSetup("readback");
+  await s.step(1);
+  await s.run(30_000);
+  const before = s.reads;
+  const move = (now) => now % 17 === 0 && ((s.frame.dot = now % 5000), true);
+  await s.run(2_100, move);
+  const found = s.reads;
+  assert.ok(found > before);
+  await s.run(1_000, move);
+  assert.ok(s.reads - found > 50, s.reads - found + " reads in a second");
+  await s.run(200);
+  const rest = s.reads;
+  await s.run(60_000);
+  assert.ok(s.reads - rest <= 2);
+});
+
+test("drawing that changes nothing in view is soon left alone", async () => {
+  const s = surfaceSetup("readback");
+  await s.step(1);
+  await s.run(10_000, (now) => now % 17 === 0);
+  const before = s.reads;
+  await s.run(20_000, (now) => now % 17 === 0);
+  assert.ok(s.reads - before <= 12, s.reads - before + " reads");
 });
 
 test("a page that comes back sends its image again", async () => {

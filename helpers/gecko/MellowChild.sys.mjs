@@ -277,7 +277,12 @@ export class MellowChild extends JSWindowActorChild {
 
   handleEvent(event) {
     if (!this.document || !event.isTrusted) return;
-    if (event.type === "MozAfterPaint") {
+    // The compositor can start to move on its own after these.
+    if (
+      ["MozAfterPaint", "playing", "animationstart", "transitionstart"].includes(
+        event.type,
+      )
+    ) {
       this.sendAsyncMessage("Paint");
       return;
     }

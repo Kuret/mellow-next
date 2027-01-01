@@ -35,7 +35,11 @@ function makeSurface() {
       active.style.setProperty(key, value, "important");
   }
   prepare();
-  const menu = dropdown(wake);
+  // A select popup has a window of its own. The page draws nothing for it.
+  const menu = dropdown(() => {
+    wake();
+    invalidate();
+  });
   const canvas = document.createElementNS(
     "http://www.w3.org/1999/xhtml",
     "canvas",
@@ -59,10 +63,19 @@ function makeSurface() {
   let invalid = false;
   let previous;
   let activeUntil = 0;
-  // Looks in a row that found no movement beyond the page's own paints.
-  let misses = 0;
-  // When a look last found movement that no paint had announced.
-  let hiddenAt = 0;
+  // A page announces its paints. Scrolling, a video or an animation can also
+  // move in the compositor alone. Follow such movement while it lasts.
+  let movingUntil = 0;
+  // Otherwise only ask if the compositor drew anything, less and less often.
+  const pauses = [24, 24, 48, 100, 250, 500, 1000, 2000];
+  let quiet = 0;
+  // Reading back makes the compositor draw as well. Let that pass first.
+  let settle = 24;
+  let settled = false;
+  // A page's own last image can land in that same moment. Look once more.
+  let confirm = 0;
+  // The window has no image of this page, for instance after a tab switch.
+  let missing = true;
   let touchedAt = 0;
   let rest = 0;
   let planned = 0;
@@ -209,10 +222,13 @@ function makeSurface() {
     const wait = frames ? Math.max(8, rest) : 18;
     schedule(Math.max(0, last + wait - Date.now()));
   }
-  function wake() {
+  function wake(scrolls = false) {
     activeUntil = Date.now() + 110;
+    // No need to ask if this will move something.
+    if (scrolls) movingUntil = activeUntil;
     touchedAt = Date.now();
-    misses = 0;
+    quiet = 0;
+    settle = 24;
     rest = 0;
     if (readsBack) {
       // Reading back blocks the thread that still has to deliver this
@@ -247,12 +263,36 @@ function makeSurface() {
         : url?.startsWith(extensionOrigin) &&
           source?.documentURI?.spec?.startsWith(extensionOrigin);
     if (!source || !allowed) {
-      schedule(120);
+      // A new address wakes this up as well.
+      schedule(Math.max(100, pauses[quiet]));
+      if (quiet < pauses.length - 1) ++quiet;
       return;
+    }
+    if (
+      readsBack &&
+      !invalid &&
+      !missing &&
+      observedWindowId === source.innerWindowId &&
+      Date.now() >= movingUntil &&
+      !(confirm && Date.now() >= confirm)
+    ) {
+      const moved = frames.moved();
+      if (!moved || !settled) {
+        settled = true;
+        // Nobody announces the paints of an extension or the page tools.
+        const longest = active === browser && !toolbox ? 2000 : 250;
+        const wait =
+          activeUntil > Date.now() ? 16 : Math.min(longest, pauses[quiet]);
+        if (quiet < pauses.length - 1) ++quiet;
+        schedule(confirm ? Math.min(wait, confirm - Date.now()) : wait);
+        return;
+      }
     }
     busy = true;
     invalid = false;
     const started = Date.now();
+    const confirming = confirm && started >= confirm;
+    let changed = false;
     // Keep the beat after a late start, for instance behind another view
     // or a frame that was still on its way.
     last = readsBack ? Math.max(planned || due, started - 12) : started;
@@ -289,6 +329,7 @@ function makeSurface() {
         attempts = 0;
         previous = null;
         frames?.reset();
+        missing = true;
         activeUntil = Date.now() + 110;
         observedWindowId = source.innerWindowId;
       }
@@ -305,26 +346,22 @@ function makeSurface() {
           throw new Error("Missing local toolbox.");
       }
       if (frames) {
-        const changed = frames.draw(
+        changed = frames.draw(
           width,
           height,
           density,
           requestedPaint,
           repeat,
         );
-        if (!requestedPaint) misses = changed ? 0 : misses + 1;
-        if (changed && !requestedPaint) hiddenAt = Date.now();
         if (changed) {
           presentedWindowId = source.innerWindowId;
           presentedGeneration = before;
           failures = 0;
-          // The page announces its own paints. Look once more for movement
-          // that only the compositor knows, and keep looking while it lasts.
-          // A blinking caret never has any, so stop after a few misses.
           // A video can take a tenth of a second between two frames.
-          const tail =
-            patched || Date.now() - hiddenAt < 1000 ? 110 : misses < 3 ? 1 : 0;
-          activeUntil = Math.max(activeUntil, Date.now() + tail);
+          if (patched) activeUntil = Date.now() + 110;
+          else if ((!requestedPaint && !missing) || Date.now() < movingUntil)
+            movingUntil = Date.now() + 110;
+          missing = false;
         }
         return;
       }
@@ -357,7 +394,7 @@ function makeSurface() {
       // A mouse move or an invalidated subframe need not change a pixel.
       // Compare whole pixels to avoid another IPC transfer and GPU upload.
       const pixels = new Uint32Array(data.buffer);
-      let changed = !previous || previous.length !== pixels.length;
+      changed = !previous || previous.length !== pixels.length;
       for (let i = 0; i < pixels.length; ++i) {
         const color = pixels[i];
         pixels[i] =
@@ -384,22 +421,38 @@ function makeSurface() {
           : 0;
       // Offscreen Gecko reports content paints via the window actor. A
       // slower fallback catches changes with no event, including add-on UI.
-      const interval = frames
-        ? invalid || activeUntil > Date.now()
-          ? Math.max(16, rest)
-          : patched || misses < 3 || Date.now() - hiddenAt < 1000
-            ? 220
-            : misses < 20
-              ? 500
-              : 1000
-        : invalid
-          ? 18
-          : activeUntil > Date.now()
-            ? 28
-            : active === browser && !toolbox
-              ? 1400
-              : 240;
-      schedule(Math.max(readsBack ? 2 : 5, last + interval - Date.now()));
+      if (readsBack) {
+        settled = false;
+        quiet = 0;
+        // Longer than a caret takes to blink, which starts this over.
+        confirm = changed || !confirming ? Date.now() + 700 : 0;
+        // Something draws without a visible change, far down the page for
+        // instance. Ask again later each time.
+        settle = changed || requestedPaint ? 24 : Math.min(2000, settle * 2);
+        const follow =
+          Date.now() < movingUntil ||
+          invalid ||
+          missing ||
+          observedWindowId !== source.innerWindowId;
+        schedule(
+          follow
+            ? Math.max(2, last + Math.max(16, rest) - Date.now())
+            : settle,
+        );
+      } else {
+        const interval = frames
+          ? invalid || activeUntil > Date.now()
+            ? 16
+            : 220
+          : invalid
+            ? 18
+            : activeUntil > Date.now()
+              ? 28
+              : active === browser && !toolbox
+                ? 1400
+                : 240;
+        schedule(Math.max(5, last + interval - Date.now()));
+      }
     }
   }
   return {
@@ -563,6 +616,7 @@ function makeSurface() {
       ++generation;
       previous = null;
       frames?.reset();
+      missing = true;
       frozen = value;
       if (!value) wake();
     },

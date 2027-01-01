@@ -255,7 +255,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
           route,
         );
       }
-      view.wake();
+      view.wake(!input.Motion);
     },
     web(action) {
       let guarded = null;

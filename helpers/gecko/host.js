@@ -151,6 +151,9 @@ async function runBrowser() {
         ...(!nativeWayland
           ? {
               MozAfterPaint: { capture: true },
+              playing: { capture: true },
+              animationstart: { capture: true },
+              transitionstart: { capture: true },
               mousedown: { capture: true },
               keydown: { capture: true },
             }
@@ -698,7 +701,7 @@ function startView({ extension, action }, owners) {
         applySound();
         return;
       }
-      view.wake();
+      view.wake(action.Key?.down === true);
       if (typeof action.Paste === "string") {
         // The text bridge cannot issue a native paste event with the
         // toolbox’s clipboard protections. Never retype it as a command.

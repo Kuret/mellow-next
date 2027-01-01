@@ -40,6 +40,17 @@ function readback(canvas, ctx) {
   take.reset = () => {
     previous = null;
   };
+  // Gecko counts the images its compositor really draws. Asking is a short
+  // message. Reading an image copies all of it and makes the compositor draw
+  // it a few more times, so never read just to find out.
+  let since = null;
+  take.moved = () => {
+    const utils = window.windowUtils;
+    const moved =
+      since !== null && utils.stopFrameTimeRecording(since).length > 0;
+    since = utils.startFrameTimeRecording();
+    return moved;
+  };
   return take;
 }
 
@@ -63,6 +74,7 @@ function compositorFrames(menu, canvas, ctx, textures, patched) {
   }
   return {
     reset: () => take.reset?.(),
+    moved: () => take.moved(),
     resize(width, height, density) {
       // nsIBaseWindow works in physical pixels. Chrome zoom rounds to
       // whole app units and can otherwise put the last column off screen.
