@@ -270,11 +270,11 @@ The choice stays in this browser data folder and applies to both local and synce
 
 ### One Chromium per package
 
-A package has one Chromium. If its files are missing or damaged, Chromium tabs show an error. Extract the complete package again. Mellow Next does not open your pages in a different Chromium.
+Each Mellow Next package includes one Chromium. If its files are missing or damaged, Chromium tabs show an error. Extract the complete package again. Mellow Next doesn’t open your pages in another Chromium.
 
 Ordinary Spaces share one Chromium profile. Each isolated Space and each protected Space that keeps site data has its own. A [linked comparison](#compare-with-linked-input) uses the profile of its Space.
 
-**After an upgrade** · Some earlier builds had two Chromium engines with separate sign-ins, or ran uBlock Origin in Chromium. Each Space now has one Chromium profile. If a Space used both engines, Mellow Next keeps the one you used last. Sign in again to sites you only used in the other one. Its files stay on this device until you choose **Clear site data** in that Space. Tabs that asked for **Chromium + uBO** now open in Chromium. Your old uBlock Origin settings no longer apply. See [how to keep your own filters](BLOCKING.md#rules-from-ublock-origin-in-chromium).
+**After an upgrade** · Some earlier builds had both Chromium and **Chromium + uBO** with separate sign-ins, or ran uBlock Origin in Chromium. Each Space now has one Chromium profile. If a Space used both engines, Mellow Next keeps the one you used last. Sign in again to sites you only used in the other one. The files of the other profile stay on this device until you choose **Clear site data** in that Space. Tabs that asked for **Chromium + uBO** now open in Chromium. Your old uBlock Origin settings no longer apply. See [how to keep your own rules](BLOCKING.md#rules-from-ublock-origin-in-chromium).
 
 ### Try WebKit on Linux
 

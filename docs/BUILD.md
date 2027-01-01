@@ -542,22 +542,22 @@ The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2
 
 ### Move to a new CEF
 
-Chromium comes from [CEF](https://cef-builds.spotifycdn.com/index.html) through the [`cef` crate](https://crates.io/crates/cef). Two places name the version: `helpers/cef/Cargo.toml` and [`helpers/cef/sdk.json`](../helpers/cef/sdk.json). The scripts, the Windows helper and the [engine watch](UPDATES.md#which-chromium-to-follow) read it there. Wait until CEF has a **stable** build for Linux x64, Windows x64 and both Mac processors, and a release of the crate that is made for it. Then run this with the version of the crate:
+Chromium comes from [CEF](https://cef-builds.spotifycdn.com/index.html) through the [`cef` crate](https://crates.io/crates/cef). Two places name the version: `helpers/cef/Cargo.toml` and [`helpers/cef/sdk.json`](../helpers/cef/sdk.json). The scripts, the Windows helper and the [engine update workflow](UPDATES.md#which-chromium-to-follow) read it there. Wait until CEF has a **stable** build for Linux x64, Windows x64 and both Mac processors, and a release of the `cef` crate for that build. Then run this with the crate version:
 
 ```sh
 python3 scripts/cef_sdk.py 158.1.1
 ```
 
-**Before you move, existing site data must be safe.** Chromium can keep local storage and IndexedDB as LevelDB or as SQLite, and some of our profiles have SQLite files from an early patched Chromium. A Chromium that reads only one of the two drops the other on first open, and no older version can bring it back. The script reads the two settings in the source of the new Chromium and refuses the move unless both kinds of existing data stay. Never work around that refusal. First convert the affected profiles in a build that still reads both, through the engine’s own storage APIs, and release that build. Chromium 158 needs two switches in the helper for this. Chromium 160 has the safe setting by default.
+**Before you move, existing site data must be safe.** Chromium can keep local storage and IndexedDB as LevelDB or as SQLite, and some profiles have SQLite files from an early patched Chromium. A Chromium that reads only one of the two drops the other on first open, and no older version can bring it back. The script reads the two settings in the source of the new Chromium and refuses the move unless both kinds of existing data stay readable. Never work around that refusal. First convert the affected profiles in a build that still reads both, through the engine’s own storage APIs, and release that build. Chromium 158 needs the features `DomStorageSqliteNewDatabases` and `IdbSqliteOnDiskRollout` for this, which the helper turns on. Chromium 160 keeps both kinds by default.
 
-The [script](../scripts/cef_sdk.py) changes the crate version and its lock file, finds the matching build in the CEF index and downloads the Linux and Windows archives. It checks them against the index and records their SHA-256 digests. It also records the digest of every Windows file we ship, and the commit number and sandbox hash that the Windows helper checks. If anything doesn’t match, it changes nothing. Then follow these steps:
+The [script](../scripts/cef_sdk.py) changes the crate version and the lockfile, finds the matching build in the CEF index and downloads the Linux and Windows archives. It checks them against the index and records their SHA-256 digests. It also records the digest of every Windows file in the package, and the commit number and sandbox hash that the Windows helper checks. If anything doesn’t match, it changes nothing. Then follow these steps:
 
 1. Run `python3 -m unittest scripts.tests.test_cef_sdk scripts.tests.test_windows_zip scripts.tests.test_release_linux`.
 2. Build the helper with `scripts/desktop-lab.sh true`. A new CEF can rename or change functions that `helpers/cef/src` uses.
 3. If the Windows ZIP reports an unexpected or missing Chromium file, compare the archive with `WINDOWS` in `scripts/cef_sdk.py` and with the file list in `scripts/linux-package.sh`.
-4. Update the Chromium versions in these tests: `crates/host/tests/web.rs`, `crates/host/tests/web/patch.rs` and the fixture in `scripts/tests/release_patch.py`. The CEF we leave becomes the earlier version in the upgrade test.
+4. Update the Chromium versions in these tests: `crates/host/tests/web.rs`, `crates/host/tests/web/patch.rs` and the fixture in `scripts/tests/release_patch.py`. The previous CEF becomes the earlier version in the upgrade test.
 5. Build the [Linux package](#desktop) and the Windows ZIP. Run their engine and window checks and the [upgrade test](UPDATES.md#check-both-engine-upgrades).
-6. Run the [profile check](UPDATES.md#check-profiles-from-published-builds) against **every** published package that is still in use. Don’t publish unless it passes on Linux and on Windows.
+6. Run the [profile check](UPDATES.md#check-profiles-from-published-builds) against **every** published package that is still in use. Don’t publish unless it passes on Linux and Windows.
 7. Start the **macos** and **windows** jobs on GitHub. Open the Mac app on a Mac.
 
 A profile that a newer Chromium has opened no longer opens in an older one. Keep a copy of the browser data folder before you try a new CEF on it.

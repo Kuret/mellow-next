@@ -63,9 +63,9 @@ Android System WebView and WKWebView are updated on the device, outside Mellow N
 
 ### Which Chromium to follow
 
-CEF follows every second Chromium milestone. From 152 on, every fourth one is an [extended branch](https://chromiumembedded.github.io/cef/branches_and_building) with about eight weeks of security fixes: 156, 160, 164 and so on. The branches in between get no fixes once the next one is out. Mellow Next follows the extended branches only.
+CEF follows every other Chromium milestone. From Chromium 152 on, every fourth milestone is an [extended branch](https://chromiumembedded.github.io/cef/branches_and_building) with about eight weeks of security fixes: 156, 160, 164 and so on. The CEF branches in between get no fixes once the next CEF branch is out. Mellow Next follows the extended branches only.
 
-- The target is the newest stable CEF build on that branch that exists for Linux, Windows and both Mac processors. The issue says whether the `cef` crate supports it. Beta builds don’t count.
+- The target is the newest stable CEF build on that branch that exists for Linux, Windows and both Mac processors. The engine update issue says whether the `cef` crate supports it. Beta builds don’t count.
 - Chrome milestones that CEF skips, such as 159 and 161, are reported as not applicable. They never open an issue by themselves.
 - If Chrome fixes an exploited bug and our branch has no fix yet, the update is `urgent`. It stays `urgent` until our pin contains the fix.
 - Two weeks before Chrome plans to release the next extended milestone, a `routine` update asks you to prepare the [move to the new branch](BUILD.md#move-to-a-new-cef).
@@ -191,7 +191,7 @@ export MELLOW_BIN=/path/to/new/Mellow-Next
 python3 scripts/profile-upgrade-smoke.py /path/to/earlier/Mellow-Next
 ```
 
-The earlier browser saves a cookie, local storage, IndexedDB, a cache entry and a service worker in a temporary data folder. The new one has to find all of them in two starts. The check also makes sure that no profile folder is renamed and that uBlock Origin from an earlier build doesn’t start. If the earlier package has both `cef` and `cef-ubo`, it repeats this for a Space that used either engine or both.
+The earlier browser saves a cookie, local storage, IndexedDB, a cache entry and a service worker in a temporary data folder. The new one has to find all of them after two launches. The check also goes back to the earlier browser and updates again. It confirms that no profile folder is renamed and that uBlock Origin from an earlier build doesn’t start. If the earlier package has both `cef` and `cef-ubo`, it repeats this for a Space that used either engine or both.
 
 Run it before every release and after every [move to a new CEF](BUILD.md#move-to-a-new-cef). Chromium can change how it stores site data and drop the old files when it opens a profile.
 
