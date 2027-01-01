@@ -19,8 +19,8 @@ pub use mellow_surface::graphics;
 pub use mellow_surface::{
     BlockerPanel, Button, DOWNLOAD_LIMIT, DialogEvent, DialogId, DialogKind, DialogReply,
     DownloadCommand, DownloadEvent, DownloadFailure, DownloadId, DownloadOffer, Edit, Frame, Input,
-    InspectorCommand, InspectorEvent, MAX_TEXT, PageDialog, Pointer, Size, Surface, WebAction,
-    WebEvent, download_name,
+    InspectorCommand, InspectorEvent, MAX_TEXT, PageDialog, Pointer, Size, Step, Surface,
+    WebAction, WebEvent, download_name,
 };
 pub use mellow_surface::{
     CaptureCommand, CaptureEvent, CaptureId, CaptureRequest, Devices, capture_origin,
@@ -63,6 +63,9 @@ pub trait Host: Send {
     fn sign_in(&self, _field: std::num::NonZeroU32, _action: WebAction) -> bool {
         false
     }
+    /// Input for the page that gave this answer. It is dropped, and reported,
+    /// if that page is no longer there.
+    fn bound(&self, _answer: std::num::NonZeroU32, _steps: Vec<Step>) {}
     fn pulse(&self, _id: std::num::NonZeroU32, _document: bool) {}
     fn inspect(&self, _id: u32, _command: InspectorCommand) -> bool {
         false

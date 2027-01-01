@@ -40,6 +40,12 @@ impl SiteData {
         self.restricted
     }
 
+    /// The profile that a linked comparison may share. A protected Space
+    /// never lends its own, so its panes start empty and leave nothing.
+    pub fn for_comparison(&mut self, protected: bool) -> Option<&mut Self> {
+        (!protected && !self.restricted).then_some(self)
+    }
+
     /// Open a pane of a linked comparison in this same profile. It shares
     /// the sign-ins and site data of the tabs here. The pane can answer
     /// questions about its controls. Other tabs in the process never can.
@@ -1142,6 +1148,11 @@ impl Pool {
             owner: None,
             size,
             web: true,
+            fixed: false,
+            #[cfg(target_os = "linux")]
+            seated: self.hub.seat.is_some(),
+            #[cfg(not(target_os = "linux"))]
+            seated: false,
             linked,
             inspectable: self.inspectable && !linked,
             ublock: self.ublock,

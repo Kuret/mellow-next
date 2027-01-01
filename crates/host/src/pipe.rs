@@ -49,8 +49,42 @@ struct State {
     error: Mutex<Option<String>>,
     stop: AtomicBool,
     frozen: AtomicBool,
+    witness: Mutex<Witness>,
     #[cfg(target_os = "linux")]
     output: Option<NativeOutput>,
+}
+
+/// WebKitGTK gets its pointer from a seat of ours, past its helper. So this
+/// side has to know which page an answer came from, and if it is still here.
+#[derive(Default)]
+struct Witness {
+    page: u64,
+    leaving: bool,
+    answers: std::collections::VecDeque<(std::num::NonZeroU32, u64)>,
+}
+
+impl Witness {
+    fn see(&mut self, event: &WebEvent) {
+        match event {
+            WebEvent::Loading { running: true, .. } => self.leaving = true,
+            WebEvent::Loading { .. } | WebEvent::Failure { .. } => self.leaving = false,
+            WebEvent::Address { same_document, .. } => {
+                self.leaving = false;
+                self.page += u64::from(!same_document);
+            }
+            WebEvent::Compared(reply) => {
+                if self.answers.len() >= 256 {
+                    self.answers.pop_front();
+                }
+                self.answers.push_back((reply.id(), self.page));
+            }
+            _ => {}
+        }
+    }
+
+    fn holds(&self, answer: std::num::NonZeroU32) -> bool {
+        !self.leaving && self.answers.contains(&(answer, self.page))
+    }
 }
 
 impl State {
@@ -70,6 +104,7 @@ impl State {
         if matches!(event, WebEvent::RendererProcess(_)) {
             return true;
         }
+        self.witness.lock().unwrap().see(&event);
         let mut events = self.events.lock().unwrap();
         if self.stop.load(Ordering::Acquire) {
             return true;
@@ -279,6 +314,7 @@ impl Backend {
                     | WebEvent::Edited
                     | WebEvent::Refused
                     | WebEvent::Compared(_)
+                    | WebEvent::Dropped(_)
                     | WebEvent::InputInterrupted
             ),
             _ => true,
@@ -472,6 +508,10 @@ pub struct PipeHost {
     view: Option<mellow_surface::ViewId>,
     size: Size,
     web: bool,
+    /// Only ever shows the test page that is built into its helper.
+    fixed: bool,
+    /// Pointer input goes to the page past its helper.
+    seated: bool,
     linked: bool,
     inspectable: bool,
     ublock: bool,
@@ -534,6 +574,8 @@ impl PipeHost {
             view: None,
             size,
             web: backend.web_channel(),
+            fixed: !web,
+            seated: false,
             linked: false,
             inspectable: backend.inspectable(),
             ublock: backend.ublock(),
@@ -607,6 +649,28 @@ impl Host for PipeHost {
             return true;
         }
         false
+    }
+    fn bound(&self, answer: std::num::NonZeroU32, steps: Vec<mellow_surface::Step>) {
+        if !self.web || self.frozen() || !steps.iter().all(mellow_surface::Step::valid) {
+            return;
+        }
+        if self.seated {
+            if !self.state.witness.lock().unwrap().holds(answer) {
+                self.state.enqueue(WebEvent::Dropped(answer));
+                return;
+            }
+        } else if !self.fixed {
+            self.post(Control::Bound { answer, steps });
+            return;
+        }
+        for step in steps {
+            use mellow_surface::Step;
+            self.post(match step {
+                Step::Motion(x, y) => Control::Input(Input::Motion(x, y)),
+                Step::Scroll(x, y) => Control::Input(Input::Scroll(x, y)),
+                Step::Act(action) => Control::Web(action),
+            });
+        }
     }
     fn pulse(&self, id: std::num::NonZeroU32, document: bool) {
         if self.web && !self.frozen() {
@@ -1128,6 +1192,50 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn input_past_the_helper_needs_the_page_that_gave_the_answer() {
+        use mellow_surface::compare::{Reason, Reply};
+        let id = |n| std::num::NonZeroU32::new(n).unwrap();
+        let mut witness = Witness::default();
+        let answer = |n| WebEvent::Compared(Reply::stopped(id(n), Reason::Control));
+        let address = |same_document| WebEvent::Address {
+            url: "https://example.test/".into(),
+            share: true,
+            same_document,
+        };
+        let loading = |running| WebEvent::Loading {
+            running,
+            back: false,
+            forward: false,
+        };
+        witness.see(&address(false));
+        assert!(!witness.holds(id(1)));
+        witness.see(&answer(1));
+        assert!(witness.holds(id(1)));
+        // A load that comes to nothing leaves the page in place.
+        witness.see(&loading(true));
+        assert!(!witness.holds(id(1)));
+        witness.see(&loading(false));
+        assert!(witness.holds(id(1)));
+        witness.see(&address(true));
+        assert!(witness.holds(id(1)));
+        // The same address, another document.
+        witness.see(&address(false));
+        assert!(!witness.holds(id(1)));
+        witness.see(&answer(2));
+        assert!(witness.holds(id(2)) && !witness.holds(id(3)));
+    }
+
+    #[test]
+    fn a_protected_space_never_lends_its_profile_to_a_comparison() {
+        assert!(SiteData::default().for_comparison(false).is_some());
+        assert!(SiteData::default().for_comparison(true).is_none());
+        for protected in [true, false] {
+            let mut data = SiteData::restricted(None);
+            assert!(data.for_comparison(protected).is_none());
+        }
+    }
+
     #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
     #[test]
     fn disposable_ladybird_cannot_open_another_page_or_use_the_keychain() {

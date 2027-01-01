@@ -53,6 +53,7 @@ fn linked_at_scale(site: &Site, size: Size) -> Result<()> {
                 reveal: false,
                 expected: None,
             }),
+            None,
         );
         tab.wait(|e| {
             matches!(e, E::Compared(reply) if reply.id() == id
@@ -69,6 +70,7 @@ fn linked_at_scale(site: &Site, size: Size) -> Result<()> {
             &mut *tab.host,
             size,
             Command::Deliver(Gesture { at: point, action }),
+            None,
         );
     };
     send(&mut tab, next, Action::Motion);

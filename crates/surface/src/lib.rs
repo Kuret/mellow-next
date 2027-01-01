@@ -170,6 +170,13 @@ pub enum Control {
         field: std::num::NonZeroU32,
         action: WebAction,
     },
+    /// Input for the documents that gave this answer, and for no other. The
+    /// helper checks that they are all still there, and that none of them is
+    /// about to be replaced, right before it passes the input on.
+    Bound {
+        answer: std::num::NonZeroU32,
+        steps: Vec<Step>,
+    },
     Capture(CaptureCommand),
     Dialog(DialogReply),
     Upload(UploadReply),
@@ -266,6 +273,12 @@ impl Control {
             ensure!(
                 action.keyboard_input() && action.valid(),
                 "Invalid sign-in input."
+            );
+        }
+        if let Self::Bound { steps, .. } = self {
+            ensure!(
+                steps.len() <= 4 && steps.iter().all(Step::valid),
+                "Invalid linked input."
             );
         }
         if let Self::Web(action) = self {

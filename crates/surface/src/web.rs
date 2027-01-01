@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v27";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v28";
 
 /// One view per comparison pane, or a multiplexed Space process.
 pub fn ladybird_protocol(profile: bool) -> String {
@@ -103,6 +103,27 @@ pub enum BlockerPanel {
     Controls,
     Dashboard,
     Logger,
+}
+
+/// One input of a linked pane. See [`super::Control::Bound`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Step {
+    Motion(f64, f64),
+    Scroll(f64, f64),
+    Act(WebAction),
+}
+
+impl Step {
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Motion(x, y) | Self::Scroll(x, y) => x.is_finite() && y.is_finite(),
+            Self::Act(action) => {
+                action.valid()
+                    && (action.keyboard_input()
+                        || matches!(action, WebAction::Click { .. } | WebAction::Focus(true)))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -269,6 +290,9 @@ pub enum WebEvent {
     /// A local process hint. The supervisor must verify ownership in the OS.
     RendererProcess(std::num::NonZeroU32),
     Compared(super::compare::Reply),
+    /// Input tied to this answer was held back. A document it was meant for
+    /// is gone.
+    Dropped(std::num::NonZeroU32),
     Inspector(u32, InspectorEvent),
     /// Do not promote a form submission to a bookmark or replay it on a peer.
     Address {

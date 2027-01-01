@@ -48,6 +48,7 @@ fn compiled_page_needs_no_origin() -> Result<()> {
                 reveal: false,
                 expected: None,
             }),
+            None,
         );
         tab.wait(
             |e| matches!(e, E::Compared(reply) if reply.id() == id && reply.clone().hit().is_ok()),
@@ -57,6 +58,7 @@ fn compiled_page_needs_no_origin() -> Result<()> {
                 &mut *tab.host,
                 size,
                 Command::Deliver(Gesture { at, action }),
+                None,
             );
         }
         tab.paint(|f| selected(f, 420) && !selected(f, 120))?;
