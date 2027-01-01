@@ -1,0 +1,6 @@
+{
+  "windows-general": {
+    "seconds": 1920, "memory": 10, "minimum": 193,
+    "serial": ["pace::", "sign_in::", "focus", "scrollbar", "receipt", "timing"]
+  }
+}
