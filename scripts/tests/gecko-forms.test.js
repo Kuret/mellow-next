@@ -333,11 +333,141 @@ test("a trusted blur interrupts an in-progress write even if focus immediately r
   assert.equal(put(), "Refused");
 });
 
+function control(attrs = {}, localName = "input") {
+  return {
+    localName, type: localName === "input" ? "text" : "textarea",
+    selectionStart: 0, selectionEnd: 4, value: "test", ...attrs,
+    getAttribute: name => attrs[name] ?? null,
+  };
+}
+
+function selectionFixture(active) {
+  const { actor } = childFixture();
+  const sent = [], records = [], watched = new Map();
+  let notify, disconnected = false;
+  actor.contentWindow.MutationObserver = class {
+    constructor(callback) { notify = callback; }
+    observe(node, options) { watched.set(node, options); }
+    takeRecords() { return records.splice(0); }
+    disconnect() { disconnected = true; }
+  };
+  actor.contentWindow.getSelection = () => "page text";
+  actor.sendAsyncMessage = (name, data) => { if (name === "Selection") sent.push(data); };
+  actor.document.activeElement = active;
+  return {
+    actor, sent, records, watched, disconnected: () => disconnected,
+    event: type => actor.handleEvent({ type, isTrusted: true, composedTarget: actor.document.activeElement }),
+    flush: () => notify(records.splice(0)),
+  };
+}
+
+test("typed passwords stay private after the page reveals them", () => {
+  const seen = control({ type: "password" });
+  const typed = selectionFixture(seen);
+  typed.event("input");
+  seen.type = "text";
+  typed.event("select");
+  typed.event("selectionchange");
+  assert.deepEqual(typed.sent, ["", "", ""]);
+
+  // Revealed before this actor saw any event for the field.
+  const early = selectionFixture(control({ hasBeenTypePassword: true }));
+  early.event("select");
+  assert.deepEqual(early.sent, [""]);
+});
+
+test("a password field that is swapped for a text field stays private", () => {
+  for (const flush of [false, true]) {
+    const parent = {}, old = control({ type: "password", name: "old", parentNode: parent });
+    const f = selectionFixture(old);
+    f.event("input");
+    assert.equal(f.watched.get(parent).childList, true);
+    const next = control({ name: "new", parentNode: parent });
+    const other = control({ name: "user", value: "name", parentNode: parent });
+    f.actor.document.activeElement = next;
+    f.records.push(
+      { type: "childList", target: parent, addedNodes: [next, other], removedNodes: [] },
+      { type: "childList", target: parent, addedNodes: [], removedNodes: [old] },
+    );
+    if (flush) f.flush();
+    f.event("select");
+    assert.ok(f.sent.every(text => text === ""));
+    f.actor.document.activeElement = other;
+    f.event("select");
+    assert.equal(f.sent.at(-1), "name");
+  }
+});
+
+test("hand-typed codes and sensitive autocomplete fields send no selection", () => {
+  for (const attrs of [
+    { autocomplete: "one-time-code" }, { autocomplete: "section-a ONE-TIME-CODE webauthn" },
+    { autocomplete: "current-password" }, { autocomplete: "new-password" },
+    { autocomplete: "cc-csc" }, { name: "otp" }, { id: "totpCode" }, { name: "otp-1" },
+    { placeholder: "Verification code" }, { "aria-label": "One-time passcode" },
+    { name: "user[mfa_code]" },
+  ]) {
+    const f = selectionFixture(control(attrs));
+    f.event("select");
+    assert.deepEqual(f.sent, [""], JSON.stringify(attrs));
+  }
+  const area = selectionFixture(control({ autocomplete: "one-time-code" }, "textarea"));
+  area.event("select");
+  assert.deepEqual(area.sent, [""]);
+});
+
+test("shadow fields use the same protection and ordinary text remains selectable", () => {
+  for (const root of ["shadowRoot", "openOrClosedShadowRoot"]) {
+    const f = selectionFixture({ localName: "x-field", [root]: {
+      activeElement: control({ hasBeenTypePassword: true }),
+    } });
+    f.event("select");
+    f.actor.document.activeElement[root].activeElement = control();
+    f.event("select");
+    assert.deepEqual(f.sent, ["", "test"]);
+  }
+  for (const attrs of [
+    {}, { autocomplete: "username" }, { autocomplete: "off", name: "promo_code" },
+    { name: "photoshop" }, { placeholder: "Search" },
+  ]) {
+    const f = selectionFixture(control(attrs));
+    f.event("select");
+    assert.deepEqual(f.sent, ["test"], JSON.stringify(attrs));
+  }
+  const area = selectionFixture(control({ placeholder: "Verification code notes" }, "textarea"));
+  area.event("select");
+  assert.deepEqual(area.sent, ["test"]);
+  const page = selectionFixture({ localName: "body" });
+  page.event("selectionchange");
+  assert.deepEqual(page.sent, ["page text"]);
+});
+
+test("an earlier selection is cleared once its field becomes private", () => {
+  const field = control(), f = selectionFixture(field);
+  f.event("select");
+  f.records.push({ type: "attributes", target: field, attributeName: "placeholder" });
+  f.flush();
+  assert.deepEqual(f.sent, ["test"]);
+  field.type = "password";
+  f.records.push({ type: "attributes", target: field, attributeName: "type" });
+  f.flush();
+  assert.deepEqual(f.sent, ["test", ""]);
+  // Focus moving from text to a private field replaces the old selection too.
+  f.actor.document.activeElement = control();
+  f.event("select");
+  f.actor.document.activeElement = control({ name: "otp" });
+  f.event("focusin");
+  assert.deepEqual(f.sent.slice(2), ["test", ""]);
+  // An unfocused document must not clear the focused frame's selection.
+  f.actor.document.hasFocus = () => false;
+  f.flush();
+  assert.equal(f.sent.length, 4);
+  f.actor.didDestroy();
+  assert.equal(f.disconnected(), true);
+});
+
 test("a filled text field cannot send its value through ordinary selection events", () => {
   const { actor, send, put } = childFixture();
-  actor.document.activeElement = {
-    localName: "input", type: "text", selectionStart: 0, selectionEnd: 4, value: "test",
-  };
+  actor.document.activeElement = control();
   assert.equal(actor.selection(), "test");
   assert.equal(send("FormPrepare", prepare.Prepare), true);
   assert.equal(put(), "Filled");

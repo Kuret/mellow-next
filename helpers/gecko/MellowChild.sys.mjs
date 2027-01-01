@@ -243,9 +243,31 @@ function scrolled(win) {
   });
 }
 
+// A one-time code is a secret even when it was typed by hand. Follow the
+// form scanner's names for pages that omit the autocomplete token.
+function hinted(field) {
+  const attr = (name) => (field.getAttribute(name) ?? "").slice(0, 256);
+  if (/password|one-time-code|cc-/i.test(attr("autocomplete"))) return true;
+  if (field.localName !== "input") return false;
+  const words = ["id", "name", "aria-label", "placeholder"]
+    .map(attr)
+    .join(" ")
+    .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u);
+  return (
+    words.some((word) => /^(?:[th]?otp|2fa|mfa)(?:code|[0-9]+)?$/.test(word)) ||
+    /twofactor|onetime(?:code|pass|pin)|authenticat(?:or|ion)code|verificationcode|verificatiecode|bestätigungscode|验证码|驗證碼/.test(
+      words.join(""),
+    )
+  );
+}
+
 // Only answer for this exact document. A parent-process progress request
 // often lacks nsIHttpChannel, especially on cross-site navigations.
 export class MellowChild extends JSWindowActorChild {
+  passwords = new WeakSet();
+
   // Only actor queries from browser chrome reach these methods. Retain the
   // recognition handles for this document, never a copy of the input.
   stopForms() {
@@ -370,16 +392,81 @@ export class MellowChild extends JSWindowActorChild {
     );
   }
 
-  selection() {
-    let field = this.document.activeElement;
-    if (this.privateFields) {
-      while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
-      if (field?.localName === "input") return "";
+  // Gecko remembers a field that was ever a password, also when its type
+  // changed before we saw it. Remember the ones a page replaces ourselves.
+  wasPassword(field) {
+    if (field.type === "password" || field.hasBeenTypePassword)
+      this.passwords.add(field);
+    return this.passwords.has(field);
+  }
+
+  // A page can hide a selected field, or swap a password for a text field,
+  // without an event. Watch only the fields that had focus and their parents.
+  watchField(field) {
+    const Observer = this.contentWindow?.MutationObserver;
+    if (!Observer) return;
+    this.fieldChanges ??= new Observer((changes) => {
+      this.learnFields(changes);
+      if (this.document?.hasFocus() && this.privateField(this.activeField()))
+        this.sendAsyncMessage("Selection", "");
+    });
+    this.fieldChanges.observe(field, {
+      attributes: true,
+      attributeFilter: ["type", "autocomplete", "id", "name", "aria-label", "placeholder"],
+    });
+    if (field.parentNode)
+      this.fieldChanges.observe(field.parentNode, { childList: true });
+  }
+
+  learnFields(changes) {
+    const removed = new Map();
+    const added = [];
+    for (const { type, target, removedNodes, addedNodes } of changes) {
+      if (type !== "childList") continue;
+      for (const node of removedNodes) {
+        if (node.localName !== "input" || !this.wasPassword(node)) continue;
+        if (!removed.has(target)) removed.set(target, []);
+        removed.get(target).push(node);
+      }
+      for (const node of addedNodes)
+        if (node.localName === "input") added.push([target, node]);
     }
+    for (const [target, node] of added) {
+      const same = (old) =>
+        ["id", "name", "value"].some((key) => old[key] && old[key] === node[key]);
+      if (!removed.get(target)?.some(same)) continue;
+      this.passwords.add(node);
+      this.watchField(node);
+    }
+  }
+
+  activeField() {
+    let field = this.document.activeElement;
+    for (;;) {
+      const inner = (field?.openOrClosedShadowRoot ?? field?.shadowRoot)?.activeElement;
+      if (!inner) return field;
+      field = inner;
+    }
+  }
+
+  privateField(field) {
+    if (field?.localName !== "input" && field?.localName !== "textarea") return false;
+    return (
+      (field.localName === "input" && (this.privateFields || this.wasPassword(field))) ||
+      hinted(field)
+    );
+  }
+
+  selection() {
+    // A selection event can come before the observer's own callback.
+    const changes = this.fieldChanges?.takeRecords();
+    if (changes?.length) this.learnFields(changes);
+    const field = this.activeField();
     if (field?.localName === "input" || field?.localName === "textarea") {
+      this.watchField(field);
       if (
-        field.type === "password" ||
         field.type === "file" ||
+        this.privateField(field) ||
         field.selectionStart == null
       )
         return "";
@@ -498,6 +585,7 @@ export class MellowChild extends JSWindowActorChild {
 
   didDestroy() {
     this.stopForms();
+    this.fieldChanges?.disconnect();
     this.cancelPaint?.();
     this.pending = null;
   }
