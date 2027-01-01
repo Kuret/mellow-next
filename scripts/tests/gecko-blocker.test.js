@@ -153,3 +153,58 @@ test("the helper accepts the full private overlay and rejects oversized lines", 
   assert.deepEqual(structuredClone(seen[0].Rules.overlay), overlay);
   assert.throws(() => send(line + " \n"), /too large/);
 });
+
+test("every authenticated startup interleaving releases exactly one first navigation", async () => {
+  const host = fs.readFileSync(
+    path.resolve(__dirname, "../../helpers/gecko/host.js"),
+    "utf8",
+  );
+  for (const action of [
+    { Open: { id: 1 } },
+    { Web: { Load: "https://a.test/" } },
+  ]) {
+    for (const phase of ["connect", "hello", "install", "ready", "after"]) {
+      const socket = {};
+      const seen = [];
+      let release;
+      const listen = vm.runInNewContext(
+        source +
+          "\n" +
+          host.slice(host.indexOf("function listenForCommands(")) +
+          "\n() => listenForCommands(gated(blocker, control))",
+        {
+          socket,
+          manager: !!action.Open,
+          closed: false,
+          decode: new TextDecoder(),
+          encode: new TextEncoder(),
+          blocker: {
+            rules: () => new Promise((resolve) => (release = resolve)),
+          },
+          control: (data) => seen.push(data),
+          quit: (error) => {
+            throw error;
+          },
+        },
+      );
+      const write = (data) =>
+        socket.ondata({
+          data: new TextEncoder().encode(JSON.stringify(data) + "\n"),
+        });
+      // The host can queue an Open before connection. Its wire order always
+      // starts with Rules, including in the first authenticated socket read.
+      if (phase !== "connect") listen();
+      write({ Rules: {} });
+      if (phase === "hello" || phase === "connect") write(action);
+      if (phase === "connect") listen();
+      await Promise.resolve();
+      if (phase === "install") write(action);
+      assert.deepEqual(seen, []);
+      release();
+      if (phase === "ready") write(action);
+      await new Promise(setImmediate);
+      if (phase === "after") write(action);
+      assert.deepEqual(structuredClone(seen), [action], phase);
+    }
+  }
+});
