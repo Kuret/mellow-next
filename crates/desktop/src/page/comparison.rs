@@ -282,7 +282,8 @@ impl Pane {
     fn send(&mut self, command: Command) {
         #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         if let Some(view) = &self.native {
-            view.send(command);
+            // A native pane never has a helper as well.
+            return view.send(command);
         }
         if let Some(host) = self.host.as_mut() {
             self.port.send(host.as_mut(), self.size, command);
