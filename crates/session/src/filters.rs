@@ -5,6 +5,7 @@
 mod lists;
 mod merge;
 mod mobile;
+mod review;
 mod site;
 #[cfg(test)]
 mod tests;
@@ -14,6 +15,7 @@ use mellow_blocking::{Summary, Trust};
 use mellow_model::{Command, FilterEdit, Filters, HOME, Id, Model};
 pub use mobile::MobileFilters;
 pub(crate) use mobile::PageRules;
+pub(crate) use review::{resolve, reviews};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},

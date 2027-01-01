@@ -4,7 +4,7 @@
 mod layout;
 mod position;
 
-use crate::{LabError, Session, navigation::space_id};
+use crate::{LabError, Session, filters, navigation::space_id};
 use mellow_model::{Command, Id, Model, Parent};
 use mellow_sync::{
     LostEdit,
@@ -93,7 +93,8 @@ impl Session {
         if snapshot.model.is_none() || snapshot.conflicts == 0 {
             return vec![];
         }
-        self.client
+        let mut choices = self
+            .client
             .review_lost(DECISIONS, |model, lost, done: &Decisions| {
                 if !model.spaces.contains_key(&space) {
                     return vec![];
@@ -103,13 +104,18 @@ impl Session {
                     .filter_map(|entry| review(model, space, entry).map(|(choice, _)| choice))
                     .collect()
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        choices.extend(filters::reviews(self, space));
+        choices
     }
 
     pub fn resolve_edit(&self, choice: EditReview, use_mine: bool) -> Result<(), LabError> {
         self.require_unlocked()?;
         let space = space_id(&choice.space)?;
         let token = choice.token.parse().map_err(|_| LabError::Changed)?;
+        if let Some(result) = filters::resolve(self, space, &choice, use_mine) {
+            return result;
+        }
         self.client
             .resolve_lost(DECISIONS, |model, lost, done: &mut Decisions| {
                 if done.contains(&token) || !model.spaces.contains_key(&space) {

@@ -3,7 +3,7 @@
 use super::RULES_LIMIT;
 use crate::{
     LabError, RuleError, Session,
-    peers::{paired, wait_for},
+    peers::{five, paired, wait_for},
     protected::tests::{new_space, unlock},
 };
 use mellow_blocking::{LineError, Summary, Trust};
@@ -591,4 +591,185 @@ fn a_child_notices_when_an_inherited_setting_changes() {
             .await
             .unwrap();
     });
+}
+
+fn offline(peers: &[&Session], on: bool) {
+    for peer in peers {
+        peer.set_online(!on);
+    }
+    wait_for("the connections", || {
+        peers.iter().all(|p| p.sidebar().connected != on)
+    });
+}
+
+fn settled(peers: &[&Session]) {
+    wait_for("every device to agree", || {
+        peers.iter().all(|p| {
+            let side = p.sidebar();
+            side.connected && side.pending == 0
+        }) && peers
+            .windows(2)
+            .all(|two| two[0].sidebar().sequence == two[1].sidebar().sequence)
+    });
+    let first = model(peers[0]);
+    for peer in peers {
+        assert_eq!(model(peer).filters, first.filters);
+        assert_eq!(model(peer).spaces, first.spaces);
+    }
+}
+
+/// One row of a review as its screen shows it.
+fn reviews(s: &Session) -> Vec<(String, String, String)> {
+    s.edit_reviews(String::new())
+        .into_iter()
+        .map(|r| (r.kind, r.current, r.mine))
+        .collect()
+}
+
+#[test]
+fn a_losing_switch_is_reviewed_unless_both_devices_chose_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_service, task, a, b) = paired(dir.path());
+    let list = "https://lists.test/ads";
+    offline(&[&b], true);
+    // The same choice on both devices is no conflict, whatever its order.
+    for s in [&a, &b] {
+        s.set_filtering(false).unwrap();
+        site(s, "https://same.nl/", false, Some(false)).unwrap();
+        s.add_filter_list("https://lists.test/same".into(), "Same".into(), false)
+            .unwrap();
+    }
+    // Different choices. The other device's edit reaches the relay first.
+    a.set_space_filtering(String::new(), Some(true)).unwrap();
+    b.set_space_filtering(String::new(), Some(false)).unwrap();
+    site(&a, SHOP, false, Some(false)).unwrap();
+    site(&b, SHOP, false, Some(true)).unwrap();
+    a.add_filter_list(list.into(), "Ads".into(), false).unwrap();
+    b.add_filter_list(list.into(), "Ads".into(), true).unwrap();
+    // This device changed its mind and ends where the other one did.
+    site(&a, "https://mind.nl/", false, Some(false)).unwrap();
+    site(&b, "https://mind.nl/", false, Some(true)).unwrap();
+    site(&b, "https://mind.nl/", false, Some(false)).unwrap();
+    wait_for("the first device", || a.sidebar().pending == 0);
+    offline(&[&b], false);
+    settled(&[&a, &b]);
+    assert!(a.edit_reviews(String::new()).is_empty());
+    let all = reviews(&b);
+    assert_eq!(all.len(), 3, "{all:?}");
+    let overlay = b.filter_overlay("").unwrap();
+    assert!(overlay.enabled);
+    assert!(overlay.sites.iter().all(|entry| !entry.on));
+    assert!(!model(&b).filters.enabled.value);
+
+    // Keep one. Apply the other two against the version just reviewed.
+    for review in b.edit_reviews(String::new()) {
+        assert_eq!(review.blocked, None);
+        let mut altered = review.clone();
+        altered.mine.push('!');
+        assert!(matches!(
+            b.resolve_edit(altered, true),
+            Err(LabError::Changed)
+        ));
+        let mine = !review.current.contains("example.co.uk");
+        b.resolve_edit(review.clone(), mine).unwrap();
+        assert!(matches!(
+            b.resolve_edit(review, true),
+            Err(LabError::Changed)
+        ));
+    }
+    assert!(b.edit_reviews(String::new()).is_empty());
+    settled(&[&a, &b]);
+    let overlay = a.filter_overlay("").unwrap();
+    assert!(!overlay.enabled);
+    assert!(
+        overlay
+            .sites
+            .iter()
+            .any(|e| e.host == "example.co.uk" && !e.on)
+    );
+    assert!(
+        a.filter_selection()
+            .unwrap()
+            .sources
+            .iter()
+            .any(|(_, s)| s.url == list && s.trusted)
+    );
+    task.abort();
+}
+
+#[test]
+fn rules_that_no_longer_fit_after_a_merge_wait_for_a_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_service, task, a, b) = paired(dir.path());
+    offline(&[&b], true);
+    let text = |c: &str| vec![c.repeat(1000); 20].join("\n");
+    save(&a, &format!("{}\n{}", text("a"), text("b"))).unwrap();
+    save(&b, &text("c")).unwrap();
+    wait_for("the first device", || a.sidebar().pending == 0);
+    offline(&[&b], false);
+    settled(&[&a, &b]);
+    assert!(!rules(&b).contains('c'));
+    let review = b.edit_reviews(String::new()).remove(0);
+    assert!(review.mine.contains("20"), "{review:?}");
+    assert!(review.blocked.is_some());
+    assert!(matches!(
+        b.resolve_edit(review, true),
+        Err(LabError::Changed)
+    ));
+    save(&a, &text("a")).unwrap();
+    settled(&[&a, &b]);
+    let review = b.edit_reviews(String::new()).remove(0);
+    assert_eq!(review.blocked, None);
+    b.resolve_edit(review, true).unwrap();
+    settled(&[&a, &b]);
+    assert_eq!(rules(&a).lines().count(), 40);
+    assert!(b.edit_reviews(String::new()).is_empty());
+    task.abort();
+}
+
+#[test]
+fn five_devices_merge_concurrent_switches_sites_and_the_same_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_service, task, peers) = five(dir.path());
+    let all: Vec<&Session> = peers.iter().map(|p| &**p).collect();
+    save(all[0], "! shared\n||old.test^\n||keep.test^").unwrap();
+    settled(&all);
+    for peer in &all {
+        assert_eq!(rules(peer), "! shared\n||old.test^\n||keep.test^");
+    }
+    offline(&all, true);
+    for (n, peer) in all.iter().enumerate() {
+        // Two devices leave the switch on, three turn it off.
+        peer.set_filtering(n < 2).unwrap();
+        site(peer, &format!("https://only{n}.nl/"), false, Some(false)).unwrap();
+        site(peer, "https://contested.nl/", false, Some(n % 2 == 0)).unwrap();
+        save(peer, &format!("! shared\n||new{n}.test^\n||keep.test^")).unwrap();
+    }
+    offline(&all, false);
+    settled(&all);
+    let view = all[0].filter_settings(String::new()).unwrap();
+    assert!(!view.enabled);
+    for n in 0..5 {
+        assert!(
+            view.sites
+                .iter()
+                .any(|e| e.host == format!("only{n}.nl") && !e.on)
+        );
+        assert_eq!(view.rules.matches(&format!("||new{n}.test^")).count(), 1);
+    }
+    assert!(!view.rules.contains("||old.test^"));
+    assert!(view.rules.starts_with("! shared\n") && view.rules.ends_with("\n||keep.test^"));
+    assert_eq!(view.rules.lines().count(), 7);
+    // Only a device whose own choice differs from the result is asked.
+    let winner = view
+        .sites
+        .iter()
+        .find(|e| e.host == "contested.nl")
+        .unwrap()
+        .on;
+    for (n, peer) in all.iter().enumerate() {
+        let expected = usize::from((n % 2 == 0) != winner);
+        assert_eq!(reviews(peer).len(), expected, "{n}: {:?}", reviews(peer));
+    }
+    task.abort();
 }
