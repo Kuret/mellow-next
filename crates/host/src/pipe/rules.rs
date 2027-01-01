@@ -100,8 +100,10 @@ pub(super) struct Settings {
     pub overlay: Overlay,
     pub filtering: Option<bool>,
     pub explicit: Option<(Ready, PathBuf)>,
+    pub defer: Option<Deferred>,
 }
 
+type Deferred = Arc<Mutex<Option<(SyncSender<()>, Receiver<()>)>>>;
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -109,6 +111,7 @@ impl Default for Settings {
             overlay: Overlay::default(),
             filtering: None,
             explicit: None,
+            defer: None,
         }
     }
 }
@@ -332,6 +335,12 @@ impl Delivery {
             let update = settings.packet(&files).map_err(|_| self.failed())?;
             ensure!(!stop.load(Ordering::Acquire), "Session closed");
             let connection = launch(Some(&files))?;
+            if let Some(deferred) = &settings.defer
+                && let Some((notify, wait)) = deferred.lock().unwrap().take()
+            {
+                notify.send(())?;
+                wait.recv_timeout(Duration::from_secs(30))?;
+            }
             if let Some(connection) = prepare(connection, update, stop, &mut tick)? {
                 let mut active = self.inner.lock().unwrap();
                 active.published = published;

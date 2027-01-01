@@ -27,6 +27,16 @@ pub struct SiteData {
 }
 
 impl SiteData {
+    /// Fixture hook. Call before opening the first view. The receiver signals
+    /// that the helper connected. Send () to release the first rules write.
+    #[doc(hidden)]
+    pub fn defer_first_rules(&mut self) -> (Receiver<()>, SyncSender<()>) {
+        let (notify, started) = mpsc::sync_channel(1);
+        let (release, wait) = mpsc::sync_channel(1);
+        self.settings.defer = Some(Arc::new(Mutex::new(Some((notify, wait)))));
+        (started, release)
+    }
+
     /// Apply the session's merged Space overlay to every engine in this Space,
     /// including starting profiles and linked panes. No custom text is written
     /// to disk. The default enables filtering with the installed lists.
