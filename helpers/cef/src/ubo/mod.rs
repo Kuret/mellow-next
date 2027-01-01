@@ -4,7 +4,7 @@
 //! the built-in blocker and never open a saved profile.
 use super::*;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::{path::PathBuf, sync::OnceLock};
 
 mod canary;
 pub(super) mod links;
@@ -16,7 +16,6 @@ mod status;
 pub(super) use canary::check_ready;
 pub(super) use status::Status;
 
-static PATH: OnceLock<String> = OnceLock::new();
 static API: OnceLock<status::Api> = OnceLock::new();
 
 fn status(browser: &Browser) -> Option<Status> {
@@ -25,7 +24,7 @@ fn status(browser: &Browser) -> Option<Status> {
 
 /// Set once, before CEF starts, only for a mode that loads the extension.
 pub(super) fn enabled() -> bool {
-    PATH.get().is_some()
+    edits::blocker::EXTENSION.get().is_some()
 }
 
 /// The verified background page is gone. Nothing may load without it.
@@ -86,6 +85,21 @@ impl Guard {
     }
 }
 
+/// Chromium allows exactly this folder. See ublock-origin.patch and, for an
+/// app bundle, macos.patch. Both compare it with the path of this process.
+fn package_folder(exe: &Path) -> Result<PathBuf> {
+    if cfg!(target_os = "macos") {
+        // Chromium resolves links in the folder, but not in its own path.
+        ensure!(
+            exe.canonicalize()? == exe,
+            "Start the Chromium helper from Mellow Next."
+        );
+        let contents = exe.ancestors().nth(2).context("Expected an app bundle.")?;
+        return Ok(contents.join("Resources/mellow-ublock"));
+    }
+    Ok(exe.with_file_name("mellow-ublock"))
+}
+
 pub(super) fn activate() -> Result<()> {
     let protocol = format!("{}-ubo", mellow_surface::WEB_PROTOCOL);
     let mode = env::var("MELLOW_MODE")?;
@@ -105,7 +119,7 @@ pub(super) fn activate() -> Result<()> {
         },
         "Start the Chromium helper from Mellow Next."
     );
-    let root = env::current_exe()?.with_file_name("mellow-ublock");
+    let root = package_folder(&env::current_exe()?)?;
     let path = root.to_str().context("Expected a UTF-8 extension path.")?;
     ensure!(
         !path.contains(','),
@@ -121,21 +135,9 @@ pub(super) fn activate() -> Result<()> {
     }
     API.set(api)
         .map_err(|_| anyhow::anyhow!("The Chromium tab API is already loaded."))?;
-    PATH.set(path.to_owned())
+    edits::blocker::EXTENSION
+        .set(path.to_owned())
         .map_err(|_| anyhow::anyhow!("The extension is already loaded."))
-}
-
-pub(super) fn configure(kind: Option<&CefString>, line: Option<&mut CommandLine>) {
-    if kind.is_some_and(|kind| !kind.to_string().is_empty()) {
-        return;
-    }
-    if let (Some(path), Some(line)) = (PATH.get(), line) {
-        line.append_switch(Some(&CefString::from("mellow-ublock")));
-        line.append_switch_with_value(
-            Some(&CefString::from("load-extension")),
-            Some(&CefString::from(path.as_str())),
-        );
-    }
 }
 
 pub(super) fn profile(home: &str, store: Option<String>) -> Result<String> {
@@ -151,4 +153,25 @@ pub(super) fn profile(home: &str, store: Option<String>) -> Result<String> {
     );
     std::fs::create_dir(&path)?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_mac_app_keeps_the_extension_in_its_resources() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let root = home.path().canonicalize()?;
+        let exe = root.join("mellowcef.app/Contents/MacOS/mellowcef");
+        std::fs::create_dir_all(exe.parent().unwrap())?;
+        std::fs::write(&exe, "")?;
+        assert_eq!(
+            package_folder(&exe)?,
+            root.join("mellowcef.app/Contents/Resources/mellow-ublock")
+        );
+        // Chromium would compare the folder with this other spelling.
+        std::os::unix::fs::symlink(root.join("mellowcef.app"), root.join("link.app"))?;
+        assert!(package_folder(&root.join("link.app/Contents/MacOS/mellowcef")).is_err());
+        Ok(())
+    }
 }

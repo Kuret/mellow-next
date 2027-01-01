@@ -28,6 +28,20 @@ impl Api {
     pub fn load() -> Result<Self> {
         #[cfg(target_os = "linux")]
         let process = libloading::os::unix::Library::this();
+        // The loader opened the framework in this app bundle privately, so a
+        // global lookup can't see it. Ask for that same image again, and
+        // never load another one.
+        #[cfg(target_os = "macos")]
+        let process = {
+            use libloading::os::unix::{Library, RTLD_LAZY};
+            const RTLD_NOLOAD: std::ffi::c_int = 0x10;
+            let framework = std::path::Path::new(&crate::mac::bundle()?)
+                .join("Contents/Frameworks/Chromium Embedded Framework.framework")
+                .join("Chromium Embedded Framework")
+                .canonicalize()?;
+            // SAFETY: the image is already loaded. Opening it runs no code.
+            unsafe { Library::open(Some(framework), RTLD_LAZY | RTLD_NOLOAD)? }
+        };
         // Only query CEF's already loaded module. Never resolve a DLL from
         // the application working directory or the system search path.
         #[cfg(windows)]

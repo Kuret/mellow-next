@@ -125,7 +125,7 @@ pub(super) fn context(saved: bool) -> Result<RequestContext> {
     if saved {
         restrict(&profile)?;
     }
-    #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
+    #[cfg(feature = "experimental-ubo")]
     let profile = {
         let mut profile = profile;
         if ubo::enabled() {
@@ -168,7 +168,7 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
         }
         // End the entire process before the host accepts a retry. A live
         // pool with no working extension cannot serve any new view.
-        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
+        #[cfg(feature = "experimental-ubo")]
         if ubo::stopped() {
             break;
         }

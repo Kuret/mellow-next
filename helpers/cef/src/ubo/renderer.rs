@@ -8,6 +8,18 @@ use rustix::{
     process::{Pid, PidfdFlags, pidfd_open},
 };
 
+#[cfg(target_os = "macos")]
+use rustix::{
+    event::{
+        Timespec,
+        kqueue::{Event, EventFilter, EventFlags, ProcessEvents, kevent_timespec, kqueue},
+    },
+    fd::OwnedFd,
+    process::Pid,
+};
+#[cfg(target_os = "macos")]
+use std::sync::Mutex;
+
 #[cfg(windows)]
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 #[cfg(windows)]
@@ -22,6 +34,9 @@ pub(super) struct Renderer {
     process: OwnedFd,
     #[cfg(windows)]
     process: OwnedHandle,
+    /// The kernel reports an exit once. Forget the queue when it does.
+    #[cfg(target_os = "macos")]
+    process: Mutex<Option<OwnedFd>>,
 }
 
 impl Renderer {
@@ -31,6 +46,22 @@ impl Renderer {
         }
         #[cfg(target_os = "linux")]
         let process = pidfd_open(Pid::from_raw(id)?, PidfdFlags::empty()).ok()?;
+        #[cfg(target_os = "macos")]
+        let process = {
+            let queue = kqueue().ok()?;
+            let exit = Event::new(
+                EventFilter::Proc {
+                    pid: Pid::from_raw(id)?,
+                    flags: ProcessEvents::EXIT,
+                },
+                EventFlags::ADD,
+                std::ptr::null_mut(),
+            );
+            // Registering fails if the process is already gone.
+            // SAFETY: the filter names a process, not a file descriptor.
+            unsafe { kevent_timespec(&queue, &[exit], &mut [] as &mut [Event], None) }.ok()?;
+            Mutex::new(Some(queue))
+        };
         #[cfg(windows)]
         let process = {
             // SAFETY: a positive id comes from the CEF observer. Only wait
@@ -57,6 +88,34 @@ impl Renderer {
         // SAFETY: the handle is live for this call. Zero never blocks.
         // Signalled (exited) or a failed wait both suspend requests.
         unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_TIMEOUT }
+    }
+
+    // The UI and IO threads both ask. Only one of them may take the event.
+    #[cfg(target_os = "macos")]
+    fn running(&self) -> bool {
+        let mut process = self.process.lock().unwrap();
+        let Some(queue) = process.as_ref() else {
+            return false;
+        };
+        let mut events = Vec::with_capacity(1);
+        loop {
+            // SAFETY: no changes, so there is no descriptor to outlive.
+            let result = unsafe {
+                kevent_timespec(
+                    queue,
+                    &[],
+                    rustix::buffer::spare_capacity(&mut events),
+                    Some(&Timespec::default()),
+                )
+            };
+            match result {
+                Ok(0) => return true,
+                Err(rustix::io::Errno::INTR) => continue,
+                _ => break,
+            }
+        }
+        *process = None;
+        false
     }
 
     #[cfg(target_os = "linux")]

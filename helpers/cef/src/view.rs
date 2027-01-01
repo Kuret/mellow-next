@@ -7,7 +7,7 @@ pub(super) struct View {
     browser: Browser,
     host: BrowserHost,
     seat: input::Seat,
-    #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
+    #[cfg(feature = "experimental-ubo")]
     blocker: Option<ubo::Guard>,
     tools: inspector::Dock,
     scheme: scheme::Override,
@@ -102,13 +102,13 @@ impl View {
         // A linked pane can sit next to tabs with developer tools. Its own
         // stay off, so nothing else can take the input meant for its page.
         let inspectable = web && !linked && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
-        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
+        #[cfg(feature = "experimental-ubo")]
         let blocker = ubo::enabled()
             .then(|| ubo::Guard::new(&browser, &state))
             .transpose()
             .inspect_err(|_| host.close_browser(1))?;
         Ok(Self {
-            #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
+            #[cfg(feature = "experimental-ubo")]
             blocker,
             state,
             browser,
@@ -142,7 +142,7 @@ impl View {
             self.close();
             return;
         }
-        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
+        #[cfg(feature = "experimental-ubo")]
         if let Some(blocker) = &mut self.blocker {
             if !blocker.check(&self.browser, &self.state) {
                 self.close();
@@ -165,7 +165,7 @@ impl View {
             return;
         }
         self.closing = true;
-        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
+        #[cfg(feature = "experimental-ubo")]
         if let Some(blocker) = &mut self.blocker {
             blocker.close();
         }
@@ -276,7 +276,7 @@ impl View {
         if state.web && state.composition(host, &command, self.hidden) {
             return;
         }
-        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
+        #[cfg(feature = "experimental-ubo")]
         if let Some(blocker) = &mut self.blocker
             && blocker.route(&command, host, state, self.hidden)
         {

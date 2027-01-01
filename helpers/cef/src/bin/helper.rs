@@ -56,7 +56,7 @@ fn main() -> anyhow::Result<()> {
 }
 #[cfg(not(target_os = "macos"))]
 fn main() {}
-#[cfg(all(test, not(target_os = "macos"), not(feature = "experimental-ubo")))]
+#[cfg(all(test, not(target_os = "macos")))]
 #[test]
 fn mac_renderer_compiles_without_the_browser_process() {
     // The Mac subprocess links only the observer. An import of a worker

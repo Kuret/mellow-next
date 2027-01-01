@@ -186,7 +186,7 @@ pub(in crate::worker) fn check_ready(profile: &mut RequestContext) -> Result<()>
     let mut passed = false;
     let mut last_attempt = Instant::now();
     while Instant::now() < deadline {
-        do_message_loop_work();
+        pump::run();
         let status = *state.lock().unwrap();
         match status {
             Status::Closed => break,
@@ -210,7 +210,7 @@ pub(in crate::worker) fn check_ready(profile: &mut RequestContext) -> Result<()>
     }
     let deadline = Instant::now() + Duration::from_secs(2);
     while *state.lock().unwrap() != Status::Closed && Instant::now() < deadline {
-        do_message_loop_work();
+        pump::run();
         thread::sleep(Duration::from_millis(2));
     }
     ensure!(
