@@ -54,7 +54,7 @@ fn profile_patch(
             format!("{}/{path}", site.origin),
             Size::new(720, 460),
         )?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.wait(|e| matches!(e,E::Version(v) if v==version))?;
         tab.title(title)?;
         println!("{engine} {version} · {path} · {title}");

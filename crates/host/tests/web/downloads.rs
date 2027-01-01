@@ -33,7 +33,7 @@ pub(super) fn exercise(
     let mut profile = SiteData::default();
     let mut open = || -> Result<Tab> {
         let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.title("Transfers")?;
         tab.address(&url, true)?;
         tab.painted([0xd0, 0x70, 0x14, 0xff])?;
@@ -132,7 +132,7 @@ pub(super) fn saved(
         format!("{}/files", site.origin),
         Size::new(720, 460),
     )?;
-    let mut tab = Tab { host, seen: vec![] };
+    let mut tab = Tab::new(host);
     tab.title("Transfers")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     tab.click(22.);
@@ -162,10 +162,7 @@ pub(super) fn restricted(
     let path = tempfile::tempdir()?;
     let store = mellow_sites::Store::reserve(path.path(), mellow_model::Id::new_v4())?;
     let mut profile = SiteData::restricted(Some(store));
-    let mut page = Tab {
-        host: launch(&mut profile, root.clone(), Size::new(720, 460))?,
-        seen: vec![],
-    };
+    let mut page = Tab::new(launch(&mut profile, root.clone(), Size::new(720, 460))?);
     page.title("Transfers")?;
     page.address(&root, true)?;
     page.painted([0xd0, 0x70, 0x14, 0xff])?;

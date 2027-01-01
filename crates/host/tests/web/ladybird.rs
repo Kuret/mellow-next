@@ -27,7 +27,7 @@ fn linked_at_scale(site: &Site, size: Size) -> Result<()> {
     let url = format!("{}/case/compare", site.origin);
     let host = compare_ladybird(url.clone(), size)?;
     ensure!(!host.can_request_capture() && !host.can_inspect());
-    let mut tab = Tab { host, seen: vec![] };
+    let mut tab = Tab::new(host);
     tab.host.web(A::Focus(true));
     tab.host.web(A::Mute(true));
     tab.address(&url, true)?;

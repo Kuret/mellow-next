@@ -171,7 +171,7 @@ fn playback(
             format!("{}/tone-{page}", site.origin),
             Size::new(720, 460),
         )?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.title("Audio case ready")?;
         tab.painted([0xd0, 0x70, 0x14, 0xff])?;
         tab.click(45.);

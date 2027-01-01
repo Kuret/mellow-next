@@ -16,7 +16,7 @@ fn ladybird_accessibility() -> Result<()> {
     let mut profile = SiteData::default();
     accessibility::check(|url| {
         let host = launch(&mut profile, url.into(), Size::new(720, 460))?;
-        Ok(Tab { host, seen: vec![] })
+        Ok(Tab::new(host))
     })
 }
 
@@ -65,7 +65,7 @@ fn ladybird_keeps_sockets_out_of_deeply_nested_site_storage() -> Result<()> {
             format!("{}/{path}", site.origin),
             Size::new(720, 460),
         )?;
-        Tab { host, seen: vec![] }.title(title)
+        Tab::new(host).title(title)
     };
     open("write-saved", "Ready cookie local page index cache worker")?;
     open("read-state", "Ready cookie local - index cache worker")?;
@@ -153,7 +153,7 @@ fn ladybird_file_choice() -> Result<()> {
     let mut profile = SiteData::default();
     let mut open = || -> Result<Tab> {
         let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.address(&url, true)?;
         Ok(tab)
     };
@@ -215,7 +215,7 @@ fn ladybird_losing_a_renderer_keeps_an_unsubmitted_draft_alive() -> Result<()> {
             format!("{}/{path}", site.origin),
             Size::new(720, 460),
         )?;
-        Ok(Tab { host, seen: vec![] })
+        Ok(Tab::new(host))
     };
     let mut draft = open("write-saved")?;
     draft.title("Ready cookie local page index cache worker")?;
@@ -273,7 +273,7 @@ fn ladybird_filter_rules_follow_only_the_profile_that_saved_them() -> Result<()>
             format!("{}/{path}", site.origin),
             Size::new(720, 460),
         )?;
-        Ok(Tab { host, seen: vec![] })
+        Ok(Tab::new(host))
     };
     let mut regular = SiteData::saved(main.clone());
     let mut isolated = SiteData::restricted(Some(other.clone()));
@@ -316,10 +316,11 @@ fn ladybird_permissions() -> Result<()> {
 fn ladybird_ime() -> Result<()> {
     let mut profile = SiteData::default();
     composition::check(|url| {
-        Ok(Tab {
-            host: launch(&mut profile, url.to_owned(), Size::new(720, 460))?,
-            seen: vec![],
-        })
+        Ok(Tab::new(launch(
+            &mut profile,
+            url.to_owned(),
+            Size::new(720, 460),
+        )?))
     })
 }
 
@@ -366,10 +367,11 @@ fn ladybird_ime_long_document() -> Result<()> {
 }
 
 fn history_page(profile: &mut SiteData, url: &str) -> Result<Tab> {
-    Ok(Tab {
-        host: launch(profile, url.to_owned(), Size::new(720, 460))?,
-        seen: vec![],
-    })
+    Ok(Tab::new(launch(
+        profile,
+        url.to_owned(),
+        Size::new(720, 460),
+    )?))
 }
 
 #[test]
@@ -472,14 +474,11 @@ fn ladybird_sibling_scale() -> Result<()> {
 fn ladybird_display_scale() -> Result<()> {
     let a = Site::new(String::new())?;
     let mut profile = SiteData::default();
-    let mut tab = Tab {
-        host: launch(
-            &mut profile,
-            format!("{}/screen", a.origin),
-            Size::new(720, 460),
-        )?,
-        seen: vec![],
-    };
+    let mut tab = Tab::new(launch(
+        &mut profile,
+        format!("{}/screen", a.origin),
+        Size::new(720, 460),
+    )?);
     let neighbors = [(721, 461, 1.25), (720, 460, 1.25)];
     for (width, height, scale) in [(720, 460, 1.), (810, 500, 1.5)]
         .into_iter()
@@ -509,10 +508,11 @@ fn ladybird_ime_change_focus_during_composition() -> Result<()> {
     for candidate in ["now", "otp"] {
         composition::change_focus(
             |url| {
-                Ok(Tab {
-                    host: launch(&mut profile, url.to_owned(), Size::new(720, 460))?,
-                    seen: vec![],
-                })
+                Ok(Tab::new(launch(
+                    &mut profile,
+                    url.to_owned(),
+                    Size::new(720, 460),
+                )?))
             },
             candidate,
         )?;
@@ -556,10 +556,11 @@ fn ladybird_ime_focus_after_update() -> Result<()> {
 fn ladybird_ime_burst_composition() -> Result<()> {
     let mut profile = SiteData::default();
     composition::burst(|url| {
-        Ok(Tab {
-            host: launch(&mut profile, url.to_owned(), Size::new(720, 460))?,
-            seen: vec![],
-        })
+        Ok(Tab::new(launch(
+            &mut profile,
+            url.to_owned(),
+            Size::new(720, 460),
+        )?))
     })
 }
 #[test]
@@ -567,10 +568,11 @@ fn ladybird_ime_burst_composition() -> Result<()> {
 fn ladybird_responds_around_a_busy_renderer() -> Result<()> {
     let mut profile = SiteData::default();
     check_pulse(|url| {
-        Ok(Tab {
-            host: launch(&mut profile, url.to_owned(), Size::new(720, 460))?,
-            seen: vec![],
-        })
+        Ok(Tab::new(launch(
+            &mut profile,
+            url.to_owned(),
+            Size::new(720, 460),
+        )?))
     })
 }
 
@@ -585,7 +587,7 @@ fn ladybird_keeps_sibling_views_alive_after_an_unsupported_shortcut() -> Result<
             format!("{}/ime", site.origin),
             Size::new(720, 460),
         )?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.title("Preedit")?;
         Ok(tab)
     };
@@ -652,7 +654,7 @@ fn ladybird_character_input_uses_the_printable_value_and_key_position() -> Resul
         format!("{}/ime", site.origin),
         Size::new(720, 460),
     )?;
-    let mut tab = Tab { host, seen: vec![] };
+    let mut tab = Tab::new(host);
     tab.title("Preedit")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     tab.click(25.);

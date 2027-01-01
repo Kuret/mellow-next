@@ -441,7 +441,7 @@ fn a_pane_of_a_comparison_moves_the_distance_it_is_told() -> Result<()> {
     let url = format!("{}/pace-reach", site.origin);
     let mut data = mellow_host::SiteData::default();
     let host = data.compare("Chromium", url, Size::new(720, 460))?;
-    let mut pane = Tab { host, seen: vec![] };
+    let mut pane = Tab::new(host);
     pane.title("Ready")?;
     thread::sleep(Duration::from_millis(600));
     pane.host.send(Input::Motion(300., 200.));
@@ -640,10 +640,7 @@ fn pace(chromium: bool) -> Result<()> {
             profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)?
         };
         Ok(Run {
-            tab: Tab {
-                host,
-                seen: Vec::new(),
-            },
+            tab: Tab::new(host),
             scale,
         })
     };
@@ -778,10 +775,7 @@ fn idle(chromium: bool) -> Result<()> {
             tab.host.freeze(true);
         }
         let mut run = Run {
-            tab: Tab {
-                host,
-                seen: Vec::new(),
-            },
+            tab: Tab::new(host),
             scale: 1.,
         };
         run.until(Run::marker(1., [40, 200, 10, 255]))?;

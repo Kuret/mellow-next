@@ -103,7 +103,7 @@ fn ladybird_lock_during_a_stalled_profile_preserves_the_last_save() -> Result<()
             format!("{}/{path}", site.origin),
             Size::new(720, 460),
         )?;
-        Ok(Tab { host, seen: vec![] })
+        Ok(Tab::new(host))
     };
     {
         let mut seed = SiteData::restricted(Some(store.clone()));
@@ -217,7 +217,7 @@ fn ladybird_losing_the_reply_pipe_flushes_the_saved_cookie() -> Result<()> {
     drop(lease);
     let mut saved = SiteData::restricted(Some(store));
     let host = launch(&mut saved, format!("{}/read-state", site.origin), size)?;
-    Tab { host, seen: vec![] }
+    Tab::new(host)
         .title("Ready cookie local - index cache worker")
         .with_context(|| format!("Previous helper exited with {status}"))?;
     assert_eq!(status.code(), Some(4));
@@ -268,7 +268,7 @@ fn ladybird_file_requests() -> Result<()> {
         let mut origin = test_origin::Origin::new()?;
         let url = format!("http://127.0.0.1:{}/observe", origin.port()?);
         let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         incoming(&mut origin, "/observe")?.serve("text/html", PAGE)?;
         tab.title("Actions")?;
         tab.address(&url, true)?;
@@ -328,10 +328,7 @@ fn ladybird_downloads_wait_for_consent() -> Result<()> {
     let mut other = test_origin::Origin::new()?;
     let site = format!("http://127.0.0.1:{}", origin.port()?);
     let size = Size::new(720, 460);
-    let mut sentinel = Tab {
-        host: launch(&mut profile, format!("{site}/observe"), size)?,
-        seen: vec![],
-    };
+    let mut sentinel = Tab::new(launch(&mut profile, format!("{site}/observe"), size)?);
     incoming(&mut origin, "/observe")?.serve("text/html", "<title>Observer</title>")?;
     sentinel.title("Observer")?;
     sentinel.address(&format!("{site}/observe"), true)?;
@@ -348,10 +345,7 @@ fn ladybird_downloads_wait_for_consent() -> Result<()> {
     };
 
     let url = format!("{site}/files");
-    let mut tab = Tab {
-        host: launch(&mut profile, url.clone(), size)?,
-        seen: vec![],
-    };
+    let mut tab = Tab::new(launch(&mut profile, url.clone(), size)?);
     let page = format!(
         r#"<!doctype html><meta charset=utf-8><title>Transfer</title>
         <style>body{{margin:0;background:#1470d0}}a{{display:block;width:240px;height:50px}}</style>
@@ -433,10 +427,7 @@ fn ladybird_accessibility_tracks_one_control_in_the_visible_document() -> Result
     let mut origin = test_origin::Origin::new()?;
     let url = format!("http://127.0.0.1:{}/reader", origin.port()?);
     let mut profile = SiteData::default();
-    let mut tab = Tab {
-        host: launch(&mut profile, url.clone(), Size::new(720, 460))?,
-        seen: vec![],
-    };
+    let mut tab = Tab::new(launch(&mut profile, url.clone(), Size::new(720, 460))?);
     incoming(&mut origin, "/reader")?.serve("text/html", PAGE)?;
     tab.title("Reader")?;
     tab.address(&url, true)?;

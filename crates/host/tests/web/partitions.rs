@@ -94,7 +94,7 @@ pub(super) fn exercise(
             format!("{}/{path}", site.origin),
             Size::new(720, 460),
         )?;
-        Ok(Tab { host, seen: vec![] })
+        Ok(Tab::new(host))
     };
     let mut main = SiteData::default();
     let mut other = SiteData::default();
@@ -155,7 +155,7 @@ fn gecko_partition_sizes() -> Result<()> {
             format!("{}/screen", a.origin),
             size,
         )?;
-        Ok(Tab { host, seen: vec![] })
+        Ok(Tab::new(host))
     };
     let mut left = open(Size::new(720, 460))?;
     let mut right = open(Size::new(460, 380).scaled(1.5))?;
@@ -199,7 +199,7 @@ fn gecko_partition_zoom() -> Result<()> {
         url.clone(),
         Size::new(720, 460),
     )?;
-    check_gecko_zoom(Tab { host, seen: vec![] }, &url)
+    check_gecko_zoom(Tab::new(host), &url)
 }
 fn rejected_chromium_store(store: mellow_sites::Store) -> Result<()> {
     rejected_store(store, installed).map(drop)
@@ -301,7 +301,7 @@ fn incompatible_profile(
         format!("{}/read-state", site.origin),
         Size::new(720, 460),
     )?;
-    Tab { host, seen: vec![] }.title("Ready guest - - - - -")?;
+    Tab::new(host).title("Ready guest - - - - -")?;
     Ok(())
 }
 
@@ -382,7 +382,7 @@ pub(super) fn stalled_restart(
             format!("{}/{path}", site.origin),
             Size::new(720, 460),
         )?;
-        Ok(Tab { host, seen: vec![] })
+        Ok(Tab::new(host))
     };
     {
         let mut profile = SiteData::saved(store.clone());
@@ -465,7 +465,7 @@ pub(super) fn saved_profile(
             format!("{}/{path}", site.origin),
             Size::new(720, 460),
         )?;
-        Ok(Tab { host, seen: vec![] })
+        Ok(Tab::new(host))
     };
     {
         let mut profile = SiteData::saved(store.clone());
@@ -525,7 +525,7 @@ pub(super) fn mute(
             format!("{}/", site.origin),
             Size::new(720, 460),
         )?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.title("Seabirds")?;
         Ok(tab)
     };
@@ -595,7 +595,7 @@ pub(super) fn ordinary_and_two_isolated_profiles(
             assert!(!host.can_request_capture());
             assert!(!host.can_inspect());
         }
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.title(expected).map_err(|error| {
             error.context(format!("Visit {visit} to /{path}, expected {expected}"))
         })
@@ -639,10 +639,7 @@ pub(super) fn sibling_scale(
     let mut live = vec![];
     for scale in [1., 1., 1.5, 1.25] {
         let size = Size::new(720, 460).scaled(scale);
-        let mut tab = Tab {
-            host: launch(&mut profile, format!("{}/screen", a.origin), size)?,
-            seen: vec![],
-        };
+        let mut tab = Tab::new(launch(&mut profile, format!("{}/screen", a.origin), size)?);
         tab.painted([0xd0, 0x70, 0x14, 0xff])?;
         tab.click(128.);
         tab.wait(|e| {

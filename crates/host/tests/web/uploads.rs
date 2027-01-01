@@ -223,7 +223,7 @@ pub(super) fn exercise(
     let mut profile = SiteData::saved(store);
     let mut open = || -> Result<Tab> {
         let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.title("Pick")?;
         tab.address(&url, true)?;
         tab.painted([0xd0, 0x70, 0x14, 0xff])?;
@@ -279,10 +279,7 @@ pub(super) fn restricted(
     let store = mellow_sites::Store::reserve(data.path(), mellow_model::Id::new_v4())?;
     let mut profile = SiteData::restricted(Some(store));
     let url = format!("{}/uploads", site.origin);
-    let mut tab = Tab {
-        host: launch(&mut profile, url.clone(), Size::new(720, 460))?,
-        seen: vec![],
-    };
+    let mut tab = Tab::new(launch(&mut profile, url.clone(), Size::new(720, 460))?);
     tab.title("Pick")?;
     tab.address(&url, true)?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;

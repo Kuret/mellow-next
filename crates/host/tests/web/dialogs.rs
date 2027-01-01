@@ -63,7 +63,7 @@ fn exercise(
     let mut profile = SiteData::default();
     let mut open = || -> Result<Tab> {
         let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.title("Prompts")?;
         tab.address(&url, true)?;
         tab.painted([0xd0, 0x70, 0x14, 0xff])?;
@@ -168,10 +168,7 @@ fn gecko_keyboard_after_dialog() -> Result<()> {
     let mut profile = SiteData::default();
     let path = env::var("MELLOW_GECKO")?;
     let url = format!("{}/dialogs", site.origin);
-    let mut page = Tab {
-        host: profile.gecko(path.into(), url, Size::new(720, 460))?,
-        seen: vec![],
-    };
+    let mut page = Tab::new(profile.gecko(path.into(), url, Size::new(720, 460))?);
     page.title("Prompts")?;
     page.painted([0xd0, 0x70, 0x14, 0xff])?;
     page.host.web(A::Focus(true));

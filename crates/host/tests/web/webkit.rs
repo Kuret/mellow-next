@@ -64,7 +64,7 @@ fn webkit_last_local_write_survives_shutdown() -> Result<()> {
         )?;
         // Tear down the whole profile immediately after the synchronous
         // change. No further page work should be needed to save it.
-        Tab { host, seen: vec![] }.title(&format!("Previous {before}"))?;
+        Tab::new(host).title(&format!("Previous {before}"))?;
     }
     store.erase()?;
     Ok(())
@@ -78,7 +78,7 @@ fn webkit_page() -> Result<()> {
     let mut profile = SiteData::restricted(None);
     let size = Size::new(720, 460);
     let host = launch(&mut profile, root.clone(), size)?;
-    let mut tab = Tab { host, seen: vec![] };
+    let mut tab = Tab::new(host);
     tab.address(&root, true)?;
     tab.title("Trail")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
@@ -120,7 +120,7 @@ fn webkit_routes_clicks_to_the_requested_view() -> Result<()> {
             format!("{}/edit", site.origin),
             Size::new(720, 460).scaled(1.5),
         )?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.title("Unchanged")?;
         tab.painted([208, 112, 20, 255])?;
         assert!(!tab.seen.contains(&E::Edited));
@@ -154,7 +154,7 @@ fn webkit_keeps_keyboard_focus_in_one_view() -> Result<()> {
             format!("{}/read-state", site.origin),
             Size::new(720, 460),
         )?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.title("Ready guest - - - - -")?;
         tab.painted([208, 112, 20, 255])?;
         Ok(tab)
@@ -193,7 +193,7 @@ fn private(url: &str) -> Result<Tab> {
     )?;
     assert!(!host.can_request_capture());
     assert!(!host.can_inspect());
-    Ok(Tab { host, seen: vec![] })
+    Ok(Tab::new(host))
 }
 
 #[test]
@@ -489,7 +489,7 @@ fn webkit_protection_keeps_drafts() -> Result<()> {
 fn webkit_dropdown() -> Result<()> {
     check_dropdown(|url, size| {
         let host = mellow_host::browse_webkit(env::var("MELLOW_WEBKIT")?.into(), url.into(), size)?;
-        Ok(Tab { host, seen: vec![] })
+        Ok(Tab::new(host))
     })
 }
 #[test]
@@ -559,14 +559,11 @@ fn webkit_download_limits() -> Result<()> {
     use mellow_host::{DownloadCommand as Command, DownloadEvent as Event};
     let site = Site::new(String::new())?;
     let mut profile = SiteData::default();
-    let mut page = Tab {
-        host: launch(
-            &mut profile,
-            format!("{}/files", site.origin),
-            Size::new(720, 460),
-        )?,
-        seen: vec![],
-    };
+    let mut page = Tab::new(launch(
+        &mut profile,
+        format!("{}/files", site.origin),
+        Size::new(720, 460),
+    )?);
     page.title("Transfers")?;
     page.painted([0xd0, 0x70, 0x14, 0xff])?;
     page.seen.clear();
@@ -626,14 +623,11 @@ fn webkit_sibling_scale() -> Result<()> {
 fn webkit_rechecks_the_file_input_before_sharing() -> Result<()> {
     let site = Site::new(String::new())?;
     let mut profile = SiteData::default();
-    let mut tab = Tab {
-        host: launch(
-            &mut profile,
-            format!("{}/uploads", site.origin),
-            Size::new(720, 460),
-        )?,
-        seen: vec![],
-    };
+    let mut tab = Tab::new(launch(
+        &mut profile,
+        format!("{}/uploads", site.origin),
+        Size::new(720, 460),
+    )?);
     uploads::late_reply(&mut tab, &site.origin)
 }
 
@@ -974,7 +968,7 @@ fn webkit_guide_scroll_alignment() -> Result<()> {
             url.clone(),
             Size::new(700, 570).scaled(scale),
         )?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.address(&url, true)?;
         tab.title("Guide scroll passed")?;
     }
@@ -988,15 +982,12 @@ fn webkit_tools() -> Result<()> {
     let site = Site::new(String::new())?;
     let url = format!("{}/tools-focus", site.origin);
     let mut profile = SiteData::default();
-    let mut tab = Tab {
-        host: profile.webkit(
-            env::var("MELLOW_WEBKIT")?.into(),
-            url.clone(),
-            Size::new(900, 660),
-            true,
-        )?,
-        seen: Vec::new(),
-    };
+    let mut tab = Tab::new(profile.webkit(
+        env::var("MELLOW_WEBKIT")?.into(),
+        url.clone(),
+        Size::new(900, 660),
+        true,
+    )?);
     let base = [0xd0, 0x70, 0x14, 0xff];
     tab.title("Viewport 660")?;
     tab.address(&url, true)?;

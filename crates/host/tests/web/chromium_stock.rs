@@ -1,10 +1,7 @@
 use super::installed as launch;
 use super::*;
 fn tab(owner: &mut SiteData, url: &str, size: Size) -> Result<Tab> {
-    Ok(Tab {
-        host: launch(owner, url.into(), size)?,
-        seen: vec![],
-    })
+    Ok(Tab::new(launch(owner, url.into(), size)?))
 }
 
 #[test]
@@ -20,7 +17,7 @@ fn a_stock_profile_keeps_its_sign_ins_beside_a_former_profile() -> Result<()> {
     let mut profile = SiteData::saved(store.clone());
     let binary = env::var("MELLOW_CEF_OSR")?;
     let host = profile.chromium(binary.into(), url("write-saved"), size, true)?;
-    Tab { host, seen: vec![] }.title(WRITE)?;
+    Tab::new(host).title(WRITE)?;
     drop(profile.retire());
     let root = store
         .claim(mellow_sites::Engine::Chromium)?
@@ -176,7 +173,7 @@ fn no_page_opens_a_debugging_port() -> Result<()> {
         mellow_host::compare_chromium(url.clone(), size, true)?,
         browse(binary, url, size, true)?,
     ];
-    let mut pages = hosts.map(|host| Tab { host, seen: vec![] });
+    let mut pages = hosts.map(|host| Tab::new(host));
     for page in &mut pages {
         page.title("Gazetteer")?;
     }
@@ -229,11 +226,11 @@ fn a_linked_pane_shares_the_profile_of_its_space() -> Result<()> {
     let mut ordinary = tab(&mut profile, &load("write-state"), size)?;
     ordinary.title("Ready cookie local page index cache worker")?;
     let host = profile.compare("Chromium", load("read-state"), size)?;
-    let mut pane = Tab { host, seen: vec![] };
+    let mut pane = Tab::new(host);
     pane.title("Ready cookie local - index cache worker")?;
     // A protected Space still compares in a profile that disappears.
     let host = mellow_host::compare_chromium(load("read-state"), size, true)?;
-    let mut apart = Tab { host, seen: vec![] };
+    let mut apart = Tab::new(host);
     apart.title("Ready guest - - - - -")?;
     drop((pane, apart));
     tab(&mut profile, &load("read-state"), size)?
@@ -248,10 +245,7 @@ fn confirmed_escape_is_disposable_and_refuses_navigation() -> Result<()> {
     let size = Size::new(720, 460);
     let load =
         |path: &str| mellow_host::browse_unfiltered_once(format!("{}/{path}", site.origin), size);
-    let mut tab = Tab {
-        host: load("write-state")?,
-        seen: vec![],
-    };
+    let mut tab = Tab::new(load("write-state")?);
     assert_eq!(tab.host.engine(), Some(mellow_host::Engine::Chromium));
     assert!(tab.host.unfiltered_once());
     assert!(
@@ -262,16 +256,10 @@ fn confirmed_escape_is_disposable_and_refuses_navigation() -> Result<()> {
     tab.title("Ready cookie local page index cache worker")?;
     assert!(!tab.seen.iter().any(|e| matches!(e, E::RulesApplied(_))));
     drop(tab);
-    let mut next = Tab {
-        host: load("read-state")?,
-        seen: vec![],
-    };
+    let mut next = Tab::new(load("read-state")?);
     next.title("Ready guest - - - - -")?;
     drop(next);
-    let mut one = Tab {
-        host: load("once")?,
-        seen: vec![],
-    };
+    let mut one = Tab::new(load("once")?);
     one.title("One page")?;
     one.seen.clear();
     for y in [20., 60., 100., 140., 180., 220.] {

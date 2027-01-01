@@ -56,7 +56,7 @@ impl Group {
             let host = data.compare(engine, url.into(), Size::new(720, 460))?;
             assert!(!host.can_inspect() && !host.can_request_capture());
             host.web(A::Focus(true));
-            tabs.push(Tab { host, seen: vec![] });
+            tabs.push(Tab::new(host));
         }
         let count = tabs.len();
         let mut replay = Replay::new(count, 0).unwrap();
@@ -132,7 +132,7 @@ impl Group {
             if let Some(reason) = self.tabs[i].host.error() {
                 bail!("{} stopped: {reason}", self.engines[i]);
             }
-            for event in self.tabs[i].host.events() {
+            for event in self.tabs[i].events() {
                 match &event {
                     E::Compared(reply) => {
                         if reply.id() == std::num::NonZeroU32::MAX {
@@ -187,16 +187,24 @@ impl Group {
 
     #[track_caller]
     pub fn until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) -> Result<()> {
-        let start = Instant::now();
-        // A Windows helper can need 12 seconds to start. See web.rs.
-        let starting = cfg!(windows) && self.loads.contains(&0);
+        let mut start = Instant::now();
+        let mut preparing = self.tabs.iter().any(|tab| tab.preparing.is_some());
+        let starting = !preparing && cfg!(windows) && self.loads.contains(&0);
         loop {
             self.pump()?;
+            let first = self.tabs.iter().filter_map(|tab| tab.preparing).min();
+            if preparing && first.is_none() {
+                start = Instant::now();
+                preparing = false;
+            }
             if done(self) {
                 return Ok(());
             }
             ensure!(
-                start.elapsed() < Duration::from_secs(if starting { 21 } else { 9 }),
+                first.map_or_else(
+                    || start.elapsed() < Duration::from_secs(if starting { 21 } else { 9 }),
+                    |launch| launch.elapsed() < Duration::from_secs(60),
+                ),
                 "{what} at {}. {}",
                 std::panic::Location::caller(),
                 self.describe()
@@ -547,7 +555,7 @@ pub(super) fn check_viewport_return(open: impl FnOnce(&str) -> Result<Tab>) -> R
 pub(super) fn linked_tab(engine: &str, url: &str) -> Result<(SiteData, Tab)> {
     let mut data = SiteData::default();
     let host = data.compare(engine, url.into(), Size::new(720, 460))?;
-    Ok((data, Tab { host, seen: vec![] }))
+    Ok((data, Tab::new(host)))
 }
 
 #[test]
@@ -598,7 +606,7 @@ fn open(data: &mut SiteData, engine: &str, url: &str) -> Result<Tab> {
         )?,
         _ => data.gecko(env::var("MELLOW_GECKO")?.into(), url.into(), size)?,
     };
-    Ok(Tab { host, seen: vec![] })
+    Ok(Tab::new(host))
 }
 
 #[test]
@@ -629,7 +637,7 @@ fn a_linked_pane_uses_the_same_site_data_as_the_tabs_beside_it() -> Result<()> {
         let mut tab = open(&mut data, engine, &url)?;
         tab.title("Visit 0 0")?;
         let host = data.compare(engine, url.clone(), Size::new(720, 460))?;
-        let mut pane = Tab { host, seen: vec![] };
+        let mut pane = Tab::new(host);
         assert!(pane.host.uses_saved_site_data());
         pane.title("Visit 1 1").context(engine)?;
         // Closing the comparison leaves the profile and its tabs alone.
@@ -640,7 +648,7 @@ fn a_linked_pane_uses_the_same_site_data_as_the_tabs_beside_it() -> Result<()> {
         // The next session starts with what the comparison left.
         let mut data = SiteData::saved(store.clone());
         let host = data.compare(engine, url.clone(), Size::new(720, 460))?;
-        let mut pane = Tab { host, seen: vec![] };
+        let mut pane = Tab::new(host);
         pane.title("Visit 3 3").context(engine)?;
     }
     store.erase()?;
@@ -654,10 +662,7 @@ fn a_tab_in_the_same_process_never_answers_for_its_controls() -> Result<()> {
     let url = format!("{}/second", site.origin);
     for engine in engines() {
         let mut data = SiteData::default();
-        let mut pane = Tab {
-            host: data.compare(engine, url.clone(), Size::new(720, 460))?,
-            seen: vec![],
-        };
+        let mut pane = Tab::new(data.compare(engine, url.clone(), Size::new(720, 460))?);
         let mut tab = open(&mut data, engine, &url)?;
         pane.title("Cliffs")?;
         tab.title("Cliffs")?;
@@ -1276,7 +1281,7 @@ fn a_tab_gets_its_zoom_back_after_a_zoomed_comparison() -> Result<()> {
     let mut tab = open(&mut data, "Chromium", &url)?;
     tab.title("zoom 100")?;
     let host = data.compare("Chromium", url.clone(), Size::new(720, 460))?;
-    let mut pane = Tab { host, seen: vec![] };
+    let mut pane = Tab::new(host);
     pane.title("zoom 100")?;
     pane.host.web(A::Zoom(125));
     pane.title("zoom 125")?;
@@ -1286,6 +1291,6 @@ fn a_tab_gets_its_zoom_back_after_a_zoomed_comparison() -> Result<()> {
     tab.host.web(A::Zoom(100));
     tab.title("zoom 100")?;
     let host = data.compare("Chromium", url, Size::new(720, 460))?;
-    let mut pane = Tab { host, seen: vec![] };
+    let mut pane = Tab::new(host);
     pane.title("zoom 100")
 }

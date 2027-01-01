@@ -559,8 +559,31 @@ fn slow_request_headers() -> Result<()> {
 struct Tab {
     host: Box<dyn Host>,
     seen: Vec<E>,
+    preparing: Option<Instant>,
 }
 impl Tab {
+    fn new(host: Box<dyn Host>) -> Self {
+        let preparing = (host.engine().is_some() && !host.unfiltered_once()).then(Instant::now);
+        Self {
+            host,
+            seen: vec![],
+            preparing,
+        }
+    }
+
+    fn events(&mut self) -> Vec<E> {
+        let events = self.host.events();
+        if self.preparing.is_some()
+            && self
+                .seen
+                .iter()
+                .chain(&events)
+                .any(|e| matches!(e, E::RulesApplied(_)))
+        {
+            self.preparing = None;
+        }
+        events
+    }
     fn open(url: &str) -> Result<Self> {
         Self::at(url, Size::new(720, 460))
     }
@@ -571,25 +594,33 @@ impl Tab {
     fn gecko_at(url: &str, size: Size) -> Result<Self> {
         support::seed();
         let path = env::var("MELLOW_GECKO")?;
-        Ok(Self {
-            host: mellow_host::browse_gecko(path.into(), url.into(), size)?,
-            seen: Vec::new(),
-        })
+        Ok(Self::new(mellow_host::browse_gecko(
+            path.into(),
+            url.into(),
+            size,
+        )?))
     }
 
     fn at(url: &str, size: Size) -> Result<Self> {
         support::seed();
-        Ok(Self {
-            host: browse(env::var("MELLOW_CEF_OSR")?.into(), url.into(), size, true)?,
-            seen: Vec::new(),
-        })
+        Ok(Self::new(browse(
+            env::var("MELLOW_CEF_OSR")?.into(),
+            url.into(),
+            size,
+            true,
+        )?))
     }
     #[track_caller]
     fn wait(&mut self, condition: impl Fn(&E) -> bool) -> Result<()> {
         let mut start = Instant::now();
-        let mut starting = cfg!(windows) && self.seen.is_empty();
+        let mut starting = cfg!(windows) && self.preparing.is_none() && self.seen.is_empty();
         loop {
-            self.seen.extend(self.host.events());
+            let preparing = self.preparing.is_some();
+            let events = self.events();
+            self.seen.extend(events);
+            if preparing && self.preparing.is_none() {
+                start = Instant::now();
+            }
             if starting && !self.seen.is_empty() {
                 starting = false;
                 eprintln!("First event after {} ms", start.elapsed().as_millis());
@@ -603,7 +634,10 @@ impl Tab {
                 bail!("{reason}")
             };
             ensure!(
-                start.elapsed() < Duration::from_secs(if starting { 12 } else { 8 }),
+                self.preparing.map_or_else(
+                    || start.elapsed() < Duration::from_secs(if starting { 12 } else { 8 }),
+                    |launch| launch.elapsed() < Duration::from_secs(60),
+                ),
                 "Timed out waiting for a matching event at {}. Opening status {:?}. Unmatched events {:#?}",
                 std::panic::Location::caller(),
                 self.host.opening_status(),
@@ -1299,15 +1333,12 @@ fn browser_native_tools() -> Result<()> {
     }
     let site = Site::new(String::new())?;
     let url = format!("{}/picker", site.origin);
-    let mut tab = Tab {
-        host: mellow_host::browse_inspectable(
-            env::var("MELLOW_CEF_OSR")?.into(),
-            url.clone(),
-            Size::new(720, 460),
-            true,
-        )?,
-        seen: Vec::new(),
-    };
+    let mut tab = Tab::new(mellow_host::browse_inspectable(
+        env::var("MELLOW_CEF_OSR")?.into(),
+        url.clone(),
+        Size::new(720, 460),
+        true,
+    )?);
     tab.title("Target visible")?;
     tab.address(&url, true)?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
@@ -1357,14 +1388,11 @@ fn gecko_tools() -> Result<()> {
     use mellow_host::{InspectorCommand as I, InspectorEvent as W};
     let site = Site::new(String::new())?;
     let url = format!("{}/tools", site.origin);
-    let mut tab = Tab {
-        host: mellow_host::browse_gecko_inspectable(
-            env::var("MELLOW_GECKO")?.into(),
-            url.clone(),
-            Size::new(900, 660),
-        )?,
-        seen: Vec::new(),
-    };
+    let mut tab = Tab::new(mellow_host::browse_gecko_inspectable(
+        env::var("MELLOW_GECKO")?.into(),
+        url.clone(),
+        Size::new(900, 660),
+    )?);
     tab.title("Viewport 660")?;
     tab.address(&url, true)?;
     let base = [0xd0, 0x70, 0x14, 0xff];
@@ -1494,7 +1522,7 @@ fn check_fullscreen(
     let bounds = Size::new(720, 460);
     let mut profile = mellow_host::SiteData::default();
     let host = open(&mut profile, url, bounds)?;
-    let mut tab = Tab { host, seen: vec![] };
+    let mut tab = Tab::new(host);
     tab.title("Player")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     for shell in [true, false] {
@@ -1534,7 +1562,7 @@ fn check_wheel(
     let url = format!("{}/wheel", a.origin);
     let mut profile = mellow_host::SiteData::default();
     let host = open(&mut profile, url, Size::new(720, 460).scaled(1.5))?;
-    let mut tab = Tab { host, seen: vec![] };
+    let mut tab = Tab::new(host);
     tab.title("Trail")?;
     // WebKit can anti-alias the viewport's outside pixel at fractional scale.
     tab.paint(|f| f.pixels[128..132] == [0xd0, 0x70, 0x14, 0xff])?;

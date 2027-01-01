@@ -44,7 +44,7 @@ pub(super) const PAGE: &str = r#"<!doctype html><meta charset=utf-8><title>Permi
 </script>"#;
 
 pub(super) fn check(host: Box<dyn Host>, url: &str, synthetic: bool) -> Result<()> {
-    let mut tab = Tab { host, seen: vec![] };
+    let mut tab = Tab::new(host);
     tab.address(url, true)?;
     tab.title("Permissions")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
@@ -274,7 +274,7 @@ fn check_capture(
     let mut profile = SiteData::default();
     let mut open = || -> Result<Tab> {
         let host = launch(&mut profile, url.clone(), Size::new(720, 460))?;
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.address(&url, true)?;
         tab.title("Call")?;
         tab.wait(|e| matches!(e, E::Loading { running: false, .. }))?;
@@ -435,7 +435,7 @@ fn check_capture(
         id: r.id,
         origin: site.origin.clone()
     }));
-    let mut tab = Tab { host, seen: vec![] };
+    let mut tab = Tab::new(host);
     tab.address(&url, true)?;
     tab.title("Call")?;
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;

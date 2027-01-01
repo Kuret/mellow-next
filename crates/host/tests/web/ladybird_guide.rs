@@ -12,10 +12,7 @@ fn compiled_page_needs_no_origin() -> Result<()> {
     let url = format!("http://{}/case/guide", origin.local_addr()?);
     for scale in [1., 1.25, 2.] {
         let size = Size::new(720, 840).scaled(scale);
-        let mut tab = Tab {
-            host: guide::compare(url.clone(), size)?,
-            seen: vec![],
-        };
+        let mut tab = Tab::new(guide::compare(url.clone(), size)?);
         ensure!(!tab.host.can_request_capture() && !tab.host.can_inspect());
         tab.host.web(A::Focus(true));
         tab.host.web(A::Mute(true));

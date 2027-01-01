@@ -738,7 +738,7 @@ fn two_comparisons_in_one_space_keep_their_input_apart() -> Result<()> {
         let mut data = mellow_host::SiteData::default();
         let mut open = || -> Result<Tab> {
             let host = data.compare(engine, url.clone(), Size::new(720, 460))?;
-            Ok(Tab { host, seen: vec![] })
+            Ok(Tab::new(host))
         };
         let (mut first, mut second) = (open()?, open()?);
         for tab in [&mut first, &mut second] {
@@ -789,10 +789,7 @@ fn a_protected_space_compares_without_any_saved_sign_in() -> Result<()> {
     let store = mellow_sites::Store::reserve(home.path(), mellow_model::Id::new_v4())?;
     for engine in ["Chromium", "Gecko"] {
         let mut data = mellow_host::SiteData::saved(store.clone());
-        let mut pane = Tab {
-            host: data.compare(engine, url.clone(), size)?,
-            seen: vec![],
-        };
+        let mut pane = Tab::new(data.compare(engine, url.clone(), size)?);
         pane.title("Visit 0 0")?;
         // What the desktop opens for a protected Space.
         assert!(data.for_comparison(true).is_none());
@@ -803,7 +800,7 @@ fn a_protected_space_compares_without_any_saved_sign_in() -> Result<()> {
                 mellow_host::compare_chromium(url.clone(), size, true)?
             };
             assert!(!host.uses_saved_site_data());
-            let mut protected = Tab { host, seen: vec![] };
+            let mut protected = Tab::new(host);
             protected.title("Visit 0 0").context(engine)?;
         }
         pane.host.web(A::Reload { fresh: false });
@@ -822,10 +819,7 @@ fn clearing_the_site_data_of_a_space_ends_its_comparison() -> Result<()> {
         let home = tempfile::tempdir()?;
         let store = mellow_sites::Store::reserve(home.path(), mellow_model::Id::new_v4())?;
         let mut data = mellow_host::SiteData::saved(store.clone());
-        let mut pane = Tab {
-            host: data.compare(engine, url.clone(), size)?,
-            seen: vec![],
-        };
+        let mut pane = Tab::new(data.compare(engine, url.clone(), size)?);
         pane.title("Visit 0 0")?;
         // The pane is one of the open pages of this profile.
         let retired = data.retire();
@@ -841,10 +835,7 @@ fn clearing_the_site_data_of_a_space_ends_its_comparison() -> Result<()> {
         store.erase()?;
         let store = mellow_sites::Store::reserve(home.path(), mellow_model::Id::new_v4())?;
         let mut data = mellow_host::SiteData::saved(store.clone());
-        let mut pane = Tab {
-            host: data.compare(engine, url.clone(), size)?,
-            seen: vec![],
-        };
+        let mut pane = Tab::new(data.compare(engine, url.clone(), size)?);
         pane.title("Visit 0 0").context(engine)?;
         drop((pane, data));
         store.erase()?;
@@ -1114,7 +1105,7 @@ fn a_page_outside_a_comparison_answers_no_questions() -> Result<()> {
             mellow_host::compare_chromium(url.clone(), size, true)?,
         ),
     ] {
-        let mut tab = Tab { host, seen: vec![] };
+        let mut tab = Tab::new(host);
         tab.title("Step")?;
         shown(tab.host.as_ref())?;
         tab.host.web(A::Compare(Probe {

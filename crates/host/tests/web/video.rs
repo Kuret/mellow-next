@@ -57,10 +57,7 @@ pub(super) fn embedded_playback(
     let address = format!("{}/movie", site.origin);
     let mut profile = mellow_host::SiteData::default();
     let size = Size::new(720, 460);
-    let mut tab = Tab {
-        host: open(&mut profile, address.clone(), size)?,
-        seen: Vec::new(),
-    };
+    let mut tab = Tab::new(open(&mut profile, address.clone(), size)?);
     tab.address(&address, true)?;
     let normal = |f: &mellow_host::Frame| {
         size.accepts(f.size)
@@ -105,10 +102,7 @@ pub(super) fn playback(
     let mut profile = mellow_host::SiteData::default();
     let size = Size::new(720, 460);
     let host = open(&mut profile, url, size)?;
-    let mut tab = Tab {
-        host,
-        seen: Vec::new(),
-    };
+    let mut tab = Tab::new(host);
     tab.title("Playing")?;
     let grey = |f: &mellow_host::Frame| luma(f, 0.5);
     tab.paint(|f| grey(f).is_some())?;

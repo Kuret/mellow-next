@@ -153,13 +153,7 @@ fn gecko_canvas_scale_changes() -> Result<()> {
     let base = Size::new(1280, 720);
     let url = format!("{}/animation", site.origin);
     let host = profile.gecko(env::var("MELLOW_GECKO")?.into(), url, base)?;
-    scale_changes(
-        Tab {
-            host,
-            seen: Vec::new(),
-        },
-        base,
-    )
+    scale_changes(Tab::new(host), base)
 }
 
 #[cfg(target_os = "linux")]
@@ -181,14 +175,11 @@ fn gecko_static_scale_burst() -> Result<()> {
     let site = Site::new(String::new())?;
     let mut profile = mellow_host::SiteData::default();
     let base = Size::new(720, 460);
-    let mut tab = Tab {
-        host: profile.gecko(
-            env::var("MELLOW_GECKO")?.into(),
-            format!("{}/screen", site.origin),
-            base,
-        )?,
-        seen: Vec::new(),
-    };
+    let mut tab = Tab::new(profile.gecko(
+        env::var("MELLOW_GECKO")?.into(),
+        format!("{}/screen", site.origin),
+        base,
+    )?);
     tab.painted([0xd0, 0x70, 0x14, 0xff])?;
     for (width, height, scale) in [
         (810, 500, 1.5),
@@ -448,10 +439,7 @@ fn animation_sibling(chromium: bool) -> Result<()> {
         } else {
             profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)?
         };
-        Ok(Tab {
-            host,
-            seen: Vec::new(),
-        })
+        Ok(Tab::new(host))
     };
     let mut animated = open("animation", Size::new(519, 335))?;
     animated.wait(|event| {
