@@ -20,7 +20,7 @@ internal enum class Engine {
 
 internal fun engineFor(
     requested: String,
-    platform: Engine = Engine.Gecko,
+    platform: Engine = Engine.Chromium,
     current: Engine? = null,
 ) =
     when (requested) {

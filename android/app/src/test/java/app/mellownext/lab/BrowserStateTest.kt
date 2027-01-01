@@ -55,6 +55,59 @@ class BrowserStateTest {
         }
     }
 
+    private suspend fun BrowserState.preferGecko() {
+        core.perform(Action.GLOBAL_ENGINE, "", "Gecko")
+        observe()
+    }
+
+    @Test
+    fun aNewTabUsesChromiumUntilTheUserChoosesAnotherDefault() = runBrowser {
+        openTab("lake.test")
+        assertEquals("Inherit", side.globalEngine)
+        assertEquals("Inherit", row?.requested)
+        assertEquals(Engine.Chromium, current?.engine)
+
+        preferGecko()
+        assertEquals(Engine.Chromium, current?.engine)
+        openTab("ridge.test")
+        assertEquals(Engine.Gecko, current?.engine)
+        core.perform(Action.SPACE_ENGINE, side.spaceId, "Chromium")
+        observe()
+        openTab("creek.test")
+        assertEquals(Engine.Chromium, current?.engine)
+        val own = core.openUrl(side.spaceId, "https://meadow.test/").id
+        core.perform(Action.TAB_ENGINE, own, "Gecko")
+        observe()
+        select(own)
+        assertEquals(Engine.Gecko, current?.engine)
+
+        // The fallback stays on this device. Clearing the choices brings it back.
+        core.perform(Action.SPACE_ENGINE, side.spaceId, "Inherit")
+        core.perform(Action.GLOBAL_ENGINE, "", "Inherit")
+        observe()
+        openTab("valley.test")
+        assertEquals("Inherit", row?.requested)
+        assertEquals(Engine.Chromium, current?.engine)
+    }
+
+    @Test
+    fun aDeviceWithoutWebViewProfilesStillOpensNewTabsInGecko() {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val state = BrowserState(core, profiles = false)
+            try {
+                runBlocking {
+                    state.open("lake.test")
+                    state.drain()
+                }
+                assertEquals(Engine.Gecko, state.platformEngine)
+                assertEquals(Engine.Gecko, state.current?.engine)
+                assertEquals("Inherit", state.side.globalEngine)
+            } finally {
+                state.close()
+            }
+        }
+    }
+
     @Test
     fun aChangeInTheMiddleKeepsUnchangedRowsOnThePhone() = runBrowser {
         val ids = (1..9).map { core.openUrl(side.spaceId, "https://example.test/$it").id }
@@ -432,6 +485,7 @@ class BrowserStateTest {
 
     @Test
     fun comparingPreservesTheOriginalFormAndKeepsPostResultsOutOfTheGrid() = runBrowser {
+        preferGecko()
         wide = true
         open("lake.test")
         drain()
@@ -464,6 +518,7 @@ class BrowserStateTest {
 
     @Test
     fun newDefaultsAndPeerEngineChangesNeverReplaceMyLiveSession() = runBrowser {
+        preferGecko()
         open("lake.test")
         drain()
         val id = selected
@@ -486,6 +541,7 @@ class BrowserStateTest {
 
     @Test
     fun reloadFollowsTheSpaceDefaultOnlyAfterProtectingMyWork() = runBrowser {
+        preferGecko()
         open("lake.test")
         drain()
         val id = selected
@@ -520,6 +576,7 @@ class BrowserStateTest {
 
     @Test
     fun typedAddressUsesTheNewDefaultAndOnlyCommitsAfterTheCandidateLoads() = runBrowser {
+        preferGecko()
         open("lake.test")
         drain()
         val old = requireNotNull(current)
@@ -547,6 +604,7 @@ class BrowserStateTest {
 
     @Test
     fun staleEngineConfirmationCannotLoadOrChangeTheNewDocument() = runBrowser {
+        preferGecko()
         open("lake.test")
         drain()
         val old = requireNotNull(current)
@@ -568,6 +626,7 @@ class BrowserStateTest {
 
     @Test
     fun aPeerEnginePreferenceArrivingWithTheFirstPaintKeepsTheOriginalTab() = runBrowser {
+        preferGecko()
         val id = openTab("meadow.test")
         val starting = requireNotNull(current)
         starting.driver = RecordingDriver()
@@ -595,6 +654,7 @@ class BrowserStateTest {
 
     @Test
     fun aSpaceMoveAtFirstPaintRechecksTheDestinationEngine() = runBrowser {
+        preferGecko()
         val home = side.spaceId
         val other = core.createSpace("Other")
         val id = openTab("meadow.test")
@@ -627,6 +687,7 @@ class BrowserStateTest {
 
     @Test
     fun pendingDefaultSwitchIsCancelledIfTheRequestedEngineChangesAgain() = runBrowser {
+        preferGecko()
         open("lake.test")
         drain()
         val old = requireNotNull(current)
@@ -646,6 +707,7 @@ class BrowserStateTest {
 
     @Test
     fun pickingMixedEnginesAndFoldingCannotRewriteTheSplit() = runBrowser {
+        preferGecko()
         wide = true
         open("one.test")
         drain()
@@ -709,6 +771,7 @@ class BrowserStateTest {
 
     @Test
     fun failedPrivateOrCancelledCandidateCannotReplaceAnEditedPage() = runBrowser {
+        preferGecko()
         open("editor.test")
         drain()
         val old = requireNotNull(current)
@@ -749,6 +812,7 @@ class BrowserStateTest {
 
     @Test
     fun aPeerNavigationDuringEngineStartupWinsWithoutLosingADraft() = runBrowser {
+        preferGecko()
         open("editor.test")
         drain()
         val old = requireNotNull(current)
@@ -773,6 +837,7 @@ class BrowserStateTest {
 
     @Test
     fun engineSwitchKeepsInputAndLateCallbacksCannotOverwriteTheReplacement() = runBrowser {
+        preferGecko()
         open("editor.test")
         drain()
         val old = requireNotNull(current)
@@ -1196,19 +1261,26 @@ class BrowserStateTest {
             core.perform(Action.GLOBAL_ENGINE, "", "WebKit")
             observe()
             openTab("fresh.test")
-            assertEquals(Engine.Gecko, current?.engine)
+            assertEquals(Engine.Chromium, current?.engine)
             assertEquals("WebKit", row?.requested)
 
-            // Returning a live Chromium tab to Inherit (when Space/Global are Inherit) still
-            // follows the platform default.
-            core.perform(Action.GLOBAL_ENGINE, "", "Inherit")
-            observe()
+            // Returning a live Chromium tab to Inherit follows a chosen default.
+            preferGecko()
             select(id)
             assertSame(live, current)
             requestEngine(id, "Inherit")
             assertEquals(Card.ConfirmEngine, sheet?.card)
             assertEquals(Engine.Gecko, sheet?.switch?.engine)
             dismiss()
+
+            // Without one it already runs in the platform default.
+            core.perform(Action.GLOBAL_ENGINE, "", "Inherit")
+            observe()
+            requestEngine(id, "Inherit")
+            drain()
+            assertNull(sheet)
+            assertNull(replacement)
+            assertSame(live, current)
 
             // When Chromium cannot be used locally, WebKit falls back to GeckoView.
             val restricted = BrowserState(core, profiles = false)
@@ -1222,6 +1294,7 @@ class BrowserStateTest {
     @Test
     fun failedOrCancelledReplacementRoutesReloadAndTypedAddressToRunningEngineUntilCleared() =
         runBrowser {
+            preferGecko()
             val id = openTab("lake.test")
             val live = requireNotNull(current)
             val driver = RecordingDriver()
@@ -1306,6 +1379,7 @@ class BrowserStateTest {
 
     @Test
     fun suppressedSwitchStillGuardsEditedPagesOnExplicitReselectionAndStaleChoices() = runBrowser {
+        preferGecko()
         val id = openTab("editor.test")
         val live = requireNotNull(current)
         val driver = RecordingDriver()

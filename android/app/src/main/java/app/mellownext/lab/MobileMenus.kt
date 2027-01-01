@@ -1191,7 +1191,7 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet, actions: MobileActi
         if (state.separate)
             "Chromium is the platform default for this Space and keeps site data after locking. GeckoView tabs use temporary storage."
         else
-            "If the requested engine is unavailable here, new tabs use GeckoView and open tabs keep their current engine."
+            "If the requested engine is unavailable here, new tabs use Chromium and open tabs keep their current engine."
     )
 }
 

@@ -1001,6 +1001,8 @@ class MobileWindowTest {
     fun soundFollowsTheLocalTabAcrossVisiblePanesAndRendererChanges() =
         window(factory = { Surface(it) }) {
             compose.runOnIdle {
+                action(Action.GLOBAL_ENGINE, "", "Gecko")
+                runBlocking { drain() }
                 open("https://lake.test:8443/path?private")
                 runBlocking { drain() }
             }
@@ -1062,6 +1064,8 @@ class MobileWindowTest {
         window(factory = { Surface() }) {
             val label = "GeckoView " + org.mozilla.geckoview.BuildConfig.MOZ_APP_VERSION
             compose.runOnIdle {
+                action(Action.GLOBAL_ENGINE, "", "Gecko")
+                runBlocking { drain() }
                 open("https://lake.test")
                 runBlocking { drain() }
             }
@@ -1100,6 +1104,8 @@ class MobileWindowTest {
     fun candidateAttachesOnceWhileTheOriginalRemainsAvailable() =
         window(factory = { Surface() }) {
             compose.runOnIdle {
+                action(Action.GLOBAL_ENGINE, "", "Gecko")
+                runBlocking { drain() }
                 open("https://lake.test")
                 runBlocking { drain() }
             }

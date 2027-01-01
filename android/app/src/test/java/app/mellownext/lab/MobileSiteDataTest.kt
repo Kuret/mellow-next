@@ -94,8 +94,8 @@ class MobileSiteDataTest {
             val root = BrowserState(core, profiles = true)
             val spaces = BrowserPartitions(root)
             try {
-                assertEquals(Engine.Gecko, root.localEngine("Inherit"))
-                assertEquals(Engine.Gecko, root.localEngine("WebKit"))
+                assertEquals(Engine.Chromium, root.localEngine("Inherit"))
+                assertEquals(Engine.Chromium, root.localEngine("WebKit"))
                 spaces.open(null, "Separate", true)
                 val first = spaces.current
                 val id = first.sitePartition!!.id
