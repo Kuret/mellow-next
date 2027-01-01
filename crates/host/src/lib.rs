@@ -7,7 +7,6 @@ pub mod guide;
 #[cfg(target_os = "linux")]
 pub mod optional;
 mod pipe;
-pub use pipe::PasswordProcess;
 #[cfg(target_os = "linux")]
 pub use pipe::rules::compile_webkit_ahead;
 #[doc(hidden)]
@@ -16,6 +15,7 @@ pub use pipe::rules::{
     RulesFallback, WebKitRules, install_rules, refuse_webkit_rules, rules_generation, rules_paths,
     set_ordinary_rules, webkit_rules,
 };
+pub use pipe::{PasswordProcess, trusted_program};
 mod scheme;
 pub use comparison::ComparisonPort;
 

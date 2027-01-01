@@ -210,10 +210,20 @@ impl PasswordProcess {
     pub fn start(
         binary: &std::path::Path,
     ) -> anyhow::Result<(Self, std::process::ChildStdout, std::process::ChildStdin)> {
+        Self::start_with(binary, &[])
+    }
+
+    /// Same as `start`, with arguments fixed by the caller. They are passed
+    /// as they are, never through a shell.
+    pub fn start_with(
+        binary: &std::path::Path,
+        args: &[&str],
+    ) -> anyhow::Result<(Self, std::process::ChildStdout, std::process::ChildStdin)> {
         use std::process::Stdio;
         anyhow::ensure!(binary.is_absolute(), "Invalid helper path.");
         let mut command = Command::new(binary);
         command
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -268,6 +278,39 @@ impl PasswordProcess {
     pub fn terminate(&mut self) {
         self.0.take();
     }
+
+    /// Whether the program ended well, or `None` while it still runs.
+    pub fn succeeded(&mut self) -> io::Result<Option<bool>> {
+        match &mut self.0 {
+            Some(process) => Ok(process.try_wait()?.map(|status| status.success())),
+            None => Ok(Some(false)),
+        }
+    }
+}
+
+/// Resolves a program at a fixed location. On Unix, nobody but an
+/// administrator may be able to replace the file. On a Mac its owner may also
+/// be the user, because Homebrew installs programs that way.
+pub fn trusted_program(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let path = path.canonicalize().ok()?;
+    let file = path.metadata().ok()?;
+    if !file.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let owner = file.uid();
+        let owned = owner == 0
+            || (cfg!(target_os = "macos") && owner == rustix::process::geteuid().as_raw());
+        if !owned || file.mode() & 0o022 != 0 || file.mode() & 0o111 == 0 {
+            return None;
+        }
+    }
+    Some(path)
 }
 
 #[cfg(test)]
@@ -295,6 +338,45 @@ mod tests {
         helper.terminate();
         helper.terminate();
         assert_eq!(reader.read_line(&mut line)?, 0);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fixed_arguments_reach_the_program_and_its_result_is_reported() -> anyhow::Result<()> {
+        use std::{io::Read, path::Path};
+        for (script, success) in [("printf '%s' \"$1\"", true), ("exit 3", false)] {
+            let (mut process, mut reader, _) =
+                PasswordProcess::start_with(Path::new("/bin/sh"), &["-c", script, "sh", "a b;c"])?;
+            let mut text = String::new();
+            reader.read_to_string(&mut text)?;
+            assert_eq!(text, if success { "a b;c" } else { "" });
+            let until = Instant::now() + Duration::from_secs(5);
+            let result = loop {
+                if let Some(result) = process.succeeded()? {
+                    break result;
+                }
+                assert!(Instant::now() < until);
+                thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(result, success);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_an_administrators_program_is_trusted() -> io::Result<()> {
+        use std::{os::unix::fs::PermissionsExt, path::Path};
+        assert!(trusted_program(Path::new("/bin/sh")).is_some());
+        assert!(trusted_program(Path::new("sh")).is_none());
+        assert!(trusted_program(Path::new("/bin")).is_none());
+        assert!(trusted_program(Path::new("/nonexistent/op")).is_none());
+        let dir = tempfile::tempdir()?;
+        let own = dir.path().join("op");
+        std::fs::write(&own, "")?;
+        std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o777))?;
+        assert!(trusted_program(&own).is_none());
         Ok(())
     }
 

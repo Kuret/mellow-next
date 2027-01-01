@@ -7,7 +7,7 @@ mod gecko;
 mod lifetime;
 pub use lifetime::wait_for_renderers;
 mod process;
-pub use process::PasswordProcess;
+pub use process::{PasswordProcess, trusted_program};
 mod profile;
 mod renderer;
 pub(crate) mod rules;
