@@ -103,7 +103,7 @@ python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --ubo
 
 Add `--prepare-only` to the first command to check the toolchain and build graph. Repeat the command without that flag to start or resume the build. To reuse a local extension archive, set `MELLOW_UBO_EXTENSION` to the path of the original Chromium ZIP. The [packager](../scripts/windows-ubo.py) checks the patched library, helper and extension.
 
-The [host tests](../crates/host/tests/web/chromium_ubo.rs) exercise the packaged Windows helper under Wine. To check the upgrade of a saved profile, add `--prior` and an earlier ZIP that still contains `cef`. The window check opens the logger, switches to Gecko and back, and expects the first sign-in. Both use local test pages.
+The [host tests](../crates/host/tests/web/chromium_ubo.rs) exercise the packaged Windows helper under Wine. To check a profile saved by stock Chromium, build a second ZIP without `MELLOW_WINDOWS_UBO_WORK` in another `MELLOW_DIST` directory. Add `--stock-profile` and the path of that ZIP. The window check opens the logger, switches to Gecko and back, and expects the first sign-in. Both use local test pages.
 
 ## Test the Windows helper with stock CEF
 

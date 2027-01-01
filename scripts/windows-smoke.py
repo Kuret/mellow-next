@@ -136,7 +136,7 @@ def run(
     dedicated=False,
     stock_ubo=None,
     ubo=False,
-    prior=None,
+    stock_profile=None,
 ):
     home = directory / "home"
     home.mkdir(mode=0o700, exist_ok=x11)
@@ -215,13 +215,13 @@ def run(
                 "saved_filter", "saved_filter_after_update", "chromium_filter_list",
                 "chromium_dynamic_rule",
             )]
-            if prior:
+            if stock_profile:
                 # Its stock helper writes the profile the new one has to open.
-                with ZipFile(prior) as source:
+                with ZipFile(stock_profile) as source:
                     for name in source.namelist():
                         if name.startswith("cef/") and ".." not in name.split("/"):
-                            source.extract(name, folder / "prior")
-                env["MELLOW_CEF_OSR"] = r"C:\Mellow\prior\cef\mellowcef.exe"
+                            source.extract(name, folder / "stock")
+                env["MELLOW_CEF_OSR"] = r"C:\Mellow\stock\cef\mellowcef.exe"
                 filters = ["chromium_ubo::a_stock_profile_keeps_its_sign_ins_and_gains_ublock"]
         tests = sp.run(
             [
@@ -281,9 +281,9 @@ if __name__ == "__main__":
         help="Check that pages follow a change between light and dark.",
     )
     parser.add_argument(
-        "--prior",
+        "--stock-profile",
         type=Path,
-        help="With --ubo, open a profile saved by the stock Chromium in this earlier ZIP.",
+        help="With --ubo, open a profile saved by stock Chromium from a development ZIP of this checkout.",
     )
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument(
@@ -305,8 +305,8 @@ if __name__ == "__main__":
         help="Replace the ZIP’s Gecko runtime with the local WebRender build.",
     )
     args = parser.parse_args()
-    if args.prior and not args.ubo:
-        parser.error("Use --prior with --ubo.")
+    if args.stock_profile and not args.ubo:
+        parser.error("Use --stock-profile with --ubo.")
     starts = args.gecko_starts if args.gecko_starts is not None else args.starts
     pattern = args.filter
     if starts is not None:
@@ -339,5 +339,5 @@ if __name__ == "__main__":
                 args.dedicated,
                 args.stock_ubo,
                 args.ubo,
-                args.prior,
+                args.stock_profile,
             )
