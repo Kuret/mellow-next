@@ -9,7 +9,9 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_macos as mac
+from macho_fixture import library
 
 
 class MacRelease(unittest.TestCase):
@@ -18,7 +20,7 @@ class MacRelease(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.archive = Path(directory.name) / "browser.zip"
 
-    def make(self, cpu=0x0100000C, desktop=b"", helper=b"", addon=None):
+    def make(self, cpu=0x0100000C, desktop=b"", helper=b"", addon=None, framework=()):
         info = {
             "CFBundleIdentifier": mac.BUNDLE_ID,
             "CFBundleExecutable": mac.DESKTOP,
@@ -36,6 +38,10 @@ class MacRelease(unittest.TestCase):
             archive.writestr(f"{prefix}{mac.GECKO}/Contents/MacOS/firefox", b"helper")
             chromium = f"{prefix}{mac.CHROMIUM}/Contents/"
             archive.writestr(chromium + "MacOS/mellowcef", b"helper" + helper)
+            cef = mac.CEF["FRAMEWORK"]
+            archive.writestr(
+                f"{chromium}Frameworks/{cef}.framework/Versions/A/{cef}", library(*framework)
+            )
             for name, body in (addon or {}).items():
                 archive.writestr(f"{chromium}{mac.CEF['ADDON']}/{name}", body)
         return hashlib.sha256(self.archive.read_bytes()).hexdigest()
@@ -72,6 +78,7 @@ class MacRelease(unittest.TestCase):
             "desktop": b"mellow-chromium/bundled-ubo/1",
             "helper": b"\0".join(ubo["EXPORTS"]),
             "addon": addon,
+            "framework": [name.decode() for name in ubo["EXPORTS"]],
         }
 
         def check(**chosen):

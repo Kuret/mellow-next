@@ -151,7 +151,9 @@ def check_chromium(archive):
     }
     ublock = CEF["UBO"]["enabled"](archive.read(f"{APP}/Contents/MacOS/{DESKTOP}"))
     helper = CEF["helper_has_ublock"](archive.read(nested + "MacOS/mellowcef"))
-    if not ublock == helper == bool(files):
+    name = CEF["FRAMEWORK"]
+    framework = archive.read(f"{nested}Frameworks/{name}.framework/Versions/A/{name}")
+    if {ublock, helper, bool(files), *CEF["patched_symbols"](framework)} != {ublock}:
         raise ValueError(CEF["MIXED"])
     if files and CEF["extension_digest"](files) != CEF["UBO"]["TREE"]:
         raise ValueError("The uBlock Origin files don’t match the pinned Chromium extension.")

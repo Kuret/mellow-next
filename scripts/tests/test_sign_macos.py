@@ -10,7 +10,9 @@ from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_macos as mac
+from macho_fixture import library
 
 tools = runpy.run_path(str(SCRIPTS / "sign-macos.py"))
 TEAM = "TESTTEAM01"
@@ -56,6 +58,11 @@ class SignMac(unittest.TestCase):
         for unit in mac.code(self.app):
             unit.binary.parent.mkdir(parents=True, exist_ok=True)
             unit.binary.write_bytes(b"fixture")
+        self.framework = (
+            self.cef / "Contents/Frameworks" / (mac.CEF["FRAMEWORK"] + ".framework")
+            / "Versions/A" / mac.CEF["FRAMEWORK"]
+        )
+        self.framework.write_bytes(library())
         self.desktop.write_bytes(b"MellowRelease/v1/stable/42/5\ntrust")
         addon = self.gecko / "Contents/Resources/mellow-ubo.xpi"
         addon.parent.mkdir(exist_ok=True)
@@ -127,19 +134,18 @@ class SignMac(unittest.TestCase):
         helper = self.cef / "Contents/MacOS/mellowcef"
         helper.write_bytes("\0".join(names).encode())
 
-        def output(command, **_options):
-            exports = "".join(f"0000 T _{name}\n" for name in names)
-            return exports if command[0] == "nm" else "arm64\n"
-
         def inspect():
             with (
-                patch.object(subprocess, "check_output", side_effect=output),
+                patch.object(subprocess, "check_output", return_value="arm64\n"),
                 patch.object(subprocess, "run"),
             ):
                 return mac.inspect_bundle(self.app, 42, b"trust")[1]
 
         with patch.dict(ubo, TREE=mac.CEF["extension_digest"](addon)):
-            # The desktop would still accept stock Chromium.
+            # The framework is still stock, and the desktop would accept that.
+            with self.assertRaisesRegex(ValueError, "mixes"):
+                inspect()
+            self.framework.write_bytes(library(*names))
             with self.assertRaisesRegex(ValueError, "mixes"):
                 inspect()
             with self.desktop.open("ab") as desktop:

@@ -13,6 +13,9 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from macho_fixture import library
+
 cef = runpy.run_path(str(Path(__file__).resolve().parents[1] / "macos-cef.py"))
 
 
@@ -151,6 +154,7 @@ class MacCef(unittest.TestCase):
 UBO = cef["UBO"]
 SYMBOLS = b"\0".join(UBO["EXPORTS"])
 MARKER = b"mellow-chromium/bundled-ubo/1"
+PATCHES = [name.decode() for name in UBO["EXPORTS"]]
 ADDON = {"manifest.json": b"{}", "js/background.js": b"block()", "img/icon.svg": b"<svg/>"}
 
 
@@ -165,16 +169,17 @@ class UblockBundle(unittest.TestCase):
             archive.writestr(ZipInfo("uBlock0.chromium/"), b"")
             for name, body in ADDON.items():
                 archive.writestr("uBlock0.chromium/" + name, body)
-        self.patched = True
+        self.framework(*PATCHES)
 
     def output(self, command, text):
         self.assertTrue(text)
-        if command[0] == "lipo":
-            return "arm64\n"
-        self.assertEqual(command[:2], ["nm", "-gU"])
-        self.assertEqual(command[2].name, cef["FRAMEWORK"])
-        names = [b"cef_initialize", *(UBO["EXPORTS"] if self.patched else ())]
-        return "".join(f"0000000000001000 T _{name.decode()}\n" for name in names)
+        self.assertEqual(command[0], "lipo")
+        return "arm64\n"
+
+    def framework(self, *symbols):
+        for path in (self.sdk / cef["FRAMEWORK"], self.sdk / "Versions/A" / cef["FRAMEWORK"]):
+            if path.is_file():
+                path.write_bytes(library(*symbols))
 
     def stage(self, helper=True, archive=True):
         out = self.root / f"out-{len(list(self.root.glob('out-*')))}"
@@ -202,14 +207,14 @@ class UblockBundle(unittest.TestCase):
         root = self.stage()
         self.assertTrue(self.check(root))
         self.assertTrue(self.check(root, b"desktop" + MARKER))
-        self.patched = False
+        self.framework()
         root = self.stage(helper=False, archive=False)
         self.assertFalse(self.check(root, b"desktop"))
         self.assertFalse((root / "Contents" / cef["ADDON"]).exists())
 
     def test_every_mix_of_stock_and_patched_parts_fails(self):
         for helper, archive, framework, desktop in itertools.product((False, True), repeat=4):
-            self.patched = framework
+            self.framework(*(PATCHES if framework else ()))
             root = self.stage(helper, archive)
             marker = b"desktop" + (MARKER if desktop else b"")
             with self.subTest(helper=helper, archive=archive, framework=framework, desktop=desktop):
@@ -220,13 +225,13 @@ class UblockBundle(unittest.TestCase):
                         self.check(root, marker)
 
     def test_framework_with_only_one_of_the_patches_fails(self):
-        root = self.stage()
-        half = "0000 T _" + UBO["EXPORTS"][0].decode()
-        with (
-            patch.object(sp, "check_output", return_value=half),
-            self.assertRaisesRegex(ValueError, "mixes"),
-        ):
-            cef["check_app"](root)
+        self.framework(PATCHES[0])
+        with self.assertRaisesRegex(ValueError, "mixes"):
+            self.check(self.stage())
+        # A file that isn't the framework at all has no symbols either.
+        (self.sdk / cef["FRAMEWORK"]).write_bytes(b"something else")
+        with self.assertRaisesRegex(ValueError, "Mac library"):
+            self.check(self.stage(helper=False, archive=False))
 
     def test_extension_is_private_to_the_owner_and_complete(self):
         folder = self.stage() / "Contents" / cef["ADDON"]
@@ -315,14 +320,14 @@ class UblockBundle(unittest.TestCase):
 
     def test_fixture_pairs_the_ublock_helper_with_stock_cef(self):
         self.bins["mellowcef"].write_bytes(SYMBOLS)
-        self.patched = False
+        self.framework()
         root = self.run_main("--ubo-fixture")
         self.assertTrue((root / "Contents" / cef["ADDON"] / "manifest.json").is_file())
         # The refusal test needs this app. No package can contain it.
         with self.assertRaisesRegex(ValueError, "mixes"):
             self.check(root)
         shutil.rmtree(self.root / "output")
-        self.patched = True
+        self.framework(*PATCHES)
         with self.assertRaisesRegex(ValueError, "stock CEF"):
             self.run_main("--ubo-fixture")
 
