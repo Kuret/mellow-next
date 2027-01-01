@@ -87,7 +87,7 @@ mod connected {
         let ready = publish(rules, folder)?;
         // Ladybird has no use for the scriptlet library.
         profile.set_compiled_rules(ready, folder.join("library.json"))?;
-        Ok(profile.set_rules(rules.overlay.clone(), None))
+        profile.set_rules(rules.overlay.clone(), None)
     }
 
     impl Page {
