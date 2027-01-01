@@ -68,6 +68,7 @@ test("each view gets its generation and only its committed document's totals", a
         WebNavigationFrames: { getDocumentId: (ctx) => ctx.current },
       }),
     },
+    dump() {},
     WebExtensionPolicy: {
       getByID: (id) => (id === "blocker@mellownext.app" ? { extension } : null),
     },
@@ -80,7 +81,8 @@ test("each view gets its generation and only its committed document's totals", a
         }),
         newURI: (x) => x,
       },
-      prefs: { getBoolPref: () => false },
+      prefs: { getBoolPref: () => true },
+      env: { get: () => "C:\\Test\\ublock/library.json" },
     },
   });
   const emitted = [];
@@ -105,6 +107,13 @@ test("each view gets its generation and only its committed document's totals", a
   counts("second", 0);
   view.committed();
   counts("first", 99);
+  channel.send = async () => ({
+    failure: "MELLOW_BLOCKING_LIBRARY NotFoundError",
+  });
+  await assert.rejects(
+    blocker.rules({ base, generation: 3 }),
+    /MELLOW_BLOCKING_LIBRARY NotFoundError .*ublock\/library.json/,
+  );
   assert.deepEqual(emitted.slice(2), [
     { Filtering: { blocked: 2 } },
     { Filtering: { blocked: 0 } },

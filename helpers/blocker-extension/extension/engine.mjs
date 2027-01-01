@@ -35,7 +35,7 @@ export async function engine(wasm, library) {
       }
       const id = ++serial;
       put(encode.encode(JSON.stringify(overlay)));
-      if (!core.install(id)) throw Error("policy");
+      if (!core.install(id)) throw Error("overlay");
       function call(op, arg) {
         put(encode.encode(typeof arg === "string" ? arg : JSON.stringify(arg)));
         const len = core.call(id, op);

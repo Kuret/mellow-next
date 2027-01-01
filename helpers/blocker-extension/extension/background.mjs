@@ -17,7 +17,11 @@ const file = async (name) =>
   new Uint8Array(
     await (await fetch(browser.runtime.getURL(name))).arrayBuffer(),
   );
-const read = async (base) => new Uint8Array(await api.read(base));
+const read = async (base) => {
+  const data = await api.read(base);
+  if (data.failure) throw Error(data.failure);
+  return new Uint8Array(data);
+};
 const started = performance.now();
 const loading = Promise.all([
   file("blocker.wasm"),
@@ -25,7 +29,7 @@ const loading = Promise.all([
 ])
   .then(([wasm, library]) => engine(wasm, library))
   .then((core) => ({ core, wasm: performance.now() - started }))
-  .catch(() => null);
+  .catch((error) => ({ error }));
 let port,
   measure = false;
 function send(message) {
@@ -178,12 +182,17 @@ browser.runtime.onMessage.addListener((message, sender) => {
 });
 
 let serial = Promise.resolve();
-function enqueue(fn) {
-  serial = serial.then(fn).catch(() => false);
+function enqueue(fn, explain = false) {
+  serial = serial
+    .then(fn)
+    .catch((error) =>
+      explain ? { failure: String(error?.message || error) } : false,
+    );
   return serial;
 }
 async function install(update, context, reader, valid = () => true) {
-  const { core, wasm } = await loading;
+  const { core, wasm, error } = await loading;
+  if (error) throw error;
   const before = performance.now();
   const policy = await core.policy(update, reader);
   if (!valid()) {
@@ -257,7 +266,7 @@ if (!mobile) {
       if (command.type === "openStopped")
         return filter.openStopped(command.tabId, command.url);
       return false;
-    }),
+    }, command.type === "rules"),
   );
 } else {
   const cache = diskCache();

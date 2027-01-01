@@ -67,20 +67,29 @@ this.mellow = class extends ExtensionAPI {
           return true;
         },
         async read(base) {
-          const env = Services.env;
-          let path;
-          if (base === "library") path = env.get("MELLOW_BLOCKING_LIBRARY");
-          else {
-            if (!/^[a-f0-9]{64}$/.test(base)) throw Error("digest");
-            const dir = env.get("MELLOW_BLOCKING_DIR");
-            if (!PathUtils.isAbsolute(dir)) throw Error("directory");
-            path = PathUtils.join(dir, base + ".rules");
+          const library = base === "library";
+          if (!library && !/^[a-f0-9]{64}$/.test(base)) throw Error("digest");
+          const name = library
+            ? "MELLOW_BLOCKING_LIBRARY"
+            : "MELLOW_BLOCKING_DIR";
+          let path = Services.env.get(name);
+          try {
+            if (!PathUtils.isAbsolute(path)) throw Error("path");
+            if (!library) path = PathUtils.join(path, base + ".rules");
+            const bytes = await IOUtils.read(path, {
+              maxBytes: 128 * 1024 * 1024,
+            });
+            return bytes.buffer;
+          } catch (error) {
+            // Extension errors lose their details across the process boundary.
+            // Keep the path in chrome, including when tracing is enabled.
+            return {
+              failure:
+                name +
+                " " +
+                (error.name === "Error" ? error.message : error.name),
+            };
           }
-          if (!PathUtils.isAbsolute(path)) throw Error("path");
-          const bytes = await IOUtils.read(path, {
-            maxBytes: 128 * 1024 * 1024,
-          });
-          return bytes.buffer;
         },
         async context(tab) {
           const view = extension.tabManager.get(tab);

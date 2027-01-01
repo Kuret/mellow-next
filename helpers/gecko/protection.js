@@ -85,6 +85,22 @@ async function installBlocker() {
         space,
       });
       if (!result) throw Error("policy");
+      if (result.failure !== undefined) {
+        let detail = result.failure;
+        if (measure) {
+          const library = "MELLOW_BLOCKING_LIBRARY";
+          const directory = "MELLOW_BLOCKING_DIR";
+          if (detail.startsWith(library) || detail === "library")
+            detail += " " + JSON.stringify(Services.env.get(library));
+          if (detail.startsWith(directory) || detail === "base") {
+            const separator = Services.appinfo.OS === "WINNT" ? "\\" : "/";
+            const file =
+              Services.env.get(directory) + separator + update.base + ".rules";
+            detail += " " + JSON.stringify(file);
+          }
+        }
+        throw Error(detail);
+      }
       generations.set(space, update.generation);
       if (measure) dump("Mellow policy " + JSON.stringify(result) + "\n");
       for (const view of views.values())
