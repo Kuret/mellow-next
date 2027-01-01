@@ -176,12 +176,20 @@ fn webkit_preserves_separators_in_blocks_and_exceptions() {
 }
 
 #[test]
-fn webkit_keeps_websocket_and_ping_types_without_broadening_them() {
+fn webkit_distinguishes_fetch_from_beacons_and_imports() {
     for (options, expected) in [
-        ("ping", vec!["ping"]),
+        ("ping", vec!["other", "ping"]),
+        ("beacon", vec!["other", "ping"]),
+        ("other", vec!["other"]),
+        ("script,other", vec!["other", "script"]),
+        ("xmlhttprequest", vec!["fetch"]),
+        ("script", vec!["script"]),
         ("websocket", vec!["websocket"]),
-        ("ping,websocket,script", vec!["ping", "script", "websocket"]),
-        ("ping,xhr", vec!["ping", "raw"]),
+        (
+            "ping,websocket,script",
+            vec!["other", "ping", "script", "websocket"],
+        ),
+        ("ping,xhr", vec!["fetch", "other", "ping"]),
     ] {
         let entries = triggers(&format!("||ads.localhost^${options}"));
         assert_eq!(
@@ -200,7 +208,7 @@ fn webkit_keeps_websocket_and_ping_types_without_broadening_them() {
     );
     assert_eq!(
         entries[2]["trigger"]["resource-type"],
-        serde_json::json!(["ping"])
+        serde_json::json!(["other", "ping"])
     );
     assert_eq!(entries[2]["action"]["type"], "ignore-previous-rules");
 }
@@ -211,7 +219,7 @@ fn webkit_does_not_add_xhr_for_negated_or_patternless_types() {
     let types = rules[0]["trigger"]["resource-type"].as_array().unwrap();
     assert!(types.iter().any(|t| t == "ping"));
     assert!(types.iter().any(|t| t == "websocket"));
-    assert!(!types.iter().any(|t| t == "raw"));
+    assert!(!types.iter().any(|t| t == "raw" || t == "fetch"));
     let last = &rules.last().unwrap()["trigger"];
     assert_eq!(last["url-filter"], ".*");
     assert_eq!(last["resource-type"], serde_json::json!(["websocket"]));
@@ -249,4 +257,26 @@ fn ladybird_filter_set_preserves_separators() {
             "{url}"
         );
     }
+}
+
+#[test]
+fn webkit_never_widens_a_patternless_ping_rule_to_worker_imports() {
+    for line in [
+        "*$ping,third-party",
+        "$ping,domain=shop.test",
+        "*$beacon,domain=shop.test",
+        "|https://$ping",
+    ] {
+        let rules = triggers(line);
+        assert_eq!(
+            rules[0]["trigger"]["resource-type"],
+            serde_json::json!(["ping"]),
+            "{line}"
+        );
+    }
+    let rules = triggers("/track^$ping");
+    assert_eq!(
+        rules[0]["trigger"]["resource-type"],
+        serde_json::json!(["other", "ping"])
+    );
 }

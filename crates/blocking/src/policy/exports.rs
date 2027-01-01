@@ -1,7 +1,7 @@
 use super::*;
 use adblock::{
     content_blocking::{CbRuleEquivalent, CbType},
-    filters::network::{FilterPart, NetworkFilterMask},
+    filters::network::{FilterPart, NetworkFilter, NetworkFilterMask as Mask},
     lists::parse_filters,
 };
 use files::{check_limits, push};
@@ -117,6 +117,48 @@ pub fn webkit_lists(
     .unwrap_or(Err(CompileError::Conversion))
 }
 
+// WebKit added ping in 6993628f72bf (2019), then fetch, websocket and
+// other in 776fdecf4fdc (2021). All four are accepted at our macOS 14 and
+// iOS 17 minima. See WebKit-7616.1.27.10.11, ResourceLoadInfo.cpp:107-122.
+// "other" also includes worker imports, icons, manifests and CSP reports.
+// Only extend explicit ping rules to sendBeacon when a host or path limits
+// the effect. In particular, never widen EasyPrivacy's *$ping,third-party.
+fn scoped_ping(filter: &NetworkFilter<'_>) -> bool {
+    if !filter.mask.contains(Mask::FROM_PING) || filter.mask.contains(Mask::FROM_OTHER) {
+        return false;
+    }
+    let Some((_, options)) = filter
+        .raw_line
+        .as_deref()
+        .and_then(|line| line.rsplit_once('$'))
+    else {
+        return false;
+    };
+    options.split(',').any(|o| matches!(o, "ping" | "beacon"))
+        && !options.split(',').any(|o| o == "~other")
+        && (filter.hostname.as_deref().is_some_and(|s| !s.is_empty())
+            || matches!(&filter.filter, FilterPart::Simple(s) if s.bytes().any(|b| b.is_ascii_alphanumeric())))
+}
+
+fn restore_types(types: &mut Vec<Value>, mask: Mask, beacon: bool) {
+    // The converter's raw token covers fetch, sockets, pings and other.
+    // Replace it only in the non-document part of a split rule.
+    if types.iter().any(|t| t == "raw") {
+        types.retain(|t| t != "raw");
+        for (flag, name) in [
+            (Mask::FROM_XMLHTTPREQUEST, "fetch"),
+            (Mask::FROM_PING, "ping"),
+            (Mask::FROM_OTHER, "other"),
+            (Mask::FROM_WEBSOCKET, "websocket"),
+        ] {
+            if mask.contains(flag) || (name == "other" && beacon) {
+                types.push(name.into());
+            }
+        }
+    }
+    types.sort_unstable_by(|a, b| a.as_str().cmp(&b.as_str()));
+}
+
 #[derive(Default)]
 struct Layer {
     blocks: Vec<String>,
@@ -168,7 +210,7 @@ impl Layer {
             if filter.is_badfilter() || disabled.contains(&filter.get_id()) {
                 continue;
             }
-            let important = filter.mask.contains(NetworkFilterMask::IS_IMPORTANT);
+            let important = filter.mask.contains(Mask::IS_IMPORTANT);
             // adblock 0.14 folds ||host^ into an empty pattern with a
             // hostname. Its converter drops that boundary and any final ^
             // in a path, and treats internal separators as literal carets.
@@ -179,21 +221,16 @@ impl Layer {
                     .as_deref()
                     .is_some_and(|s| s.split('$').next().is_some_and(|p| p.ends_with('^')));
             let trailing = matches!(&filter.filter, FilterPart::Simple(s) if s.ends_with('^'));
-            let anchored = filter.mask.contains(NetworkFilterMask::IS_RIGHT_ANCHOR);
-            // The converter predates WebKit's ping and websocket types.
-            // Carry them through as raw, so even a ping-only rule converts
-            // and document splitting still works. Restore the exact types
-            // on the non-document side before serializing.
-            use NetworkFilterMask as Mask;
+            let anchored = filter.mask.contains(Mask::IS_RIGHT_ANCHOR);
+            // Keep a raw placeholder for resource types missing from adblock
+            // 0.14's enum. Never let the placeholder turn $~xhr into all types.
             let mask = filter.mask;
-            let extra = !mask.contains(Mask::FROM_NETWORK_TYPES)
-                && mask.intersects(Mask::FROM_PING | Mask::FROM_WEBSOCKET);
-            if extra {
+            let beacon = scoped_ping(&filter);
+            if !mask.contains(Mask::FROM_NETWORK_TYPES)
+                && mask.intersects(Mask::FROM_PING | Mask::FROM_OTHER | Mask::FROM_WEBSOCKET)
+            {
                 filter.mask.insert(Mask::FROM_XMLHTTPREQUEST);
-                // Don't let adding the placeholder turn $~xhr into all types.
-                if filter.mask.contains(Mask::FROM_NETWORK_TYPES) {
-                    filter.mask.remove(Mask::FROM_PING);
-                }
+                filter.mask.remove(Mask::FROM_OTHER);
             }
             let Ok(converted) = CbRuleEquivalent::try_from(filter) else {
                 continue;
@@ -232,18 +269,7 @@ impl Layer {
                 }
                 let mut value = serde_json::to_value(rule).map_err(|_| CompileError::Conversion)?;
                 if let Some(Value::Array(types)) = value["trigger"].get_mut("resource-type") {
-                    if extra && types.iter().any(|t| t == "raw") {
-                        if !mask.contains(Mask::FROM_XMLHTTPREQUEST) {
-                            types.retain(|t| t != "raw");
-                        }
-                        if mask.contains(Mask::FROM_PING) {
-                            types.push("ping".into());
-                        }
-                        if mask.contains(Mask::FROM_WEBSOCKET) {
-                            types.push("websocket".into());
-                        }
-                    }
-                    types.sort_unstable_by(|a, b| a.as_str().cmp(&b.as_str()));
+                    restore_types(types, mask, beacon);
                 }
                 group.push(serde_json::to_string(&value).map_err(|_| CompileError::Conversion)?);
                 if let Some(end) = end {

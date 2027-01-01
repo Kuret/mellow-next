@@ -20,6 +20,7 @@ struct Load {
     original: Kind,
     party: &'static str,
     expected: bool,
+    preflight: bool,
 }
 
 fn applies(trigger: &Value, load: &Load) -> bool {
@@ -42,7 +43,9 @@ fn applies(trigger: &Value, load: &Load) -> bool {
             }
         })
     };
-    matches("resource-type", load.kind)
+    // WebKit's "other" includes hyperlink auditing pings.
+    (matches("resource-type", load.kind)
+        || (load.kind == "ping" && matches("resource-type", "other")))
         && matches("load-type", load.party)
         && matches(
             "load-context",
@@ -105,7 +108,8 @@ fn resource(kind: Kind) -> &'static str {
     match kind {
         Kind::Document | Kind::Frame => "document",
         Kind::Style => "style-sheet",
-        Kind::Fetch | Kind::Other | Kind::Object => "raw",
+        Kind::Fetch => "fetch",
+        Kind::Other | Kind::Object => "other",
         Kind::Script => "script",
         Kind::Image => "image",
         Kind::Font => "font",
@@ -136,6 +140,7 @@ fn webkit_matches_recorded_network_decisions() {
                 url: q.url.to_owned(),
                 top_host: top_host.clone(),
                 original: q.kind,
+                preflight: q.kind == Kind::Other && q.method == "OPTIONS",
                 kind: resource(q.kind),
                 party: if req.is_third_party {
                     "third-party"
@@ -158,9 +163,10 @@ fn webkit_matches_recorded_network_decisions() {
     let chunks = webkit_lists(target, &replay::sources(&lists), "").unwrap();
     eprintln!("WebKit export {:?}", start.elapsed());
 
-    // The recorder could not identify these loads. Modeling Other as raw
-    // also matches XHR rules. Permit only these extra blocks, in this direction.
-    const RAW: &[&str] = &[
+    // The seven cross-site OPTIONS loads name the destination as their
+    // own source. The core sees a first-party request. WebKit compares to
+    // the top page, so an untyped third-party rule still blocks it.
+    const PREFLIGHTS: &[&str] = &[
         "9292#59",
         "9292#80",
         "linda#100",
@@ -174,7 +180,7 @@ fn webkit_matches_recorded_network_decisions() {
     for (load, blocked) in loads.iter().zip(evaluate(&chunks, &loads)) {
         if blocked != load.expected {
             differences += 1;
-            if !(blocked && load.original == Kind::Other && RAW.contains(&load.id.as_str())) {
+            if !(blocked && load.preflight && PREFLIGHTS.contains(&load.id.as_str())) {
                 unexpected.push((&load.id, blocked));
             }
         }
