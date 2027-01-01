@@ -357,16 +357,49 @@ impl Worker {
     }
 
     pub fn hint(session: &Session, space: &str, account: Uuid, url: &str) -> bool {
+        Self::lookup(session, space, account, url, false).0
+    }
+
+    /// Whether this account may have a login for the page, and the usernames
+    /// last shown for it. Both come from this device and may be out of date.
+    /// They help choose which account to open and authorize nothing. Names
+    /// are empty unless this device keeps them.
+    pub fn cached(session: &Session, space: &str, account: Uuid, url: &str) -> (bool, Vec<String>) {
+        Self::lookup(session, space, account, url, true)
+    }
+
+    fn lookup(
+        session: &Session,
+        space: &str,
+        account: Uuid,
+        url: &str,
+        names: bool,
+    ) -> (bool, Vec<String>) {
+        let miss = (false, Vec::new());
         let Some(dest) = policy::destination(url) else {
-            return false;
+            return miss;
         };
+        let Ok(mode) = session.password_settings(space).map(|s| s.cache) else {
+            return miss;
+        };
+        if mode == PasswordCache::Off {
+            return miss;
+        }
         let Ok(Some(bytes)) = session.password_hints(space, account) else {
-            return false;
+            return miss;
         };
         let Ok(key) = session.password_hint_key(space, account) else {
-            return false;
+            return miss;
         };
-        hints::contains(&bytes, &key, &dest)
+        if !hints::contains(&bytes, &key, &dest) {
+            return miss;
+        }
+        let names = if names && mode == PasswordCache::Usernames {
+            hints::names(&bytes, &key, &dest)
+        } else {
+            Vec::new()
+        };
+        (true, names)
     }
     pub fn send(
         &mut self,
