@@ -951,22 +951,53 @@ impl Hub {
                 }
                 // Keep private bodies out of the reusable buffer. Ordinary
                 // frames are flushed by ProfileCommand::write before this.
+                // Snapshot IDs only. Another pane can block on output,
+                // or GTK can still be applying an earlier focus change.
                 let forms: Vec<_> = self
                     .routes
                     .lock()
                     .unwrap()
                     .iter()
-                    .filter(|(_, r)| r.open.is_none() && !r.state.stop.load(Ordering::Acquire))
-                    .filter_map(|(&id, route)| {
-                        route.control.take_form().map(|message| (id, message))
+                    .filter(|(_, r)| {
+                        r.open.is_none()
+                            && !r.state.stop.load(Ordering::Acquire)
+                            && r.control.has_form()
                     })
+                    .map(|(&id, _)| id)
                     .collect();
                 let sent = !forms.is_empty();
-                for (id, command) in forms {
+                for id in forms {
+                    #[cfg(target_os = "linux")]
+                    if let Some(seat) = &self.seat {
+                        let settle = self
+                            .routes
+                            .lock()
+                            .unwrap()
+                            .get(&id)
+                            .is_some_and(|route| route.control.needs_settle());
+                        if settle
+                            && !self.send_to_gtk(
+                                seat,
+                                &ProfileCommand::SettleInput(id),
+                                &mut writer,
+                            )?
+                            && let Some(route) = self.routes.lock().unwrap().get(&id)
+                        {
+                            route.state.forms.lock().unwrap().invalidate();
+                        }
+                    }
                     if self.stop.load(Ordering::Acquire) {
                         return ProfileCommand::Shutdown.write(&mut writer);
                     }
-                    mellow_surface::write_forms(writer.get_mut(), Some(id), command)?;
+                    let command = self
+                        .routes
+                        .lock()
+                        .unwrap()
+                        .get(&id)
+                        .and_then(|route| route.control.take_form(&route.state));
+                    if let Some(command) = command {
+                        mellow_surface::write_forms(writer.get_mut(), Some(id), command)?;
+                    }
                 }
                 let batch = self.next();
                 if batch.is_empty() && !sent {

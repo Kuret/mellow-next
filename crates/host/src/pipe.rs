@@ -1233,6 +1233,7 @@ fn serve(
         })?;
     #[cfg(target_os = "linux")]
     let presentation = pending.clone();
+    let control_target = target.clone();
     let events = thread::Builder::new()
         .name(format!("{label}-controls"))
         .spawn(move || {
@@ -1240,7 +1241,7 @@ fn serve(
             for () in reader {
                 // Filtered views have already sent their initial commands.
                 loop {
-                    if let Some(command) = pending.take_form() {
+                    if let Some(command) = pending.take_form(&control_target) {
                         if mellow_surface::write_forms(out.get_mut(), None, command).is_err() {
                             return;
                         }

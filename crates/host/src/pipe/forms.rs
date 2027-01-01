@@ -5,6 +5,17 @@ use mellow_surface::forms::{Command, Document, Event, Form, Target};
 use std::sync::{atomic::Ordering, mpsc};
 use std::time::{Duration, Instant};
 
+fn cancels(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Watch {
+            forms: false,
+            submits: false,
+            ..
+        } | Command::Drop { .. }
+    )
+}
+
 pub(super) enum Message {
     Ordinary(Control),
     Private(Command),
@@ -48,6 +59,31 @@ impl Route {
                     && *revision == target.revision
                     && forms.iter().any(|form| target.matches(form))
             })
+    }
+
+    fn still_requested(&self, command: &Command) -> bool {
+        match command {
+            Command::Fill { ticket, target, .. } | Command::Prepare { ticket, target } => {
+                self.current(target)
+                    && self.request.as_ref().is_some_and(|request| {
+                        request.ticket == *ticket
+                            && request.target == *target
+                            && request.start.elapsed() < Duration::from_secs(60)
+                            && matches!(
+                                (&request.phase, command),
+                                (Phase::Sent, Command::Fill { .. })
+                                    | (Phase::Preparing, Command::Prepare { .. })
+                            )
+                    })
+            }
+            Command::Watch {
+                generation,
+                forms,
+                submits,
+            } => self.generation == (*forms || *submits).then_some(*generation),
+            Command::Drop { .. } => true,
+            _ => false,
+        }
     }
 
     fn authorize(&mut self, command: &Command, now: Instant) -> bool {
@@ -115,7 +151,12 @@ impl Route {
             return;
         }
         match &event {
-            Event::Capabilities(_) => self.events.retain(|e| !matches!(e, Event::Capabilities(_))),
+            Event::Capabilities(c) => {
+                if !c.fill {
+                    self.invalidate();
+                }
+                self.events.retain(|e| !matches!(e, Event::Capabilities(_)));
+            }
             Event::Forms {
                 document,
                 revision,
@@ -162,6 +203,9 @@ impl Route {
         }
         if self.events.len() < 32 {
             self.events.push(event);
+        } else {
+            self.invalidate();
+            self.generation = None;
         }
     }
 }
@@ -192,22 +236,45 @@ impl State {
 }
 
 impl Pending {
-    pub(super) fn take_form(&self) -> Option<Command> {
-        let mut queue = self.fifo.lock().unwrap();
-        if !matches!(queue.front(), Some(Message::Private(_))) {
+    pub(super) fn has_form(&self) -> bool {
+        matches!(self.fifo.lock().unwrap().front(), Some(Message::Private(_)))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn needs_settle(&self) -> bool {
+        matches!(
+            self.fifo.lock().unwrap().front(),
+            Some(Message::Private(
+                Command::Prepare { .. } | Command::Fill { .. }
+            ))
+        )
+    }
+
+    pub(super) fn take_form(&self, state: &State) -> Option<Command> {
+        if !self.has_form() {
             return None;
         }
-        let Some(Message::Private(command)) = queue.pop_front() else {
-            unreachable!()
-        };
-        Some(command)
+        let route = state.forms.lock().unwrap();
+        let mut queue = self.fifo.lock().unwrap();
+        while matches!(queue.front(), Some(Message::Private(_))) {
+            let Some(Message::Private(command)) = queue.pop_front() else {
+                unreachable!()
+            };
+            if !state.stop.load(Ordering::Acquire)
+                && (cancels(&command) || !state.frozen.load(Ordering::Acquire))
+                && route.still_requested(&command)
+            {
+                return Some(command);
+            }
+        }
+        None
     }
 
     fn cancel(&self) {
         self.fifo
             .lock()
             .unwrap()
-            .retain(|m| !matches!(m, Message::Private(_)));
+            .retain(|m| !matches!(m, Message::Private(command) if !cancels(command)));
     }
 }
 
@@ -221,7 +288,7 @@ impl PipeHost {
             )
             || self.fixed
             || self.state.stop.load(Ordering::Acquire)
-            || self.state.frozen.load(Ordering::Acquire)
+            || (self.state.frozen.load(Ordering::Acquire) && !cancels(&command))
         {
             return false;
         }
@@ -237,7 +304,11 @@ impl PipeHost {
             queue.retain(|m| !matches!(m, Message::Private(_)));
         }
         if let Command::Drop { ticket } = command {
-            queue.retain(|m|!matches!(m,Message::Private(Command::Fill{ticket:t,..}|Command::Prepare{ticket:t,..}) if *t==ticket));
+            queue.retain(|m| {
+                !matches!(m, Message::Private(
+                    Command::Fill{ticket:t,..} | Command::Prepare{ticket:t,..}
+                ) if *t==ticket)
+            });
         }
         queue.push_back(Message::Private(command));
         drop(queue);
@@ -267,6 +338,7 @@ impl PipeHost {
         ) {
             let mut route = self.state.forms.lock().unwrap();
             route.invalidate();
+            route.generation = None;
             self.control.cancel();
         }
     }
@@ -387,5 +459,122 @@ mod tests {
             values: vec![(Role::Username, Secret::new(b"fixture".to_vec()).unwrap())],
         });
         assert!(route.events.is_empty());
+    }
+
+    fn test_host(engine: crate::Engine) -> (PipeHost, mpsc::Receiver<()>) {
+        let (wake, reader) = mpsc::sync_channel(1);
+        (
+            PipeHost {
+                engine: Some(engine),
+                once: false,
+                state: Default::default(),
+                control: Default::default(),
+                wake,
+                worker: None,
+                view: None,
+                profile: None,
+                owner: None,
+                size: crate::Size::new(700, 460),
+                web: true,
+                fixed: false,
+                seated: false,
+                linked: false,
+                inspectable: false,
+                capture: false,
+            },
+            reader,
+        )
+    }
+
+    #[test]
+    fn ladybird_never_receives_private_commands() {
+        use crate::Host;
+        let (host, reader) = test_host(crate::Engine::Ladybird);
+        let target = reported(&mut Route::default());
+        for command in [
+            Command::Watch {
+                forms: true,
+                submits: true,
+                generation: 1,
+            },
+            Command::Prepare {
+                ticket: 5,
+                target: target.clone(),
+            },
+            fill(&target),
+            Command::Capture { ticket: 5, target },
+            Command::InspectUsername { ticket: 5 },
+            Command::Take { ticket: 5 },
+            Command::Drop { ticket: 5 },
+        ] {
+            assert!(!host.forms(command));
+        }
+        assert!(host.form_events().is_empty() && reader.try_recv().is_err());
+        assert!(!host.control.has_form());
+    }
+
+    #[test]
+    fn cancellation_reaches_a_frozen_view_without_waiting_for_native_input() {
+        use crate::Host;
+        let (host, _reader) = test_host(crate::Engine::WebKit);
+        host.freeze(true);
+        assert!(host.forms(Command::Watch {
+            forms: false,
+            submits: false,
+            generation: 1
+        }));
+        assert!(!host.forms(Command::Watch {
+            forms: true,
+            submits: false,
+            generation: 2
+        }));
+        assert!(matches!(host.control.pop(), Some(Control::Freeze(true))));
+        #[cfg(target_os = "linux")]
+        assert!(!host.control.needs_settle());
+        assert!(matches!(
+            host.control.take_form(&host.state),
+            Some(Command::Watch { forms: false, .. })
+        ));
+    }
+
+    #[test]
+    fn cancellation_and_navigation_remove_a_fill_waiting_behind_other_input() {
+        use crate::Host;
+        for cancel in [true, false] {
+            let (host, _reader) = test_host(crate::Engine::Chromium);
+            let target = reported(&mut host.state.forms.lock().unwrap());
+            assert!(host.forms(Command::Prepare {
+                ticket: 5,
+                target: target.clone()
+            }));
+            assert!(matches!(
+                host.control.take_form(&host.state),
+                Some(Command::Prepare { .. })
+            ));
+            host.state.form_event(Event::Prepared {
+                ticket: 5,
+                target: target.clone(),
+            });
+            host.web(WebAction::Zoom(100));
+            assert!(host.forms(fill(&target)));
+            assert!(!host.control.has_form());
+            if cancel {
+                assert!(host.forms(Command::Drop { ticket: 5 }));
+            } else {
+                host.state.enqueue(WebEvent::Loading {
+                    running: true,
+                    back: false,
+                    forward: false,
+                });
+            }
+            assert!(matches!(
+                host.control.pop(),
+                Some(Control::Web(WebAction::Zoom(100)))
+            ));
+            assert!(!matches!(
+                host.control.take_form(&host.state),
+                Some(Command::Fill { .. })
+            ));
+        }
     }
 }
