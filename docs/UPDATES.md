@@ -39,6 +39,46 @@ For Docker, use `mellow-relay-update check --docker` followed by `mellow-relay-u
 
 Keep `$XDG_STATE_HOME/mellow-next/relay-updates` between checks. The default is `~/.local/state/mellow-next/relay-updates`. The command keeps separate records for the Linux archive and the Docker image. If the release changes, check again before approving the new build.
 
+## Watch for engine updates
+
+The [engine update workflow](../.github/workflows/engine-updates.yml) runs every day at 05:23 UTC. It reads the pinned versions from the files that build the engines and compares them with upstream. It never changes a pin or starts a build.
+
+| Engine | Compared with |
+|---|---|
+| Chromium | Chrome stable on each desktop platform, Chrome’s release posts, CEF builds and the `cef` crate |
+| uBlock Origin | Stable GitHub releases with a Chromium package, the signed extension for Gecko and the security advisories |
+| Gecko and GeckoView | Firefox releases, Mozilla’s Maven repository and the security advisories |
+| Ladybird | Official Windows releases and the security advisories. For the Ladybird lab, the age of the pinned commit |
+| WebKitGTK | Stable releases and security advisories, against the [minimum version](BUILD.md#webkitgtk-on-linux) |
+
+Android System WebView and WKWebView are updated on the device, outside Mellow Next. They appear only in the report, as `system`.
+
+| Class | Meaning |
+|---|---|
+| `current` | Every pin is at or beyond the newest stable version. |
+| `routine` | A newer version exists. Upstream lists no security fixes. |
+| `security` | A newer version fixes security issues. |
+| `urgent` | Upstream reports that one of the fixed bugs was exploited in the wild, or an advisory has critical impact or severity. |
+| `unknown` | The script couldn’t read a pin or an upstream source. This never counts as up to date. |
+
+The Ladybird lab follows the master branch. It is `routine` once the pinned commit is more than 30 days old.
+
+Chrome’s release posts often list bugs rated Critical. Those updates stay in the `security` class unless a bug was exploited. The issue shows how many there are.
+
+Each engine that is behind gets one issue, labeled `engine-update` and with its class, and assigned to the repository owner. GitHub notifies the owner by email and in the mobile app, depending on their notification settings. The issue lists the pins, the upstream advisories and the builds to run, with the place and command for each. A new target version, a new class or a change in CEF support adds a comment. The workflow closes the issue when the pins catch up. If you close an issue yourself, it stays closed until the target version, class or CEF support changes. For WebKitGTK, only `security` and `urgent` updates open an issue, because distributions ship the engine. The step there is to raise the minimum version.
+
+If any engine is `unknown`, the run fails after it has updated the other issues. An existing issue for that engine stays as it is. GitHub reports a failed scheduled run to [the person who last changed its schedule](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs).
+
+To run the check by hand, open **Actions → Watch for engine updates → Run workflow**. Select **Show the report without changing any issue** for a dry run. You can also do a dry run locally with Python 3.11 or newer. It needs no token. Only the workflow changes issues.
+
+```sh
+python3 scripts/engine_updates.py --dry-run --repo Kuret/mellow-next
+```
+
+To silence an engine, set its `notify` value to `never` in [engine_updates.json](../scripts/engine_updates.json). The value is the lowest class that opens an issue, so `security` also covers `urgent`. The engine stays in the report. If its open issue falls below that class, the next run closes it. The same file holds the build steps. Update them when a build command changes.
+
+GitHub [disables scheduled workflows](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows) in a public repository after 60 days without activity. Turn the workflow on again from its page under **Actions**.
+
 ## Rehearse locally
 
 Use Linux with Python 3.11 or newer, OpenSSL and the [desktop build tools](BUILD.md#desktop). Build the verifier and install [tuftool](https://github.com/awslabs/tough/blob/develop/tuftool/README.md) with its lockfile. The [TUF client](../crates/update/src/lib.rs) uses tough 0.24.1. Check [upstream advisories](https://aws.amazon.com/security/security-bulletins/2026-019-aws/) before changing either pin.
