@@ -15,6 +15,7 @@ pub(super) enum Sheet {
     Find,
     /// The address of a filter list.
     AddList,
+    PasswordAccount(Option<(mellow_model::Id, mellow_model::Id)>),
     /// The owner’s own filter rules, as text.
     Rules,
 }
@@ -22,6 +23,7 @@ pub(super) enum Sheet {
 pub(super) enum Panel {
     App,
     Settings,
+    PasswordSettings(passwords::Screen),
     #[cfg(any(windows, target_os = "linux"))]
     Acceleration(bool),
     #[cfg(target_os = "linux")]
@@ -99,6 +101,7 @@ pub(super) enum Op {
     StartChecks,
     CancelChecks,
     SignIn(mellow_desktop::page::LoginTarget),
+    ConfigurePasswords(passwords::Setting),
     #[cfg(any(windows, target_os = "linux"))]
     ConfigureLinks(web_links::Action),
     Sheet(Sheet),
@@ -1006,6 +1009,7 @@ impl Browser {
                 next: true,
             }),
             Op::Media(action) => self.run_media(action, w, cx),
+            Op::ConfigurePasswords(setting) => self.configure_passwords(setting, at),
             Op::SignIn(target) => self.start_login(target, w),
             Op::Mute(id, muted) => {
                 if self.pages.contains_key(&id) || self.row(&id).is_some_and(|r| !r.folder) {

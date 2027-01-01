@@ -58,6 +58,12 @@ impl Browser {
         }
         let mut rename = None;
         let initial = match &kind {
+            Sheet::PasswordAccount(prior) => {
+                let Some(initial) = self.account_edit(*prior) else {
+                    return;
+                };
+                initial
+            }
             Sheet::Go => self.url(),
             Sheet::Rename(id) | Sheet::RenameSpace(id) => {
                 match self
@@ -320,6 +326,11 @@ impl Browser {
             return;
         }
         let result = match kind {
+            Sheet::PasswordAccount(prior) => {
+                self.submit_account(prior, text, w.mouse_position());
+                cx.notify();
+                return;
+            }
             Sheet::New | Sheet::Go => {
                 if text.starts_with('>') {
                     // An unmatched local command must never turn into a web search.
@@ -575,6 +586,7 @@ impl Browser {
             Sheet::Go if self.preview.is_some() => ("eye", "Open in Preview"),
             Sheet::New | Sheet::Go => ("search", "Search or enter an address"),
             Sheet::History => ("history", "Search history"),
+            Sheet::PasswordAccount(_) => ("key-round", "1Password account name"),
             Sheet::NewFolder | Sheet::Subfolder(_) | Sheet::Group(_) => {
                 ("folder-plus", "Name this folder")
             }
@@ -643,6 +655,16 @@ impl Browser {
                     .px(px(18.))
                     .pb(px(16.))
                     .truncate(),
+            );
+        }
+        if matches!(kind, Sheet::PasswordAccount(_)) {
+            panel = panel.child(
+                div()
+                    .px(px(18.))
+                    .pb(px(16.))
+                    .text_size(px(12.))
+                    .text_color(p.sub)
+                    .child("Enter the account name as it appears in the 1Password sidebar."),
             );
         }
         if matches!(kind, Sheet::NewIsolated) {

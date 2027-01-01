@@ -31,6 +31,7 @@ mod menus;
 #[cfg(any(windows, target_os = "linux"))]
 mod page_graphics;
 mod panes;
+mod passwords;
 mod preedit;
 mod presentation;
 mod preview;

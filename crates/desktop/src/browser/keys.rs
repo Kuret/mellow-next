@@ -493,6 +493,7 @@ impl Browser {
                         panel,
                         Panel::Media(_)
                             | Panel::Passwords(_)
+                            | Panel::PasswordSettings(_)
                             | Panel::Keep(_)
                             | Panel::Destination(_)
                             | Panel::EngineChecks
@@ -626,7 +627,9 @@ impl Browser {
             }
             match keyname {
                 // A held Enter must not open a visit from the page it turned to.
-                "enter" if e.is_held && matches!(sheet, Sheet::History) => {}
+                "enter"
+                    if e.is_held && matches!(sheet, Sheet::History | Sheet::PasswordAccount(_)) => {
+                }
                 "enter" => {
                     let op = if matches!(sheet, Sheet::Find) {
                         Op::FindNext(!shift)

@@ -303,6 +303,7 @@ impl Browser {
             }
             #[cfg(target_os = "linux")]
             OptionalEngines(review) => return review.items(),
+            PasswordSettings(screen) => return self.password_settings_items(screen),
             Settings => {
                 v.push(
                     Item::new("palette", "Appearance", Menu(Appearance))
@@ -367,6 +368,11 @@ impl Browser {
                         .gap()
                         .hint(if pref.remember_history { "On" } else { "Off" }),
                 );
+                v.push(Item::new(
+                    "key-round",
+                    "1Password",
+                    Menu(PasswordSettings(passwords::Screen::Settings)),
+                ));
                 v.push(Item::new("hard-drive", "Site data", Menu(Sites)).hint(
                     if self.temporary_restart() {
                         "Temporary session"
@@ -1342,6 +1348,7 @@ impl Browser {
         let s = &self.sidebar;
         let (title, details) = match panel {
             Settings => ("Settings", ""),
+            PasswordSettings(screen) => return self.password_settings_header(screen),
             #[cfg(any(windows, target_os = "linux"))]
             Acceleration(saved) => ("Hardware acceleration", page_graphics::details(*saved)),
             #[cfg(target_os = "linux")]
@@ -1682,7 +1689,7 @@ impl Browser {
         let Some((panel, _)) = &self.menu else {
             return false;
         };
-        if matches!(panel, Media(_)) {
+        if matches!(panel, Media(_) | PasswordSettings(_)) {
             return false;
         }
         let entries = self.items(panel);
@@ -1718,7 +1725,7 @@ impl Browser {
             Page(link, ..) if !link.url.is_empty() => 330.,
             Protection | Destination(_) | LinkedEngines(..) | LinkedSetup(..)
             | LeaveTestPage(_) | ReturnToStart(_) | DiscardComparison(_) | ConfirmMirror => 336.,
-            Media(_) | Passwords(_) => 370.,
+            Media(_) | Passwords(_) | PasswordSettings(_) => 370.,
             #[cfg(any(windows, target_os = "linux"))]
             WebLinks(_) => 358.,
             #[cfg(target_os = "linux")]
@@ -1728,7 +1735,13 @@ impl Browser {
         let view = window.viewport_size();
         let notes = matches!(
             panel,
-            SavedTabs(_) | Devices(_) | ReviewEdits(_) | Blocked | FilterGroup(_) | FilterSites
+            PasswordSettings(_)
+                | SavedTabs(_)
+                | Devices(_)
+                | ReviewEdits(_)
+                | Blocked
+                | FilterGroup(_)
+                | FilterSites
         );
         let row_height = if notes { 50. } else { 32. };
         let height = (entries.len() as f32 * row_height
