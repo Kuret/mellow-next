@@ -1,11 +1,17 @@
+import itertools
 import json
+import os
 import plistlib
+import re
 import runpy
+import shutil
 import subprocess as sp
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile, ZipInfo
 
 cef = runpy.run_path(str(Path(__file__).resolve().parents[1] / "macos-cef.py"))
 
@@ -139,3 +145,220 @@ class MacCef(unittest.TestCase):
         with self.assertRaises(sp.CalledProcessError):
             cef["stage"](self.root, self.sdk, self.bins)
         self.assertEqual(run.call_args.args[0][-2:], ["-verify_arch", "arm64"])
+
+
+UBO = cef["UBO"]
+SYMBOLS = b"\0".join(UBO["EXPORTS"])
+MARKER = b"mellow-chromium/bundled-ubo/1"
+ADDON = {"manifest.json": b"{}", "js/background.js": b"block()", "img/icon.svg": b"<svg/>"}
+
+
+class UblockBundle(unittest.TestCase):
+    """Each part of the nested app can come from the wrong build."""
+
+    def setUp(self):
+        MacCef.setUp(self)
+        self.enterContext(patch.dict(UBO, TREE=cef["extension_digest"](ADDON)))
+        self.archive = self.root / "ublock.zip"
+        with ZipFile(self.archive, "w") as archive:
+            archive.writestr(ZipInfo("uBlock0.chromium/"), b"")
+            for name, body in ADDON.items():
+                archive.writestr("uBlock0.chromium/" + name, body)
+        self.patched = True
+
+    def output(self, command, text):
+        self.assertTrue(text)
+        if command[0] == "lipo":
+            return "arm64\n"
+        self.assertEqual(command[:2], ["nm", "-gU"])
+        self.assertEqual(command[2].name, cef["FRAMEWORK"])
+        names = [b"cef_initialize", *(UBO["EXPORTS"] if self.patched else ())]
+        return "".join(f"0000000000001000 T _{name.decode()}\n" for name in names)
+
+    def stage(self, helper=True, archive=True):
+        out = self.root / f"out-{len(list(self.root.glob('out-*')))}"
+        out.mkdir()
+        self.bins["mellowcef"].write_bytes(b"helper" + (SYMBOLS if helper else b""))
+        with (
+            patch.object(sp, "check_output", side_effect=self.output),
+            patch.object(sp, "run"),
+        ):
+            order = cef["stage"](out, self.sdk, self.bins, self.archive if archive else None)
+        return order[-1]
+
+    def check(self, root, desktop=None):
+        with patch.object(sp, "check_output", side_effect=self.output):
+            return cef["check_app"](root, desktop)
+
+    def test_digest_matches_the_one_in_the_helper(self):
+        source = (cef["ROOT"] / "helpers/cef/src/ubo/package.rs").read_text()
+        table = source.split("const FINGERPRINT: [u8; 32] = [")[1].split("];")[0]
+        digest = bytes(int(value, 16) for value in re.findall(r"0x(\w\w)", table)).hex()
+        pinned = runpy.run_path(str(cef["ROOT"] / "scripts/windows-ubo.py"))["TREE"]
+        self.assertEqual(digest, pinned)
+
+    def test_complete_apps_of_both_kinds_pass(self):
+        root = self.stage()
+        self.assertTrue(self.check(root))
+        self.assertTrue(self.check(root, b"desktop" + MARKER))
+        self.patched = False
+        root = self.stage(helper=False, archive=False)
+        self.assertFalse(self.check(root, b"desktop"))
+        self.assertFalse((root / "Contents" / cef["ADDON"]).exists())
+
+    def test_every_mix_of_stock_and_patched_parts_fails(self):
+        for helper, archive, framework, desktop in itertools.product((False, True), repeat=4):
+            self.patched = framework
+            root = self.stage(helper, archive)
+            marker = b"desktop" + (MARKER if desktop else b"")
+            with self.subTest(helper=helper, archive=archive, framework=framework, desktop=desktop):
+                if len({helper, archive, framework, desktop}) == 1:
+                    self.assertEqual(self.check(root, marker), helper)
+                else:
+                    with self.assertRaisesRegex(ValueError, "mixes"):
+                        self.check(root, marker)
+
+    def test_framework_with_only_one_of_the_patches_fails(self):
+        root = self.stage()
+        half = "0000 T _" + UBO["EXPORTS"][0].decode()
+        with (
+            patch.object(sp, "check_output", return_value=half),
+            self.assertRaisesRegex(ValueError, "mixes"),
+        ):
+            cef["check_app"](root)
+
+    def test_extension_is_private_to_the_owner_and_complete(self):
+        folder = self.stage() / "Contents" / cef["ADDON"]
+        files = {
+            path.relative_to(folder).as_posix(): path.read_bytes()
+            for path in folder.rglob("*") if path.is_file()
+        }
+        self.assertEqual(files, ADDON)
+        for path in [folder, *folder.rglob("*")]:
+            mode = 0o755 if path.is_dir() else 0o644
+            self.assertEqual(path.stat().st_mode & 0o777, mode, path)
+
+    def test_changed_added_removed_or_linked_extension_files_fail(self):
+        def change(folder):
+            (folder / "js/background.js").write_bytes(b"allow()")
+
+        def add(folder):
+            (folder / "extra.js").touch()
+
+        def remove(folder):
+            (folder / "img/icon.svg").unlink()
+
+        def link(folder):
+            path = folder / "js/background.js"
+            path.rename(self.root / "background.js")
+            path.symlink_to(self.root / "background.js")
+
+        for damage, error in (
+            (change, "pinned"), (add, "pinned"), (remove, "pinned"), (link, "link"),
+        ):
+            root = self.stage()
+            damage(root / "Contents" / cef["ADDON"])
+            with self.subTest(damage.__name__), self.assertRaisesRegex(ValueError, error):
+                self.check(root)
+
+    def test_archive_with_other_contents_is_never_packaged(self):
+        with ZipFile(self.archive, "a") as archive:
+            archive.writestr("uBlock0.chromium/extra.js", b"")
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            self.stage()
+
+    def test_our_versioned_framework_gets_the_same_layout_as_the_sdk(self):
+        def layout(root):
+            return {
+                path.relative_to(root).as_posix(): os.readlink(path) if path.is_symlink() else None
+                for path in root.rglob("*")
+            }
+
+        flat = layout(self.stage())
+        version = self.sdk / "Versions/A"
+        version.mkdir(parents=True)
+        for name in (cef["FRAMEWORK"], "Libraries", "Resources"):
+            (self.sdk / name).rename(version / name)
+            (self.sdk / name).symlink_to(Path("Versions/Current") / name)
+        (version.parent / "Current").symlink_to("A")
+        self.assertEqual(layout(self.stage()), flat)
+
+    def run_main(self, *arguments):
+        """Run the command with its two inputs, up to the signature."""
+        out = self.root / "output"
+        out.mkdir(exist_ok=True)
+        signed = []
+        with (
+            patch.dict(
+                cef["main"].__globals__,
+                products=lambda _messages: (self.sdk, self.bins),
+                sign=signed.extend,
+            ),
+            patch.object(sp, "check_output", side_effect=self.output),
+            patch.object(sp, "run"),
+            patch.dict(UBO, extension=lambda _work, _archive: self.archive),
+            patch.object(sys, "argv", ["macos-cef.py", str(out), *map(str, arguments)]),
+        ):
+            cef["main"]()
+        return signed[-1]
+
+    def test_a_helper_never_gets_the_other_runtime_by_accident(self):
+        self.bins["mellowcef"].write_bytes(SYMBOLS)
+        with self.assertRaisesRegex(ValueError, "mixes"):
+            self.run_main()
+        self.bins["mellowcef"].write_bytes(b"stock")
+        for arguments in (["--ubo-fixture"], ["--ubo-work", self.root]):
+            with self.assertRaisesRegex(ValueError, "mixes"):
+                self.run_main(*arguments)
+        self.assertEqual(list((self.root / "output").iterdir()), [])
+
+    def test_fixture_pairs_the_ublock_helper_with_stock_cef(self):
+        self.bins["mellowcef"].write_bytes(SYMBOLS)
+        self.patched = False
+        root = self.run_main("--ubo-fixture")
+        self.assertTrue((root / "Contents" / cef["ADDON"] / "manifest.json").is_file())
+        # The refusal test needs this app. No package can contain it.
+        with self.assertRaisesRegex(ValueError, "mixes"):
+            self.check(root)
+
+    def test_patched_app_has_its_notices(self):
+        self.bins["mellowcef"].write_bytes(SYMBOLS)
+        runtime = self.root / "runtime"
+        work = self.root / "work"
+        credits = runtime / "gen/components/resources/about_credits.html"
+        for path, body in {
+            runtime / "args.gn": b"args",
+            credits: b"x" * 100_000,
+            work / "src/LICENSE": b"Chromium",
+            work / "src/cef/LICENSE.txt": b"CEF",
+        }.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+        self.sdk.rename(runtime / self.sdk.name)
+        self.sdk = self.root / "must not be used"
+        found = lambda _work, _binary: runtime
+        with patch.dict(cef["main"].__globals__, patched_runtime=found):
+            root = self.run_main("--ubo-work", work)
+            names = {path.name for path in (root / "Contents/Resources/Credits").iterdir()}
+            self.assertEqual(
+                names,
+                {*cef["NOTICES"], "args.gn", "LICENSE.txt", "Chromium-LICENSE.txt", "CREDITS.html"},
+            )
+            shutil.rmtree(self.root / "output")
+            credits.write_bytes(b"sample credits page" + b"x" * 100_000)
+            with self.assertRaisesRegex(ValueError, "about_credits"):
+                self.run_main("--ubo-work", work)
+
+    def test_runtime_matches_the_processor_of_the_helper(self):
+        sys.path.insert(0, str(UBO["CEF"]["HERE"]))
+        self.addCleanup(sys.path.remove, str(UBO["CEF"]["HERE"]))
+        import macos
+
+        with patch.object(macos, "verified_runtime", side_effect=lambda work, arch: arch):
+            for archs, expected in (("arm64", "arm64"), ("x86_64", "x64"), ("x86_64 arm64", None)):
+                with patch.object(sp, "check_output", return_value=archs + "\n"):
+                    if expected:
+                        self.assertEqual(cef["patched_runtime"](self.root, "helper"), expected)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "one processor"):
+                            cef["patched_runtime"](self.root, "helper")
