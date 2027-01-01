@@ -287,7 +287,7 @@ mod tests {
         );
         assert_eq!(
             line("Ladybird"),
-            "Ladybird can’t run a list’s advanced page rules or count what it blocks. After you turn blocking off, other hosts of this site may need a reload."
+            "Ladybird can’t block WebSocket connections, run a list’s advanced page rules or count what it blocks. After you turn blocking off, other hosts of this site may need a reload."
         );
     }
 }
