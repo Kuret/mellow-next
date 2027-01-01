@@ -80,6 +80,18 @@ fn main() {
             chunks.len(),
             chunks.iter().map(|list| list.json.len()).sum::<usize>()
         );
+        let mut blocks = 0;
+        for chunk in &chunks {
+            let entries: Vec<Value> = serde_json::from_str(&chunk.json).unwrap();
+            assert!(entries.len() <= 40_000);
+            let count = entries
+                .iter()
+                .filter(|e| e["action"]["type"] == "block")
+                .count();
+            blocks += count;
+            println!("entries={} blocks={count}", entries.len());
+        }
+        println!("total_blocks={blocks}");
     }
     if target.flavor == Flavor::Ladybird {
         let text = ladybird_text(target, &sources);
