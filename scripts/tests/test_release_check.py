@@ -176,3 +176,41 @@ class Cooperation(unittest.TestCase):
             self.assertEqual(env["MELLOW_GECKO"], "candidate")
             self.assertNotIn("PYTHONOPTIMIZE", env)
             self.assertEqual(env["CARGO_BUILD_JOBS"], "4")
+
+
+class Run(unittest.TestCase):
+    def test_candidate_reuse_and_final_evidence(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(work)
+            artifact = root / "kit.zip"
+            artifact.write_bytes(b"kit")
+            args = SimpleNamespace(artifact=[], results=root, final=False, lanes=2, jobs=1)
+            config = json.loads(checks.CONFIG.read_text())
+            config["artifacts"]["kit"] = {"path": str(artifact), "whole": True}
+            config["suites"] = {"check": dict(command="verify", inputs=["scripts/release_check.py"],
+                                              artifacts={"kit": ["*"]}, memory=1)}
+
+            def verify(label):
+                directory = root / label
+                directory.mkdir()
+                status = checks.verify(args, config, checks.expand(config), False, directory, root)
+                return status, json.loads((directory / "summary.json").read_text())
+
+            def run(command, log, *args, **kwargs):
+                log.write_text("test result: ok. 1 passed;")
+                return 0, 100
+
+            with patch("release_check.execute", side_effect=run) as execute:
+                self.assertEqual(verify("first")[0], 0)
+                self.assertEqual(verify("second")[1]["results"][0]["run"], "reused")
+                self.assertEqual(execute.call_count, 1)
+                args.final = True
+                status, summary = verify("final")
+                self.assertEqual(status, 0)
+                self.assertEqual(summary["sha256"]["kit"], checks.sha(artifact))
+                self.assertEqual(execute.call_count, 2)
+                args.final = False
+                artifact.write_bytes(b"changed")
+                self.assertEqual(verify("third")[1]["results"][0]["run"], "rerun")
+                self.assertEqual(execute.call_count, 3)

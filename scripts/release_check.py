@@ -136,7 +136,8 @@ def digest(spec, sources, packages, binary=None):
 
 def reusable(row, key, force=False):
     return bool(key and not force and row and row["digest"] == key
-                and row["result"] == "pass" and Path(row["log"]).is_file())
+                and row["result"] == "pass" and Path(row["log"]).is_file()
+                and Path(row["log"]).stat().st_size > 0)
 
 
 def count_tests(parser, output):
@@ -304,7 +305,7 @@ def verify(args, config, suites, force, directory, work):
             key = row["digest"] = digest(spec, sources, packages, binary)
             index = cache / f"{name}-{key}.json"
             old = json.loads(index.read_text()) if key and index.is_file() else None
-            if reusable(old, key, force or spec.get("uncached")):
+            if reusable(old, key, force or args.final or spec.get("uncached") or spec["tier"] == "nightly"):
                 rows.append({**old, "run": "reused", "verified_commit": old["commit"],
                              "commit": commit, "seconds": 0})
                 continue
@@ -339,6 +340,9 @@ def verify(args, config, suites, force, directory, work):
             row.update(exit=code, peak_bytes=peak)
             output = log.read_text(errors="replace")
             row["result"], row["tests"] = verdict(spec, code, output)
+            if not code and row["result"] == "fail":
+                with log.open("a") as out:
+                    print(f"Expected at least {spec['minimum']} tests, found {row['tests']}.", file=out)
             if spec["report"] == "lanes":
                 report = json.loads((directory / "windows/lanes.json").read_text())
                 row["lanes"] = report
@@ -354,8 +358,25 @@ def verify(args, config, suites, force, directory, work):
     durations = json.loads(times.read_text()) if times.is_file() else {}
     for name in queue:
         queue[name]["seconds"] = durations.get(name, queue[name]["seconds"])
+    def persist(row):
+        # A later interruption should not discard a completed, expensive test.
+        record = directory / (row["suite"] + ".json")
+        record.write_text(json.dumps(row, indent=2) + "\n")
+        if row["run"] == "reused":
+            return
+        if row["result"] == "pass":
+            durations[row["suite"]] = row["seconds"]
+        if row["digest"] and not args.final:
+            path = cache / f"{row['suite']}-{row['digest']}.json"
+            temp = record.with_suffix(".tmp")
+            temp.write_bytes(record.read_bytes())
+            temp.replace(path)
+
+    for row in rows:
+        persist(row)
     retries = []
     for row in schedule(queue, args.jobs, run, lambda n: run(n, True)):
+        persist(row)
         if (row["result"] == "fail" and args.jobs > 1 and queue[row["suite"]]["parallel"]
                 and queue[row["suite"]].get("retry_alone") and row.get("exit") != 125):
             retries.append(row)
@@ -370,16 +391,7 @@ def verify(args, config, suites, force, directory, work):
         if row["result"] == "pass":
             row["result"] = "flaky"
         rows.append(row)
-    for row in rows:
-        if row["run"] == "reused":
-            continue
-        if row["result"] == "pass":
-            durations[row["suite"]] = row["seconds"]
-        if row["digest"]:
-            path = cache / f"{row['suite']}-{row['digest']}.json"
-            temp = directory / (row["suite"] + ".json")
-            temp.write_text(json.dumps(row))
-            temp.replace(path)
+        persist(row)
     scratch = directory / "seconds.json"
     scratch.write_text(json.dumps(durations, indent=2))
     scratch.replace(times)
@@ -390,6 +402,12 @@ def verify(args, config, suites, force, directory, work):
                 log.write_text(f"{name} changed during verification")
                 rows.append(dict(suite=name, commit=commit, result="fail", tests=0, seconds=0,
                                  digest=None, run="rerun", log=str(log)))
+    if len(rows) < len(suites):
+        for name in suites.keys() - {row["suite"] for row in rows}:
+            log = directory / (name + ".log")
+            log.write_text("Cancelled before execution.")
+            rows.append(dict(suite=name, commit=commit, result="cancelled", tests=0, seconds=0,
+                             digest=None, run="cancelled", log=str(log)))
     summary(directory, commit, rows, sums)
     return int(len(rows) != len(suites) or any(row["result"] != "pass" for row in rows))
 
