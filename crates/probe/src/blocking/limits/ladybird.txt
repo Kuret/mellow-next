@@ -9,4 +9,4 @@ popup/popup: unfiltered | Its content blocker doesn't check new windows.
 websocket/socket: unfiltered | WebSocket connections bypass its content blocker.
 update/before: unfiltered | Open pages get new rules at once, not from the next document.
 update/after: blocked | Open pages get new rules at once, not from the next document.
-removeparam/fetch: unfiltered | Exceptions only work for a whole host, so the rule is left out of the text it gets.
+removeparam/fetch: unfiltered | An exception for one path switches the rule off for its whole host.
