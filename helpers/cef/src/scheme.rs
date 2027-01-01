@@ -7,7 +7,7 @@
 use super::*;
 use mellow_surface::ColorScheme;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::atomic::AtomicI32, sync::OnceLock};
+use std::{collections::BTreeSet, sync::OnceLock, sync::atomic::AtomicI32};
 
 static CURRENT: Mutex<Option<ColorScheme>> = Mutex::new(None);
 
@@ -106,8 +106,8 @@ impl Override {
             if current() == started() {
                 return;
             }
-            self.observer = host
-                .add_dev_tools_message_observer(Some(&mut Frames::new(self.sessions.clone())));
+            self.observer =
+                host.add_dev_tools_message_observer(Some(&mut Frames::new(self.sessions.clone())));
             watch(host, "");
             return;
         }

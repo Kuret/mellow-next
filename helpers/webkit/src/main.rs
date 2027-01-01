@@ -13,7 +13,9 @@ mod session;
 mod upload;
 
 use anyhow::{Context, Result, ensure};
-use mellow_surface::{ColorScheme, Control, Packet, ProfileCommand, ProfileReply, ViewId, WebEvent};
+use mellow_surface::{
+    ColorScheme, Control, Packet, ProfileCommand, ProfileReply, ViewId, WebEvent,
+};
 use page::Page;
 use std::{cell::RefCell, rc::Rc};
 use std::{collections::BTreeMap, env, io, path::PathBuf, thread, time::Duration};

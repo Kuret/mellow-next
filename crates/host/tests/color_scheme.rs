@@ -187,8 +187,12 @@ fn follow_tabs(
         let next = other(first);
         set_color_scheme(first);
         let mut space = make();
-        let mut tab =
-            |name, path| Ok::<_, anyhow::Error>(Page::new(name, open(&mut space, format!("{site}/{path}"), size)?));
+        let mut tab = |name, path| {
+            Ok::<_, anyhow::Error>(Page::new(
+                name,
+                open(&mut space, format!("{site}/{path}"), size)?,
+            ))
+        };
         let mut front = tab("front", "front")?;
         front.check(first, 0)?;
         let mut background = tab("background", "background")?;
