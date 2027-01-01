@@ -296,8 +296,19 @@ fn gecko_animates_one_wheel_notch() -> Result<()> {
         run.tab.title("Ready")?;
         run.until(|f| position(f, f64::from(scale)) == Some(0.))?;
         run.tab.host.send(Input::Motion(600., 300.));
-        for (start, step) in [(0., 120.), (120., 120.), (240., -120.)] {
-            run.tab.host.send(Input::Wheel(0., step));
+        // The leading pane of a comparison gets distances. Whole lines still
+        // come from a wheel.
+        for (start, step, linked) in [
+            (0., 120., false),
+            (120., 120., false),
+            (240., -120., false),
+            (120., 120., true),
+        ] {
+            run.tab.host.send(if linked {
+                Input::Scroll(0., step)
+            } else {
+                Input::Wheel(0., step)
+            });
             let begin = Instant::now();
             let mut seen = Vec::new();
             while begin.elapsed() < Duration::from_millis(900) {
@@ -315,6 +326,58 @@ fn gecko_animates_one_wheel_notch() -> Result<()> {
             );
             ensure!(seen.len() >= 6, "No animation at {scale}x in {seen:?}");
         }
+    }
+    Ok(())
+}
+
+/// A wheel in a leading Gecko pane looks like a wheel anywhere else. A pane
+/// that follows is lined up with a jump, so an animation there would run on
+/// from that place and end somewhere else than the leading page.
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn gecko_animates_the_wheel_in_a_leading_pane() -> Result<()> {
+    use mellow_host::compare::Action;
+    let site = Site::new(String::new())?;
+    for (follows, leader) in [(true, 1), (false, 1), (true, 0), (false, 0)] {
+        let mut pair = comparison::Group::pair(&format!("{}/pace-text", site.origin))?;
+        pair.title("Ready")?;
+        if follows {
+            pair = pair.following();
+        }
+        pair.change_leader(leader);
+        pair.step(0.5, 0.65, Action::Motion)?;
+        pair.rest(300)?;
+        let mut places = [0.; 2];
+        let mut seen = Vec::new();
+        for (notches, end) in [(1, 120.), (4, 600.)] {
+            seen.clear();
+            for notch in 0..notches {
+                pair.step(0.5, 0.65, Action::Wheel { dx: 0, dy: 120 })?;
+                let wait = if notch + 1 < notches { 110 } else { 1500 };
+                let begin = Instant::now();
+                while begin.elapsed() < Duration::from_millis(wait) {
+                    pair.pump()?;
+                    for (pane, tab) in pair.tabs.iter().enumerate() {
+                        if let Some(y) = tab.host.take_frame().and_then(|f| position(&f, 1.)) {
+                            places[pane] = y;
+                            if pane == 1 && seen.last() != Some(&y) {
+                                seen.push(y);
+                            }
+                        }
+                    }
+                    thread::sleep(TICK);
+                }
+            }
+            if leader == 1 {
+                ensure!(seen.last() == Some(&end), "Expected {end}, saw {seen:?}");
+                ensure!(seen.is_sorted(), "Moved back: {seen:?}");
+                ensure!(seen.len() >= 6 * notches, "No animation: {seen:?}");
+            }
+        }
+        ensure!(
+            places.iter().all(|y| (y - 600.).abs() < 10.),
+            "Following {follows}, pane {leader} leads: {places:?} after {seen:?}"
+        );
     }
     Ok(())
 }

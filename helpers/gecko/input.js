@@ -444,7 +444,14 @@ function makeInput(view, protection, tools, beforeDispatch) {
       cursor = "Default";
       emit({ Cursor: "Default" });
     },
-    pointer: (action) => order.push(action),
+    // A linked comparison passes every scroll on as a distance in pixels. Only
+    // a wheel moves by whole lines, so animate that in the leading pane too. A
+    // pane that follows gets bound input. It is lined up with a jump, and an
+    // animation would go on from there and end too far.
+    pointer(action) {
+      const lines = action.Scroll?.every((distance) => distance % LINE === 0);
+      order.push(comparable && lines ? { Wheel: action.Scroll } : action);
+    },
     // Ask about the page once it has handled the input before this.
     ask: (question, drop) => order.push({ Ask: question }, null, drop),
     // Each step checks the page again when its turn comes.
