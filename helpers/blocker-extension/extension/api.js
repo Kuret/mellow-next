@@ -29,7 +29,7 @@ this.mellow = class extends ExtensionAPI {
         },
         async context(tab) {
           const view = extension.tabManager.get(tab);
-          const win = view.browser.ownerGlobal;
+          const win = view.browser.documentGlobal;
           return {
             tabId: tab,
             session: win.name,
