@@ -6,15 +6,15 @@
 #
 # With MELLOW_MACOS_UBO_FIXTURE=1 instead, the helper runs on stock CEF, which
 # has to stop every page before it reaches the network. Every page here is
-# local and every profile is temporary, with a keychain of its own.
+# local and every profile is temporary. Chromium gets a mock keychain.
 set -euo pipefail
 
 cd "$(dirname "$0")/../../.."
 [[ $(uname -s) == Darwin ]] || { echo "Run this on a Mac." >&2; exit 1; }
-# The second run of this script, below, comes with a stock helper as well.
+# The second run of this script, below, also has the stock helper.
 export MELLOW_CEF_UBO="${MELLOW_CHECK_UBO:-${MELLOW_CEF_UBO:-}}"
 if [[ ! -x $MELLOW_CEF_UBO ]]; then
-    echo "Start this through scripts/desktop-lab.sh with MELLOW_MACOS_UBO_WORK set." >&2
+    echo "Start this through scripts/desktop-lab.sh with MELLOW_MACOS_UBO_WORK or MELLOW_MACOS_UBO_FIXTURE set." >&2
     exit 1
 fi
 
@@ -64,7 +64,7 @@ fi
 [[ -x ${MELLOW_CEF_OSR:-} ]] || { echo "The stock helper is missing." >&2; exit 1; }
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
-# A second location simulates the next release of the app.
+# A second location simulates the next release in a new directory.
 ditto "${MELLOW_CEF_UBO%/Contents/MacOS/mellowcef}" "$copy/mellowcef.app"
 export MELLOW_CEF_REPLACEMENT="$copy/mellowcef.app/Contents/MacOS/mellowcef"
 
