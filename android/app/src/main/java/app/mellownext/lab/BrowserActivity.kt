@@ -41,7 +41,7 @@ class BrowserActivity : ComponentActivity() {
 
     internal val owner by
         viewModels<BrowserWindowModel> {
-            viewModelFactory { initializer { BrowserWindowModel(app.profiles) } }
+            viewModelFactory { initializer { BrowserWindowModel(app.profiles, app.filters) } }
         }
     private val partitions
         get() = owner.partitions
@@ -50,6 +50,9 @@ class BrowserActivity : ComponentActivity() {
         get() = partitions?.current
 
     private val network = SyncNetwork { partitions?.root?.core?.networkChanged() }
+    private val filterNetwork = FilterNetwork { metered, online ->
+        app.filters.network(metered, online)
+    }
     internal val access = ProtectedAccess(this)
     internal var awake by mutableStateOf(false)
         private set
@@ -449,6 +452,7 @@ class BrowserActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         network.start(getSystemService(ConnectivityManager::class.java))
+        filterNetwork.start(getSystemService(ConnectivityManager::class.java))
     }
 
     override fun onStop() {
@@ -456,6 +460,7 @@ class BrowserActivity : ComponentActivity() {
             lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) { window.saveCookies() }
         }
         network.stop()
+        filterNetwork.stop()
         super.onStop()
     }
 

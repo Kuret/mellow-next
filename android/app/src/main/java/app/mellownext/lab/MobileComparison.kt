@@ -42,6 +42,7 @@ internal class MobileComparison(
     private val sites: MobileSites,
     private val retire: (MobileSites) -> Unit = {},
     private val time: () -> Long = SystemClock::uptimeMillis,
+    private val filter: () -> PageFilter = { PageFilter() },
 ) {
     private val input = ComparisonInput(lead == Engine.Gecko)
     private val outputs = mutableStateListOf<ComparisonOutput?>(null, null)
@@ -150,6 +151,7 @@ internal class MobileComparison(
                 { _, _ -> },
                 sites,
                 comparison = ComparisonChannel(Events(i)),
+                filter = filter(),
             )
             .apply { mute(true) }
 

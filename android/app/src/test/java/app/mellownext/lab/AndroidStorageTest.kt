@@ -17,6 +17,16 @@ internal fun testStore(): AndroidStorage {
 // Robolectric has no Android Keystore service. Use the same GCM provider interface
 // with an in-memory test key, exercised through the real UniFFI callbacks.
 class StorageTestApplication : LabApplication() {
+    internal val rules = TestFilters()
+
+    override fun createFilters() =
+        Filters(
+            kotlinx.coroutines.MainScope(),
+            { FilterFolders(noBackupFilesDir, noBackupFilesDir) },
+            { _, _ -> rules },
+            kotlinx.coroutines.Dispatchers.Unconfined,
+        )
+
     internal override fun deviceStorage() = testStore()
 }
 

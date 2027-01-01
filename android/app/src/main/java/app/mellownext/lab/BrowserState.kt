@@ -4,6 +4,8 @@ import androidx.compose.runtime.*
 import app.mellownext.core.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 
@@ -123,6 +125,9 @@ internal class BrowserState(
     private val profiles: Boolean = !core.isIsolated(),
 ) {
     var window: BrowserPartitions? = null
+
+    /** Set before the first page opens. Without it an engine keeps every page closed. */
+    var filters: StateFlow<FilterState> = MutableStateFlow(FilterState.Failed)
     val protectedSpace = core.isProtected()
     private val openedSites =
         try {
@@ -580,13 +585,64 @@ internal class BrowserState(
             core.visibleLayout(selected, layout?.gridId.orEmpty(), layout?.pair?.tabs.orEmpty())
     }
 
+    /** Counts changes that a screen about the blocker has to show. */
+    var filterChanges by mutableIntStateOf(0)
+        private set
+
+    private var filtersStale = false
+    private var filtersRead = System.nanoTime()
+
+    private suspend fun renewFilters(): Boolean {
+        filtersStale = false
+        filtersRead = System.nanoTime()
+        filterChanges++
+        var renewed = true
+        val open = tabs.values + listOfNotNull(replacement) + comparing?.pages.orEmpty()
+        for (page in open)
+            page.filter.renew?.let { renewed = it() && renewed }
+        return renewed
+    }
+
+    /**
+     * Saves a change of the blocker, puts it in use and reloads the page that it was for. None of
+     * this needs a network or a list.
+     */
+    fun changeFilters(page: MobileTab? = null, change: SpaceFilters.() -> Unit) {
+        queue {
+            val open = (filters.value as? FilterState.Open)?.filters
+            if (open == null) {
+                message = "The blocker isn’t ready yet. Try again in a moment."
+                return@queue
+            }
+            withContext(io) { open.change() }
+            val renewed = withTimeoutOrNull(5_000) { renewFilters() } ?: false
+            if (page == null || !page.alive) return@queue
+            if (renewed) page.refresh()
+            else message = "Your choice is saved. Reload the page to use it."
+        }
+    }
+
+    // Another device can change a rule, and a list can be updated at any time.
+    // An engine only notices new rules, so asking too often costs little.
+    private fun followFilters() {
+        if (tabs.isEmpty()) return
+        val waited = System.nanoTime() - filtersRead
+        if (waited > 30_000_000_000L || (filtersStale && waited > 500_000_000L)) {
+            filtersRead = System.nanoTime()
+            filtersStale = false
+            queue { withTimeoutOrNull(5_000) { renewFilters() } }
+        }
+    }
+
     fun observe() {
         if (!active || detached()) return
+        followFilters()
         val history = core.historyRevision()
         if (history != historyRevision) historyRevision = history
         val now = core.revision()
         if (now == revision) return
         revision = now
+        filtersStale = true
         val follow = mutableSetOf<String>()
         val switching = replacement?.id
         val visible = panes.toSet()
@@ -864,6 +920,8 @@ internal class BrowserState(
         }
     }
 
+    private fun pageFilter() = PageFilter(filters, side.spaceId)
+
     private fun newPage(row: Row) =
         MobileTab(
                 row,
@@ -902,6 +960,7 @@ internal class BrowserState(
                         queue { publishAddress(page, event) }
                     }
                 },
+                filter = pageFilter(),
             )
             .also {
                 it.document.viewedIn(core, side.spaceId)
@@ -916,7 +975,7 @@ internal class BrowserState(
         if (id in recovered) return
         val row = side.item(id)?.takeUnless { it.folder } ?: return
         if (id !in tabs) tabs[id] = newPage(row)
-        else tabs[id]?.document?.viewedIn(core, side.spaceId)
+        else tabs[id]?.viewedIn(core, side.spaceId)
         tabs[id]?.lastUsed = ++generation
     }
 
@@ -1128,7 +1187,7 @@ internal class BrowserState(
         layout = core.layout(selected)
         // The restored page is on screen without going through select(). An
         // Essential must now recover here. A page that is not loaded stays so.
-        current?.document?.viewedIn(core, side.spaceId)
+        current?.viewedIn(core, side.spaceId)
         save()
     }
 
@@ -1607,7 +1666,7 @@ internal class BrowserState(
             }
             unobstruct()
             tabs.values.toList().forEach { it.lifecycle(false, false) }
-            comparing = MobileComparison(row, lead, store)
+            comparing = MobileComparison(row, lead, store, filter = ::pageFilter)
         }
     }
 
@@ -1628,7 +1687,12 @@ internal class BrowserState(
         queue {
             val store = sites
             if (!canKeepComparing(pair) || !pair.restarting || store == null) return@queue
-            comparing = MobileComparison(pair.row, pair.engines[pair.leader], store)
+            comparing = MobileComparison(
+                    pair.row,
+                    pair.engines[pair.leader],
+                    store,
+                    filter = ::pageFilter,
+                )
             pair.close()
         }
     }

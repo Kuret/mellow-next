@@ -36,9 +36,10 @@ internal suspend fun filterVisit(
     engine: Engine,
     isolated: Boolean,
     records: StorageRecords,
+    filters: Filters? = null,
     sample: suspend (MobileTab, String) -> FilterReport,
 ): FilterReport =
-    checkVisit(session, engine, isolated, records, Session::filterPage) { _, tab, id, _ ->
+    checkVisit(session, engine, isolated, records, Session::filterPage, filters) { _, tab, id, _ ->
         sample(tab, id)
     }
 
@@ -48,10 +49,11 @@ internal suspend fun <T> checkVisit(
     isolated: Boolean,
     records: StorageRecords,
     create: (Session) -> Page,
+    filters: Filters? = null,
     sample: suspend (BrowserState, MobileTab, String, Visit) -> T,
 ): T {
     val profiles = engine == Engine.Chromium
-    val spaces = BrowserPartitions(BrowserState(session, profiles = profiles))
+    val spaces = BrowserPartitions(BrowserState(session, profiles = profiles), filters = filters)
     try {
         if (isolated) spaces.open(null, "Field", profiles)
         val state = spaces.current

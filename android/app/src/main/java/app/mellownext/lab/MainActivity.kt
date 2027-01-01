@@ -46,6 +46,17 @@ open class LabApplication : Application() {
     internal open fun deviceStorage() = AndroidStorage()
 
     internal val profiles by lazy { BrowserProfiles(this, deviceStorage()) }
+    internal open fun createFilters() =
+        Filters(
+            kotlinx.coroutines.MainScope(),
+            { unpackFilters(noBackupFilesDir) { assets.open("$SHIPPED/$it") } },
+        )
+
+    internal val filters by lazy { createFilters() }
+
+    /** For a page outside every Space: a Preview or the engine lab. */
+    internal fun looseFilter() = filters.loose(profiles::open)
+
     private val engine = lazy {
         Blocker(org.mozilla.geckoview.GeckoRuntime.create(this, geckoSettings()), cacheDir)
     }

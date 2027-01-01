@@ -80,6 +80,8 @@ internal class MobileTab(
     private val interaction: () -> Unit = {},
     val comparison: ComparisonChannel? = null,
     private val writeAddress: (MobileTab, LiveDocument.(Session) -> Unit) -> Unit = dispatch,
+    /** Without a Space to ask, an engine keeps every page closed. */
+    val filter: PageFilter = PageFilter(),
 ) {
     init {
         // Mellow Checks uses stores of its own, and only ever in a comparison.
@@ -221,6 +223,12 @@ internal class MobileTab(
     var findText = ""
     // Failure or cancellation only affects implicit loads of this live page.
     var declinedEngine by mutableStateOf<Engine?>(null)
+
+    /** The Space on screen decides, also for an Essential that several Spaces show. */
+    fun viewedIn(core: Session, space: String) {
+        document.viewedIn(core, space)
+        filter.space = space
+    }
 
     private fun send(block: LiveDocument.(Session) -> Unit) {
         if (alive && !recovered) dispatch(this, block)

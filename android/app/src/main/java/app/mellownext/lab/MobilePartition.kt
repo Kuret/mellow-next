@@ -149,8 +149,10 @@ internal class MobilePartition(
 internal class BrowserPartitions(
     val root: BrowserState,
     private val scope: CoroutineScope? = null,
+    private val filters: Filters? = null,
 ) {
     init {
+        filters?.let { root.filters = it.connect(root.core) }
         root.window = this
         scope?.let(root::start)
     }
@@ -224,6 +226,7 @@ internal class BrowserPartitions(
                 child.close()
                 return null
             }
+            filters?.let { child.filters = it.connect(child.core) }
             child.window = this
             states.add(child)
             scope?.let(child::start)
@@ -291,6 +294,7 @@ internal class BrowserPartitions(
                     root.core.protectedSpaces().none { it.id == id }
             )
                 return false
+            filters?.let { next.filters = it.connect(next.core) }
             next.window = this
             states.add(next)
             scope?.let(next::start)
@@ -304,7 +308,9 @@ internal class BrowserPartitions(
         if (current === state) switchTo(root)
         state.sitePartition?.let { entered.remove(it.id) }
         states.remove(state)
+        // Closing its pages makes Gecko forget the rules of this Space.
         state.closePartition()
+        filters?.disconnect(state.core)
     }
 
     fun secureWindow() = states.any { it.protectedSpace }
@@ -370,5 +376,6 @@ internal class BrowserPartitions(
         clearIsolated()
         closed = true
         root.close()
+        filters?.disconnect(root.core)
     }
 }

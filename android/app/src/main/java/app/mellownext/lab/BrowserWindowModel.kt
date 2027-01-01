@@ -17,7 +17,10 @@ import kotlinx.coroutines.*
  * dialog or Compose callback belongs here. Protected sessions and incoming Previews have their own,
  * shorter lifetimes.
  */
-internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewModel() {
+internal class BrowserWindowModel(
+    private val profiles: BrowserProfiles,
+    private val filters: Filters? = null,
+) : ViewModel() {
     var partitions by mutableStateOf<BrowserPartitions?>(null)
         private set
 
@@ -101,7 +104,7 @@ internal class BrowserWindowModel(private val profiles: BrowserProfiles) : ViewM
         deviceError = null
         deviceNotice = null
         next.profileEdits = profiles.edits
-        partitions = BrowserPartitions(next, viewModelScope)
+        partitions = BrowserPartitions(next, viewModelScope, filters)
         welcome = join
         old?.let(::release)
     }
