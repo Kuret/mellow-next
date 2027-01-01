@@ -1,0 +1,250 @@
+//go:build fake && !desktop
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+	"time"
+)
+
+type scripted struct {
+	fixture
+	vaultChecks, lists, reads, codes int
+	partial, removed, race           bool
+}
+
+func (b *scripted) vaults(ctx context.Context) ([]vaultInfo, fault) {
+	b.vaultChecks++
+	if b.removed {
+		return nil, ""
+	}
+	vs, _ := b.fixture.vaults(ctx)
+	if b.partial {
+		vs = append(vs, vaultInfo{vault{"lost", "Lost"}, 1, 1})
+	}
+	return vs, ""
+}
+func (b *scripted) list(ctx context.Context, id string) ([]overview, fault) {
+	b.lists++
+	if id == "lost" {
+		return nil, unavailable
+	}
+	return b.fixture.list(ctx, id)
+}
+func (b *scripted) read(ctx context.Context, r reference) (login, fault) {
+	b.reads++
+	return b.fixture.read(ctx, r)
+}
+func (b *scripted) otp(ctx context.Context, r reference, f field) (string, fault) {
+	b.codes++
+	if b.race {
+		b.items[0].version++
+	}
+	return b.fixture.otp(ctx, r, f)
+}
+
+func loadCatalog(t testing.TB, c *catalog, b *scripted) bool {
+	t.Helper()
+	var partial bool
+	err := c.load(t.Context(), b, func(op string, data any) error {
+		if op == "complete" {
+			partial = data.(map[string]bool)["partial"]
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal("load failed")
+	}
+	return partial
+}
+
+func setup(t testing.TB) (*catalog, *scripted, getRequest) {
+	t.Helper()
+	b := new(scripted)
+	b.connect(t.Context(), "fixture", "1")
+	c := new(catalog)
+	loadCatalog(t, c, b)
+	d, _ := parseSite("https://login.example.test")
+	p, f := c.find(&d, "", 0)
+	if f != "" || len(p.Items) != 1 {
+		t.Fatal("no page")
+	}
+	return c, b, getRequest{p.Items[0].Ref, d, []string{"username", "password"}, nil}
+}
+
+func TestRefreshVersionsAndRevocation(t *testing.T) {
+	c, b, g := setup(t)
+	if loadCatalog(t, c, b) || b.vaultChecks != 2 || b.lists != 1 || c.lookup(g.Item) == nil {
+		t.Fatal("refresh")
+	}
+	b.partial = true
+	b.items = append(b.items, login{})
+	if !loadCatalog(t, c, b) || b.lists != 3 || c.lookup(g.Item) != nil {
+		t.Fatal("partial refresh")
+	}
+	b.removed = true
+	if loadCatalog(t, c, b) || len(c.snapshots) != 0 {
+		t.Fatal("removed vault retained")
+	}
+}
+
+func TestReadRejectsChangedLogin(t *testing.T) {
+	for _, mutate := range []func(l *login){
+		func(l *login) { l.id = "wrong" },
+		func(l *login) { l.vault = "other" },
+		func(l *login) { l.title = "renamed" },
+		func(l *login) { l.activeLogin = false },
+		func(l *login) { l.updated = l.updated.Add(time.Second) },
+		func(l *login) { l.websites[0].Behavior = never },
+		func(l *login) { l.websites[0].URL += "/changed" },
+		func(l *login) { l.fields[1].kind = "Text" },
+		func(l *login) { l.fields[1].section = "custom" },
+		func(l *login) { l.fields = append(l.fields, l.fields[1]) },
+	} {
+		c, b, g := setup(t)
+		mutate(&b.items[0])
+		if vals, f := c.get(t.Context(), b, g); f == "" || vals != nil {
+			t.Fatal("released changed login")
+		}
+	}
+}
+
+func TestCodesAreBoundToOneVersion(t *testing.T) {
+	c, b, g := setup(t)
+	if v, f := c.get(t.Context(), b, g); f != "" || len(v) != 2 || b.reads != 1 || b.codes != 0 {
+		t.Fatal("unrequested code")
+	}
+	g.Roles = []string{"otp"}
+	if v, f := c.get(t.Context(), b, g); f != "" || len(v) != 1 || v[0] != "123456" || b.reads != 3 || b.codes != 1 {
+		t.Fatal("code or version check")
+	}
+	b.race = true
+	if v, f := c.get(t.Context(), b, g); f != stale || v != nil || c.lookup(g.Item) != nil {
+		t.Fatal("released stale code")
+	}
+	c, b, g = setup(t)
+	g.Roles = []string{"otp"}
+	b.items[0].fields = append(b.items[0].fields, field{"other", "", "Totp", "another-seed"})
+	if v, f := c.get(t.Context(), b, g); f != unavailable || v != nil || b.codes != 0 {
+		t.Fatal("ambiguous code")
+	}
+}
+
+func TestManualChoiceIsBoundToSavedOrigin(t *testing.T) {
+	c, b, g := setup(t)
+	saved := g.Destination.Origin
+	g.Once = &saved
+	if _, f := c.get(t.Context(), b, g); f != invalid {
+		t.Fatal("redundant confirmation")
+	}
+	g.Destination, _ = parseSite("https://other.test:8443")
+	if _, f := c.get(t.Context(), b, g); f != "" {
+		t.Fatal("confirmed choice")
+	}
+	wrong := "https://login.example.test:444"
+	g.Once = &wrong
+	if _, f := c.get(t.Context(), b, g); f != invalid || b.reads != 1 {
+		t.Fatal("wrong selection")
+	}
+	for _, sites := range [][]site{
+		{{Origin: saved, Behavior: exact}},
+		{{Origin: saved, Behavior: never}},
+		{{Origin: saved, Behavior: anywhere}, {Origin: "https://another.test", Behavior: never}},
+	} {
+		if permits(sites, g.Destination, &saved) {
+			t.Fatal("restriction bypass")
+		}
+	}
+}
+
+func TestPaginationAndCursorScope(t *testing.T) {
+	c, b, g := setup(t)
+	for i := 0; i < 50; i++ {
+		l := b.items[0]
+		l.id = fmt.Sprintf("i%d", i)
+		b.items = append(b.items, l)
+	}
+	loadCatalog(t, c, b)
+	first, f := c.find(&g.Destination, "", 0)
+	if f != "" || len(first.Items) != 50 || first.Next == nil {
+		t.Fatal("missing cursor")
+	}
+	last, f := c.find(&g.Destination, "", *first.Next)
+	if f != "" || len(last.Items) != 1 || last.Next != nil {
+		t.Fatal("wrong last page")
+	}
+	if _, f := c.find(&g.Destination, "", *first.Next); f != stale {
+		t.Fatal("cursor replay")
+	}
+	first, _ = c.find(nil, "Fixture", 0)
+	if _, f := c.find(nil, "change", *first.Next); f != stale {
+		t.Fatal("cross-query cursor")
+	}
+}
+
+func TestSaveNewOnly(t *testing.T) {
+	for _, mode := range []string{"ok", "write-failure", "removed", "bad"} {
+		c, b, g := setup(t)
+		b.mode = mode
+		b.removed = mode == "removed"
+		q := saveRequest{Vault: "vault", Origin: g.Destination.Origin, Title: "Saved", Username: "fixture-user"}
+		if mode == "bad" {
+			q.Origin += "/private"
+		}
+		ref, f := c.save(t.Context(), b, q, []byte("synthetic"))
+		switch mode {
+		case "ok":
+			if f != "" || ref.Item == g.Item.Item || len(b.items) != 2 || b.items[1].websites[0].URL != q.Origin {
+				t.Fatal("new login")
+			}
+		case "write-failure":
+			if f != unknown || len(b.items) != 2 || c.lookup(g.Item) != nil {
+				t.Fatal("write replay")
+			}
+		default:
+			if f == "" || len(b.items) != 1 {
+				t.Fatal("unsafe write")
+			}
+		}
+	}
+}
+
+func TestRejectBeforeSDK(t *testing.T) {
+	for _, p := range []string{
+		`{"id":1,"op":"connect","data":{}}`,
+		`{"id":1,"op":"hello","data":{"protocol":"old","selector":"fixture","app_version":"1"}}`,
+		`{"id":1,"op":"hello","data":{"protocol":"MellowNext-Passwords-v1","selector":" ","app_version":"1"}}`,
+		`{"id":1,"op":"update","data":{}}`,
+	} {
+		b := new(scripted)
+		s := session{backend: b}
+		c, err := readCommand(bytes.NewReader(packet(control, p)))
+		if err != nil || s.handle(t.Context(), c, io.Discard) != errWire || len(b.items) != 0 {
+			t.Fatal("unexpected SDK call")
+		}
+	}
+	for _, raw := range []string{"", string(packet(value, "foo")), string(packet(control, "xx"))} {
+		msg := packet(control, `{"id":1,"op":"save","data":{"vault":"a","origin":"https://login.test","title":"A","username":"","role":"password","length":2}}`)
+		if _, err := readCommand(io.MultiReader(bytes.NewReader(msg), strings.NewReader(raw))); err == nil {
+			t.Fatal("bad save frame")
+		}
+	}
+}
+
+func BenchmarkMatch5000(b *testing.B) {
+	c, f, g := setup(b)
+	for i := 1; i < 5000; i++ {
+		l := f.items[0]
+		l.id = fmt.Sprintf("i%d", i)
+		f.items = append(f.items, l)
+	}
+	loadCatalog(b, c, f)
+	for b.Loop() {
+		c.find(&g.Destination, "", 0)
+	}
+}
