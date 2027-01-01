@@ -892,8 +892,13 @@ fn a_crashed_page_fails_alone_and_at_once() -> Result<()> {
     for pid in new {
         let limits = fs::read_to_string(format!("/proc/{pid}/limits"))?;
         let core = limits.lines().find(|l| l.starts_with("Max core file size"));
-        assert!(
-            core.is_some_and(|l| l.split_whitespace().nth(5) == Some("1")),
+        let expected = match rustix::process::getrlimit(rustix::process::Resource::Core).maximum {
+            Some(0) => "0",
+            _ => "1",
+        };
+        assert_eq!(
+            core.and_then(|line| line.split_whitespace().nth(5)),
+            Some(expected),
             "{core:?}"
         );
         Command::new("kill")

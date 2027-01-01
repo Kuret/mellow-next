@@ -297,15 +297,15 @@ impl Channel {
             unsafe {
                 command.pre_exec(move || {
                     process::set_parent_process_death_signal(Some(process::Signal::KILL))?;
-                    // One byte tells the kernel to write no memory of a
-                    // crashed page, also where a program collects those.
-                    // That takes long, and until then Ladybird doesn't
-                    // notice the crash.
-                    let none = process::Rlimit {
-                        current: Some(1),
-                        maximum: Some(1),
-                    };
-                    process::setrlimit(process::Resource::Core, none)?;
+                    // A one-byte limit suppresses piped core dumps, which can
+                    // delay crash notification. Never raise an inherited hard zero.
+                    if process::getrlimit(process::Resource::Core).maximum != Some(0) {
+                        let none = process::Rlimit {
+                            current: Some(1),
+                            maximum: Some(1),
+                        };
+                        process::setrlimit(process::Resource::Core, none)?;
+                    }
                     if process::getppid() != Some(parent) {
                         return Err(io::Error::from_raw_os_error(
                             rustix::io::Errno::SRCH.raw_os_error(),
