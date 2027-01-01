@@ -156,6 +156,7 @@ pub const FIXTURES: &[Fixture] = &[
             ),
             blocked("last-hop", Kind::Script, "last.js"),
             blocked("frame-last-hop", Kind::Frame, "last.html"),
+            allowed("frame-control", Kind::Frame, "fine.html"),
             allowed("control", Kind::Script, "fine.js"),
         ],
         ..BASE

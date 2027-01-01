@@ -18,19 +18,9 @@ const media = src => new Promise(done => {
   audio.src = src
   audio.load()
 })
-// A frame fires load for an error page too, so wait for its message.
-const frame = src => new Promise(done => {
-  const element = document.createElement('iframe')
-  addEventListener('message', e => { if (e.source === element.contentWindow) done('loaded') })
-  element.onload = element.onerror = () => setTimeout(done, 700, 'blocked')
-  element.src = src
-  document.documentElement.append(element)
-  setTimeout(done, 4000, 'blocked')
-})
-const object = data => Promise.race([
-  load('object', { type: 'image/svg+xml', data }),
-  pause(4000).then(() => 'blocked'),
-])
+const object = data => load('object', { type: 'image/svg+xml', data })
+const frames = { allowed: frame(ads + 'allowed.html'), blocked: frame(ads + 'blocked.html') }
+const objects = { allowed: object(ads + 'allowed.svg'), blocked: object(ads + 'blocked.svg') }
 navigator.sendBeacon(ads + 'blocked-ping', 'x')
 navigator.sendBeacon(ads + 'allowed-ping', 'x')
 run({
@@ -41,8 +31,8 @@ run({
   ...twin('media', n => media(ads + n + '.wav')),
   ...twin('fetch', n => get(ads + n + '-fetch.json')),
   ...twin('xhr', n => xhr(ads + n + '-xhr.json')),
-  ...twin('object', n => object(ads + n + '.svg')),
-  ...twin('frame', n => frame(ads + n + '.html')),
+  ...twin('object', n => beside(objects.allowed, objects[n])),
+  ...twin('frame', n => beside(frames.allowed, frames[n])),
   'other-kind': () => get(ads + 'typed.json'),
 }).then(finish)
 </script>

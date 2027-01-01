@@ -259,6 +259,17 @@ impl Site {
         self.until(limit, visit, Shared::complete, &mut error)
     }
 
+    /// Wait until the engine asks for the page. Starting a helper takes longer
+    /// on a busy machine, and says nothing about the page.
+    pub fn requested(
+        &self,
+        visit: &Visit,
+        limit: Duration,
+        mut error: impl FnMut() -> Option<String>,
+    ) -> Result<()> {
+        self.until(limit, visit, |r| !r.seen.is_empty(), &mut error)
+    }
+
     /// Wait until a page that `holds` has its response but no script yet.
     pub fn holding(&self, visit: &Visit, limit: Duration) -> Result<()> {
         ensure!(visit.fixture.holds, "{} never holds", visit.fixture.name);

@@ -9,7 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LIMIT: Duration = Duration::from_secs(20);
+/// Until the engine asks for the page, and from then until it has reported.
+const START: Duration = Duration::from_secs(30);
+const LIMIT: Duration = Duration::from_secs(30);
 /// How long an event of the helper may take after the page has reported.
 const EVENTS: Duration = Duration::from_secs(3);
 
@@ -63,6 +65,7 @@ pub fn finish(
     filtering: bool,
     limits: &Limits,
 ) -> Result<()> {
+    site.requested(visit, START, || drain(site, visit, host))?;
     if visit.fixture.clicks > 0 {
         noted(site, visit, host, "ready", "yes")?;
     }

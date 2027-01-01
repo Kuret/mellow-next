@@ -31,20 +31,37 @@ const order = async (name, early) => {
   }
   return 'never'
 }
+// Settle `check` as blocked only some time after its allowed twin has loaded.
+// A fixed time is too short on a busy machine, and some engines fire no event
+// for what they block.
+const beside = (twin, check) =>
+  Promise.race([check, twin.then(() => pause(1000)).then(() => 'blocked')])
+// A frame fires load for an error page too, so wait for its message.
+const frame = src => new Promise(done => {
+  const element = document.createElement('iframe')
+  addEventListener('message', e => { if (e.source === element.contentWindow) done('loaded') })
+  element.src = src
+  document.documentElement.append(element)
+})
+// A few parts at a time. Each has its own time limit from its own start.
 const run = async parts => {
-  await Promise.all(Object.entries(parts).map(async ([part, check]) => {
-    let value
-    try {
-      value = await Promise.race([check(), pause(8000).then(() => 'timeout')])
-    } catch (error) {
-      value = 'error ' + error.name
+  const queue = Object.entries(parts)
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    for (let next; (next = queue.shift());) {
+      const [part, check] = next
+      let value
+      try {
+        value = await Promise.race([check(), pause(15000).then(() => 'timeout')])
+      } catch (error) {
+        value = 'error ' + error.name
+      }
+      await note(part, value)
     }
-    await note(part, value)
   }))
 }
 // The title only helps a person. Tests read the server's record.
 const finish = async () => {
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 600; i++) {
     const state = await fetch(here + 'state', { cache: 'no-store' }).then(r => r.json())
     if (state.complete) {
       document.title = 'done ' + Object.entries(state.notes).map(n => n.join('=')).join(' ')

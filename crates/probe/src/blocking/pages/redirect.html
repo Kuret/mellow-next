@@ -3,16 +3,11 @@
 <meta charset="utf-8">
 <title>running</title>
 <script>@lib
-const frame = src => new Promise(done => {
-  const element = document.createElement('iframe')
-  addEventListener('message', e => { if (e.source === element.contentWindow) done('loaded') })
-  element.src = src
-  document.documentElement.append(element)
-  setTimeout(done, 2500, 'blocked')
-})
+const fine = frame(home + 'hop-page-fine.html')
 run({
   'last-hop': () => script(home + 'hop-page-last.js'),
-  'frame-last-hop': () => frame(home + 'hop-page-last.html'),
+  'frame-last-hop': () => beside(fine, frame(home + 'hop-page-last.html')),
+  'frame-control': () => fine,
   control: () => script(home + 'hop-page-fine.js'),
 }).then(finish)
 </script>
