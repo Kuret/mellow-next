@@ -186,6 +186,15 @@ fn exercise(
     ensure!(!host.forms(Command::Prepare { ticket: 2, target }));
     if matches!(case, Case::Selection) {
         wait_title(&*host, "selected")?;
+        // Closing the chooser must not allow a later selection to disclose
+        // the same value through the ordinary selection event.
+        ensure!(host.forms(Command::Watch {
+            generation: 1,
+            forms: false,
+            submits: false,
+        }));
+        click(&mut *host, 24., 20.);
+        host.web(WebAction::Edit(mellow_host::Edit::SelectAll));
     }
     audit(&mut *host, expected)
 }

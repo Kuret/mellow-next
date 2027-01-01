@@ -580,6 +580,10 @@ pub(super) fn dispatch(
     // This call can synchronously re-enter the observer. Register the
     // one-use answer first and never defer or retry the sensitive call.
     drop(session);
+    // An input listener can select a username synchronously, including
+    // during a partial fill. Clear any old shell copy before entering JS.
+    state.private_selection.store(true, Ordering::Release);
+    state.emit(WebEvent::Selection(String::new()));
     if host.execute_dev_tools_method(
         id,
         Some(&CefString::from("Runtime.callFunctionOn")),

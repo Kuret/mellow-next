@@ -94,6 +94,10 @@ struct State {
     ime: Mutex<composition::Ime>,
     field: Mutex<sign_in::Field>,
     forms: Mutex<forms::Session>,
+    // OSR selection notifications carry no document or field identity.
+    // Once a private fill starts, even a later history restore or a focus
+    // change cannot make these unlabelled notifications safe to forward.
+    private_selection: AtomicBool,
     reader: Mutex<accessibility::Tree>,
     navigation: Mutex<navigation::Navigation>,
     tools: Option<inspector::Instance>,
@@ -121,6 +125,7 @@ impl State {
             ime: Mutex::default(),
             field: Mutex::default(),
             forms: Mutex::default(),
+            private_selection: AtomicBool::new(false),
             reader: Mutex::default(),
             navigation: Mutex::default(),
             tools: None,
@@ -295,6 +300,9 @@ wrap_render_handler! {
             text: Option<&CefString>,
             _range: Option<&Range>,
         ) {
+            if self.state.private_selection.load(Ordering::Acquire) {
+                return;
+            }
             let text = text
                 .map(ToString::to_string)
                 .filter(|s| s.len() <= mellow_surface::MAX_TEXT)

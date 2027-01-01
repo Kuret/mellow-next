@@ -1060,7 +1060,16 @@ impl Browser {
                     v.push(Item::new(
                         "copy",
                         "Copy selection",
-                        Op::Copy(self.page().map(|p| p.selection.clone()).unwrap_or_default()),
+                        // After a private fill Chromium keeps selected text
+                        // inside the renderer. Copy only on explicit request.
+                        if self
+                            .page()
+                            .is_some_and(|p| p.engine == "Chromium" && p.selection.is_empty())
+                        {
+                            Op::Web(Web::Edit(WebEdit::Copy))
+                        } else {
+                            Op::Copy(self.page().map(|p| p.selection.clone()).unwrap_or_default())
+                        },
                     ));
                 }
                 if *editable {
