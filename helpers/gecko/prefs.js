@@ -76,3 +76,5 @@ user_pref("datareporting.policy.dataSubmissionEnabled", false);
 user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 user_pref("toolkit.telemetry.enabled", false);
 user_pref("layout.css.devPixelsPerPx", "1.0");
+// The shell already applies the system's wheel speed to every distance.
+user_pref("mousewheel.system_scroll_override.enabled", false);

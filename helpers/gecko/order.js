@@ -43,7 +43,7 @@ function orderedInput(target, send, interrupt) {
       const next = backlog[0].action;
       if (
         active &&
-        !(active.action.Click && (next.Motion || next.Click || next.Scroll))
+        !(active.action.Click && (next.Motion || next.Click || next.Scroll || next.Wheel))
       )
         return;
       const item = backlog.shift();
@@ -100,7 +100,12 @@ function orderedInput(target, send, interrupt) {
     if (active && active.owner !== owner) clear();
     if (needsClick && !action.Ask) {
       if (action.Click?.down) needsClick = false;
-      else if (!action.Motion && !action.Scroll && action !== "Leave")
+      else if (
+        !action.Motion &&
+        !action.Scroll &&
+        !action.Wheel &&
+        action !== "Leave"
+      )
         return drop?.();
     }
     const last = backlog.at(-1);

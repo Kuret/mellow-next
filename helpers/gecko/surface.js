@@ -455,6 +455,11 @@ function makeSurface() {
       attempts = 0;
       width = size.width;
       height = size.height;
+      // Measured in device pixels, like the height of the area's own font.
+      const line = Math.round(LINE * ratio);
+      const pref = "mousewheel.min_line_scroll_amount";
+      if (Services.prefs.getIntPref(pref, 0) !== line)
+        Services.prefs.setIntPref(pref, line);
       if (ratio !== density) {
         density = ratio;
         if (attached) {

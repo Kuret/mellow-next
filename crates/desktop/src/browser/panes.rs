@@ -426,10 +426,12 @@ impl Browser {
                 }
                 if let Some(page) = this.pages.get_mut(&scroll) {
                     page.motion(e.position);
-                    page.input(Input::Scroll(
-                        -f32::from(d.x) as f64,
-                        -f32::from(d.y) as f64,
-                    ));
+                    let (x, y) = (-f32::from(d.x) as f64, -f32::from(d.y) as f64);
+                    page.input(if matches!(e.delta, ScrollDelta::Lines(_)) {
+                        Input::Wheel(x, y)
+                    } else {
+                        Input::Scroll(x, y)
+                    });
                 }
                 cx.stop_propagation();
             }))

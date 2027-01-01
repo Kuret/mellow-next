@@ -232,7 +232,7 @@ impl Scene {
                     return;
                 }
             }
-            Input::Scroll(x, y) => {
+            Input::Scroll(x, y) | Input::Wheel(x, y) => {
                 if windows.pointer != Some(id) || !x.is_finite() || !y.is_finite() {
                     return;
                 }

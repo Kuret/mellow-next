@@ -1,3 +1,6 @@
+// The shell counts this many pixels for one line of a mouse wheel.
+const LINE = 40;
+
 function makeInput(view, protection, tools, beforeDispatch) {
   let x = 0;
   let y = 0;
@@ -221,6 +224,24 @@ function makeInput(view, protection, tools, beforeDispatch) {
           0,
           1,
         );
+      } else if (input.Wheel) {
+        // Gecko only animates distances given in lines. A wheel notch in
+        // pixels would jump. A line is LINE pixels in every scroll area.
+        const [dx, dy] = input.Wheel;
+        if (view.menu.scroll(dy)) return view.wake();
+        const rect = view.active.getBoundingClientRect();
+        window.windowUtils.sendWheelEvent(
+          rect.left + x,
+          rect.top + y,
+          dx / LINE,
+          dy / LINE,
+          0,
+          WheelEvent.DOM_DELTA_LINE,
+          0,
+          Math.trunc(dx / LINE),
+          Math.trunc(dy / LINE),
+          0,
+        );
       }
       view.wake();
     },
@@ -368,7 +389,8 @@ function makeInput(view, protection, tools, beforeDispatch) {
   const order = orderedInput(
     () => (closed ? null : view.active?.browsingContext?.currentWindowGlobal),
     (action) => {
-      if (action.Motion || action.Scroll) return dispatch.pointer(action);
+      if (action.Motion || action.Scroll || action.Wheel)
+        return dispatch.pointer(action);
       if (view.active === browser) beforeDispatch(action);
       return dispatch.web(action);
     },

@@ -834,7 +834,12 @@ impl Host for PipeHost {
                 self.notify();
             }
         }
-        self.post(Control::Input(input));
+        let gecko = self.control.monitor.is_some();
+        self.post(Control::Input(if gecko {
+            input
+        } else {
+            input.without_wheel()
+        }));
     }
     fn take_frame(&self) -> Option<Frame> {
         self.take_surface()?

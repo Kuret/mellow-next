@@ -139,10 +139,24 @@ impl Surface {
 pub enum Input {
     Motion(f64, f64),
     Button(u32, bool),
+    /// A touchpad or another device that already moves in small steps.
     Scroll(f64, f64),
+    /// The same distance from a mouse wheel, one jump for each notch. Gecko
+    /// animates this itself. Only its helper knows the message.
+    Wheel(f64, f64),
     /// Linux evdev code, before the XKB offset.
     Key(u32, bool),
     Resize(Size),
+}
+
+impl Input {
+    /// Chromium animates any distance, so the other helpers need no hint.
+    pub fn without_wheel(self) -> Self {
+        match self {
+            Self::Wheel(x, y) => Self::Scroll(x, y),
+            other => other,
+        }
+    }
 }
 
 pub fn validate(url: &str) -> Result<()> {

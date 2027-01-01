@@ -169,8 +169,11 @@ impl Run {
         let mut frames = 0;
         while start.elapsed().as_secs_f64() < seconds {
             while start.elapsed() >= every * sent.len() as u32 {
-                let _ = wheel;
-                self.tab.host.send(Input::Scroll(0., step));
+                self.tab.host.send(if wheel {
+                    Input::Wheel(0., step)
+                } else {
+                    Input::Scroll(0., step)
+                });
                 sent.push(Instant::now());
             }
             if let Some(frame) = self.frame()? {
@@ -243,7 +246,50 @@ impl Run {
     }
 }
 
+/// Follow single notches. Each has to pass through other positions on its
+/// way, and land exactly where the shell asked.
+#[test]
+#[ignore = "requires a Gecko build with the Mellow chrome module"]
+fn gecko_animates_one_wheel_notch() -> Result<()> {
+    let site = Site::new(String::new())?;
+    for scale in [1., 1.5] {
+        let size = Size::new(900, 600).scaled(scale);
+        let mut run = Run {
+            tab: Tab::gecko_at(&format!("{}/pace-text", site.origin), size)?,
+            scale: f64::from(scale),
+        };
+        run.tab.title("Ready")?;
+        run.until(|f| position(f, f64::from(scale)) == Some(0.))?;
+        run.tab.host.send(Input::Motion(600., 300.));
+        for (start, step) in [(0., 120.), (120., 120.), (240., -120.)] {
+            run.tab.host.send(Input::Wheel(0., step));
+            let begin = Instant::now();
+            let mut seen = Vec::new();
+            while begin.elapsed() < Duration::from_millis(900) {
+                if let Some(y) = run.frame()?.and_then(|f| position(&f, run.scale))
+                    && seen.last() != Some(&y)
+                {
+                    seen.push(y);
+                }
+                thread::sleep(TICK);
+            }
+            let end: f64 = start + step;
+            ensure!(
+                seen.last().is_some_and(|y| (y - end).abs() < 1.),
+                "Expected {end} at {scale}x, saw {seen:?}"
+            );
+            ensure!(seen.len() >= 6, "No animation at {scale}x in {seen:?}");
+        }
+    }
+    Ok(())
+}
+
 fn pace(chromium: bool) -> Result<()> {
+    // Leave the benchmark out of an ordinary run of the ignored tests.
+    if env::var_os("MELLOW_PACE_CPU").is_none() {
+        eprintln!("Run scripts/pace.py for this benchmark.");
+        return Ok(());
+    }
     let site = Site::new(String::new())?;
     let mut profile = mellow_host::SiteData::default();
     let scale = env::var("MELLOW_PACE_SCALE").map_or(Ok(1f64), |v| v.parse())?;

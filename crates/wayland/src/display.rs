@@ -173,7 +173,7 @@ impl Scene {
     fn send_to(&mut self, root: Option<&WlSurface>, input: Input, time: u32) {
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.seat.get_pointer().unwrap();
-        match input {
+        match input.without_wheel() {
             Input::Motion(x, y) => {
                 let location = Point::from((x, y));
                 let hit = root
@@ -226,7 +226,7 @@ impl Scene {
                 });
                 return;
             }
-            Input::Resize(_) => unreachable!(),
+            Input::Resize(_) | Input::Wheel(..) => unreachable!(),
         }
         pointer.frame(self);
     }
