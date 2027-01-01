@@ -9,8 +9,8 @@ ladybird-profiles = []
 
 [dependencies]
 anyhow.workspace = true
+rusqlite.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-rusqlite.workspace = true
 tempfile.workspace = true

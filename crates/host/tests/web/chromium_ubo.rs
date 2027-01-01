@@ -370,7 +370,8 @@ fn pages_that_must_stay_in_memory_leave_no_site_data_on_disk() -> Result<()> {
 }
 
 /// Chromium makes a whole profile before the first page. Only a page that
-/// opens may settle which profile a Space keeps.
+/// opens may settle which profile a Space keeps, and a folder in which none
+/// ever did must lose to the one with the sign-ins, however new it is.
 #[test]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
 fn only_a_page_that_opened_settles_the_profile_of_a_space() -> Result<()> {
@@ -387,6 +388,31 @@ fn only_a_page_that_opened_settles_the_profile_of_a_space() -> Result<()> {
     page.title("Ready cookie local page index cache worker")?;
     drop((page, space));
     assert_eq!(std::fs::read_to_string(&record)?, "chromium\n");
+
+    // The same Space before that record existed, next to a second engine
+    // that started once but never got an answer from its first site.
+    let used = folder.with_file_name("used");
+    std::fs::rename(&folder, &used)?;
+    std::fs::remove_file(&record)?;
+    let silent = TcpListener::bind("127.0.0.1:0")?;
+    let mut space = SiteData::saved(store.clone());
+    let host = launch(
+        &mut space,
+        format!("http://{}/", silent.local_addr()?),
+        size,
+    )?;
+    let start = Instant::now();
+    while host.opening_status() != Some(mellow_host::OpeningStatus::Dispatched) {
+        ensure!(host.error().is_none() && start.elapsed() < Duration::from_secs(20));
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_millis(500));
+    drop((host, space));
+    assert!(!record.exists());
+    assert!(folder.join("Default/Cookies").is_file());
+    std::fs::rename(&folder, folder.with_file_name("chromium-ubo"))?;
+    std::fs::rename(&used, &folder)?;
+    assert_eq!(claim()?.path(), folder);
     Ok(())
 }
 
