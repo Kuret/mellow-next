@@ -8,7 +8,10 @@ mod browser;
 mod view;
 use anyhow::{Context as _, Result, bail};
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
-use mellow_desktop::incoming::{self, Inbox};
+use mellow_desktop::{
+    color_scheme,
+    incoming::{self, Inbox},
+};
 use mellow_session::Session;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use view::Shell;
@@ -387,7 +390,11 @@ fn open<V: gpui::Render + 'static>(
     opts: WindowOptions,
     build: impl FnOnce(&mut gpui::Window, &mut App) -> gpui::Entity<V> + 'static,
 ) -> gpui::Task<anyhow::Result<()>> {
-    let task = cx.open_window(opts, build);
+    color_scheme::start(cx);
+    let task = cx.open_window(opts, |window, cx| {
+        color_scheme::follow(window);
+        build(window, cx)
+    });
     cx.spawn(async move |_| task.await.map(drop))
 }
 #[cfg(test)]

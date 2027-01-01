@@ -1,3 +1,4 @@
+pub mod color_scheme;
 pub use mellow_session::document;
 pub mod editor;
 pub mod engine_check;
