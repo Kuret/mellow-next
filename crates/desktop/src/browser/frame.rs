@@ -235,7 +235,7 @@ impl Render for Browser {
         }
         #[cfg(target_os = "linux")]
         let root = self.window_grips(root, w, cx);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             self.drawn = true;
         }

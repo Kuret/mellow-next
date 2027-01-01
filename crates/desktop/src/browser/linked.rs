@@ -230,10 +230,7 @@ impl Browser {
         );
         self.send_rules();
         let space = self.space_key();
-        let profile = self
-            .storage
-            .for_comparison(self.core.is_protected())
-            .map(|storage| Profile::new(storage, space));
+        let profile = Profile::for_comparison(&mut self.storage, self.core.is_protected(), space);
         let Some(scene) = Comparison::new(address, engines, pane, area, w.scale_factor(), profile)
         else {
             self.tell("This engine is unavailable on this device.");
@@ -342,10 +339,8 @@ impl Browser {
             Control::Lead { pane, was_linked } => scene.choose_leader(pane, was_linked),
             Control::Select(i) => scene.select_pane(i),
             Control::Retry(i) => {
-                let profile = self
-                    .storage
-                    .for_comparison(self.core.is_protected())
-                    .map(|storage| Profile::new(storage, space));
+                let profile =
+                    Profile::for_comparison(&mut self.storage, self.core.is_protected(), space);
                 scene.retry_failed(i, profile, cx);
             }
             Control::Reset(false) | Control::End(false) if scene.edited => {
@@ -355,10 +350,8 @@ impl Browser {
                 );
             }
             Control::Reset(_) => {
-                let profile = self
-                    .storage
-                    .for_comparison(self.core.is_protected())
-                    .map(|storage| Profile::new(storage, space));
+                let profile =
+                    Profile::for_comparison(&mut self.storage, self.core.is_protected(), space);
                 scene.restart(self.content, w.scale_factor(), profile, cx);
             }
             Control::End(_) => self.end_comparison(cx),

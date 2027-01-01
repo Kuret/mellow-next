@@ -177,7 +177,7 @@ pub struct Browser {
     checking_sidebar: bool,
     last_title: String,
     /// The window has shown its first frame.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     drawn: bool,
 }
 
@@ -326,7 +326,7 @@ impl Browser {
             clock_tick: Instant::now(),
             checking_sidebar: false,
             last_title: String::new(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             drawn: false,
         };
         this.guard_window(window, cx);
@@ -715,7 +715,7 @@ impl Browser {
             self.updates.poll() && matches!(self.menu, Some((Panel::Updates | Panel::Settings, _)));
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
             self.expire_partitions(false, cx);
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.compile_ahead();
             self.clock_tick = Instant::now();
             change |= self.sidebar.paired
@@ -900,10 +900,8 @@ impl Browser {
         if let Some(linked) = &mut self.linked {
             change |= linked.poll(cx);
             if linked.opening() {
-                let profile = self
-                    .storage
-                    .for_comparison(self.core.is_protected())
-                    .map(|storage| Profile::new(storage, space));
+                let profile =
+                    Profile::for_comparison(&mut self.storage, self.core.is_protected(), space);
                 linked.open_waiting(profile);
                 change = true;
             }

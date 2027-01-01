@@ -534,8 +534,9 @@ impl Page {
         #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
         let (result, native) = if engine == "WebKit" {
             let mut temporary = Storage::default();
+            let space = profile.as_ref().and_then(|profile| profile.space);
             let owner = profile.map_or(&mut temporary, |profile| profile.storage);
-            match apple::Tab::open(owner, &document.url, bounds, ordinary) {
+            match apple::Tab::open_in(owner, space, &document.url, bounds, ordinary) {
                 Ok((tab, host)) => (Ok(host), Some(tab)),
                 Err(error) => (Err(error.to_string()), None),
             }

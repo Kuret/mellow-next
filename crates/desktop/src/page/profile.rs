@@ -8,7 +8,7 @@ use mellow_model::Id;
 
 pub struct Profile<'a> {
     pub(super) storage: &'a mut Storage,
-    space: Option<Id>,
+    pub(super) space: Option<Id>,
 }
 
 impl<'a> Profile<'a> {
@@ -16,6 +16,22 @@ impl<'a> Profile<'a> {
     /// name. The shared profile refuses to open a page without one.
     pub fn new(storage: &'a mut Storage, space: Option<Id>) -> Self {
         Self { storage, space }
+    }
+
+    /// The profile that the panes of a linked comparison share with the tabs of
+    /// this Space. None for a protected one, see `SiteData::for_comparison`.
+    pub fn for_comparison(
+        storage: &'a mut Storage,
+        protected: bool,
+        space: Option<Id>,
+    ) -> Option<Self> {
+        let storage = storage.for_comparison(protected)?;
+        // A native WebKit pane takes its rules from here when it opens.
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        if let Some(space) = space {
+            storage.lend_rules(space);
+        }
+        Some(Self::new(storage, space))
     }
 
     pub(super) fn reborrow(&mut self) -> Profile<'_> {

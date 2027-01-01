@@ -196,6 +196,18 @@ impl Browser {
         }
     }
 
+    /// The same on a Mac, where WebKit compiles inside this process.
+    #[cfg(target_os = "macos")]
+    pub(in super::super) fn compile_ahead(&mut self) {
+        if !self.drawn {
+            return;
+        }
+        #[cfg(feature = "mac-webkit-tabs")]
+        if let Some(main) = objc2::MainThreadMarker::new() {
+            self.storage.prepare_ahead(main);
+        }
+    }
+
     /// The ordinary session chooses the lists. A profile switch replaces it.
     pub(in super::super) fn attach_lists(&self) {
         if let Some(manager) = &self.blocker.lists.manager
