@@ -569,3 +569,65 @@ fn parser_preloads_count_each_blocked_element_once() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires stock Chromium with the pinned library"]
+fn same_url_frames_get_their_own_worlds_before_the_first_script() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut site = test_origin::Origin::new()?;
+    let url = format!("http://page.localhost:{}/start", site.port()?);
+    let mut browser = Browser::start(
+        Path::new(&env::var("MELLOW_CEF_OSR")?),
+        mellow_surface::WEB_PROTOCOL,
+        dir.path(),
+        "page.localhost##+js(set-constant, mellowFrame, true)\npage.localhost##.mellow-ad",
+        "",
+    )?;
+    browser.open(url)?;
+    // A renderer can commit a sibling frame during an about:blank pause.
+    // Both same-URL frames must see the sheet and scriptlet immediately.
+    let top = r#"<!doctype html><link rel=icon href="data:,"><body class=mellow-ad>
+        <script>
+        debugger;
+        const seen = new Set();
+        const first = String(window.mellowFrame) + '/' + getComputedStyle(document.body).display;
+        onmessage = e => {
+            if (e.data === first) seen.add(e.source);
+            if (seen.size === 2) document.title = first;
+        };
+        for (const src of ['/same', '/same', 'about:blank']) {
+            const frame = document.createElement('iframe');
+            frame.src = src;
+            document.body.append(frame);
+        }
+        </script>"#;
+    let frame = r#"<!doctype html><body class=mellow-ad><script>
+        parent.postMessage(String(window.mellowFrame) + '/' + getComputedStyle(document.body).display, '*');
+        </script>"#;
+    for title in ["true/none", "undefined/block"] {
+        if title == "undefined/block" {
+            let path = fs::read_dir(browser._home.path())?
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| p.extension().is_some_and(|ext| ext == "rules"))
+                .unwrap();
+            browser.send(P::Rules(RulesUpdate {
+                generation: 2,
+                base: path.file_stem().unwrap().to_str().unwrap().into(),
+                overlay: mellow_surface::Overlay {
+                    enabled: false,
+                    ..Default::default()
+                },
+                lists: vec![],
+            }))?;
+            browser.wait(|e| matches!(e, E::RulesApplied(2)))?;
+            browser.action(A::Reload { fresh: true })?;
+        }
+        request(&mut site, "/start")?.serve("text/html", top)?;
+        for _ in 0..2 {
+            request(&mut site, "/same")?.serve("text/html", frame)?;
+        }
+        browser.wait(|e| matches!(e,E::Title{title:observed,..} if observed==title))?;
+    }
+    Ok(())
+}

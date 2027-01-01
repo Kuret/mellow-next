@@ -172,6 +172,7 @@ impl Reports {
 #[derive(Default)]
 pub(super) struct Filtering {
     pages: Pages<rules::Snapshot>,
+    active_request: u64,
     top: String,
     reports: Reports,
     stopped: Option<String>,
@@ -179,15 +180,26 @@ pub(super) struct Filtering {
 }
 
 impl Filtering {
-    pub fn next(&self) -> Option<rules::Snapshot> {
-        self.pages.next.clone()
-    }
-    pub fn document(&self, main: bool, url: &str) -> Option<(rules::Snapshot, String)> {
+    pub fn document(&self, main: bool, url: &str) -> Option<(rules::Snapshot, String, u64)> {
         if main {
-            Some((self.pages.pending.as_ref()?.1.clone(), url.into()))
+            let (id, policy) = self.pages.pending.as_ref()?;
+            Some((policy.clone(), url.into(), *id))
         } else {
-            Some((self.pages.active.clone()?, self.top.clone()))
+            Some((
+                self.pages.active.clone()?,
+                self.top.clone(),
+                self.active_request,
+            ))
         }
+    }
+
+    pub fn committed(&self, request: u64, policy: &Arc<mellow_blocking::Policy>) -> bool {
+        self.active_request == request
+            && self
+                .pages
+                .active
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(&active.policy, policy))
     }
 
     pub fn install(&mut self, snapshot: rules::Snapshot) {
@@ -205,6 +217,7 @@ impl Filtering {
     }
     pub fn response(&mut self, request: &Request) {
         if self.pages.response(request.identifier()) {
+            self.active_request = request.identifier();
             self.top = CefString::from(&request.url()).to_string();
             self.reports.reset();
             self.stopped = None;
