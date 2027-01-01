@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -164,6 +165,24 @@ def check_window(env, browser, helper):
             raise RuntimeError("The Ladybird window check did not run.")
 
 
+def check_blocking(env, browser, log):
+    # The pipe tests start their own helper. Only they need the explicit
+    # runtime path. The host tests still exercise relative package lookup.
+    result = subprocess.run(
+        [
+            "cargo", "test", "--locked", "-p", "mellow-ladybird-browser", *log,
+            "--test", "blocking", "--", "--ignored", "--nocapture", "--test-threads=1",
+        ],
+        cwd=ROOT, env=dict(env, MELLOW_LADYBIRD_RUNTIME=str(browser)), stdout=subprocess.PIPE,
+    )
+    sys.stdout.buffer.write(result.stdout)
+    result.check_returncode()
+    # The renderer signal and memory checks require Linux /proc.
+    passed = re.search(rb"^test result: ok\. (\d+) passed;", result.stdout, re.MULTILINE)
+    if not passed or int(passed[1]) < 13:
+        raise RuntimeError("Expected at least 13 Ladybird blocking tests to pass.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -205,10 +224,12 @@ def main():
     if args.github_runner:
         # Exercise exactly the subset and relative lookup used by the ZIP.
         stage(browser.parent.parent, helper.parent / "ladybird")
+        browser = helper.parent / "ladybird/bin/ladybird.exe"
         env.pop("MELLOW_LADYBIRD_RUNTIME", None)
         env.pop("MELLOW_LADYBIRD_BROWSER", None)
     else:
         env["MELLOW_LADYBIRD_RUNTIME"] = str(browser)
+    check_blocking(env, browser, log)
     env["MELLOW_LADYBIRD_BROWSER"] = str(helper)
     for suite, *names in (("ladybird_browser",), ("color_scheme", "ladybird_")):
         cargo(

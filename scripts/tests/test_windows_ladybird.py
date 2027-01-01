@@ -64,6 +64,47 @@ class WindowsLadybird(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "did not run"):
                 alpha["check_window"]({}, browser, helper)
 
+    def test_blocking_uses_the_verified_runtime_but_the_host_discovers_it(self):
+        data = b"fixture"
+        with (
+            tempfile.TemporaryDirectory() as work,
+            patch.dict(alpha["RUNTIME"], {"bin/ladybird.exe": hashlib.sha256(data).hexdigest()}, clear=True),
+            patch.dict(os.environ, MELLOW_LADYBIRD_RUNTIME="untrusted", MELLOW_LADYBIRD_BROWSER="untrusted"),
+            patch("sys.argv", ["windows-ladybird.py", "--github-runner"]),
+            patch("sys.stdout"),
+            patch("subprocess.run") as run,
+        ):
+            root = Path(work)
+            browser = root / "install/bin/ladybird.exe"
+            browser.parent.mkdir(parents=True)
+            browser.write_bytes(data)
+            debug = root / "target/windows-ladybird/debug"
+            debug.mkdir(parents=True)
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=b"test result: ok. 13 passed; 0 failed")
+            with patch.dict(alpha["main"].__globals__, ROOT=root, install=lambda: browser):
+                alpha["main"]()
+            (blocking,) = [call for call in run.call_args_list if "blocking" in call.args[0]]
+            for flag in ("--ignored", "--test-threads=1", "fixture-log"):
+                self.assertIn(flag, blocking.args[0])
+            runtime = Path(blocking.kwargs["env"]["MELLOW_LADYBIRD_RUNTIME"])
+            self.assertEqual(runtime, debug / "ladybird/bin/ladybird.exe")
+            self.assertEqual(runtime.read_bytes(), data)
+            hosts = [call for call in run.call_args_list if "mellow-host" in call.args[0]]
+            self.assertEqual(len(hosts), 2)
+            for call in hosts:
+                self.assertNotIn("MELLOW_LADYBIRD_RUNTIME", call.kwargs["env"])
+
+    def test_blocking_rejects_an_incomplete_or_failed_run(self):
+        with patch("sys.stdout"), patch("subprocess.run") as run:
+            browser = Path("local/bin/ladybird.exe")
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=b"test result: ok. 12 passed; 0 failed")
+            with self.assertRaisesRegex(RuntimeError, "13 Ladybird"):
+                alpha["check_blocking"]({}, browser, [])
+            self.assertEqual(run.call_args.kwargs["env"]["MELLOW_LADYBIRD_RUNTIME"], str(browser))
+            run.return_value = subprocess.CompletedProcess([], 1, stdout=b"test result: FAILED. 13 passed; 1 failed")
+            with self.assertRaises(subprocess.CalledProcessError):
+                alpha["check_blocking"]({}, browser, [])
+
     def test_stage_only_the_files_used_by_the_packaged_browser(self):
         files = alpha["RUNTIME"]
         self.assertIn("bin/ladybird-render.exe", files)
