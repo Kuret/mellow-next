@@ -20,7 +20,8 @@ class MacCef(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name) / "Bundle with spaces"
+        # The temporary folder on a Mac is behind a link.
+        self.root = Path(temp.name).resolve() / "Bundle with spaces"
         self.sdk = self.root / "SDK" / (cef["FRAMEWORK"] + ".framework")
         (self.sdk / "Resources").mkdir(parents=True)
         (self.sdk / "Resources" / "Info.plist").write_bytes(
