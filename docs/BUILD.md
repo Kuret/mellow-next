@@ -546,6 +546,12 @@ The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2
 
 Every package carries the folders `resources/lists` and `resources/ublock` of this checkout, with their licences. The [packaging scripts](../scripts/blocker_files.py) put them in `blocking` next to `mellow-desktop`, or in `Contents/Resources/blocking` of the Mac app. The Android app has the same files under `assets/blocking`. The release checks compare each file with the checkout and the scriptlet library with its pin.
 
+The [offline package check](../scripts/package-blocking-smoke.py) uses only loopback. The `linux-lists` and `windows-lists` suites open a local page in Chromium and Gecko. Each engine must run the control script and block both trackers before they reach the server. On Linux, the check also runs a temporary copy without the lists and verifies that neither engine requests the page.
+
+```sh
+python3 scripts/release_check.py --suite linux-lists --suite windows-lists
+```
+
 ### Move to a new CEF
 
 Chromium comes from [CEF](https://cef-builds.spotifycdn.com/index.html) through the [`cef` crate](https://crates.io/crates/cef). Two places name the version: `helpers/cef/Cargo.toml` and [`helpers/cef/sdk.json`](../helpers/cef/sdk.json). The scripts, the Windows helper and the [engine update workflow](UPDATES.md#which-chromium-to-follow) read it there. Wait until CEF has a **stable** build for Linux x64, Windows x64 and both Mac processors, and a release of the `cef` crate for that build. Then run this with the crate version:
