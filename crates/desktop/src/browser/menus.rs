@@ -787,6 +787,10 @@ impl Browser {
                 v.push(Item::new("layers", "Back to Spaces", Op::ReturnToSpaces));
             }
             Sync => {
+                // The header says that another device uses a newer version.
+                if self.core.needs_update() {
+                    v.extend(self.updates.entry());
+                }
                 let can_switch = !self.importing && self.core.can_switch_profile();
                 if s.paired {
                     if s.conflicts > 0 {

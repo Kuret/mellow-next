@@ -235,6 +235,10 @@ impl Render for Browser {
         }
         #[cfg(target_os = "linux")]
         let root = self.window_grips(root, w, cx);
+        #[cfg(target_os = "linux")]
+        {
+            self.drawn = true;
+        }
         root
     }
 }

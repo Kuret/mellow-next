@@ -8,7 +8,7 @@ use gpui::{TestAppContext, VisualTestContext, Window, WindowHandle, point, px, s
 use mellow_desktop::page::Page;
 use mellow_filters::{FetchError, Preview};
 use mellow_host::{Host, Input, WebEvent};
-use mellow_session::FilterList;
+use mellow_session::{FilterList, FilterSource};
 use mellow_surface::{Hit, Kind};
 use std::sync::Mutex;
 
@@ -22,9 +22,9 @@ pub(in super::super) struct Sent {
     pub ordinary: Vec<String>,
 }
 
+/// Settings with list errors, or none at all. Everything else uses a session.
 struct Double {
     settings: Mutex<FilterSettings>,
-    /// The sites table of the session, by host and exactness.
     calls: Mutex<Vec<String>>,
     broken: bool,
 }
@@ -43,6 +43,7 @@ impl Double {
             updated: None,
             updating: false,
             error: None,
+            error_line: None,
         };
         let now = jiff::Timestamp::now().as_second();
         let mut lists = vec![
@@ -93,15 +94,6 @@ impl Double {
     }
 }
 
-fn host_of(url: &str) -> String {
-    mellow_address::page(url).unwrap().host
-}
-
-fn domain(host: &str) -> String {
-    let parts: Vec<_> = host.rsplit('.').take(2).collect();
-    parts.into_iter().rev().collect::<Vec<_>>().join(".")
-}
-
 impl Settings for Double {
     fn filter_settings(&self, _: String) -> Result<FilterSettings, LabError> {
         if self.broken {
@@ -109,57 +101,19 @@ impl Settings for Double {
         }
         Ok(self.settings.lock().unwrap().clone())
     }
-    fn filter_site(&self, _: String, url: String) -> Option<PageFilter> {
-        let settings = self.settings.lock().unwrap();
-        let host = host_of(&url);
-        let site = domain(&host);
-        let find = |host: &str, exact| {
-            settings
-                .sites
-                .iter()
-                .find(|entry| entry.host == host && entry.exact == exact)
-                .map(|entry| entry.on)
-        };
-        let (site_on, host_on) = (find(&site, false), find(&host, true));
-        let usual = settings.space_enabled.unwrap_or(settings.enabled);
-        Some(PageFilter {
-            on: host_on.or(site_on).unwrap_or(usual),
-            host: (host != site).then_some(host),
-            site,
-            site_on,
-            host_on,
+    fn filter_site(&self, _: String, _: String) -> Option<PageFilter> {
+        (!self.broken).then(|| PageFilter {
+            site: "example.nl".into(),
+            host: Some("shop.example.nl".into()),
+            on: true,
+            decided_by: FilterSource::Global,
+            site_on: None,
+            host_on: None,
         })
     }
     fn set_filtering(&self, on: bool) -> Result<(), LabError> {
         self.did(format!("everywhere {on}"));
         self.settings.lock().unwrap().enabled = on;
-        Ok(())
-    }
-    fn set_space_filtering(&self, _: String, on: Option<bool>) -> Result<(), LabError> {
-        self.did(format!("space {on:?}"));
-        self.settings.lock().unwrap().space_enabled = on;
-        Ok(())
-    }
-    fn set_site_filtering(
-        &self,
-        _: String,
-        url: String,
-        exact: bool,
-        on: Option<bool>,
-    ) -> Result<(), LabError> {
-        let host = host_of(&url);
-        let host = if exact { host } else { domain(&host) };
-        self.did(format!("{host} exact={exact} {on:?}"));
-        let sites = &mut self.settings.lock().unwrap().sites;
-        sites.retain(|entry| entry.host != host || entry.exact != exact);
-        if let Some(on) = on {
-            sites.push(FilterSite {
-                host,
-                exact,
-                on,
-                own: false,
-            });
-        }
         Ok(())
     }
     fn set_filter_list(&self, id: String, on: bool) -> Result<(), LabError> {
@@ -171,47 +125,37 @@ impl Settings for Double {
         }
         Ok(())
     }
-    fn add_filter_list(&self, url: String, title: String, trusted: bool) -> Result<(), LabError> {
-        self.did(format!("add {url} {title} trusted={trusted}"));
-        Ok(())
+    fn set_space_filtering(&self, _: String, _: Option<bool>) -> Result<(), LabError> {
+        unreachable!()
     }
-    fn remove_filter_list(&self, id: String) -> Result<(), LabError> {
-        self.did(format!("remove {id}"));
-        self.settings.lock().unwrap().lists.retain(|l| l.id != id);
-        Ok(())
+    fn set_site_filtering(
+        &self,
+        _: String,
+        _: String,
+        _: bool,
+        _: Option<bool>,
+    ) -> Result<(), LabError> {
+        unreachable!()
+    }
+    fn add_filter_list(&self, _: String, _: String, _: bool) -> Result<(), LabError> {
+        unreachable!()
+    }
+    fn remove_filter_list(&self, _: String) -> Result<(), LabError> {
+        unreachable!()
     }
     fn save_edited_rules(
         &self,
         _: String,
-        opened: String,
-        text: String,
+        _: String,
+        _: String,
     ) -> Result<Vec<RuleError>, LabError> {
-        self.did(format!("rules {opened:?} -> {text:?}"));
-        let bad = |line: &str| line.contains("$$");
-        self.settings.lock().unwrap().rules = text
-            .lines()
-            .filter(|line| !bad(line))
-            .collect::<Vec<_>>()
-            .join("\n");
-        Ok(text
-            .lines()
-            .enumerate()
-            .filter(|(_, line)| bad(line))
-            .map(|(n, _)| RuleError {
-                line: n as u32 + 1,
-                reason: "Unknown option.".into(),
-            })
-            .collect())
+        unreachable!()
     }
-    fn set_rules_trusted(&self, _: String, on: bool) -> Result<(), LabError> {
-        self.did(format!("trust {on}"));
-        self.settings.lock().unwrap().rules_trusted = on;
-        Ok(())
+    fn set_rules_trusted(&self, _: String, _: bool) -> Result<(), LabError> {
+        unreachable!()
     }
-    fn answer_cookie_lists(&self, hide: bool) -> Result<(), LabError> {
-        self.did(format!("cookies {hide}"));
-        self.settings.lock().unwrap().offer_cookie_lists = false;
-        Ok(())
+    fn answer_cookie_lists(&self, _: bool) -> Result<(), LabError> {
+        unreachable!()
     }
 }
 
@@ -256,9 +200,13 @@ impl Source for Shelf {
 struct Engine {
     got: Shared<Vec<Web>>,
     events: Shared<Vec<WebEvent>>,
+    opening: Shared<Option<mellow_host::OpeningStatus>>,
 }
 
 impl Host for Engine {
+    fn opening_status(&self) -> Option<mellow_host::OpeningStatus> {
+        *self.opening.lock().unwrap()
+    }
     fn web(&self, action: Web) {
         self.got.lock().unwrap().push(action);
     }
@@ -338,8 +286,32 @@ impl Lab {
         lab.settle();
         lab
     }
-    fn new(double: &Arc<Double>) -> Self {
+    fn new() -> Self {
+        Self::start(tempfile::tempdir().unwrap(), None)
+    }
+    fn with(double: &Arc<Double>) -> Self {
         Self::start(tempfile::tempdir().unwrap(), Some(double.clone()))
+    }
+    /// What the session of the Space in front has saved.
+    fn settings(&mut self) -> FilterSettings {
+        self.edit(|this, _, _| {
+            let space = this.sidebar.space_id.clone();
+            this.core.filter_settings(space).unwrap()
+        })
+    }
+    fn sites(&mut self) -> Vec<String> {
+        self.settings()
+            .sites
+            .iter()
+            .map(|site| {
+                let exact = if site.exact { "=" } else { "" };
+                format!(
+                    "{exact}{} {}",
+                    site.host,
+                    if site.on { "on" } else { "off" }
+                )
+            })
+            .collect()
     }
     fn view(&self) -> VisualTestContext {
         VisualTestContext::from_window(self.window.into(), &self.cx)
@@ -497,8 +469,7 @@ const SHOP: &str = "https://shop.example.nl/cart";
 
 #[test]
 fn the_shield_switches_a_site_or_one_host_and_reloads_once_the_helper_is_ready() {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     let host = lab.page("Chromium", SHOP);
     assert!(lab.find("Blocking on for example.nl").is_some());
     lab.panel(Panel::Protection);
@@ -506,7 +477,7 @@ fn the_shield_switches_a_site_or_one_host_and_reloads_once_the_helper_is_ready()
     assert!(lab.on("Block on example.nl") && lab.on("Only for shop.example.nl"));
 
     lab.choose("Only for shop.example.nl");
-    assert_eq!(double.calls(), ["shop.example.nl exact=true Some(false)"]);
+    assert_eq!(lab.sites(), ["=shop.example.nl off"]);
     // The menu stays open and shows the new state.
     assert_eq!(lab.header().0, "Blocking off for shop.example.nl");
     assert!(lab.on("Block on example.nl") && !lab.on("Only for shop.example.nl"));
@@ -520,35 +491,33 @@ fn the_shield_switches_a_site_or_one_host_and_reloads_once_the_helper_is_ready()
     // The site switch takes the host along: its own entry would win.
     lab.choose("Turn back on");
     lab.applied(&host);
-    assert_eq!(double.calls(), ["shop.example.nl exact=true None"]);
+    assert_eq!(lab.sites(), [""; 0]);
     assert!(lab.on("Only for shop.example.nl"));
     lab.choose("Block on example.nl");
-    assert_eq!(double.calls(), ["example.nl exact=false Some(false)"]);
+    assert_eq!(lab.sites(), ["example.nl off"]);
     assert_eq!(lab.header().0, "Blocking off for example.nl");
 }
 
 #[test]
 fn site_not_working_turns_the_site_off_reloads_and_offers_the_way_back() {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     let host = lab.page("Gecko", SHOP);
     lab.panel(Panel::Protection);
     lab.choose("Site not working?");
-    assert_eq!(double.calls(), ["example.nl exact=false Some(false)"]);
+    assert_eq!(lab.sites(), ["example.nl off"]);
     lab.applied(&host);
     assert_eq!(host.reloads(), 1);
     assert!(lab.find("Blocking off for example.nl").is_some());
     assert_eq!(lab.focused(), "Turn back on");
     lab.keys("enter");
     lab.applied(&host);
-    assert_eq!(double.calls(), ["example.nl exact=false None"]);
+    assert_eq!(lab.sites(), [""; 0]);
     assert_eq!(host.reloads(), 1);
 }
 
 #[test]
 fn a_page_with_edits_or_a_silent_helper_is_never_reloaded() {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     let host = lab.page("Chromium", SHOP);
     host.say(WebEvent::Edited);
     lab.settle();
@@ -561,23 +530,22 @@ fn a_page_with_edits_or_a_silent_helper_is_never_reloaded() {
 
 #[test]
 fn the_site_switch_works_without_lists_and_says_when_settings_are_unreadable() {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     lab.page("Chromium", SHOP);
     lab.edit(|this, _, _| this.blocker.lists.source = None);
     lab.panel(Panel::Protection);
     lab.choose("Block on example.nl");
-    assert_eq!(double.calls(), ["example.nl exact=false Some(false)"]);
+    assert_eq!(lab.sites(), ["example.nl off"]);
     lab.panel(Panel::Filters);
     assert!(lab.header().1.contains("Couldn’t open the lists"));
     assert!(!lab.rows().iter().any(|row| row == "Update now"));
 
     let broken = Arc::new(Double {
         broken: true,
-        settings: Mutex::new(double.settings.lock().unwrap().clone()),
+        settings: Mutex::new(Double::new().settings.lock().unwrap().clone()),
         calls: Default::default(),
     });
-    let mut lab = Lab::new(&broken);
+    let mut lab = Lab::with(&broken);
     lab.page("Chromium", SHOP);
     assert!(lab.find("Page protections").is_some());
     lab.panel(Panel::Protection);
@@ -590,8 +558,7 @@ fn the_site_switch_works_without_lists_and_says_when_settings_are_unreadable() {
 
 #[test]
 fn the_shield_counts_what_an_engine_reports_and_names_what_it_cannot() {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     let host = lab.page("Chromium", SHOP);
     let hit = |host: &str, kind, count| Hit {
         host: host.into(),
@@ -623,7 +590,7 @@ fn the_shield_counts_what_an_engine_reports_and_names_what_it_cannot() {
     assert!(lab.edit(|this, _, _| this.page().unwrap().blocking.rows().is_empty()));
 
     for engine in ["WebKit", "Ladybird"] {
-        let mut lab = Lab::new(&double);
+        let mut lab = Lab::new();
         lab.page(engine, SHOP);
         lab.panel(Panel::Protection);
         assert!(lab.header().1.contains("count what it blocks"), "{engine}");
@@ -635,7 +602,7 @@ fn the_shield_counts_what_an_engine_reports_and_names_what_it_cannot() {
 #[test]
 fn lists_and_rules_shows_groups_counts_and_errors_and_switches_by_keyboard() {
     let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::with(&double);
     lab.panel(Panel::Settings);
     lab.choose("Lists and rules");
     assert!(lab.header().1.starts_with("1 list couldn’t be updated"));
@@ -659,8 +626,14 @@ fn lists_and_rules_shows_groups_counts_and_errors_and_switches_by_keyboard() {
 
 #[test]
 fn a_new_list_is_checked_first_and_gets_no_trust_unless_chosen() {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
+    let own = |lab: &mut Lab| {
+        let lists = lab.settings().lists.into_iter();
+        let own: Vec<_> = lists.filter(|list| list.group == "Custom").collect();
+        own.iter()
+            .map(|list| (list.url.clone(), list.trusted))
+            .collect::<Vec<_>>()
+    };
     let add = |lab: &mut Lab, address: &str| {
         lab.edit(|this, w, cx| this.run(Op::Sheet(Sheet::AddList), w, cx));
         lab.write(address);
@@ -684,26 +657,21 @@ fn a_new_list_is_checked_first_and_gets_no_trust_unless_chosen() {
         assert!(detail.contains(part), "{part} is not in {detail}");
     }
     assert!(lab.on("Standard") && !lab.on("Trusted"));
-    assert!(double.calls().is_empty(), "nothing is added by looking");
+    assert!(own(&mut lab).is_empty(), "nothing is added by looking");
     lab.choose("Add list");
-    assert_eq!(
-        double.calls(),
-        ["add https://lists.test/new.txt Lab list trusted=false"]
-    );
-    add(&mut lab, "lists.test/new.txt");
+    let url = "https://lists.test/new.txt".to_owned();
+    assert_eq!(own(&mut lab), [(url, false)]);
+    add(&mut lab, "lists.test/other.txt");
     lab.choose("Trusted");
     assert!(lab.on("Trusted"));
     lab.choose("Add as a trusted list");
-    assert_eq!(
-        double.calls(),
-        ["add https://lists.test/new.txt Lab list trusted=true"]
-    );
+    let other = "https://lists.test/other.txt".to_owned();
+    assert!(own(&mut lab).contains(&(other, true)));
 }
 
 #[test]
 fn good_rules_are_saved_and_each_bad_line_keeps_its_error() {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     let open = |lab: &mut Lab| {
         lab.edit(|this, w, cx| this.run(Op::Sheet(Sheet::Rules), w, cx));
         lab.settle();
@@ -712,26 +680,24 @@ fn good_rules_are_saved_and_each_bad_line_keeps_its_error() {
     assert_eq!(lab.focused(), "My rules, one per line");
     lab.write("a.test##.ad");
     lab.keys("enter");
-    lab.write("bad$$rule");
+    lab.write("||bad.test^$nonsense");
     lab.keys("enter");
     lab.write("b.test##.ad");
     let text = lab.find("My rules, one per line").unwrap();
     assert_eq!(text.role, "MultilineTextInput");
-    assert_eq!(text.value, "a.test##.ad\nbad$$rule\nb.test##.ad");
+    assert_eq!(text.value, "a.test##.ad\n||bad.test^$nonsense\nb.test##.ad");
     lab.keys("ctrl-s");
-    assert_eq!(
-        double.calls(),
-        ["rules \"\" -> \"a.test##.ad\\nbad$$rule\\nb.test##.ad\""]
-    );
-    let status = "1 line wasn’t saved. The other rules are in use. Line 2: Unknown option.";
-    assert!(lab.find(status).is_some(), "{:?}", lab.nodes());
+    assert_eq!(lab.settings().rules, "a.test##.ad\nb.test##.ad");
+    let status = "1 line wasn’t saved. The other rules are in use. Line 2: ";
+    let found = lab.nodes().into_iter().any(|n| n.label.starts_with(status));
+    assert!(found, "{:?}", lab.nodes());
     // The caret waits on the bad line. Fix it and save again.
-    lab.keys("backspace backspace backspace backspace backspace backspace");
+    for _ in 0..9 {
+        lab.keys("backspace");
+    }
     lab.keys("ctrl-s");
-    assert_eq!(
-        double.calls(),
-        ["rules \"a.test##.ad\\nb.test##.ad\" -> \"a.test##.ad\\nbad\\nb.test##.ad\""]
-    );
+    let fixed = "a.test##.ad\n||bad.test^\nb.test##.ad";
+    assert_eq!(lab.settings().rules, fixed);
     assert!(lab.edit(|this, _, _| this.rules.is_none()));
     assert_eq!(lab.sent.lock().unwrap().ordinary.len(), 2);
 
@@ -748,23 +714,26 @@ fn good_rules_are_saved_and_each_bad_line_keeps_its_error() {
     lab.keys("tab");
     assert!(lab.focused().starts_with("Allow trusted rules."));
     lab.keys("space");
-    assert_eq!(double.calls(), ["trust true"]);
+    assert!(lab.settings().rules_trusted);
     lab.keys("tab tab");
     assert_eq!(lab.focused(), "Save");
 }
 
 #[test]
 fn sites_that_are_off_can_be_removed_one_by_one() {
-    let site = |host: &str, exact| FilterSite {
-        host: host.into(),
-        exact,
-        on: false,
-        own: false,
-    };
-    let double = Double::new().with(|settings| {
-        settings.sites = vec![site("shop.example.nl", true), site("news.test", false)];
+    let mut lab = Lab::new();
+    lab.edit(|this, _, _| {
+        for (url, exact) in [
+            ("https://shop.example.nl/", true),
+            ("https://news.test/", false),
+        ] {
+            let space = this.sidebar.space_id.clone();
+            this.core
+                .set_site_filtering(space, url.into(), exact, Some(false))
+                .unwrap();
+        }
     });
-    let mut lab = Lab::new(&double);
+    lab.settle();
     lab.panel(Panel::FilterSites);
     assert_eq!(
         lab.rows(),
@@ -775,23 +744,22 @@ fn sites_that_are_off_can_be_removed_one_by_one() {
         ]
     );
     lab.choose("shop.example.nl");
-    assert_eq!(double.calls(), ["shop.example.nl exact=true None"]);
+    assert_eq!(lab.sites(), ["news.test off"]);
     assert_eq!(lab.rows().len(), 2);
 }
 
 #[test]
 fn a_space_follows_the_global_switch_or_has_its_own() {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     let space = lab.edit(|this, _, _| this.sidebar.space_id.clone());
     lab.panel(Panel::Space(space));
     lab.choose("Blocking");
     assert!(lab.on("Follow") && !lab.on("Off"));
     lab.choose("Off");
-    assert_eq!(double.calls(), ["space Some(false)"]);
+    assert_eq!(lab.settings().space_enabled, Some(false));
     assert!(lab.on("Off"));
     lab.choose("Follow");
-    assert_eq!(double.calls(), ["space None"]);
+    assert_eq!(lab.settings().space_enabled, None);
 }
 
 #[test]
@@ -802,8 +770,7 @@ fn a_space_with_its_own_rules_never_feeds_the_files_that_engines_share() {
 }
 
 fn own_rules(protected: bool) {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     lab.edit(|this, _, cx| {
         if protected {
             let ticket = this.core.begin_protected().unwrap();
@@ -830,7 +797,13 @@ fn own_rules(protected: bool) {
     lab.choose("My rules…");
     lab.write("secret.test##.x");
     lab.keys("ctrl-s");
-    assert_eq!(double.calls(), ["rules \"\" -> \"secret.test##.x\""]);
+    assert_eq!(lab.settings().rules, "secret.test##.x");
+    // Nothing flows back to the ordinary Spaces.
+    lab.edit(|this, _, _| {
+        let main = this.ordinary_core().unwrap();
+        let space = main.sidebar().space_id;
+        assert_eq!(main.filter_settings(space).unwrap().rules, "");
+    });
     assert!(lab.sent.lock().unwrap().ordinary.is_empty());
     // A command that reaches the ordinary lists does nothing here.
     lab.edit(|this, w, cx| {
@@ -838,13 +811,12 @@ fn own_rules(protected: bool) {
         this.run(all, w, cx);
         this.run(Op::Filter(Action::List("easylist".into(), false)), w, cx);
     });
-    assert!(double.calls().is_empty());
+    assert!(lab.settings().enabled);
 }
 
 #[test]
 fn locking_drops_an_open_editor_and_every_remembered_setting() {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     lab.edit(|this, _, cx| this.open_isolated(None, "Bank".into(), cx));
     lab.settle();
     lab.edit(|this, w, cx| this.run(Op::Sheet(Sheet::Rules), w, cx));
@@ -865,7 +837,7 @@ fn nothing_opens_a_profile_with_ublock_origin_before_the_owner_continues() {
     let old = home.path().join("sites/a1/chromium-ubo");
     std::fs::create_dir_all(&old).unwrap();
     std::fs::write(old.join("Local State"), "{}").unwrap();
-    let mut lab = Lab::start(home, Some(Double::new()));
+    let mut lab = Lab::start(home, None);
     let card = lab
         .nodes()
         .into_iter()
@@ -941,8 +913,7 @@ fn reading_the_note_and_quitting_leaves_the_profile_as_it_was() {
 
 #[test]
 fn a_dangerous_page_stays_closed_until_a_second_confirmation() {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     let host = lab.page("Chromium", SHOP);
     let bad = "https://malware.test/login";
     host.say(WebEvent::Stopped { url: bad.into() });
@@ -976,8 +947,7 @@ fn a_dangerous_page_stays_closed_until_a_second_confirmation() {
 
 #[test]
 fn without_rules_a_page_opens_only_after_the_owner_reads_what_is_missing() {
-    let double = Double::new();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     lab.page("Chromium", SHOP);
     lab.edit(|this, _, cx| {
         this.page_mut().unwrap().blocking.unusable = true;
@@ -1008,14 +978,37 @@ fn without_rules_a_page_opens_only_after_the_owner_reads_what_is_missing() {
 }
 
 #[test]
+fn a_page_says_why_it_waits_for_rules_and_never_looks_hung() {
+    let mut lab = Lab::new();
+    let host = lab.page("WebKit", SHOP);
+    *host.opening.lock().unwrap() = Some(mellow_host::OpeningStatus::WaitingForHelper);
+    host.say(WebEvent::Loading {
+        running: true,
+        back: false,
+        forward: false,
+    });
+    lab.settle();
+    let waiting = |lab: &mut Lab| {
+        let mut nodes = lab.nodes().into_iter();
+        nodes.any(|n| n.label.starts_with("Preparing blocking for WebKit"))
+    };
+    assert!(!waiting(&mut lab), "a fast start shows no flash");
+    std::thread::sleep(Duration::from_millis(1100));
+    lab.settle();
+    assert!(waiting(&mut lab));
+    *host.opening.lock().unwrap() = Some(mellow_host::OpeningStatus::Dispatched);
+    lab.settle();
+    assert!(!waiting(&mut lab));
+}
+
+#[test]
 fn finder_commands_reach_the_lists_the_rules_and_the_shield() {
-    let double = Double::new();
     for (command, expected) in [
         ("> lists", "Lists and rules"),
         ("> my rules", "My rules"),
         ("> blocking", "Blocking on this page"),
     ] {
-        let mut lab = Lab::new(&double);
+        let mut lab = Lab::new();
         lab.page("Chromium", SHOP);
         lab.keys("ctrl-l");
         lab.write(command);
@@ -1040,23 +1033,33 @@ fn finder_commands_reach_the_lists_the_rules_and_the_shield() {
 
 #[test]
 fn the_cookie_offer_waits_on_the_start_page_and_defaults_to_not_now() {
-    let offer = || Double::new().with(|settings| settings.offer_cookie_lists = true);
-    let double = offer();
-    let mut lab = Lab::new(&double);
+    let hidden = |lab: &mut Lab| {
+        let lists = lab.settings().lists;
+        lists.iter().any(|list| list.group == "Cookies" && list.on)
+    };
+    let mut lab = Lab::new();
     assert!(lab.find("Hide notices").is_some());
+    let card = lab
+        .nodes()
+        .into_iter()
+        .find(|n| n.label.starts_with("Hide cookie notices?"));
+    assert_eq!(
+        card.unwrap().role,
+        "Status",
+        "announced without taking the focus"
+    );
     // It takes no keys from the browser.
     lab.keys("enter");
     assert!(lab.edit(|this, _, _| matches!(this.editing, Some(Sheet::New))));
     lab.keys("escape tab");
     assert_eq!(lab.focused(), "Not now");
     lab.keys("enter");
-    assert_eq!(double.calls(), ["cookies false"]);
+    assert!(!hidden(&mut lab));
     assert!(lab.find("Hide notices").is_none());
 
-    let double = offer();
-    let mut lab = Lab::new(&double);
+    let mut lab = Lab::new();
     lab.keys("tab right enter");
-    assert_eq!(double.calls(), ["cookies true"]);
+    assert!(hidden(&mut lab));
 }
 
 /// Draws every screen with the real renderer, in a light and a dark look:

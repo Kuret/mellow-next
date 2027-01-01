@@ -324,6 +324,7 @@ impl Browser {
         cx.background_executor()
             .spawn(async move { drop(old) })
             .detach();
+        self.attach_lists();
         self.prefs = self.core.preferences();
         self.sidebar = self
             .core

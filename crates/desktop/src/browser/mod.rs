@@ -174,6 +174,9 @@ pub struct Browser {
     clock_tick: Instant,
     checking_sidebar: bool,
     last_title: String,
+    /// The window has shown its first frame.
+    #[cfg(target_os = "linux")]
+    drawn: bool,
 }
 
 enum Resize {
@@ -320,6 +323,8 @@ impl Browser {
             clock_tick: Instant::now(),
             checking_sidebar: false,
             last_title: String::new(),
+            #[cfg(target_os = "linux")]
+            drawn: false,
         };
         this.guard_window(window, cx);
         this.guard_close(window, cx);
@@ -328,6 +333,7 @@ impl Browser {
         }
         this.tab_list.reveal(&this.active);
         this.layout = this.core.layout(this.active.clone());
+        this.start_lists(data);
         this.restore_local(cx);
         if zen.is_some() {
             this.review_zen(zen, cx);
@@ -391,6 +397,9 @@ impl Browser {
             .map(|_| self.active.clone());
         let space = self.sidebar.space_id.clone();
         self.core.refresh_page_workspace(&mut self.sidebar, page);
+        if !self.pages.is_empty() || !self.parked.is_empty() {
+            self.send_rules();
+        }
         if !self.sidebar.locked && self.sidebar.space_id != space {
             self.selection.clear();
             if self.row(&self.active).is_some() {
@@ -703,9 +712,12 @@ impl Browser {
             self.updates.poll() && matches!(self.menu, Some((Panel::Updates | Panel::Settings, _)));
         if self.clock_tick.elapsed() > Duration::from_secs(1) {
             self.expire_partitions(false, cx);
+            #[cfg(target_os = "linux")]
+            self.compile_ahead();
             self.clock_tick = Instant::now();
             change |= self.sidebar.paired
                 && matches!(self.menu, Some((Panel::Sync | Panel::SidebarTiming, _)));
+            change |= self.pages.values().any(|p| p.visible && p.preparing());
             // A download reports its progress without an event.
             if matches!(
                 self.menu,
@@ -937,6 +949,8 @@ impl Browser {
         if let Some(row) = self.row(&id).cloned()
             && mellow_address::page(&row.url).is_some()
         {
+            // A profile without its settings filters everything.
+            self.send_rules();
             let mut page = Page::open(&row, bounds, self.scale, &self.core, &mut self.storage);
             if follow {
                 page.document.follow_peer();

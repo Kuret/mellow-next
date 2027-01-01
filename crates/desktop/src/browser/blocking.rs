@@ -2,8 +2,8 @@
 //! the list manager keeps the lists, the page reports what was blocked. A
 //! site switch uses only the session, so it works offline and without lists.
 use super::*;
-use mellow_desktop::page::blocking::{MAX_ROWS, capabilities, kind_name};
-use mellow_session::{FilterSettings, FilterSite, LabError, RuleError};
+use mellow_desktop::page::blocking::{MAX_ROWS, capabilities, kind_name, limits};
+use mellow_session::{FilterSettings, FilterSite, LabError, PageFilter, RuleError};
 use std::cell::RefCell;
 
 pub(super) mod lists;
@@ -38,25 +38,12 @@ pub(super) trait Settings: Send + Sync {
     fn answer_cookie_lists(&self, hide: bool) -> Result<(), LabError>;
 }
 
-/// The same as `mellow_session::PageFilter`, which WP3 lands.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct PageFilter {
-    /// Whether blocking is on for this page in this Space.
-    pub on: bool,
-    /// The registrable domain, or the host itself for a local address.
-    pub site: String,
-    pub site_on: Option<bool>,
-    /// The host of the page when that is a part of the site.
-    pub host: Option<String>,
-    pub host_on: Option<bool>,
-}
-
 impl Settings for Session {
     fn filter_settings(&self, space: String) -> Result<FilterSettings, LabError> {
         self.filter_settings(space)
     }
-    fn filter_site(&self, _space: String, _url: String) -> Option<PageFilter> {
-        None
+    fn filter_site(&self, space: String, url: String) -> Option<PageFilter> {
+        self.filter_site(space, url)
     }
     fn set_filtering(&self, on: bool) -> Result<(), LabError> {
         self.set_filtering(on)
@@ -85,11 +72,10 @@ impl Settings for Session {
     fn save_edited_rules(
         &self,
         space: String,
-        _opened: String,
+        opened: String,
         text: String,
     ) -> Result<Vec<RuleError>, LabError> {
-        // WP3 lands a version that keeps a rule another device added.
-        self.save_rules(space, text)
+        self.save_edited_rules(space, opened, text)
     }
     fn set_rules_trusted(&self, space: String, on: bool) -> Result<(), LabError> {
         self.set_rules_trusted(space, on)
@@ -316,19 +302,19 @@ impl Browser {
                     .switch(shield.page.on),
                 );
             }
-            if let Some(page) = page.filter(|page| !page.crashed() && page.failure.is_none()) {
-                if capabilities(page.engine).counts {
-                    let rows = page.blocking.rows().len();
-                    let entry = Entry::new(
-                        "list-filter",
-                        format!(
-                            "{} blocked on this page",
-                            lists::count(page.blocking.blocked)
-                        ),
-                        Op::Menu(Panel::Blocked),
-                    );
-                    v.push(if rows > 0 { entry.hint("›") } else { entry });
-                }
+            if let Some(page) = page.filter(|page| {
+                !page.crashed() && page.failure.is_none() && capabilities(page.engine).counts
+            }) {
+                let entry = Entry::new(
+                    "list-filter",
+                    format!(
+                        "{} blocked on this page",
+                        lists::count(page.blocking.blocked)
+                    ),
+                    Op::Menu(Panel::Blocked),
+                );
+                let rows = !page.blocking.rows().is_empty();
+                v.push(if rows { entry.hint("›") } else { entry });
             }
             v.push(if shield.page.on {
                 Entry::new(
@@ -384,7 +370,7 @@ impl Browser {
         if page.is_some_and(|page| page.blocking.unfiltered) {
             return ("Opened without blocking".into(), UNFILTERED.into());
         }
-        let limits = page.map(|page| capabilities(page.engine).limits(page.engine));
+        let limits = page.map(|page| limits(page.engine));
         let Some(shield) = self.shield() else {
             let detail = match page {
                 Some(_) => {
@@ -403,6 +389,12 @@ impl Browser {
             lines.push("Reload the page to apply this.".to_owned());
         } else if !shield.usual && !shield.page.on {
             lines.push("Blocking is off in this Space.".to_owned());
+        }
+        if page.is_some_and(|page| page.blocking.fallback && page.failure.is_none()) {
+            lines.push(
+                "This page uses the last rules that worked, because the newest ones didn’t load."
+                    .into(),
+            );
         }
         lines.extend(limits);
         (shield.title(), lines.join("\n"))
@@ -500,8 +492,16 @@ impl Browser {
             sent.generation += 1;
             return Some(sent.generation);
         }
-        // WP4 lands `SiteData::set_rules` and `set_ordinary_rules`.
-        None
+        if !self.core.is_isolated() {
+            let rules = self.filters()?.rules.clone();
+            mellow_host::set_ordinary_rules(rules);
+        }
+        // An isolated Space inherits what changes in the ordinary ones.
+        for space in self.parked.values_mut() {
+            space.send_rules();
+        }
+        let overlay = self.core.filter_overlay(&self.sidebar.space_id).ok()?;
+        Some(self.storage.set_rules(overlay, None))
     }
 
     /// Open the page again once its helper has the rules that were sent.

@@ -1,7 +1,8 @@
 //! What the blocker did on the page on screen. Counts and hosts stay in
 //! memory and go away with the document. Nothing here is saved or synced.
 use super::*;
-use mellow_surface::{Hit, Kind};
+use mellow_host::Engine;
+use mellow_surface::{Capabilities, Hit, Kind, SiteScope};
 
 /// The most rows that the shield lists for one document.
 pub const MAX_ROWS: usize = 100;
@@ -15,59 +16,9 @@ pub struct Row {
     pub count: u32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SiteScope {
-    Domain,
-    ExactHost,
-}
-
-/// A stand-in for `mellow_surface::Capabilities` until it reaches this branch.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Capabilities {
-    pub websockets: bool,
-    pub redirects: bool,
-    pub removeparam: bool,
-    pub procedural: bool,
-    pub scriptlets: bool,
-    pub csp: bool,
-    pub counts: bool,
-    pub site_scope: SiteScope,
-}
-
-/// The table in the design. `mellow_host::capabilities` replaces it.
+/// What the adapter of this engine promises. Fixed per engine and build.
 pub fn capabilities(engine: &str) -> Capabilities {
-    let all = Capabilities {
-        websockets: true,
-        redirects: true,
-        removeparam: true,
-        procedural: true,
-        scriptlets: true,
-        csp: true,
-        counts: true,
-        site_scope: SiteScope::Domain,
-    };
-    match engine {
-        "Chromium" => Capabilities {
-            websockets: false,
-            csp: false,
-            ..all
-        },
-        "WebKit" => Capabilities {
-            redirects: false,
-            removeparam: false,
-            csp: false,
-            counts: false,
-            ..all
-        },
-        "Ladybird" => Capabilities {
-            procedural: false,
-            scriptlets: false,
-            counts: false,
-            site_scope: SiteScope::ExactHost,
-            ..all
-        },
-        _ => all,
-    }
+    mellow_host::capabilities(Engine::named(engine).unwrap_or(Engine::Chromium))
 }
 
 fn join(parts: &[&str]) -> String {
@@ -78,39 +29,38 @@ fn join(parts: &[&str]) -> String {
     }
 }
 
-impl Capabilities {
-    /// One line for the owner. It names only what this engine leaves out.
-    pub fn limits(self, engine: &str) -> String {
-        let missing: Vec<_> = [
-            (self.websockets, "block WebSocket connections"),
-            (self.redirects, "replace blocked files"),
-            (self.removeparam, "remove tracking from addresses"),
-            (
-                self.procedural && self.scriptlets,
-                "run a list’s advanced page rules",
-            ),
-            (self.csp, "apply a list’s security policies"),
-            (self.counts, "count what it blocks"),
-        ]
-        .into_iter()
-        .filter_map(|(works, what)| (!works).then_some(what))
-        .collect();
-        let mut line = if missing.is_empty() {
-            format!("{engine} supports every rule type that Mellow Next uses.")
-        } else {
-            format!("{engine} can’t {}.", join(&missing))
-        };
-        // The list engine of WebKitGTK hears about a page while it is asked for.
-        if engine == "WebKit" && cfg!(target_os = "linux") {
-            line.push_str(" A dangerous page can receive one request before it is stopped, but it’s never shown.");
-        }
-        if self.site_scope == SiteScope::ExactHost {
-            line.push_str(
-                " After you turn blocking off, another part of the site may need a reload.",
-            );
-        }
-        line
+/// One line for the owner. It names only what this engine leaves out.
+pub fn limits(engine: &str) -> String {
+    let can = capabilities(engine);
+    let missing: Vec<_> = [
+        (can.websockets, "block WebSocket connections"),
+        (can.redirects, "replace blocked files"),
+        (can.removeparam, "remove tracking from addresses"),
+        (
+            can.procedural && can.scriptlets,
+            "run a list’s advanced page rules",
+        ),
+        (can.csp, "apply a list’s security policies"),
+        (can.counts, "count what it blocks"),
+    ]
+    .into_iter()
+    .filter_map(|(works, what)| (!works).then_some(what))
+    .collect();
+    let mut line = if missing.is_empty() {
+        format!("{engine} supports every rule type that Mellow Next uses.")
+    } else {
+        format!("{engine} can’t {}.", join(&missing))
+    };
+    // WebKitGTK reports an address that a script changed only afterwards.
+    if engine == "WebKit" && cfg!(target_os = "linux") {
+        line.push_str(
+            " On Linux, a script can still make WebKit send one request to a dangerous page. The page itself never opens.",
+        );
     }
+    if can.site_scope == SiteScope::ExactHost {
+        line.push_str(" After you turn blocking off, another part of the site may need a reload.");
+    }
+    line
 }
 
 #[derive(Default)]
@@ -123,6 +73,8 @@ pub struct Blocking {
     pub stopped: Option<String>,
     /// The helper had no usable rules and opened nothing.
     pub unusable: bool,
+    /// Older rules are in use, because the helper refused the newest.
+    pub fallback: bool,
     /// This view runs without any rules, after a confirmation.
     pub unfiltered: bool,
     /// The newest rules this view confirmed, and the ones to reload for.
@@ -317,7 +269,7 @@ mod tests {
 
     #[test]
     fn every_engine_names_its_own_limits() {
-        let line = |engine| capabilities(engine).limits(engine);
+        let line = |engine| limits(engine);
         assert_eq!(
             line("Chromium"),
             "Chromium can’t block WebSocket connections or apply a list’s security policies."

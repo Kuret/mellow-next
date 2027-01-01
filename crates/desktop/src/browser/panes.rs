@@ -3,7 +3,6 @@ use super::*;
 use gpui::Styled;
 /// Stays on screen for as long as such a page is open.
 const UNFILTERED: &str = "No blocking · Not signed in · Nothing is kept";
-const PREPARING: &str = "Preparing blocking…";
 const STOPPED: &str = "Dangerous page stopped";
 const STOPPED_WHY: &str = "This site is on a list of sites that spread harmful software or steal passwords. Mellow Next didn’t open it.";
 
@@ -174,6 +173,39 @@ impl Browser {
                     .child(action)
                     .on_click(cx.listener(move |this, _, w, cx| this.run(op.clone(), w, cx))),
             )
+    }
+
+    /// Nothing loads before the rules are ready, so the wait needs a reason.
+    fn preparing_view(&self, engine: &str) -> Div {
+        let p = self.theme;
+        let title = format!("Preparing blocking for {engine}…");
+        const WHY: &str =
+            "The first time on this device can take a while. The page opens by itself.";
+        let turning = icon("loader-circle", 26.)
+            .text_color(p.accent)
+            .with_animation(
+                "preparing-turn",
+                Animation::new(Duration::from_secs(1)).repeat(),
+                |icon, turn| icon.with_transformation(Transformation::rotate(percentage(turn))),
+            );
+        center().size_full().child(
+            vbox()
+                .id("preparing")
+                .role(Role::Status)
+                .aria_label(format!("{title} {WHY}"))
+                .items_center()
+                .gap(px(11.))
+                .text_color(p.sub)
+                .child(turning)
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.ink)
+                        .child(title),
+                )
+                .child(WHY),
+        )
     }
 
     /// A malware list refused this address. The page before it is still there.
@@ -393,23 +425,11 @@ impl Browser {
                     .rounded(radius),
             );
         } else if !mounted {
-            card = card.child(
-                center()
-                    .size_full()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(self.site_icon(&id, 27.))
-                    .when(page.preparing(), |el| {
-                        el.child(
-                            div()
-                                .id("preparing")
-                                .role(Role::Status)
-                                .aria_label(PREPARING)
-                                .text_color(p.sub)
-                                .child(PREPARING),
-                        )
-                    }),
-            );
+            card = card.child(if page.preparing() {
+                self.preparing_view(page.engine)
+            } else {
+                center().size_full().child(self.site_icon(&id, 27.))
+            });
         }
         #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
         if let Some(view) = native {

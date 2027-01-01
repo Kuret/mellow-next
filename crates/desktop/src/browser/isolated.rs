@@ -70,6 +70,16 @@ impl Partition {
         !self.core.is_protected() || self.core.protected_active()
     }
 
+    pub(super) fn send_rules(&mut self) {
+        // The overlay already has the switch of this Space.
+        if self.storage.in_use()
+            && self.available()
+            && let Ok(overlay) = self.core.filter_overlay(&self.prefs.space_id)
+        {
+            self.storage.set_rules(overlay, None);
+        }
+    }
+
     pub(super) fn has_drafts(&self) -> bool {
         self.files.pending()
             || self

@@ -41,6 +41,12 @@ impl Source for mellow_filters::Manager {
 #[derive(Default)]
 pub(in super::super) struct Lists {
     pub source: Option<Arc<dyn Source>>,
+    /// Waits here until the owner has answered the note about the old rules.
+    data: Option<std::path::PathBuf>,
+    manager: Option<Arc<mellow_filters::Manager>>,
+    /// The rules that WebKit was last asked to compile in the background.
+    #[cfg(target_os = "linux")]
+    ahead: Option<u64>,
 }
 
 impl Lists {
@@ -103,15 +109,19 @@ fn age(updated: i64, now: i64) -> String {
     }
 }
 
-fn reason(error: FetchError) -> &'static str {
-    match error {
+fn reason(error: FetchError) -> String {
+    let text = match error {
+        FetchError::Directive { line } => {
+            return format!("Line {line} has a !# directive that Mellow Next can’t read");
+        }
         FetchError::Offline => "Couldn’t reach the server",
         FetchError::Address => "The address must start with https:// and must be public",
         FetchError::Refused => "The server refused the download",
         FetchError::TooLarge => "The list is too large",
         FetchError::NotAList => "No filter list was found at this address",
         FetchError::Shrunk => "The list lost most of its rules, so the earlier copy stays in use",
-    }
+    };
+    text.into()
 }
 
 fn detail(list: &FilterList, now: i64) -> String {
@@ -142,6 +152,58 @@ fn now() -> i64 {
 }
 
 impl Browser {
+    /// Open the one list manager of this process, before any page. It starts
+    /// no download and compiles nothing yet.
+    pub(in super::super) fn start_lists(&mut self, data: std::path::PathBuf) {
+        self.blocker.lists.data = Some(data);
+        if self.blocker.migration.is_none() {
+            self.open_lists();
+        }
+    }
+
+    pub(super) fn open_lists(&mut self) {
+        let Some(data) = self.blocker.lists.data.take() else {
+            return;
+        };
+        let opened = mellow_filters::shipped().and_then(|shipped| {
+            let manager = mellow_filters::Manager::open(&data, &shipped.lists)?;
+            Ok((manager, shipped.library))
+        });
+        match opened {
+            Ok((manager, library)) => {
+                mellow_host::install_rules(manager.clone(), library);
+                self.blocker.lists.source = Some(manager.clone());
+                self.blocker.lists.manager = Some(manager);
+                self.attach_lists();
+            }
+            Err(error) => eprintln!("Couldn’t open the filter lists. {error:#}"),
+        }
+    }
+
+    /// WebKit needs seconds to compile the lists. Start with that before the
+    /// first WebKit tab, but never hold up the first frame for it.
+    #[cfg(target_os = "linux")]
+    pub(in super::super) fn compile_ahead(&mut self) {
+        if !self.drawn || self.blocker.lists.manager.is_none() {
+            return;
+        }
+        let current = mellow_host::rules_generation();
+        if self.blocker.lists.ahead.replace(current) != Some(current) {
+            // A tab compiles for itself, and says so, when this fails.
+            let _ = mellow_host::compile_webkit_ahead();
+        }
+    }
+
+    /// The ordinary session chooses the lists. A profile switch replaces it.
+    pub(in super::super) fn attach_lists(&self) {
+        if let Some(manager) = &self.blocker.lists.manager
+            && let Some(core) = self.ordinary_core()
+            && let Err(error) = core.attach_filter_lists(manager.clone())
+        {
+            eprintln!("Couldn’t connect the filter lists. {error}");
+        }
+    }
+
     fn all_lists(&self) -> Vec<FilterList> {
         self.filters()
             .map(|filters| filters.lists.clone())
@@ -487,7 +549,10 @@ impl Checking {
                 "Couldn’t add this list".into(),
                 format!(
                     "{}.\n{url}",
-                    error.map_or("Mellow Next couldn’t open the lists on this device", reason)
+                    error.map_or_else(
+                        || "Mellow Next couldn’t open the lists on this device".into(),
+                        reason
+                    )
                 ),
             ),
         }
@@ -588,7 +653,22 @@ impl Offer {
 
 #[cfg(test)]
 mod words {
-    use super::{age, count, rules, size};
+    use super::{Checking, FetchError, age, count, rules, size};
+
+    #[test]
+    fn a_list_with_a_bad_directive_names_the_line_and_is_not_added() {
+        let error = Some(FetchError::Directive { line: 214 });
+        let failed = Checking::Failed("https://lists.test/a.txt".into(), error);
+        let (title, detail) = failed.header();
+        assert_eq!(title, "Couldn’t add this list");
+        assert!(detail.starts_with("Line 214 has a !# directive"));
+        assert!(
+            failed
+                .items()
+                .iter()
+                .all(|entry| entry.label != "Try again")
+        );
+    }
 
     #[test]
     fn counts_sizes_and_ages_read_like_text() {

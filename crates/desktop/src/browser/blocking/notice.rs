@@ -125,6 +125,7 @@ impl Browser {
         if fs::write(&note.answer, "").is_err() {
             self.tell("Couldn’t save your answer. This note will appear again.");
         }
+        self.open_lists();
         self.restore_local(cx);
         self.focus.focus(w, cx);
         cx.notify();
@@ -288,7 +289,8 @@ impl Browser {
         }
         let card = popup_card(p)
             .id("cookie-offer")
-            .role(Role::Region)
+            // Read out when the start page opens, without taking the focus.
+            .role(Role::Status)
             .aria_label(format!("{COOKIE_TITLE} {COOKIE_DETAIL}"))
             .w(px(330.))
             .p(px(15.))

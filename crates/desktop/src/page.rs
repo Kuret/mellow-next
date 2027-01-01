@@ -173,6 +173,9 @@ impl std::fmt::Debug for LoginTarget {
     }
 }
 
+/// A slow laptop can need several times the 6.5 s of a fast one.
+const PREPARE_LIMIT: Duration = Duration::from_secs(60);
+
 pub enum Signal {
     Open(Arc<PageLink>, bool),
     Icon(String, Arc<RenderImage>),
@@ -561,21 +564,30 @@ impl Page {
     /// in a temporary helper of its own and can’t go anywhere else.
     pub fn open_unfiltered(row: &Row, bounds: Bounds<Pixels>, scale: f32) -> Self {
         let size = viewport(bounds).scaled(scale);
-        let host = unfiltered(row.url.clone(), size);
+        let host = mellow_host::browse_unfiltered_once(row.url.clone(), size)
+            .map_err(|error| error.to_string());
         let mut page = Self::attach(row, "Chromium", bounds, scale, host);
-        page.blocking.unfiltered = !page.crashed();
+        page.blocking.unfiltered = page
+            .host
+            .as_ref()
+            .is_some_and(|host| host.unfiltered_once());
         page
     }
 
-    /// The helper still loads its rules and asks nothing of the site. The
-    /// first WebKit start on a device takes a few seconds for that.
-    pub fn preparing(&self) -> bool {
+    /// The engine still waits for its rules and has asked the site nothing.
+    /// The first WebKit start on a device compiles the lists for that.
+    fn waits_for_rules(&self) -> bool {
         use mellow_host::OpeningStatus::{Queued, WaitingForHelper};
         self.loading
-            && self.started.elapsed() > Duration::from_millis(700)
             && self.host.as_ref().is_some_and(|host| {
-                matches!(host.opening_status(), Some(Queued | WaitingForHelper))
+                !host.rules_unusable()
+                    && matches!(host.opening_status(), Some(Queued | WaitingForHelper))
             })
+    }
+
+    /// Worth saying so. A start with ready rules is long past this.
+    pub fn preparing(&self) -> bool {
+        self.started.elapsed() > Duration::from_secs(1) && self.waits_for_rules()
     }
 
     /// Back to the document that a stopped address was opened from.
@@ -1076,7 +1088,9 @@ impl Page {
             let owed = std::mem::take(&mut self.held).events;
             return self.apply(core, owed, None, out, cx);
         };
+        self.blocking.fallback = host.rules_fallback().is_some();
         if let Some(error) = host.error() {
+            self.blocking.unusable = host.rules_unusable();
             if self.download.is_some() {
                 out.push(Signal::DownloadFailed(
                     "The browser engine stopped during the download.",
@@ -1131,7 +1145,10 @@ impl Page {
             && self.upload.is_none()
             && self.download.is_none()
             && self.failure.is_none()
-            && !self.inspector.active();
+            && !self.inspector.active()
+            // Compiling takes longer than a frame may. Only past this does
+            // the wait count as an engine that hangs.
+            && !(self.waits_for_rules() && self.started.elapsed() < PREPARE_LIMIT);
         if self.visible || !waiting {
             self.health.need_frame(now, waiting);
         }
@@ -1349,10 +1366,6 @@ impl Page {
         }
         changed
     }
-}
-/// WP4 lands `mellow_host::browse_unfiltered_once`.
-fn unfiltered(_url: String, _size: Size) -> Result<Box<dyn Host>, String> {
-    Err("This build can’t open a page without blocking.".into())
 }
 fn viewport(b: Bounds<Pixels>) -> Size {
     Size::new(
