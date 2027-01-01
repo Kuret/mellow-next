@@ -48,24 +48,32 @@ impl Page {
     }
 
     pub fn send_form(&self, target: &LoginTarget, command: Command) -> bool {
-        self.focused == Some(true)
-            && self.accepts_passwords(target)
-            && self.host.as_ref().is_some_and(|host| host.forms(command))
+        self.focused == Some(true) && self.accepts_passwords(target) && self.post_form(command)
+    }
+
+    fn post_form(&self, command: Command) -> bool {
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        if let Some(tab) = self.native.as_ref() {
+            return tab.forms(command);
+        }
+        self.host.as_ref().is_some_and(|host| host.forms(command))
     }
 
     // Cancellation must still reach a view after focus or the document changed.
     pub fn stop_forms(&self, generation: u64) {
-        if let Some(host) = &self.host {
-            host.forms(Command::Watch {
-                forms: false,
-                submits: false,
-                generation,
-            });
-            drop(host.form_events());
-        }
+        self.post_form(Command::Watch {
+            forms: false,
+            submits: false,
+            generation,
+        });
+        drop(self.form_events());
     }
 
     pub fn form_events(&self) -> Vec<Event> {
+        #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+        if let Some(tab) = self.native.as_ref() {
+            return tab.form_events();
+        }
         self.host
             .as_ref()
             .map_or_else(Vec::new, |host| host.form_events())
