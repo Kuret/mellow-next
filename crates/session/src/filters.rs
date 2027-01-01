@@ -31,8 +31,9 @@ const LINE_LIMIT: usize = 4096;
 /// A command may be 32 KiB as JSON. Its sealed form stays within 64 KiB.
 const COMMAND_LIMIT: usize = 32 * 1024;
 const SITE_LIMIT: usize = 2000;
-/// A helper accepts 90 KiB for an update. The rest of it is small.
-const OVERLAY_LIMIT: usize = 90 * 1024 - 256;
+/// A helper accepts 256 KiB for an update. Leave room for the digests of the
+/// lists and the envelope around this.
+const OVERLAY_LIMIT: usize = 256 * 1024 - 2560;
 /// Device-only record of filter edits that need no review (again).
 const DONE: u32 = 49;
 

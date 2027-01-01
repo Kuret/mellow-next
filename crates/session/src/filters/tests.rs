@@ -266,13 +266,10 @@ fn limits_stop_an_edit_on_this_device_with_a_clear_error() {
     let line = "\"".repeat(1023);
     let full = vec![line.as_str(); RULES_LIMIT / 1024].join("\n");
     assert_eq!(full.len(), RULES_LIMIT - 1);
-    // It fits the model but not the packet to a helper.
-    assert!(matches!(save(&s, &full), Err(LabError::FiltersTooLarge)));
-    let full = full.replace('"', "a");
     save(&s, &full).unwrap();
     assert_eq!(rules(&s), full);
     let commands = pending(&s);
-    assert!((2..=3).contains(&commands), "{commands}");
+    assert_eq!(commands, 4);
     let over = format!("{full}\nbb");
     assert!(matches!(save(&s, &over), Err(LabError::RulesTooLong)));
     assert_eq!((pending(&s), rules(&s)), (commands, full.clone()));
@@ -301,37 +298,76 @@ fn limits_stop_an_edit_on_this_device_with_a_clear_error() {
 }
 
 #[test]
-fn sites_stop_at_their_limits_but_existing_ones_can_still_change() {
+fn every_site_and_rule_within_the_limits_fits_one_update() {
     let (_dir, s) = local();
-    let add = |range: std::ops::Range<usize>, on: bool| {
-        s.client.edit_batch(|_, push| {
-            for n in range {
+    let add = |range: std::ops::Range<usize>, name: &str| {
+        s.client
+            .edit_batch(|_, push| {
+                for n in range {
+                    push(Command::Filter(FilterEdit::Site {
+                        site: format!("{name}-{n}.nl"),
+                        prior: None,
+                        on: Some(false),
+                    }));
+                }
+                Ok(())
+            })
+            .unwrap();
+    };
+    add(0..2000, "a-realistic-name");
+    save(&s, &vec!["a\"".repeat(511); 48].join("\n")).unwrap();
+    assert_eq!(s.filter_overlay("").unwrap().sites.len(), 2000);
+    let new = || site(&s, "https://new.test/", false, Some(false));
+    assert!(matches!(new(), Err(LabError::TooManySites)));
+    // An existing entry can still change, and its place can be reused.
+    site(&s, "https://a-realistic-name-1.nl/", false, Some(true)).unwrap();
+    site(&s, "https://a-realistic-name-2.nl/", false, None).unwrap();
+    new().unwrap();
+    assert!(matches!(new(), Ok(())));
+}
+
+#[test]
+fn names_too_long_for_one_update_are_refused_but_can_be_removed() {
+    let (_dir, s) = local();
+    let name = ["x".repeat(60), "y".repeat(60), "z".repeat(60)].join(".");
+    s.client
+        .edit_batch(|_, push| {
+            for n in 0..1150 {
                 push(Command::Filter(FilterEdit::Site {
-                    site: format!("a-longer-name-{n}.nl"),
+                    site: format!("{name}.n{n}.nl"),
                     prior: None,
-                    on: Some(on),
+                    on: Some(false),
                 }));
             }
             Ok(())
         })
-    };
-    add(0..1999, true).unwrap();
-    // The helper's packet fills up before the list of sites does.
-    assert!(matches!(
-        site(&s, "https://new.test/", false, Some(false)),
-        Err(LabError::FiltersTooLarge)
-    ));
+        .unwrap();
+    // Only a merge can get here. Pages need a complete set or none.
     assert!(matches!(
         s.filter_overlay(""),
         Err(LabError::FiltersTooLarge)
     ));
-    site(&s, "https://a-longer-name-1.nl/", false, None).unwrap();
-    add(1999..2001, true).unwrap();
+    let add = || site(&s, "https://new.test/", false, Some(false));
+    assert!(matches!(add(), Err(LabError::FiltersTooLarge)));
     assert!(matches!(
-        site(&s, "https://new.test/", false, Some(false)),
-        Err(LabError::TooManySites)
+        save(&s, "||a.test^"),
+        Err(LabError::FiltersTooLarge)
     ));
-    site(&s, "https://a-longer-name-2.nl/", false, None).unwrap();
+    for n in 0..60 {
+        s.client
+            .edit_batch(|model, push| {
+                let site = format!("{name}.n{n}.nl");
+                push(Command::Filter(FilterEdit::Site {
+                    prior: Some(model.filters.sites[&site].revision),
+                    site,
+                    on: None,
+                }));
+                Ok(())
+            })
+            .unwrap();
+    }
+    add().unwrap();
+    assert!(s.filter_overlay("").is_ok());
 }
 
 #[test]
