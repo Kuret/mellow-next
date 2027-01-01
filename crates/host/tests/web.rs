@@ -615,8 +615,8 @@ impl Tab {
     fn wait(&mut self, condition: impl Fn(&E) -> bool) -> Result<()> {
         let mut start = Instant::now();
         // A new Chromium helper first proves that uBlock Origin works. Under
-        // Wine, 19 starts took 3.7 to 6.4 seconds on an idle host, and 38 on a
-        // half-loaded one 5.4 to 8.4. It stops by itself after 15. Time the
+        // Wine, 19 starts took 3.7 to 6.4 seconds on an idle host, and 57 on a
+        // busy one 3.9 to 9.0. It stops by itself after 15. Time the
         // page separately.
         let mut starting = cfg!(windows) && self.seen.is_empty();
         loop {

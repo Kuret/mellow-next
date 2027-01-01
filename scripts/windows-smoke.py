@@ -261,7 +261,8 @@ def run(
             ],
             cwd=folder,
             env=env,
-            timeout=1500 if starts is None else 60 + starts * 45,
+            # 158 of the 172 general tests took 24 minutes on a busy host.
+            timeout=2400 if starts is None else 60 + starts * 45,
         )
         check_results(tests, filters if stock_ubo or ubo else [])
     finally:
