@@ -1,6 +1,9 @@
-//! Device-local list management. WP2 supplies the catalogue, downloader and store.
+//! Device-local list management. WP2 supplies the downloader and store.
 //! Until then no manager can open or publish a usable generation.
+mod catalog;
+
 use anyhow::Result;
+pub use catalog::catalog;
 use mellow_blocking::{Summary, Target, Trust};
 use mellow_model::{Id, ListSource};
 use std::{
@@ -158,9 +161,4 @@ impl Manager {
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
         tokio::sync::watch::channel(0).1
     }
-}
-
-/// Built-in list metadata in display order. Empty until WP2 supplies the catalogue.
-pub fn catalog() -> &'static [Entry] {
-    &[]
 }
