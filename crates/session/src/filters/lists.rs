@@ -4,7 +4,12 @@ use super::{FilterEdit, FilterList, Model, mobile};
 use crate::{LabError, Session, navigation::clean_title};
 use mellow_filters::{Entry, FetchError, Group, ListStatus, Manager, Selection, catalog};
 use mellow_model::{Command, Id, ListSource};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
 
 /// Device-only answer to the question about cookie notices.
 const COOKIES: u32 = 48;
@@ -74,8 +79,73 @@ pub(super) fn fetch_error(error: FetchError) -> &'static str {
     }
 }
 
+/// A list store and what it was last asked to hold. Two sessions of one
+/// process can share it: the phone opens synced tabs while the session with
+/// the local ones is still there. The one that loads a page decides.
+pub(crate) struct Lists {
+    pub manager: Arc<Manager>,
+    selected: Mutex<Option<Selection>>,
+}
+
+impl Lists {
+    fn new(manager: Arc<Manager>) -> Self {
+        Self {
+            manager,
+            selected: Mutex::default(),
+        }
+    }
+
+    pub fn select(&self, next: Selection) {
+        let mut selected = self.selected.lock().unwrap_or_else(|e| e.into_inner());
+        if selected.as_ref() != Some(&next) {
+            self.manager.select(next.clone());
+            *selected = Some(next);
+        }
+    }
+
+    /// The store of this folder, opened by the first session that needs it
+    /// and closed with the last. Its files allow only one owner.
+    pub fn open(data: &Path, seed: &Path) -> Result<Arc<Self>, LabError> {
+        static OPEN: Folders<Lists> = Mutex::new(BTreeMap::new());
+        shared(&OPEN, data, || {
+            let manager = Manager::open(data, seed).map_err(|_| LabError::Filters)?;
+            Ok(Arc::new(Self::new(manager)))
+        })
+    }
+}
+
+type Folders<T> = Mutex<BTreeMap<PathBuf, Weak<T>>>;
+
+fn shared<T>(
+    folders: &Folders<T>,
+    data: &Path,
+    open: impl Fn() -> Result<Arc<T>, LabError>,
+) -> Result<Arc<T>, LabError> {
+    crate::private_directory(data).map_err(|_| LabError::Filters)?;
+    // One folder can have several names, such as Android's /data/user/0.
+    let data = data.canonicalize().map_err(|_| LabError::Filters)?;
+    let mut folders = folders.lock().unwrap_or_else(|e| e.into_inner());
+    let known = folders.get(&data);
+    if let Some(open) = known.and_then(Weak::upgrade) {
+        return Ok(open);
+    }
+    // The last owner may still be closing its files on another thread.
+    let mut tries = if known.is_some() { 20 } else { 1 };
+    let value = loop {
+        tries -= 1;
+        match open() {
+            Ok(value) => break value,
+            Err(error) if tries == 0 => return Err(error),
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    folders.retain(|_, entry| entry.strong_count() > 0);
+    folders.insert(data, Arc::downgrade(&value));
+    Ok(value)
+}
+
 impl Session {
-    pub(super) fn list_manager(&self) -> Option<Arc<Manager>> {
+    pub(super) fn list_store(&self) -> Option<Arc<Lists>> {
         let directory = match &self.access {
             crate::protected::Access::Ordinary(directory) => Arc::clone(directory),
             _ => self.siblings.upgrade()?,
@@ -85,13 +155,17 @@ impl Session {
 
     /// Show this manager's counts and errors in `filter_settings`, and give
     /// it every change of the chosen lists, from this device or another.
-    /// Call once per data folder, on the ordinary session.
+    /// Call once per session, on the ordinary one.
     pub fn attach_filter_lists(&self, manager: Arc<Manager>) -> Result<(), LabError> {
+        self.attach_lists(Arc::new(Lists::new(manager)))
+    }
+
+    pub(super) fn attach_lists(&self, lists: Arc<Lists>) -> Result<(), LabError> {
         let crate::protected::Access::Ordinary(directory) = &self.access else {
             return Err(LabError::FilterScope);
         };
-        directory.lock().map_err(|_| LabError::Filters)?.lists = Some(Arc::clone(&manager));
-        let target = Arc::downgrade(&manager);
+        let target = Arc::downgrade(&lists);
+        directory.lock().map_err(|_| LabError::Filters)?.lists = Some(lists);
         let mut updates = self.client.subscribe();
         let mut last = None;
         self._runtime.spawn(async move {
@@ -101,10 +175,10 @@ impl Session {
                 if let Some(next) = model.map(|m| selection(&m, catalog()))
                     && last.as_ref() != Some(&next)
                 {
-                    let Some(manager) = target.upgrade() else {
+                    let Some(lists) = target.upgrade() else {
                         return;
                     };
-                    manager.select(next.clone());
+                    lists.select(next.clone());
                     last = Some(next);
                 }
                 if updates.changed().await.is_err() {
@@ -123,8 +197,8 @@ impl Session {
 
     pub(super) fn filter_rows(&self, model: &Model) -> Vec<FilterList> {
         let mut status: BTreeMap<String, ListStatus> = self
-            .list_manager()
-            .map(|manager| manager.status())
+            .list_store()
+            .map(|lists| lists.manager.status())
             .unwrap_or_default()
             .into_iter()
             .map(|status| (status.id.clone(), status))
@@ -334,6 +408,42 @@ mod tests {
             stop: false,
             seed: false,
         }
+    }
+
+    #[test]
+    fn sessions_on_one_folder_share_its_store_until_the_last_one_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, other) = (dir.path().join("a"), dir.path().join("b"));
+        let folders = Mutex::default();
+        let owner = Mutex::new(Weak::new());
+        let opened = std::cell::Cell::new(0);
+        // Like the real store, this refuses a second owner.
+        let open = |path: &Path| {
+            shared(&folders, path, || {
+                let mut owner = owner.lock().unwrap();
+                if path.starts_with(&first) && owner.strong_count() > 0 {
+                    return Err(LabError::Filters);
+                }
+                opened.set(opened.get() + 1);
+                let value = Arc::new(opened.get());
+                if path.starts_with(&first) {
+                    *owner = Arc::downgrade(&value);
+                }
+                Ok(value)
+            })
+        };
+        let one = open(&first).unwrap();
+        let two = open(&first.join("../a/.")).unwrap();
+        assert!(Arc::ptr_eq(&one, &two));
+        assert!(!Arc::ptr_eq(&one, &open(&other).unwrap()));
+        drop(one);
+        assert!(Arc::ptr_eq(&two, &open(&first).unwrap()));
+        drop(two);
+        assert_eq!(*open(&first).unwrap(), 3);
+        // A failure leaves nothing behind that blocks the next attempt.
+        let folder = dir.path().join("c");
+        assert!(shared(&folders, &folder, || Err(LabError::Filters)).is_err());
+        assert_eq!(*open(&folder).unwrap(), 4);
     }
 
     #[test]

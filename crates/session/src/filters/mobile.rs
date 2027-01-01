@@ -2,14 +2,14 @@
 //! started with: a new one is only put in place by `prepare`, and by the
 //! check of a main document. Without a policy every request is refused.
 use super::{
-    FilterPreview, GeckoRules, MobileDocument, MobileVerdict, Overlay, RuleFile, lists, rule_text,
-    switch,
+    FilterPreview, GeckoRules, Lists, MobileDocument, MobileVerdict, Overlay, RuleFile, lists,
+    rule_text, switch,
 };
 use crate::{LabError, Session};
 use mellow_blocking::{
     Base, Document, Flavor, Kind, Library, Policy, Query, Target, Trust, Verdict, page_scripts,
 };
-use mellow_filters::{Manager, Ready};
+use mellow_filters::Ready;
 use mellow_model::Id;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -38,7 +38,7 @@ struct Active {
 #[derive(uniffi::Object)]
 pub struct MobileFilters {
     session: Arc<Session>,
-    manager: Arc<Manager>,
+    lists: Arc<Lists>,
     library: PathBuf,
     /// WebKit on iOS. Otherwise Android WebView, a mobile Chromium.
     ios: bool,
@@ -94,6 +94,7 @@ impl MobileFilters {
         // A damaged file gives way to the one before it, then the shipped one.
         for _ in 0..3 {
             let ready = self
+                .lists
                 .manager
                 .current(target)
                 .map_err(|_| LabError::Filters)?;
@@ -115,7 +116,7 @@ impl MobileFilters {
                 .and_then(|(sha, bytes)| Base::open(bytes, sha).ok());
             match opened {
                 Some(base) => return Ok((ready.sha256, base)),
-                None => self.manager.refuse(target, &ready.sha256),
+                None => self.lists.manager.refuse(target, &ready.sha256),
             }
         }
         Err(LabError::Filters)
@@ -124,6 +125,7 @@ impl MobileFilters {
     fn replace(&self, space: &str) -> Result<(), LabError> {
         let overlay = self.session.filter_overlay(space)?;
         let id = self.session.filter_space(space)?;
+        self.choose()?;
         let (sha, base) = self.load(self.target(if self.ios {
             Flavor::WebKit
         } else {
@@ -169,6 +171,12 @@ impl MobileFilters {
                 documents: VecDeque::new(),
             },
         );
+        Ok(())
+    }
+
+    /// Another session of this app may have chosen other lists meanwhile.
+    fn choose(&self) -> Result<(), LabError> {
+        self.lists.select(self.session.filter_selection()?);
         Ok(())
     }
 
@@ -223,19 +231,18 @@ impl MobileFilters {
         ios: bool,
     ) -> Result<Arc<Self>, LabError> {
         let shipped = Path::new(&shipped);
-        let manager = match session.list_manager() {
-            Some(manager) => manager,
+        let lists = match session.list_store() {
+            Some(lists) => lists,
             None if session.is_isolated() => return Err(LabError::Filters),
             None => {
-                let manager = Manager::open(Path::new(&data), &shipped.join("lists"))
-                    .map_err(|_| LabError::Filters)?;
-                session.attach_filter_lists(manager.clone())?;
-                manager
+                let lists = Lists::open(Path::new(&data), &shipped.join("lists"))?;
+                session.attach_lists(lists.clone())?;
+                lists
             }
         };
         Ok(Arc::new(Self {
             session,
-            manager,
+            lists,
             library: shipped.join("ublock").join("library.json"),
             ios,
         }))
@@ -347,11 +354,13 @@ impl MobileFilters {
     /// Return the current immutable base and a private in-memory overlay for GeckoView.
     pub fn gecko_rules(&self, space: String) -> Result<GeckoRules, LabError> {
         let overlay = self.session.filter_overlay(&space)?;
+        self.choose()?;
         let Ready {
             generation,
             sha256,
             path,
-        } = (self.manager.current(self.target(Flavor::Gecko))).map_err(|_| LabError::Filters)?;
+        } = (self.lists.manager.current(self.target(Flavor::Gecko)))
+            .map_err(|_| LabError::Filters)?;
         Ok(GeckoRules {
             generation,
             sha256,
@@ -360,10 +369,21 @@ impl MobileFilters {
         })
     }
 
+    /// The file from `gecko_rules` did not match its checksum. The next call
+    /// returns the one before it, and in the end the shipped one.
+    pub fn refuse_gecko(&self, sha256: String) {
+        if digest(&sha256).is_some() {
+            let target = self.target(Flavor::Gecko);
+            self.lists.manager.refuse(target, &sha256);
+        }
+    }
+
     /// JSON files for WKContentRuleListStore. Private rules stay outside the shared folder.
     pub fn webkit_files(&self, space: String) -> Result<Vec<RuleFile>, LabError> {
         self.session.filter_space(&space)?;
+        self.choose()?;
         let files = self
+            .lists
             .manager
             .webkit(self.target(Flavor::WebKit), &self.shared_rules()?)
             .map_err(|_| LabError::Filters)?;
@@ -389,12 +409,12 @@ impl MobileFilters {
 
     /// Request a refresh. Explicit updates can override metering.
     pub fn update(&self, force: bool) {
-        self.manager.update(force);
+        self.lists.manager.update(force);
     }
 
     /// Report connectivity and metering changes to the shared manager.
     pub fn network(&self, metered: bool, online: bool) {
-        self.manager.network(metered, online);
+        self.lists.manager.network(metered, online);
     }
 
     /// Blocks. Call off the main thread.
@@ -408,7 +428,7 @@ impl MobileFilters {
         lists::preview(
             self.session
                 ._runtime
-                .block_on(self.manager.preview(url.trim(), trust)),
+                .block_on(self.lists.manager.preview(url.trim(), trust)),
         )
     }
 }

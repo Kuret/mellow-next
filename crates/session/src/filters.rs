@@ -12,6 +12,7 @@ mod site;
 mod tests;
 use crate::{LabError, Session, navigation::space_id};
 pub use capabilities::*;
+pub(crate) use lists::Lists;
 use mellow_address::filtering::{Overlay, SiteRule};
 use mellow_blocking::{Summary, Trust};
 use mellow_model::{Command, FilterEdit, Filters, HOME, Id, Model};

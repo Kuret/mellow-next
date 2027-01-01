@@ -41,8 +41,8 @@ pub(crate) struct Directory {
     // it. Never retain protected titles or outlive the main vault.
     isolated_labels: BTreeMap<Id, String>,
     pending: Option<Id>,
-    /// One list store per data folder, shared with the child Spaces.
-    pub(crate) lists: Option<Arc<mellow_filters::Manager>>,
+    /// The list store, shared with the child Spaces.
+    pub(crate) lists: Option<Arc<crate::filters::Lists>>,
 }
 
 impl Directory {
