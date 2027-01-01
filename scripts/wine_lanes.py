@@ -55,6 +55,22 @@ def record(line, previous, results):
     return previous
 
 
+def warm(base, prefix, test, output, memory):
+    """Start Gecko in the prefix before anything copies it. Its first start in a
+    new prefix can crash in Wine. The next one must succeed."""
+    starts = []
+    for number in (1, 2):
+        log = output / f"warm-{number}.log"
+        start = time.monotonic()
+        code, _ = execute([*base, "--warm", prefix, "--exact", test], log, memory)
+        starts.append(dict(passed=not code, seconds=round(time.monotonic() - start, 2),
+                           crash=b"c0000005" in log.read_bytes().lower(), log=str(log)))
+    print("Gecko warm-up:", json.dumps(starts), flush=True)
+    if not starts[-1]["passed"]:
+        raise RuntimeError(f"Gecko does not start in a warm Wine prefix. See {log}")
+    return starts
+
+
 def run(archive, binary, count, output, state, spec):
     output.mkdir(parents=True, exist_ok=True)
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -71,6 +87,7 @@ def run_locked(archive, binary, count, output, state, spec):
         key = hashlib.file_digest(stream, "sha256")
     key.update(SCRIPT.read_bytes())
     key.update(sp.check_output(["wine", "--version"]))
+    key.update(spec["warm"].encode())
     template = state / key.hexdigest()
     base = [sys.executable, "-B", SCRIPT, archive, "--binary", binary]
     if not template.exists():
@@ -78,8 +95,11 @@ def run_locked(archive, binary, count, output, state, spec):
             code, _ = execute([*base, "--prepare", stage], output / "prepare.log", memory)
             if code:
                 raise RuntimeError(f"Wine setup failed. See {output}/prepare.log")
+            starts = warm(base, stage, spec["warm"], output, memory)
+            (Path(stage) / "warm.json").write_text(json.dumps(starts))
             (Path(stage) / "home-path").write_text(str(Path(stage).resolve() / "home"))
             Path(stage).rename(template)
+    starts = json.loads((template / "warm.json").read_text())
     base += ["--template", template]
     listing = output / "list.log"
     code, _ = execute([*base, "--list-tests"], listing, memory)
@@ -142,7 +162,7 @@ def run_locked(archive, binary, count, output, state, spec):
     else:
         failed.extend(name for info, _ in parallel for name in info["failed"])
     timing.write_text(json.dumps({**previous, "times": timings}, indent=2))
-    summary = dict(tests=len(names), failed=failed, flaky=flaky, attempts=attempts)
+    summary = dict(tests=len(names), failed=failed, flaky=flaky, attempts=attempts, warm=starts)
     (output / "lanes.json").write_text(json.dumps(summary, indent=2))
     print("Windows tests:", len(names), "failed:", failed, "flaky:", flaky)
     return int(bool(failed or flaky))

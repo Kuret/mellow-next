@@ -131,12 +131,18 @@ class Verification(unittest.TestCase):
             self.assertTrue(spec["inputs"])
 
     def test_parallel_failure_cannot_turn_green(self):
+        cold, warmed = "warm-1", []
+
         def fake(cmd, log, memory):
             if "--list-tests" in cmd:
                 log.write_text("a: test\nb: test\n")
                 return 0, 1
             if "--prepare" in cmd:
                 return 0, 1
+            if "--warm" in cmd:
+                warmed.append(cmd[-1])
+                log.write_text("code c0000005" if log.stem == cold else "")
+                return int(log.stem == cold), 1
             name = cmd[-1]
             fail = name == "a" and log.stem.startswith("lane-")
             Path(cmd[cmd.index("--report") + 1]).write_text(
@@ -149,12 +155,21 @@ class Verification(unittest.TestCase):
             root = Path(work)
             archive = root / "win.zip"
             archive.write_bytes(b"example")
-            spec = dict(memory=10, minimum=2, serial=[])
+            spec = dict(memory=10, minimum=2, serial=[], warm="g")
             self.assertEqual(wine_lanes.run(archive, "test", 2, root, root / "state", spec), 1)
             result = json.loads((root / "lanes.json").read_text())
             self.assertEqual(result["flaky"], ["a"])
             self.assertEqual(result["attempts"][0]["failed"], ["a"])
             self.assertEqual(result["attempts"][-1]["lane"], "retry-1")
+            self.assertEqual([(x["passed"], x["crash"]) for x in result["warm"]],
+                             [(False, True), (True, False)])
+            # A prepared prefix stays warm. One that never starts Gecko is not kept.
+            wine_lanes.run(archive, "test", 2, root, root / "state", spec)
+            self.assertEqual(warmed, ["g", "g"])
+            cold = "warm-2"
+            archive.write_bytes(b"other")
+            with self.assertRaisesRegex(RuntimeError, "warm Wine prefix"):
+                wine_lanes.run(archive, "test", 2, root, root / "state", spec)
 
 
 class Cooperation(unittest.TestCase):

@@ -42,7 +42,7 @@ Logs, timings, `summary.json` and `summary.md` go under `~/.local/state/mellow/c
 
 Independent window checks use two jobs by default. Set `--jobs 1` for a serial run. The runner reserves 12 GiB, shares `/var/tmp/mellow-heavy.lock` with other builds and limits each job in a systemd user scope where available. Without scopes it checks available memory before each job.
 
-The Windows host suite uses two lanes by default, each with a private display and Wine prefix. A new ZIP or Wine version rebuilds the template. The runner balances lanes by previous test times and runs focus and timing checks alone. Use `--lanes 1` to run serially. `--lanes 3` requires measured peaks from two lanes and 20% headroom above the projected peak. A parallel failure gets one retry alone. Both attempts stay in the logs.
+The Windows host suite uses two lanes by default, each with a private display and Wine prefix. A new ZIP or Wine version rebuilds the template. Before the runner copies the template, it starts Gecko there twice, because the first start in a new prefix can crash in Wine. The second start must succeed. `warm-1.log` and `warm-2.log` include Wine’s errors. `lanes.json` lists both starts under `warm`. The runner balances lanes by previous test times and runs focus and timing checks alone. Use `--lanes 1` to run serially. `--lanes 3` requires measured peaks from two lanes and 20% headroom above the projected peak. A parallel failure gets one retry alone. Both attempts stay in the logs.
 
 ### Collect release evidence
 

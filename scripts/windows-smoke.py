@@ -136,7 +136,7 @@ def run(
     lane=None,
 ):
     home = directory / "home"
-    home.mkdir(mode=0o700, exist_ok=x11)
+    home.mkdir(mode=0o700, exist_ok=x11 or bool(lane and lane.warm))
     prefix = directory / "wine"
     env = {
         "HOME": str(home),
@@ -145,7 +145,8 @@ def run(
         "PATH": os.environ["PATH"],
         "TMPDIR": str(directory),
         "WINEPREFIX": str(prefix),
-        "WINEDEBUG": "-all",
+        # A crash in the warm-up must leave its exception in the log.
+        "WINEDEBUG": "fixme-all,err+all" if lane and lane.warm else "-all",
         "WINEDLLOVERRIDES": "mscoree,mshtml=",
         "LIBGL_ALWAYS_SOFTWARE": "1",
         "MELLOW_TEST_NATIVE_INSPECTOR": "1",
@@ -173,7 +174,7 @@ def run(
         folder = prefix / "drive_c/Mellow"
         if lane and lane.template:
             wine_lanes.clone(lane.template, directory)
-        else:
+        elif not (lane and lane.warm):
             sp.run(["wineboot", "--init"], env=env, check=True, timeout=100)
             sp.run(["wineserver", "-w"], env=env, check=True, timeout=60)
             extract(archive, folder, compositor)
@@ -266,7 +267,7 @@ if __name__ == "__main__":
     parser.add_argument("--state", type=Path, default=disk() / f"mellow-wine-{os.getuid()}")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--binary", type=Path)
-    for option in ("prepare", "template", "report"):
+    for option in ("prepare", "warm", "template", "report"):
         parser.add_argument("--" + option, type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--exact", nargs="+", help=argparse.SUPPRESS)
     parser.add_argument("--list-tests", action="store_true", help=argparse.SUPPRESS)
@@ -294,7 +295,7 @@ if __name__ == "__main__":
         output = args.output or Path(tempfile.mkdtemp(dir=disk(), prefix="mellow-results-"))
         raise SystemExit(wine_lanes.run(args.archive, binary, args.lanes, output, args.state, spec))
     with tempfile.TemporaryDirectory(dir=disk(), prefix="mw-") as work:
-        root = (args.prepare or Path(work)).resolve()
+        root = (args.prepare or args.warm or Path(work)).resolve()
         with headless_display(root, 1280, 800) as start:
             if args.x11:
                 from x11_test import start_x

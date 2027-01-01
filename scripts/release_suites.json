@@ -522,6 +522,7 @@
       "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web"},
       "report": "lanes",
       "tier": "release",
+      "warm": "gecko_narrow",
       "minimum": 193,
       "seconds": 1869,
       "serial": ["pace::", "sign_in::", "focus", "scrollbar", "receipt", "timing", "stalled_restart", "form_check", "post_redirect"],
