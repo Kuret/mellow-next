@@ -219,7 +219,7 @@ struct FilterListsView: View {
       Text("Only in this Space")
     } footer: {
       Text(
-        "In WebKit, an exception rule here can’t undo a block from a list. To open a site without blocking, turn blocking off for that site."
+        "In WebKit, a rule in this Space can’t allow something that a list blocks. To open a site without blocking, turn blocking off for that site."
       )
     }
   }
@@ -396,9 +396,9 @@ private struct AddFilterList: View {
           count("Network rules", found.network)
           count("Cosmetic rules", found.cosmetic)
           count("Scriptlet rules", found.scriptlets)
-          if found.needsTrust > 0 { count("Rules that need trust", found.needsTrust) }
+          if found.needsTrust > 0 { count("Rules that need a trusted list", found.needsTrust) }
           if found.unsupported > 0 { count("Unsupported rules", found.unsupported) }
-          DisclosureGroup("First rules") {
+          DisclosureGroup("First rules in this list") {
             ForEach(Array(found.sample.enumerated()), id: \.offset) { _, rule in
               Text(verbatim: rule).font(.caption.monospaced()).lineLimit(2)
             }
@@ -434,7 +434,7 @@ struct StoppedPage: View {
     ContentUnavailableView {
       Label("Dangerous page stopped", systemImage: "exclamationmark.shield")
     } description: {
-      Text("A list names \(host) as harmful. Mellow Next didn’t open it.")
+      Text("A list marks \(host) as dangerous. Mellow Next didn’t open it.")
       Text(verbatim: address).lineLimit(4).textSelection(.enabled)
     } actions: {
       Button("Go back", action: close).buttonStyle(.borderedProminent)
@@ -445,7 +445,7 @@ struct StoppedPage: View {
           Button("Open once", role: .destructive) { page.driver?.openStopped(address) }
           Button("Cancel", role: .cancel) {}
         } message: {
-          Text("It may try to harm this device or steal your details.")
+          Text("It may try to harm this device or steal your information.")
         }
     }
   }
