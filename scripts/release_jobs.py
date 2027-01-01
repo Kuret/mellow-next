@@ -90,7 +90,7 @@ def execute(command, log, gib, env=None, timeout=3600, coordinator=False):
     unit = "mellow-check-" + uuid.uuid4().hex + ".scope"
     # The coordinator waits for its own per-lane scopes and handles SIGTERM.
     limit = not coordinator and scopes()
-    with tempfile.TemporaryDirectory(dir=disk(), prefix="mc-") as work, log.open("w") as out:
+    with tempfile.TemporaryDirectory(dir=disk(), prefix="") as work, log.open("w") as out:
         peak = Path(work) / "peak"
         if limit:
             command = [
