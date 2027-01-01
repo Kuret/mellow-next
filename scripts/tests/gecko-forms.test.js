@@ -344,3 +344,22 @@ test("a filled text field cannot send its value through ordinary selection event
   send("FormStop");
   assert.equal(actor.selection(), "");
 });
+
+test("one socket read separates ordinary controls from opaque private bytes", () => {
+  const events = [];
+  const write = connection(false, command => {
+    if (command.privateForms) {
+      command.privateForms((header, bytes) =>
+        events.push([Object.keys(header)[0], bytes.length]));
+    } else events.push(structuredClone(command));
+  });
+  const control = Buffer.from('{"Web":{"Focus":true}}\n');
+  const bytes = Buffer.concat([
+    control, packet(0, watch), packet(0, prepare),
+    packet(0, fill, "\n{}\n"), Buffer.from('"Close"\n'),
+  ]);
+  write(bytes);
+  assert.deepEqual(events, [
+    { Web: { Focus: true } }, ["Watch", 0], ["Prepare", 0], ["Fill", 4], "Close",
+  ]);
+});
