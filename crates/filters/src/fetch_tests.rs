@@ -312,6 +312,44 @@ async fn an_unchanged_list_is_not_sent_again() {
     assert_eq!(again, Ok(Fetched::Unchanged));
 }
 
+/// An ETag can be a name for one browser. We chose the hosts in the
+/// catalogue, and nobody chose the host of the owner's own list for us.
+#[tokio::test]
+async fn only_catalogue_hosts_get_a_validator() {
+    let server = Server::start().await;
+    let url = server.url("lists.test", "/list.txt");
+    let tagged = |text: &str| {
+        Reply::text(text)
+            .header("ETag", "\"browser-7\"")
+            .header("Last-Modified", "Fri, 01 Jan 2027 00:00:00 GMT")
+    };
+    server.set("/list.txt", tagged("||ad.test^\n!#include part.txt\n"));
+    server.set("/part.txt", tagged("||part.test^\n"));
+    for origin in [Origin::Catalog, Origin::Owner] {
+        let Ok(Fetched::New(first)) = fetch_from(&url, origin, &Parts::new()).await else {
+            panic!("no list")
+        };
+        let before = server.seen().len();
+        let mut known = first.parts;
+        if origin == Origin::Owner {
+            assert!(known.values().all(|part| part.etag.is_none()), "kept a tag");
+            // Saved by an earlier version, or while the list was ours.
+            for part in known.values_mut() {
+                part.etag = Some("\"browser-7\"".into());
+            }
+        }
+        let again = fetch_from(&url, origin, &known).await;
+        assert_eq!(again, Ok(Fetched::Unchanged), "{origin:?}");
+        let seen = server.seen().split_off(before);
+        assert_eq!(seen.len(), 2);
+        for request in seen {
+            let sent = request.header("if-none-match").is_some();
+            assert_eq!(sent, origin == Origin::Catalog, "{}", request.path);
+            assert_eq!(request.header("if-modified-since"), None);
+        }
+    }
+}
+
 #[test]
 fn accepts_only_https_addresses() {
     for bad in [

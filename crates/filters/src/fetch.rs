@@ -53,9 +53,12 @@ pub(crate) enum Fetched {
 /// Who chose the address.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Origin {
-    /// Our catalogue. Its hosts are public, whatever DNS says.
+    /// Our catalogue. Its hosts are public, whatever DNS says, and we chose
+    /// them, so they may see which version of a list we have.
     Catalog,
-    /// The owner, who may keep a list on their own network.
+    /// The owner, who may keep a list on their own network. An ETag can be
+    /// unique to one browser. Nobody vetted this host, so it never gets one
+    /// back: every request fetches the whole text, and we compare it here.
     Owner,
 }
 
@@ -242,6 +245,7 @@ impl Fetcher {
             public: self.client(true).map_err(|_| FetchError::Offline)?,
             any: self.client(false).map_err(|_| FetchError::Offline)?,
             public_only: origin == Origin::Catalog,
+            validators: origin == Origin::Catalog,
             known,
             parts: Parts::new(),
             changed: false,
@@ -330,6 +334,8 @@ struct Visit<'a> {
     any: Client,
     /// Once one public host took part, no private one may follow.
     public_only: bool,
+    /// Send ETags back, and keep new ones.
+    validators: bool,
     known: &'a Parts,
     parts: Parts,
     changed: bool,
@@ -338,11 +344,10 @@ struct Visit<'a> {
 impl Visit<'_> {
     async fn part(&mut self, url: &Url) -> Result<(), FetchError> {
         let known = self.known.get(url.as_str());
-        let part = match self
-            .get(url, known.and_then(|part| part.etag.as_deref()))
-            .await?
-        {
-            Some(part) => {
+        let etag = known.and_then(|part| part.etag.as_deref());
+        let part = match self.get(url, etag.filter(|_| self.validators)).await? {
+            Some(mut part) => {
+                part.etag = part.etag.filter(|_| self.validators);
                 self.changed |= known.is_none_or(|known| known.text != part.text);
                 part
             }

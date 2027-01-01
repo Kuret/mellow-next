@@ -1179,3 +1179,50 @@ async fn old_formats_and_unused_engines_give_their_space_back() {
     assert_eq!(rig.names("rules"), [format!("{}.rules", again.sha256)]);
     assert_eq!(manager.current(CHROMIUM).unwrap(), again);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unchanged_custom_list_is_compared_here() {
+    let rig = Rig::new().await;
+    let manager = rig.open();
+    let id = Id::from_u128(11);
+    let source = ListSource {
+        url: rig.server.url("lists.test", "/mine.txt"),
+        title: "Mine".into(),
+        trusted: false,
+        on: true,
+    };
+    let list = |name: &str| Reply::text(rules(name, 10)).header("ETag", "\"browser-7\"");
+    rig.server.set("/mine.txt", list("mine"));
+    manager.select(Selection {
+        sources: vec![(id, source)],
+        ..select(&["main"])
+    });
+    manager.current(CHROMIUM).unwrap();
+    manager.refresh();
+    let first = manager.current(CHROMIUM).unwrap();
+    assert!(manager.text(CHROMIUM).contains("||mine9.test^"));
+    let compiled = || {
+        let state: State = manager.inner.store.load(STATE);
+        state.compiled["chromium"].at
+    };
+    let before = compiled();
+    let saved = fs::read_to_string(rig.file("state.json")).unwrap();
+    assert!(!saved.contains("browser-7"), "{saved}");
+
+    rig.server.take();
+    rig.later(HOUR);
+    let start = rig.server.seen().len();
+    manager.refresh();
+    let seen = rig.server.seen().split_off(start);
+    let mine = seen.iter().find(|seen| seen.path == "/mine.txt").unwrap();
+    assert_eq!(mine.header("if-none-match"), None);
+    // Sent in full, found equal, and nothing was compiled for it.
+    assert_eq!(manager.one(&id.to_string()).updated, Some(START + HOUR));
+    assert_eq!(manager.current(CHROMIUM).unwrap(), first);
+    assert_eq!(compiled(), before);
+
+    rig.server.set("/mine.txt", list("changed"));
+    manager.refresh();
+    assert!(manager.text(CHROMIUM).contains("||changed9.test^"));
+    assert_eq!(compiled(), START + HOUR);
+}
