@@ -322,7 +322,7 @@ fn hints_reject_stale_refreshes_corruption_and_oversize_payloads() {
 fn peer_rename_and_policy_changes_revoke_local_bindings_and_retire_files() {
     use crate::peers::{paired, wait_for};
     let dir = tempdir().unwrap();
-    let (_runtime, task, a, b) = paired(dir.path());
+    let (runtime, task, a, b) = paired(dir.path());
     drop((a, b));
     let managed = |name| {
         Arc::new(
@@ -375,11 +375,15 @@ fn peer_rename_and_policy_changes_revoke_local_bindings_and_retire_files() {
         !path.exists() && mobile.policy(String::new()).reason == PasswordReason::Disabled
     });
     assert!(peer.password_hint_key("", id).is_err());
+    // Windows locks parts of the SQLite shared-memory files while either
+    // peer or the relay is live. Close all three before scanning every file.
+    drop((mobile, owner, peer));
+    task.abort();
+    drop(runtime);
     crate::protected::tests::scan_for(
         dir.path(),
         &["SyntheticPeerSelector", "synthetic-peer-bytes"],
     );
-    task.abort();
 }
 
 #[test]
