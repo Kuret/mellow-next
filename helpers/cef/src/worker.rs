@@ -97,7 +97,7 @@ struct State {
     field: Mutex<sign_in::Field>,
     forms: Mutex<forms::Session>,
     // OSR selection notifications carry no document or field identity.
-    // Once a private fill starts, even a later history restore or a focus
+    // Once a private fill or a watch for submissions starts, even a later history restore or a focus
     // change cannot make these unlabelled notifications safe to forward.
     private_selection: AtomicBool,
     selection_revision: AtomicI32,
@@ -580,6 +580,9 @@ wrap_load_handler! {
                 back: back != 0,
                 forward: forward != 0,
             });
+            if running != 0 {
+                self.state.forms.lock().unwrap().interrupted(&self.state);
+            }
         }
         fn on_load_error(
             &self,

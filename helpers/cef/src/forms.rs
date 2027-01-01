@@ -7,13 +7,15 @@ use super::{
     *,
 };
 use mellow_surface::forms::{
-    self, Capabilities, Command, Document, Event, Form, Reason, Role, Target, Values,
+    self, Capabilities, Command, Document, Event, FieldBox, Form, Reason, Role, Target, Values,
 };
 use serde_json::{Value as Json, json};
 use std::num::NonZeroU32;
 
 const WORLD: &str = "MellowSignIn";
 const LIMIT: Duration = Duration::from_secs(60);
+/// A field that moves with every frame needs no more questions than this.
+const PACE: Duration = Duration::from_millis(16);
 
 // The isolated closure retains a prepared target, never a value. Even a
 // navigation or focus change inside a synchronous input handler revokes it.
@@ -23,7 +25,10 @@ const INSTALL: &str = r#"
 if (Object.hasOwn(globalThis, "mellowSession")) mellowSession.stop();
 const api = mellowForms(document);
 const send = mellowPrivate;
-let report, waiting, choice, started = false, alive = true;
+let waiting, choice, started = false, alive = true;
+// The latest report and the place of its focused field. Only the newest of
+// each waits for the browser process.
+let report = null, place = null, fresh = false, moved = false;
 const listeners = new AbortController();
 const cancel = () => { choice = null; };
 const stop = () => {
@@ -34,20 +39,37 @@ const stop = () => {
     if (waiting) waiting(null);
     waiting = null;
 };
+function next() {
+    const data = {report:fresh ? report : null, field:moved ? place : null};
+    fresh = moved = false;
+    return data;
+}
+function deliver() {
+    if (!waiting) return;
+    const answer = waiting;
+    waiting = null;
+    answer(next());
+}
 function start() {
     started = true;
     const options = {capture:true, signal:listeners.signal};
     addEventListener("pagehide", stop, options);
     addEventListener("blur", cancel, options);
     addEventListener("visibilitychange", cancel, options);
-    navigation.addEventListener("navigate", stop, options);
+    // A background watch outlives a new address in the same document.
+    navigation.addEventListener("navigate", background ? cancel : stop, options);
     api.watch(data => {
-        if (waiting) {
-            waiting(data);
-            waiting = null;
-        } else {
-            report = data;
-        }
+        report = data;
+        place = null;
+        fresh = true;
+        moved = false;
+        deliver();
+    }, data => {
+        // A place never travels ahead of the report that names its field.
+        if (!report || data.revision !== report.revision) return;
+        place = data;
+        moved = true;
+        deliver();
     });
 }
 function current(target) {
@@ -81,10 +103,16 @@ return globalThis.mellowSession = {
     read() {
         if (!alive) return null;
         if (!started) start();
-        if (!report) return new Promise(resolve => { waiting = resolve; });
-        const data = report;
-        report = null;
-        return data;
+        if (fresh || moved) return next();
+        return new Promise(resolve => { waiting = resolve; });
+    },
+    // The browser forgot what it knew about this same document. Say it again
+    // without another scan, which would use up the scanner's budget.
+    resume() {
+        if (!alive || !report) return;
+        fresh = true;
+        moved = !!place;
+        deliver();
     },
     prepare(ticket, target) {
         cancel();
@@ -114,6 +142,9 @@ pub(super) struct Session {
     // Chromium can reuse a world across panel openings. Keep only the
     // engine identity and require a fresh handle from each installation.
     context: Option<World>,
+    // The shell dropped the capabilities and the report of a background
+    // watch, because the page started to load or changed its address.
+    renew: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -121,6 +152,24 @@ struct Watch {
     generation: u64,
     forms: bool,
     submits: bool,
+    /// Started for forms and submissions together. It follows the page for
+    /// as long as the shell wants, so it has to outlive a new address.
+    background: bool,
+}
+
+impl Watch {
+    /// A new address in the same document ends only a watch for one choice.
+    fn stays(&self) -> bool {
+        self.background || !self.forms
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            fill: self.forms,
+            submits: self.submits,
+            ..Default::default()
+        }
+    }
 }
 
 struct World {
@@ -135,10 +184,12 @@ struct Page {
     object: Option<String>,
     setup: Option<(i32, Setup)>,
     read: Option<i32>,
+    asked: Option<Instant>,
     report: Option<(u64, Vec<Form>)>,
     pending: Option<Choice>,
     offer: Option<Offer>,
     submits: bool,
+    background: bool,
 }
 
 enum Setup {
@@ -184,6 +235,15 @@ fn origin(browser: &Browser, host: &BrowserHost) -> Option<String> {
         .then(|| url.origin().ascii_serialization())
 }
 
+impl State {
+    /// From here on the renderer decides which selections are page text.
+    /// Clear any copy the shell already has.
+    fn keep_selections_private(&self) {
+        self.private_selection.store(true, Ordering::Release);
+        self.emit(WebEvent::Selection(String::new()));
+    }
+}
+
 impl Session {
     pub fn leaving(&mut self) {
         self.page = None;
@@ -191,10 +251,34 @@ impl Session {
 
     /// Another document replaced the page. Submissions are watched only in
     /// the document that the shell chose. It has to ask again for this one.
+    /// A background watch keeps reporting forms until then, and says so.
     pub fn committed(&mut self) {
         self.leaving();
-        if self.watch.is_some_and(|watch| !watch.forms) {
-            self.watch = None;
+        match &mut self.watch {
+            Some(watch) if !watch.forms => self.watch = None,
+            Some(watch) if watch.background => {
+                watch.submits = false;
+                self.renew = true;
+            }
+            _ => {}
+        }
+    }
+
+    /// The page started to load, or has a new address in the same document.
+    /// The shell forgets its report and any choice either way. A submitted
+    /// login stays with its document.
+    pub fn interrupted(&mut self, state: &State) {
+        if !self.watch.is_some_and(|watch| watch.background) {
+            return;
+        }
+        self.renew = true;
+        if let Some(page) = &mut self.page {
+            page.report = None;
+            let sent = page
+                .pending
+                .as_ref()
+                .is_some_and(|choice| matches!(choice.step, Step::Sent(_)));
+            page.refuse(state, if sent { Reason::Partial } else { Reason::Stale });
         }
     }
 
@@ -246,6 +330,7 @@ impl Session {
 
     pub fn stop(&mut self, host: &BrowserHost) {
         self.watch = None;
+        self.renew = false;
         if let Some(page) = self.page.take() {
             let _guard = Observing::new();
             if let Some(object) = page.object {
@@ -303,10 +388,12 @@ impl Session {
                 object: None,
                 setup: Some((call(host, "", "Page.getFrameTree", json!({})), Setup::Tree)),
                 read: None,
+                asked: None,
                 report: None,
                 pending: None,
                 offer: None,
                 submits: watch.submits,
+                background: watch.background,
             });
             return;
         }
@@ -318,17 +405,25 @@ impl Session {
         {
             page.refuse(state, Reason::Stale);
         }
+        if self.renew && origin(browser, host).as_ref() == Some(&page.document.origin) {
+            self.renew = false;
+            state.output.form(Event::Capabilities(watch.capabilities()));
+            if let Some(object) = &page.object {
+                call(
+                    host,
+                    "",
+                    "Runtime.callFunctionOn",
+                    json!({"objectId":object,"functionDeclaration":"function(){this.resume()}","silent":true}),
+                );
+            }
+        }
         if let Some(offer) = &mut page.offer {
             if offer.expired(Instant::now()) {
                 page.discard(state, host);
             } else if origin(browser, host).as_ref() == Some(&page.document.origin) && offer.ask() {
                 // A new address in the same document looks like the start of
                 // a navigation to the shell. This document is still here.
-                state.output.form(Event::Capabilities(Capabilities {
-                    fill: watch.forms,
-                    submits: true,
-                    ..Default::default()
-                }));
+                state.output.form(Event::Capabilities(watch.capabilities()));
                 state.output.form(Event::Submitted {
                     ticket: offer.ticket,
                     source: offer.source.clone(),
@@ -338,8 +433,10 @@ impl Session {
         if watch.forms
             && let Some(object) = &page.object
             && page.read.is_none()
+            && page.asked.is_none_or(|at| at.elapsed() >= PACE)
         {
             // Await the next coalesced change. Idle documents cause no calls.
+            page.asked = Some(Instant::now());
             page.read = Some(call(
                 host,
                 "",
@@ -399,9 +496,8 @@ impl Session {
             {
                 // A site often changes its address once a sign-in succeeds.
                 // The document and the submitted login stay the same.
-                if message["method"] == "Page.navigatedWithinDocument"
-                    && self.watch.is_some_and(|watch| !watch.forms)
-                {
+                if same_document(message) && self.watch.is_some_and(|watch| watch.stays()) {
+                    self.interrupted(state);
                     return;
                 }
                 self.leaving();
@@ -433,12 +529,14 @@ impl Session {
         let result = &message["result"]["result"]["value"];
         if page.read == Some(id) {
             page.read = None;
-            if message.get("error").is_some()
-                || message["result"].get("exceptionDetails").is_some()
-                || result.is_null()
+            if message.get("error").is_some() || message["result"].get("exceptionDetails").is_some()
             {
                 self.stop(host);
-            } else {
+            } else if result.is_null() {
+                // The page left this installation. The news of its new
+                // address or document can arrive after this answer.
+                self.leaving();
+            } else if !self.renew {
                 page.publish(state, result);
             }
             return;
@@ -481,6 +579,32 @@ impl Session {
     }
 }
 
+/// A navigation that keeps the document, such as pushState or a fragment.
+fn same_document(message: &Json) -> bool {
+    message["method"] == "Page.navigatedWithinDocument"
+        || message["method"] == "Page.frameStartedNavigating"
+            && ["sameDocument", "historySameDocument"]
+                .iter()
+                .any(|kind| message["params"]["navigationType"] == *kind)
+}
+
+/// The place of the one focused field of the latest report. The document
+/// comes from this process, never from the message.
+fn place(found: &Json, document: &Document, report: Option<&(u64, Vec<Form>)>) -> Option<FieldBox> {
+    let mut found = found.as_object()?.clone();
+    found.insert("document".into(), json!(document));
+    let found: FieldBox = serde_json::from_value(found.into()).ok()?;
+    let (revision, forms) = report?;
+    (found.valid()
+        && document.top_level()
+        && found.revision == *revision
+        && forms
+            .iter()
+            .filter_map(|form| form.focused)
+            .eq([found.field]))
+    .then_some(found)
+}
+
 fn top_frame<'a>(frame: &'a Json, origin: &str) -> Option<&'a str> {
     if frame["securityOrigin"] != origin
         || frame.get("parentId").is_some()
@@ -520,7 +644,7 @@ impl Page {
                     return None;
                 }
                 let expression = [
-                    "((page,origin,submits)=>{",
+                    "((page,origin,submits,background)=>{",
                     forms::script(),
                     INSTALL,
                     "})(",
@@ -529,6 +653,8 @@ impl Page {
                     &json!(self.document.origin).to_string(),
                     ",",
                     &self.submits.to_string(),
+                    ",",
+                    &self.background.to_string(),
                     ")",
                 ]
                 .concat();
@@ -553,7 +679,15 @@ impl Page {
         Some(())
     }
 
+    /// A report always goes before the place of its field.
     fn publish(&mut self, state: &State, result: &Json) {
+        self.publish_report(state, &result["report"]);
+        if let Some(found) = place(&result["field"], &self.document, self.report.as_ref()) {
+            state.output.form(Event::Field(found));
+        }
+    }
+
+    fn publish_report(&mut self, state: &State, result: &Json) {
         let (Some(revision), Some(overflow), Some(forms)) = (
             result["revision"].as_u64(),
             result["overflow"].as_bool(),
@@ -660,6 +794,11 @@ pub(super) fn dispatch(
             session.stop(host);
             if forms || submits {
                 let ready = !blocked && host.has_dev_tools() == 0;
+                if ready && submits {
+                    // The owner types a login while this watch is on, and a
+                    // selection in its field must not reach the shell.
+                    state.keep_selections_private();
+                }
                 state.output.form(Event::Capabilities(Capabilities {
                     fill: ready && forms,
                     submits: ready && submits,
@@ -670,6 +809,7 @@ pub(super) fn dispatch(
                         generation,
                         forms,
                         submits,
+                        background: forms && submits,
                     });
                 }
             }
@@ -785,8 +925,7 @@ pub(super) fn dispatch(
     drop(session);
     // An input listener can select a username synchronously, including
     // during a partial fill. Clear any old shell copy before entering JS.
-    state.private_selection.store(true, Ordering::Release);
-    state.emit(WebEvent::Selection(String::new()));
+    state.keep_selections_private();
     if host.execute_dev_tools_method(
         id,
         Some(&CefString::from("Runtime.callFunctionOn")),
@@ -872,5 +1011,105 @@ mod tests {
             changed[key] = value.into();
             assert!(top_frame(&changed, origin).is_none());
         }
+    }
+
+    fn document() -> Document {
+        Document {
+            generation: 7,
+            top: 3,
+            frame: 3,
+            frame_id: 0,
+            top_origin: "https://login.example.test".into(),
+            origin: "https://login.example.test".into(),
+        }
+    }
+
+    #[test]
+    fn a_place_needs_the_one_focused_field_of_the_latest_report() {
+        let form = |id, focused: Option<u64>| -> Form {
+            serde_json::from_value(json!({"id":id,"purpose":"Username","focused":focused,
+                "fields":[{"id":id+1,"role":"Username","min":null,"max":null,"patterned":false}]}))
+            .unwrap()
+        };
+        let found = json!({"revision":2,"field":5,"x":-8,"y":12,"width":240,"height":32,
+            "view_width":1280,"view_height":720});
+        let report = (2, vec![form(1, None), form(4, Some(5))]);
+        let read = |found: &Json| place(found, &document(), Some(&report));
+        let good = read(&found).unwrap();
+        assert_eq!((good.field, good.x), (5, -8));
+        assert_eq!(good.document, document());
+        for (key, value) in [
+            ("revision", json!(1)),
+            ("field", json!(2)),
+            ("width", json!(0)),
+            ("x", json!(0.5)),
+            ("view_width", json!(null)),
+            ("value", json!("fixture")),
+        ] {
+            let mut changed = found.clone();
+            changed[key] = value;
+            assert!(read(&changed).is_none());
+        }
+        // A document in the message is replaced.
+        let mut forged = found.clone();
+        forged["document"] = json!({"origin":"https://unrelated.test"});
+        assert_eq!(read(&forged).unwrap().document, document());
+        // Without forms, a focus or a report there is no place.
+        for forms in [
+            vec![],
+            vec![form(4, None)],
+            vec![form(4, Some(5)), form(7, Some(8))],
+        ] {
+            assert!(place(&found, &document(), Some(&(2, forms))).is_none());
+        }
+        assert!(place(&found, &document(), None).is_none());
+        assert!(read(&Json::Null).is_none());
+    }
+
+    #[test]
+    fn a_background_watch_outlives_an_address_but_not_its_consent_to_save() {
+        let watch = |forms, submits| Session {
+            watch: Some(Watch {
+                generation: 1,
+                forms,
+                submits,
+                background: forms && submits,
+            }),
+            ..Default::default()
+        };
+        let stays = |forms, submits| watch(forms, submits).watch.unwrap().stays();
+        assert!(stays(true, true) && stays(false, true) && !stays(true, false));
+
+        let mut both = watch(true, true);
+        both.committed();
+        let caps = both.watch.unwrap().capabilities();
+        assert!(both.renew && caps.fill && !caps.submits);
+        // The next address in the new document still keeps the watch.
+        assert!(both.watch.unwrap().stays());
+        let mut submits = watch(false, true);
+        submits.committed();
+        assert!(submits.watch.is_none());
+        let mut forms = watch(true, false);
+        forms.committed();
+        assert!(forms.watch.is_some() && !forms.renew);
+    }
+
+    #[test]
+    fn only_a_navigation_inside_the_document_keeps_it() {
+        let started = |kind: &str| json!({"method":"Page.frameStartedNavigating","params":{"navigationType":kind}});
+        assert!(same_document(
+            &json!({"method":"Page.navigatedWithinDocument"})
+        ));
+        assert!(same_document(&started("sameDocument")));
+        assert!(same_document(&started("historySameDocument")));
+        for kind in [
+            "differentDocument",
+            "historyDifferentDocument",
+            "reload",
+            "",
+        ] {
+            assert!(!same_document(&started(kind)));
+        }
+        assert!(!same_document(&json!({"method":"Page.frameDetached"})));
     }
 }
