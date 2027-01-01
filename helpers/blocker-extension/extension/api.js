@@ -18,7 +18,8 @@ this.mellow = class extends ExtensionAPI {
             resource,
           );
           if (!match) throw Error("resource");
-          const { ChannelWrapper, atob } = Cu.getGlobalForObject(extension);
+          const { ChannelWrapper, atob, URL } =
+            Cu.getGlobalForObject(extension);
           const wrapper = ChannelWrapper.getRegisteredChannel(
             request,
             extension.policy,
@@ -54,7 +55,11 @@ this.mellow = class extends ExtensionAPI {
           header("Content-Type", match[1]);
           header("Cache-Control", "no-store");
           const origin = wrapper.getRequestHeader("Origin");
-          if (origin) {
+          if (
+            origin &&
+            (origin === "null" || new URL(origin).origin === origin)
+          ) {
+            header("Vary", "Origin");
             header("Access-Control-Allow-Origin", origin);
             header("Access-Control-Allow-Credentials", "true");
           }

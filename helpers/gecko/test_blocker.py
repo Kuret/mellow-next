@@ -61,7 +61,8 @@ class Site(http.server.BaseHTTPRequestHandler):
                 async function load(credentials) {
                   const api = root + "/cross-api.js?" + credentials;
                   const get = fetch(api + "-fetch", {credentials})
-                    .then(r => r.ok && r.url === api + "-fetch" && r.text()).then(valid).catch(() => false);
+                    .then(r => r.ok && !r.redirected && r.type === "cors" &&
+                      r.url === api + "-fetch" && r.text()).then(valid).catch(() => false);
                   const xhr = new Promise(resolve => {
                     const x = new XMLHttpRequest();
                     x.open("GET", api + "-xhr");
@@ -80,8 +81,13 @@ class Site(http.server.BaseHTTPRequestHandler):
                   });
                   return Promise.all([get, xhr, script]);
                 }
-                Promise.all([load("omit"), load("include")]).then(results =>
-                  fetch("/done/cross/" + results.flat().map(Number).join("")));
+                Promise.all([load("omit"), load("include")]).then(results => {
+                  const entries = performance.getEntriesByType("resource")
+                    .filter(e => e.name.includes("cross-") || e.name.startsWith("moz-extension:"));
+                  const original = entries.every(e => e.name.startsWith(root + "/cross-"));
+                  fetch("/done/cross/" + results.flat().map(Number).join("") +
+                        "/" + entries.length + "/" + original);
+                });
                 </script>""")
         if self.path == "/default":
             self.wfile.write(
@@ -340,7 +346,7 @@ class Gecko(unittest.TestCase):
             self.wait("/done/cross/")
             paths = [path for path, *_ in self.site.requests]
             self.assertFalse(any(path.startswith("/cross-") for path in paths), paths)
-            self.assertIn("/done/cross/111111", paths)
+            self.assertIn("/done/cross/111111/6/true", paths)
 
     def test_query_document_start(self):
         rules = self.rules()
