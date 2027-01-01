@@ -5,6 +5,7 @@ switch (meta.action) {
     case "stop": state.stop(); return "Stopped";
     case "drop": state.drop(meta.offer); return "Dropped";
     case "read": return state.read();
+    case "renew": return state.renew();
     case "take": return state.take(meta.offer);
     case "capture": return state.capture(meta.ticket);
     case "prepare": return state.prepare(meta);

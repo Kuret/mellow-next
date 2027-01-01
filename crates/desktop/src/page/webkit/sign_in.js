@@ -10,12 +10,13 @@ const marker = globalThis[Symbol.for("app.mellownext.document")];
 if (!verifyFrame && marker?.document !== doc) return "Unsafe";
 if (self !== top || !isSecureContext || self.origin !== origin || location.origin !== origin ||
     !globalThis.navigation?.currentEntry || navigation.transition) return "Unsafe";
-const entry = navigation.currentEntry;
+let entry = navigation.currentEntry;
 const api = prior?.api ?? mellowForms(doc);
 const listeners = new AbortController();
 const options = {capture:true, signal:listeners.signal};
-// At most one report and one offer wait for the native reader. Neither has a value.
-const waiting = {report:null, offer:null};
+// At most one report, one box and one offer wait for the native reader. None
+// has a value.
+const waiting = {report:null, field:null, offer:null};
 let alive = true, pending, choice;
 function live() {
     return alive && document === doc && doc.documentElement === root &&
@@ -32,10 +33,12 @@ function stop() {
     cancel();
     api.stop();
     pending?.("Stopped");
-    pending = waiting.report = waiting.offer = null;
+    pending = waiting.report = waiting.field = waiting.offer = null;
 }
 function publish(kind, data) {
     const text = JSON.stringify(data);
+    // A box belongs to the report before it. A newer report outdates it.
+    if (kind === "report") waiting.field = null;
     if (pending) {
         pending(text);
         pending = null;
@@ -43,7 +46,7 @@ function publish(kind, data) {
 }
 function read() {
     if (!alive || pending) return "Stopped";
-    for (const kind of ["report", "offer"]) {
+    for (const kind of ["report", "field", "offer"]) {
         const data = waiting[kind];
         if (data) {
             waiting[kind] = null;
@@ -55,12 +58,23 @@ function read() {
 function prepare({ticket, target, deadline}) {
     cancel();
     if (!current() || !api.prepare(target) || Date.now() >= deadline) return "Refused";
-    choice = {ticket, target, deadline, until:performance.now() + 60000};
+    choice = {ticket, target, deadline, entry, until:performance.now() + 60000};
     return "Prepared";
 }
 function valid(active) {
-    return choice === active && Date.now() < active.deadline &&
+    return choice === active && active.entry === entry && Date.now() < active.deadline &&
         performance.now() < active.until && current();
+}
+function observe() {
+    api.watch(report => publish("report", report), box => publish("field", {box}));
+}
+// The native side asks once it has reported a new address of this document.
+// Its copy of the forms went with the old address.
+function renew() {
+    cancel();
+    if (!forms || !submits || !live()) return "Refused";
+    observe();
+    return "Renewed";
 }
 function fill(ticket, values) {
     const active = choice;
@@ -94,7 +108,19 @@ function drop(id) {
 addEventListener("pagehide", stop, options);
 addEventListener("blur", cancel, options);
 addEventListener("visibilitychange", cancel, options);
-if (forms) {
+if (forms && submits) {
+    // A background watch keeps its question across an address change inside
+    // the document. A chosen field never does, and neither does a hidden page.
+    navigation.addEventListener("navigate", event => {
+        if (event.destination?.sameDocument === true) cancel();
+        else stop();
+    }, options);
+    navigation.addEventListener("currententrychange", () => {
+        cancel();
+        entry = navigation.currentEntry;
+    }, options);
+    addEventListener("visibilitychange", stop, options);
+} else if (forms) {
     navigation.addEventListener("navigate", stop, options);
     navigation.addEventListener("currententrychange", stop, options);
 } else {
@@ -104,7 +130,7 @@ if (forms) {
     addEventListener("visibilitychange", stop, options);
 }
 Object.defineProperty(globalThis, key, {
-    configurable:true, value:{session, api, read, prepare, fill, take, capture, drop, stop}
+    configurable:true, value:{session, api, read, prepare, fill, take, capture, drop, renew, stop}
 });
 // Install the revocation hooks before suspending for the Mac frame check.
 // A later watch or cancellation must win even if this reply arrives last.
@@ -115,6 +141,6 @@ if (verifyFrame) {
 if (submits) api.watchSubmits(({id, source, remaining}) =>
     publish("offer", {offer:{id, source, remaining:Math.floor(remaining)}}), live);
 if (!forms) return "Watching";
-api.watch(report => publish("report", report));
+observe();
 // Watch publishes synchronously unless this document exhausted its budget.
 return waiting.report ? read() : "Stopped";

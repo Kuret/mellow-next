@@ -2,7 +2,8 @@
 //! complete an operation. Reports never provide a URL, generation or ticket.
 
 use mellow_surface::forms::{
-    self, Capabilities, Command, Document, Event, Form, Reason, Role, Secret, Target, Values,
+    self, Capabilities, Command, Document, Event, FieldBox, Form, Reason, Role, Secret, Target,
+    Values,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -94,6 +95,8 @@ struct Watch {
     submits: bool,
     ready: bool,
     revision: u64,
+    /// The script may repeat the last revision once after a new address.
+    renewed: bool,
     forms: Vec<Form>,
 }
 
@@ -149,6 +152,35 @@ impl Session {
         self.taking = None;
         self.watch.take()?;
         Some(self.call(Kind::Ignore, json!({"action":"stop"})))
+    }
+
+    /// The address changed inside the watched document. A watch for forms
+    /// alone ends itself in the script. A watch that also waits for a
+    /// submission stays, without the form it described for the old address:
+    /// the script describes the document again, after the address is out.
+    pub fn moved(&mut self, proof: Option<Proof>) -> Option<Call> {
+        let watch = self.watch.as_mut()?;
+        if !watch.reports || !watch.submits {
+            return None;
+        }
+        if proof.as_ref() != Some(&watch.proof) {
+            return self.stop();
+        }
+        if !watch.ready {
+            return None;
+        }
+        watch.forms.clear();
+        watch.renewed = true;
+        self.events.retain(|e| {
+            !matches!(
+                e,
+                Event::Forms { .. } | Event::Field(_) | Event::Prepared { .. }
+            )
+        });
+        if let Some(choice) = self.choice.take() {
+            self.refuse(choice.ticket, Reason::Stale);
+        }
+        Some(self.call(Kind::Ignore, json!({"action":"renew"})))
     }
 
     fn refuse(&mut self, ticket: u64, reason: Reason) {
@@ -207,6 +239,7 @@ impl Session {
                     submits,
                     ready: false,
                     revision: 0,
+                    renewed: false,
                     forms: Vec::new(),
                 });
                 Some(call)
@@ -409,6 +442,26 @@ impl Session {
                 }));
                 return Some(self.call(Kind::Report, json!({"action":"read"})));
             }
+            Kind::Report if result.is_some_and(|raw| raw.starts_with(r#"{"box":"#)) => {
+                let Some(found) = result
+                    .filter(|_| watch.reports && watch.ready)
+                    .and_then(|raw| parse_box(raw, &watch.document))
+                else {
+                    let stop = self.stop();
+                    self.events
+                        .push(Event::Capabilities(Capabilities::default()));
+                    return stop;
+                };
+                // A box for an older report, or for a field that lost focus,
+                // only came late.
+                if found.revision == watch.revision
+                    && watch.forms.iter().any(|f| f.focused == Some(found.field))
+                {
+                    self.events.retain(|e| !matches!(e, Event::Field(_)));
+                    self.events.push(Event::Field(found));
+                }
+                return Some(self.call(Kind::Report, json!({"action":"read"})));
+            }
             Kind::Report if result.is_some_and(|raw| raw.starts_with(r#"{"offer":"#)) => {
                 if result.and_then(|raw| self.submitted(raw)).is_none() {
                     let stop = self.stop();
@@ -433,9 +486,11 @@ impl Session {
                     forms: forms.clone(),
                     overflow,
                 };
-                if !event.valid() || revision <= watch.revision {
+                let repeated = revision == watch.revision && watch.renewed;
+                if !event.valid() || (revision <= watch.revision && !repeated) {
                     return self.stop();
                 }
+                watch.renewed &= !repeated;
                 if !watch.ready {
                     watch.ready = true;
                     self.events.push(Event::Capabilities(Capabilities {
@@ -448,8 +503,12 @@ impl Session {
                 watch.revision = revision;
                 watch.forms = if overflow { Vec::new() } else { forms };
                 self.choice = None;
-                self.events
-                    .retain(|e| !matches!(e, Event::Forms { .. } | Event::Prepared { .. }));
+                self.events.retain(|e| {
+                    !matches!(
+                        e,
+                        Event::Forms { .. } | Event::Field(_) | Event::Prepared { .. }
+                    )
+                });
                 self.events.push(event);
                 return Some(self.call(Kind::Report, json!({"action":"read"})));
             }
@@ -523,6 +582,30 @@ fn login(raw: &str, role: Role) -> Option<Values> {
         (Role::Username, secret(username)?),
         (role, secret(password)?),
     ])
+}
+
+/// Exactly the integers of a box. The document is the one this session
+/// verified, never one the script names.
+fn parse_box(raw: &str, document: &Document) -> Option<FieldBox> {
+    if raw.len() > 512 {
+        return None;
+    }
+    let mut data: Value = serde_json::from_str(raw).ok()?;
+    let outer = data.as_object_mut().filter(|o| o.len() == 1)?;
+    let found = outer.get_mut("box")?.as_object_mut()?;
+    let mut next = |key: &str| found.remove(key)?.as_i64();
+    let placed = FieldBox {
+        document: document.clone(),
+        revision: next("revision")?.try_into().ok()?,
+        field: next("field")?.try_into().ok()?,
+        x: next("x")?.try_into().ok()?,
+        y: next("y")?.try_into().ok()?,
+        width: next("width")?.try_into().ok()?,
+        height: next("height")?.try_into().ok()?,
+        view_width: next("view_width")?.try_into().ok()?,
+        view_height: next("view_height")?.try_into().ok()?,
+    };
+    (found.is_empty() && placed.valid()).then_some(placed)
 }
 
 fn parse_report(raw: &str) -> Option<(u64, Vec<Form>, bool)> {
@@ -1032,5 +1115,199 @@ mod tests {
         ] {
             assert!(login(raw, Role::CurrentPassword).is_none());
         }
+    }
+
+    /// A watch for forms after its first report, with the outstanding read.
+    fn observing(submits: bool) -> (Session, Call, Target, String) {
+        let mut s = Session::default();
+        let command = Command::Watch {
+            forms: true,
+            submits,
+            generation: 7,
+        };
+        let watch = s.command(command, Some(proof())).unwrap();
+        let form = Form {
+            id: 2,
+            purpose: Purpose::SignIn,
+            focused: Some(1),
+            fields: [(1, Role::Username), (3, Role::CurrentPassword)]
+                .map(|(id, role)| Field {
+                    id,
+                    role,
+                    min: None,
+                    max: None,
+                    patterned: false,
+                })
+                .into(),
+        };
+        let report = json!({"revision":1, "forms":[form], "overflow":false}).to_string();
+        let read = s
+            .complete(watch.reply, Some(&report), Some(proof()))
+            .unwrap();
+        let events = s.drain();
+        let [Event::Capabilities(_), Event::Forms { document, .. }] = events.as_slice() else {
+            panic!()
+        };
+        let target = Target {
+            document: document.clone(),
+            revision: 1,
+            id: 2,
+            purpose: form.purpose,
+            fields: form.fields,
+        };
+        (s, read, target, report)
+    }
+
+    fn placed(revision: u64, field: u64) -> Value {
+        json!({"box":{
+            "revision":revision,"field":field,"x":-4,"y":12,"width":240,"height":32,
+            "view_width":1280,"view_height":720
+        }})
+    }
+
+    fn place(s: &mut Session, read: Call, found: &Value) -> Option<Call> {
+        s.complete(read.reply, Some(&found.to_string()), Some(proof()))
+    }
+
+    #[test]
+    fn a_box_reaches_the_shell_only_for_the_focused_field_of_the_latest_report() {
+        let (mut s, read, target, _) = observing(false);
+        let read = place(&mut s, read, &placed(1, 1)).unwrap();
+        let events = s.drain();
+        let [Event::Field(found)] = events.as_slice() else {
+            panic!()
+        };
+        assert!(found.valid() && found.document == target.document);
+        assert_eq!((found.revision, found.field), (1, 1));
+        assert_eq!(
+            (found.x, found.y, found.width, found.height),
+            (-4, 12, 240, 32)
+        );
+        assert_eq!((found.view_width, found.view_height), (1280, 720));
+        // A box that came late is dropped, and the watch goes on.
+        let read = place(&mut s, read, &placed(2, 1)).unwrap();
+        let read = place(&mut s, read, &placed(1, 3)).unwrap();
+        assert!(read.meta.contains(r#""action":"read""#));
+        assert!(s.drain().is_empty() && s.watch.is_some());
+    }
+
+    #[test]
+    fn a_box_with_anything_but_its_own_integers_ends_the_watch() {
+        let edits: [fn(&mut Value); 10] = [
+            |b| b["box"]["value"] = "fixture".into(),
+            |b| b["box"]["document"] = json!({"origin":"https://other.test"}),
+            |b| b["revision"] = 1.into(),
+            |b| b["box"]["x"] = 1.5.into(),
+            |b| b["box"]["y"] = "12".into(),
+            |b| b["box"]["width"] = 0.into(),
+            |b| b["box"]["view_height"] = 16385.into(),
+            |b| b["box"]["field"] = (-1).into(),
+            |b| b["box"]["x"] = ((1 << 20) + 1).into(),
+            |b| {
+                b["box"].as_object_mut().unwrap().remove("height");
+            },
+        ];
+        for edit in edits {
+            let (mut s, read, ..) = observing(true);
+            let mut found = placed(1, 1);
+            edit(&mut found);
+            assert!(place(&mut s, read, &found).is_some());
+            assert!(matches!(s.drain().as_slice(), [Event::Capabilities(c)] if !c.submits));
+            assert!(s.watch.is_none());
+        }
+        // Nobody asked a watch for submissions alone where a field is.
+        let mut s = Session::default();
+        let (read, _) = offered(&mut s);
+        s.drain();
+        place(&mut s, read, &placed(4, 1));
+        assert!(s.watch.is_none());
+        assert!(matches!(s.drain().as_slice(), [Event::Capabilities(c)] if !c.submits));
+    }
+
+    #[test]
+    fn a_combined_watch_outlives_an_address_change_without_its_old_form() {
+        let (mut s, read, target, report) = observing(true);
+        let read = s
+            .complete(read.reply, Some(&notice(5).to_string()), Some(proof()))
+            .unwrap();
+        let events = s.drain();
+        let [Event::Submitted { ticket, .. }] = events.as_slice() else {
+            panic!()
+        };
+        let prepare = |ticket| Command::Prepare {
+            ticket,
+            target: target.clone(),
+        };
+        let call = s.command(prepare(8), Some(proof())).unwrap();
+        s.complete(call.reply, Some("Prepared"), Some(proof()));
+        s.drain();
+
+        let renew = s.moved(Some(proof())).unwrap();
+        assert!(renew.meta.contains(r#""action":"renew""#));
+        assert!(refused(&mut s, 8));
+        assert!(
+            s.complete(renew.reply, Some("Renewed"), Some(proof()))
+                .is_none()
+        );
+        // Neither the chosen field nor the old report serves the new address.
+        assert!(s.command(fill(target.clone()), Some(proof())).is_none());
+        assert!(s.command(prepare(9), Some(proof())).is_none());
+        s.drain();
+        let read = place(&mut s, read, &placed(1, 1)).unwrap();
+        assert!(s.drain().is_empty());
+
+        // The script may describe the same document under the same revision.
+        let read = s
+            .complete(read.reply, Some(&report), Some(proof()))
+            .unwrap();
+        assert!(matches!(
+            s.drain().as_slice(),
+            [Event::Forms { revision: 1, .. }]
+        ));
+        let read = place(&mut s, read, &placed(1, 1)).unwrap();
+        assert!(matches!(s.drain().as_slice(), [Event::Field(_)]));
+        assert!(s.command(prepare(10), Some(proof())).is_some());
+        assert!(
+            s.command(Command::Take { ticket: *ticket }, Some(proof()))
+                .is_some()
+        );
+        // Only once. Another repeat is not an answer to anything.
+        assert!(
+            s.complete(read.reply, Some(&report), Some(proof()))
+                .is_some()
+        );
+        assert!(s.watch.is_none());
+    }
+
+    #[test]
+    fn only_a_verified_combined_watch_is_renewed() {
+        for submits in [false, true] {
+            let (mut s, ..) = observing(submits);
+            if !submits {
+                assert!(s.moved(Some(proof())).is_none() && s.watch.is_some());
+                continue;
+            }
+            for other in [
+                None,
+                Proof::new(2, "https://login.test:8443/"),
+                Proof::new(1, "https://login.test/"),
+            ] {
+                let (mut s, read, ..) = observing(true);
+                let stop = s.moved(other).unwrap();
+                assert!(stop.meta.contains(r#""action":"stop""#));
+                assert!(s.watch.is_none());
+                assert!(place(&mut s, read, &placed(1, 1)).is_none());
+                assert!(s.drain().is_empty());
+            }
+            assert!(s.moved(Some(proof())).is_some());
+        }
+        let mut s = Session::default();
+        assert!(s.moved(Some(proof())).is_none());
+        offered(&mut s);
+        assert!(s.moved(Some(proof())).is_none() && s.watch.is_some());
+        // Before the first report there is nothing to describe again.
+        let mut s = Session::default();
+        s.command(questions(true), Some(proof())).unwrap();
+        assert!(s.moved(Some(proof())).is_none() && s.watch.is_some());
     }
 }

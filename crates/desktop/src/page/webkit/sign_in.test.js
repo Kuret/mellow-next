@@ -13,7 +13,7 @@ const source = name => readFileSync(__dirname + "/" + name + ".js", "utf8");
 function fixture(answer = () => "OK") {
     const window = new EventTarget();
     const navigation = Object.assign(new EventTarget(), { currentEntry: {} });
-    let watches = 0, writes = 0, now = 0, submits = 0, offer, guard;
+    let watches = 0, writes = 0, now = 0, submits = 0, offer, guard, placed, revision = 1;
     const held = new Map(), dropped = [];
     class Document {
         documentElement = {};
@@ -22,7 +22,11 @@ function fixture(answer = () => "OK") {
     }
     const document = new Document();
     const api = {
-        watch(report) { watches++; report({revision: 1, forms: [], overflow: false}); },
+        watch(report, box) {
+            watches++;
+            report({revision, forms: [], overflow: false});
+            if (placed) box({revision, ...placed});
+        },
         stop() { held.clear(); offer = null; },
         watchSubmits(onOffer, check) { submits++; offer = onOffer; guard = check; },
         take(id, check) {
@@ -68,6 +72,7 @@ function fixture(answer = () => "OK") {
             offer({ id, source: { revision: 4, id: 2 }, remaining: 90000.7 });
         },
         held, dropped,
+        place(box, next = revision) { placed = box; revision = next; },
         watchers: () => submits,
         prepare: () => send("prepare", {target: {}, deadline: 60000}),
         fill: () => send("fill", {roles: ["Username"]}),
@@ -242,4 +247,126 @@ test("an address change inside one document keeps the question but not a chooser
     both.submit();
     both.navigation.dispatchEvent(new Event("navigate"));
     assert.equal(both.send("take", { offer: 1 }), "Refused");
+});
+
+const both = { forms: true, submits: true };
+const sameDocument = f => {
+    const event = new Event("navigate");
+    event.destination = { sameDocument: true };
+    f.navigation.dispatchEvent(event);
+    f.navigation.currentEntry = {};
+    f.navigation.dispatchEvent(new Event("currententrychange"));
+};
+const placed = { field: 3, x: -4, y: 12, width: 240, height: 32, view_width: 1280, view_height: 720 };
+
+test("a box follows its report and has nothing but integers", async () => {
+    const f = fixture();
+    f.place(placed);
+    assert.deepEqual(JSON.parse(await f.watch()), { revision: 1, forms: [], overflow: false });
+    const raw = await f.send("read");
+    assert.deepEqual(JSON.parse(raw), { box: { revision: 1, ...placed } });
+    assert.ok(Object.values(JSON.parse(raw).box).every(Number.isInteger));
+    // Nothing else waits. The next answer is whatever is published next.
+    const next = f.send("read");
+    assert.equal(typeof next.then, "function");
+    f.send("stop");
+    assert.equal(await next, "Stopped");
+});
+
+test("a combined watch keeps its question and renews its forms after an address change", async () => {
+    const f = fixture();
+    f.place(placed);
+    await f.watch(true, both);
+    await f.send("read");
+    f.submit();
+    assert.equal(f.prepare(), "Prepared");
+    sameDocument(f);
+    // The field chosen at the old address is not written.
+    assert.equal(f.fill(), "Refused");
+    assert.equal(f.send("capture"), "Refused");
+    assert.deepEqual(f.counts(), [1, 0]);
+
+    f.place({ ...placed, y: 40 });
+    assert.equal(f.send("renew", { session: "1" }), "Refused");
+    assert.equal(f.send("renew"), "Renewed");
+    assert.deepEqual(f.counts(), [2, 0]);
+    assert.deepEqual(JSON.parse(await f.send("read")), { revision: 1, forms: [], overflow: false });
+    assert.equal(JSON.parse(await f.send("read")).box.y, 40);
+    assert.equal(JSON.parse(await f.send("read")).offer.id, 1);
+
+    // A new choice at the new address works, and the question is still open.
+    assert.equal(f.prepare(), "Prepared");
+    assert.equal(f.fill(), "Filled");
+    assert.equal(f.send("take", { offer: 1 }), "fixture-user\nfixture-password");
+});
+
+test("a choice made during an address change belongs to the address it was made at", async () => {
+    const f = fixture();
+    await f.watch(true, both);
+    assert.equal(f.prepare(), "Prepared");
+    f.navigation.currentEntry = {};
+    assert.equal(f.fill(), "Refused");
+    assert.equal(f.prepare(), "Refused");
+    f.navigation.dispatchEvent(new Event("currententrychange"));
+    f.navigation.transition = {};
+    assert.equal(f.prepare(), "Refused");
+    f.navigation.transition = null;
+    assert.equal(f.prepare(), "Prepared");
+    assert.equal(f.fill(), "Filled");
+});
+
+test("a newer report outdates a box that nobody read", async () => {
+    const f = fixture();
+    f.place(placed);
+    await f.watch(true, both);
+    f.place(null, 2);
+    assert.equal(f.send("renew"), "Renewed");
+    assert.equal(JSON.parse(await f.send("read")).revision, 2);
+    const next = f.send("read");
+    f.submit();
+    assert.equal(JSON.parse(await next).offer.id, 1);
+});
+
+test("only a live combined watch renews, and a real replacement ends it", async () => {
+    for (const mode of [{ forms: true, submits: false }, questions]) {
+        const f = fixture();
+        await f.watch(true, mode);
+        const [watches] = f.counts();
+        assert.equal(f.send("renew"), "Refused");
+        assert.deepEqual(f.counts(), [watches, 0]);
+    }
+    for (const change of [
+        f => f.navigation.dispatchEvent(new Event("navigate")),
+        f => {
+            const event = new Event("navigate");
+            event.destination = { sameDocument: false };
+            f.navigation.dispatchEvent(event);
+        },
+        f => f.window.dispatchEvent(new Event("pagehide")),
+        f => f.window.dispatchEvent(new Event("visibilitychange")),
+        f => f.send("stop"),
+    ]) {
+        const f = fixture();
+        await f.watch(true, both);
+        f.submit();
+        sameDocument(f);
+        change(f);
+        assert.equal(f.send("renew"), "Refused");
+        assert.equal(f.send("take", { offer: 1 }), "Refused");
+        assert.equal(f.send("read"), "Stopped");
+        assert.deepEqual(f.counts(), [1, 0]);
+    }
+    // A page that lost its focus, its root or its origin is not described again.
+    for (const change of [
+        f => { f.world.Document.prototype.hasFocus = () => false; },
+        f => { f.document.documentElement = {}; },
+        f => { f.world.location.origin = "https://login.test"; },
+    ]) {
+        const f = fixture();
+        await f.watch(true, both);
+        sameDocument(f);
+        change(f);
+        assert.equal(f.send("renew"), "Refused");
+        assert.deepEqual(f.counts(), [1, 0]);
+    }
 });
