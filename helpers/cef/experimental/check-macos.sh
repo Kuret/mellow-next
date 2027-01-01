@@ -48,7 +48,7 @@ if [[ ${MELLOW_MACOS_UBO_FIXTURE:-0} == 1 ]]; then
     host_tests web 3 --exact --test-threads 1 \
         chromium_stock::unavailable_extension_stops_both_launch_paths \
         chromium_ubo::modified_extension_cannot_load_a_tab \
-        chromium_ubo::comparison_refuses_an_existing_profile
+        chromium_ubo::a_helper_of_its_own_refuses_the_profile_that_tabs_use
     exit
 fi
 
@@ -77,6 +77,6 @@ echo "Checking that pages follow light and dark mode."
 host_tests color_scheme 3 --test-threads 1 chromium_ubo
 if [[ -n ${MELLOW_GECKO:-} ]]; then
     echo "Comparing with Gecko."
-    host_tests web '[1-9][0-9]*' --test-threads 2 comparison:: dynamic:: filter_list::
+    host_tests web '[1-9][0-9]*' --test-threads 2 comparison:: consent:: dynamic:: filter_list::
 fi
 echo "All checks of Chromium with uBlock Origin passed."
