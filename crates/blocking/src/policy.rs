@@ -2,7 +2,9 @@
 //! previous policy until its replacement opens and passes the self-check.
 mod conditions;
 mod document;
+mod exports;
 mod files;
+pub use exports::{ladybird_text, webkit_lists};
 mod input;
 mod library;
 mod network;
@@ -114,27 +116,6 @@ pub struct Compiled {
 pub struct WebKitList {
     pub id: String,
     pub json: String,
-}
-
-/// Only ordinary stream rules may be combined with sources for disk storage.
-/// For isolated or protected Spaces pass empty sources and the Space's own
-/// overlay rules. Keep the result in memory. Exceptions go into every list.
-/// Limit each JSON list to 40,000 entries including repeated exceptions. Omit method
-/// and document-only rules that would broaden during conversion.
-pub fn webkit_lists(
-    target: Target,
-    sources: &[Source<'_>],
-    rules: &str,
-) -> Result<Vec<WebKitList>, CompileError> {
-    let _ = (target, sources, rules);
-    Err(CompileError::NotImplemented)
-}
-
-/// Plain text with only the rules Ladybird can use. An empty result means
-/// there is no usable list and the caller must keep the last good one.
-pub fn ladybird_text(target: Target, sources: &[Source<'_>]) -> String {
-    let _ = (target, sources);
-    String::new()
 }
 
 /// One request in a document pinned to this policy, including its HTTP method.
