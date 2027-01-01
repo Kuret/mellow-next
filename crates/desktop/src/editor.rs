@@ -1,4 +1,4 @@
-//! Single-line input shared by Finder, renaming, and Find in page.
+//! Text input shared by Finder, renaming, Find in page and My rules.
 //! Store byte offsets internally, exchange UTF-16 ranges with the OS, move by
 //! grapheme cluster so Backspace cannot strand a combining mark or half an emoji.
 use std::ops::Range;
@@ -17,6 +17,10 @@ pub struct Line {
     mark: Option<Range<usize>>,
     undo: Vec<Value>,
     redo: Vec<Value>,
+    /// The most bytes of a text with line breaks. None keeps one line.
+    area: Option<usize>,
+    /// The column that Up and Down aim for, past shorter lines in between.
+    goal: Option<usize>,
 }
 
 fn byte(s: &str, offset: usize) -> usize {
@@ -29,11 +33,14 @@ fn byte(s: &str, offset: usize) -> usize {
     }
     s.len()
 }
-fn plain(s: &str) -> String {
-    s.replace("\r\n", "\n")
-        .replace(['\n', '\r', '\t'], " ")
-        .chars()
-        .filter(|c| !mellow_address::unsafe_text(*c))
+fn plain(s: &str, lines: bool) -> String {
+    let s = s
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\t', " ");
+    let s = if lines { s } else { s.replace('\n', " ") };
+    s.chars()
+        .filter(|c| *c == '\n' || !mellow_address::unsafe_text(*c))
         .collect()
 }
 impl Line {
@@ -43,6 +50,67 @@ impl Line {
         line.undo.clear();
         line.all();
         line
+    }
+    /// A text of several lines. The caret starts at the top.
+    pub fn area(text: &str, limit: usize) -> Self {
+        let mut area = Self {
+            area: Some(limit),
+            ..Self::default()
+        };
+        area.insert(None, text, None);
+        area.undo.clear();
+        area.place(0, false);
+        area
+    }
+    /// The byte range of each line, without its line break.
+    pub fn rows(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        let mut start = 0;
+        self.text().split('\n').map(move |line| {
+            let row = start..start + line.len();
+            start = row.end + 1;
+            row
+        })
+    }
+    /// The line with the caret, from zero.
+    pub fn row(&self) -> usize {
+        self.text()[..self.caret()].matches('\n').count()
+    }
+    fn row_at(&self, n: usize) -> Range<usize> {
+        let s = self.text();
+        let start = s[..n].rfind('\n').map_or(0, |i| i + 1);
+        start..s[n..].find('\n').map_or(s.len(), |i| n + i)
+    }
+    /// Move by whole lines. Past the first or last line, go to its end.
+    pub fn climb(&mut self, rows: isize, extend: bool) {
+        let here = self.row_at(self.caret());
+        let goal = self.goal.unwrap_or_else(|| {
+            self.text()[here.start..self.caret()]
+                .graphemes(true)
+                .count()
+        });
+        let all: Vec<_> = self.rows().collect();
+        let at = self.row() as isize + rows;
+        let to = if at < 0 {
+            0
+        } else if let Some(row) = all.get(at as usize) {
+            self.text()[row.clone()]
+                .grapheme_indices(true)
+                .nth(goal)
+                .map_or(row.end, |(i, _)| row.start + i)
+        } else {
+            self.text().len()
+        };
+        self.place(to, extend);
+        self.goal = Some(goal);
+    }
+    /// The start or end of the line with the caret, or of the whole text.
+    pub fn edge(&mut self, end: bool, whole: bool, extend: bool) {
+        let row = if whole || self.area.is_none() {
+            0..self.text().len()
+        } else {
+            self.row_at(self.caret())
+        };
+        self.place(if end { row.end } else { row.start }, extend);
     }
     pub fn text(&self) -> &str {
         &self.value.text
@@ -90,6 +158,7 @@ impl Line {
         if !extend {
             self.value.anchor = n;
         }
+        self.goal = None;
         self.unmark();
     }
     pub fn word(&mut self, n: usize) {
@@ -112,8 +181,9 @@ impl Line {
             .map(|r| self.bytes(r))
             .or_else(|| self.mark.clone())
             .unwrap_or_else(|| self.selected());
-        let next = plain(raw);
-        if self.text().len() - r.len() + next.len() > mellow_address::MAX_ADDRESS {
+        let next = plain(raw, self.area.is_some());
+        let limit = self.area.unwrap_or(mellow_address::MAX_ADDRESS);
+        if self.text().len() - r.len() + next.len() > limit {
             return;
         }
         if self.mark.is_none() {
@@ -127,6 +197,7 @@ impl Line {
         let end = start + next.len();
         self.value.text.replace_range(r, &next);
         self.mark = None;
+        self.goal = None;
         self.value.caret = end;
         self.value.anchor = end;
         if let Some(r) = marked
@@ -207,6 +278,31 @@ mod tests {
         assert_eq!(line.text(), "東京");
         line.word(0);
         assert!(!line.selection().is_empty());
+    }
+    #[test]
+    fn a_text_area_keeps_its_lines_and_the_column_between_them() {
+        let mut area = Line::area("||ads.test^\r\n!\nexample.nl##.banner", 64);
+        assert_eq!(area.rows().count(), 3);
+        assert_eq!((area.row(), area.caret()), (0, 0));
+        area.step(true, false, true);
+        let column = area.caret();
+        area.climb(1, false);
+        assert_eq!(&area.text()[..area.caret()], "||ads.test^\n!");
+        area.climb(1, false);
+        assert_eq!(area.row(), 2);
+        assert_eq!(area.caret(), 14 + column);
+        area.edge(false, false, true);
+        assert_eq!(area.selected(), 14..14 + column);
+        area.edge(true, false, false);
+        area.insert(None, "\n", None);
+        assert_eq!(area.rows().last(), Some(34..34));
+        area.climb(-9, false);
+        assert_eq!(area.caret(), 0);
+        area.climb(9, true);
+        assert_eq!(area.selected(), 0..34);
+        // A paste over the limit changes nothing.
+        area.insert(None, &"a".repeat(65), None);
+        assert_eq!(area.rows().count(), 4);
     }
     #[test]
     fn utf16_input_ranges_never_cut_a_multibyte_character() {
