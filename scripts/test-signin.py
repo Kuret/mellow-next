@@ -72,7 +72,7 @@ def rust_test(name, *selection):
     return Path(test)
 
 
-def sandbox(root, mode, engine):
+def sandbox(root, mode, engine, case):
     if not os.getuid():
         raise SystemExit("Unprivileged Linux user required")
     # Change the privileged-port cutoff only in a new network namespace.
@@ -95,6 +95,8 @@ def sandbox(root, mode, engine):
         else:
             mount(path, path)
     if engine == "webkit":
+        for name in ("block", "bus", "class", "dev", "devices"):
+            args.extend(["--dir", "/sys/" + name])
         for tool in ("bwrap", "xdg-dbus-proxy"):
             mount("/usr/bin/" + tool, "/usr/bin/" + tool)
         args.extend(["--dir", "/etc/ca-certificates/trust-source/anchors",
@@ -157,9 +159,13 @@ def sandbox(root, mode, engine):
         else:
             mount(rust_test("signin", "-p", "mellow-host", "--test", "signin"), "/signin")
     args.extend(["/usr/bin/python3", "-I", "-B", "/fixtures/run.py", mode])
-    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=240)
+    if case:
+        if mode != "forms" or not re.fullmatch(r"[a-z0-9_]+", case):
+            raise SystemExit("Expected an adapter test name")
+        args.append(case)
+    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=540)
     # Only emit test names and counts. Keep raw helper logs private even on failure.
-    for canary in (b"fixture-user", b"fixture-password"):
+    for canary in (b"fixture-user", b"fixture-password", b"fixture-seed"):
         if canary in result.stdout + result.stderr:
             raise SystemExit("Synthetic value in output")
     output = result.stdout.decode(errors="replace")
@@ -167,19 +173,20 @@ def sandbox(root, mode, engine):
         if re.fullmatch(r"test [a-z0-9_:]+ \.\.\. (ok|FAILED)|test result: ok\. [0-9]+ passed;.*"
                         r"|signin (guard|connector) passed", line):
             print(line)
+    if result.returncode:
+        raise SystemExit("Sign-in isolation or test failed")
     if mode in ("manual", "forms", "tls") and not re.search(
             r"^test result: ok\. [1-9]\d* passed;", output, re.M):
         raise SystemExit("No successful browser tests")
-    if result.returncode:
-        raise SystemExit("Sign-in isolation or test failed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("guard", "connector", "tls", "cef", "manual", "gecko", "gecko-manual", "gecko-tls", "webkit-tls", "webkit"))
+    parser.add_argument("--case")
     options = parser.parse_args()
     reject_unsafe_builds()
     with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="signin-") as work:
         engine = options.mode.split("-")[0] if options.mode.startswith(("gecko", "webkit")) else "cef"
         mode = options.mode.removeprefix(engine + "-")
-        sandbox(Path(work), "forms" if mode == engine else mode, engine)
+        sandbox(Path(work), "forms" if mode == engine else mode, engine, options.case)

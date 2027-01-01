@@ -120,4 +120,5 @@ if __name__ == "__main__":
     if sys.argv[1] == "tls":
         subprocess.run(["/signin", "--ignored", "--exact", "fixture_tls"], check=True)
     if sys.argv[1] == "forms":
-        subprocess.run(["/signin", "--ignored", "--test-threads=1"], check=True)
+        only = ["--exact", "adapter::" + sys.argv[2]] if len(sys.argv) > 2 else []
+        subprocess.run(["/signin", "--ignored", "--test-threads=1", *only], check=True)
