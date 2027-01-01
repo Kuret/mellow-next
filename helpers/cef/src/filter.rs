@@ -331,12 +331,28 @@ impl State {
 }
 
 pub(super) type Replacement = Arc<Mutex<Option<(String, Vec<u8>)>>>;
-pub(super) fn replacement(data: &Replacement) -> Option<ResourceHandler> {
+pub(super) fn replacement(
+    data: &Replacement,
+    request: Option<&Request>,
+) -> Option<ResourceHandler> {
     let (mime, body) = data.lock().unwrap().take()?;
-    Some(Local::new(mime, Arc::new(body), Arc::default()))
+    // Only public bytes from the pinned library are served here. Never
+    // copy request cookies or credentials into the replacement. CEF does
+    // not expose the Fetch credentials mode, so reflect a serialized web
+    // origin even for a credentialed request that sent no cookies.
+    let origin = request
+        .map(|r| CefString::from(&r.header_by_name(Some(&CefString::from("Origin")))).to_string())
+        .filter(|s| {
+            s == "null"
+                || Url::parse(s).is_ok_and(|url| {
+                    matches!(url.scheme(), "http" | "https")
+                        && url.origin().ascii_serialization() == *s
+                })
+        });
+    Some(Local::new(mime, Arc::new(body), Arc::default(), origin))
 }
 wrap_resource_handler! {
-    struct Local { mime:String, body:Arc<Vec<u8>>, offset:Arc<Mutex<usize>> }
+    struct Local { mime:String, body:Arc<Vec<u8>>, offset:Arc<Mutex<usize>>,origin:Option<String> }
     impl ResourceHandler {
         fn open(&self,_request:Option<&mut Request>,handle:Option<&mut i32>,_cb:Option<&mut Callback>)->i32{
             if let Some(handle)=handle{*handle=1;}
@@ -348,7 +364,11 @@ wrap_resource_handler! {
                 if self.mime.is_empty(){response.set_error(Errorcode::BLOCKED_BY_CLIENT);return}
                 response.set_status(200);
                 response.set_mime_type(Some(&CefString::from(self.mime.as_str())));
-                response.set_header_by_name(Some(&CefString::from("Access-Control-Allow-Origin")),Some(&CefString::from("*")),1);
+                response.set_header_by_name(Some(&CefString::from("Access-Control-Allow-Origin")),Some(&CefString::from(self.origin.as_deref().unwrap_or("*"))),1);
+                if self.origin.is_some(){
+                    response.set_header_by_name(Some(&CefString::from("Access-Control-Allow-Credentials")),Some(&CefString::from("true")),1);
+                    response.set_header_by_name(Some(&CefString::from("Vary")),Some(&CefString::from("Origin")),1);
+                }
                 response.set_header_by_name(Some(&CefString::from("Cache-Control")),Some(&CefString::from("no-store")),1);
             }
         }

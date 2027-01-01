@@ -382,7 +382,7 @@ wrap_resource_request_handler! {
             documents::hold(&self.state,_browser,_callback,request)
         }
         fn resource_handler(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,_request:Option<&mut Request>)->Option<ResourceHandler>{
-            filter::replacement(&self.replacement)
+            filter::replacement(&self.replacement,_request.as_deref())
         }
         fn on_resource_response(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,request:Option<&mut Request>,response:Option<&mut Response>)->i32{
             if let Some(request)=request && request.resource_type()==ResourceType::MAIN_FRAME

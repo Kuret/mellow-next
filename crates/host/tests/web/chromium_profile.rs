@@ -392,3 +392,59 @@ fn maximum_rules_update_crosses_the_real_pipe() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires stock Chromium with the pinned library"]
+fn credentialed_cross_site_replacements_are_readable() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut site = test_origin::Origin::new()?;
+    let mut other = test_origin::Origin::new()?;
+    let mut b = Browser::start(
+        Path::new(&env::var("MELLOW_CEF_OSR")?),
+        mellow_surface::WEB_PROTOCOL,
+        dir.path(),
+        "/local.js$script,redirect=noop.js\n/local.js$xhr,redirect=noop.js",
+        "",
+    )?;
+    b.open(format!("http://127.0.0.1:{}/top", site.port()?))?;
+    let page=r#"<link rel=icon href="data:,"><script>
+const resource="http://localhost:PORT/local.js?";
+const req=(name,credentials)=>fetch(resource+name,{credentials}).then(r=>r.ok?r.text():Promise.reject());
+const xhr=credentials=>new Promise((resolve,reject)=>{
+    const x=new XMLHttpRequest();
+    x.open('GET',resource+'xhr'+credentials);
+    x.withCredentials=credentials;
+    x.onload=()=>x.status===200?resolve():reject();
+    x.onerror=reject;
+    x.send();
+});
+const module=mode=>new Promise((resolve,reject)=>{
+    const s=document.createElement('script');
+    s.type="module";
+    s.crossOrigin=mode;
+    s.onload=resolve;
+    s.onerror=reject;
+    s.src=resource+'module'+mode;
+    document.head.append(s);
+});
+Promise.allSettled([req('anonymous','omit'),req('credentialed','include'),xhr(false),xhr(true),module('anonymous'),module('use-credentials')]).then(results=>{
+    document.title='CORS '+results.map(r=>r.status).join(' ');
+});
+</script>"#.replace("PORT",&other.port()?.to_string());
+    request(&mut site, "/top")?.serve("text/html", &page)?;
+    b.wait(|e| {
+        if let E::Title { title, .. } = e
+            && title.starts_with("CORS ")
+        {
+            assert_eq!(
+                title,
+                "CORS fulfilled fulfilled fulfilled fulfilled fulfilled fulfilled"
+            );
+            true
+        } else {
+            false
+        }
+    })?;
+    assert!(other.poll()?.is_none());
+    Ok(())
+}
