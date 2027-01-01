@@ -701,7 +701,8 @@
       "minimum": 4,
       "timeout": 600,
       "variants": {
-        "blocker-fixtures-chromium": {"args": "chromium::", "groups": ["desktop", "chromium"], "seconds": 60}
+        "blocker-fixtures-chromium": {"args": "chromium::", "groups": ["desktop", "chromium"], "seconds": 60},
+        "blocker-fixtures-gecko": {"args": "gecko::", "groups": ["desktop", "gecko"], "seconds": 135}
       }
     },
     "blocker-corpus": {
@@ -713,7 +714,8 @@
       "minimum": 1,
       "timeout": 1200,
       "variants": {
-        "blocker-corpus-chromium": {"args": "chromium::recorded_pages", "groups": ["desktop", "chromium"], "seconds": 300}
+        "blocker-corpus-chromium": {"args": "chromium::recorded_pages", "groups": ["desktop", "chromium"], "seconds": 300},
+        "blocker-corpus-gecko": {"args": "gecko::recorded_pages", "groups": ["desktop", "gecko"], "seconds": 60}
       }
     }
   },
@@ -726,7 +728,7 @@
     },
     "blocker-tier-1": {
       "tier": "candidate",
-      "groups": ["gecko", "webkit", "ladybird", "android", "ios"],
+      "groups": ["webkit", "ladybird", "android", "ios"],
       "inputs": ["crates/probe/*", "crates/host/tests/corpus/*"],
       "coverage": ["loopback-site", "redirect", "worker", "service-worker", "frame", "about:blank", "popup", "removeparam", "scriptlet", "site-switch", "update-during-navigation"],
       "timeout": 600
