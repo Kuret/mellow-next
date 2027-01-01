@@ -1,10 +1,15 @@
 //! When to load the leading pane's address in another pane.
-use mellow_compare::{Course, Follow, Visit};
+use mellow_compare::{Course, Follow, Mode, Visit};
 
 const SITE: &str = "https://news.test/";
 
 fn group() -> Follow {
+    group_in(Mode::Mirror)
+}
+
+fn group_in(mode: Mode) -> Follow {
     let mut follow = Follow::new(3, 0);
+    follow.set_mode(mode);
     for pane in 0..3 {
         follow.address(0, pane, SITE, true, false);
     }
@@ -171,7 +176,8 @@ fn an_address_that_works_once_is_never_loaded_in_another_pane() {
         "https://app.test/cart/add/7",
         "https://app.test/list?delete=4",
     ] {
-        let mut follow = group();
+        let mut follow = group_in(Mode::Follow);
+        follow.acted(90);
         follow.address(100, 0, url, true, false);
         assert!(visits(&mut follow, 20_000).is_empty(), "{url}");
         assert_eq!(follow.joining(), None, "{url}");
@@ -243,4 +249,80 @@ fn an_anchor_added_by_the_click_itself_is_not_another_page() {
     follow.address(200, 0, "https://news.test/ship", true, true);
     assert_ne!(follow.place(0), before.0);
     assert_eq!(follow.place(1), before.1);
+}
+
+#[test]
+fn a_link_and_a_search_in_front_are_followed_right_away() {
+    for url in [
+        "https://news.test/story?id=4",
+        // Only the query differs.
+        "https://news.test/?q=cats",
+    ] {
+        // Even if a pane is still loading the page before it.
+        let mut follow = group_in(Mode::Follow);
+        follow.loading(2, true);
+        follow.acted(90);
+        follow.address(100, 0, url, true, false);
+        assert_eq!(follow.course(1), Course::Underway);
+        let found = visits(&mut follow, 300);
+        assert_eq!(found.iter().map(|v| v.pane).collect::<Vec<_>>(), [1, 2]);
+        assert!(found.iter().all(|visit| visit.url == url));
+        // Once. Where they end up after that is up to them.
+        follow.address(400, 1, "https://news.test/?q=cats&page=me", true, false);
+        assert!(visits(&mut follow, 20_000).is_empty());
+    }
+    // Results that a page shows without a new document, once typing stops.
+    let mut follow = group_in(Mode::Follow);
+    for (now, url) in [(100, "?q=c"), (300, "?q=ca"), (500, "?q=cat")] {
+        follow.acted(now);
+        follow.address(now, 0, &format!("{SITE}{url}"), true, true);
+        assert!(follow.tick(now + 190).is_empty());
+    }
+    let found = visits(&mut follow, 2000);
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|visit| visit.url.ends_with("?q=cat")));
+}
+
+#[test]
+fn a_redirect_after_a_search_is_followed_to_its_end() {
+    let mut follow = group_in(Mode::Follow);
+    follow.acted(90);
+    follow.address(100, 0, "https://news.test/go?q=cats", true, false);
+    follow.address(6000, 0, "https://news.test/?q=cats", true, false);
+    let found = visits(&mut follow, 20_000);
+    assert!(
+        found
+            .iter()
+            .all(|visit| visit.url == "https://news.test/?q=cats")
+    );
+    assert_eq!(found.len(), 2);
+}
+
+#[test]
+fn a_query_that_a_page_gives_itself_is_left_alone_while_following() {
+    let mut follow = group_in(Mode::Follow);
+    follow.address(50_000, 0, "https://news.test/?visitor=1", true, false);
+    follow.address(50_000, 1, "https://news.test/?visitor=2", true, false);
+    assert!(visits(&mut follow, 70_000).is_empty());
+    // And so is an address that changes while the page scrolls.
+    follow.address(60_000, 0, "https://news.test/?page=2", true, true);
+    assert!(visits(&mut follow, 90_000).is_empty());
+}
+
+#[test]
+fn what_every_pane_got_has_time_to_get_there() {
+    // A cookie choice first loads something of its own. Going somewhere else
+    // in the meantime would lose it.
+    let mut follow = group_in(Mode::Follow);
+    follow.acted(40);
+    follow.together(50);
+    follow.loading(1, true);
+    follow.address(100, 0, "https://news.test/story", true, false);
+    assert!(visits(&mut follow, 1200).is_empty());
+    let found = visits(&mut follow, 5000);
+    assert_eq!(found.iter().map(|v| v.pane).collect::<Vec<_>>(), [2]);
+    // The next click is for the leading pane alone again.
+    follow.acted(6000);
+    follow.address(6100, 0, "https://news.test/other", true, false);
+    assert_eq!(visits(&mut follow, 6300).len(), 2);
 }

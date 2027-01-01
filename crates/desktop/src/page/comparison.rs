@@ -27,8 +27,8 @@ use mellow_host::{
     ComparisonPort, DialogEvent, DialogReply, Edit, Host, Input, Size, Step, WebAction as Web,
     WebEvent as Event,
     compare::{
-        Action, Command, Course, Follow, Gesture, Instruction, Key, Link, Place, Point, Reason,
-        Replay, Stopped, Typed,
+        Action, Command, Course, Follow, Gesture, Instruction, Key, Link, Mode, Place, Point,
+        Reason, Replay, Stopped, Typed,
     },
 };
 use std::{
@@ -520,6 +520,10 @@ impl Comparison {
         }
         let count = engines.available().count();
         let mut replay = Replay::new(count, leader)?;
+        // Nobody can choose yet, so keep what there was.
+        replay.set_mode(Mode::Mirror);
+        let mut follow = Follow::new(count, leader);
+        follow.set_mode(Mode::Mirror);
         // Ladybird runs every script in the world of the page. What it says
         // about a field can't be trusted with what the user types.
         if engines.supports("Ladybird") {
@@ -562,7 +566,7 @@ impl Comparison {
             page_size,
             char_key: None,
             replay,
-            follow: Follow::new(count, leader),
+            follow,
             strokes: BTreeMap::new(),
             ticket: 0,
             refused: None,
@@ -694,7 +698,7 @@ impl Comparison {
             Course::Elsewhere => Standing::Elsewhere,
             Course::Underway => Standing::Waiting,
             Course::Same => match self.replay.link(pane) {
-                Link::Diverged(reason) => Standing::Missed(reason),
+                Link::Diverged(reason) | Link::LeftOut(reason) => Standing::Missed(reason),
                 Link::Waiting => Standing::Waiting,
                 Link::Linked if view.loading => Standing::Waiting,
                 Link::Linked => Standing::Following,
@@ -781,6 +785,7 @@ impl Comparison {
             pane,
             command,
             answer,
+            ..
         } in commands
         {
             let Command::Deliver(Gesture {
@@ -1730,6 +1735,7 @@ mod tests {
             pressed: None,
             pointer: None,
         };
+        scene.replay.set_mode(Mode::Mirror);
         for pane in 0..2 {
             scene
                 .follow
@@ -1783,6 +1789,7 @@ mod tests {
                     target: Target {
                         origin: [1, 2],
                         keys: [[1, 1]; 7],
+                        context: Some(Default::default()),
                         ..target
                     },
                     page: [1, pane as u32],

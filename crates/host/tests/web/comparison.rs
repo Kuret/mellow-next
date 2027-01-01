@@ -59,6 +59,7 @@ impl Group {
         }
         let count = tabs.len();
         let mut replay = Replay::new(count, 0).unwrap();
+        replay.set_mode(Mode::Mirror);
         if engines.contains(&"Ladybird") {
             replay.keep_keys();
         }
@@ -87,6 +88,7 @@ impl Group {
             pane,
             command,
             answer,
+            ..
         } in commands
         {
             if let Command::Deliver(Gesture {

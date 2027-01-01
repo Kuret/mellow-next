@@ -1518,7 +1518,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     function lead() {
       const p = point(at);
       const leaf = leafAt(p);
-      // A scrollbar or an empty edge. The click still goes to this pane.
+      // A scrollbar or an empty edge. The click still goes to this pane, and
+      // only this answer says that it meant nothing on the page.
       if (!leaf) return fail("Layout");
       if (frames(leaf)) return into(leaf, p);
       if (scrolling) {
@@ -1531,7 +1532,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       }
       const el = control(leaf);
       const box = part(el, "getBoundingClientRect");
-      if (!(box.width > 0 && box.height > 0)) return fail("Layout");
+      if (!(box.width > 0 && box.height > 0)) return fail("Control");
       // Nobody can say what a click does inside such a component.
       if (opaque(el) && !labelOf(el)) return fail("Control");
       return found(el, p, box);
@@ -1847,6 +1848,6 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       return found(el, spot.p, spot.box);
     }
   } catch {
-    return fail("Layout");
+    return fail("Control");
   }
 }

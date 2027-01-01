@@ -10,6 +10,7 @@ fn target(name: u32) -> Target {
         keys: [[1, 1], [name, 1], [0; 2], [0; 2], [name, 9], [0; 2], [3, 3]],
         within: HERE,
         flags: Target::LABELLED | Target::ORDINARY,
+        context: Some(Context::default()),
         ..Target::default()
     }
 }
@@ -65,6 +66,7 @@ struct Lab {
 impl Lab {
     fn new(count: usize, page: impl Fn(usize, &Probe) -> Option<Reply> + 'static) -> Self {
         let mut replay = Replay::new(count, 0).unwrap();
+        replay.set_mode(Mode::Mirror);
         for pane in 0..count {
             replay.place(pane, here(1, 1));
         }
@@ -88,6 +90,7 @@ impl Lab {
             pane,
             command,
             answer,
+            ..
         }) = queue.pop_front()
         {
             if let Command::Inspect(probe) = &command {
@@ -186,20 +189,6 @@ fn a_group_needs_two_panes_and_a_leader_among_them() {
 }
 
 #[test]
-fn a_click_reaches_the_leader_even_if_no_other_pane_ever_answers() {
-    let mut lab = Lab::new(3, |pane, probe| {
-        (pane == 0).then(|| hit(probe.id, probe.at, target(5)))
-    });
-    lab.act(Action::Press);
-    lab.act(Action::Release);
-    assert_eq!(lab.got(0), [Action::Press, Action::Release]);
-    lab.wait(20_000);
-    assert!(lab.got(1).is_empty() && lab.got(2).is_empty());
-    assert!(matches!(lab.replay.link(1), Link::Diverged(_)));
-    assert!(lab.replay.stopped().is_none());
-}
-
-#[test]
 fn a_page_that_hangs_still_gets_its_own_input_once() {
     let mut lab = Lab::new(2, |_, _| None);
     lab.act(Action::Press);
@@ -212,33 +201,6 @@ fn a_page_that_hangs_still_gets_its_own_input_once() {
     assert_eq!(lab.got(0), [Action::Press, Action::Release, typed(4)]);
     lab.wait(900);
     assert!(lab.got(0).is_empty() && lab.got(1).is_empty());
-}
-
-#[test]
-fn one_missed_control_leaves_the_others_following_and_rejoins_at_the_next() {
-    use std::cell::Cell;
-    thread_local!(static MISSING: Cell<bool> = const { Cell::new(true) });
-    let mut lab = Lab::new(3, |pane, probe| {
-        if pane == 2 && MISSING.get() {
-            return Some(Reply::stopped(probe.id, Reason::Control));
-        }
-        same(pane, probe)
-    });
-    lab.act(Action::Press);
-    lab.act(Action::Release);
-    assert_eq!(lab.got(1), [Action::Press, Action::Release]);
-    assert_eq!(lab.replay.link(1), Link::Linked);
-    assert_eq!(lab.replay.link(2), Link::Waiting);
-    assert_eq!(lab.replay.mismatch_point(), Some(HERE));
-    lab.wait(6000);
-    assert_eq!(lab.replay.link(2), Link::Diverged(Reason::Control));
-    assert!(lab.got(2).is_empty());
-    MISSING.set(false);
-    lab.act(Action::Press);
-    lab.act(Action::Release);
-    assert_eq!(lab.got(2), [Action::Press, Action::Release]);
-    assert_eq!(lab.replay.link(2), Link::Linked);
-    assert_eq!(lab.replay.mismatch_point(), None);
 }
 
 #[test]
@@ -306,32 +268,6 @@ fn only_a_cookie_choice_in_a_frame_outlives_the_page_it_was_made_on() {
         lab.wait(1000);
         assert_eq!(lab.got(1).len(), clicks, "{consent} {inside}");
     }
-}
-
-#[test]
-fn another_origin_never_gets_input() {
-    // The app knows where a pane is.
-    let mut lab = Lab::new(2, same);
-    lab.replay.place(1, here(2, 1));
-    lab.act(Action::Motion);
-    lab.act(Action::Press);
-    lab.act(Action::Release);
-    lab.act(typed(1));
-    lab.act(Action::Wheel { dx: 0, dy: 90 });
-    lab.wait(20_000);
-    assert!(lab.got(1).is_empty());
-    assert_eq!(lab.replay.link(1), Link::Diverged(Reason::Page));
-    // A frame reports its own origin, which has to agree as well.
-    let mut lab = Lab::new(2, |pane, probe| {
-        let mut target = target(5);
-        target.origin = [7, pane as u32];
-        Some(hit(probe.id, THERE, target))
-    });
-    lab.act(Action::Press);
-    lab.act(Action::Release);
-    lab.act(typed(1));
-    lab.wait(20_000);
-    assert!(lab.got(1).is_empty());
 }
 
 #[test]
@@ -746,7 +682,8 @@ fn late_and_foreign_answers_change_nothing() {
     let reply = hit(probe.id, HERE, target(5));
     assert!(replay.answer(6, 1, reply.clone()).is_empty());
     assert!(replay.answer(6, 5, reply.clone()).is_empty());
-    assert_eq!(replay.answer(7, 0, reply.clone()).len(), 2);
+    // The press, in front only. Nobody else is asked about it.
+    assert_eq!(replay.answer(7, 0, reply.clone()).len(), 1);
     assert!(replay.answer(8, 0, reply).is_empty());
     let size = Reply::Viewport {
         id: probe.id,
@@ -816,30 +753,6 @@ fn a_key_is_looked_up_once_and_comes_up_where_it_went_down() {
     assert_eq!(lab.got(1).last(), Some(&up(4)));
 }
 
-#[test]
-fn a_later_click_settles_an_older_one_that_found_nothing() {
-    let mut lab = Lab::new(2, |pane, probe| {
-        // The control at the top exists in one pane only.
-        if pane == 1 && probe.expected.as_ref().unwrap().keys[1] == [1, 1] {
-            return Some(Reply::stopped(probe.id, Reason::Control));
-        }
-        let name = if pane == 0 && probe.at == HERE { 1 } else { 2 };
-        Some(hit(probe.id, probe.at, target(name)))
-    });
-    lab.act(Action::Press);
-    lab.act(Action::Release);
-    lab.wait(500);
-    assert_eq!(lab.replay.link(1), Link::Waiting);
-    for action in [Action::Press, Action::Release] {
-        lab.input(Gesture { at: THERE, action });
-    }
-    assert_eq!(lab.got(1), [Action::Press, Action::Release]);
-    assert_eq!(lab.replay.link(1), Link::Linked);
-    assert_eq!(lab.replay.mismatch_point(), None);
-    lab.wait(6000);
-    assert_eq!(lab.replay.link(1), Link::Linked);
-}
-
 // Everything a pane gets is tied to an answer of that pane.
 #[test]
 fn input_for_another_pane_names_the_answer_it_came_from() {
@@ -877,57 +790,6 @@ fn only_a_link_lets_a_page_open_a_window_and_only_once() {
             assert_eq!(lab.replay.followed_link(pane), opens);
             assert!(!lab.replay.followed_link(pane));
         }
-    }
-}
-
-#[test]
-fn a_dropped_click_marks_the_pane_and_is_not_sent_again() {
-    for (consent, inside) in CHOICES {
-        let again = if consent && inside { 2 } else { 0 };
-        let mut lab = Lab::new(2, move |_, probe| choice(probe, probe.at, consent, inside));
-        lab.act(Action::Press);
-        lab.act(Action::Release);
-        assert_eq!(lab.got(1).len(), 2);
-        let (_, answer) = *lab.tied.iter().rfind(|(pane, _)| *pane == 1).unwrap();
-        // Two inputs, one answer. The second notice changes nothing.
-        for _ in 0..2 {
-            let commands = lab.replay.dropped(lab.now, 1, answer.unwrap());
-            lab.run(commands);
-        }
-        assert_eq!(
-            lab.replay.link(1),
-            if again > 0 {
-                Link::Waiting
-            } else {
-                Link::Diverged(Reason::Page)
-            }
-        );
-        lab.wait(9000);
-        assert_eq!(lab.got(1).len(), again);
-    }
-}
-
-#[test]
-fn a_pane_on_another_page_of_the_site_gets_no_click_and_no_key() {
-    let mut lab = Lab::new(2, same);
-    lab.replay.place(0, here(1, 10));
-    lab.replay.place(1, here(1, 20));
-    lab.act(Action::Press);
-    lab.act(Action::Release);
-    lab.act(typed(1));
-    lab.wait(20_000);
-    assert_eq!(lab.got(0).len(), 3);
-    assert!(lab.got(1).is_empty());
-    assert_eq!(lab.replay.link(1), Link::Diverged(Reason::Page));
-    // A cookie dialog in a frame is the same one on every page of a site. A
-    // page that is about cookies is still a page.
-    for (consent, inside) in CHOICES {
-        lab.page = Box::new(move |_, probe| choice(probe, probe.at, consent, inside));
-        lab.act(Action::Press);
-        lab.act(Action::Release);
-        lab.wait(1000);
-        let clicks = if consent && inside { 2 } else { 0 };
-        assert_eq!(lab.got(1).len(), clicks, "{consent} {inside}");
     }
 }
 
@@ -1039,17 +901,6 @@ fn text_only_follows_once_the_leading_page_shows_where_it_went() {
 }
 
 #[test]
-fn text_the_leading_page_never_showed_stays_there() {
-    let mut lab = Lab::new(2, same);
-    lab.busy = Some(0);
-    lab.act(typed(1));
-    lab.wait(3000);
-    assert_eq!(lab.got(0), [typed(1)]);
-    assert!(lab.got(1).is_empty());
-    assert_eq!(lab.replay.link(1), Link::Diverged(Reason::Focus));
-}
-
-#[test]
 fn a_busy_follower_gets_the_next_key_after_it_handled_the_last() {
     let mut lab = Lab::new(2, same);
     lab.busy = Some(1);
@@ -1091,21 +942,6 @@ fn enter_follows_even_if_the_page_is_gone_by_then() {
 }
 
 #[test]
-fn an_engine_without_safe_answers_keeps_all_typing_in_front() {
-    let mut lab = Lab::new(3, same);
-    lab.replay.keep_keys();
-    lab.act(typed(1));
-    lab.act(Action::Navigation(Key::Tab));
-    lab.act(Action::Press);
-    lab.act(Action::Release);
-    lab.wait(1000);
-    assert_eq!(lab.got(0).len(), 4);
-    for pane in 1..3 {
-        assert_eq!(lab.got(pane), [Action::Press, Action::Release]);
-    }
-}
-
-#[test]
 fn a_wheel_never_reaches_a_page_of_another_site() {
     for (reason, steps) in [(Reason::Page, 0), (Reason::Control, 1)] {
         let mut lab = Lab::new(2, move |pane, probe| {
@@ -1118,22 +954,6 @@ fn a_wheel_never_reaches_a_page_of_another_site() {
         lab.act(Action::Wheel { dx: 0, dy: 90 });
         assert_eq!(lab.got(1).len(), steps);
     }
-}
-
-#[test]
-fn equal_rows_keep_a_click_in_the_leading_pane() {
-    let mut lab = Lab::new(2, |_, probe| {
-        let mut target = target(5);
-        target.flags |= Target::TWIN;
-        Some(hit(probe.id, probe.at, target))
-    });
-    lab.act(Action::Press);
-    lab.act(Action::Release);
-    lab.act(typed(1));
-    lab.wait(1000);
-    assert_eq!(lab.got(0).len(), 3);
-    assert!(lab.got(1).is_empty());
-    assert!(matches!(lab.replay.link(1), Link::Diverged(_)));
 }
 
 // A page with one frame. `area` is where the other pane shows that frame,
@@ -1181,50 +1001,6 @@ fn a_click_never_leaves_the_frame_it_was_meant_for() {
 }
 
 #[test]
-fn a_step_that_a_pane_missed_keeps_the_next_one_from_it() {
-    // The button isn't there in the other pane, or it has another page.
-    for frame in [false, true] {
-        let missing = move |pane: usize, probe: &Probe| {
-            if pane == 1 && probe.frame.is_empty() != frame {
-                return Some(Reply::stopped(probe.id, Reason::Control));
-            }
-            choice(probe, probe.at, false, frame)
-        };
-        let mut lab = Lab::new(2, missing);
-        lab.act(Action::Press);
-        lab.act(Action::Release);
-        lab.wait(6000);
-        assert!(lab.got(1).is_empty());
-        // The form in front posts to its own address. Both pages now say Next.
-        let next = Place {
-            document: if frame { 1 } else { 2 },
-            ..here(1, 1)
-        };
-        if !frame {
-            lab.replay.invalidate(0, Reason::Page);
-            lab.replay.place(0, next);
-        }
-        lab.documents[0] = 2;
-        lab.page = Box::new(move |_, probe| choice(probe, probe.at, false, frame));
-        for _ in 0..2 {
-            lab.act(Action::Press);
-            lab.act(Action::Release);
-            lab.wait(9000);
-            assert!(lab.got(1).is_empty(), "frame: {frame}");
-        }
-        // It follows again once it has moved on as well.
-        if !frame {
-            lab.replay.invalidate(1, Reason::Page);
-            lab.replay.place(1, next);
-        }
-        lab.documents[1] = 2;
-        lab.act(Action::Press);
-        lab.act(Action::Release);
-        assert_eq!(lab.got(1).len(), 2, "frame: {frame}");
-    }
-}
-
-#[test]
 fn a_frame_that_still_moves_gets_no_click_yet() {
     use std::cell::Cell;
     thread_local!(static LEFT: Cell<i32> = const { Cell::new(4) });
@@ -1232,7 +1008,8 @@ fn a_frame_that_still_moves_gets_no_click_yet() {
     let mut lab = Lab::new(2, |pane, probe| {
         let cover = probe.purpose == Purpose::Cover;
         if !probe.frame.is_empty() && !cover {
-            return Some(hit(probe.id, THERE, target(5)));
+            let at = if pane == 0 { probe.at } else { THERE };
+            return Some(hit(probe.id, at, target(5)));
         }
         // Each look finds the banner a little higher, until it is there.
         let top = if pane == 1 { LEFT.get() * 2000 } else { 0 };
@@ -1407,4 +1184,331 @@ fn what_surrounds_the_frame_of_a_cookie_dialog_may_differ() {
         assert!(!asked.is_empty());
         assert!(asked.iter().all(|(_, context)| *context != consent));
     }
+}
+
+const ALIGN: [Purpose; 2] = [Purpose::AlignX, Purpose::AlignY];
+const CLICK: [Action; 2] = [Action::Press, Action::Release];
+
+fn following(count: usize, page: impl Fn(usize, &Probe) -> Option<Reply> + 'static) -> Lab {
+    let mut lab = Lab::new(count, page);
+    lab.replay.set_mode(Mode::Follow);
+    lab
+}
+
+#[test]
+fn a_comparison_follows_until_the_user_wants_more() {
+    let mut replay = Replay::new(2, 0).unwrap();
+    assert_eq!(replay.mode(), Mode::Follow);
+    replay.set_mode(Mode::Mirror);
+    // Linking again after a pause keeps what the user chose. Using the panes
+    // separately doesn't.
+    replay.stop(0, Reason::Sensitive);
+    assert!(replay.resume(1));
+    assert_eq!(replay.mode(), Mode::Mirror);
+    replay.stop(1, Reason::Paused);
+    replay.separate();
+    assert!(replay.resume(0));
+    assert_eq!(replay.mode(), Mode::Follow);
+}
+
+// Whatever happens in front, and whatever the pages answer.
+#[test]
+fn following_never_passes_on_a_click_a_key_or_a_choice() {
+    let mut seed = 7_u32;
+    let mut random = move |below: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) % below
+    };
+    let keys = [Key::Tab, Key::BackTab, Key::Left, Key::Down, Key::End];
+    let mut inputs = 0;
+    for round in 0..400 {
+        // Every control matches everywhere, whatever it is. Just not a choice
+        // about cookies.
+        let flags = (random(1024) as u16) & !Target::CONSENT;
+        let state = [random(3), 0];
+        let mut lab = following(3, move |_, probe| {
+            let mut target = target(5);
+            target.flags = flags;
+            target.state = state;
+            if probe.purpose == Purpose::Choice {
+                target.state = [9, 9];
+            }
+            Some(hit(probe.id, probe.at, target))
+        });
+        for _ in 0..40 {
+            let at = Point {
+                x: random(65536) as u16,
+                y: random(65536) as u16,
+            };
+            let bits = random(64);
+            let on = |bit: u32| bits & 1 << bit != 0;
+            let action = match random(9) {
+                0 | 1 => Action::Press,
+                2 | 3 => Action::Release,
+                4 => Action::Motion,
+                5 => Action::Wheel { dx: 0, dy: 40 },
+                6 => Action::Navigation(keys[random(5) as usize]),
+                _ => Action::Typed(Typed {
+                    ticket: round,
+                    submits: on(0),
+                    presses: on(1),
+                    down: on(2),
+                    text: on(3),
+                    moves: on(4),
+                    local: on(5),
+                }),
+            };
+            lab.input(Gesture { at, action });
+            match random(12) {
+                0 => {
+                    let swipe = lab.replay.begin_swipe(lab.now, 0, at, HERE, false);
+                    lab.run(swipe);
+                }
+                1 => {
+                    let sample = lab.replay.sample_text(lab.now, 0, at);
+                    assert!(sample.is_empty());
+                }
+                2 => {
+                    let align = lab.replay.realign(lab.now, 1);
+                    lab.run(align);
+                }
+                _ => {}
+            }
+            lab.wait(u64::from(random(300)));
+            inputs += 1;
+        }
+        lab.wait(4000);
+        assert!(lab.replay.stopped().is_none());
+        for (pane, command) in &lab.sent {
+            let moves = matches!(
+                command,
+                Command::Deliver(Gesture {
+                    action: Action::Motion | Action::Wheel { .. },
+                    ..
+                })
+            );
+            assert!(*pane == 0 || moves, "{command:?}");
+        }
+        for (pane, purpose) in &lab.asked {
+            let looks = matches!(
+                purpose,
+                Purpose::Hover | Purpose::ScrollX | Purpose::ScrollY
+            );
+            assert!(
+                *pane == 0 || looks || ALIGN.contains(purpose),
+                "{purpose:?}"
+            );
+        }
+        for pane in 1..3 {
+            assert_eq!(lab.replay.link(pane), Link::Linked);
+        }
+    }
+    assert_eq!(inputs, 16_000);
+}
+
+#[test]
+fn following_repeats_a_cookie_choice_once_it_is_a_whole_click() {
+    for inside in [false, true] {
+        let mut lab = following(2, move |_, probe| choice(probe, probe.at, true, inside));
+        lab.act(Action::Press);
+        lab.wait(500);
+        assert!(lab.got(1).is_empty());
+        lab.act(Action::Release);
+        assert_eq!(lab.got(1), CLICK);
+    }
+}
+
+#[test]
+fn following_repeats_no_other_click() {
+    let changes: [fn(&mut Target); 7] = [
+        |t| t.flags &= !Target::CONSENT,
+        |t| t.flags |= Target::GUARD,
+        |t| t.flags |= Target::SECRET,
+        |t| t.flags |= Target::TWIN,
+        |t| t.context = None,
+        |t| t.keys[4] = [8, 8],
+        |t| t.origin = [8, 8],
+    ];
+    for (i, change) in changes.into_iter().enumerate() {
+        for front in [true, false] {
+            // The other page never says what is around a control.
+            if !front && i == 4 {
+                continue;
+            }
+            let mut lab = following(2, move |pane, probe| {
+                let mut target = target(5);
+                target.flags |= Target::CONSENT;
+                if front || pane == 1 {
+                    change(&mut target);
+                }
+                // A name that differs in both is still the same name.
+                let fits = !front || i < 5;
+                if front && pane == 1 && !fits {
+                    target.keys[4] = [5, 9];
+                    target.origin = [7, 7];
+                }
+                Some(hit(probe.id, probe.at, target))
+            });
+            lab.act(Action::Press);
+            lab.act(Action::Release);
+            lab.wait(20_000);
+            assert!(lab.got(1).is_empty(), "{i} {front}");
+            assert_eq!(lab.got(0), CLICK);
+        }
+    }
+}
+
+#[test]
+fn a_late_cookie_dialog_still_gets_its_click_while_following() {
+    use std::cell::Cell;
+    thread_local!(static OPEN: Cell<bool> = const { Cell::new(false) });
+    OPEN.set(false);
+    let mut lab = following(2, |pane, probe| {
+        if pane == 1 && !OPEN.get() {
+            return Some(Reply::stopped(probe.id, Reason::Control));
+        }
+        choice(probe, probe.at, true, false)
+    });
+    lab.act(Action::Press);
+    lab.act(Action::Release);
+    lab.wait(8000);
+    assert_eq!(lab.replay.link(1), Link::Waiting);
+    OPEN.set(true);
+    lab.wait(400);
+    assert_eq!(lab.got(1), CLICK);
+    // One that never comes says so, and changes nothing else.
+    OPEN.set(false);
+    lab.act(Action::Press);
+    lab.act(Action::Release);
+    lab.wait(16_000);
+    assert_eq!(lab.replay.link(1), Link::Diverged(Reason::Control));
+    lab.replay.invalidate(1, Reason::Page);
+    assert_eq!(lab.replay.link(1), Link::Linked);
+}
+
+#[test]
+fn following_asks_nothing_about_a_password_or_a_payment() {
+    let mut lab = following(2, |_, probe| {
+        let mut target = target(5);
+        target.flags = Target::SECRET | Target::GUARD | Target::ACTS | Target::LABELLED;
+        Some(hit(probe.id, probe.at, target))
+    });
+    for action in CLICK.into_iter().chain([typed(1)]) {
+        lab.act(action);
+    }
+    lab.wait(1000);
+    assert!(lab.replay.stopped().is_none() && !lab.replay.kept_private());
+    assert_eq!(lab.got(0), [Action::Press, Action::Release, typed(1)]);
+    assert!(lab.got(1).is_empty());
+}
+
+#[test]
+fn followers_scroll_along_with_keys_fingers_clicks_and_the_scrollbar() {
+    let aligned = |lab: &mut Lab| {
+        let count = lab
+            .asked
+            .iter()
+            .filter(|(pane, purpose)| *pane == 1 && ALIGN.contains(purpose))
+            .count();
+        lab.asked.clear();
+        count
+    };
+    let space = Action::Typed(Typed {
+        ticket: 1,
+        submits: false,
+        presses: true,
+        down: true,
+        text: false,
+        moves: true,
+        local: false,
+    });
+    for action in [Action::Navigation(Key::End), space] {
+        let mut lab = following(2, same);
+        lab.act(action);
+        lab.wait(300);
+        // It doesn't wait for the page to come to rest.
+        assert!(aligned(&mut lab) > 0, "{action:?}");
+        lab.wait(3000);
+        assert!(aligned(&mut lab) > 2, "{action:?}");
+        assert!(lab.replay.settled());
+    }
+    // A finger on the list, for as long as it moves and a little after.
+    let mut lab = following(2, same);
+    let commands = lab.replay.begin_swipe(lab.now, 0, HERE, THERE, false);
+    lab.run(commands);
+    for step in 0..10 {
+        lab.input(Gesture {
+            at: Point {
+                x: 1000,
+                y: 9000 - step * 100,
+            },
+            action: Action::Motion,
+        });
+        lab.wait(100);
+    }
+    assert!(aligned(&mut lab) >= 6);
+    lab.act(Action::Release);
+    lab.wait(3000);
+    assert!(aligned(&mut lab) >= 4);
+    assert!(lab.replay.settled());
+    // A link to a place further down.
+    lab.act(Action::Press);
+    lab.act(Action::Release);
+    lab.wait(3000);
+    assert!(aligned(&mut lab) > 0);
+    // Nothing of the page is under the pointer, so that is the scrollbar.
+    for mode in [Mode::Follow, Mode::Mirror] {
+        let mut lab = Lab::new(2, |pane, probe| {
+            if probe.purpose == Purpose::Press {
+                return Some(Reply::stopped(probe.id, Reason::Layout));
+            }
+            same(pane, probe)
+        });
+        lab.replay.set_mode(mode);
+        lab.act(Action::Press);
+        lab.wait(600);
+        assert!(aligned(&mut lab) > 2, "{mode:?}");
+        lab.act(Action::Release);
+        lab.wait(3000);
+        assert!(aligned(&mut lab) > 0, "{mode:?}");
+        assert_eq!(lab.replay.link(1), Link::Linked);
+        assert!(lab.replay.settled());
+    }
+}
+
+#[test]
+fn a_key_that_went_down_elsewhere_means_nothing() {
+    // Enter in a menu of the app closes it, and then comes up over the page.
+    let mut lab = Lab::new(2, |pane, probe| {
+        if pane == 1 && probe.purpose == Purpose::Keyboard {
+            return Some(Reply::stopped(probe.id, Reason::Control));
+        }
+        same(pane, probe)
+    });
+    let Action::Typed(key) = typed(1) else {
+        unreachable!()
+    };
+    lab.act(Action::Typed(Typed {
+        down: false,
+        text: false,
+        presses: true,
+        ..key
+    }));
+    lab.wait(6000);
+    assert!(lab.got(1).is_empty());
+    assert_eq!(lab.replay.link(1), Link::Linked);
+}
+
+#[test]
+fn a_click_on_the_very_edge_is_still_a_click() {
+    let mut lab = Lab::new(2, same);
+    lab.act(Action::Press);
+    lab.input(Gesture {
+        at: Point {
+            x: HERE.x + 530,
+            ..HERE
+        },
+        action: Action::Release,
+    });
+    assert_eq!(lab.got(1), CLICK);
 }

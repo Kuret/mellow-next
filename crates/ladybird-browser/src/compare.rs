@@ -328,7 +328,7 @@ impl Questions {
         }
         let tree = tree(&mut browser.window(context))?;
         let Some(leaf) = hovered(&mut browser.window(context), &tree)? else {
-            return no(Reason::Layout);
+            return no(Reason::Control);
         };
         let live = live(&mut browser.window(context), &tree)?;
         if tree.is_frame(leaf) {

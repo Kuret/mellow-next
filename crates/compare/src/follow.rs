@@ -1,10 +1,16 @@
 //! Keep the other panes on the leading pane's address. This only decides
 //! when to load an address again. It never repeats a form or a POST, and
 //! never sends anything to a renderer itself.
+use super::Mode;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// A slower engine usually gets there by itself.
+/// A slower engine usually gets there by itself, if it got the same click.
 const GRACE_MS: u64 = 1200;
+/// Nobody else got this one. Only see if the address stays.
+const ALONE_MS: u64 = 150;
+const ALONE_ROUTE_MS: u64 = 600;
+/// What every pane got can take this long to load something.
+const TOGETHER_MS: u64 = 12_000;
 /// A page that changes its own address may still be catching up.
 const ROUTE_MS: u64 = 2500;
 /// Don't interrupt a load that is under way for longer than this.
@@ -307,6 +313,11 @@ pub struct Visit {
 struct Goal {
     since: u64,
     grace: u64,
+    /// Only the leading pane got the click that led here. The others won't
+    /// get there, whatever they are loading.
+    alone: bool,
+    /// The user did this. A page that changes its own query did not.
+    asked: bool,
 }
 
 #[derive(Debug)]
@@ -314,7 +325,11 @@ pub struct Follow {
     leader: usize,
     pages: Vec<Page>,
     goal: Option<Goal>,
+    mode: Mode,
     acted: Option<u64>,
+    /// Something the user did that no page has answered yet.
+    asks: bool,
+    together: Option<u64>,
 }
 
 impl Follow {
@@ -323,13 +338,30 @@ impl Follow {
             leader,
             pages: vec![Page::default(); count],
             goal: None,
+            mode: Mode::default(),
             acted: None,
+            asks: false,
+            together: None,
         }
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
     }
 
     /// The user clicked or pressed a key in the leading pane.
     pub fn acted(&mut self, now: u64) {
         self.acted = Some(now);
+        self.asks = true;
+        self.together = None;
+    }
+
+    /// Every pane got the same, such as Back or a cookie choice. Give each of
+    /// them the time to get there.
+    pub fn together(&mut self, now: u64) {
+        self.acted = Some(now);
+        self.asks = true;
+        self.together = Some(now);
     }
 
     /// Choosing another leader leaves every page where it is. They follow
@@ -367,13 +399,31 @@ impl Follow {
         let recent = self
             .acted
             .is_some_and(|at| now.saturating_sub(at) < ACTION_MS);
-        if same_document && !(moved && route && recent) {
+        // The results of a search often only differ in their query. A pane
+        // that got the click as well has a query of its own.
+        let follows = self.mode == Mode::Follow;
+        if same_document && !(moved && (route || follows) && recent) {
             return;
         }
+        let alone = follows
+            && self
+                .together
+                .is_none_or(|at| now.saturating_sub(at) > TOGETHER_MS);
+        let before = self.goal.take().is_some_and(|goal| goal.asked);
         self.goal = Some(Goal {
             since: now,
-            grace: if same_document { ROUTE_MS } else { GRACE_MS },
+            grace: match (same_document, alone) {
+                (true, true) => ALONE_ROUTE_MS,
+                (true, false) => ROUTE_MS,
+                (false, true) => ALONE_MS,
+                (false, false) => GRACE_MS,
+            },
+            alone,
+            asked: before || recent || std::mem::take(&mut self.asks),
         });
+        if !same_document {
+            self.asks = false;
+        }
         for page in &mut self.pages {
             page.tried = false;
         }
@@ -387,9 +437,12 @@ impl Follow {
         };
         page.get = true;
         if pane == self.leader {
+            let old = self.goal.take();
             self.goal = Some(Goal {
                 since: now,
                 grace: GRACE_MS,
+                alone: old.as_ref().is_some_and(|goal| goal.alone),
+                asked: old.is_some_and(|goal| goal.asked),
             });
             for page in &mut self.pages {
                 page.tried = false;
@@ -463,6 +516,7 @@ impl Follow {
         if waited < goal.grace {
             return Vec::new();
         }
+        let (alone, asked) = (goal.alone, goal.asked && self.mode == Mode::Follow);
         let mut visits = Vec::new();
         let mut waiting = false;
         let lead = self.pages[self.leader].clone();
@@ -471,15 +525,16 @@ impl Follow {
                 continue;
             }
             let page = &mut self.pages[pane];
-            if page.loading && waited < LOADING_MS {
+            if page.loading && !alone && waited < LOADING_MS {
                 waiting = true;
                 continue;
             }
             page.tried = true;
             // Two addresses that only differ in their query can belong to two
-            // visitors. Leave those to the pages themselves.
+            // visitors. Leave those to the pages themselves, unless the user
+            // went there in the leading pane alone.
             if lead.get
-                && page.address.document() != lead.address.document()
+                && (asked || page.address.document() != lead.address.document())
                 && let Some(url) = repeatable(&lead.url)
             {
                 visits.push(Visit { pane, url });

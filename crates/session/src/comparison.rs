@@ -4,8 +4,8 @@ mod pixels;
 pub use pixels::{FrameBand, PixelCounts, compare_pixels};
 
 use mellow_compare::{
-    Action, Command, Course, Follow, Gesture, Instruction, Key, Link, Place, Point, Reason, Replay,
-    Reply, Typed,
+    Action, Command, Course, Follow, Gesture, Instruction, Key, Link, Mode, Place, Point, Reason,
+    Replay, Reply, Typed,
 };
 use std::num::NonZeroU32;
 use std::sync::Mutex;
@@ -222,7 +222,7 @@ impl Pair {
         match (self.follow.course(pane), self.replay.link(pane)) {
             (Course::Elsewhere, _) => S::Elsewhere,
             (Course::Underway, _) | (_, Link::Waiting) => S::Waiting,
-            (_, Link::Diverged(_)) => S::Missed,
+            (_, Link::Diverged(_) | Link::LeftOut(_)) => S::Missed,
             (Course::Same, Link::Linked) => S::Following,
         }
     }
@@ -286,11 +286,16 @@ impl ComparisonInput {
     #[uniffi::constructor]
     pub fn new(gecko_leads: bool) -> Self {
         let leader = gecko_leads as usize;
+        // Nobody can choose yet, so keep what there was.
+        let mut replay = Replay::new(2, leader).unwrap();
+        replay.set_mode(Mode::Mirror);
+        let mut follow = Follow::new(2, leader);
+        follow.set_mode(Mode::Mirror);
         Self {
             start: Instant::now(),
             pair: Mutex::new(Pair {
-                replay: Replay::new(2, leader).unwrap(),
-                follow: Follow::new(2, leader),
+                replay,
+                follow,
                 ready: [false; 2],
             }),
         }
@@ -537,6 +542,7 @@ mod tests {
                     keys: [[5, 6]; 7],
                     within: point,
                     flags: Target::LABELLED | Target::ORDINARY,
+                    context: Some(mellow_compare::Context::default()),
                     ..Target::default()
                 },
                 page: [1, s.pane as u32],

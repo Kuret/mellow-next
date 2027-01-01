@@ -2,9 +2,11 @@
 //! There is no tab, profile, URL, typed text or network client on the
 //! channel to a renderer. [`Follow`] compares addresses in the app only.
 mod follow;
+mod gate;
 mod pixels;
 mod replay;
 pub use follow::*;
+pub use gate::{Instruction, Mode};
 pub use pixels::*;
 pub use replay::*;
 
