@@ -449,6 +449,18 @@ fn pace(chromium: bool) -> Result<()> {
         drop(busy);
         text.tab.host.freeze(false);
     }
+    if wants("linked") {
+        // A comparison pane lives in the process that serves ordinary tabs.
+        // Keep one in view and moving, and watch the tab beside it.
+        let engine = if chromium { "Chromium" } else { "Gecko" };
+        let url = format!("{}/animation", site.origin);
+        let mut pane = profile.compare(engine, url, Size::new(900, 1000))?;
+        pane.send(Input::Motion(300., 300.));
+        thread::sleep(Duration::from_millis(1500));
+        text.scroll("linked glide", false, Duration::from_micros(8333), 12.)?;
+        text.scroll("linked wheel", true, Duration::from_millis(110), 120.)?;
+        ensure!(pane.take_surface().is_some(), "The pane stopped moving.");
+    }
     if wants("answer") {
         text.respond("click", |tab| tab.click_at(100., 60., Button::Left))?;
         text.tab.click_at(100., 150., Button::Left);

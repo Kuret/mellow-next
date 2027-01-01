@@ -238,7 +238,7 @@ MELLOW_GECKO_WAYLAND=0 python3 scripts/pace.py gecko
 python3 scripts/pace.py --windows /path/to/helpers
 ```
 
-The parts for `--only` are `open`, `switch`, `scroll`, `busy` and `answer`. Each run waits up to 45 seconds for a quiet machine and reports how busy the processors were. Set `MELLOW_PACE_WAIT` to wait longer. Another build on the same machine can halve every frame rate, so alternate between two builds and repeat. Set `MELLOW_PACE_SCALE` for another display scale.
+The parts for `--only` are `open`, `switch`, `scroll`, `busy`, `linked` and `answer`. The `linked` part scrolls an ordinary tab beside an open comparison pane. Each run waits up to 45 seconds for a quiet machine and reports how busy the processors were. Set `MELLOW_PACE_WAIT` to wait longer. Another build on the same machine can halve every frame rate, so alternate between two builds and repeat. Set `MELLOW_PACE_SCALE` for another display scale.
 
 ### Measure an idle Linux window
 
