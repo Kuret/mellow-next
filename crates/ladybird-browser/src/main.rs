@@ -37,11 +37,17 @@ enum Turn {
     Browser,
 }
 
-fn read(profile: bool, writer: &mpsc::SyncSender<Turn>) {
+// Only JSON commands belong here. Stop at the first byte of a private
+// MLF1 frame before the line reader buffers its body or waits for a newline.
+fn ordinary<R: io::BufRead, T>(pipe: &mut R, parse: impl FnOnce(&mut R) -> Result<T>) -> Result<T> {
+    ensure!(pipe.fill_buf()?.first() != Some(&b'M'));
+    parse(pipe)
+}
+
+fn read(profile: bool, writer: &mpsc::SyncSender<Turn>, mut pipe: impl io::BufRead) {
     let single = ViewId::MIN;
-    let mut pipe = io::stdin().lock();
     if profile {
-        while let Ok(command) = Command::read(&mut pipe) {
+        while let Ok(command) = ordinary(&mut pipe, Command::read) {
             if matches!(command, Command::Shutdown) || writer.send(Turn::Host(command)).is_err() {
                 break;
             }
@@ -49,7 +55,7 @@ fn read(profile: bool, writer: &mpsc::SyncSender<Turn>) {
     } else {
         let mut size = None;
         let url = loop {
-            match Control::read(&mut pipe) {
+            match ordinary(&mut pipe, Control::read) {
                 Ok(Control::Rules(update)) => {
                     if writer.send(Turn::Host(Command::Rules(update))).is_err() {
                         return;
@@ -77,7 +83,7 @@ fn read(profile: bool, writer: &mpsc::SyncSender<Turn>) {
         {
             return;
         }
-        while let Ok(command) = Control::read(&mut pipe) {
+        while let Ok(command) = ordinary(&mut pipe, Control::read) {
             let command = match command {
                 Control::Close => break,
                 Control::Rules(update) => Command::Rules(update),
@@ -103,7 +109,7 @@ fn run() -> Result<()> {
     let (writer, commands) = mpsc::sync_channel(64);
     let wake = writer.clone();
     thread::spawn(move || {
-        read(profile, &writer);
+        read(profile, &writer, io::stdin().lock());
         // The browser can still wake this helper, so the queue stays open.
         let _ = writer.send(Turn::Host(Command::Shutdown));
     });
@@ -327,5 +333,47 @@ fn main() {
         } else {
             1
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mellow_surface::{Size, forms, write_forms};
+
+    #[test]
+    fn private_frames_never_enter_the_line_reader() -> Result<()> {
+        for (profile, opened) in [(true, false), (false, false), (false, true)] {
+            let mut bytes = vec![];
+            if opened {
+                Control::Input(Input::Resize(Size::new(640, 480))).write(&mut bytes)?;
+                Control::Web(WebAction::Load("https://site.test/".into())).write(&mut bytes)?;
+            }
+            let start = bytes.len();
+            write_forms(
+                &mut bytes,
+                profile.then_some(ViewId::MIN),
+                forms::Command::Watch {
+                    forms: true,
+                    submits: true,
+                    generation: 1,
+                },
+            )?;
+            // No newline is needed to stop, even if a private frame is split.
+            for end in [start + 1, bytes.len()] {
+                let (writer, commands) = mpsc::sync_channel(4);
+                let mut pipe = io::Cursor::new(&bytes[..end]);
+                read(profile, &writer, &mut pipe);
+                assert_eq!(pipe.position(), start as u64);
+                if opened {
+                    assert!(matches!(
+                        commands.try_recv(),
+                        Ok(Turn::Host(Command::Open { .. }))
+                    ));
+                }
+                assert!(commands.try_recv().is_err());
+            }
+        }
+        Ok(())
     }
 }
