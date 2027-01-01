@@ -3,10 +3,38 @@
 use mellow_surface::{Frame, Packet, ProfileReply, Surface, ViewId, WebEvent};
 use std::{
     collections::VecDeque,
-    io::{self, BufWriter},
+    io::{self, BufWriter, Write},
     sync::{Arc, Mutex, mpsc},
     thread,
 };
+
+/// The longest private reply, so that its buffer never grows and leaves a
+/// copy behind. A header of 32 KiB, two values and the routing fields.
+const PRIVATE: usize = 48 << 10;
+
+fn private(packet: &Packet) -> bool {
+    matches!(
+        packet,
+        Packet::Forms(mellow_surface::forms::Event::Values { .. })
+    )
+}
+
+/// The writer and standard output both keep what they wrote last. Send a
+/// login around them, in order, from a buffer that is erased afterwards.
+fn around(
+    writer: &mut impl Write,
+    write: impl FnOnce(&mut Vec<u8>) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    writer.flush()?;
+    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(PRIVATE));
+    write(&mut bytes)?;
+    #[cfg(unix)]
+    let pipe = std::os::fd::AsFd::as_fd(&io::stdout()).try_clone_to_owned()?;
+    #[cfg(windows)]
+    let pipe = std::os::windows::io::AsHandle::as_handle(&io::stdout()).try_clone_to_owned()?;
+    std::fs::File::from(pipe).write_all(&bytes)?;
+    Ok(())
+}
 
 #[derive(Default)]
 struct Pending {
@@ -68,7 +96,11 @@ impl Writer {
                             Err(_) => break,
                         };
                         let Some(id) = output.id else {
-                            if packet.write(&mut writer).is_err() {
+                            let sent = match private(&packet) {
+                                true => around(&mut writer, |out| packet.write(out)),
+                                false => packet.write(&mut writer),
+                            };
+                            if sent.is_err() {
                                 break;
                             }
                             continue;
@@ -79,7 +111,11 @@ impl Writer {
                         }
                     }
                 };
-                if reply.write(&mut writer).is_err() {
+                let sent = match reply.packet.as_ref().is_some_and(private) {
+                    true => around(&mut writer, |out| reply.write(out)),
+                    false => reply.write(&mut writer),
+                };
+                if sent.is_err() {
                     break;
                 }
             }
@@ -251,6 +287,25 @@ impl Output {
 mod tests {
     use super::*;
     use mellow_surface::Size;
+
+    #[test]
+    fn only_a_login_goes_around_the_buffered_writer() -> anyhow::Result<()> {
+        use mellow_surface::forms::{Event, MAX_VALUE, Reason, Role, Secret};
+        let long = || Secret::new(vec![b'x'; MAX_VALUE]);
+        let login = Packet::Forms(Event::Values {
+            ticket: 1,
+            values: vec![(Role::Username, long()?), (Role::CurrentPassword, long()?)],
+        });
+        assert!(private(&login));
+        assert!(!private(&Packet::Forms(Event::Refused {
+            ticket: 1,
+            reason: Reason::Stale
+        })));
+        let mut bytes = Vec::with_capacity(PRIVATE);
+        login.write(&mut bytes)?;
+        assert_eq!(bytes.capacity(), PRIVATE);
+        Ok(())
+    }
 
     #[test]
     fn one_turn_per_view_with_a_single_latest_frame() {
