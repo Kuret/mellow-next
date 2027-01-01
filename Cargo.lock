@@ -4093,6 +4093,7 @@ dependencies = [
 name = "mellow-address"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "url",
 ]
 
@@ -4123,6 +4124,7 @@ dependencies = [
  "mellow-address",
  "serde_json",
  "sha2 0.10.9",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

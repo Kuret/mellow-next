@@ -8,6 +8,7 @@ publish.workspace = true
 webkit = ["adblock/content-blocking", "dep:flate2", "dep:mellow-address", "dep:serde_json"]
 
 [dependencies]
+thiserror.workspace = true
 flate2 = { version = "1", optional = true }
 adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 mellow-address.workspace = true
