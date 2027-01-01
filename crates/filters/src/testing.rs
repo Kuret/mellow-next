@@ -71,6 +71,8 @@ impl Seen {
 struct Site {
     pages: BTreeMap<String, Reply>,
     seen: Vec<Seen>,
+    /// Bytes of bodies in chunks that the client let us send.
+    sent: usize,
 }
 
 pub(crate) struct Server {
@@ -116,6 +118,9 @@ impl Server {
     }
     pub fn seen(&self) -> Vec<Seen> {
         self.site.lock().unwrap().seen.clone()
+    }
+    pub fn sent(&self) -> usize {
+        self.site.lock().unwrap().sent
     }
     /// The paths asked for since the last call.
     pub fn take(&self) -> Vec<String> {
@@ -170,6 +175,7 @@ where
             stream.write_all(size.as_bytes()).await.ok()?;
             stream.write_all(&reply.body).await.ok()?;
             stream.write_all(b"\r\n").await.ok()?;
+            site.lock().unwrap().sent += reply.body.len();
         }
         stream.write_all(b"0\r\n\r\n").await.ok()?;
     }

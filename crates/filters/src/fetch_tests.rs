@@ -195,6 +195,8 @@ async fn a_huge_body_is_cut_off() {
     stream.chunks = 100;
     server.set("/list.txt", stream);
     assert_eq!(fetch(&server, "/list.txt").await, Err(FetchError::TooLarge));
+    // Stopped on the way, give or take what the sockets hold.
+    assert!(server.sent() < 32 * 1024 * 1024, "{} bytes", server.sent());
     server.set("/list.txt", Reply::text(line.repeat(17)));
     assert_eq!(fetch(&server, "/list.txt").await, Err(FetchError::TooLarge));
     // The same in a few kilobytes.

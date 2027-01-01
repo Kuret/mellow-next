@@ -354,6 +354,13 @@ async fn a_damaged_store_never_stops_the_start() {
     assert!(text.contains("||shipped-main.test^") && text.contains("||extra9.test^"));
     assert!(manager.one("main").updated.is_none());
     drop(manager);
+    // So is a whole list that is not the one we accepted.
+    let other = b"||other.test^\n";
+    let file = store::pack(&rig.file("lists"), other).unwrap();
+    file.persist(rig.file("lists/extra.txt.gz")).unwrap();
+    fs::remove_file(rig.file("current.json")).unwrap();
+    let text = rig.open().text(CHROMIUM);
+    assert!(text.contains("||shipped-extra.test^") && !text.contains("||other.test^"));
     // Without its state, no text can be trusted.
     fs::write(rig.file("state.json"), "{}").unwrap();
     fs::remove_file(rig.file("current.json")).unwrap();
@@ -993,6 +1000,7 @@ async fn a_dropped_manager_lets_go_of_the_folder_at_once() {
         // Drop it while it downloads, and while a thread that cannot be
         // stopped compiles.
         wait("a download", || rig.server.take().pop());
+        let inner = first.inner.clone();
         drop(first);
         let second = rig.open();
         let old = fs::read(rig.file("state.json")).unwrap();
@@ -1003,6 +1011,19 @@ async fn a_dropped_manager_lets_go_of_the_folder_at_once() {
             "the old one still writes"
         );
         assert!(second.text(CHROMIUM).contains("||shipped-main.test^"));
+        // Whatever part of the old one still runs cannot write.
+        let file = store::pack(&rig.file("lists"), b"||old.test^\n").unwrap();
+        assert!(inner.store.accept("late", file, None).is_err());
+        assert!(inner.store.save(SETS, &Sets::default()).is_err());
+        let dir = tempfile::tempdir_in(rig.file("rules")).unwrap();
+        let name = format!("{}.rules", digest(b"old"));
+        fs::write(dir.path().join(&name), "old").unwrap();
+        assert!(
+            inner
+                .publish("chromium", &dir, std::slice::from_ref(&name), "".into())
+                .is_err()
+        );
+        assert!(!rig.file("rules").join(name).exists());
     }
 }
 
