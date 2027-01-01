@@ -129,6 +129,7 @@ impl Browser {
     }
     fn open(&mut self, url: String) -> Result<()> {
         self.send(P::Open {
+            space: None,
             id: 1.try_into()?,
             size: Size::new(480, 360),
             url,

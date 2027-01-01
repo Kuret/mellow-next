@@ -718,6 +718,7 @@ impl Hub {
                     Phase::Ready if !earlier_pending => {
                         let first = route.open.take().unwrap();
                         batch.push(ProfileCommand::Open {
+                            space: None,
                             id,
                             size: first.size,
                             shield: first.shield,

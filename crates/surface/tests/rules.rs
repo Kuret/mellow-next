@@ -18,7 +18,7 @@ fn update() -> RulesUpdate {
 
 #[test]
 fn rules_use_the_same_validation_on_both_routes() {
-    assert_eq!(WEB_PROTOCOL, "MellowNext-Web-v32");
+    assert_eq!(WEB_PROTOCOL, "MellowNext-Web-v33");
     let mut rules = update();
     let mut bytes = vec![];
     let message = ProfileCommand::Rules(rules.clone());
@@ -103,6 +103,7 @@ fn legacy_opens_and_space_overrides_stay_distinct() {
     for filtering in [None, Some(false), Some(true)] {
         let message = ProfileCommand::Open {
             id: ViewId::MIN,
+            space: None,
             size: Size::new(720, 460),
             url: "https://shop.example.test/".into(),
             shield: true,
@@ -113,6 +114,7 @@ fn legacy_opens_and_space_overrides_stay_distinct() {
         message.write(&mut bytes).unwrap();
         let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(json["Open"]["shield"], true);
+        assert!(json["Open"].get("space").is_none());
         assert_eq!(
             json["Open"].get("filtering").map(|v| v.as_bool().unwrap()),
             filtering
@@ -190,4 +192,46 @@ fn full_overlay_fits_both_command_routes() {
     }
     assert!(!rules.valid());
     assert!(Control::Rules(rules).write(&mut Vec::new()).is_err());
+}
+
+#[test]
+fn keyed_profile_commands_require_valid_rules_and_a_nonzero_key() {
+    let space = std::num::NonZeroU32::MAX;
+    for command in [
+        ProfileCommand::RulesFor {
+            space,
+            update: update(),
+        },
+        ProfileCommand::Open {
+            id: ViewId::MIN,
+            space: Some(space),
+            size: Size::new(720, 460),
+            url: "https://shop.example.test/".into(),
+            shield: true,
+            filtering: None,
+            linked: true,
+        },
+        ProfileCommand::DropSpace(space),
+    ] {
+        let mut bytes = vec![];
+        command.write(&mut bytes).unwrap();
+        assert_eq!(
+            ProfileCommand::read(&mut bytes.as_slice()).unwrap(),
+            command
+        );
+        let invalid = String::from_utf8(bytes)
+            .unwrap()
+            .replace(&space.to_string(), "0");
+        assert!(ProfileCommand::read(&mut invalid.as_bytes()).is_err());
+    }
+    let mut invalid = update();
+    invalid.base.clear();
+    let command = ProfileCommand::RulesFor {
+        space,
+        update: invalid,
+    };
+    assert!(command.write(&mut vec![]).is_err());
+    let mut bytes = serde_json::to_vec(&command).unwrap();
+    bytes.push(b'\n');
+    assert!(ProfileCommand::read(&mut bytes.as_slice()).is_err());
 }

@@ -52,6 +52,7 @@ fn no_request_before_verified_rules() -> Result<()> {
             rules.write(&mut input)?;
         }
         P::Open {
+            space: None,
             id,
             size: Size::new(240, 160),
             url: format!("http://{}/", server.local_addr()?),

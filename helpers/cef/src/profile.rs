@@ -170,6 +170,9 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
             }
         });
         match pump.wait(&commands, turn) {
+            Ok(ProfileCommand::RulesFor { .. } | ProfileCommand::DropSpace(_)) => {
+                return Err(rules::Unusable.into());
+            }
             Ok(ProfileCommand::Rules(update)) => {
                 let snapshot = gate.update(update)?;
                 for view in views.values() {
@@ -180,7 +183,9 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
                 gate.ready()?;
                 writer.prepared(id)
             }
+            Ok(ProfileCommand::Open { space: Some(_), .. }) => return Err(rules::Unusable.into()),
             Ok(ProfileCommand::Open {
+                space: None,
                 id,
                 size,
                 url,

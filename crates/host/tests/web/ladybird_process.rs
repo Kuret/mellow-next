@@ -189,6 +189,7 @@ fn ladybird_losing_the_reply_pipe_flushes_the_saved_cookie() -> Result<()> {
         }
     }
     ProfileCommand::Open {
+        space: None,
         id: ViewId::MIN,
         size,
         url: format!("{}/write-saved", site.origin),

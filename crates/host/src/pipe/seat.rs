@@ -265,7 +265,9 @@ impl Seat {
             }
             ProfileCommand::Send { id, command } => (*id, command),
             // WP4 routes rule updates outside the native input seat.
-            ProfileCommand::Rules(_) => return Ok(false),
+            ProfileCommand::Rules(_)
+            | ProfileCommand::RulesFor { .. }
+            | ProfileCommand::DropSpace(_) => return Ok(false),
             ProfileCommand::Prepare(_)
             | ProfileCommand::SettleInput(_)
             | ProfileCommand::ColorScheme(_)
@@ -470,6 +472,7 @@ mod tests {
         let id = ViewId::MIN;
         let mut seat = Seat::default();
         seat.route(&mut ProfileCommand::Open {
+            space: None,
             id,
             size: Size::new(720, 460),
             url: "https://example.test/".into(),
@@ -514,6 +517,7 @@ mod tests {
         for (key, factor) in [(1, 1.), (2, 1.5)] {
             let id = ViewId::new(key).unwrap();
             assert!(!seat.route(&mut ProfileCommand::Open {
+                space: None,
                 id,
                 url: "https://site.test".into(),
                 size: Size::new(700, 400).scaled(factor),

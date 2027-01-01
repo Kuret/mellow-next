@@ -189,6 +189,11 @@ fn main() -> Result<()> {
         while let Ok(command) = receive.recv().await {
             match command {
                 // WP8 installs the WebKit content lists.
+                ProfileCommand::RulesFor { .. }
+                | ProfileCommand::DropSpace(_)
+                | ProfileCommand::Open { space: Some(_), .. } => {
+                    anyhow::bail!("Unsupported Space policy")
+                }
                 ProfileCommand::Rules(_) => {
                     #[cfg(debug_assertions)]
                     eprintln!("WebKit filter updates are unavailable.");

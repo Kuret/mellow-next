@@ -52,6 +52,7 @@ fn run() -> Result<()> {
             };
             if writer
                 .send(Command::Open {
+                    space: None,
                     id: single,
                     size,
                     url,
@@ -122,11 +123,17 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Command>
         let mut until = None;
         loop {
             match commands.recv_timeout(wait) {
+                Ok(
+                    Command::RulesFor { .. }
+                    | Command::DropSpace(_)
+                    | Command::Open { space: Some(_), .. },
+                ) => anyhow::bail!("Unsupported Space policy"),
                 Ok(Command::Prepare(id)) => {
                     browser.window(&browser.first()).history()?;
                     view::send(Some(id), Packet::Prepared)?;
                 }
                 Ok(Command::Open {
+                    space: None,
                     id,
                     size,
                     url,

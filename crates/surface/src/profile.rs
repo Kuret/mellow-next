@@ -8,6 +8,9 @@ use std::num::NonZeroU32;
 
 pub type ViewId = NonZeroU32;
 
+/// Limit retained policy contexts independently of the number of views.
+pub const MAX_SPACE_KEYS: usize = 256;
+
 // Exits before Chromium initialization. No page, message pipe or profile
 // database needs to be opened to signal a failed compatibility check.
 pub const CHROMIUM_PROFILE_NEWER: i32 = 224;
@@ -33,11 +36,23 @@ pub fn engine_release(version: &str) -> Option<[u32; 4]> {
 pub enum ProfileCommand {
     /// Send before the first Prepare. Keep the old policy for existing documents.
     Rules(super::RulesUpdate),
+    /// Install before Open for this opaque, profile-local key. Only views
+    /// with this key acknowledge the generation, each on its own route.
+    RulesFor {
+        space: NonZeroU32,
+        update: super::RulesUpdate,
+    },
+    /// Forget a retired key. Never reuse its number in this process.
+    DropSpace(NonZeroU32),
     /// Ask the profile's UI thread to reply before disclosing a new address.
     /// This step alone must not create a view or initiate a request.
     Prepare(ViewId),
     Open {
         id: ViewId,
+        /// Missing only for a single-Space profile. Never use the default
+        /// policy if a named key has no successfully installed policy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<NonZeroU32>,
         size: Size,
         url: String,
         /// Legacy switch for unported adapters. Remove in WP12.
@@ -67,7 +82,9 @@ pub enum ProfileCommand {
 impl ProfileCommand {
     fn validate(&self) -> Result<()> {
         match self {
-            Self::Rules(update) => ensure!(update.valid(), "Invalid filter rules."),
+            Self::Rules(update) | Self::RulesFor { update, .. } => {
+                ensure!(update.valid(), "Invalid filter rules.")
+            }
             Self::Open { url, size, .. } => {
                 ensure!(size.valid() && web_url(url), "Invalid page request.");
             }
@@ -76,7 +93,7 @@ impl ProfileCommand {
             Self::SettleInput(_) => {}
             #[cfg(target_os = "windows")]
             Self::Received(_) => {}
-            Self::Prepare(_) | Self::ColorScheme(_) | Self::Shutdown => {}
+            Self::DropSpace(_) | Self::Prepare(_) | Self::ColorScheme(_) | Self::Shutdown => {}
         }
         Ok(())
     }
@@ -253,6 +270,7 @@ mod tests {
         let mut bytes = vec![];
         let message = ProfileCommand::Open {
             id: ViewId::MAX,
+            space: None,
             size: Size::new(211, 171).scaled(1.25),
             url: "https://site.test/a".into(),
             shield: true,

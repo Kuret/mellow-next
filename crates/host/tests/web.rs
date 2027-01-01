@@ -114,6 +114,7 @@ fn refusal(helper: &str, mode: &str, vars: &[(&str, &str)]) -> Result<String> {
         .stderr(Stdio::piped())
         .spawn()?;
     let request = mellow_surface::ProfileCommand::Open {
+        space: None,
         id: std::num::NonZeroU32::new(1).unwrap(),
         url: format!("http://{}/protection", listener.local_addr()?),
         size: Size::new(720, 460),
