@@ -41,6 +41,40 @@ private enum WebFilters {
   }
 }
 
+/// Pages follow the system's light or dark setting. A look for Mellow sets
+/// the style of the whole window, and pages would pick that up instead. The
+/// window scene always has the system's own value.
+private final class PageWebView: WKWebView {
+  private weak var scene: UIWindowScene?
+  private var changes: (any UITraitChangeRegistration)?
+
+  override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+    super.init(frame: frame, configuration: configuration)
+    // A page can start loading before SwiftUI puts it in a window.
+    let scenes = UIApplication.shared.connectedScenes
+    if let first = scenes.lazy.compactMap({ $0 as? UIWindowScene }).first { follow(first) }
+  }
+
+  required init?(coder: NSCoder) { fatalError("Pages are created in code.") }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    // A tab in the background keeps following the scene it was last in.
+    if let current = window?.windowScene { follow(current) }
+  }
+
+  private func follow(_ next: UIWindowScene) {
+    guard next !== scene else { return }
+    if let changes { scene?.unregisterForTraitChanges(changes) }
+    scene = next
+    overrideUserInterfaceStyle = next.traitCollection.userInterfaceStyle
+    changes = next.registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
+      [weak self] (scene: UIWindowScene, _: UITraitCollection) in
+      self?.overrideUserInterfaceStyle = scene.traitCollection.userInterfaceStyle
+    }
+  }
+}
+
 @MainActor
 private final class EditListener: NSObject, WKScriptMessageHandler {
   weak var page: BrowserPage?
@@ -264,7 +298,7 @@ private final class WebDriver: NSObject, PageDriver, WKNavigationDelegate, WKUID
     config.preferences.isElementFullscreenEnabled = true
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
     config.preferences.isFraudulentWebsiteWarningEnabled = true
-    let web = WKWebView(frame: .zero, configuration: config)
+    let web = PageWebView(frame: .zero, configuration: config)
     view = web
     capture = browser.separate || page.preview ? nil : WebCapture(web, page: page, in: browser)
     super.init()
