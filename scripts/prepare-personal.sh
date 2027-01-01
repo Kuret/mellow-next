@@ -84,7 +84,7 @@ def standalone(data):
 
 with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
     names = set(package.namelist())
-    check(names, ["mellow-desktop.exe", "Demo.cmd", "cef/mellowcef.dll", "gecko/firefox.exe"])
+    check(names, ["mellow-desktop.exe", "Demo.cmd", "cef-ubo/mellowcef.dll", "gecko/firefox.exe"])
     folded = {name.casefold() for name in names}
     if "mellow-next.exe" in folded or len(folded) != len(package.infolist()) or package.testzip():
         sys.exit("Choose an intact personal Windows ZIP.")
@@ -95,8 +95,7 @@ with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
         windows["UBO"]["verify_archive"](package, desktop, windows["RUNTIME"], windows["WEB"])
     except ValueError as error:
         sys.exit(str(error))
-    if "cef-ubo/mellowcef.dll" in names:
-        standalone(package.read("cef-ubo/mellowcef.dll"))
+    standalone(package.read("cef-ubo/mellowcef.dll"))
     if "try-ladybird.cmd" in folded:
         sys.exit("Choose an intact personal Windows ZIP.")
     if "mellow-ladybird-browser.exe" in folded or any(n.startswith("ladybird/") for n in folded):
@@ -125,7 +124,9 @@ for app in ("Mellow-Next", "Mellow-Next-Relay"):
                     standalone(package.extractfile(item).read())
         required = ["mellow-relay", "mellow-rescue", "mellow-sync", "PERSONAL-SYNC.md"]
         if app == "Mellow-Next":
-            required += ["Mellow-Next", "mellow-desktop", "cef/mellowcef", "gecko/firefox", "ublock.xpi"]
+            required += ["Mellow-Next", "mellow-desktop", "cef-ubo/mellowcef", "gecko/firefox", "ublock.xpi"]
+            if any(name.startswith("Mellow-Next/cef/") for name in names):
+                sys.exit("The Linux archive contains two Chromium runtimes.")
         check(names, [f"{app}/{name}" for name in required])
 
 apple = folder / "Mellow-Next-iOS.zip"

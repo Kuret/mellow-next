@@ -1,4 +1,4 @@
-"""Package full uBlock Origin with its own Chromium runtime and sandbox."""
+"""Package the patched Chromium runtime with full uBlock Origin."""
 
 import hashlib
 import re
@@ -34,7 +34,8 @@ def runtime(names):
 
 
 def enabled(desktop):
-    return b"-ubo-compare" in desktop and b"MELLOW_CEF_UBO" in desktop
+    # crates/host/src/lib.rs compiles this in with the bundled-ubo feature.
+    return b"mellow-chromium/bundled-ubo/1" in desktop
 
 
 def helper_matches(binary, web):
@@ -100,17 +101,24 @@ def has_exports(source):
     return not missing
 
 
-def verify_archive(package, desktop, names, web):
-    files = {n for n in package.namelist() if n.casefold().startswith(PREFIX)}
-    if not files and not enabled(desktop):
-        return
-    required = {PREFIX + name for name in runtime(names) | set(NOTICES) | {
+def required_files(names):
+    return {PREFIX + name for name in runtime(names) | set(NOTICES) | {
         "LICENSE.txt", "Chromium-LICENSE.txt", "CREDITS.html", "locales/en-US.pak",
     }}
+
+
+def verify_archive(package, desktop, names, web):
+    files = {n for n in package.namelist() if n.casefold().startswith(PREFIX)}
+    stock = any(n.casefold().startswith("cef/") for n in package.namelist())
+    if files and stock:
+        raise ValueError("The Windows ZIP contains two Chromium runtimes.")
+    if not files and not enabled(desktop):
+        return
+    required = required_files(names)
     if not enabled(desktop) or not required <= files or any(
         not package.getinfo(name).file_size for name in required
     ):
-        raise ValueError("The Windows ZIP is missing part of Chromium + uBO.")
+        raise ValueError("The Windows ZIP is missing part of Chromium with uBlock Origin.")
     if not helper_matches(package.read(PREFIX + "mellowcef.dll"), web):
         raise ValueError("Rebuild the Windows helper with full uBlock Origin.")
     with package.open(PREFIX + "libcef.dll") as library:
@@ -124,7 +132,7 @@ def verify_archive(package, desktop, names, web):
         ):
             continue
         if not path.startswith(ADDON):
-            raise ValueError("Unexpected Chromium + uBO file.")
+            raise ValueError("Unexpected file in the Chromium folder.")
         tree.update(path.removeprefix(ADDON).encode("ascii") + b"\0")
         with package.open(path) as source:
             tree.update(hashlib.file_digest(source, "sha256").digest())

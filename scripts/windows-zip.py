@@ -80,10 +80,10 @@ def verify_browser(desktop, dll):
     if b"RunWinMain" not in helper:
         raise ValueError("The sandbox entry point is missing.")
 
-    # The experimental DLL also exports RunWinMain and speaks the same
+    # The patched runtime's DLL also exports RunWinMain and speaks the same
     # protocol. It cannot run with the unmodified CEF in this ZIP.
     if b"cef_mellow_blocker_status_v2" in helper:
-        raise ValueError("Use the standard CEF helper for the Windows browser ZIP.")
+        raise ValueError("Use the standard helper with the standard CEF runtime.")
     if WEB not in helper or WEB not in desktop.read_bytes():
         raise ValueError(
             "Rebuild both the desktop browser and its CEF helper from this checkout."
@@ -143,31 +143,42 @@ def package(
         verify_ladybird(files["mellow-desktop.exe"].read_bytes(), files[name].read_bytes())
         files.update(LADYBIRD["package_files"](ladybird))
     files.update(credits())
-    files.update({f"cef/{name}": bundle / name for name in RUNTIME})
-    files.update(
-        {f"cef/{name}": sdk / name for name in ("LICENSE.txt", "CREDITS.html")}
-    )
-    files.update(
-        {f"cef/locales/{p.name}": p for p in (bundle / "locales").glob("*.pak")}
-    )
     if gecko is not None:
         renderer = runpy.run_path(str(ROOT / "helpers/gecko/build.py"))
         files.update(renderer["package_files"]("windows", gecko))
     desktop = (binaries / EXECUTABLES[0]).read_bytes()
-    if ubo_work or ubo_helper or ubo_extension or UBO["enabled"](desktop):
-        if trial or not (ubo_work and ubo_helper and UBO["enabled"](desktop)):
-            raise ValueError("Use a personal build and supply both the Chromium + uBO runtime and its helper.")
+    # A ZIP has one Chromium. A development build without the patched
+    # runtime ships stock CEF, which uses the built-in blocker.
+    patched = bool(ubo_work or ubo_helper or ubo_extension or UBO["enabled"](desktop))
+    if patched:
+        if not (ubo_work and ubo_helper and UBO["enabled"](desktop)):
+            raise ValueError(
+                "Build the desktop with bundled-ubo and supply both the patched Chromium runtime and its helper."
+            )
+        if WEB not in desktop:
+            raise ValueError(
+                "Rebuild both the desktop browser and its CEF helper from this checkout."
+            )
         files.update(UBO["package_files"](
-            ubo_work, ubo_helper, files["cef/mellowcef.exe.manifest"], RUNTIME, WEB
+            ubo_work, ubo_helper, bundle / "mellowcef.exe.manifest", RUNTIME, WEB
         ))
         ubo_extension = UBO["extension"](ubo_work, ubo_extension)
-    if "cef/locales/en-US.pak" not in files:
-        raise ValueError("The CEF locale files are missing.")
+    else:
+        files.update({f"cef/{name}": bundle / name for name in RUNTIME})
+        files.update(
+            {f"cef/{name}": sdk / name for name in ("LICENSE.txt", "CREDITS.html")}
+        )
+        files.update(
+            {f"cef/locales/{p.name}": p for p in (bundle / "locales").glob("*.pak")}
+        )
+        if "cef/locales/en-US.pak" not in files:
+            raise ValueError("The CEF locale files are missing.")
     for name, path in files.items():
         if not path.is_file() or not path.stat().st_size:
             raise ValueError(f"Missing package file {name}")
-    verify_runtime(bundle)
-    verify_browser(binaries / EXECUTABLES[0], files["cef/mellowcef.dll"])
+    if not patched:
+        verify_runtime(bundle)
+        verify_browser(binaries / EXECUTABLES[0], files["cef/mellowcef.dll"])
 
     destination.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
@@ -215,7 +226,7 @@ if __name__ == "__main__":
         type=Path,
         help="include the verified Ladybird runtime from this directory",
     )
-    parser.add_argument("--ubo-work", type=Path, help="Chromium + uBO build directory")
+    parser.add_argument("--ubo-work", type=Path, help="build directory of the patched Chromium runtime")
     parser.add_argument("--ubo-helper", type=Path, help="matching mellowcef.dll")
     parser.add_argument("--ubo-extension", type=Path, help="cached uBlock Origin archive")
     parser.add_argument(

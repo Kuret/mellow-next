@@ -49,10 +49,6 @@ if (( ! fixture )); then
         options+=(--ladybird "$runtime")
     fi
     if [[ -n ${MELLOW_WINDOWS_UBO_WORK:-} ]]; then
-        if (( ! personal )); then
-            echo 'Chromium + uBO is only available in a personal Windows build.' >&2
-            exit 2
-        fi
         packages+=(--features mellow-desktop/bundled-ubo)
         options+=(--ubo-work "$MELLOW_WINDOWS_UBO_WORK")
         if [[ -n ${MELLOW_UBO_EXTENSION:-} ]]; then
@@ -98,7 +94,7 @@ build_cef_library() {
         --lib --features "$2" --target "$target" -- -L "native=$sdk/Release" -l dylib=libcef
 }
 if (( fixture )) || [[ -n ${MELLOW_WINDOWS_UBO_WORK:-} ]]; then
-    # Keep both the Cargo outputs and the installed runtimes separate.
+    # This feature changes the helper. Keep its Cargo output separate.
     helper="$PWD/target/cef-ubo-helper"
     build_cef_library "$helper" cef/dox,experimental-ubo
     dll="$helper/$target/release/mellowcef.dll"
@@ -108,13 +104,17 @@ if (( fixture )) || [[ -n ${MELLOW_WINDOWS_UBO_WORK:-} ]]; then
     fi
     options+=(--ubo-helper "$dll")
 fi
-export CARGO_TARGET_DIR="$PWD/target/cef"
-build_cef_library "$CARGO_TARGET_DIR" cef/dox
 crate=$(cargo metadata --format-version 1 --filter-platform "$target" --locked --manifest-path "$manifest" \
     | jq -er '.packages[] | select(.name == "cef") | .manifest_path')
-cp -al "$sdk"/{Release,Resources}/. "$bundle/"
-cp "$sdk/Release/bootstrap.exe" "$bundle/mellowcef.exe"
 cp "$(dirname "$crate")/src/build_util/win/cef-app.exe.manifest" "$bundle/mellowcef.exe.manifest"
-cp "$CARGO_TARGET_DIR/$target/release/mellowcef.dll" "$bundle/"
+if [[ -z ${MELLOW_WINDOWS_UBO_WORK:-} ]]; then
+    # Without the patched runtime this is a development build. Its one
+    # Chromium is stock CEF with the built-in blocker.
+    export CARGO_TARGET_DIR="$PWD/target/cef"
+    build_cef_library "$CARGO_TARGET_DIR" cef/dox
+    cp -al "$sdk"/{Release,Resources}/. "$bundle/"
+    cp "$sdk/Release/bootstrap.exe" "$bundle/mellowcef.exe"
+    cp "$CARGO_TARGET_DIR/$target/release/mellowcef.dll" "$bundle/"
+fi
 python3 scripts/windows-zip.py "${options[@]}" "target/$target/release" "$bundle" "$sdk" \
     "$dist/Mellow-Next-Windows.zip"

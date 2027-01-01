@@ -1,10 +1,14 @@
 import hashlib
 import runpy
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import chromium_fixture
 
 windows = runpy.run_path(str(Path(__file__).resolve().parents[1] / "windows-zip.py"))
 
@@ -85,7 +89,7 @@ class WindowsZip(unittest.TestCase):
     def test_a_blocker_build_cannot_replace_the_standard_dll(self):
         helper = self.root / "mellowcef.dll"
         helper.write_bytes(helper.read_bytes() + b"cef_mellow_blocker_status_v2\0")
-        with self.assertRaisesRegex(ValueError, "standard CEF"):
+        with self.assertRaisesRegex(ValueError, "standard helper"):
             windows["package"](self.root, self.root, self.root, self.output, trial=True)
         self.assertFalse(self.output.exists())
 
@@ -134,7 +138,7 @@ class WindowsZip(unittest.TestCase):
                 {*windows["EXECUTABLES"], "Demo.cmd"},
             )
 
-    def test_ubo_must_stay_separate_from_the_verified_stock_runtime(self):
+    def test_a_zip_has_only_the_patched_runtime_when_the_desktop_requires_it(self):
         ubo = windows["UBO"]
         build = ubo["CEF"]
         for name in windows["EXECUTABLES"][1:]:
@@ -146,11 +150,14 @@ class WindowsZip(unittest.TestCase):
         archive = self.root / "extension.zip"
         params = dict(ubo_work=work, ubo_helper=helper, ubo_extension=archive)
         desktop = self.root / "mellow-desktop.exe"
-        with self.assertRaisesRegex(ValueError, "personal build"):
+        with self.assertRaisesRegex(ValueError, "bundled-ubo"):
             windows["package"](*args, **params)
-        desktop.write_bytes(windows["WEB"] + b"-ubo-compare MELLOW_CEF_UBO")
-        for kwargs in ({}, dict(ubo_work=work), dict(trial=True, **params)):
-            with self.assertRaisesRegex(ValueError, "personal build"):
+        desktop.write_bytes(chromium_fixture.DESKTOP)
+        with self.assertRaisesRegex(ValueError, "Rebuild both"):
+            windows["package"](*args, **params)
+        desktop.write_bytes(windows["WEB"] + chromium_fixture.DESKTOP)
+        for kwargs in ({}, dict(ubo_work=work), dict(trial=True, ubo_helper=helper)):
+            with self.assertRaisesRegex(ValueError, "bundled-ubo"):
                 windows["package"](*args, **kwargs)
 
         for name in ubo["runtime"](windows["RUNTIME"]) | {
@@ -164,24 +171,22 @@ class WindowsZip(unittest.TestCase):
         image = b" ".join(ubo["EXPORTS"])
         (runtime / "libcef.dll").write_bytes(image)
         helper.write_bytes(b"RunWinMain" + windows["WEB"])
-        files = {"manifest.json": b"{}", "web_accessible_resources/empty": b""}
-        tree = hashlib.sha256()
+        files = chromium_fixture.EXTENSION
         with ZipFile(archive, "w") as addon:
             for name, body in files.items():
                 addon.writestr("uBlock0.chromium/" + name, body)
-                tree.update(name.encode() + b"\0" + hashlib.sha256(body).digest())
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         with (
             patch.dict(build, verify_prepared=lambda work: None, verify_windows=lambda path: None),
             patch.dict(build["EXTENSION"], sha256=digest),
-            patch.dict(ubo["verify_archive"].__globals__, TREE=tree.hexdigest()),
+            patch.dict(ubo["verify_archive"].__globals__, TREE=chromium_fixture.tree()),
         ):
             with self.assertRaisesRegex(ValueError, "Rebuild"):
                 windows["package"](*args, **params)
             helper.write_bytes(helper.read_bytes() + image)
             windows["package"](*args, **params)
             with ZipFile(self.output) as package:
-                self.assertEqual(package.read("cef/libcef.dll"), b"libcef.dll")
+                self.assertFalse([n for n in package.namelist() if n.startswith("cef/")])
                 self.assertEqual(package.read("cef-ubo/libcef.dll"), image)
                 self.assertIn("cef-ubo/snapshot_blob.bin", package.namelist())
                 self.assertIn("cef-ubo/locales/pt-BR_FEMININE.pak", package.namelist())
@@ -189,6 +194,10 @@ class WindowsZip(unittest.TestCase):
                 self.assertNotIn("cef-ubo/v8_context_snapshot.bin", package.namelist())
                 for name, body in files.items():
                     self.assertEqual(package.read(ubo["ADDON"] + name), body)
+            # The trial and a release channel get the same runtime.
+            windows["package"](*args, trial=True, **params)
+            with ZipFile(self.output) as package:
+                self.assertIn("cef-ubo/mellowcef.exe", package.namelist())
             previous = self.output.read_bytes()
             (runtime / "libcef.dll").write_bytes(b"stock")
             with self.assertRaisesRegex(ValueError, "patched"):
@@ -202,6 +211,12 @@ class WindowsZip(unittest.TestCase):
             package.writestr(ubo["ADDON"] + "extra.js", b"unexpected")
         with ZipFile(self.output) as package:
             with self.assertRaisesRegex(ValueError, "pinned Chromium"):
+                ubo["verify_archive"](package, desktop.read_bytes(), windows["RUNTIME"], windows["WEB"])
+        desktop.write_bytes(windows["WEB"] + chromium_fixture.DESKTOP)
+        with ZipFile(self.output, "a") as package:
+            package.writestr("CEF/mellowcef.exe", b"stock")
+        with ZipFile(self.output) as package:
+            with self.assertRaisesRegex(ValueError, "two Chromium"):
                 ubo["verify_archive"](package, desktop.read_bytes(), windows["RUNTIME"], windows["WEB"])
 
     def test_ladybird_needs_the_verified_runtime_and_both_protocols(self):

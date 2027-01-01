@@ -8,13 +8,19 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import chromium_fixture
+
 SCRIPT = Path(__file__).resolve().parents[1] / "prepare-personal.sh"
 WINDOWS = SCRIPT.with_name("windows-zip.py")
 # Run only the package checks, without the Android tools or a trial folder.
 CHECKS = SCRIPT.read_text().split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
 TRIAL = b"https://trial.invalid"
-WEB = runpy.run_path(str(WINDOWS))["WEB"]
-DESKTOP = WEB + b"-ladybird-session-2 " + WEB + b"-ladybird-view-2"
+PACKAGE = runpy.run_path(str(WINDOWS))
+WEB = PACKAGE["WEB"]
+CHROMIUM = chromium_fixture.files(PACKAGE)
+VANILLA = WEB + chromium_fixture.DESKTOP
+DESKTOP = VANILLA + WEB + b"-ladybird-session-2 " + WEB + b"-ladybird-view-2"
 PAIR = {
     "ladybird/bin/ladybird.exe": b"browser",
     "mellow-ladybird-browser.exe": DESKTOP,
@@ -33,27 +39,29 @@ class PreparePersonal(unittest.TestCase):
             f"globals().update(runpy.run_path({str(WINDOWS)!r}))\n"
             "LADYBIRD['RUNTIME'].clear()\n"
             "LADYBIRD['RUNTIME']['bin/ladybird.exe'] = hashlib.sha256(b'browser').hexdigest()\n"
+            f"UBO['verify_archive'].__globals__['TREE'] = {chromium_fixture.tree()!r}\n"
         )
         self.stage = root / "stage"
         self.stage.mkdir()
         self.trial = root / "target"
         self.trial.write_bytes(TRIAL)
         relay = ["mellow-relay", "mellow-rescue", "mellow-sync", "PERSONAL-SYNC.md"]
-        browser = ["Mellow-Next", "mellow-desktop", "cef/mellowcef", "gecko/firefox", "ublock.xpi"]
+        browser = ["Mellow-Next", "mellow-desktop", "cef-ubo/mellowcef", "gecko/firefox", "ublock.xpi"]
         for app, names in (("Mellow-Next", relay + browser), ("Mellow-Next-Relay", relay)):
             with tarfile.open(self.stage / (app + "-Linux-x64.tar.gz"), "w:gz") as package:
                 for name in names:
                     item = tarfile.TarInfo(f"{app}/{name}")
                     package.addfile(item, io.BytesIO())
 
-    def check(self, extra, desktop=b"vanilla"):
+    def check(self, extra, desktop=VANILLA, skip=""):
         files = {
             "mellow-desktop.exe": desktop,
             "Demo.cmd": b"demo",
-            "cef/mellowcef.dll": b"cef",
             "gecko/firefox.exe": b"gecko",
+            **CHROMIUM,
             **extra,
         }
+        files.pop(skip, None)
         with ZipFile(self.stage / "Mellow-Next-Personal-Windows.zip", "w") as package:
             for name, data in files.items():
                 package.writestr(name, data)
@@ -64,13 +72,13 @@ class PreparePersonal(unittest.TestCase):
             text=True,
         )
 
-    def rejects(self, message, extra, desktop=DESKTOP):
-        result = self.check(extra, desktop)
+    def rejects(self, message, extra, desktop=DESKTOP, skip=""):
+        result = self.check(extra, desktop, skip)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(message, result.stderr)
 
     def test_accepts_vanilla_and_ladybird_packages(self):
-        for extra, desktop in (({}, b"vanilla"), ({}, DESKTOP), (PAIR, DESKTOP)):
+        for extra, desktop in (({}, VANILLA), ({}, DESKTOP), (PAIR, DESKTOP)):
             with self.subTest(extra=list(extra), desktop=desktop):
                 result = self.check(extra, desktop)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -80,14 +88,24 @@ class PreparePersonal(unittest.TestCase):
             with self.subTest(name=name):
                 self.rejects("missing files", {name: data})
 
-    def test_refuses_partial_chromium_ubo_even_if_ladybird_works(self):
-        dual = DESKTOP + b"-ubo-compare MELLOW_CEF_UBO"
-        self.rejects("missing part of Chromium", PAIR, dual)
-        self.rejects("missing part of Chromium", {**PAIR, "cef-ubo/mellowcef.dll": b"dll"})
-        self.rejects("missing part of Chromium", {**PAIR, "CEF-UBO/libcef.dll": b"dll"}, dual)
+    def test_requires_one_complete_chromium_runtime(self):
+        self.rejects("missing files", PAIR, skip="cef-ubo/mellowcef.dll")
+        self.rejects("missing part of Chromium", PAIR, skip="cef-ubo/libcef.dll")
+        self.rejects("missing part of Chromium", PAIR, desktop=WEB)
+        self.rejects("two Chromium runtimes", {**PAIR, "cef/mellowcef.dll": b"stock"})
+        self.rejects("two Chromium runtimes", {"CEF/libcef.dll": b"stock"})
+
+    def test_linux_ships_one_chromium_runtime(self):
+        path = self.stage / "Mellow-Next-Linux-x64.tar.gz"
+        with tarfile.open(path) as package:
+            names = package.getnames()
+        with tarfile.open(path, "w:gz") as package:
+            for name in [*names, "Mellow-Next/cef/mellowcef"]:
+                package.addfile(tarfile.TarInfo(name), io.BytesIO())
+        self.rejects("two Chromium runtimes", {})
 
     def test_ladybird_needs_matching_programs(self):
-        for desktop in (b"vanilla", b"ladybird-view-2", b"ladybird-session-2"):
+        for desktop in (VANILLA, VANILLA + b"ladybird-view-2", VANILLA + b"ladybird-session-2"):
             with self.subTest(desktop=desktop):
                 self.rejects("Rebuild", PAIR, desktop)
         self.rejects("Rebuild", {**PAIR, "mellow-ladybird-browser.exe": b"other"})
