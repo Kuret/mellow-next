@@ -9,9 +9,11 @@ use std::io::Cursor;
 
 pub fn capture(window: &mut Window<'_>, css: Size, view: Size) -> Result<Frame> {
     let (width, height) = (css.width(), css.height());
-    // Windows LibIPC has an inline limit of 1 MiB. Keep even an
-    // incompressible, base64-encoded RGBA strip comfortably below it.
-    let rows = (165_000 / width).min(height);
+    // Ladybird paints the page again for every piece of it. Windows LibIPC has
+    // an inline limit of 1 MiB, so there even an incompressible RGBA strip in
+    // base64 has to stay below that. Unix sends large replies as files.
+    let most = if cfg!(unix) { u32::MAX } else { 185_000 };
+    let rows = (most / width).min(height);
     let mut data = Vec::with_capacity((width * height * 4) as usize);
     for y in (0..height).step_by(rows as usize) {
         let n = rows.min(height - y);
