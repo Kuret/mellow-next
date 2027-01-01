@@ -60,6 +60,7 @@ SCRIPTS = (
     "protection.js",
     "policy.js",
     "document.js",
+    "scheme.js",
     "tools.js",
     "profile.js",
     "host.js",

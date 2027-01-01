@@ -680,7 +680,10 @@ function listenForCommands(control) {
       if (end > 96 * 1024) throw new Error("Command too large.");
       const message = pending.slice(0, end);
       pending = pending.slice(end + 1);
-      control(JSON.parse(message));
+      const data = JSON.parse(message);
+      // Applies to the whole process, whether it has one view or many.
+      if (data.ColorScheme !== undefined) applyColorScheme(data.ColorScheme);
+      else control(data);
       if (closed) return;
     }
     if (pending.length > 96 * 1024)

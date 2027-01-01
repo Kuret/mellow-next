@@ -120,6 +120,12 @@ pub(super) fn connect(
     }
     let mut prefs = fs::File::create_new(prefs)?;
     prefs.write_all(include_bytes!("../../../../helpers/gecko/prefs.js"))?;
+    // 0 is dark and 1 is light. The helper changes this pref later on.
+    writeln!(
+        prefs,
+        "\nuser_pref(\"layout.css.prefers-color-scheme.content-override\", {});",
+        u8::from(crate::color_scheme() == crate::ColorScheme::Light)
+    )?;
     let token = token();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
