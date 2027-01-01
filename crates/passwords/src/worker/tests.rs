@@ -172,7 +172,12 @@ fn isolated_worker() {
         perform(&mut worker, &session, id, save),
         Ok(Reply::Saved(_))
     ));
-    assert!(Worker::hint(&session, "", id, OTHER));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !Worker::hint(&session, "", id, OTHER) {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(Worker::hint(&session, "", id, SITE));
     let Reply::Opened { page, .. } = perform(&mut worker, &session, id, open(OTHER)).unwrap()
     else {
         panic!()

@@ -135,9 +135,6 @@ impl Panel {
                 let item = c.save(&vault, &dest.origin, &title, &username, &password)?;
                 drop(password);
                 *self = Self::default();
-                // Creation has a definitive receipt. Never retry a write
-                // or relabel it as failed because refreshing hints failed.
-                let _ = refresh(c, binding, control);
                 Ok(Reply::Saved(item))
             }
         }

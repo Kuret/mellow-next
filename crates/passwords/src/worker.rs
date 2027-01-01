@@ -231,6 +231,29 @@ impl Slot {
     }
 }
 
+fn remember_created(binding: &Binding, control: &Control, site: &Destination) {
+    let Ok(session) = binding.current() else {
+        return;
+    };
+    let Ok(key) = session.password_hint_key(&binding.space, binding.account) else {
+        return;
+    };
+    let Ok(prior) = session.password_hints(&binding.space, binding.account) else {
+        return;
+    };
+    let Some(bytes) = hints::add_exact(prior, &key, site) else {
+        return;
+    };
+    if control.check().is_ok() {
+        let _ = session.save_password_hints_if_current(
+            &binding.space,
+            binding.account,
+            &bytes,
+            &binding.settings,
+        );
+    }
+}
+
 fn serve(binding: &Binding, control: &Control, rx: mpsc::Receiver<Task>) {
     let mut client = None;
     let mut panel = Panel::default();
@@ -255,6 +278,10 @@ fn serve(binding: &Binding, control: &Control, rx: mpsc::Receiver<Task>) {
             continue;
         };
         let live = !matches!(request, Request::Search { .. } | Request::Matches { .. });
+        let saved_site = match &request {
+            Request::Save { url, .. } => policy::destination(url),
+            _ => None,
+        };
         let result = (|| {
             if Instant::now() >= deadline {
                 return Err(Error::Timeout);
@@ -281,6 +308,11 @@ fn serve(binding: &Binding, control: &Control, rx: mpsc::Receiver<Task>) {
         drop(permit);
         if response.send(result).is_err() || failed {
             break;
+        }
+        // The save receipt must never depend on a second provider call.
+        // Creation always uses ExactDomain. Reconcile all sites on next Open.
+        if let Some(site) = saved_site {
+            remember_created(binding, control, &site);
         }
     }
 }

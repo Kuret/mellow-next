@@ -51,6 +51,23 @@ impl Index {
     }
 }
 
+pub(crate) fn add_exact(
+    prior: Option<Vec<u8>>,
+    key: &[u8; 32],
+    site: &Destination,
+) -> Option<Vec<u8>> {
+    let mut bytes = prior.unwrap_or_else(|| FORMAT.to_vec());
+    let (tags, rest) = bytes.strip_prefix(FORMAT)?.as_chunks::<WIDTH>();
+    if !rest.is_empty() || tags.len() >= MAX || !tags.is_sorted() {
+        return None;
+    }
+    let label = tag(key, b'o', &site.origin);
+    let at = tags.binary_search(&label).err()?;
+    let offset = FORMAT.len() + at * WIDTH;
+    bytes.splice(offset..offset, label);
+    Some(bytes)
+}
+
 pub(crate) fn contains(bytes: &[u8], key: &[u8; 32], dest: &Destination) -> bool {
     let Some(raw) = bytes.strip_prefix(FORMAT) else {
         return false;
@@ -78,6 +95,20 @@ mod tests {
     }
     fn lookup(bytes: &[u8], url: &str) -> bool {
         contains(bytes, &KEY, &destination(url).unwrap())
+    }
+
+    #[test]
+    fn a_confirmed_save_adds_only_its_exact_origin_to_existing_hints() {
+        let old = destination("https://old.test").unwrap();
+        let created = destination("https://new.test").unwrap();
+        let first = add_exact(None, &KEY, &old).unwrap();
+        let both = add_exact(Some(first), &KEY, &created).unwrap();
+        assert!(lookup(&both, "https://old.test"));
+        assert!(lookup(&both, "https://new.test"));
+        assert!(!lookup(&both, "https://other.new.test"));
+        assert!(!lookup(&both, "https://new.test:444"));
+        assert!(add_exact(Some(both), &KEY, &created).is_none());
+        assert!(add_exact(Some(vec![0]), &KEY, &created).is_none());
     }
 
     #[test]
