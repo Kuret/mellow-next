@@ -164,20 +164,20 @@ pub struct Shipped {
 /// apps unpack both themselves and do not call this.
 pub fn shipped() -> anyhow::Result<Shipped> {
     let program = std::env::current_exe()?;
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources");
-    let mut places = vec![place(&program, cfg!(target_os = "macos"))];
-    if cfg!(debug_assertions) {
-        places.push(Some(source));
-    }
-    places
-        .into_iter()
-        .flatten()
-        .map(|dir| Shipped {
-            lists: dir.join("lists"),
-            library: dir.join("ublock").join("library.json"),
-        })
-        .find(|found| found.lists.join("seed.json").is_file() && found.library.is_file())
-        .ok_or_else(|| anyhow::anyhow!("The filter lists that came with Mellow Next are missing."))
+    let installed = place(&program, cfg!(target_os = "macos"));
+    [
+        installed,
+        #[cfg(debug_assertions)]
+        Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources")),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|dir| Shipped {
+        lists: dir.join("lists"),
+        library: dir.join("ublock").join("library.json"),
+    })
+    .find(|found| found.lists.join("seed.json").is_file() && found.library.is_file())
+    .ok_or_else(|| anyhow::anyhow!("The filter lists that came with Mellow Next are missing."))
 }
 
 fn place(program: &Path, mac: bool) -> Option<PathBuf> {
