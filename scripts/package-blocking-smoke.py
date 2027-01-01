@@ -20,15 +20,20 @@ from pathlib import Path
 from wayland_test import BIN, ROOT, headless_display, test_directory_prefix, wait_for
 
 TRACKERS = ("/adcount.js", "/beacon.min.js")
-# The colors say which scripts ran. White is a page that never finished.
-BLOCKED, LEAKED = (37, 172, 130), (201, 54, 54)
-PAGE = f"""<!doctype html><title>Package check</title><body>
+# The colors say which scripts ran. White is a page that never finished. Each
+# round has its own pair, so the page of the round before can't pass for it.
+ROUNDS = (((37, 172, 130), (201, 54, 54)), ((52, 101, 201), (214, 120, 30)))
+
+
+def document(round):
+    blocked, leaked = ROUNDS[round]
+    return f"""<!doctype html><title>Package check</title><body>
 <script>const ran = []</script>
 <script src="/control.js"></script>
 {"".join(f'<script src="{path}"></script>' for path in TRACKERS)}
 <script>addEventListener("load", () => {{
   if (!ran.includes("control")) return;
-  document.body.style.background = ran.length > 1 ? "rgb{LEAKED}" : "rgb{BLOCKED}";
+  document.body.style.background = ran.length > 1 ? "rgb{leaked}" : "rgb{blocked}";
 }})</script>"""
 
 
@@ -40,7 +45,7 @@ class Site(BaseHTTPRequestHandler):
         self.server.seen[self.path] += 1
         script = self.path.endswith(".js")
         name = "control" if self.path == "/control.js" else "tracker"
-        body = (f'ran.push("{name}")' if script else PAGE).encode()
+        body = (f'ran.push("{name}")' if script else document(self.server.round)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/javascript" if script else "text/html")
         self.send_header("Cache-Control", "no-store")
@@ -51,19 +56,22 @@ class Site(BaseHTTPRequestHandler):
 
 def serve():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
-    server.seen = Counter()
+    server.seen, server.round = Counter(), 0
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_port}"
 
 
 def check(server, page, engine, color):
-    """`color` returns the middle of the page. Wait for an outcome."""
-    wait_for(lambda: color() in (BLOCKED, LEAKED), 40)
+    """`color` returns the middle of the page. Wait for this round's outcome."""
     seen = server.seen
-    assert color() == BLOCKED, f"{engine} ran a tracker."
+    wait_for(lambda: seen[page] and seen["/control.js"], 40)
+    blocked, leaked = ROUNDS[server.round]
+    wait_for(lambda: color() in (blocked, leaked), 40)
+    assert color() == blocked, f"{engine} ran a tracker."
     assert seen[page] == seen["/control.js"] == 1, (engine, seen)
     assert not any(seen[path] for path in TRACKERS), (engine, seen)
     seen.clear()
+    server.round += 1
     print(f"{engine} blocked both trackers with the lists in the package.", flush=True)
 
 
@@ -131,6 +139,14 @@ def windows(archive, root):
         start_x(root, start, None, 1440, 918)
         with ui["prepare"](None, archive, root, 1) as env:
             env.update(MELLOW_ACCELERATED="")
+            # The release helper discards Gecko's output. Let this unpacked
+            # copy write it to a file.
+            drive = Path(env["WINEPREFIX"]) / "drive_c"
+            log = drive / "gecko.log"
+            (drive / "Mellow/gecko/defaults/pref/package-check.js").write_text(
+                'pref("browser.dom.window.dump.enabled", true);\n'
+                'pref("browser.dom.window.dump.file", "C:\\\\gecko.log");\n'
+            )
             browser, closed = ui["browser_process"](start, env, ["--data", r"C:\Check"], "package")
 
             def alive():
@@ -157,8 +173,13 @@ def windows(archive, root):
             press("ctrl+e")
             press("Down", 2)
             press("Return")
-            wait_for(lambda: server.seen["/Chromium"] == 1, 40)
-            check(server, "/Chromium", "Gecko", color)
+            try:
+                check(server, "/Chromium", "Gecko", color)
+            except Exception:
+                print("Requests:", dict(server.seen), "Color:", color())
+                text = log.read_text(errors="replace") if log.exists() else "No output."
+                print("Gecko's log:", text[-20000:], sep="\n", flush=True)
+                raise
             press("alt+F4")
             closed(20)
 
