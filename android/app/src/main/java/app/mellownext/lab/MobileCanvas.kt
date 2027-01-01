@@ -92,6 +92,7 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
             factory = { context ->
                 PageContainer(context).apply {
                     pending(candidate)
+                    page.behind = candidate
                     selectPane = { clear ->
                         if (state.replacement !== page) {
                             page.localAction()

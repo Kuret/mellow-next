@@ -8,7 +8,24 @@ import app.mellownext.core.webAddress
 import kotlinx.coroutines.Job
 import org.mozilla.geckoview.*
 
-/** A session remains alive when its TextureView leaves the composition. */
+/**
+ * A SurfaceView skips a copy and a frame of delay, but it is no part of the window's own image. A
+ * comparison reads that image. A page that loads behind another has to stay invisible. Private and
+ * protected pages keep the path that was checked with FLAG_SECURE.
+ */
+internal fun MobileTab.geckoBackend(surfaceView: Boolean): Int =
+    if (
+        surfaceView &&
+            sites != null &&
+            comparison == null &&
+            partition == null &&
+            privateContext == null &&
+            !behind
+    )
+        GeckoView.BACKEND_SURFACE_VIEW
+    else GeckoView.BACKEND_TEXTURE_VIEW
+
+/** A session remains alive when its view leaves the composition. */
 internal class GeckoPage(private val page: MobileTab, private val blocker: Blocker) : NativePage {
     private val privateContext = page.privateContext
     private val session =
@@ -306,7 +323,10 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
                     return super.dispatchKeyEvent(event)
                 }
             }
-        view.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+        // GeckoView starts with a SurfaceView. Asking for that again gives it
+        // a second one that never hears about its surface and stays black.
+        val backend = page.geckoBackend(BuildConfig.GECKO_SURFACE_VIEW)
+        if (backend != GeckoView.BACKEND_SURFACE_VIEW) view.setViewBackend(backend)
         screen?.let(page.access::detach)
         screen?.releaseSession()
         screen = view

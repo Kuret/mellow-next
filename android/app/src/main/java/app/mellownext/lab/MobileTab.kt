@@ -182,6 +182,9 @@ internal class MobileTab(
 
     var loading by mutableStateOf(true)
     var progress by mutableIntStateOf(0)
+
+    /** Attached while it still loads behind the page it will replace. */
+    var behind = false
     var back by mutableStateOf(false)
     var forward by mutableStateOf(false)
     var icon by mutableStateOf<Bitmap?>(null)
