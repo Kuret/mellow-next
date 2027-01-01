@@ -15,11 +15,6 @@ if [[ ${MELLOW_WITH_WEBKIT_TABS:-0} == 1 ]]; then
 elif [[ ${MELLOW_WITH_WEBKIT:-0} == 1 ]]; then
     build_args+=(--features mellow-desktop/mac-webkit)
 fi
-# desktop-lab.sh sets one of these for the Chromium app it built.
-chromium=${MELLOW_CEF_UBO:-${MELLOW_CEF_OSR:-}}
-if [[ -n ${MELLOW_CEF_UBO:-} ]]; then
-    build_args+=(--features mellow-desktop/bundled-ubo)
-fi
 cargo "${build_args[@]}"
 mkdir -p target/dist
 build=$(mktemp -d "$PWD/target/dist/mac.XXXXXXXX")
@@ -48,9 +43,9 @@ for points in 16 32 128 256 512; do
 done
 iconutil -c icns "$icons" -o "$contents/Resources/Mellow.icns"
 
-if [[ -n $chromium ]]; then
-    bundle=${chromium%/Contents/MacOS/mellowcef}
-    [[ -x "$chromium" && $bundle == *.app ]] || {
+if [[ -n ${MELLOW_CEF_OSR:-} ]]; then
+    bundle=${MELLOW_CEF_OSR%/Contents/MacOS/mellowcef}
+    [[ -x "$MELLOW_CEF_OSR" && $bundle == *.app ]] || {
         echo "Choose the executable in a bundled mellowcef.app." >&2
         exit 1
     }
@@ -61,7 +56,7 @@ if [[ -n $chromium ]]; then
     # The launcher signs Chromium before packaging. Recheck the copied
     # bundle and its nested code before sealing the enclosing app.
     codesign --verify --deep --strict "$nested"
-    # Refuse an app whose desktop, helper, framework and extension disagree.
+    # Refuse an app whose desktop, helper and framework are from other builds.
     python3 scripts/macos-cef.py --check "$app"
 fi
 if [[ ${MELLOW_WITH_GECKO:-0} == 1 ]]; then

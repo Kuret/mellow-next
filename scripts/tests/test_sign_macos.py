@@ -10,9 +10,7 @@ from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_macos as mac
-from macho_fixture import library
 
 tools = runpy.run_path(str(SCRIPTS / "sign-macos.py"))
 TEAM = "TESTTEAM01"
@@ -58,12 +56,12 @@ class SignMac(unittest.TestCase):
         for unit in mac.code(self.app):
             unit.binary.parent.mkdir(parents=True, exist_ok=True)
             unit.binary.write_bytes(b"fixture")
-        self.framework = (
-            self.cef / "Contents/Frameworks" / (mac.CEF["FRAMEWORK"] + ".framework")
-            / "Versions/A" / mac.CEF["FRAMEWORK"]
-        )
-        self.framework.write_bytes(library())
-        self.desktop.write_bytes(b"MellowRelease/v1/stable/42/5\ntrust")
+        # Each of these programs has one of the texts that the check looks for.
+        texts = [text for texts in mac.CEF["LINUX"]["PARTS"].values() for text in texts]
+        name = mac.CEF["FRAMEWORK"]
+        for path in ("MacOS/mellowcef", f"Frameworks/{name}.framework/Versions/A/{name}"):
+            (self.cef / "Contents" / path).write_bytes(b" ".join(texts))
+        self.desktop.write_bytes(b"MellowRelease/v1/stable/42/5\ntrust" + texts[0])
         addon = self.gecko / "Contents/Resources/mellow-ubo.xpi"
         addon.parent.mkdir(exist_ok=True)
         addon.write_bytes(b"")
@@ -121,39 +119,6 @@ class SignMac(unittest.TestCase):
             self.assertIn("--timestamp", command)
             self.assertEqual(command[command.index("--options") + 1], "runtime")
             self.assertEqual("--entitlements" in command, item.jit)
-
-    def test_patched_chromium_is_signed_like_the_stock_one(self):
-        stock = self.inspect()
-        ubo = mac.CEF["UBO"]
-        names = [name.decode() for name in ubo["EXPORTS"]]
-        addon = {"manifest.json": b"{}", "js/background.js": b"block()"}
-        folder = self.cef / "Contents" / mac.CEF["ADDON"]
-        for name, body in addon.items():
-            (folder / name).parent.mkdir(parents=True, exist_ok=True)
-            (folder / name).write_bytes(body)
-        helper = self.cef / "Contents/MacOS/mellowcef"
-        helper.write_bytes("\0".join(names).encode())
-
-        def inspect():
-            with (
-                patch.object(subprocess, "check_output", return_value="arm64\n"),
-                patch.object(subprocess, "run"),
-            ):
-                return mac.inspect_bundle(self.app, 42, b"trust")[1]
-
-        with patch.dict(ubo, TREE=mac.CEF["extension_digest"](addon)):
-            # The framework is still stock, and the desktop would accept that.
-            with self.assertRaisesRegex(ValueError, "mixes"):
-                inspect()
-            self.framework.write_bytes(library(*names))
-            with self.assertRaisesRegex(ValueError, "mixes"):
-                inspect()
-            with self.desktop.open("ab") as desktop:
-                desktop.write(b"mellow-chromium/bundled-ubo/1")
-            self.assertEqual(inspect(), stock)
-            (folder / "js/background.js").write_bytes(b"allow()")
-            with self.assertRaisesRegex(ValueError, "pinned"):
-                inspect()
 
     def test_unexpected_binary_or_link_stops_before_signing(self):
         outside = self.root / "other"
