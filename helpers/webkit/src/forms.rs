@@ -63,6 +63,19 @@ impl Forms {
                 owner.stop(web);
             }
         });
+        // A load announces itself through load-changed. Any other new address
+        // of a committed document is a change inside that document. The
+        // answer to this call always follows the address the helper reports.
+        let owner = Rc::downgrade(&this);
+        web.connect_uri_notify(move |web| {
+            if let Some(owner) = owner.upgrade()
+                && owner.committed.get()
+            {
+                let proof = owner.proof(web);
+                let call = owner.session.borrow_mut().moved(proof);
+                owner.send(web, call);
+            }
+        });
         let owner = Rc::downgrade(&this);
         web.connect_enter_fullscreen(move |web| {
             if let Some(owner) = owner.upgrade() {
