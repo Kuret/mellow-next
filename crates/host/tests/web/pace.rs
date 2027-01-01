@@ -374,8 +374,15 @@ fn gecko_animates_the_wheel_in_a_leading_pane() -> Result<()> {
                 ensure!(seen.len() >= 6 * notches, "No animation: {seen:?}");
             }
         }
+        // Chromium moves 100 pixels for a notch on Windows and 120 elsewhere.
+        // The pane that leads decides where both end.
+        let end = if leader == 0 && cfg!(windows) {
+            500.
+        } else {
+            600.
+        };
         ensure!(
-            places.iter().all(|y| (y - 600.).abs() < 10.),
+            places.iter().all(|y| (y - end).abs() < 10.),
             "Following {follows}, pane {leader} leads: {places:?} after {seen:?}"
         );
     }
