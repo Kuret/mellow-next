@@ -1,0 +1,66 @@
+{
+ "feed": {
+  "entry": [
+   {
+    "published": {
+     "$t": "2026-12-17T11:39:45.246-08:00"
+    },
+    "title": {
+     "type": "text",
+     "$t": "Extended Stable Update for Desktop"
+    },
+    "link": [
+     {
+      "rel": "alternate",
+      "type": "text/html",
+      "href": "https://chromereleases.googleblog.com/2026/12/extended-stable-update-for-desktop_01884818848.html",
+      "title": "Extended Stable Update for Desktop"
+     }
+    ],
+    "content": {
+     "$t": "<p>The Extended Stable channel has been updated to 156.0.8078.159 for Windows and Mac, which will roll out over the coming days/weeks.</p>\n<p>This update includes 17 security fixes.</p>\n<p>Critical CVE-2026-155242</p>\n<p>High CVE-2026-121185</p>\n<p>High CVE-2026-130982</p>"
+    }
+   },
+   {
+    "published": {
+     "$t": "2026-12-15T13:49:57.637-08:00"
+    },
+    "title": {
+     "type": "text",
+     "$t": "Extended Stable Update for Desktop"
+    },
+    "link": [
+     {
+      "rel": "alternate",
+      "type": "text/html",
+      "href": "https://chromereleases.googleblog.com/2026/12/extended-stable-update-for-desktop_01746129279.html",
+      "title": "Extended Stable Update for Desktop"
+     }
+    ],
+    "content": {
+     "$t": "<p>The Extended Stable channel has been updated to 156.0.8078.157 for Windows and Mac, which will roll out over the coming days/weeks.</p>\n<p>This update includes 9 security fixes.</p>\n<p>Critical CVE-2026-121035</p>\n<p>High CVE-2026-121052</p>\n<p>High CVE-2026-121083</p>"
+    }
+   },
+   {
+    "published": {
+     "$t": "2026-12-08T12:08:16.152-08:00"
+    },
+    "title": {
+     "type": "text",
+     "$t": "Extended Stable Update for Desktop"
+    },
+    "link": [
+     {
+      "rel": "alternate",
+      "type": "text/html",
+      "href": "https://chromereleases.googleblog.com/2026/12/extended-stable-update-for-desktop_01679392821.html",
+      "title": "Extended Stable Update for Desktop"
+     }
+    ],
+    "content": {
+     "$t": "<p>The Extended Stable channel has been updated to 156.0.8078.149 for Windows and Mac, which will roll out over the coming days/weeks.</p>\n<p>This update includes 25 security fixes.</p>\n<p>Critical CVE-2026-141683</p>\n<p>Critical CVE-2026-141692</p>\n<p>Critical CVE-2026-147989</p>"
+    }
+   }
+  ]
+ }
+}

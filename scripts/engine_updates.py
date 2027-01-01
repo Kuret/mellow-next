@@ -13,7 +13,8 @@ Each engine gets one state.
 
 Chrome's own release posts often list bugs rated Critical. They count as
 security, and the report shows the number. Only exploitation makes Chromium
-urgent. Otherwise nearly every Chromium update would be.
+urgent. Otherwise nearly every Chromium update would be. Chromium is compared
+with the extended CEF branch that we follow, never with Chrome's own version.
 
 The files that build the engines are the only source of pinned versions.
 engine_updates.json describes what a rebuild takes.
@@ -82,8 +83,8 @@ class Result:
     pins: list = field(default_factory=list)
     pinned: str = ""
     target: str = ""
-    # What can be built today when it differs from the target, such as the
-    # newest CEF release. A change here is worth a notification.
+    # What can be built today, such as the newest CEF release and whether the
+    # cef crate supports it. A change here is worth a notification.
     ready: str = ""
     notes: list = field(default_factory=list)
     links: list = field(default_factory=list)
@@ -207,6 +208,8 @@ def between(version, pinned, target):
 
 CHROME = "https://versionhistory.googleapis.com/v1/chrome/platforms"
 POSTS = "https://chromereleases.googleblog.com/feeds/posts/default/-/Desktop%20Update/Stable%20updates"
+EXTENDED_POSTS = "https://chromereleases.googleblog.com/feeds/posts/default/-/Desktop%20Update/Extended%20Stable%20updates"
+SCHEDULE = "https://chromiumdash.appspot.com/fetch_milestone_schedule"
 CEF_INDEX = "https://cef-builds.spotifycdn.com/index.json"
 CEF_CRATE = "https://crates.io/api/v1/crates/cef"
 CEF_PLATFORMS = ("linux64", "windows64", "macosarm64", "macosx64")
@@ -224,20 +227,36 @@ def chrome_stable(feed):
     return max(versions, key=number)
 
 
-def covers(version, target):
-    """Whether a Chromium version contains the source of another.
-
-    Windows and Mac often ship the same source twice, as in 159.0.8154.112/.113,
-    where Linux and CEF use one of the two.
-    """
-    have, want = number(version), number(target)
-    return have >= want or (have[:3] == want[:3] and len(have) == 4 and have[3] + 1 == want[3])
+# CEF follows every second Chromium milestone. From 152 on, every fourth one is
+# an extended branch with eight weeks of security fixes. The others get no fixes
+# once the next is out, so Mellow Next only follows extended branches.
+# https://chromiumembedded.github.io/cef/branches_and_building
+FIRST_EXTENDED, EXTENDED_STEP, NOTICE_DAYS = 152, 4, 14
 
 
-def chrome_target(stable):
-    """Pick one version for all platforms, the Linux one when it covers the rest."""
-    newest = max(stable.values(), key=number)
-    return stable["linux"] if covers(stable["linux"], newest) else newest
+def milestone(version):
+    return number(version)[0]
+
+
+def extended(branch):
+    return branch >= FIRST_EXTENDED and branch % EXTENDED_STEP == 0
+
+
+def followed_branch(pinned, chrome, builds):
+    """The extended branch that our builds should be on today."""
+    # A pin between two extended branches can only move up. The profiles of a
+    # newer Chromium don't open in an older one.
+    branches = {-(-milestone(pinned) // EXTENDED_STEP) * EXTENDED_STEP}
+    branches |= {b for b in (milestone(version) for version in (chrome, *builds)) if extended(b)}
+    return max(branches)
+
+
+def stable_date(feeds, branch):
+    """When Chrome plans to release a milestone to everyone."""
+    schedule = feeds.json(f"{SCHEDULE}?mstone={branch}")["mstones"][0]
+    if schedule["mstone"] != branch:
+        raise FeedError(f"The Chrome schedule has no milestone {branch}")
+    return datetime.date.fromisoformat(schedule["stable_date"][:10])
 
 
 def chrome_posts(feed):
@@ -256,15 +275,26 @@ def chrome_posts(feed):
             "fixes": int(count[1]) if count else len(cves),
             "critical": len(re.findall(r"\bCritical\s+CVE-", text)),
             "exploited": bool(EXPLOITED.search(text)),
+            "cves": cves,
+            "wild": exploited_cves(text),
         })
     return posts
 
 
-def posts_since(feeds, pinned):
+def exploited_cves(text):
+    """The CVE numbers in the sentences about exploits in the wild."""
+    found = set()
+    for match in EXPLOITED.finditer(text):
+        start = text.rfind(". ", 0, match.start()) + 1
+        found.update(re.findall(r"CVE-\d{4}-\d+", text[start:match.end()]))
+    return found
+
+
+def posts_since(feeds, pinned, source=POSTS):
     """Read release posts back to our pin. Say whether we got that far."""
     posts, start = [], 1
     for _ in range(6):
-        feed = feeds.json(f"{POSTS}?alt=json&max-results=25&start-index={start}")
+        feed = feeds.json(f"{source}?alt=json&max-results=25&start-index={start}")
         entries = len(feed["feed"].get("entry", []))
         found = chrome_posts(feed)
         if start == 1 and not found:
@@ -296,17 +326,15 @@ def cef_builds(index):
 
 
 def chromium_pins(tree, index):
-    path, version = tree.document("Patched Chromium runtime", "helpers/cef/", "cef", "version")
-    built = re.fullmatch(r"[\d.]+\+g\w+\+chromium-([\d.]+)", str(version))
+    path = "helpers/cef/sdk.json"
+    try:
+        version = str(json.loads(tree.files[path])["version"])
+    except (KeyError, TypeError, ValueError):
+        raise PinError(f"CEF downloads: no version in {path}") from None
+    built = re.fullmatch(r"([\d.]+)\+g\w+\+chromium-([\d.]+)", version)
     if not built:
-        raise PinError(f"Patched Chromium runtime: unexpected cef.version in {path}")
-    pins = [Pin("Patched Chromium runtime", path, built[1])]
-    plus = r"(?:\+|%2B)"
-    pins += tree.find(
-        "Stock CEF download",
-        rf"cef_binary_[\d.]+{plus}g\w+{plus}chromium-([\d.]+)_(?:linux|windows|macos)",
-        ("helpers/", "scripts/"),
-    )
+        raise PinError(f"CEF downloads: unexpected version in {path}")
+    pins = [Pin(f"CEF {built[1]}", path, built[2])]
     crates = tree.find(
         "cef crate", r'^name = "cef"\nversion = "[\d.]+\+([\d.]+)"', "helpers/cef/"
     )
@@ -323,7 +351,52 @@ def chromium_pins(tree, index):
     return pins
 
 
-def chromium(tree, feeds, _):
+def missing_fixes(feeds, pinned, branch):
+    """Chrome posts with fixes that our pin lacks, and whether we read them all.
+
+    On an extended branch, its own release posts count. Newer milestones only
+    count when they report an exploited bug that no extended release has fixed.
+    """
+    stable, complete = posts_since(feeds, pinned)
+    newer = [p for p in stable if number(p["version"]) > number(pinned)]
+    if milestone(pinned) != branch:
+        return newer, complete
+    fixed, reached = posts_since(feeds, pinned, EXTENDED_POSTS)
+    # In the first weeks, both channels announce the same versions.
+    branch_posts = {p["version"]: p for p in fixed + stable if milestone(p["version"]) == branch}
+    known = set().union(*(p["cves"] for p in branch_posts.values()))
+    return [p for v, p in branch_posts.items() if number(v) > number(pinned)] + [
+        {**p, "unfixed": True} for p in newer
+        if milestone(p["version"]) != branch and p["exploited"] and not (p["wild"] and p["wild"] <= known)
+    ], complete and reached
+
+
+def newest_build(feeds, builds, branch, result):
+    """Describe what CEF offers on our branch. Return its Chromium version."""
+    ours = {c: v for c, v in builds.items() if milestone(c) == branch}
+    if not ours:
+        result.ready = "none"
+        result.notes.append(
+            f"CEF {branch} has no stable build for all platforms yet. "
+            "You get a comment here when it appears."
+        )
+        return ""
+    best = max(ours, key=number)
+    cef = checked(ours[best].split("+")[0])
+    crates = [
+        checked(v["num"].split("+")[0]) for v in feeds.json(CEF_CRATE)["versions"]
+        if not v["yanked"] and v["num"].endswith("+" + cef)
+    ]
+    result.ready = f"cef-{cef}" + ("-crate" if crates else "")
+    result.notes.append(f"Newest stable CEF {branch} for all platforms: {cef} with Chromium {best}.")
+    result.notes.append(
+        f"The cef crate supports it in {max(crates, key=number)}." if crates
+        else "No release of the cef crate supports it yet."
+    )
+    return best
+
+
+def chromium(tree, feeds, _, today=None):
     index = feeds.json(CEF_INDEX)
     pins = chromium_pins(tree, index)
     pinned = lowest(pins)
@@ -332,51 +405,57 @@ def chromium(tree, feeds, _):
         p: chrome_stable(feeds.json(f"{CHROME}/{p}/channels/stable/versions/all/{query}"))
         for p in ("linux", "win64", "mac_arm64", "mac")
     }
-    target = chrome_target(stable)
-    result = Result("chromium", "current", pins, pinned, target)
+    chrome = max(stable.values(), key=number)
+    builds = cef_builds(index)
+    branch = followed_branch(pinned, chrome, builds)
+    result = Result("chromium", "current", pins, pinned)
     result.notes.append(
         "Chrome stable: " + ", ".join(f"{name} {version}" for name, version in stable.items())
     )
-    if covers(pinned, target):
-        return result
-    posts, complete = posts_since(feeds, pinned)
-    posts = [p for p in posts if between(p["version"], pinned, target)]
-    result.state = (
-        "urgent" if any(p["exploited"] for p in posts)
-        else "security" if any(p["fixes"] for p in posts)
-        else "routine"
-    )
+    if milestone(chrome) != branch:
+        why = "CEF skips odd milestones" if milestone(chrome) % 2 else "it is not an extended branch"
+        result.notes.append(f"Chrome {milestone(chrome)} is not applicable: {why}. We follow {branch}.")
+
+    best = newest_build(feeds, builds, branch, result)
+    result.target = best if best and number(best) > number(pinned) else pinned
+    behind = result.target != pinned
+    if milestone(pinned) != branch:
+        result.target, behind = best or str(branch), True
+        result.notes.append(f"CEF {milestone(pinned)} gets few or no security fixes now.")
+
+    posts, complete = missing_fixes(feeds, pinned, branch)
+    wild = [p for p in posts if p["exploited"]]
+    if wild:
+        result.state = "urgent"
+        if not behind:
+            # CEF has nothing newer. Name what we wait for.
+            ready = [p["version"] for p in wild if not p.get("unfixed")]
+            result.target = max(ready, key=number) if ready else f"a CEF {branch} build with the fix"
+            result.notes.append("CEF has no build with this fix yet.")
+    elif behind:
+        result.state = "security" if any(p["fixes"] for p in posts) else "routine"
     for p in posts:
         text = f"Chrome {p['version']}: {p['fixes']} security fixes, {p['critical']} rated Critical"
         if p["exploited"]:
             text += ", with an exploit in the wild"
+        if p.get("unfixed"):
+            text += f". Chrome {branch} has no fix for it yet"
         result.links.append((text, p["link"]))
+    if posts and not behind and not wild:
+        result.notes.append("CEF has no build with these fixes yet.")
     if not complete:
         result.notes.append("The release posts did not reach back to our pin. Older ones may list more fixes.")
-    if not any(covers(p["version"], target) for p in posts):
-        result.notes.append(f"Chrome has no release post for {target} yet. The class may change.")
 
-    newer = {c: v for c, v in cef_builds(index).items() if number(c) > number(pinned)}
-    if newer:
-        best = max(newer, key=number)
-        cef = checked(newer[best].split("+")[0])
-        crates = [
-            checked(v["num"].split("+")[0]) for v in feeds.json(CEF_CRATE)["versions"]
-            if not v["yanked"] and v["num"].endswith("+" + cef)
-        ]
-        result.ready = f"cef-{cef}" + ("-crate" if crates else "")
-        reach = "includes this update" if covers(best, target) else "is older than this update"
-        result.notes.append(f"Newest stable CEF: {cef} with Chromium {best}. It {reach}.")
-        result.notes.append(
-            f"The cef crate supports it in {max(crates, key=number)}." if crates
-            else "No release of the cef crate supports it yet."
-        )
-    else:
-        result.ready = "none"
-        result.notes.append(
-            "CEF has no stable build newer than our pin for all platforms yet. "
-            "A rebuild has to wait for one. You get a comment here when it appears."
-        )
+    today = today or datetime.datetime.now(datetime.timezone.utc).date()
+    following = branch if milestone(chrome) < branch else branch + EXTENDED_STEP
+    due = stable_date(feeds, following)
+    result.notes.append(f"Chrome {following}, the next extended branch, is due on {due}.")
+    if following != branch and due - today <= datetime.timedelta(days=NOTICE_DAYS):
+        result.notes.append(f"Prepare the move to CEF {following} now. CEF {branch} gets few fixes after that date.")
+        if result.state == "current":
+            result.state, result.target, result.ready = "routine", str(following), "none"
+        else:
+            result.ready += f", {following} due"
     result.links.append(("CEF builds", "https://cef-builds.spotifycdn.com/index.html"))
     return result
 
@@ -535,24 +614,6 @@ def github_update(feeds, repository, result):
 UBLOCK = "gorhill/uBlock"
 
 
-def ublock_chromium(tree, feeds, _):
-    pins = tree.find(
-        "Chromium package",
-        r"github\.com/gorhill/uBlock/releases/download/[\w.]+/uBlock0_([\w.]+?)\.chromium\.zip",
-        ("helpers/", "scripts/"),
-    )
-    packaged = [
-        r["tag_name"] for r in stable_releases(feeds, UBLOCK)
-        if any(a["name"] == f"uBlock0_{r['tag_name']}.chromium.zip" for a in r["assets"])
-    ]
-    if not packaged:
-        raise FeedError("No uBlock Origin release has a Chromium package")
-    target = max(packaged, key=number)
-    return github_update(
-        feeds, UBLOCK, Result("ublock-chromium", "current", pins, lowest(pins), target)
-    )
-
-
 def ublock_firefox(tree, feeds, _):
     pattern = r"addons\.mozilla\.org/firefox/downloads/file/\d+/ublock_origin-([\w.]+?)\.xpi"
     pins = tree.find("Signed add-on on desktop", pattern, "helpers/")
@@ -660,7 +721,6 @@ def wkwebview(tree, feeds, _):
 
 CHECKS = {
     "chromium": chromium,
-    "ublock-chromium": ublock_chromium,
     "ublock-firefox": ublock_firefox,
     "gecko": gecko,
     "geckoview": geckoview,
@@ -723,7 +783,7 @@ def details(result, policy, places, repository):
     lines += [f"- {note}" for note in result.notes]
     lines += [f"- [{text}]({link})" for text, link in result.links]
     if result.state in ("routine", "security", "urgent") and policy["steps"]:
-        lines += ["", "### What to rebuild", "", "Update the pins above first. Notices and tests repeat some of these versions, so search for the old one.", ""]
+        lines += ["", "### What to rebuild", "", "Update the pins above first, unless a step below does that. Notices and tests repeat some of these versions, so search for the old one.", ""]
         lines += steps(policy, places, repository)
         if repository:
             lines.append(f"See [the build notes](https://github.com/{repository}/blob/master/{policy['docs']}).")

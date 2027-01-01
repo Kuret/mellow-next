@@ -97,7 +97,7 @@ def changes(old, new):
     if old.get("class") != new["class"]:
         lines.append(f"The class changed from {old.get('class')} to **{new['class']}**.")
     if old.get("ready") != new["ready"]:
-        lines.append("CEF support for this update has changed. The description above has the details.")
+        lines.append("What CEF offers for this update has changed. The description above has the details.")
     return "\n".join(lines)
 
 

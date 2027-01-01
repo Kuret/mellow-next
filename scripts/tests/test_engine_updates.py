@@ -25,7 +25,9 @@ SOURCES = (
     (f"{engines.CHROME}/win64/", "chrome-win64.json"),
     (f"{engines.CHROME}/mac", "chrome-mac_arm64.json"),
     (f"{engines.CHROME}/webview/", "chrome-webview.json"),
+    (engines.EXTENDED_POSTS, "chrome-extended-posts.json"),
     (engines.POSTS, "chrome-posts.json"),
+    (engines.SCHEDULE, "chrome-schedule.json"),
     (engines.CEF_INDEX, "cef-index.json"),
     (engines.CEF_CRATE, "cef-crate.json"),
     (f"{PRODUCT}/firefox_versions.json", "firefox-versions.json"),
@@ -58,9 +60,11 @@ class Recorded(engines.Feeds):
             name = url.rsplit("/", 1)[1]
         else:
             name = next(name for start, name in SOURCES if url.startswith(start))
-        if name == "chrome-posts.json" and "start-index=1" not in url.split("&"):
+        if name.endswith("-posts.json") and "start-index=1" not in url.split("&"):
             return '{"feed": {}}'
         value = self.changed.get(re.sub(r"\W", "_", name), (RECORDED / name).read_text("utf-8"))
+        if name == "chrome-schedule.json" and isinstance(value, str) and value[0] == "{" and len(value) > 2:
+            value = json.loads(value)[url.rsplit("=", 1)[1]]
         if isinstance(value, Exception):
             raise value
         return value if isinstance(value, str) else json.dumps(value)
@@ -70,21 +74,14 @@ def recording(name):
     return json.loads((RECORDED / name).read_text("utf-8"))
 
 
-def repository(root, chromium="158.0.8127.108", cef="158.0.7", stock=None, gecko="162.0.2",
-               view="162.0.20261218144139", chrome_ubo="1.78.2", signed="1.78.2", android=None,
+def repository(root, chromium="158.0.8127.108", cef="158.0.7", crate=None, gecko="162.0.2",
+               view="162.0.20261218144139", signed="1.78.2", android=None,
                ladybird="2026.53.0", webkit="2.54.6"):
     """Write the smallest tree that holds every pin."""
-    stock = stock or chromium
     addon = "https://addons.mozilla.org/firefox/downloads/file/1/ublock_origin-{}.xpi"
-    package = "https://github.com/gorhill/uBlock/releases/download/{0}/uBlock0_{0}.chromium.zip"
     files = {
-        "helpers/cef/experimental/sources.json": json.dumps(
-            {"cef": {"version": f"{cef}+g8900448+chromium-{chromium}"}}),
-        "helpers/cef/experimental/windows.py":
-            f'"https://x/cef_binary_{cef}%2Bg8900448%2Bchromium-{stock}_windows64_minimal.tar.bz2"',
-        "helpers/cef/experimental/build.py": f'"{package.format(chrome_ubo)}"',
-        "helpers/cef/experimental/prior.py": f'"{package.format("1.70.0")}"',
-        "helpers/cef/Cargo.lock": f'[[package]]\nname = "cef"\nversion = "158.1.1+{cef}"\n',
+        "helpers/cef/sdk.json": json.dumps({"version": f"{cef}+g8900448+chromium-{chromium}"}),
+        "helpers/cef/Cargo.lock": f'[[package]]\nname = "cef"\nversion = "158.1.1+{crate or cef}"\n',
         "helpers/gecko/build.py":
             f'VERSION = "{gecko}"\nR = f"https://archive.mozilla.org/pub/firefox/releases/{{VERSION}}/"\n'
             f'"{addon.format(signed)}"',
@@ -125,13 +122,27 @@ class Versions(unittest.TestCase):
             with self.assertRaises(ValueError):
                 number(bad)
 
-    def test_paired_chromium_versions(self):
-        self.assertTrue(engines.covers("159.0.8154.112", "159.0.8154.113"))
-        self.assertFalse(engines.covers("159.0.8154.112", "159.0.8154.114"))
-        self.assertFalse(engines.covers("158.0.8127.112", "159.0.8154.113"))
-        pick = engines.chrome_target
-        self.assertEqual(pick({"linux": "159.0.1.112", "mac": "159.0.1.113"}), "159.0.1.112")
-        self.assertEqual(pick({"linux": "159.0.1.112", "mac": "159.0.1.116"}), "159.0.1.116")
+    def test_followed_branch(self):
+        follow = engines.followed_branch
+        for pinned, chrome, builds, branch in (
+            ("158.0.1.1", "159.0.1.1", ["156.0.1.1", "158.0.1.1"], 160),
+            ("160.0.1.1", "160.0.1.1", ["156.0.1.1"], 160),
+            ("160.0.1.1", "163.0.1.1", ["160.0.1.1", "162.0.1.1"], 160),
+            ("160.0.1.1", "164.0.1.1", ["160.0.1.1"], 164),
+            ("160.0.1.1", "163.0.1.1", ["164.0.1.1"], 164),
+            ("156.0.1.1", "158.0.1.1", ["150.0.1.1"], 156),
+        ):
+            with self.subTest(pinned=pinned, chrome=chrome, builds=builds):
+                self.assertEqual(follow(pinned, chrome, builds), branch)
+        # Older branches were supported under other rules.
+        self.assertFalse(engines.extended(148))
+
+    def test_exploited_bugs_are_named(self):
+        cves = engines.exploited_cves
+        text = ("High CVE-2026-9 in V8. Google is aware that an exploit for CVE-2026-1 exists in "
+                "the wild. We have reports of CVE-2026-2 being exploited in the wild.")
+        self.assertEqual(cves(text), {"CVE-2026-1", "CVE-2026-2"})
+        self.assertEqual(cves("High CVE-2026-9 in V8."), set())
 
     def test_early_stable_is_not_stable(self):
         self.assertEqual(engines.chrome_stable(recording("chrome-win64.json")), "159.0.8154.113")
@@ -148,14 +159,14 @@ class Pins(Fixture):
         """The real pins must stay readable."""
         tree = engines.Tree(ROOT)
         pins = engines.chromium_pins(tree, self.any_cef(tree))
-        self.assertGreaterEqual(len(pins), 3)
+        self.assertEqual(len(pins), 2)
         for engine in set(engines.CHECKS) - {"chromium"}:
             result = engines.check(engine, tree, Recorded(), PLAN["engines"][engine])
             self.assertFalse(any("Pin not found" in n for n in result.notes), result.notes)
 
     @staticmethod
     def any_cef(tree):
-        _, version = tree.document("", "helpers/cef/", "cef", "version")
+        version = json.loads(tree.files["helpers/cef/sdk.json"])["version"]
         cef, _, chromium = version.split("+")
         crate = re.search(r'^name = "cef"\nversion = "[\d.]+\+([\d.]+)"', tree.files["helpers/cef/Cargo.lock"], re.M)
         build = [{"cef_version": f"{v}+g", "channel": "stable", "chromium_version": chromium.split("-")[1]}
@@ -167,16 +178,14 @@ class Pins(Fixture):
         self.assertEqual((result.pinned, result.state), ("1.78.0", "routine"))
 
     def test_test_fixtures_are_not_pins(self):
-        result = self.check("ublock-chromium")
-        self.assertEqual([p.path for p in result.pins], ["helpers/cef/experimental/build.py"])
         self.assertEqual(self.check("ublock-firefox").pinned, "1.78.2")
 
     def test_missing_pin(self):
         repository(self.root)
         (self.root / "helpers/gecko/build.py").write_text("moved")
-        (self.root / "helpers/cef/experimental/sources.json").write_text("{}")
+        (self.root / "helpers/cef/sdk.json").write_text("{}")
         tree = engines.Tree(self.root)
-        for engine, label in (("gecko", "Gecko helper"), ("chromium", "cef.version")):
+        for engine, label in (("gecko", "Gecko helper"), ("chromium", "CEF downloads")):
             result = engines.check(engine, tree, Recorded(), PLAN["engines"][engine])
             self.assertEqual(result.state, "unknown")
             self.assertIn(label, result.notes[0])
@@ -185,7 +194,7 @@ class Pins(Fixture):
 class Classes(Fixture):
     def test_recorded_day(self):
         expected = {
-            "chromium": "security", "ublock-chromium": "current", "ublock-firefox": "current",
+            "chromium": "security", "ublock-firefox": "current",
             "gecko": "current", "geckoview": "current", "ladybird-windows": "security",
             "webkitgtk": "current", "android-webview": "system", "wkwebview": "system",
         }
@@ -193,43 +202,6 @@ class Classes(Fixture):
             with self.subTest(engine):
                 result = self.check(engine)
                 self.assertEqual(result.state, state, result.notes)
-
-    def test_chromium(self):
-        result = self.check("chromium")
-        self.assertEqual(result.target, "159.0.8154.112")
-        self.assertEqual(result.ready, "none")
-        text = "\n".join(t for t, _ in result.links)
-        self.assertIn("159.0.8154.107: 236 security fixes, 22 rated Critical", text)
-        self.assertNotIn("158.0.8127", text)
-        self.assertEqual(self.check("chromium", chromium="159.0.8154.112").state, "security")  # old crate
-
-    def test_chromium_exploited(self):
-        index = recording("cef-index.json")
-        for platform in index.values():
-            platform["versions"].append({"cef_version": "156.0.1+g1+chromium-156.0.8078.1",
-                                         "channel": "stable", "chromium_version": "156.0.8078.1"})
-        result = self.check("chromium", Recorded(cef_index_json=index), chromium="156.0.8078.1", cef="156.0.1")
-        self.assertEqual(result.state, "urgent")
-        self.assertEqual(result.ready, "cef-158.0.7-crate")
-        self.assertIn("is older than this update", " ".join(result.notes))
-
-    def test_chromium_without_security_fixes(self):
-        posts = recording("chrome-posts.json")
-        for entry in posts["feed"]["entry"]:
-            entry["content"]["$t"] = re.sub(r"includes \d+ security.*", "", entry["content"]["$t"], flags=re.S)
-        self.assertEqual(self.check("chromium", Recorded(chrome_posts_json=posts)).state, "routine")
-
-    def test_cef_ready_needs_every_platform(self):
-        index = recording("cef-index.json")
-        build = {"cef_version": "159.0.9+g1+chromium-159.0.8154.112", "channel": "stable",
-                 "chromium_version": "159.0.8154.112"}
-        for platform in ("linux64", "windows64", "macosx64"):
-            index[platform]["versions"].append(build)
-        self.assertEqual(self.check("chromium", Recorded(cef_index_json=index)).ready, "none")
-        index["macosarm64"]["versions"].append(build)
-        result = self.check("chromium", Recorded(cef_index_json=index))
-        self.assertEqual(result.ready, "cef-159.0.9")
-        self.assertIn("No release of the cef crate", " ".join(result.notes))
 
     def test_post_paging_counts_received_entries(self):
         asked = []
@@ -261,13 +233,13 @@ class Classes(Fixture):
         self.assertEqual(self.check("geckoview", view="162.0.20261204170453").state, "security")
 
     def test_ublock(self):
-        self.assertEqual(self.check("ublock-chromium", chrome_ubo="1.78.0").state, "routine")
-        result = self.check("ublock-chromium", chrome_ubo="1.77.4")
+        self.assertEqual(self.check("ublock-firefox", signed="1.78.0").state, "routine")
+        result = self.check("ublock-firefox", signed="1.77.4")
         self.assertEqual((result.state, result.target), ("security", "1.78.2"))
         critical = recording("ublock-security.json")
         critical[0]["severity"] = "critical"
         feeds = Recorded(ublock_security_json=critical)
-        self.assertEqual(self.check("ublock-chromium", feeds, chrome_ubo="1.77.4").state, "urgent")
+        self.assertEqual(self.check("ublock-firefox", feeds, signed="1.77.4").state, "urgent")
 
     def test_ladybird_lab_age(self):
         repository(self.root)
@@ -289,7 +261,7 @@ class Classes(Fixture):
         for engine, name in (
             ("chromium", "chrome_linux_json"), ("chromium", "chrome_posts_json"),
             ("chromium", "cef_index_json"), ("gecko", "firefox_versions_json"),
-            ("geckoview", "geckoview_xml"), ("ublock-chromium", "ublock_releases_json"),
+            ("geckoview", "geckoview_xml"), ("chromium", "chrome_schedule_json"),
             ("ublock-firefox", "ublock_addon_json"), ("ladybird-windows", "ladybird_releases_json"),
             ("ladybird-lab", "ladybird_commit_json"), ("webkitgtk", "webkitgtk_releases_html"),
         ):
@@ -302,10 +274,141 @@ class Classes(Fixture):
             ("gecko", "mozilla_advisories_html", {"gecko": "162"}),
             ("webkitgtk", "webkitgtk_security_html", {"webkit": "2.54.3"}),
             ("webkitgtk", "WSA_2026_0008_html", {"webkit": "2.54.3"}),
-            ("ublock-chromium", "ublock_security_json", {"chrome_ubo": "1.77.4"}),
+            ("ublock-firefox", "ublock_security_json", {"signed": "1.77.4"}),
         ):
             with self.subTest(name):
                 self.assertEqual(self.check(engine, Recorded(**{name: "{}x"}), **pin).state, "unknown")
+
+
+def post(version, text, number=16):
+    return {
+        "link": [{"rel": "alternate", "href": f"https://chromereleases.googleblog.com/{version}"}],
+        "content": {"$t": f"<p>Updated to {version}.</p><p>This update includes {number} security fixes. {text}</p>"},
+    }
+
+
+class Chromium(Fixture):
+    """Follow an extended CEF branch through its life."""
+
+    WILD = "Google is aware that an exploit for CVE-2027-7 exists in the wild."
+
+    def test_the_first_day_names_the_extended_branch(self):
+        result = self.check("chromium")
+        self.assertEqual((result.state, result.target, result.ready), ("security", "160", "none"))
+        notes = " ".join(result.notes)
+        self.assertIn("Chrome 159 is not applicable: CEF skips odd milestones. We follow 160.", notes)
+        self.assertIn("CEF 160 has no stable build for all platforms yet.", notes)
+        self.assertIn("Chrome 160, the next extended branch, is due on 2027-01-05.", notes)
+        text = "\n".join(t for t, _ in result.links)
+        self.assertIn("159.0.8154.107: 236 security fixes, 22 rated Critical", text)
+        self.assertNotIn("158.0.8127", text)
+
+    def scenario(self, pin="160.0.8195.50", chrome="161.0.8220.10", builds=(), posts=(),
+                 extended=(), day=(2027, 2, 1), crate="160.0.5"):
+        """Chrome, CEF and our pin at some day in the life of CEF 160."""
+        index = recording("cef-index.json")
+        for cef, version, platforms in (("160.0.5", "160.0.8195.50", engines.CEF_PLATFORMS), *builds):
+            for platform in platforms:
+                index[platform]["versions"].append({
+                    "cef_version": f"{cef}+g1+chromium-{version}", "channel": "stable",
+                    "chromium_version": version,
+                })
+        stable = {"releases": [{"version": chrome, "fraction": 1}]}
+        oldest = post("150.0.7871.1", "")
+        feeds = Recorded(
+            cef_index_json=index,
+            chrome_linux_json=stable, chrome_win64_json=stable, chrome_mac_arm64_json=stable,
+            chrome_posts_json={"feed": {"entry": [*posts, oldest]}},
+            chrome_extended_posts_json={"feed": {"entry": [*extended, oldest]}},
+            cef_crate_json={"versions": [{"num": f"160.1.0+{crate}", "yanked": False}]},
+        )
+        cef = "158.0.7" if pin.startswith("158") else "160.0.5" if pin.endswith(".50") else "160.0.9"
+        repository(self.root, chromium=pin, cef=cef)
+        return engines.chromium(engines.Tree(self.root), feeds, {}, datetime.date(*day))
+
+    def test_a_stable_build_for_every_platform_becomes_the_target(self):
+        old = dict(pin="158.0.8127.108", chrome="160.0.8195.60")
+        self.assertEqual(
+            (self.scenario(**old).target, self.scenario(**old).ready),
+            ("160.0.8195.50", "cef-160.0.5-crate"),
+        )
+        self.assertEqual(self.scenario(**old, crate="158.0.7").ready, "cef-160.0.5")
+        newer = ("160.0.9", "160.0.8195.60")
+        partial = self.scenario(**old, builds=[(*newer, ("linux64", "windows64", "macosx64"))])
+        self.assertEqual(partial.target, "160.0.8195.50")
+        whole = self.scenario(**old, builds=[(*newer, engines.CEF_PLATFORMS)])
+        self.assertEqual(whole.target, "160.0.8195.60")
+
+    def test_other_milestones_need_no_update(self):
+        for chrome, reason in (("161.0.8220.10", "CEF skips odd"), ("162.0.8240.10", "not an extended")):
+            result = self.scenario(
+                chrome=chrome, posts=[post(chrome, "Critical CVE-2027-1")],
+                builds=[("162.0.3", "162.0.8240.10", engines.CEF_PLATFORMS)],
+            )
+            with self.subTest(chrome):
+                self.assertEqual((result.state, result.target), ("current", "160.0.8195.50"))
+                self.assertIn(reason, " ".join(result.notes))
+                self.assertEqual([t for t, _ in result.links], ["CEF builds"])
+
+    def test_fixes_on_our_branch_wait_for_cef(self):
+        fixes = [post("160.0.8195.60", "High CVE-2027-2")]
+        waiting = self.scenario(extended=fixes)
+        self.assertEqual(waiting.state, "current")
+        self.assertIn("no build with these fixes", " ".join(waiting.notes))
+        build = [("160.0.9", "160.0.8195.60", engines.CEF_PLATFORMS)]
+        ready = self.scenario(extended=fixes, builds=build)
+        self.assertEqual((ready.state, ready.target), ("security", "160.0.8195.60"))
+        # Both channels announce the first versions of an extended branch.
+        twice = self.scenario(extended=fixes, posts=fixes, builds=build)
+        self.assertEqual(len(twice.links), 2)
+        self.assertEqual(self.scenario(builds=build).state, "routine")
+
+    def test_an_exploited_bug_stays_urgent_until_our_branch_has_the_fix(self):
+        posts = [post("161.0.8220.10", self.WILD)]
+        result = self.scenario(posts=posts)
+        self.assertEqual((result.state, result.target), ("urgent", "a CEF 160 build with the fix"))
+        self.assertIn("Chrome 160 has no fix for it yet", result.links[0][0])
+        # An advisory without a number can't be matched, so it stays urgent.
+        unnamed = [post("161.0.8220.10", "We know of a bug that is exploited in the wild.")]
+        fix = [post("160.0.8195.60", self.WILD)]
+        self.assertEqual(self.scenario(posts=unnamed, extended=fix[:0]).state, "urgent")
+        result = self.scenario(posts=posts, extended=fix)
+        self.assertEqual((result.state, result.target), ("urgent", "160.0.8195.60"))
+        self.assertIn("CEF has no build with this fix yet", " ".join(result.notes))
+        build = [("160.0.9", "160.0.8195.60", engines.CEF_PLATFORMS)]
+        result = self.scenario(posts=posts, extended=fix, builds=build)
+        self.assertEqual((result.state, result.ready), ("urgent", "cef-160.0.9"))
+        result = self.scenario(pin="160.0.8195.60", posts=posts, extended=fix, builds=build)
+        self.assertEqual(result.state, "current", result.notes)
+
+    def test_the_next_extended_branch_is_announced_two_weeks_ahead(self):
+        self.assertEqual(self.scenario(day=(2027, 2, 15)).state, "current")
+        for day in ((2027, 2, 16), (2027, 3, 3)):
+            result = self.scenario(day=day)
+            self.assertEqual((result.state, result.target), ("routine", "164"))
+            self.assertIn("Prepare the move to CEF 164 now", " ".join(result.notes))
+        behind = dict(builds=[("160.0.9", "160.0.8195.60", engines.CEF_PLATFORMS)])
+        self.assertEqual(self.scenario(**behind, day=(2027, 2, 15)).ready, "cef-160.0.9")
+        result = self.scenario(**behind, day=(2027, 2, 16))
+        self.assertEqual((result.target, result.ready), ("160.0.8195.60", "cef-160.0.9, 164 due"))
+
+    def test_the_old_branch_is_behind_when_the_next_one_is_out(self):
+        posts = [post("164.0.8300.10", "High CVE-2027-3", 40)]
+        schedule = {"mstones": [{"mstone": 168, "stable_date": "2027-04-27T00:00:00"}]}
+        original = Recorded.fetch
+
+        def fetch(feeds, url, tries=3):
+            return json.dumps(schedule) if url.endswith("=168") else original(feeds, url, tries)
+
+        with patch.object(Recorded, "fetch", fetch):
+            result = self.scenario(chrome="164.0.8300.10", posts=posts, day=(2027, 3, 4))
+        self.assertEqual((result.state, result.target, result.ready), ("security", "164", "none"))
+        self.assertIn("168, the next extended branch, is due on 2027-04-27", " ".join(result.notes))
+
+    def test_the_crate_counts_too(self):
+        repository(self.root, chromium="160.0.8195.19", cef="160.1.0", crate="158.0.7")
+        result = engines.check("chromium", engines.Tree(self.root), Recorded(), {})
+        self.assertEqual(result.pinned, "158.0.8127.108")
 
 
 class Fetching(unittest.TestCase):

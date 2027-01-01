@@ -9,90 +9,34 @@
     "chromium": {
       "name": "Chromium",
       "notify": "routine",
-      "docs": "docs/CHROMIUM-UBO.md",
+      "docs": "docs/BUILD.md",
       "steps": [
         {
-          "what": "Patched Chromium runtime for Linux x64",
+          "what": "Pins for the new CEF, from the version of the cef crate",
           "where": "linux",
-          "time": "several hours",
-          "run": [
-            "python3 helpers/cef/experimental/build.py --jobs 12",
-            "python3 helpers/cef/experimental/bundle.py",
-            "helpers/cef/experimental/check.sh"
-          ]
-        },
-        {
-          "what": "Patched Chromium runtime for Windows x64",
-          "where": "linux",
-          "time": "several hours",
-          "run": ["python3 helpers/cef/experimental/windows.py --jobs 8"]
+          "time": "a few minutes",
+          "run": ["python3 scripts/cef_sdk.py CRATE_VERSION"]
         },
         {
           "what": "Linux package",
           "where": "linux",
           "time": "not measured",
-          "run": ["MELLOW_CHROMIUM_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/linux-package.sh"]
+          "run": ["scripts/linux-package.sh"]
         },
         {
           "what": "Windows ZIP",
           "where": "linux",
           "time": "not measured",
           "run": [
-            "MELLOW_WINDOWS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/windows-cross.sh",
-            "python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 --ubo",
-            "python3 scripts/windows-ubo.py target/dist/Mellow-Next-Windows.zip > scripts/windows-chromium.sha256"
+            "scripts/windows-cross.sh",
+            "python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11"
           ]
         },
         {
-          "what": "Mac app with stock CEF",
+          "what": "Mac app",
           "where": "mac",
           "time": "not measured",
           "run": ["MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh"]
-        },
-        {
-          "what": "Patched Chromium runtime for macOS (not built yet)",
-          "where": "mac",
-          "time": "an estimated 3 to 8 hours",
-          "run": [
-            "python3 helpers/cef/experimental/macos.py",
-            "MELLOW_MACOS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/desktop-lab.sh helpers/cef/experimental/check-macos.sh"
-          ]
-        },
-        {
-          "what": "Mac app with the patched runtime",
-          "where": "mac",
-          "time": "not measured",
-          "run": ["MELLOW_MACOS_UBO_WORK=\"$PWD/target/cef-ubo\" MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh"]
-        }
-      ]
-    },
-    "ublock-chromium": {
-      "name": "uBlock Origin for Chromium",
-      "notify": "routine",
-      "docs": "docs/CHROMIUM-UBO.md",
-      "steps": [
-        {
-          "what": "Patched Chromium runtimes, because the patch names the extension version",
-          "where": "linux",
-          "time": "an incremental compile, or several hours from a clean tree",
-          "run": [
-            "python3 helpers/cef/experimental/build.py --jobs 12",
-            "python3 helpers/cef/experimental/bundle.py",
-            "helpers/cef/experimental/check.sh",
-            "python3 helpers/cef/experimental/windows.py --jobs 8"
-          ]
-        },
-        {
-          "what": "Linux package",
-          "where": "linux",
-          "time": "not measured",
-          "run": ["MELLOW_CHROMIUM_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/linux-package.sh"]
-        },
-        {
-          "what": "Windows ZIP",
-          "where": "linux",
-          "time": "not measured",
-          "run": ["MELLOW_WINDOWS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/windows-cross.sh"]
         }
       ]
     },
@@ -143,13 +87,13 @@
           "what": "Linux package with page audio",
           "where": "linux",
           "time": "not measured",
-          "run": ["MELLOW_CHROMIUM_UBO_WORK=\"$PWD/target/cef-ubo\" MELLOW_GECKO_AUDIO=1 MELLOW_WITH_WEBKIT=1 scripts/linux-package.sh"]
+          "run": ["MELLOW_GECKO_AUDIO=1 MELLOW_WITH_WEBKIT=1 scripts/linux-package.sh"]
         },
         {
           "what": "Windows ZIP",
           "where": "linux",
           "time": "not measured",
-          "run": ["MELLOW_WINDOWS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/windows-cross.sh"]
+          "run": ["scripts/windows-cross.sh"]
         },
         {
           "what": "Mac app",
@@ -195,7 +139,7 @@
           "what": "Windows ZIP with the official runtime",
           "where": "linux",
           "time": "not measured",
-          "run": ["MELLOW_WINDOWS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/windows-cross.sh"]
+          "run": ["scripts/windows-cross.sh"]
         }
       ]
     },
@@ -209,7 +153,10 @@
           "what": "Ladybird snapshot and its package",
           "where": "linux",
           "time": "not measured",
-          "run": ["JOBS=8 scripts/ladybird-lab.sh --snapshot", "scripts/ladybird-package.sh"]
+          "run": [
+            "JOBS=8 scripts/ladybird-lab.sh --snapshot",
+            "scripts/ladybird-package.sh"
+          ]
         }
       ]
     },
