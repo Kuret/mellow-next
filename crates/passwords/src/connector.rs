@@ -94,3 +94,10 @@ impl fmt::Debug for Secret {
         f.write_str("Secret([redacted])")
     }
 }
+
+mod client;
+mod wire;
+pub use client::Client;
+
+#[cfg(test)]
+mod tests;
