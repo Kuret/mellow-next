@@ -35,17 +35,7 @@ impl Program {
         } else {
             Document::default()
         };
-        let mut scripts = page_scripts(&url, &document);
-        if document.generic || !document.css.is_empty() {
-            scripts.isolated.push_str(&format!(
-                "\n;((address,inherited,generic,token)=>{{\n{}\n}})({},{},{},{});",
-                include_str!("selectors.js"),
-                json!(url),
-                json!(document.css),
-                document.generic,
-                token
-            ));
-        }
+        let (document, scripts) = scripts(&url, document, token);
         Self {
             policy: snapshot.policy,
             document,
@@ -54,6 +44,53 @@ impl Program {
             isolated: scripts.isolated,
         }
     }
+}
+
+fn scripts(
+    url: &str,
+    mut document: Document,
+    token: u64,
+) -> (Document, mellow_blocking::PageScripts) {
+    // The isolated binding handles both this document and inherited frames.
+    // Leave the common runner only the procedural rules and scriptlets.
+    let css = std::mem::take(&mut document.css);
+    let mut scripts = page_scripts(url, &document);
+    if document.generic || !css.is_empty() {
+        scripts.isolated.push_str(&format!(
+            "\n;((address,stylesheet,generic,token)=>{{\n{}\n}})({},{},{},{});",
+            include_str!("selectors.js"),
+            json!(url),
+            json!(css),
+            document.generic,
+            token
+        ));
+    }
+    // Subsequent binding calls only need the generic selector exceptions.
+    let retained = Document {
+        generic: document.generic,
+        exceptions: document.exceptions,
+        ..Default::default()
+    };
+    (retained, scripts)
+}
+
+#[test]
+fn one_stylesheet_serves_the_document_and_inherited_frames() {
+    let doc = Document {
+        css: ".mellow-specific{display:none!important}".into(),
+        generic: true,
+        exceptions: vec![".allowed".into()],
+        scriptlets: "globalThis.mainOnly=true;".into(),
+        ..Default::default()
+    };
+    let (kept, scripts) = scripts("https://example.test/", doc, 7);
+    assert_eq!(scripts.isolated.matches(".mellow-specific").count(), 1);
+    assert!(!scripts.main.contains(".mellow-specific"));
+    assert!(scripts.main.contains("mainOnly"));
+    assert!(!scripts.isolated.contains("mainOnly"));
+    assert!(kept.css.is_empty() && kept.scriptlets.is_empty());
+    assert!(kept.generic);
+    assert_eq!(kept.exceptions, [".allowed"]);
 }
 
 #[derive(Debug, PartialEq)]

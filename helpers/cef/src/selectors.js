@@ -7,9 +7,9 @@
             source = source.parent;
         if (source.location.href.split('#', 1)[0] !== address) return;
     } catch { return; }
-    if (source !== window && inherited) {
+    if (stylesheet) {
         const css = new CSSStyleSheet();
-        css.replaceSync(inherited);
+        css.replaceSync(stylesheet);
         document.adoptedStyleSheets = [...document.adoptedStyleSheets, css];
     }
     if (!generic) return;
