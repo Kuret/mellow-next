@@ -6,8 +6,9 @@ function makeSurface() {
   // Its negative margins are measured in the previous monitor's pixels.
   document.documentElement.style.setProperty("min-width", "0", "important");
   document.documentElement.style.setProperty("min-height", "0", "important");
+  const patched = env.get("MELLOW_HEADLESS_COMPOSITOR") === "1";
   const direct =
-    !nativeWayland && env.get("MELLOW_HEADLESS_COMPOSITOR") === "1";
+    !nativeWayland && (patched || env.get("MELLOW_HEADLESS_SNAPSHOT") !== "1");
   if (nativeWayland || direct) {
     for (const id of ["navigator-toolbox", "titlebar", "statuspanel"]) {
       document
@@ -44,8 +45,9 @@ function makeSurface() {
     alpha: false,
   });
   const frames = direct
-    ? compositorFrames(menu, canvas, ctx, attached?.textures)
+    ? compositorFrames(menu, canvas, ctx, attached?.textures, patched)
     : null;
+  const readsBack = frames && !patched;
   let generation = 0;
   let width = 0;
   let height = 0;
@@ -57,6 +59,7 @@ function makeSurface() {
   let invalid = false;
   let previous;
   let activeUntil = 0;
+  let changedAt = 0;
   let last = 0;
   let failures = 0;
   // Match a validated viewport to the document without retaining the
@@ -178,10 +181,18 @@ function makeSurface() {
   }
   function invalidate() {
     invalid = true;
-    schedule(Math.max(0, last + 18 - Date.now()));
+    // A compositor frame is ready at once. A snapshot has to be painted.
+    schedule(Math.max(0, last + (frames ? 8 : 18) - Date.now()));
   }
   function wake() {
     activeUntil = Date.now() + 110;
+    if (readsBack) {
+      // Reading back blocks the thread that still has to deliver this
+      // input. The page reports its paint. This only catches the changes
+      // it never hears about, such as a scroll in the compositor.
+      schedule(Math.max(0, last + 16 - Date.now(), 12));
+      return;
+    }
     invalidate();
   }
   async function draw() {
@@ -235,6 +246,7 @@ function makeSurface() {
         }
         attempts = 0;
         previous = null;
+        frames?.reset();
         activeUntil = Date.now() + 110;
         observedWindowId = source.innerWindowId;
       }
@@ -255,7 +267,8 @@ function makeSurface() {
           presentedWindowId = source.innerWindowId;
           presentedGeneration = before;
           failures = 0;
-          activeUntil = Date.now() + 110;
+          changedAt = Date.now();
+          activeUntil = Math.max(activeUntil, changedAt + (patched ? 110 : 50));
         }
         return;
       }
@@ -312,7 +325,9 @@ function makeSurface() {
       const interval = frames
         ? invalid || activeUntil > Date.now()
           ? 16
-          : 220
+          : patched || Date.now() - changedAt < 2000
+            ? 220
+            : 500
         : invalid
           ? 18
           : activeUntil > Date.now()
@@ -481,6 +496,7 @@ function makeSurface() {
       menu.hide();
       ++generation;
       previous = null;
+      frames?.reset();
       frozen = value;
       if (!value) wake();
     },

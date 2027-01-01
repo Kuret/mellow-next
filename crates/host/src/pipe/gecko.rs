@@ -198,6 +198,12 @@ pub(super) fn connect(
         command.arg("--headless").env("MOZ_HEADLESS", "1");
         if compositor_requested() {
             command.env("MELLOW_HEADLESS_COMPOSITOR", "1");
+        } else if cfg!(target_os = "macos")
+            || std::env::var("MELLOW_GECKO_SNAPSHOT").as_deref() == Ok("1")
+        {
+            // Ask each page to paint itself again for every frame. Slower,
+            // but the only path we have tested on a Mac.
+            command.env("MELLOW_HEADLESS_SNAPSHOT", "1");
         }
     }
     #[cfg(target_os = "windows")]

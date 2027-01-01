@@ -1,9 +1,56 @@
-// Only the chrome window in a source build has access to its completed
-// WebRender frames. This consumes one bounded slot, with no pending queue.
-function compositorFrames(menu, canvas, ctx, textures) {
+// Read back what WebRender last drew for this window. Unlike drawSnapshot,
+// this never asks a page to paint again, and it includes the scroll position
+// and animations that only the compositor knows.
+function readback(canvas, ctx) {
+  let previous = null;
+  // Without the caret flag Gecko leaves its compositor out and paints only
+  // the chrome document, where the page is an empty box.
+  const flags =
+    ctx.DRAWWINDOW_DRAW_CARET |
+    ctx.DRAWWINDOW_DRAW_VIEW |
+    ctx.DRAWWINDOW_USE_WIDGET_LAYERS |
+    ctx.DRAWWINDOW_DO_NOT_FLUSH;
+  const take = (columns, rows, repeat) => {
+    if (canvas.width !== columns) canvas.width = columns;
+    if (canvas.height !== rows) canvas.height = rows;
+    const ratio = window.devicePixelRatio;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    try {
+      ctx.drawWindow(window, 0, 0, columns / ratio, rows / ratio, "#fff", flags);
+    } finally {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    const { buffer } = ctx.getImageData(0, 0, columns, rows).data;
+    // RGBA to little-endian ARGB. A frame without a new pixel stays here.
+    const pixels = new Uint32Array(buffer);
+    let changed = repeat || !previous || previous.length !== pixels.length;
+    for (let i = 0; i < pixels.length; ++i) {
+      const color = pixels[i];
+      pixels[i] =
+        (color & 0xff00ff00) | ((color >> 16) & 255) | ((color & 255) << 16);
+      if (!changed && previous[i] !== pixels[i]) changed = true;
+    }
+    if (!changed) return null;
+    previous = pixels;
+    return buffer;
+  };
+  // A new page or a tab that comes back sends its first frame even if it
+  // looks just like the last one.
+  take.reset = () => {
+    previous = null;
+  };
+  return take;
+}
+
+// A source build keeps its completed WebRender frames in one bounded slot,
+// with no pending queue. Any other build reads the compositor back.
+function compositorFrames(menu, canvas, ctx, textures, patched) {
   const utils = window.windowUtils;
-  if (typeof utils.takeMellowFrame !== "function")
+  if (patched && typeof utils.takeMellowFrame !== "function")
     throw new Error("Missing Gecko compositor support.");
+  const take = patched
+    ? utils.takeMellowFrame.bind(utils)
+    : readback(canvas, ctx);
   const base = window.docShell.treeOwner.QueryInterface(Ci.nsIBaseWindow);
   let overlaid = false;
   function swizzle(pixels) {
@@ -14,6 +61,7 @@ function compositorFrames(menu, canvas, ctx, textures) {
     }
   }
   return {
+    reset: () => take.reset?.(),
     resize(width, height, density) {
       // nsIBaseWindow works in physical pixels. Chrome zoom rounds to
       // whole app units and can otherwise put the last column off screen.
@@ -28,7 +76,7 @@ function compositorFrames(menu, canvas, ctx, textures) {
       const rows = Math.round(height * density);
       const paint = menu.visible;
       const offer = !paint && textures ? textures.next() : 0;
-      const frame = utils.takeMellowFrame(
+      const frame = take(
         columns,
         rows,
         repeat || paint !== overlaid || (paint && invalidated),
@@ -51,9 +99,10 @@ function compositorFrames(menu, canvas, ctx, textures) {
       // that known menu. Ordinary frames need no canvas readback.
       if (canvas.width !== columns) canvas.width = columns;
       if (canvas.height !== rows) canvas.height = rows;
-      swizzle(new Uint32Array(frame));
+      const page = patched ? frame : frame.slice(0);
+      swizzle(new Uint32Array(page));
       ctx.putImageData(
-        new ImageData(new Uint8ClampedArray(frame), columns, rows),
+        new ImageData(new Uint8ClampedArray(page), columns, rows),
         0,
         0,
       );
