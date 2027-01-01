@@ -66,7 +66,7 @@ mod sign_in;
 mod sound;
 #[path = "web/storage_probe.rs"]
 mod storage_probe;
-#[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+#[cfg(target_os = "linux")]
 #[path = "web/test_origin.rs"]
 mod test_origin;
 #[path = "web/uploads.rs"]

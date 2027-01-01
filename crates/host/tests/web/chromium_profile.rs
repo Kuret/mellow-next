@@ -218,3 +218,104 @@ fn stock_retains_both_storage_formats_through_two_restarts() -> Result<()> {
     }
     Ok(())
 }
+
+fn request(site: &mut test_origin::Origin, path: &str) -> Result<test_origin::Request> {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(req) = site.poll()? {
+            if req.path == "/favicon.ico" {
+                req.serve("image/png", "")?;
+                continue;
+            }
+            assert_eq!(req.path, path);
+            return Ok(req);
+        }
+        ensure!(Instant::now() < deadline, "No request for {path}");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+impl Browser {
+    fn action(&mut self, action: A) -> Result<()> {
+        self.send(P::Send {
+            id: 1.try_into()?,
+            command: mellow_surface::Control::Web(action),
+        })
+    }
+}
+
+#[test]
+#[ignore = "Requires stock Chromium with the pinned library"]
+fn first_page_redirect_update_and_stop() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut site = test_origin::Origin::new()?;
+    let at = |path: &str| {
+        format!(
+            "http://127.0.0.1:{port}/{path}",
+            port = site.port().unwrap()
+        )
+    };
+    let home = at("first");
+    let bad = at("malware");
+    let mut b = Browser::start(
+        Path::new(&env::var("MELLOW_CEF_OSR")?),
+        mellow_surface::WEB_PROTOCOL,
+        dir.path(),
+        "/blocked.js$script\n/clean$removeparam=tracking\n/replaced.js$script,redirect=noopjs",
+        "/malware$document",
+    )?;
+    b.open(home.clone())?;
+    b.wait(|e| matches!(e, E::RulesApplied(1)))?;
+    let first = request(&mut site, "/first")?;
+    let name = fs::read_dir(b._home.path())?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "rules"))
+        .unwrap();
+    b.send(P::Rules(RulesUpdate {
+        generation: 2,
+        base: name.file_stem().unwrap().to_str().unwrap().into(),
+        overlay: mellow_surface::Overlay {
+            enabled: false,
+            ..Default::default()
+        },
+        lists: vec![],
+    }))?;
+    b.wait(|e| matches!(e, E::RulesApplied(2)))?;
+    first.serve("text/html",r#"<link rel=icon href="data:,"><script>
+        for (const src of ['/blocked.js?1','/chain']) {
+            const script=document.createElement('script'); script.src=src; document.head.append(script);
+        }
+        onload=()=>fetch('/clean?tracking=x&keep=ok').then(()=>document.title='ready')
+    </script>"#)?;
+    request(&mut site, "/chain")?.redirect("/blocked.js?2")?;
+    request(&mut site, "/clean?keep=ok")?.serve("text/plain", "ok")?;
+    b.wait(|e|matches!(e,E::Filtering{enabled:true,blocked:2,recent} if recent.len()==1 && recent[0].count==2))?;
+    b.action(A::Reload { fresh: true })?;
+    request(&mut site, "/first")?.serve("text/html", "<script src=/blocked.js></script>")?;
+    request(&mut site, "/blocked.js")?.serve("text/javascript", "document.title='allowed'")?;
+    b.wait(|e| matches!(e,E::Title{title,..} if title=="allowed"))?;
+    b.send(P::Rules(RulesUpdate {
+        generation: 3,
+        base: name.file_stem().unwrap().to_str().unwrap().into(),
+        overlay: Default::default(),
+        lists: vec![],
+    }))?;
+    b.wait(|e| matches!(e, E::RulesApplied(3)))?;
+    b.action(A::Load(bad.clone()))?;
+    b.wait(|e| {
+        assert!(!matches!(e, E::Address { .. }));
+        matches!(e,E::Stopped{url} if url==&bad)
+    })?;
+    thread::sleep(Duration::from_millis(350));
+    for event in b.events.try_iter() {
+        assert!(!matches!(event, Packet::Event(E::Address { .. })))
+    }
+    while let Some(req) = site.poll()? {
+        assert_eq!(req.path, "/favicon.ico");
+        req.serve("image/png", "")?;
+    }
+    b.action(A::OpenStopped(bad))?;
+    request(&mut site, "/malware")?.serve("text/html", "<title>confirmed</title>")?;
+    b.wait(|e| matches!(e,E::Title{title,..} if title=="confirmed"))
+}
