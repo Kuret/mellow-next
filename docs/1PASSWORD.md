@@ -17,7 +17,9 @@
 
 Each time you open the login panel, Mellow Next checks every confirmed account allowed in this Space for changes. Use **Choose a login…** to search by title or website even when no logins match the site.
 
-On desktop, filling works only in the main page over HTTPS. For embedded forms, linked comparisons, and Ladybird, use manual sign-in mode where available.
+On desktop, filling works only in the main page over HTTPS. For embedded forms and linked comparisons, use manual sign-in mode where available.
+
+Ladybird needs a build that can fill forms. In a compatible build, select a field in the main sign-in form before opening **Password manager**. Standard Ladybird builds don’t offer 1Password. Ladybird can’t save typed logins.
 
 Choose a login to fill it. If the site asks for a password on a second page, choose **Continue with** followed by the login title. For a code, choose **Fill one-time code**. Check the fields before you sign in. The website can read them as soon as they’re filled, even before you submit the form.
 
@@ -30,7 +32,13 @@ Choose a login to fill it. If the site asks for a password on a second page, cho
 
 On supported sign-up forms, choose **Suggest a password**, check that the website and vault are correct, then choose **Save and fill**. Mellow Next saves the new login before filling the form. If you abandon sign-up, you can delete the unused login in 1Password. If you’re unsure whether a save succeeded, check the vault before trying again.
 
-To save a password you typed or change an existing login, use the 1Password app. Mellow Next can’t read back a password you typed or offer to save it after you sign in.
+## Save a login you typed
+
+In Chromium, Gecko or WebKit, turn on **Settings → 1Password → Ask to save logins after I sign in**. On a supported HTTPS page, enter your username and password and submit the form. If the form disappears without loading a new page, Mellow Next can offer to save the login.
+
+Choose **Save…**, pick a vault and check the website, account and vault. Choose **Save as new** to create the login. Nothing is written to 1Password until you confirm. Choose **Not now** to dismiss the offer or **Never for this site** to stop future offers for that site in this Space.
+
+The offer lasts up to two minutes. It disappears if you leave the tab or load a new page. In WebKit, you can also select a field before submitting, open **Password manager** and choose **Save the login I typed**. If signing in opens another page or you need to update an existing login, use the 1Password app.
 
 ## What stays on your device
 
