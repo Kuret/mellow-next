@@ -197,10 +197,20 @@ function makeInput(view, protection, tools, beforeDispatch) {
         modifiers: flags,
         inputSource: MouseEvent.MOZ_SOURCE_MOUSE,
       },
-      { isDOMEventSynthesized: true, isWidgetEventSynthesized: false },
+      {
+        isDOMEventSynthesized: true,
+        isWidgetEventSynthesized: false,
+        isAsyncEnabled: view.composited,
+      },
       done,
     );
   }
+  // Send input through Gecko's compositor, as a real mouse would. It can
+  // scroll while the page's own scripts are busy. A click takes the same
+  // route, so it lands on what the moving page shows.
+  const route = view.composited
+    ? Ci.nsIDOMWindowUtils.WHEEL_EVENT_ASYNC_ENABLED
+    : 0;
   const dispatch = {
     pointer(input) {
       if (input.Motion) {
@@ -222,7 +232,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
           0,
           0,
           0,
-          1,
+          1 | route,
         );
       } else if (input.Wheel) {
         // Gecko only animates distances given in lines. A wheel notch in
@@ -240,7 +250,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
           0,
           Math.trunc(dx / LINE),
           Math.trunc(dy / LINE),
-          0,
+          route,
         );
       }
       view.wake();

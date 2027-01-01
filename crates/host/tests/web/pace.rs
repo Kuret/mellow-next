@@ -7,7 +7,7 @@ const ROW: f64 = 16.;
 const LENGTH: usize = 60_000;
 const TICK: Duration = Duration::from_micros(400);
 
-fn page(images: bool, query: &str) -> Vec<u8> {
+fn page(images: bool, query: &str, script: &str) -> Vec<u8> {
     let mut ruler = String::new();
     for i in 0..LENGTH / ROW as usize {
         ruler += &format!("<i style=background:rgb(165,{},{})></i>", i >> 8, i & 255);
@@ -42,7 +42,7 @@ fn page(images: bool, query: &str) -> Vec<u8> {
         img{{width:100%;height:300px;object-fit:cover;display:block}}</style>
         <div id=ruler>{ruler}</div><div id=mark></div><textarea id=field></textarea>{body}
         <script>let on=0;const flip=()=>{{mark.style.background=(on^=1)?'rgb(20,30,220)':'rgb({shade},200,40)'}};
-        mark.onmousedown=flip;field.oninput=flip;onload=()=>document.title='Ready'</script>"#
+        mark.onmousedown=flip;field.oninput=flip;onload=()=>document.title='Ready';{script}</script>"#
     )
     .into_bytes()
 }
@@ -51,8 +51,25 @@ pub(super) fn respond(path: &str) -> Option<(&'static str, Vec<u8>)> {
     let (path, query) = path.split_once('?').unwrap_or((path, ""));
     let html = "text/html; charset=utf-8";
     Some(match path {
-        "/pace-text" => (html, page(false, query)),
-        "/pace-images" => (html, page(true, query)),
+        "/pace-text" => (html, page(false, query, "")),
+        "/pace-images" => (html, page(true, query, "")),
+        // Scripts that keep the page's own thread busy, 45 of every 60 ms.
+        "/pace-busy" => (
+            html,
+            page(
+                false,
+                query,
+                "setInterval(()=>{for(const t=performance.now();performance.now()-t<45;);},60)",
+            ),
+        ),
+        "/pace-stuck" => (
+            html,
+            page(
+                false,
+                query,
+                "setTimeout(()=>{for(const t=performance.now();performance.now()-t<2500;);},600)",
+            ),
+        ),
         "/pace-photo" => (
             "image/jpeg",
             include_bytes!("../../../../artwork/stillwater.jpg").to_vec(),
@@ -287,6 +304,39 @@ fn gecko_animates_one_wheel_notch() -> Result<()> {
     Ok(())
 }
 
+/// A script that never yields must not stop a page from scrolling. This
+/// also proves that the frames come from Gecko's compositor.
+#[test]
+#[cfg(not(target_os = "macos"))]
+#[ignore = "requires a Gecko build with the Mellow chrome module"]
+fn gecko_scrolls_while_a_script_runs() -> Result<()> {
+    if env::var("MELLOW_GECKO_SNAPSHOT").as_deref() == Ok("1") {
+        return Ok(());
+    }
+    let site = Site::new(String::new())?;
+    let mut run = Run {
+        tab: Tab::gecko_at(&format!("{}/pace-stuck", site.origin), Size::new(900, 600))?,
+        scale: 1.,
+    };
+    run.tab.title("Ready")?;
+    run.tab.host.send(Input::Motion(600., 300.));
+    thread::sleep(Duration::from_millis(1000));
+    while run.frame()?.is_some() {}
+    let start = Instant::now();
+    let mut seen = Vec::new();
+    while start.elapsed() < Duration::from_millis(900) {
+        run.tab.host.send(Input::Scroll(0., 4.));
+        if let Some(y) = run.frame()?.and_then(|frame| position(&frame, 1.))
+            && seen.last() != Some(&y)
+        {
+            seen.push(y);
+        }
+        thread::sleep(Duration::from_millis(8));
+    }
+    ensure!(seen.len() >= 10, "The page stood still at {seen:?}");
+    Ok(())
+}
+
 fn pace(chromium: bool) -> Result<()> {
     // Leave the benchmark out of an ordinary run of the ignored tests.
     if env::var_os("MELLOW_PACE_CPU").is_none() {
@@ -388,6 +438,16 @@ fn pace(chromium: bool) -> Result<()> {
     if wants("scroll") {
         text.scroll("text glide", false, Duration::from_micros(8333), 12.)?;
         text.scroll("text wheel", true, Duration::from_millis(110), 120.)?;
+    }
+    if wants("busy") {
+        text.tab.host.freeze(true);
+        let mut busy = open("/pace-busy?70")?;
+        busy.until(Run::marker(scale, [40, 200, 70, 255]))?;
+        busy.tab.title("Ready")?;
+        busy.scroll("busy glide", false, Duration::from_micros(8333), 12.)?;
+        busy.scroll("busy wheel", true, Duration::from_millis(110), 120.)?;
+        drop(busy);
+        text.tab.host.freeze(false);
     }
     if wants("answer") {
         text.respond("click", |tab| tab.click_at(100., 60., Button::Left))?;

@@ -341,6 +341,8 @@ function makeSurface() {
     }
   }
   return {
+    // A snapshot shows only what the page's own thread knows.
+    composited: nativeWayland || !!frames,
     wake,
     invalidate,
     menu,
