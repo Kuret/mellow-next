@@ -189,11 +189,14 @@ def local_keys(root, command):
 
         verify("183460")
         time.sleep(0.6)
+        # Mirror clicks and typing, and confirm it.
+        checked("wtype", "-M", "ctrl", "-M", "shift", "-k", "k", "-m", "shift", "-m", "ctrl")
+        checked("wtype", "-s", "450", "-k", "Down", "-s", "60", "-k", "Return", "-s", "400")
         tap(1602, 128)
         # GPUI dims the panes while waiting for an explicit decision.
         check(lambda im: matches(im, "18315b", [350, 765, 1150, 1590]))
         type_word()
-        tap(85, 494)  # Use separately
+        tap(85, 477)  # Use separately
         verify("183460")
         tap(1602, 128)
         type_word()

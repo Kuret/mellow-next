@@ -2650,6 +2650,15 @@ def comparison_item(n):
     checked("wtype", "-s", "180", *(["-k", "Down", "-s", "60"] * n), "-k", "Return")
 
 
+def mirror_input(confirm=True):
+    # A comparison only follows until the user confirms this once.
+    key("k", shift=True)
+    time.sleep(0.2)
+    if confirm:
+        comparison_item(1)
+        time.sleep(0.25)
+
+
 def choose_pair():
     key("e")
     if os.getenv("MELLOW_WEBKIT"):
@@ -2725,6 +2734,19 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             # Loading-time keys must not stop input. One trusted click
             # creates a local history entry in each comparison pane.
             lead, other = int(mixed), int(not mixed)
+            # At first the other pane only follows. It gets no click.
+            click((590 if mixed else 232) + 181, 674)
+            wait("leading click", lambda: visits[f"/observe/{lead}/wrong"] == 1)
+            time.sleep(0.6)
+            capture("following")
+            assert not any("wrong" in p and f"/{other}/" in p for p in visits), visits
+            # Cancel leaves it that way.
+            key("k", shift=True)
+            time.sleep(0.2)
+            capture("confirm")
+            comparison_item(0)
+            mirror_input()
+            capture("mirroring")
             click(805 if mixed else 299, 117)
             both("click")
             time.sleep(0.25)
@@ -2747,7 +2769,7 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             assert visits["/compare"] == 5, visits
             time.sleep(0.4)
             # Leave an edit in one pane. Back asks before it goes.
-            click(90, 328)
+            click(90, 345)
             time.sleep(0.2)
             capture("separate")
             click((232, 590)[lead] + (143 if mixed else 144), 117)
@@ -2799,6 +2821,7 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             left.title(title)
             print("Back, Forward and reload moved both panes. Sign-ins stayed for the next comparison.")
             return
+        mirror_input()
         # Arming is reversible and can never fall through to a real click.
         key("y", shift=True)
         time.sleep(0.18)
@@ -2848,8 +2871,16 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             assert replacement != target
             for i in [0, 1]:
                 assert visits[f"/observe/{i}/ready"] == ready[i] + (i == dead), visits
-            # It follows again at once, without linking by hand.
-            click(805 if mixed else 299, 117)
+            # It only follows again, whatever the user chose before. A click
+            # stays in front, so click each page in turn.
+            spots = (299, 805)
+            click(spots[lead], 117)
+            wait("leading click", lambda: visits[f"/observe/{lead}/click"] == 1)
+            time.sleep(0.5)
+            assert not visits[f"/observe/{1 - lead}/click"], visits
+            key(str(2 - lead))
+            time.sleep(0.2)
+            click(spots[1 - lead], 117)
             both("click")
             wait("surviving draft", lambda: visits[f"/observe/{live}/filled"] == 1)
             wait("fresh page", lambda: visits[f"/observe/{dead}/empty"] == 1)
@@ -2965,11 +2996,18 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
         # The ring belongs to the action point in the leading pane.
         move(105, 50)
         left.pixel("ffa242", x=x + 181, y=661)
-        # The pair stays linked and the other pane takes the next click.
+        # The other pane missed that, so it gets no click that follows.
+        click(805 if mixed else 299, 117)
+        wait("next click", lambda: visits[f"/observe/{lead}/click"] == 2)
+        time.sleep(0.6)
+        assert visits[f"/observe/{other}/click"] == 1, visits
+        # Linking again takes it back.
+        mirror_input(confirm=False)
+        mirror_input(confirm=False)
         click(805 if mixed else 299, 117)
         wait(
-            "next click",
-            lambda: all(visits[f"/observe/{i}/click"] == 2 for i in [0, 1]),
+            "click after linking again",
+            lambda: [visits[f"/observe/{i}/click"] for i in (lead, other)] == [3, 2],
         )
         time.sleep(0.3)
         capture("rejoined")
@@ -3018,6 +3056,7 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
         time.sleep(0.2)
         comparison_item(2 if mixed else 1)
         left.title("Compare engines · Mellow Next")
+        mirror_input()
         both("trailready")
         wait(
             "both trial panes",
@@ -3050,7 +3089,8 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
         # gesture in it. The first five stops are taller in Gecko.
         move(x + 170, 432)
         send("wheel 7")
-        time.sleep(0.9)
+        # For 1.5 s, Firefox gives the next wheel to what it scrolled last.
+        time.sleep(1.7)
         capture("trail-view")
         marker = stop_in_view(int(mixed))[1] + 7
         assert 90 < marker < 640, marker
@@ -3174,6 +3214,7 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
             lambda: all(visits[f"/observe/{i}/ready"] > previous[i] for i in lanes),
         )
         time.sleep(0.55)
+        mirror_input()
         capture("together")
         zoom_comparison(visits, len(lanes), width, height, capture)
         assert visits[route] == 2 + len(lanes), visits
@@ -3230,6 +3271,7 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
         if four:
             # Exercise the new adapter without either Chromium or Gecko.
             # Both comparisons are independent of the original WebKit tab.
+            mirror_input()
             click(1525, 118)
             wait(
                 "Ladybird and WebKit linked",
@@ -4524,7 +4566,8 @@ def exercise_windows_engines(left, right, clients, reader, send, base, visits):
         wait_for(lambda: observed("ready") == [2, 1, 0, 1], seconds=45)
         for lane in range(3):
             left.pixel("1470d0", x=480 + lane * 520, y=50)
-        reader.control("Pause linked input", reader.roles.BUTTON)
+        reader.control("Use separately", reader.roles.BUTTON)
+        mirror_input()
         capture("three")
         send(f"move {rect['x'] + 1528} 118 {2 * width} {height}")
         wait("Ladybird hover", lambda: observed("hover")[3])

@@ -415,6 +415,10 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             wait_page()
             time.sleep(0.75)
 
+            # A comparison only follows until the user confirms this.
+            key("ctrl+shift+k")
+            choose(1)
+            time.sleep(0.25)
             key("ctrl+shift+y")
             key("Escape")
             key("ctrl+shift+y")
@@ -524,20 +528,16 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             wait_for(lambda: visits["/observe/1/typed"] == 1)
             time.sleep(0.3)
             assert not visits["/observe/0/typed"] and not visits["/observe/0/wrong"]
-            # Return to start sits one row below Link input. Each engine
-            # keeps its own login.
-            # Link input has a fainter background than Use separately.
-            def link_row():
-                return highlighted_action(6)
-
-            move(95, wait_for(link_row) + 39)
+            # Return to start sits below the three ways to use the panes. The
+            # first of those is the one in use. Each engine keeps its login.
+            move(95, wait_for(highlighted_action) + 3 * 39)
             click()
             choose(1)
             both("signed-in")
             assert visits["/compare"] == 5
             wait_page()
             time.sleep(0.35)
-            move(95, wait_for(link_row))
+            move(95, wait_for(highlighted_action) + 2 * 39)
             click()
             point(1, 0.63, 0.15)
             click()

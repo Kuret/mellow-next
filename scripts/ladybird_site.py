@@ -423,7 +423,8 @@ STOPS = {
     "Prompt": "The page requested a dialog, file or new window.",
     "Interrupted": "The engine stopped accepting input.",
     "Timeout": "The engine took too long to respond.",
-    "Paused": "Linked input is off.",
+    "Paused": "Each pane is used separately.",
+    "Drag": "Something was dragged to another place on the page.",
 }
 
 
