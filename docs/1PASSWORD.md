@@ -9,7 +9,7 @@
 1. In the 1Password desktop app, select your account or collection at the top of the sidebar. Under **Settings → Developer**, look for **Integrate with 1Password SDKs**. The integration needs this setting. Your organization may restrict it.
 2. In an unlocked, encrypted Mellow Next profile, open **Settings → 1Password**. Choose [**Find accounts…**](#find-accounts) or **Add account by name…**. If you add an account by name, enter the account name exactly as it appears in the 1Password sidebar. Add each account once, using either method.
 3. Choose **1Password in this Space** to limit which accounts the Space can use. Ordinary Spaces start with all accounts. Isolated and protected Spaces start with 1Password off.
-4. On an HTTPS sign-in page, open the key menu or press **Ctrl+Shift+P** (**⌘⇧P** on Mac). Check the website and port. Choose **Connect** for the account you want.
+4. On an HTTPS sign-in page, choose the key beside the focused sign-in field, open the key menu, or press **Ctrl+Shift+P** (**⌘⇧P** on Mac). Check the website and port. Choose **Connect** for the account you want.
 
 **Approval gives temporary access to the entire account**, including every vault you can use. Check the app and account in each prompt. Cancel if either is unfamiliar or you didn’t request this access. Each account needs separate approval. After ten minutes without a request to 1Password, you may need to approve access again.
 
@@ -29,13 +29,13 @@ If 1Password CLI is installed somewhere else, or two people use the same 1Passwo
 
 ## Fill a login
 
-Each time you open the login panel, Mellow Next checks every confirmed account allowed in this Space for changes. Use **Choose a login…** to search by title or website even when no logins match the site.
+With several accounts, choose **Connect** for the one you want. Only that account needs approval. With one account confirmed on this device, opening the login panel checks that account for changes. Use **Choose a login…** to search by title or website even when no logins match the site.
 
 On desktop, filling works only in the main page over HTTPS. For embedded forms and linked comparisons, use manual sign-in mode where available.
 
 Ladybird needs a build that can fill forms. In a compatible build, select a field in the main sign-in form before opening **Password manager**. Standard Ladybird builds don’t offer 1Password. Ladybird can’t save typed logins.
 
-Choose a login to fill it. If the site asks for a password on a second page, choose **Continue with** followed by the login title. For a code, choose **Fill one-time code**. Check the fields before you sign in. The website can read them as soon as they’re filled, even before you submit the form.
+Choose a login to fill it. If the site asks for a password on a second page, choose **Continue with** followed by the login title. For a code, select the one-time code field and choose **Fill one-time code**. Check the login title before you fill it. Check the fields before you sign in. The website can read them as soon as they’re filled, even before you submit the form.
 
 - **Missing login** · Choose **Refresh**. Check the website and autofill behavior in 1Password. If only some vaults have loaded, the list may be incomplete. Compare both websites before choosing **Fill once**.
 - **Missing field** · Select the field and choose **Fill the selected field** if available. Otherwise, use manual sign-in mode.
@@ -58,12 +58,18 @@ The offer lasts up to two minutes. It disappears if you leave the tab or load a 
 
 To find matches, the helper reads vault names, login titles and websites. It requests usernames for visible results and may read a whole item to check the website and fields. Closing the panel clears the displayed login details.
 
-Mellow Next keeps protected website hints on this device, even after a restart. They stay until you clear them or disconnect the account. Someone using your unlocked browser may still see that a site has a possible match. A hint can be out of date and never authorizes a fill.
+Under **Settings → 1Password → Remember hints on this device**, choose what you can see before connecting.
 
-If you use sync, account names or IDs, Space permissions and sites you excluded from save suggestions sync in encrypted form. Website hints stay on this device. Mellow Next doesn’t sync your login details. 1Password may collect usage and error information. Your organization may keep activity records.
+- **Don’t remember** keeps no hints. Choose an account to see its current logins.
+- **Websites only** (the default) shows which accounts might have a login for this site, without showing usernames.
+- **Websites and usernames** also remembers usernames from matches you’ve seen. Choose a username to connect that account. Anyone using your unlocked profile can see these names.
+
+Mellow Next encrypts hints on this device. They survive restarts and don’t expire. When stored hints fill up, newer ones replace older ones. Changing the setting clears hints in every Space on this device. A hint can be out of date. Mellow Next checks the live login before filling and never caches passwords or one-time codes.
+
+If you use sync, account names or IDs, Space permissions and sites you excluded from save suggestions sync in encrypted form. Hints and the setting for them stay on this device. Mellow Next doesn’t sync your login details. 1Password may collect usage and error information. Your organization may keep activity records.
 
 ## Disconnect
 
-Choose **Forget now** to disconnect and clear this Space’s website hints. To stop using an account, choose **Settings → 1Password**, select the account and choose **Remove account…**. Your logins stay in 1Password. Turning off SDK integration in 1Password also affects other apps that use it.
+Choose **Forget now** to disconnect and clear this Space’s hints. To stop using an account, choose **Settings → 1Password**, select the account and choose **Remove account…**. Your logins stay in 1Password. Turning off SDK integration in 1Password also affects other apps that use it.
 
 Mellow Next is not made, endorsed or supported by 1Password.
