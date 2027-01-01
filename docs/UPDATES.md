@@ -215,9 +215,9 @@ python3 -B scripts/test-updates.py --ladybird-upgrade \
 
 The offline lab uses a separate preview repository. Before signing, the [release check](../scripts/release_ladybird.py) verifies the file list and checksums, including the filter lists, the scriptlet library, the launcher and the source revisions. `test-updates.py --ladybird-upgrade` signs the archive with temporary keys and downloads it from a local HTTPS server. The [upgrade check](../scripts/tests/ladybird-upgrade.sh) then checks the build IDs of LibWeb, the renderer and the helper against the new build. It also checks that LibWeb changed.
 
-It then runs the [linked input checks](../scripts/ladybird-site-smoke.py) from the extracted download. The comparison window uses temporary profiles throughout. It no longer opens a profile from the previous snapshot, because that part relied on uBlock Origin, which the lab no longer uses.
+The previous helper saves a test sign-in, site data and two native filter rules in a disposable profile. The downloaded helper opens that profile on the same loopback origin. The test checks the cookie, local storage, IndexedDB, Cache Storage, service worker registration and both rules. A separate profile must start empty.
 
-An earlier version did open a profile from the previous snapshot. On x86-64 Linux, the upgrade from [28 December](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55) to [29 December](https://github.com/LadybirdBrowser/ladybird/tree/ebac2eb1103983c7835847bcf6be3c62067b50bb) kept the cookie, local storage, IndexedDB, Cache Storage, service worker registration and filter rules. The separate profile had none of them. These were two source snapshots. Until the lab has a new profile check, test an upgrade by hand when upstream publishes a security update.
+The [linked input checks](../scripts/ladybird-site-smoke.py) then run from the extracted download with fresh temporary profiles. Repeat the upgrade test when upstream publishes a security update.
 
 ## Prepare a channel
 
