@@ -38,7 +38,7 @@ def pinned_files():
         "credits/gpui-linux.txt": ROOT / "vendor/gpui_platform_linux/LICENSE-APACHE",
         **{
             f"credits/{kind}-target.patch": helper / f"{kind}-target.patch"
-            for kind in ("ime", "file", "download", "edit")
+            for kind in ("ime", "file", "download", "edit", "fill")
         },
     }
     return {

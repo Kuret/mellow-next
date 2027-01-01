@@ -81,7 +81,7 @@ source scripts/tests/ladybird-skia.sh
     # The Linux snapshot checks the original input in WebContent and can
     # hold an attachment response until its own view approves the transfer.
     if [[ $linked == ON ]]; then
-        for patch in "$repo"/helpers/ladybird/{ime,file,download,edit}-target.patch; do
+        for patch in "$repo"/helpers/ladybird/{ime,file,download,edit,fill}-target.patch; do
             if ! git apply --no-index --reverse --check "$patch" 2>/dev/null; then
                 git apply --no-index "$patch"
             fi
