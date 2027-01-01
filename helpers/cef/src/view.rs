@@ -55,6 +55,10 @@ impl View {
         };
         let settings = BrowserSettings {
             windowless_frame_rate: 60,
+            // Without this, the shell's own canvas shows through any page
+            // that sets no background. Chromium still replaces white with
+            // its dark canvas for a page that supports a dark color scheme.
+            background_color: 0xffff_ffff,
             ..Default::default()
         };
         let mut handler = ContextRequests::new(state.clone());
