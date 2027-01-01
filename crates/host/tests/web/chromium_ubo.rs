@@ -347,6 +347,35 @@ fn pages_that_must_stay_in_memory_leave_no_site_data_on_disk() -> Result<()> {
     Ok(())
 }
 
+/// A protected Space that saves site data runs uBlock Origin. If that profile
+/// is stuck, a restarted tab gets a temporary one, which must not put the
+/// pages of a protected Space in a folder.
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn a_protected_space_with_a_stuck_profile_falls_back_to_memory() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let site = Site::new(String::new())?;
+    let size = Size::new(720, 460);
+    let url = format!("{}/read-state", site.origin);
+    let lease = store.claim(mellow_sites::Engine::Chromium)?;
+    let mut space = SiteData::restricted(Some(store.clone()));
+    let stuck = launch(&mut space, url.clone(), size)?;
+    let sibling = launch(&mut space, url.clone(), size)?;
+    assert!(stuck.has_ublock());
+    assert!(stuck.restart_stalled());
+    stuck.stop();
+    let mut retry = tab(&mut space, &url, size)?;
+    assert!(!retry.host.has_ublock() && !retry.host.uses_saved_site_data());
+    retry.title("Ready guest - - - - -")?;
+    sibling.stop();
+    drop(lease);
+    // The next tab finds the saved profile again, with uBlock Origin.
+    let mut next = tab(&mut space, &url, size)?;
+    assert!(next.host.has_ublock() && next.host.uses_saved_site_data());
+    next.title("Ready guest - - - - -")
+}
+
 /// A Space that keeps no site data still has it on disk while it is open.
 /// The browser puts it in its own data folder, and a browser that crashed
 /// leaves it there. The next launch has to delete it before its first page.

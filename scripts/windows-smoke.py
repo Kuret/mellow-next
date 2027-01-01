@@ -203,6 +203,7 @@ def run(
                 "only_a_comparison_gets_answers_about_its_page",
                 "pages_that_must_stay_in_memory_leave_no_site_data_on_disk",
                 "a_crash_leaves_temporary_site_data_only_until_the_next_launch",
+                "a_protected_space_with_a_stuck_profile_falls_back_to_memory",
             )]
             if stock_profile:
                 # Its stock helper writes the profile the new one has to open.
