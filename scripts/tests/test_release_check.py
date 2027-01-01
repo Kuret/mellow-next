@@ -206,11 +206,23 @@ class Run(unittest.TestCase):
                 self.assertEqual(verify("second")[1]["results"][0]["run"], "reused")
                 self.assertEqual(execute.call_count, 1)
                 args.final = True
+                next((root / "cache").glob("*.json")).write_text("broken")
                 status, summary = verify("final")
                 self.assertEqual(status, 0)
                 self.assertEqual(summary["sha256"]["kit"], checks.sha(artifact))
                 self.assertEqual(execute.call_count, 2)
                 args.final = False
+                self.assertEqual(verify("after-final")[1]["results"][0]["run"], "reused")
                 artifact.write_bytes(b"changed")
                 self.assertEqual(verify("third")[1]["results"][0]["run"], "rerun")
                 self.assertEqual(execute.call_count, 3)
+
+                def replace_package(*args, **kwargs):
+                    artifact.write_bytes(b"replaced")
+                    return run(*args, **kwargs)
+
+                args.final = True
+                execute.side_effect = replace_package
+                status, summary = verify("replaced")
+                self.assertEqual(status, 1)
+                self.assertEqual(summary["results"][0]["result"], "fail")

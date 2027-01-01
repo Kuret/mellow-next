@@ -304,8 +304,14 @@ def verify(args, config, suites, force, directory, work):
                 spec["inputs"] += ["target/debug/examples/smoke-pointer", "target/debug/examples/smoke-ime"]
             key = row["digest"] = digest(spec, sources, packages, binary)
             index = cache / f"{name}-{key}.json"
-            old = json.loads(index.read_text()) if key and index.is_file() else None
-            if reusable(old, key, force or args.final or spec.get("uncached") or spec["tier"] == "nightly"):
+            fresh = force or args.final or spec.get("uncached") or spec["tier"] == "nightly"
+            old = None
+            if key and not fresh and index.is_file():
+                try:
+                    old = json.loads(index.read_text())
+                except (OSError, ValueError):
+                    pass
+            if reusable(old, key):
                 rows.append({**old, "run": "reused", "verified_commit": old["commit"],
                              "commit": commit, "seconds": 0})
                 continue
@@ -355,9 +361,13 @@ def verify(args, config, suites, force, directory, work):
         return row
 
     times = args.results / "seconds.json"
-    durations = json.loads(times.read_text()) if times.is_file() else {}
+    try:
+        durations = json.loads(times.read_text())
+    except (OSError, ValueError):
+        durations = {}
     for name in queue:
         queue[name]["seconds"] = durations.get(name, queue[name]["seconds"])
+
     def persist(row):
         # A later interruption should not discard a completed, expensive test.
         record = directory / (row["suite"] + ".json")
@@ -366,12 +376,15 @@ def verify(args, config, suites, force, directory, work):
             return
         if row["result"] == "pass":
             durations[row["suite"]] = row["seconds"]
-        if row["digest"] and not args.final:
+            if args.final and not frozen:
+                return
+        if row["digest"]:
             path = cache / f"{row['suite']}-{row['digest']}.json"
             temp = record.with_suffix(".tmp")
             temp.write_bytes(record.read_bytes())
             temp.replace(path)
 
+    frozen = False
     for row in rows:
         persist(row)
     retries = []
@@ -400,8 +413,15 @@ def verify(args, config, suites, force, directory, work):
             if not paths[name].is_file() or sha(paths[name]) != value:
                 log = directory / f"{name}-changed.log"
                 log.write_text(f"{name} changed during verification")
-                rows.append(dict(suite=name, commit=commit, result="fail", tests=0, seconds=0,
-                                 digest=None, run="rerun", log=str(log)))
+                for row in rows:
+                    if row["suite"] in suites and name in suites[row["suite"]]["artifacts"]:
+                        row["result"] = "fail"
+                        row["artifact_error"] = str(log)
+                        persist(row)
+        frozen = True
+        for row in rows:
+            if row["result"] == "pass":
+                persist(row)
     if len(rows) < len(suites):
         for name in suites.keys() - {row["suite"] for row in rows}:
             log = directory / (name + ".log")
