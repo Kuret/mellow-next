@@ -298,3 +298,63 @@ fn isolated_worker_save_failures() {
         assert!(check_profile(dir.path()) > 0);
     }
 }
+
+#[test]
+#[ignore = "scripts/test-signin.py timing only"]
+fn timed_vaults() {
+    // Measured at the worker boundary. No UI, renderer or real SDK calls.
+    fixture().unwrap();
+    fn p95(mut samples: Vec<Duration>) -> u128 {
+        assert_eq!(samples.len(), 20);
+        samples.sort_unstable();
+        samples[18].as_millis()
+    }
+    for position in ["late", "early"] {
+        let dir = tempfile::tempdir().unwrap();
+        let session = Arc::new(Session::managed(dir.path(), Arc::new(Memory::default())).unwrap());
+        let id = account(&session, &format!("timing-{position}"));
+        let mut worker = Worker::default();
+        let mut opens = Vec::new();
+        let mut names = Vec::new();
+        let mut reads = Vec::new();
+        for _ in 0..20 {
+            let start = Instant::now();
+            let Reply::Opened { page, load } =
+                perform(&mut worker, &session, id, open(SITE)).unwrap()
+            else {
+                panic!()
+            };
+            opens.push(start.elapsed());
+            assert!(!load.partial && load.vaults.len() == 2);
+            assert_eq!(page.items.len(), 1);
+            let item = page.items[0].reference.clone();
+            let start = Instant::now();
+            let Reply::Names(batch) = perform(
+                &mut worker,
+                &session,
+                id,
+                Request::Names(vec![item.clone()]),
+            )
+            .unwrap() else {
+                panic!()
+            };
+            names.push(start.elapsed());
+            assert!(batch[0].is_some());
+            let start = Instant::now();
+            let Reply::Values(values) =
+                perform(&mut worker, &session, id, get(item, SITE, None)).unwrap()
+            else {
+                panic!()
+            };
+            reads.push(start.elapsed());
+            assert_eq!(values.len(), 1);
+            worker.dismiss();
+        }
+        println!(
+            "\ntiming {position} n=20 open_ms={} names_ms={} get_ms={}",
+            p95(opens),
+            p95(names),
+            p95(reads)
+        );
+    }
+}

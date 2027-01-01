@@ -103,12 +103,18 @@ if __name__ == "__main__":
                                         context=ssl.create_default_context(cafile="root.crt")) as reply:
                 check(reply.status == 200 and reply.read() == Path("/fixtures/form.html").read_bytes())
     print("signin guard passed", flush=True)
-    if sys.argv[1] in ("connector", "forms"):
+    if sys.argv[1] in ("connector", "timing", "forms"):
         for name in ("/fake", "/go-tests"):
             check(hashlib.sha256(Path(name).read_bytes()).hexdigest() == Path(name + ".sha").read_text())
         check(subprocess.check_output(["/fake", "--version"], timeout=5).strip() ==
               b"mellow-passwords-fake 1 MellowNext-Passwords-v1")
         subprocess.run(["/go-tests", "-test.timeout=60s", "-test.parallel=4"], check=True)
+        if sys.argv[1] == "timing":
+            worker = subprocess.run(
+                ["/worker", "--ignored", "--exact", "--nocapture", "worker::tests::timed_vaults"],
+                stdout=subprocess.PIPE, timeout=360)
+            sys.stdout.buffer.write(worker.stdout)
+            check(worker.returncode == 0 and b"test result: ok. 1 passed;" in worker.stdout)
         if sys.argv[1] == "connector":
             worker = subprocess.run(
                 ["/worker", "--ignored", "--test-threads=1", "worker::tests::isolated_worker"],

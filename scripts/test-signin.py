@@ -113,13 +113,13 @@ def sandbox(root, mode, engine, case):
         (root / name).write_text(data)
         mount(root / name, "/etc/" + name)
     mount(FIXTURES, "/fixtures")
-    if mode in ("connector", "forms"):
+    if mode in ("connector", "timing", "forms"):
         connector(root)
         for name in ("fake", "go-tests", "fake.sha", "go-tests.sha"):
             mount(root / name, "/" + name)
         if (GO / "testdata").exists():
             mount(GO / "testdata", "/tmp/testdata")
-    if mode == "connector":
+    if mode in ("connector", "timing"):
         mount(rust_test("mellow_passwords", "-p", "mellow-passwords", "--features",
                         "desktop", "--lib"), "/worker")
     if mode in ("tls", "forms", "manual"):
@@ -173,6 +173,7 @@ def sandbox(root, mode, engine, case):
     output = result.stdout.decode(errors="replace")
     for line in output.splitlines():
         if re.fullmatch(r"test [a-z0-9_:]+ \.\.\. (ok|FAILED)|test result: ok\. [0-9]+ passed;.*"
+                        r"|timing (early|late) n=20 open_ms=\d+ names_ms=\d+ get_ms=\d+"
                         r"|signin (guard|connector) passed|Error: private value in ordinary event", line):
             print(line)
     if result.returncode:
@@ -184,7 +185,7 @@ def sandbox(root, mode, engine, case):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("guard", "connector", "tls", "cef", "manual", "gecko", "gecko-manual", "gecko-tls", "webkit-tls", "webkit"))
+    parser.add_argument("mode", choices=("guard", "connector", "timing", "tls", "cef", "manual", "gecko", "gecko-manual", "gecko-tls", "webkit-tls", "webkit"))
     parser.add_argument("--case")
     options = parser.parse_args()
     reject_unsafe_builds()

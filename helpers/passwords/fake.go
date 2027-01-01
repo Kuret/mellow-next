@@ -30,9 +30,31 @@ func (f *fixture) connect(_ context.Context, selector, _ string) fault {
 	return ""
 }
 func (f *fixture) vaults(context.Context) ([]vaultInfo, fault) {
-	return []vaultInfo{{vault{"vault", "Fixture"}, uint32(len(f.items)), 1}}, ""
+	primary := vaultInfo{vault{"vault", "Fixture"}, uint32(len(f.items)), 1}
+	empty := vaultInfo{vault{"empty", "Other"}, 1, 1}
+	switch f.mode {
+	case "timing-early":
+		return []vaultInfo{primary, empty}, ""
+	case "timing-late":
+		return []vaultInfo{empty, primary}, ""
+	}
+	return []vaultInfo{primary}, ""
 }
-func (f *fixture) list(context.Context, string) ([]overview, fault) {
+func (f *fixture) timing() bool {
+	return f.mode == "timing-early" || f.mode == "timing-late"
+}
+
+func (f *fixture) list(_ context.Context, id string) ([]overview, fault) {
+	if f.timing() {
+		if (f.mode == "timing-early") == (id == "vault") {
+			time.Sleep(1600 * time.Millisecond)
+		} else {
+			time.Sleep(3200 * time.Millisecond)
+		}
+		if id == "empty" {
+			return nil, ""
+		}
+	}
 	out := make([]overview, len(f.items))
 	for i, r := range f.items {
 		out[i] = r.overview
@@ -40,6 +62,9 @@ func (f *fixture) list(context.Context, string) ([]overview, fault) {
 	return out, ""
 }
 func (f *fixture) names(_ context.Context, refs []reference) ([]*string, fault) {
+	if f.timing() {
+		time.Sleep(500 * time.Millisecond)
+	}
 	names := make([]*string, len(refs))
 	for i, r := range refs {
 		for _, l := range f.items {
@@ -51,6 +76,9 @@ func (f *fixture) names(_ context.Context, refs []reference) ([]*string, fault) 
 	return names, ""
 }
 func (f *fixture) read(ctx context.Context, r reference) (login, fault) {
+	if f.timing() {
+		time.Sleep(200 * time.Millisecond)
+	}
 	if f.mode == "slow" {
 		select {
 		case <-ctx.Done():
