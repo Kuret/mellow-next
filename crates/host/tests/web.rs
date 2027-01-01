@@ -15,24 +15,8 @@ use std::{
 
 #[path = "web/accessibility.rs"]
 mod accessibility;
-#[cfg(all(target_os = "linux", feature = "extension-tests"))]
-#[path = "web/blocker_exit.rs"]
-mod blocker_exit;
-#[cfg(all(target_os = "macos", feature = "extension-tests"))]
-#[path = "web/blocker_process.rs"]
-mod blocker_process;
-#[cfg(all(
-    target_os = "linux",
-    any(feature = "extension-tests", feature = "ladybird-profiles")
-))]
-#[path = "web/blocker_stop.rs"]
-mod blocker_stop;
-#[cfg(all(any(windows, target_os = "macos"), feature = "extension-tests"))]
 #[path = "web/chromium_stock.rs"]
 mod chromium_stock;
-#[cfg(feature = "extension-tests")]
-#[path = "web/chromium_ubo.rs"]
-mod chromium_ubo;
 #[path = "web/comparison.rs"]
 mod comparison;
 #[path = "web/composition.rs"]
@@ -43,18 +27,6 @@ mod consent;
 mod dialogs;
 #[path = "web/downloads.rs"]
 mod downloads;
-#[cfg(any(
-    all(target_os = "linux", feature = "ladybird-profiles"),
-    feature = "extension-tests"
-))]
-#[path = "web/dynamic.rs"]
-mod dynamic;
-#[cfg(any(
-    all(target_os = "linux", feature = "ladybird-profiles"),
-    feature = "extension-tests"
-))]
-#[path = "web/filter_list.rs"]
-mod filter_list;
 #[path = "web/filter_probe.rs"]
 mod filter_probe;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -84,9 +56,6 @@ mod partitions;
 mod patch;
 #[path = "web/permissions.rs"]
 mod permissions;
-#[cfg(all(target_os = "linux", feature = "extension-tests"))]
-#[path = "web/saved_start.rs"]
-mod saved_start;
 #[path = "web/sign_in.rs"]
 mod sign_in;
 #[cfg(all(target_os = "linux", feature = "audio-tests"))]
@@ -94,10 +63,7 @@ mod sign_in;
 mod sound;
 #[path = "web/storage_probe.rs"]
 mod storage_probe;
-#[cfg(any(
-    all(target_os = "linux", feature = "ladybird-profiles"),
-    feature = "extension-tests"
-))]
+#[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
 #[path = "web/test_origin.rs"]
 mod test_origin;
 #[path = "web/uploads.rs"]
@@ -108,10 +74,8 @@ mod video;
 #[path = "web/webkit.rs"]
 mod webkit;
 
-/// A page of this installation's own Chromium, as a tab opens it. With the
-/// patched runtime that includes uBlock Origin, except off the record.
 fn installed(profile: &mut SiteData, url: String, size: Size) -> Result<Box<dyn Host>> {
-    let chromium = mellow_host::chromium().context("Set MELLOW_CEF_UBO or MELLOW_CEF_OSR.")?;
+    let chromium = mellow_host::chromium().context("Set MELLOW_CEF_OSR.")?;
     profile.open_chromium(&chromium, url, size)
 }
 
@@ -121,9 +85,7 @@ fn refusal(helper: &str, mode: &str, vars: &[(&str, &str)]) -> Result<String> {
     use std::process::{Command, Stdio};
     let helper = std::fs::canonicalize(helper)?;
     // A copied helper still uses the libraries of the original on Linux.
-    let original = ["MELLOW_CEF_UBO", "MELLOW_CEF_OSR"].map(env::var_os);
-    let original = original.into_iter().flatten().find(|path| !path.is_empty());
-    let original = std::fs::canonicalize(original.unwrap_or_default())?;
+    let original = std::fs::canonicalize(env::var("MELLOW_CEF_OSR")?)?;
     let home = tempfile::tempdir()?;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
@@ -615,10 +577,6 @@ impl Tab {
     #[track_caller]
     fn wait(&mut self, condition: impl Fn(&E) -> bool) -> Result<()> {
         let mut start = Instant::now();
-        // A new Chromium helper first proves that uBlock Origin works. Under
-        // Wine, 19 starts took 3.7 to 6.4 seconds on an idle host, and 57 on a
-        // busy one 3.9 to 9.0. It stops by itself after 15. Time the
-        // page separately.
         let mut starting = cfg!(windows) && self.seen.is_empty();
         loop {
             self.seen.extend(self.host.events());
@@ -675,39 +633,6 @@ impl Tab {
             );
             thread::sleep(Duration::from_millis(8));
         }
-    }
-    fn wait_for_ubo_popup(&mut self) -> Result<f64> {
-        // The extension can show or hide its extra switches. Locate all
-        // five tool icons together so the More arrow below the dropper
-        // cannot be mistaken for the dropper in the compact layout.
-        let tools = |f: &mellow_host::Frame| {
-            (260..400).find(|&y| {
-                let red = |x: usize| f.pixels[(720 * y + x) * 4 + 2];
-                red(470) > 160
-                    && [493, 543, 594, 645, 695]
-                        .into_iter()
-                        .all(|x| (x - 10..=x + 10).any(|left| red(left) < 70))
-            })
-        };
-        let frame = self.paint(|f| {
-            let at = |x: usize, y: usize| {
-                let start = (y * 720 + x) * 4;
-                &f.pixels[start..start + 4]
-            };
-            // The page can remain visible to the left of the popup.
-            at(500, 50)[2] > 170
-                && (42..144)
-                    .filter(|y| {
-                        (542..646).any(|x| {
-                            let color = at(x, *y);
-                            color[0] > 175 && color[2] < 100
-                        })
-                    })
-                    .count()
-                    > 56
-                && tools(f).is_some()
-        })?;
-        Ok(tools(&frame).unwrap() as f64)
     }
     fn key(&self, code: u16) {
         self.type_key(code, 0, "");
@@ -962,295 +887,6 @@ fn gecko_navigation() -> Result<()> {
     tab.title("Private form")?;
     Ok(())
 }
-#[test]
-#[ignore = "Requires a Gecko build with the Mellow chrome module"]
-fn gecko_blocking() -> Result<()> {
-    check_ubo_blocking(Tab::gecko_at)
-}
-
-fn check_ubo_blocking(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> {
-    let a = Site::new(String::new())?;
-    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
-    let url = format!("{origin}/protection");
-    let mut tab = open(&url, Size::new(720, 460))?;
-    tab.title("blocked hidden")?;
-    use mellow_host::BlockerPanel::*;
-    // The browser may start extra subrequests. The fixture itself checks
-    // both the blocked script and the cosmetic rule independently.
-    tab.wait(|e| {
-        matches!(e, E::Protection { panel: Closed, enabled:true, badge }
-            if badge.parse::<u32>().is_ok_and(|n| n >= 1))
-    })?;
-    for state in [Controls, Dashboard, Closed] {
-        tab.host.web(A::Blocker(state));
-        tab.wait(|e| matches!(e,E::Protection{panel,..} if *panel==state))?;
-        if state == Controls {
-            tab.wait_for_ubo_popup()?;
-            tab.click_at(594., 85., Button::Left);
-            tab.wait(|e| {
-                matches!(
-                    e,
-                    E::Protection {
-                        panel: Controls,
-                        enabled: false,
-                        ..
-                    }
-                )
-            })?;
-        } else if state == Closed {
-            tab.host.web(A::Reload { fresh: true });
-            tab.title("allowed visible")?;
-        } else {
-            // The test site is completely white. The dashboard has foreground controls.
-            tab.paint(|f| {
-                f.pixels
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .filter(|p| p[0] < 180)
-                    .count()
-                    > 1500
-            })?;
-        }
-    }
-    ensure!(
-        !tab.seen
-            .iter()
-            .any(|e| matches!(e, E::Refused | E::Open { .. } | E::Failure { .. }))
-    );
-    Ok(())
-}
-
-#[test]
-#[ignore = "Requires a Gecko build with the Mellow chrome module"]
-fn gecko_behind_controls() -> Result<()> {
-    check_ubo_behind_controls(Tab::gecko_at)
-}
-
-fn check_ubo_behind_controls(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> {
-    use mellow_host::BlockerPanel::*;
-    let a = Site::new(String::new())?;
-    let start = format!("{}/underlay", a.origin);
-    let next = format!("{}/second", a.origin);
-    let mut tab = open(&start, Size::new(720, 460))?;
-    tab.address(&start, true)?;
-    tab.title("Before opening controls")?;
-    tab.host.web(A::Blocker(Dashboard));
-    tab.wait(|e| {
-        matches!(
-            e,
-            E::Protection {
-                panel: Dashboard,
-                ..
-            }
-        )
-    })?;
-    tab.address(&next, true)?;
-    tab.title("Cliffs")?;
-    tab.host.web(A::Blocker(Closed));
-    tab.wait(|e| matches!(e, E::Protection { panel: Closed, .. }))?;
-    tab.painted([0x81, 0xca, 0xb3, 0xff])?;
-    tab.seen.extend(tab.host.events());
-    ensure!(tab.seen.iter().all(|e| !matches!(
-        e,
-        E::Address { .. } | E::Open { .. } | E::Refused | E::Failure { .. }
-    )));
-    Ok(())
-}
-
-#[test]
-#[ignore = "Requires a Gecko build with the Mellow chrome module"]
-fn gecko_logger() -> Result<()> {
-    check_ubo_logger(Tab::gecko_at)
-}
-
-fn check_ubo_logger(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> {
-    use mellow_host::BlockerPanel::*;
-    let a = Site::new(String::new())?;
-    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
-    let url = format!("{origin}/protection");
-    let mut tab = open(&url, Size::new(720, 780))?;
-    tab.title("blocked hidden")?;
-    for (x, expected) in [(696., Dashboard), (645., Logger)] {
-        tab.host.web(A::Blocker(Controls));
-        tab.wait(|e| {
-            matches!(
-                e,
-                E::Protection {
-                    panel: Controls,
-                    ..
-                }
-            )
-        })?;
-        let y = tab.wait_for_ubo_popup()?;
-        tab.click_at(x, y, Button::Left);
-        tab.wait(|e| matches!(e,E::Protection { panel, .. } if *panel==expected))?;
-        if expected == Logger {
-            inspect_logger(&mut tab, "blocked hidden")?;
-        }
-        tab.host.web(A::Blocker(Closed));
-        tab.wait(|e| matches!(e, E::Protection { panel: Closed, .. }))?;
-        tab.painted([0xff; 4])?;
-    }
-    tab.seen.extend(tab.host.events());
-    ensure!(tab.seen.iter().all(|e| match e {
-        E::Refused | E::Open { .. } | E::Failure { .. } | E::Edited => false,
-        E::Address { url: current, .. } | E::Title { url: current, .. } => current == &url,
-        _ => true,
-    }));
-    Ok(())
-}
-
-fn inspect_logger(tab: &mut Tab, title: &str) -> Result<()> {
-    // The pinned logger shows a blue filter icon over its table.
-    tab.paint(|f| {
-        f.pixels
-            .as_chunks::<4>()
-            .0
-            .as_chunks::<720>()
-            .0
-            .iter()
-            .skip(48)
-            .take(40)
-            .flat_map(|row| &row[150..192])
-            .filter(|pixel| pixel[0] > 170 && pixel[1] > 75 && pixel[2] < 80)
-            .count()
-            > 70
-    })?;
-    tab.host.web(A::Reload { fresh: true });
-    tab.title(title)?;
-    // Its red request row confirms the logger stayed open, rather
-    // than simply loading the page in place of the logger tab.
-    // The pinned extension's filter textbox can show a menu over the
-    // middle of the logger. Check the right edge, beyond that menu.
-    let red_row = |f: &mellow_host::Frame, filtering: bool| {
-        let start = if filtering { 510 } else { 0 };
-        let threshold = if filtering { 165 } else { 415 };
-        f.pixels
-            .as_chunks::<4>()
-            .0
-            .as_chunks::<720>()
-            .0
-            .iter()
-            .skip(90)
-            .any(|row| {
-                row[start..]
-                    .iter()
-                    .filter(|pixel| {
-                        pixel[2] >= 215
-                            && pixel[2].saturating_sub(pixel[1]) > 17
-                            && pixel[0].abs_diff(pixel[1]) < 8
-                    })
-                    .count()
-                    > threshold
-            })
-    };
-    tab.paint(|f| red_row(f, false) && red_row(f, true))?;
-    tab.click_at(270., 64., Button::Left);
-    // The pinned extension shows a white menu over the middle of
-    // the table once its filter field has focus.
-    tab.paint(|f| {
-        f.pixels
-            .as_chunks::<4>()
-            .0
-            .as_chunks::<720>()
-            .0
-            .iter()
-            .skip(106)
-            .take(105)
-            .filter(|row| row[172..380].iter().filter(|p| **p == [255; 4]).count() > 190)
-            .count()
-            > 20
-    })?;
-    for _ in 0..4 {
-        tab.type_key(90, 0, "z");
-    }
-    tab.paint(|f| !red_row(f, true))?;
-    for _ in 0..4 {
-        tab.key(8);
-    }
-    tab.paint(|f| red_row(f, true))?;
-    Ok(())
-}
-
-#[test]
-#[ignore = "Requires a Gecko build with the Mellow chrome module"]
-fn gecko_picker() -> Result<()> {
-    check_ubo_picker(Tab::gecko_at)
-}
-
-fn check_ubo_picker(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> {
-    let a = Site::new(String::new())?;
-    let origin = a.origin.replace("127.0.0.1", "rules.localhost");
-    let url = format!("{origin}/picker");
-    apply_picker(open(&url, Size::new(720, 900))?, &url)
-}
-
-fn apply_picker(mut tab: Tab, url: &str) -> Result<()> {
-    use mellow_host::BlockerPanel::*;
-    tab.title("Target visible")?;
-    let pixel = |frame: &mellow_host::Frame, x: usize, y: usize| {
-        let start = (720 * y + x) * 4;
-        <[u8; 4]>::try_from(&frame.pixels[start..start + 4]).unwrap()
-    };
-    let orange = [16, 106, 208, 255];
-    let blue = [208, 112, 20, 255];
-    tab.paint(|f| pixel(f, 85, 110) == orange)?;
-    tab.host.web(A::Blocker(Controls));
-    tab.wait(|e| {
-        matches!(
-            e,
-            E::Protection {
-                panel: Controls,
-                ..
-            }
-        )
-    })?;
-    let y = tab.wait_for_ubo_popup()?;
-    tab.seen.retain(|e| !matches!(e, E::Protection { .. }));
-    tab.click_at(543., y, Button::Left);
-    tab.wait(|e| matches!(e, E::Protection { panel: Closed, .. }))?;
-    // The pinned extension overlays its picker in an isolated frame. Neither
-    // its frame address nor its typed filter can reach the tab's journal.
-    tab.paint(|f| {
-        let corner = pixel(f, 15, 20);
-        corner[0] > 50 && corner[0] < 170 && corner[2] < 30
-    })?;
-    // Move over the target as the picker installs its pointer listeners.
-    // The dimmed background can be composited before those listeners exist.
-    let start = Instant::now();
-    for x in (100..190).cycle() {
-        tab.host.send(Input::Motion(x as f64, 100.));
-        thread::sleep(Duration::from_millis(24));
-        if tab
-            .host
-            .take_frame()
-            .is_some_and(|f| pixel(&f, 85, 110)[2] > 125 && pixel(&f, 15, 20)[2] < 30)
-        {
-            break;
-        }
-        ensure!(
-            start.elapsed() < Duration::from_secs(5),
-            "The picker did not highlight the target."
-        );
-    }
-    tab.click_at(116., 110., Button::Left);
-    // Wait for the active blue Create button before applying the filter.
-    tab.paint(|f| pixel(f, 340, 740)[2] > 230 && pixel(f, 654, 824)[2] < 80)?;
-    tab.click_at(682., 832., Button::Left);
-    tab.title("Target hidden")?;
-    tab.paint(|f| pixel(f, 85, 110) == blue)?;
-    tab.host.web(A::Reload { fresh: true });
-    tab.title("Target hidden")?;
-    tab.seen.extend(tab.host.events());
-    ensure!(tab.seen.iter().all(|e| match e {
-        E::Refused | E::Open { .. } | E::Failure { .. } | E::Edited => false,
-        E::Address { url: current, .. } | E::Title { url: current, .. } => current == url,
-        _ => true,
-    }));
-    Ok(())
-}
-
 #[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_dropdown() -> Result<()> {

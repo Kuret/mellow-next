@@ -48,14 +48,9 @@ async fn first_page() -> Result<()> {
     .await
 }
 
-#[cfg(feature = "extension-tests")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires a separate CEF build with uBlock Origin"]
-async fn chromium_extension() -> Result<()> {
+#[ignore = "requires the stock Chromium helper"]
+async fn chromium_first_page() -> Result<()> {
     let mut data = mellow_host::SiteData::default();
-    verify(
-        |url, size| data.chromium_ubo(env::var("MELLOW_CEF_UBO")?.into(), url, size),
-        true,
-    )
-    .await
+    verify(|url, size| installed(&mut data, url, size), true).await
 }

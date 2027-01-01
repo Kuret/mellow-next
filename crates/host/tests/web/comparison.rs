@@ -631,7 +631,6 @@ fn a_linked_pane_uses_the_same_site_data_as_the_tabs_beside_it() -> Result<()> {
         let host = data.compare(engine, url.clone(), Size::new(720, 460))?;
         let mut pane = Tab { host, seen: vec![] };
         assert!(pane.host.uses_saved_site_data());
-        assert_eq!(pane.host.has_ublock(), tab.host.has_ublock());
         pane.title("Visit 1 1").context(engine)?;
         // Closing the comparison leaves the profile and its tabs alone.
         drop(pane);

@@ -221,14 +221,6 @@ fn chromium_stock() -> Result<()> {
 }
 #[test]
 #[ignore = "scripts/test-audio.sh"]
-fn chromium_with_ublock() -> Result<()> {
-    let binary = env::var("MELLOW_CEF_UBO")?;
-    playback("Mellow Next", SiteData::default(), |profile, url, size| {
-        profile.chromium_ubo(binary.clone().into(), url, size)
-    })
-}
-#[test]
-#[ignore = "scripts/test-audio.sh"]
 fn gecko() -> Result<()> {
     play("Mellow Next", |profile, url, size| {
         profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)

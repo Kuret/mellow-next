@@ -7,20 +7,11 @@ use std::path::PathBuf;
 #[test]
 #[ignore = "run with scripts/test-browser-update.py --prior-cef"]
 fn chromium_profile_patch() -> Result<()> {
-    // Earlier packages used stock CEF for ordinary tabs. The update opens the
-    // same profile in the patched runtime and adds uBlock Origin to it.
-    let prior = PathBuf::from(env::var("MELLOW_CEF_PRIOR")?);
     profile_patch(
         "Chromium",
         ("MELLOW_CEF_PRIOR", "158.0.8127.89"),
-        ("MELLOW_CEF_UBO", "158.0.8127.108"),
-        |profile, binary, url, size| {
-            if binary == prior {
-                profile.chromium(binary, url, size, true)
-            } else {
-                profile.chromium_ubo(binary, url, size)
-            }
-        },
+        ("MELLOW_CEF_OSR", "158.0.8127.108"),
+        |profile, binary, url, size| profile.chromium(binary, url, size, true),
     )
 }
 
@@ -34,38 +25,8 @@ fn gecko_profile_patch() -> Result<()> {
         (before, "162.0.1"),
         (after, "162.0.2"),
         SiteData::gecko,
-    )?;
-    // Save an element filter through the actual extension UI. The
-    // post-upgrade profile should keep it while a different one has none.
-    let first = std::cell::Cell::new(true);
-    partitions::saved_filter(|owner, url, size| {
-        let key = if first.replace(false) { before } else { after };
-        owner.gecko(env::var(key)?.into(), url, size)
-    })
+    )
 }
-
-#[cfg(feature = "extension-tests")]
-#[test]
-#[ignore = "run with scripts/test-browser-update.py --prior-ubo"]
-fn ubo_profile_patch() -> Result<()> {
-    let before = "MELLOW_CEF_PRIOR";
-    let after = "MELLOW_CEF_UBO";
-    let chromium = "158.0.8127.108";
-    // Only the pinned extension changes in this pair. Both helpers check
-    // the full package and require a working blocker on the first request.
-    profile_patch(
-        "Chromium with uBlock Origin",
-        (before, chromium),
-        (after, chromium),
-        SiteData::chromium_ubo,
-    )?;
-    let first = std::cell::Cell::new(true);
-    partitions::saved_filter(|owner, url, size| {
-        let key = if first.replace(false) { before } else { after };
-        owner.chromium_ubo(env::var(key)?.into(), url, size)
-    })
-}
-
 fn profile_patch(
     engine: &str,
     before: (&str, &str),

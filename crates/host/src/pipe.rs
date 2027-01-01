@@ -286,7 +286,6 @@ pub enum Backend {
     Chromium {
         filtering: bool,
         inspector: bool,
-        ublock: bool,
         /// A pane of a linked comparison in a process of its own.
         linked: bool,
     },
@@ -364,10 +363,6 @@ impl Backend {
                 ..
             } | Self::Gecko { inspector: true }
         )
-    }
-
-    fn ublock(self) -> bool {
-        matches!(self, Self::Chromium { ublock: true, .. })
     }
 
     fn label(self) -> &'static str {
@@ -456,19 +451,6 @@ impl Backend {
                 inspector,
                 gecko::Mode::Dedicated { native },
             ),
-            Self::Chromium {
-                ublock: true,
-                linked,
-                ..
-            } => {
-                let mut child = command(binary, home, None, false, false);
-                linked_pane(&mut child, linked);
-                child.env(
-                    "MELLOW_MODE",
-                    format!("{}-ubo-compare", mellow_surface::WEB_PROTOCOL),
-                );
-                Connection::piped(&mut child)
-            }
             Self::Probe { filtering } | Self::Chromium { filtering, .. } => {
                 let mut child = command(binary, home, probe, filtering, self.inspectable());
                 let linked = matches!(self, Self::Chromium { linked: true, .. });
@@ -536,7 +518,6 @@ pub struct PipeHost {
     seated: bool,
     linked: bool,
     inspectable: bool,
-    ublock: bool,
     capture: bool,
 }
 
@@ -600,7 +581,6 @@ impl PipeHost {
             seated: false,
             linked: false,
             inspectable: backend.inspectable(),
-            ublock: backend.ublock(),
             capture: false,
         })
     }
@@ -786,10 +766,6 @@ impl Host for PipeHost {
             .context("Downloads are unavailable here.")?;
         let length = self.state.transfer.lock().unwrap().take(id)?;
         download::take_file(directory, view, id, length)
-    }
-
-    fn has_ublock(&self) -> bool {
-        self.ublock
     }
 
     fn can_inspect(&self) -> bool {
@@ -1013,9 +989,7 @@ fn command(
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     child.arg("--disable-gpu");
     #[cfg(target_os = "macos")]
-    if cfg!(feature = "extension-tests")
-        || mac_fixture(&std::env::args_os().skip(1).collect::<Vec<_>>())
-    {
+    if mac_fixture(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
         child.arg("--use-mock-keychain");
     }
     #[cfg(target_os = "linux")]
@@ -1503,7 +1477,6 @@ mod tools {
             Backend::Gecko { inspector: false },
             Backend::Chromium {
                 filtering: true,
-                ublock: false,
                 inspector: false,
                 linked: false,
             },
@@ -1513,7 +1486,6 @@ mod tools {
         assert!(
             Backend::Chromium {
                 filtering: true,
-                ublock: false,
                 inspector: true,
                 linked: false,
             }

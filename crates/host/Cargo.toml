@@ -5,11 +5,6 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-# These opt-in checks require a separate build of CEF.
-extension-tests = []
-# This package ships the patched Chromium with uBlock Origin. Report missing
-# files. Never run a stock helper from an older package instead.
-bundled-ubo = []
 # A second, older engine may only run inside the offline rehearsal.
 patch-tests = []
 # Linux only. Run in the disposable PipeWire session in test-audio.sh.

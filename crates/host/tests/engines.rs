@@ -131,45 +131,6 @@ async fn simultaneous_engines() -> Result<()> {
     drop(gecko);
     Ok(())
 }
-#[cfg(target_os = "linux")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "Requires Firefox with a signed uBlock Origin test policy"]
-async fn full_ubo() -> Result<()> {
-    let probe = Probe::start().await?;
-    let (id, url) = probe.guarded();
-    let mut gecko = launch(
-        Mode::Wayland(Engine::Gecko),
-        env::var("MELLOW_FIREFOX_UBO")?.into(),
-        url,
-        Size::new(480, 760),
-    )?;
-    let counts = || probe.counters(id).unwrap();
-    wait_for(&*gecko, || counts().ready > 0).await?;
-    wait_for(&*gecko, || counts().cosmetic >= 1).await?;
-    wait_for(&*gecko, || counts().worker_result > 0).await?;
-    let initial = counts();
-    eprintln!("First measured page {initial:?}");
-    check_worker(initial, 1, true)?;
-    ensure!(
-        initial.control == 1
-            && initial.redirect > 0
-            && initial.direct == 0
-            && initial.redirected == 0
-            && initial.stored == 1
-    );
-    gecko.send(Input::Key(63, true));
-    gecko.send(Input::Key(63, false));
-    wait_for(&*gecko, || counts().ready > initial.ready).await?;
-    wait_for(&*gecko, || counts().cosmetic > initial.cosmetic).await?;
-    wait_for(&*gecko, || counts().worker_result > initial.worker_result).await?;
-    let final_count = counts();
-    eprintln!("Next request {final_count:?}");
-    check_worker(final_count, 2, true)?;
-    ensure!(final_count.control > initial.control && final_count.redirect > initial.redirect);
-    ensure!(final_count.direct == initial.direct && final_count.redirected == initial.redirected);
-    ensure!(final_count.cosmetic > initial.cosmetic);
-    Ok(())
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "Requires the bundled CEF helper"]

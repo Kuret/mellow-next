@@ -300,9 +300,9 @@ fn chromium_tabs() -> Result<()> {
 /// A pane that follows the scheme has two observers on its DevTools messages.
 /// Chromium aborts if one of them sends while it is being told something.
 #[test]
-#[ignore = "Set MELLOW_CEF_UBO to the patched helper"]
-fn chromium_ubo_linked_pane() -> Result<()> {
-    helper("MELLOW_CEF_UBO")?;
+#[ignore = "Set MELLOW_CEF_OSR to the built helper"]
+fn chromium_linked_pane() -> Result<()> {
+    helper("MELLOW_CEF_OSR")?;
     follow_tabs(
         |space, url, size| space.compare("Chromium", url, size),
         SiteData::default,
@@ -324,50 +324,13 @@ fn linked_panes() -> Result<()> {
 #[test]
 #[ignore = "Set MELLOW_CEF_OSR to the built helper"]
 fn chromium_protected_tabs() -> Result<()> {
-    let chromium = mellow_host::chromium()
-        .ok_or_else(|| anyhow::anyhow!("Set MELLOW_CEF_UBO or MELLOW_CEF_OSR."))?;
+    let chromium = mellow_host::chromium().ok_or_else(|| anyhow::anyhow!("Set MELLOW_CEF_OSR."))?;
     let dir = tempfile::tempdir()?;
     let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
     follow_tabs(
         |space, url, size| space.open_chromium(&chromium, url, size),
         || SiteData::restricted(Some(store.clone())),
     )
-}
-
-#[test]
-#[ignore = "Set MELLOW_CEF_UBO to the patched helper"]
-fn chromium_ubo_pane() -> Result<()> {
-    helper("MELLOW_CEF_UBO")?;
-    follow_single(&mut |url, size| mellow_host::compare_chromium(url, size, false))
-}
-
-#[test]
-#[ignore = "Set MELLOW_CEF_UBO to the patched helper"]
-fn chromium_ubo_tabs() -> Result<()> {
-    follow_tabs(
-        |space, url, size| space.chromium_ubo(helper("MELLOW_CEF_UBO")?, url, size),
-        SiteData::default,
-    )
-}
-
-#[test]
-#[ignore = "Set MELLOW_CEF_UBO to the patched helper"]
-fn chromium_ubo_protected_tabs() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
-    // With saved site data uBlock Origin runs. Without, the page stays in
-    // memory and uses the built-in blocker.
-    for saved in [Some(store), None] {
-        follow_tabs(
-            |space, url, size| {
-                let host = space.chromium_ubo(helper("MELLOW_CEF_UBO")?, url, size)?;
-                assert_eq!(host.has_ublock(), saved.is_some());
-                Ok(host)
-            },
-            || SiteData::restricted(saved.clone()),
-        )?;
-    }
-    Ok(())
 }
 
 // Run these again with MELLOW_GECKO_WAYLAND=0 for the headless path that
@@ -435,12 +398,6 @@ fn ladybird_tabs() -> Result<()> {
         |space, url, size| space.ladybird(helper("MELLOW_LADYBIRD_BROWSER")?, url, size),
         || SiteData::saved(store.clone()),
     )
-}
-
-#[test]
-#[ignore = "Set MELLOW_CEF_UBO to the patched helper"]
-fn chromium_ubo_starts_dark() -> Result<()> {
-    starts_dark(|space, url, size| space.chromium_ubo(helper("MELLOW_CEF_UBO")?, url, size))
 }
 
 #[test]

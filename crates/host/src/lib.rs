@@ -98,10 +98,6 @@ pub trait Host: Send {
     fn can_inspect(&self) -> bool {
         false
     }
-    /// This Chromium page runs full uBlock Origin, with its own controls.
-    fn has_ublock(&self) -> bool {
-        false
-    }
     /// True only when this view uses the Space's saved engine profile.
     fn uses_saved_site_data(&self) -> bool {
         false
@@ -278,7 +274,6 @@ pub fn browse(binary: PathBuf, url: String, size: Size, shield: bool) -> Result<
         size,
         Backend::Chromium {
             filtering: shield,
-            ublock: false,
             inspector: false,
             linked: false,
         },
@@ -298,7 +293,6 @@ pub fn browse_inspectable(
         size,
         Backend::Chromium {
             filtering: shield,
-            ublock: false,
             inspector: pipe::desktop_available(),
             linked: false,
         },
@@ -436,204 +430,80 @@ fn webkit_requires_the_exact_helper_protocol() {
     assert!(probe_webkit(&path));
 }
 
-/// The only Chromium this installation runs. Packages can ship a patched
-/// runtime with uBlock Origin. A source tree or a Mac app without one uses
-/// stock CEF with the built-in blocker.
+/// The only Chromium this installation runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Chromium {
     pub path: PathBuf,
-    pub ublock: bool,
 }
 
 impl Chromium {
-    /// A configured uBlock Origin runtime counts even when its files are
-    /// gone. Its pages then fail with an error. They never open in another
-    /// Chromium, which would have other sign-ins and no uBlock Origin.
     pub fn configured(&self) -> bool {
-        self.ublock || self.path.is_file()
+        self.path.is_file()
     }
 
-    fn resolve(
-        explicit: Option<PathBuf>,
-        stock: Option<PathBuf>,
-        dir: Option<&std::path::Path>,
-        bundled: bool,
-    ) -> Option<Self> {
-        if let Some(path) = explicit {
-            return Some(Self { path, ublock: true });
-        }
-        // Stock Chromium is for a source build. A package has its own runtime.
-        if let Some(path) = stock.filter(|_| !bundled) {
-            return Some(Self {
-                path,
-                ublock: false,
-            });
-        }
-        let dir = dir?;
-        if cfg!(target_os = "macos") {
-            return Self::in_app(dir, bundled);
-        }
-        let (patched, stock) = {
-            use std::env::consts::EXE_SUFFIX;
-            let helper = |name| dir.join(name).join(format!("mellowcef{EXE_SUFFIX}"));
-            (
-                (bundled || dir.join("cef-ubo").symlink_metadata().is_ok())
-                    .then(|| helper("cef-ubo")),
-                helper("cef"),
-            )
-        };
-        if let Some(path) = patched {
-            return Some(Self { path, ublock: true });
-        }
-        #[cfg(all(target_os = "linux", debug_assertions))]
-        let stock = if stock.is_file() {
-            stock
+    fn resolve(dir: &std::path::Path, explicit: Option<PathBuf>, packaged: bool) -> Option<Self> {
+        let path = if cfg!(target_os = "macos") {
+            dir.parent()?
+                .join("Helpers/mellowcef.app/Contents/MacOS/mellowcef")
         } else {
-            dir.parent()?.join("cef/debug/mellowcef")
+            dir.join("cef")
+                .join(format!("mellowcef{}", std::env::consts::EXE_SUFFIX))
         };
-        stock.is_file().then_some(Self {
-            path: stock,
-            ublock: false,
-        })
-    }
-
-    /// A Mac app has one nested Chromium app. The patched one carries the
-    /// extension in its resources. `dir` is the outer `Contents/MacOS`. If
-    /// either half is gone, the helper refuses to open pages.
-    fn in_app(dir: &std::path::Path, bundled: bool) -> Option<Self> {
-        let path = dir
-            .parent()?
-            .join("Helpers/mellowcef.app/Contents/MacOS/mellowcef");
-        let extension = path.parent()?.with_file_name("Resources/mellow-ublock");
-        let ublock = bundled || extension.symlink_metadata().is_ok();
-        (ublock || path.is_file()).then_some(Self { path, ublock })
+        // A release never searches outside its own package, even when damaged.
+        if packaged || path.is_file() {
+            return Some(Self { path });
+        }
+        let path = explicit
+            .filter(|p| !p.as_os_str().is_empty())
+            .or_else(|| Some(dir.parent()?.join("cef/debug/mellowcef")))?;
+        path.is_file().then_some(Self { path })
     }
 }
 
-/// The packager looks for this text. It only ships the patched runtime with
-/// a desktop that insists on it, and the other way around.
-fn bundled_ublock() -> bool {
-    const MARKER: Option<&str> = if cfg!(feature = "bundled-ubo") {
-        Some("mellow-chromium/bundled-ubo/1")
-    } else {
-        None
-    };
-    std::hint::black_box(MARKER).is_some()
-}
-
-/// Developers and tests can point to a helper outside the package. An empty
-/// variable is the same as an unset one.
 pub fn chromium() -> Option<Chromium> {
-    use std::env;
-    let var = |name| {
-        env::var_os(name)
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from)
-    };
-    let exe = env::current_exe().ok();
     Chromium::resolve(
-        var("MELLOW_CEF_UBO"),
-        var("MELLOW_CEF_OSR"),
-        exe.as_deref().and_then(|path| path.parent()),
-        bundled_ublock(),
+        std::env::current_exe().ok()?.parent()?,
+        std::env::var_os("MELLOW_CEF_OSR").map(PathBuf::from),
+        !cfg!(debug_assertions),
     )
 }
 
-/// One disposable comparison pane. A private comparison comes from a
-/// protected Space and keeps its site data in memory, like Preview.
-pub fn compare_chromium(url: String, size: Size, private: bool) -> Result<Box<dyn Host>> {
+/// Disposable comparisons always have their own in-memory profile.
+pub fn compare_chromium(url: String, size: Size, _private: bool) -> Result<Box<dyn Host>> {
     let chromium = chromium().ok_or_else(|| anyhow::anyhow!("The Chromium helper is missing."))?;
-    if private || !chromium.ublock {
-        return Ok(Box::new(PipeHost::launch(
-            chromium.path,
-            url,
-            size,
-            Backend::Chromium {
-                filtering: true,
-                ublock: false,
-                inspector: false,
-                linked: true,
-            },
-        )?));
-    }
-    anyhow::ensure!(
-        chromium.path.is_absolute(),
-        "The Chromium helper path must be absolute."
-    );
     Ok(Box::new(PipeHost::launch(
         chromium.path,
         url,
         size,
         Backend::Chromium {
-            ublock: true,
-            filtering: false,
+            filtering: true,
             inspector: false,
             linked: true,
         },
     )?))
 }
 
-#[cfg(test)]
 #[test]
-fn a_mac_app_runs_only_the_chromium_inside_it() -> Result<()> {
-    let home = tempfile::tempdir()?;
-    let dir = home.path().join("Mellow Next.app/Contents/MacOS");
-    let nested = dir.with_file_name("Helpers/mellowcef.app/Contents");
-    let path = nested.join("MacOS/mellowcef");
-    let extension = nested.join("Resources/mellow-ublock");
-    let find = |bundled| Chromium::in_app(&dir, bundled).map(|c| (c.path, c.ublock));
-    std::fs::create_dir_all(&dir)?;
-    assert_eq!(find(false), None);
-    // A build that ships uBlock Origin reports its missing files.
-    assert_eq!(find(true), Some((path.clone(), true)));
-    std::fs::create_dir_all(nested.join("MacOS"))?;
-    std::fs::write(&path, "")?;
-    assert_eq!(find(false), Some((path.clone(), false)));
-    std::fs::create_dir_all(&extension)?;
-    assert_eq!(find(false), Some((path.clone(), true)));
-    std::fs::remove_file(&path)?;
-    assert_eq!(find(false), Some((path, true)));
-    Ok(())
-}
-
-#[cfg(all(test, not(target_os = "macos")))]
-#[test]
-fn a_broken_ublock_runtime_never_falls_back_to_stock_chromium() -> Result<()> {
-    use std::env::consts::EXE_SUFFIX;
+fn packages_ignore_leftover_or_inherited_chromium() -> Result<()> {
     let home = tempfile::tempdir()?;
     let dir = home.path().join("app");
-    let name = format!("mellowcef{EXE_SUFFIX}");
-    let find = |bundled| Chromium::resolve(None, None, Some(&dir), bundled);
-    std::fs::create_dir_all(dir.join("cef"))?;
-    assert_eq!(find(false), None);
-    let patched = Chromium {
-        path: dir.join("cef-ubo").join(&name),
-        ublock: true,
+    let old = dir
+        .join("cef-ubo")
+        .join(format!("mellowcef{}", std::env::consts::EXE_SUFFIX));
+    std::fs::create_dir_all(old.parent().unwrap())?;
+    std::fs::write(&old, "")?;
+    let find = || Chromium::resolve(&dir, Some(old.clone()), true).unwrap();
+    let expected = if cfg!(target_os = "macos") {
+        home.path()
+            .join("Helpers/mellowcef.app/Contents/MacOS/mellowcef")
+    } else {
+        dir.join("cef").join(old.file_name().unwrap())
     };
-    // A packaged build, without any of its Chromium files.
-    assert_eq!(find(true), Some(patched.clone()));
-    assert!(patched.configured());
-    // An older package left its stock helper in the same folder.
-    let stock = dir.join("cef").join(&name);
-    std::fs::write(&stock, "")?;
-    assert_eq!(find(true), Some(patched.clone()));
-    let source = find(false).unwrap();
-    assert_eq!((source.path.as_path(), source.ublock), (&*stock, false));
-    std::fs::create_dir(dir.join("cef-ubo"))?;
-    assert_eq!(find(false), Some(patched));
-    // A terminal or file manager that an earlier version started passes on
-    // the stock helper of that version.
-    let inherited = PathBuf::from("/earlier/cef/mellowcef");
-    let launched = Chromium::resolve(None, Some(inherited), Some(&dir), true);
-    assert_eq!(launched, find(true));
-    let elsewhere = PathBuf::from("/elsewhere");
-    let explicit = Chromium::resolve(Some(elsewhere.clone()), Some(stock), Some(&dir), true);
-    assert_eq!(
-        explicit,
-        Some(Chromium {
-            path: elsewhere,
-            ublock: true
-        })
-    );
+    assert_eq!(find().path, expected);
+    assert!(!find().configured());
+    std::fs::create_dir_all(expected.parent().unwrap())?;
+    std::fs::write(&expected, "")?;
+    assert_eq!(find().path, expected);
+    assert!(find().configured());
     Ok(())
 }

@@ -1,14 +1,11 @@
 //! Each disposable helper home has a matching, locked marker next to it.
 //! Saved sites, credentials and the actual downloads folder never live here.
-//! Chromium with uBlock Origin also needs a folder for the site data of a
-//! session that keeps none. The browser puts those in its own data folder.
 //! A crash releases the OS lock without running Drop. The next launch can
 //! reclaim the home without guessing which PID or process name is current.
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::OnceLock,
 };
 
 const RANDOM: usize = 10;
@@ -169,19 +166,15 @@ pub fn cleanup_temporary_profiles() -> io::Result<usize> {
     Ok(count)
 }
 
-/// The data folder of the running browser. Tests and the lab have none.
-static DATA: OnceLock<PathBuf> = OnceLock::new();
-
-fn sites_in(data: &Path) -> io::Result<PathBuf> {
-    private(std::path::absolute(data)?.join("temporary-sites"))
-}
-
-/// Keep the site data of sessions that save none in this data folder, and
-/// delete what a crashed browser left there. Call this before any page opens.
+/// Reclaim leased folders left by old builds. Never create them on a fresh install.
 pub fn keep_temporary_sites_in(data: &Path) -> io::Result<usize> {
-    // Even if this fails. Pages then report it. They never use another place.
-    let _ = DATA.set(data.to_owned());
-    sweep(&sites_in(data)?)
+    let root = data.join("temporary-sites");
+    match root.symlink_metadata() {
+        Ok(info) if info.is_dir() && plain(&info) => sweep(&root),
+        Ok(_) => Err(io::ErrorKind::PermissionDenied.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) struct TemporaryHome {
@@ -193,13 +186,6 @@ pub(super) struct TemporaryHome {
 impl TemporaryHome {
     pub(super) fn new(label: &str) -> io::Result<Self> {
         Self::create(&root_in(helper_parent(&std::env::temp_dir()))?, label)
-    }
-
-    /// A separate folder for site data. None if the helper can use its home.
-    pub(super) fn sites() -> io::Result<Option<Self>> {
-        DATA.get()
-            .map(|data| Self::create(&sites_in(data)?, "CEF"))
-            .transpose()
     }
 
     fn create(root: &Path, label: &str) -> io::Result<Self> {
@@ -324,10 +310,8 @@ mod tests {
     fn a_crash_leaves_site_data_only_until_the_next_launch() -> io::Result<()> {
         const FLAG: &str = "MELLOW_TEST_LEAVE_SITE_DATA";
         if let Some(data) = std::env::var_os(FLAG) {
-            // The folder is only set once per process.
-            assert!(TemporaryHome::sites()?.is_none());
-            assert_eq!(keep_temporary_sites_in(Path::new(&data))?, 0);
-            let sites = TemporaryHome::sites()?.unwrap();
+            let root = private(Path::new(&data).join("temporary-sites"))?;
+            let sites = TemporaryHome::create(&root, "CEF")?;
             fs::write(sites.path().join("Cookies"), b"signed in")?;
             std::process::exit(23);
         }
@@ -355,7 +339,7 @@ mod tests {
             assert_eq!(path.metadata()?.mode() & 0o777, 0o700);
         }
         // What the next launch does. The saved site data stays.
-        assert_eq!(sweep(&sites_in(data.path())?)?, 1);
+        assert_eq!(keep_temporary_sites_in(data.path())?, 1);
         assert_eq!(fs::read_dir(&root)?.count(), 0);
         assert_eq!(fs::read(data.path().join("sites/Cookies"))?, b"saved");
         Ok(())
