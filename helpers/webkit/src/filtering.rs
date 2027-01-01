@@ -18,6 +18,7 @@ use webkit6::{
 };
 
 const NAMES: &str = include_str!("names.js");
+const FRAME: &str = include_str!("frame.js");
 /// One document can keep adding frames. Later ones still have the lists.
 const MAX_FRAMES: usize = 128;
 
@@ -31,6 +32,8 @@ struct State {
     frames: BTreeMap<String, Document>,
     stopped: Option<String>,
     confirmed: Option<String>,
+    /// An address that the app itself asked this view to open.
+    expected: Option<String>,
 }
 
 pub struct Filtering {
@@ -112,7 +115,7 @@ impl Filtering {
             manager.register_script_message_handler_with_reply("names", Some(WORLD)),
             "WebKit could not start cosmetic filtering."
         );
-        manager.add_script(&script(NAMES, Some(WORLD)));
+        manager.add_script(&script(&format!("{NAMES}({FRAME});"), Some(WORLD)));
         // The lists are there before any address is known.
         if let Some(rules) = this.gate.current() {
             this.attach(Some(&rules));
@@ -161,6 +164,22 @@ impl Filtering {
         report.is_some()
     }
 
+    pub fn expect(&self, url: &str) {
+        self.state.borrow_mut().expected = Some(url.to_owned());
+    }
+
+    /// The decision before a request. `main` says that the kind of
+    /// navigation leaves no doubt about its frame. An embedded frame that
+    /// wants a malicious page is left to the lists, which block it.
+    pub fn refuses(&self, url: &str, main: bool, redirect: bool) -> bool {
+        let expected = self
+            .state
+            .borrow_mut()
+            .expected
+            .take_if(|known| known == url);
+        (main || expected.is_some()) && self.starting(url, redirect)
+    }
+
     fn policy(&self) -> Option<Arc<Policy>> {
         let choice = self.state.borrow().choice;
         self.gate.current()?.policy(choice).ok()
@@ -204,6 +223,7 @@ impl Filtering {
         let code = page_scripts(url, &document);
         for (code, world) in [(code.main, None), (code.isolated, Some(WORLD))] {
             if !code.is_empty() {
+                let code = format!("(location => {{\n{code}\n}})({FRAME});");
                 let script = script(&code, world);
                 self.manager.add_script(&script);
                 state.scripts.push(script);

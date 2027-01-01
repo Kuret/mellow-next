@@ -22,8 +22,9 @@ use std::{
     sync::Arc,
 };
 
-/// The same script as in the WebKitGTK helper.
+/// The same scripts as in the WebKitGTK helper.
 const NAMES: &str = include_str!("../../../../../helpers/webkit/src/names.js");
+const FRAME: &str = include_str!("../../../../../helpers/webkit/src/frame.js");
 const WORLD: &str = "app.mellownext.blocking";
 const MAX_FRAMES: usize = 128;
 /// A batch has at most 500 classes and 500 ids of 256 characters.
@@ -119,7 +120,7 @@ impl Filtering {
     ) -> Rc<Self> {
         // SAFETY: The app's own world, apart from the page's scripts.
         let world = unsafe { WKContentWorld::worldWithName(&NSString::from_str(WORLD), mtm) };
-        fixed.push(script(NAMES, &world, mtm));
+        fixed.push(script(&format!("{NAMES}({FRAME});"), &world, mtm));
         let this = Rc::new(Self {
             rules,
             content: WeakObject::from_retained(content),
@@ -300,6 +301,7 @@ impl Filtering {
             let own = WKContentWorld::worldWithName(&NSString::from_str(WORLD), self.mtm);
             for (code, world) in [(code.main, page), (code.isolated, own)] {
                 if !code.is_empty() {
+                    let code = format!("(location => {{\n{code}\n}})({FRAME});");
                     content.addUserScript(&script(&code, &world, self.mtm));
                 }
             }

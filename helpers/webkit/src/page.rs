@@ -281,6 +281,7 @@ impl Page {
     }
 
     pub fn load(&self, uri: &str) {
+        self.filtering.expect(uri);
         self.web.load_uri(uri);
     }
 

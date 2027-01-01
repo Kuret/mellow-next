@@ -1,7 +1,7 @@
 // Generic cosmetic rules depend on class names and ids that only the page
 // knows. Send new names to the app and hide what it answers. The names stay
 // on this device. This runs in Mellow's own script world, in every frame.
-(() => {
+(location => {
     const channel = webkit.messageHandlers.names;
     // An in-page address change must not look like another document.
     const url = location.href.split("#", 1)[0];
@@ -55,4 +55,4 @@
     });
     visit(document.documentElement ?? document);
     schedule(0);
-})();
+})

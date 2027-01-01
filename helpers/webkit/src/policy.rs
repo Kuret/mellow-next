@@ -237,6 +237,23 @@ fn decide(
                         request.http_method().as_deref() == Some("GET"),
                         action.is_redirect(),
                     );
+                    // WebKitGTK names no frame here. A click, a form and a
+                    // redirect of a main load can only mean this page.
+                    let kind = action.navigation_type();
+                    let main = if action.is_redirect() {
+                        nav.borrow().pending
+                    } else {
+                        matches!(
+                            kind,
+                            NavigationType::LinkClicked
+                                | NavigationType::FormSubmitted
+                                | NavigationType::Reload
+                        )
+                    };
+                    if filtering.refuses(&uri, main, action.is_redirect()) {
+                        decision.ignore();
+                        return true;
+                    }
                     decision.use_();
                     return true;
                 }

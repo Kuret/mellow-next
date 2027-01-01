@@ -29,16 +29,27 @@ for (const name of names) {
 
 const SITE: &[(&str, &str)] = &[
     (
+        "page/jump",
+        r#"<!doctype html><script>onload=()=>setTimeout(()=>location.href="http://evil.localhost:PORT/")</script>"#,
+    ),
+    (
+        "page/embeds",
+        r#"<!doctype html><title>around it</title><iframe src="http://evil.localhost:PORT/"></iframe>"#,
+    ),
+    (
         "page/scripts",
         r#"<!doctype html><title>…</title><script>const early = window.flag;</script>
 <style>div{width:9px;height:9px}</style><body>
+<iframe id=blank></iframe><iframe id=doc srcdoc="<div class=generic-advert>x</div><div id=named>x</div>"></iframe>
 <div id=named></div><div id=far><span>Sponsored</span></div><div id=late></div>
 <iframe src="http://inner.localhost:PORT/plain"></iframe><script>
 const shown = id => getComputedStyle(document.getElementById(id)).display !== "none";
 let inner = "?";
 onmessage = e => inner = e.data;
 late.className = "generic-advert";
-setInterval(() => document.title = ["run", early, inner, shown("named"), shown("far"), shown("late"), typeof mellowTarget].join(" "), 20);
+blank.contentDocument.body.innerHTML = doc.srcdoc;
+const inside = frame => [...frame.contentDocument.querySelectorAll("div")].map(e => +(frame.contentWindow.getComputedStyle(e).display !== "none")).join("");
+setInterval(() => document.title = ["run", early, inner, shown("named"), shown("far"), shown("late"), inside(blank), inside(doc), typeof mellowTarget].join(" "), 20);
 </script>"#,
     ),
     (
@@ -304,11 +315,12 @@ fn a_spaces_own_rules_never_reach_the_shared_folder() -> Result<()> {
     Ok(())
 }
 
-/// WebKitGTK reports the main frame only with the response. This records
-/// how far a malicious page gets: one request, and nothing of its content.
+/// WebKitGTK names no frame before a request. The helper knows better for
+/// most navigations, and those send nothing. A script can still start one
+/// request. Nothing of its answer opens. Keep both halves as they are.
 #[test]
 #[ignore = "Requires the WebKitGTK runtime"]
-fn a_stopped_page_sends_at_most_its_first_request() -> Result<()> {
+fn a_stopped_page_never_opens_and_rarely_gets_a_request() -> Result<()> {
     let site = Site::new(SITE)?;
     let published = Published::new()?;
     let stop = Source {
@@ -321,10 +333,15 @@ fn a_stopped_page_sends_at_most_its_first_request() -> Result<()> {
     helper.open(1, site.url("page/"), None)?;
     helper.title(1, "ran fn")?;
     let evil = site.url("evil/");
-    let hop = format!("{}{}", site.url("page/go?"), "http://evil.localhost:PORT/");
-    for (first, through) in [(evil.clone(), 1), (hop, 2)] {
+    let hop = format!("{}http://evil.localhost:PORT/", site.url("page/go?"));
+    for (first, requests) in [
+        (evil.clone(), 0),
+        (hop, 0),
+        // A script changes the address. This one request is the limit.
+        (site.url("page/jump"), 1),
+    ] {
         helper.seen.clear();
-        helper.web(1, WebAction::Load(first))?;
+        helper.web(1, WebAction::Load(first.clone()))?;
         helper.until("Stopped", |_, e| {
             *e == WebEvent::Stopped { url: evil.clone() }
         })?;
@@ -333,9 +350,24 @@ fn a_stopped_page_sends_at_most_its_first_request() -> Result<()> {
             e,
             WebEvent::Address { url, .. } | WebEvent::Title { url, .. } if *url == evil
         )));
-        assert!(site.count("evil/") <= through, "{}", site.count("evil/"));
+        assert!(site.count("evil/") <= requests, "{first}");
         assert_eq!(site.count("evil/evil.js"), 0);
     }
+    // An embedded one is blocked without covering the page around it.
+    helper.seen.clear();
+    helper.load(1, site.url("page/embeds"), "around it")?;
+    helper.pump(Duration::from_millis(400))?;
+    ensure!(
+        !helper
+            .seen
+            .iter()
+            .any(|(_, e)| matches!(e, WebEvent::Stopped { .. }))
+    );
+    assert!(site.count("evil/") <= 1);
+    helper.web(1, WebAction::Load(evil.clone()))?;
+    helper.until("Stopped", |_, e| {
+        *e == WebEvent::Stopped { url: evil.clone() }
+    })?;
     helper.seen.clear();
     // Only a page that was just stopped can be confirmed, and only once. Its
     // other requests stay blocked.
@@ -399,7 +431,7 @@ page.localhost###far:has-text(Sponsored)
     let mut helper = Helper::start(&published)?;
     helper.rules(&update)?;
     helper.open(1, site.url("page/scripts"), None)?;
-    helper.title(1, "run true false false false false undefined")?;
+    helper.title(1, "run true false false false false 00 00 undefined")?;
     update.generation = 2;
     update.overlay.sites = off("page");
     helper.rules(&update)?;
@@ -407,7 +439,7 @@ page.localhost###far:has-text(Sponsored)
     helper.load(
         1,
         site.url("page/scripts"),
-        "run unset true true true undefined",
+        "run unset true true true 11 11 undefined",
     )
 }
 
@@ -472,6 +504,13 @@ fn webkit_accepts_all_of_the_real_lists() -> Result<()> {
     let small = published.add(1, &[source("ads", ADS), source("unbreak", UNBREAK)])?;
     let update = published.add(1, &sources)?;
     ensure!(update.lists.len() > 1, "These lists should be split.");
+    for name in &update.lists {
+        let json = fs::read_to_string(published.rules().join(format!("{name}.json")))?;
+        let list: Vec<serde_json::Value> = serde_json::from_str(&json)?;
+        let blocks = list.iter().filter(|r| r["action"]["type"] == "block");
+        ensure!(list.len() <= 40_000, "{} entries", list.len());
+        eprintln!("start: {} entries, {} blocks", list.len(), blocks.count());
+    }
     for (name, rules, page) in [
         ("first", &update, "page/"),
         ("later", &update, "page/two"),
