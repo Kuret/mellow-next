@@ -18,6 +18,7 @@ import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -470,6 +471,36 @@ class FilterInstrumentedTest {
         tab.driver!!.reload()
         waitFor("the tab") { site.requests.count { it == "/page" } >= 3 }
         assertNull(tab.failure)
+    }
+
+    @Test
+    fun aSilentPortCanRecoverWithoutAReconnectFromGecko() = main {
+        val state = spaces.current
+        val rules = filters(state)
+        withContext(Dispatchers.IO) {
+            rules.saveRules(state.side.spaceId, "", "||127.0.0.1^*marker-orchard.js\$script")
+        }
+        val before = visit(state, Engine.Gecko, site.page())
+        waitFor("first page") { before.title.contains("plain.js") }
+
+        // Stand in for a silent process that also ignores disconnect.
+        var closed = false
+        val silent = object : FilterLink {
+            override fun send(message: JSONObject) = Unit
+
+            override fun close() {
+                closed = true
+            }
+        }
+        app.blocker.port.connect(silent)
+        val after = visit(state, Engine.Gecko, site.page("recovered"))
+        waitFor("silent port") { closed }
+        assertEquals(0, site.seen("recovered"))
+        waitFor("reloaded blocker") { after.title.contains("plain.js") || after.failure != null }
+        assertNull(after.failure)
+        assertEquals(1, site.seen("recovered"))
+        assertEquals(0, site.seen("marker-orchard.js"))
+        waitFor("count") { (after.filter.blocking?.blocked ?: 0) > 0 }
     }
 
     /** Root on an emulator can end the processes that hold the extension and its rules. */
