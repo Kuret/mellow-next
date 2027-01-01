@@ -414,7 +414,7 @@ scripts/webkit-sites.sh
 
 The last command uses OpenSSL 3 and bubblewrap. It creates a temporary certificate for the HTTPS test site and trusts it only inside a private network and mount namespace. WebKitGTK needs HTTPS to save the test page’s Secure cookie, even on loopback.
 
-The optional package contains the helper and its compiled filters. Install WebKitGTK separately. Use `./Mellow-Next --webkit` to enable the helper in the extracted build.
+The optional package contains the helper. Install WebKitGTK separately. Use `./Mellow-Next --webkit` to enable the helper in the extracted build.
 
 ### Ladybird
 

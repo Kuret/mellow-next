@@ -25,13 +25,6 @@ esac
 )
 export MELLOW_WEBKIT="$root/$profile/mellow-webkit"
 "$MELLOW_WEBKIT" --version
-stage=$(mktemp -d "$root/.filters.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-"$MELLOW_WEBKIT" --compile-filters "$stage/webkit-filters"
-# Install a complete filter before publishing it. Keep an older list
-# usable by helpers whose build was still running during this upgrade.
-mkdir -p "$root/$profile/webkit-filters"
-mv "$stage/webkit-filters/"* "$root/$profile/webkit-filters/"
 if [[ $profile == debug ]]; then
     cargo test --locked -p mellow-blocking --features webkit
     cargo test --locked -p mellow-host --features webkit-tests --test web -- webkit:: --ignored --test-threads=2

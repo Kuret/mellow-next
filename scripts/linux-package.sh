@@ -43,11 +43,10 @@ if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
     "${gecko[@]}" --copy-linux "$app"
 fi
 if [[ ${MELLOW_WITH_WEBKIT:-0} == 1 ]]; then
-    # Link against the distribution's WebKitGTK. Only the Mellow
-    # executable and the native rules compiled for it go in the package.
+    # Link against the distribution's WebKitGTK. The helper compiles its
+    # rules from the shared filter lists when it runs.
     mkdir "$app/webkit"
     cp target/webkit/release/mellow-webkit "$app/webkit/"
-    "$app/webkit/mellow-webkit" --compile-filters "$app/webkit/webkit-filters"
 fi
 cp artwork/lucide/LICENSE "$app/credits/lucide-license.txt"
 cp vendor/gpui_renderer_wgpu/LICENSE-APACHE "$app/credits/gpui-renderer-wgpu.txt"
