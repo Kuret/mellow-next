@@ -942,6 +942,9 @@ impl Comparison {
                         pane.failed = false;
                         pane.measurement = Measurement::new(Instant::now());
                         pane.text_focus.reset();
+                        // Chromium keeps a zoom level per site in the profile.
+                        // Use this comparison's, not the last one's.
+                        pane.web(Web::Zoom(self.zoom));
                         self.realign.retain(|(lane, _)| *lane != i);
                         pane.apart = true;
                     }

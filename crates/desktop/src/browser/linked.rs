@@ -184,6 +184,12 @@ impl Browser {
         if let Some(mut scene) = self.linked.take() {
             scene.close(cx);
             self.menu = None;
+            // A zoomed pane also changed the level that Chromium keeps for
+            // this site. Give every tab its own back.
+            for page in self.pages.values_mut() {
+                let zoom = page.zoom;
+                page.action(Web::Zoom(zoom));
+            }
         }
     }
 
@@ -1020,7 +1026,9 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
-        if cmd && name == "w" {
+        // Escape belongs to the pages, which can have dialogs of their own.
+        // The built-in test pages have none.
+        if cmd && name == "w" || name == "escape" && (scene.guide_only() || scene.site_input) {
             if !e.is_held {
                 self.run(Op::Linked(Control::End(false)), w, cx);
             }

@@ -1107,3 +1107,26 @@ fn a_sample_only_goes_into_an_empty_ordinary_field() -> Result<()> {
     pair.silent("Unexpected input");
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires the Chromium helper"]
+fn a_tab_gets_its_zoom_back_after_a_zoomed_comparison() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/zoom", site.origin);
+    let mut data = SiteData::default();
+    let mut tab = open(&mut data, "Chromium", &url)?;
+    tab.title("zoom 100")?;
+    let host = data.compare("Chromium", url.clone(), Size::new(720, 460))?;
+    let mut pane = Tab { host, seen: vec![] };
+    pane.title("zoom 100")?;
+    pane.host.web(A::Zoom(125));
+    pane.title("zoom 125")?;
+    // The engine applies it to the site, so the tab changes along.
+    tab.title("zoom 125")?;
+    drop(pane);
+    tab.host.web(A::Zoom(100));
+    tab.title("zoom 100")?;
+    let host = data.compare("Chromium", url, Size::new(720, 460))?;
+    let mut pane = Tab { host, seen: vec![] };
+    pane.title("zoom 100")
+}
