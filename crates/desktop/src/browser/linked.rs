@@ -106,7 +106,7 @@ fn status(scene: &Comparison) -> String {
         format!("This field is private. What you type stays in the {leader} pane.")
     } else if let Some(pane) = scene.refused() {
         format!(
-            "{} asked for a file, a permission or a dialog. A comparison doesn’t offer those.",
+            "{} asked for a file, a permission, a dialog or a new window. A comparison doesn’t offer those.",
             scene.panes[pane].engine
         )
     } else if !missed.is_empty() && scene.mismatch_point().is_some() {
@@ -162,7 +162,7 @@ impl Browser {
             true,
             self.full,
         );
-        let storage = (!self.core.is_protected()).then_some(&mut self.storage);
+        let storage = self.storage.for_comparison(self.core.is_protected());
         let Some(scene) = Comparison::new(address, engines, pane, area, w.scale_factor(), storage)
         else {
             self.tell("This engine is unavailable on this device.");
@@ -267,7 +267,7 @@ impl Browser {
             Control::Select(i) => scene.select_pane(i),
             Control::Resume => scene.resume(scene.leader()),
             Control::Retry(i) => {
-                let storage = (!self.core.is_protected()).then_some(&mut self.storage);
+                let storage = self.storage.for_comparison(self.core.is_protected());
                 scene.retry_failed(i, storage, cx);
             }
             Control::Reset(false) | Control::End(false) if scene.edited => {
@@ -277,7 +277,7 @@ impl Browser {
                 );
             }
             Control::Reset(_) => {
-                let storage = (!self.core.is_protected()).then_some(&mut self.storage);
+                let storage = self.storage.for_comparison(self.core.is_protected());
                 scene.restart(self.content, w.scale_factor(), storage, cx);
             }
             Control::End(_) => self.end_comparison(cx),
@@ -610,6 +610,8 @@ impl Browser {
                             "Use the pointer and navigation keys. Typing is disabled in Ladybird. Pause linked input to type in another pane."
                         } else if paused {
                             "Choose an engine to lead. The other panes follow from the next page on."
+                        } else if scene.keeps_keys() {
+                            "Clicks run in every pane, with the accounts you’re signed in to in each engine. Typing stays in the leading pane, because Mellow can’t reliably check for private fields in Ladybird."
                         } else {
                             "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. Passwords and payment details stay in the leading pane."
                         },

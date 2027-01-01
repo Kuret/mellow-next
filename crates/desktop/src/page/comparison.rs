@@ -24,7 +24,7 @@ use super::{Adapters, Storage, TextFocus, cursor, health::Health, image, viewpor
 use crate::layout::{GAP, Pos, Rect, rect};
 use gpui::{App, CursorStyle, RenderImage};
 use mellow_host::{
-    ComparisonPort, DialogEvent, DialogReply, Edit, Host, Input, Size, WebAction as Web,
+    ComparisonPort, DialogEvent, DialogReply, Edit, Host, Input, Size, Step, WebAction as Web,
     WebEvent as Event,
     compare::{
         Action, Command, Course, Follow, Gesture, Instruction, Key, Link, Place, Point, Reason,
@@ -33,6 +33,7 @@ use mellow_host::{
 };
 use std::{
     collections::BTreeMap,
+    num::NonZeroU32,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -279,14 +280,20 @@ impl Pane {
             host.web(action);
         }
     }
-    fn send(&mut self, command: Command) {
+    /// Input with an answer is for the page that gave it, and no other.
+    fn send(&mut self, command: Command, answer: Option<NonZeroU32>) {
         #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         if let Some(view) = &self.native {
             // A native pane never has a helper as well.
             return view.send(command);
         }
         if let Some(host) = self.host.as_mut() {
-            self.port.send(host.as_mut(), self.size, command);
+            self.port.send(host.as_mut(), self.size, command, answer);
+        }
+    }
+    fn bound(&self, answer: NonZeroU32, steps: Vec<Step>) {
+        if let Some(host) = self.host.as_ref() {
+            host.bound(answer, steps);
         }
     }
     fn point(&self, pos: Pos) -> Option<Point> {
@@ -508,7 +515,12 @@ impl Comparison {
             return None;
         }
         let count = engines.available().count();
-        let replay = Replay::new(count, leader)?;
+        let mut replay = Replay::new(count, leader)?;
+        // Ladybird runs every script in the world of the page. What it says
+        // about a field can't be trusted with what the user types.
+        if engines.supports("Ladybird") {
+            replay.keep_keys();
+        }
         let panes = engines
             .available()
             .enumerate()
@@ -686,6 +698,11 @@ impl Comparison {
         }
     }
 
+    /// An engine here can't check fields, so nobody else gets what is typed.
+    pub fn keeps_keys(&self) -> bool {
+        self.replay.keeps_keys()
+    }
+
     /// What just happened stayed in the leading pane.
     pub fn kept_private(&self) -> bool {
         self.linked() && self.replay.kept_private()
@@ -756,13 +773,18 @@ impl Comparison {
         self.start.elapsed().as_millis() as u64
     }
     fn apply(&mut self, commands: Vec<Instruction>) {
-        for Instruction { pane, command } in commands {
+        for Instruction {
+            pane,
+            command,
+            answer,
+        } in commands
+        {
             let Command::Deliver(Gesture {
                 action: Action::Typed(typed),
                 ..
             }) = command
             else {
-                self.panes[pane].send(command);
+                self.panes[pane].send(command, answer);
                 continue;
             };
             let Some(stroke) = self.strokes.get(&typed.ticket) else {
@@ -773,9 +795,19 @@ impl Comparison {
             } else {
                 stroke.others.as_ref()
             };
-            if let Some(action) = action.cloned() {
-                self.panes[pane].web(Web::Focus(true));
-                self.panes[pane].web(action);
+            let Some(action) = action.cloned() else {
+                continue;
+            };
+            let steps = vec![Step::Act(Web::Focus(true)), Step::Act(action)];
+            match answer {
+                Some(answer) => self.panes[pane].bound(answer, steps),
+                None => {
+                    for step in steps {
+                        if let Step::Act(action) = step {
+                            self.panes[pane].web(action);
+                        }
+                    }
+                }
             }
         }
     }
@@ -835,7 +867,7 @@ impl Comparison {
         if !self.linked()
             && let Some(pressed) = self.pressed.take()
         {
-            self.panes[pressed].send(Command::Cancel);
+            self.panes[pressed].send(Command::Cancel, None);
         }
         let commands = self.replay.invalidate(pane, reason);
         self.apply(commands);
@@ -897,6 +929,22 @@ impl Comparison {
         }
     }
 
+    /// A comparison has no tabs. Each pane opens its own copy of a link that
+    /// asked for a new one. The address of a form would repeat a submission
+    /// without what was in it.
+    fn open(&mut self, pane: usize, url: String, background: bool) {
+        let link = if self.linked() {
+            self.replay.followed_link(pane)
+        } else {
+            pane == self.focus
+        };
+        if link && !background {
+            self.panes[pane].web(Web::Load(url));
+        } else if !background {
+            self.refused = Some((pane, Instant::now()));
+        }
+    }
+
     pub fn poll(&mut self, cx: &mut App) -> bool {
         let before = self.stopped();
         let standing = |scene: &Self| {
@@ -912,7 +960,7 @@ impl Comparison {
             changed |= pane.poll(&mut events, i, cx);
         }
         let mut answers = Vec::new();
-        let mut opened = None;
+        let mut dropped = Vec::new();
         // Drain navigation events from every pane before committing any
         // pending gesture. IPC arrival order is unrelated.
         for (i, event) in events {
@@ -989,13 +1037,11 @@ impl Comparison {
                     self.follow.loading(i, false);
                 }
                 Event::Fullscreen(true) => self.panes[i].web(Web::ExitFullscreen),
-                // A comparison has no tabs. Let every pane open the link
-                // that the leading page wanted in a new one.
-                Event::Open { url, background } => {
-                    if i == self.focus && !background {
-                        opened = Some(url);
-                    }
+                Event::Dropped(answer) => {
+                    dropped.push((i, answer));
+                    continue;
                 }
+                Event::Open { url, background } => self.open(i, url, background),
                 // An open dialog would hold up the whole page. Nobody has
                 // agreed to what it asks.
                 Event::Dialog(DialogEvent::Show(dialog)) => {
@@ -1010,13 +1056,6 @@ impl Comparison {
                 _ => continue,
             }
             changed = true;
-        }
-        if let Some(url) = opened {
-            if self.linked() {
-                self.visit_all(url);
-            } else {
-                self.panes[self.focus].web(Web::Load(url));
-            }
         }
         let now = Instant::now();
         for i in 0..self.panes.len() {
@@ -1034,6 +1073,10 @@ impl Comparison {
             self.pause(leader, Reason::Interrupted);
         }
         if self.linked() {
+            for (i, answer) in dropped {
+                let commands = self.replay.dropped(clock, i, answer);
+                self.apply(commands);
+            }
             for (i, reply) in answers {
                 let commands = self.replay.answer(clock, i, reply);
                 self.apply(commands);
@@ -1067,6 +1110,7 @@ impl Comparison {
             Place {
                 origin: self.follow.origin(i),
                 address: self.follow.place(i),
+                document: self.follow.document(i),
                 ready: pane.presented() && !pane.url.is_empty(),
             },
         );
@@ -1115,7 +1159,7 @@ impl Comparison {
                 self.pressed = None;
             }
         } else if !self.waiting() {
-            self.panes[pane].send(Command::Deliver(gesture));
+            self.panes[pane].send(Command::Deliver(gesture), None);
         }
     }
 
@@ -1162,6 +1206,13 @@ impl Comparison {
             submits: code == Some((13, true)),
             presses: matches!(code, Some((13 | 32, _))),
             down: code.is_none_or(|(_, down)| down),
+            text: match &action {
+                Web::Key { text, down, .. } => {
+                    *down && code != Some((13, true)) && !text.is_empty()
+                }
+                Web::Text(_) | Web::Paste(_) | Web::CommitComposition(_) => true,
+                _ => false,
+            },
             local: others.is_none(),
         };
         self.strokes.insert(
@@ -1313,7 +1364,7 @@ impl Comparison {
                 // Keep holding at the edge until the button comes up.
                 return;
             }
-            self.panes[pressed].send(Command::Cancel);
+            self.panes[pressed].send(Command::Cancel, None);
             self.pressed = None;
             return;
         }
@@ -1389,7 +1440,7 @@ impl Comparison {
                 self.gesture(i, edge, Action::Motion);
                 self.gesture(i, edge, Action::Release);
             } else {
-                self.panes[i].send(Command::Cancel);
+                self.panes[i].send(Command::Cancel, None);
             }
         }
     }
@@ -1567,6 +1618,7 @@ mod tests {
     struct RecordedHost {
         web: Arc<std::sync::Mutex<Vec<Web>>>,
         inputs: Arc<std::sync::Mutex<Vec<Input>>>,
+        answers: Arc<std::sync::Mutex<Vec<NonZeroU32>>>,
     }
 
     impl RecordedHost {
@@ -1582,6 +1634,16 @@ mod tests {
     impl Host for RecordedHost {
         fn web(&self, action: Web) {
             self.web.lock().unwrap().push(action);
+        }
+        fn bound(&self, answer: NonZeroU32, steps: Vec<Step>) {
+            self.answers.lock().unwrap().push(answer);
+            for step in steps {
+                match step {
+                    Step::Motion(x, y) => self.inputs.lock().unwrap().push(Input::Motion(x, y)),
+                    Step::Scroll(x, y) => self.inputs.lock().unwrap().push(Input::Scroll(x, y)),
+                    Step::Act(action) => self.web(action),
+                }
+            }
         }
         fn send(&mut self, input: Input) {
             self.inputs.lock().unwrap().push(input);
@@ -1674,7 +1736,19 @@ mod tests {
         scene.place(pane);
     }
 
+    // Every page handles every key at once.
+    static BEAT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
     fn answer(scene: &mut Comparison, pane: usize, host: &RecordedHost) -> Vec<Web> {
+        answer_as(scene, pane, host, Default::default())
+    }
+
+    fn answer_as(
+        scene: &mut Comparison,
+        pane: usize,
+        host: &RecordedHost,
+        target: mellow_host::compare::Target,
+    ) -> Vec<Web> {
         use mellow_host::compare::{Area, Reply, Sample, Target};
         let (asked, sent): (Vec<_>, Vec<_>) = host
             .take_web()
@@ -1692,8 +1766,10 @@ mod tests {
                     target: Target {
                         origin: [1, 2],
                         keys: [[1, 1]; 7],
-                        ..Target::default()
+                        ..target
                     },
+                    page: [1, pane as u32],
+                    beat: BEAT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 }),
             };
             let now = scene.now();
@@ -1859,6 +1935,41 @@ mod tests {
         assert_eq!(scene.stopped().unwrap().reason, Reason::Sensitive);
         scene.choose_leader(0, false);
         assert!(scene.linked() && scene.leader() == 0);
+    }
+
+    #[test]
+    fn each_pane_opens_its_own_new_window_and_only_after_a_link() {
+        use mellow_host::compare::Target;
+        let address = |pane| format!("https://example.test/next?pane={pane}");
+        for (flags, opens) in [(0, true), (Target::ACTS, false)] {
+            let (mut scene, hosts) = test_scene(true);
+            let target = Target {
+                flags,
+                ..Target::default()
+            };
+            // Without a click there is nothing to open.
+            scene.open(0, address(0), false);
+            assert_eq!(scene.refused(), Some(0));
+            scene.refused = None;
+            let center = scene.panes[0].bounds.center();
+            scene.press(0, center);
+            scene.release(center);
+            for (pane, host) in hosts.iter().enumerate() {
+                for _ in 0..3 {
+                    answer_as(&mut scene, pane, host, target.clone());
+                }
+                scene.open(pane, address(pane), false);
+                let web = host.take_web();
+                if opens {
+                    assert_eq!(web, [Web::Load(address(pane))]);
+                    assert_eq!(scene.refused(), None);
+                    // A page can ask again later. Nobody clicked for that.
+                    scene.open(pane, address(pane), false);
+                }
+                assert_eq!(scene.refused.take().map(|(pane, _)| pane), Some(pane));
+                assert!(!host.take_web().iter().any(|w| matches!(w, Web::Load(_))));
+            }
+        }
     }
 
     #[test]

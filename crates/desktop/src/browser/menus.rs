@@ -1414,7 +1414,12 @@ impl Browser {
                 if engines.supports("WebKit") {
                     return (names, "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. WebKit uses temporary site data, allows only same-origin GET navigation and ignores typing.".into());
                 }
-                return (names, "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. If you choose Buy or Send, it happens once per pane.".into());
+                let typing = if engines.supports("Ladybird") {
+                    "Clicks run in every pane, with the accounts you’re signed in to in each engine. Typing stays in the leading pane, because Mellow can’t reliably check for private fields in Ladybird. If you choose Buy or Send, it happens once per pane."
+                } else {
+                    "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. If you choose Buy or Send, it happens once per pane."
+                };
+                return (names, typing.into());
             }
             LeaveTestPage(_) => (
                 if self.linked.as_ref().is_some_and(|scene| scene.linked()) {
