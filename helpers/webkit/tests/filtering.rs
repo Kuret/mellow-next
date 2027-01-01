@@ -173,7 +173,8 @@ fn rules_for_sockets_and_pings_apply_to_just_those() -> Result<()> {
         ("new/ping", false),
         ("new/fetch", true),
         ("free/socket", true),
-        ("free/ping", true),
+        // A beacon has WebKit's type "other". Excluding pings can't spare it.
+        ("free/ping", false),
         ("free/fetch", false),
     ] {
         assert_eq!(site.count(name) > 0, arrived, "{name}");
