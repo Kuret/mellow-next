@@ -375,11 +375,13 @@ fn the_first_page_is_blocked() -> Result<()> {
 #[ignore = "requires a Ladybird runtime"]
 fn ladybird_fetches_no_list_itself() -> Result<()> {
     let (site, folders) = (Site::start()?, Folders::new()?);
+    // Ladybird downloads one list after another. This one is the first.
     fs::create_dir(folders.sites.join("config"))?;
     fs::write(
         folders.sites.join("config/Settings.json"),
         format!(
-            r#"{{"languages":["nl"],"contentBlockers":{{"enabled":true,"builtInLists":{{"easyList":true}},
+            r#"{{"languages":["nl"],"backgroundNetworking":{{"enabled":true,"features":{{
+            "contentBlockerSubscriptionUpdates":true}}}},"contentBlockers":{{"enabled":true,
             "customSubscriptions":[{{"identifier":"own","url":"{}","enabled":true}}]}}}}"#,
             site.url("lists", "/list.txt")
         ),
