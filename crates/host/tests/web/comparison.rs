@@ -1179,6 +1179,8 @@ fn comparison_checks_the_control_under_the_pointer_next_to_a_scrollbar() -> Resu
             pair.title(&format!("Clicked {clicks}"))?;
         }
     }
+    // The page says that it was clicked before the pane confirms it.
+    pair.settle()?;
     pair.linked();
     Ok(())
 }
