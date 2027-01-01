@@ -39,6 +39,9 @@ fn label(value: &str) -> String {
 const CHANGED: &str = "The page changed. Choose the login again.";
 const PARTIAL: &str =
     "The page changed before all the fields were filled. Check the form before you continue.";
+const UNFILLED: &str = "The page changed, so the password wasn’t filled in.";
+const UNCONFIRMED: &str =
+    "Some or all of the fields may not have been filled. Check the form before you continue.";
 const UNKNOWN: &str =
     "Couldn’t confirm the save. Check the vault in 1Password before trying again.";
 const BUSY: &str = "Mellow Next is still waiting for 1Password to finish an earlier request, so this one wasn’t sent. Answer or close the 1Password prompt if one is open, then try again.";
@@ -61,6 +64,11 @@ pub(super) enum Action {
     Vault(Id, usize),
     Save,
     Cancel,
+}
+
+/// What a confirmed save says when the fill after it didn’t complete.
+fn saved(vault: &str, fill: &str) -> String {
+    format!("Saved in {}. {fill}", label(vault))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -301,7 +309,7 @@ impl Browser {
                 && op.saved_vault().is_some()
             {
                 // A notification can outlive the panel or move to another Space.
-                self.tell("Saved in 1Password. Check the form before you continue.");
+                self.tell(format!("Saved in 1Password. {UNCONFIRMED}"));
             }
             if let Some(page) = self.pages.get(&view.tab) {
                 page.stop_forms(view.generation)
@@ -504,13 +512,10 @@ impl Browser {
         if let Stage::Running(operation) = &view.stage {
             if operation.writing() {
                 message = UNKNOWN.into();
-            } else if message == CHANGED
-                && let Some(vault) = operation.saved_vault()
-            {
-                message = format!(
-                    "Saved in {}. Check the form before you continue.",
-                    label(vault)
-                );
+            } else if let Some(vault) = operation.saved_vault() {
+                // Whatever ended the operation, the login is in the vault
+                // and the requested fill was never confirmed.
+                message = saved(vault, UNCONFIRMED);
             }
             if let Some(page) = self.pages.get(&view.tab) {
                 page.send_form(

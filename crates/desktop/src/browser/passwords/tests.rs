@@ -2,8 +2,8 @@
 //! fixture sends only synthetic events through an in-memory engine.
 use super::{
     Action, Arc, BUSY, Browser, Command, Cx, Duration, Effect, Event, Id, Inbox, Intent, List,
-    Mode, Operation, Page, Panel, Reply, Request, Session, Stage, UNKNOWN, connector, forms, label,
-    policy,
+    Mode, Operation, PARTIAL, Page, Panel, Read, Reply, Request, Session, Stage, UNCONFIRMED,
+    UNFILLED, UNKNOWN, connector, forms, label, policy,
 };
 use gpui::{TestAppContext, VisualTestContext, Window, WindowHandle, px, size};
 use mellow_host::{Host, Input, WebAction, WebEvent};
@@ -41,6 +41,8 @@ pub(super) struct Worker {
     /// Another window holds the place for a prompt.
     busy: bool,
     refused: u32,
+    /// The password to save was generated here.
+    suggested: bool,
 }
 
 impl Worker {
@@ -132,7 +134,12 @@ impl Worker {
                 assert!(
                     self.opened && url == ORIGIN && vault == "fixture" && title == "shop.test:8443"
                 );
-                assert!(username == "fixture" && password.expose() == b"synthetic");
+                assert_eq!(username, "fixture");
+                if self.suggested {
+                    assert_eq!(password.expose().len(), 20);
+                } else {
+                    assert!(password.expose() == b"synthetic");
+                }
                 self.calls.push("save");
                 Reply::Saved(reference())
             }
@@ -325,11 +332,23 @@ impl mellow_session::DeviceStorage for Memory {
     }
 }
 
+/// How the page answers a fill.
+#[derive(Default, Clone, Copy)]
+enum Fill {
+    #[default]
+    All,
+    Fewer,
+    Refuse(forms::Reason),
+    Silent,
+}
+
 #[derive(Default, Clone)]
 struct FakePage {
     events: Arc<Mutex<Vec<WebEvent>>>,
     forms: Arc<Mutex<Vec<Event>>>,
     filled: Arc<Mutex<Vec<Vec<forms::Role>>>>,
+    signup: Arc<Mutex<bool>>,
+    fill: Arc<Mutex<Fill>>,
     submit_watches: Arc<Mutex<u32>>,
 }
 impl Host for FakePage {
@@ -362,7 +381,7 @@ impl Host for FakePage {
                 forms: true,
                 ..
             } => {
-                let t = target(generation, false);
+                let t = target(generation, *self.signup.lock().unwrap());
                 events.push(Event::Capabilities(forms::Capabilities {
                     fill: true,
                     ..Default::default()
@@ -417,11 +436,18 @@ impl Host for FakePage {
                 values,
             } => {
                 assert!(values.len() == 2 && target.document.origin == ORIGIN);
-                self.filled.lock().unwrap().push(target.roles());
-                events.push(Event::Filled {
-                    ticket,
-                    roles: target.roles(),
-                });
+                let mut roles = target.roles();
+                match *self.fill.lock().unwrap() {
+                    Fill::All => {}
+                    Fill::Fewer => roles.truncate(1),
+                    Fill::Refuse(reason) => {
+                        events.push(Event::Refused { ticket, reason });
+                        return true;
+                    }
+                    Fill::Silent => return true,
+                }
+                self.filled.lock().unwrap().push(roles.clone());
+                events.push(Event::Filled { ticket, roles });
             }
             Command::Drop { .. } | Command::Watch { .. } => events.clear(),
             _ => panic!("unexpected adapter command"),
@@ -548,6 +574,44 @@ impl WindowTest {
     }
     fn calls(&mut self) -> Vec<&'static str> {
         self.edit(|this, _, _| this.passwords.worker.calls.clone())
+    }
+    /// The page reports its form again after a change.
+    fn report(&mut self, revision: u64) {
+        let (generation, signup) = (
+            self.edit(|this, _, _| this.passwords.panel.as_ref().unwrap().generation),
+            *self.page.signup.lock().unwrap(),
+        );
+        let t = target(generation, signup);
+        self.page.forms.lock().unwrap().push(Event::Forms {
+            document: t.document,
+            revision,
+            forms: vec![forms::Form {
+                id: t.id,
+                purpose: t.purpose,
+                fields: t.fields,
+                focused: Some(1),
+            }],
+            overflow: false,
+        });
+        self.settle();
+    }
+    /// From a sign-up form to the confirmation of “Save and fill”.
+    fn suggest(&mut self) {
+        *self.page.signup.lock().unwrap() = true;
+        self.setup();
+        self.confirm();
+        self.edit(|this, _, _| this.passwords.worker.suggested = true);
+        self.keys("ctrl-shift-p");
+        self.act(Action::Suggest);
+        self.view().simulate_input("fixture");
+        self.keys("enter");
+        let account = self.edit(|this, _, _| {
+            let view = this.passwords.panel.as_ref().unwrap();
+            assert!(matches!(view.stage, Stage::Vaults));
+            view.list.accounts[0].id
+        });
+        self.act(Action::Vault(account, 0));
+        assert_eq!(self.calls(), ["open"]);
     }
     fn search(&mut self) {
         self.keys("ctrl-shift-p");
@@ -909,6 +973,190 @@ fn unavailable_engines_do_not_offer_an_account_prompt() {
                 .any(|entry| entry.label == "Ask to save logins after I sign in")
         );
     });
+}
+
+fn suggestion() -> Operation {
+    let mut op = Operation::new(
+        4,
+        target(3, true),
+        Mode::Suggest,
+        Intent::Save {
+            account: Id::from_u128(1),
+            vault: vault(),
+            username: Some("fixture".into()),
+        },
+    );
+    op.start();
+    let prepared = Event::Prepared {
+        ticket: 4,
+        target: target(3, true),
+    };
+    assert!(matches!(
+        op.engine(prepared, &List::default()),
+        Effect::Helper(_, Request::Save { .. })
+    ));
+    assert!(op.saved_vault().is_none());
+    assert!(matches!(
+        op.helper(Ok(Reply::Saved(reference()))),
+        Effect::Engine(Command::Fill { .. })
+    ));
+    op
+}
+
+#[test]
+fn every_ending_after_a_confirmed_save_names_the_vault_and_saves_only_once() {
+    use forms::Reason::*;
+    let filled = |roles| Event::Filled { ticket: 4, roles };
+    let refused = |reason| Event::Refused { ticket: 4, reason };
+    let all = target(3, true).roles();
+    for (ending, status) in [
+        (filled(all[..1].to_vec()), PARTIAL),
+        (refused(Partial), PARTIAL),
+        (refused(Stale), UNFILLED),
+        (refused(Unsafe), UNFILLED),
+    ] {
+        let mut op = suggestion();
+        assert_eq!(op.saved_vault(), Some("Example vault"));
+        let Effect::Finished(message) = op.engine(ending, &List::default()) else {
+            panic!("expected the vault in the result")
+        };
+        assert!(message.starts_with("Saved in ") && message.contains("Example vault"));
+        assert!(message.ends_with(status));
+        // The operation is over. Nothing left in it can write or fill again.
+        assert!(op.saved_vault().is_none() && !op.writing());
+        for late in [
+            Event::Prepared {
+                ticket: 4,
+                target: target(3, true),
+            },
+            filled(all.clone()),
+            refused(Partial),
+        ] {
+            assert!(!matches!(
+                op.engine(late, &List::default()),
+                Effect::Helper(..) | Effect::Engine(_)
+            ));
+        }
+        assert!(matches!(
+            op.helper(Ok(Reply::Saved(reference()))),
+            Effect::Failed(_)
+        ));
+    }
+    let mut op = suggestion();
+    let Effect::Finished(message) = op.engine(filled(all), &List::default()) else {
+        panic!("expected a complete fill")
+    };
+    assert!(message.ends_with("and filled") && !message.contains(PARTIAL));
+}
+
+#[test]
+fn a_partial_fill_of_a_saved_login_stays_a_plain_warning() {
+    let id = Id::from_u128(1);
+    let dest = policy::destination(ORIGIN).unwrap();
+    let mut list = List::default();
+    list.accounts.push(super::list::Account {
+        id,
+        name: "Fixture".into(),
+        opened: true,
+        partial: false,
+        next: None,
+        problem: None,
+        vaults: vec![vault()],
+    });
+    let page = results(vec![candidate(ORIGIN, connector::Behavior::Exact)]);
+    list.receive(id, Read::More(0), Ok(Reply::Page(page)), &dest);
+    let form = target(3, false);
+    for refused in [false, true] {
+        let row = list.rows[0].id;
+        let mut op = Operation::new(
+            4,
+            form.clone(),
+            Mode::Login,
+            Intent::Fill { row, once: None },
+        );
+        op.start();
+        let prepared = Event::Prepared {
+            ticket: 4,
+            target: form.clone(),
+        };
+        let Effect::Helper(_, Request::Get { roles, .. }) = op.engine(prepared, &list) else {
+            panic!("expected a read")
+        };
+        let values = roles
+            .into_iter()
+            .map(|r| (r, connector::Secret::new(b"synthetic".to_vec()).unwrap()))
+            .collect();
+        assert!(matches!(
+            op.helper(Ok(Reply::Values(values))),
+            Effect::Engine(Command::Fill { .. })
+        ));
+        assert!(op.saved_vault().is_none());
+        let ending = if refused {
+            Event::Refused {
+                ticket: 4,
+                reason: forms::Reason::Partial,
+            }
+        } else {
+            Event::Filled {
+                ticket: 4,
+                roles: vec![forms::Role::Username],
+            }
+        };
+        assert!(matches!(op.engine(ending, &list), Effect::Failed(PARTIAL)));
+    }
+}
+
+#[test]
+fn save_and_fill_shows_the_vault_with_the_state_of_the_form() {
+    use forms::Reason;
+    for (fill, status) in [
+        (Fill::Fewer, PARTIAL),
+        (Fill::Refuse(Reason::Partial), PARTIAL),
+        (Fill::Refuse(Reason::Stale), UNFILLED),
+        // No answer to the fill before the page reports a different form.
+        (Fill::Silent, UNCONFIRMED),
+    ] {
+        let mut app = WindowTest::new();
+        app.suggest();
+        *app.page.fill.lock().unwrap() = fill;
+        app.act(Action::Save);
+        if matches!(fill, Fill::Silent) {
+            assert!(app.edit(|this, _, _| {
+                let view = this.passwords.panel.as_ref().unwrap();
+                matches!(&view.stage, Stage::Running(op) if op.saved_vault().is_some())
+            }));
+            app.report(2);
+        }
+        app.edit(|this, _, _| {
+            let view = this.passwords.panel.as_ref().unwrap();
+            assert!(matches!(view.stage, Stage::Result(_)));
+            let (_, detail) = this.login_header();
+            assert!(detail.contains("Saved in") && detail.contains("Example vault"));
+            assert!(detail.ends_with(status), "{detail}");
+        });
+        // Later reports and replies belong to nothing. Going back to the
+        // list reads it again and writes nothing.
+        app.report(3);
+        app.act(Action::Refresh);
+        assert_eq!(app.calls(), ["open", "save", "open"]);
+    }
+}
+
+#[test]
+fn closing_before_the_fill_is_confirmed_still_reports_the_save() {
+    let mut app = WindowTest::new();
+    app.suggest();
+    *app.page.fill.lock().unwrap() = Fill::Silent;
+    app.act(Action::Save);
+    app.keys("escape");
+    app.edit(|this, _, _| {
+        assert!(this.passwords.panel.is_none());
+        let (message, _) = this.message.as_ref().expect("a notification");
+        assert!(message.starts_with("Saved in 1Password.") && message.ends_with(UNCONFIRMED));
+        assert!(!message.contains("Example vault"));
+    });
+    app.settle();
+    assert_eq!(app.calls(), ["open", "save"]);
 }
 
 #[test]

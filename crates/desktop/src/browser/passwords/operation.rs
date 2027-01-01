@@ -56,6 +56,8 @@ impl Operation {
         }
     }
 
+    /// The vault of a confirmed save whose fill has no answer yet. An ending
+    /// from outside the operation must still name it.
     pub fn saved_vault(&self) -> Option<&str> {
         match (&self.step, &self.intent) {
             (Step::Fill, Intent::Save { vault, .. }) => Some(&vault.label),
@@ -206,28 +208,30 @@ impl Operation {
             Event::Values { ticket, values } if ticket == id && matches!(self.step, Step::Take) => {
                 self.save(Some(values))
             }
+            // The login already exists in the vault when a fill ends. Every
+            // ending names the vault, and none of them saves again.
             Event::Filled { ticket, roles } if ticket == id && matches!(self.step, Step::Fill) => {
                 self.step = Step::End;
-                if self.target.roles() != roles {
-                    return Effect::Failed(PARTIAL);
-                }
-                Effect::Finished(match &self.intent {
-                    Intent::Save { vault, .. } => {
-                        format!("Saved in {} and filled", label(&vault.label))
+                let complete = self.target.roles() == roles;
+                match &self.intent {
+                    Intent::Save { vault, .. } if complete => {
+                        Effect::Finished(format!("Saved in {} and filled", label(&vault.label)))
                     }
-                    _ => "Filled".into(),
-                })
+                    Intent::Save { vault, .. } => Effect::Finished(saved(&vault.label, PARTIAL)),
+                    _ if complete => Effect::Finished("Filled".into()),
+                    _ => Effect::Failed(PARTIAL),
+                }
             }
             Event::Refused { ticket, reason } if ticket == id => {
-                if reason == forms::Reason::Partial {
-                    Effect::Failed(PARTIAL)
-                } else if matches!(self.step, Step::Fill)
+                let partial = reason == forms::Reason::Partial;
+                if matches!(self.step, Step::Fill)
                     && let Intent::Save { vault, .. } = &self.intent
                 {
-                    Effect::Finished(format!(
-                        "Saved in {}. The page changed, so the password wasn’t filled in.",
-                        label(&vault.label)
-                    ))
+                    let message = saved(&vault.label, if partial { PARTIAL } else { UNFILLED });
+                    self.step = Step::End;
+                    Effect::Finished(message)
+                } else if partial {
+                    Effect::Failed(PARTIAL)
                 } else {
                     Effect::Failed(CHANGED)
                 }
