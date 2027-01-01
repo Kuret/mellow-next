@@ -29,6 +29,12 @@ struct Document {
     /// A navigation has started and can replace the document at any moment.
     leaving: bool,
     world: Option<i64>,
+    /// As the browser or the document itself says, without the fragment.
+    url: String,
+}
+
+fn bare(url: &str) -> String {
+    url.split('#').next().unwrap_or_default().to_owned()
 }
 
 /// The documents on the way to an answer, and which version of each.
@@ -43,6 +49,8 @@ struct Question {
 enum Call {
     Tree,
     World(Question, u64),
+    /// The address of a document that was there before the first question.
+    Located(u32, u64),
     Answer(Question),
     Element(Question, Reply),
     Node(Question, Reply),
@@ -106,9 +114,10 @@ impl Desk {
     fn event(&mut self, method: &str, params: &Value) {
         let name = match method {
             "Page.frameNavigated" => &params["frame"]["id"],
-            "Page.frameStartedNavigating" | "Page.frameDetached" | "Page.frameStoppedLoading" => {
-                &params["frameId"]
-            }
+            "Page.frameStartedNavigating"
+            | "Page.frameDetached"
+            | "Page.frameStoppedLoading"
+            | "Page.navigatedWithinDocument" => &params["frameId"],
             _ => return,
         };
         let Some(number) = name.as_str().and_then(|name| self.numbered(name)) else {
@@ -127,12 +136,41 @@ impl Desk {
             "Page.frameDetached" if params["reason"] != "swap" => {
                 self.frames.remove(&number);
             }
+            "Page.navigatedWithinDocument" => {
+                frame.url = bare(params["url"].as_str().unwrap_or_default());
+            }
             _ => {
                 frame.version += 1;
                 frame.world = None;
                 frame.leaving = method != "Page.frameNavigated";
+                frame.url = bare(params["frame"]["url"].as_str().unwrap_or_default());
             }
         }
+    }
+}
+
+/// Keys go to whatever has focus by then. That has to be the document that
+/// gave the answer, and not another frame that the page moved focus to.
+struct Focus {
+    main: bool,
+    url: String,
+}
+
+impl Desk {
+    fn answered(&self, answer: NonZeroU32) -> Option<&Path> {
+        let (_, path) = self.answers.iter().rfind(|(id, _)| *id == answer)?;
+        self.holds(path).then_some(path)
+    }
+
+    fn focused(&self, answer: NonZeroU32, focus: &Focus) -> bool {
+        let Some(&(number, _)) = self.answered(answer).and_then(|path| path.last()) else {
+            return false;
+        };
+        if number == MAIN || focus.main {
+            return number == MAIN && focus.main;
+        }
+        let url = &self.frames[&number].url;
+        !url.is_empty() && *url == bare(&focus.url)
     }
 }
 
@@ -213,11 +251,19 @@ impl Questions {
 
     /// True if every document on the way to this answer is still there.
     pub fn holds(&self, answer: NonZeroU32) -> bool {
-        let desk = self.desk.lock().unwrap();
-        desk.answers
-            .iter()
-            .rfind(|(id, _)| *id == answer)
-            .is_some_and(|(_, path)| desk.holds(path))
+        self.desk.lock().unwrap().answered(answer).is_some()
+    }
+
+    /// True if a key would arrive in the document of this answer.
+    pub fn focused(&self, answer: NonZeroU32, browser: &Browser) -> bool {
+        let frame = browser.focused_frame();
+        let focus = Focus {
+            main: frame.as_ref().is_none_or(|frame| frame.is_main() == 1),
+            url: frame.map_or_else(String::new, |frame| {
+                CefString::from(&frame.url()).to_string()
+            }),
+        };
+        self.desk.lock().unwrap().focused(answer, &focus)
     }
 
     fn reply(&self, reply: Reply) {
@@ -282,6 +328,15 @@ impl Questions {
                 }
                 return;
             }
+            Call::Located(frame, version) => {
+                if let Some(url) = message["result"]["result"]["value"].as_str()
+                    && let Some(document) = desk.frames.get_mut(&frame)
+                    && document.version == version
+                {
+                    document.url = bare(url);
+                }
+                return;
+            }
             Call::World(question, version) => {
                 let &(frame, _) = question.path.last().unwrap();
                 let world = message["result"]["executionContextId"].as_i64();
@@ -291,6 +346,15 @@ impl Questions {
                 {
                     document.world = Some(world);
                     let session = desk.session(&self.sessions, frame);
+                    if desk.frames[&frame].url.is_empty() {
+                        let located = call(
+                            host,
+                            &session,
+                            "Runtime.evaluate",
+                            json!({"contextId": world, "expression": "document.URL"}),
+                        );
+                        desk.calls.insert(located, Call::Located(frame, version));
+                    }
                     call(
                         host,
                         &session,
@@ -386,5 +450,179 @@ impl Questions {
         };
         drop(desk);
         self.reply(reply);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u32) -> NonZeroU32 {
+        NonZeroU32::new(n).unwrap()
+    }
+
+    /// A page with a frame, and a frame inside that one.
+    fn desk() -> Desk {
+        let mut desk = Desk::default();
+        for (number, name, parent) in [(0, "page", 0), (1, "outer", 0), (2, "inner", 1)] {
+            desk.frames.insert(
+                number,
+                Document {
+                    name: name.into(),
+                    parent,
+                    url: format!("https://{name}.test/"),
+                    ..Document::default()
+                },
+            );
+        }
+        for (answer, path) in [(1, vec![0]), (2, vec![0, 1]), (3, vec![0, 1, 2])] {
+            let path = path.into_iter().map(|number| (number, 0)).collect();
+            desk.answers.push_back((id(answer), path));
+        }
+        desk
+    }
+
+    fn holding(desk: &Desk) -> Vec<u32> {
+        (1..=3)
+            .filter(|answer| desk.answered(id(*answer)).is_some())
+            .collect()
+    }
+
+    fn probe(frame: &[u32]) -> Probe {
+        serde_json::from_value(json!({
+            "id": 9, "at": {"x": 1, "y": 1}, "purpose": "Press", "expected": null,
+            "frame": frame.iter().map(|id| json!({"id": id})).collect::<Vec<_>>(),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_answer_holds_until_a_document_on_its_way_goes() {
+        let start = |frame: &str, kind: &str| {
+            (
+                "Page.frameStartedNavigating",
+                json!({"frameId": frame, "navigationType": kind}),
+            )
+        };
+        let arrive = |frame: &str| {
+            (
+                "Page.frameNavigated",
+                json!({"frame": {"id": frame, "url": "https://next.test/"}}),
+            )
+        };
+        let stop = |frame: &str| ("Page.frameStoppedLoading", json!({"frameId": frame}));
+        let gone = |reason: &str| {
+            (
+                "Page.frameDetached",
+                json!({"frameId": "outer", "reason": reason}),
+            )
+        };
+        let within = (
+            "Page.navigatedWithinDocument",
+            json!({"frameId": "outer", "url": "https://outer.test/#b"}),
+        );
+        for (events, holds) in [
+            (vec![], vec![1, 2, 3]),
+            // A step within a document leaves it in place.
+            (vec![start("page", "sameDocument")], vec![1, 2, 3]),
+            (vec![start("page", "historySameDocument")], vec![1, 2, 3]),
+            (vec![within], vec![1, 2, 3]),
+            // Anything else can replace it at any moment.
+            (vec![start("page", "differentDocument")], vec![]),
+            (vec![start("page", "reload")], vec![]),
+            (vec![start("outer", "differentDocument")], vec![1]),
+            (vec![start("inner", "differentDocument")], vec![1, 2]),
+            (vec![arrive("page")], vec![]),
+            (vec![arrive("outer")], vec![1]),
+            (
+                vec![start("outer", "reload"), arrive("outer"), stop("outer")],
+                vec![1],
+            ),
+            // A download ends without another document.
+            (
+                vec![start("outer", "differentDocument"), stop("outer")],
+                vec![1, 2, 3],
+            ),
+            (vec![gone("remove")], vec![1]),
+            (vec![gone("swap")], vec![1]),
+            // Nobody asked about this one.
+            (
+                vec![arrive("other"), start("other", "reload")],
+                vec![1, 2, 3],
+            ),
+        ] {
+            let mut desk = desk();
+            for (method, params) in &events {
+                desk.event(method, params);
+            }
+            assert_eq!(holding(&desk), holds, "{events:?}");
+        }
+        // A page that is about to go gets no new question either.
+        for (leaving, asked) in [("page", 0), ("outer", 1), ("inner", 2)] {
+            let mut desk = desk();
+            let (method, params) = start(leaving, "differentDocument");
+            desk.event(method, &params);
+            let paths = [&[][..], &[1], &[1, 2]];
+            let open = paths
+                .iter()
+                .filter(|path| desk.path(&probe(path)).is_some());
+            assert_eq!(open.count(), asked, "{leaving}");
+        }
+        assert!(desk().path(&probe(&[7])).is_none());
+        assert!(desk().answered(id(4)).is_none());
+    }
+
+    #[test]
+    fn a_key_needs_focus_in_the_document_that_answered() {
+        let on = |main, url: &str| Focus {
+            main,
+            url: url.into(),
+        };
+        let page = on(true, "https://page.test/");
+        let outer = on(false, "https://outer.test/#part");
+        let inner = on(false, "https://inner.test/");
+        let desk = desk();
+        for (answer, focus, goes) in [
+            (1, &page, true),
+            (1, &outer, false),
+            (2, &page, false),
+            (2, &outer, true),
+            (2, &inner, false),
+            (3, &outer, false),
+            (3, &inner, true),
+            (4, &page, false),
+        ] {
+            assert_eq!(
+                desk.focused(id(answer), focus),
+                goes,
+                "{answer} {}",
+                focus.url
+            );
+        }
+        // The address of the document isn't known yet.
+        let mut desk = self::desk();
+        desk.frames.get_mut(&1).unwrap().url.clear();
+        assert!(!desk.focused(id(2), &on(false, "")));
+        let next = json!({"frameId": "outer", "url": "https://outer.test/next#a"});
+        desk.event("Page.navigatedWithinDocument", &next);
+        assert!(desk.focused(id(2), &on(false, "https://outer.test/next")));
+        // And never in one that is on its way out.
+        desk.event("Page.frameStartedNavigating", &json!({"frameId": "page"}));
+        assert!(!desk.focused(id(1), &page));
+    }
+
+    #[test]
+    fn a_frame_is_asked_through_the_renderer_that_holds_it() {
+        let desk = desk();
+        let sessions = Sessions::default();
+        assert_eq!(desk.session(&sessions, 2), "");
+        sessions.lock().unwrap().insert("s1".into(), "outer".into());
+        assert_eq!(desk.session(&sessions, 0), "");
+        assert_eq!(desk.session(&sessions, 1), "s1");
+        // It has no renderer of its own, so its parent's has it.
+        assert_eq!(desk.session(&sessions, 2), "s1");
+        sessions.lock().unwrap().insert("s2".into(), "inner".into());
+        assert_eq!(desk.session(&sessions, 2), "s2");
+        assert_eq!(desk.session(&sessions, 9), "");
     }
 }

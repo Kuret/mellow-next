@@ -247,10 +247,13 @@ impl View {
         } = *self;
         let command = match command {
             Control::Bound { answer, steps } => {
+                let keys = steps
+                    .iter()
+                    .any(|step| matches!(step, Step::Act(action) if action.keyboard_input()));
                 let holds = !self.hidden
-                    && linked
-                        .as_ref()
-                        .is_some_and(|questions| questions.holds(answer));
+                    && linked.as_ref().is_some_and(|questions| {
+                        questions.holds(answer) && (!keys || questions.focused(answer, browser))
+                    });
                 if !holds {
                     state.emit(WebEvent::Dropped(answer));
                     return;
