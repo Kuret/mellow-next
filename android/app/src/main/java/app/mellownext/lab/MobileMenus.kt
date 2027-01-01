@@ -177,6 +177,12 @@ private fun Divider() {
 private fun engineLabel(value: String, fallback: String) =
     if (value == "Inherit") fallback else value
 
+private val BrowserState.syncStatus
+    get() = if (side.paired && core.needsUpdate()) "Update needed" else side.status
+
+private const val NEEDS_UPDATE =
+    "Another device uses a newer version. Update Mellow Next on this device to continue syncing."
+
 private fun status(enabled: Boolean) = if (enabled) "On" else "Off"
 
 private fun interval(days: Int) =
@@ -301,7 +307,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Option(R.drawable.ic_layers, "Spaces", side.spaceName) {
                         state.show(Card.Space, side.spaceId)
                     }
-                    Option(R.drawable.ic_cloud, "Sync", side.status) { state.show(Card.Sync) }
+                    Option(R.drawable.ic_cloud, "Sync", state.syncStatus) { state.show(Card.Sync) }
                     Option(R.drawable.ic_settings, "Settings") { state.show(Card.Settings) }
                     if (state.separate) SpaceControls(state, actions)
                     else Option(R.drawable.ic_eye_off, "Hide session") { state.show(Card.Hide) }
@@ -384,9 +390,10 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 Card.SidebarTiming -> SidebarTimingMenu(state)
                 Card.Sync -> {
                     val canSwitch = !state.separate && state.core.canSwitchProfile()
+                    if (side.paired && state.core.needsUpdate()) Note(NEEDS_UPDATE)
                     Note(
                         if (side.paired)
-                            "${side.status} · ${side.pending} pending · ${side.conflicts} past conflicts"
+                            "${state.syncStatus} · ${side.pending} pending · ${side.conflicts} past conflicts"
                         else if (canSwitch)
                             "Sync is paused. These tabs, Spaces and site data stay on this device."
                         else if (!state.separate && (actions.otherEdits() || state.hasLocalEdits))
@@ -963,7 +970,7 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     }
     Option(R.drawable.ic_trash_2, "Clear site data") { state.show(Card.ClearSites) }
     Option(R.drawable.ic_trash_2, "Clear history") { state.show(Card.Clear) }
-    Option(R.drawable.ic_cloud, "Sync", state.side.status) { state.show(Card.Sync) }
+    Option(R.drawable.ic_cloud, "Sync", state.syncStatus) { state.show(Card.Sync) }
     Divider()
     if (state.separate) {
         SpaceControls(state, actions)
