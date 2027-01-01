@@ -94,7 +94,7 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Command>
     let single = ViewId::MIN;
     let mut views = BTreeMap::<ViewId, View>::new();
     let mut heartbeat = Instant::now() + Duration::from_secs(1);
-    loop {
+    'serving: loop {
         if profile && Instant::now() >= heartbeat {
             ProfileReply::heartbeat(&mut io::stdout().lock())?;
             heartbeat = Instant::now() + Duration::from_secs(1);
@@ -115,54 +115,65 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Command>
         {
             view.event(mellow_surface::WebEvent::Refused)?;
         }
-        match commands.recv_timeout(next.saturating_duration_since(Instant::now())) {
-            Ok(Command::Prepare(id)) => {
-                browser.window(&browser.first()).history()?;
-                view::send(Some(id), Packet::Prepared)?;
-            }
-            Ok(Command::Open {
-                id,
-                size,
-                url,
-                linked,
-                ..
-            }) => {
-                ensure!(!views.contains_key(&id));
-                let view = View::open(browser, profile.then_some(id), size, url, linked)?;
-                views.insert(id, view);
-            }
-            Ok(
-                Command::ColorScheme(scheme)
-                | Command::Send {
-                    command: Control::ColorScheme(scheme),
+        // A touchpad sends more than one step for each frame. Take all of them
+        // before painting again, or they pile up.
+        let mut wait = next.saturating_duration_since(Instant::now());
+        let mut until = None;
+        loop {
+            match commands.recv_timeout(wait) {
+                Ok(Command::Prepare(id)) => {
+                    browser.window(&browser.first()).history()?;
+                    view::send(Some(id), Packet::Prepared)?;
+                }
+                Ok(Command::Open {
+                    id,
+                    size,
+                    url,
+                    linked,
                     ..
+                }) => {
+                    ensure!(!views.contains_key(&id));
+                    let view = View::open(browser, profile.then_some(id), size, url, linked)?;
+                    views.insert(id, view);
+                }
+                Ok(
+                    Command::ColorScheme(scheme)
+                    | Command::Send {
+                        command: Control::ColorScheme(scheme),
+                        ..
+                    },
+                ) => match browser.recolor(scheme) {
+                    Err(error) if !error.is::<Rejected>() => return Err(error),
+                    // A page keeps the previous colors if Ladybird refuses.
+                    _ => {}
                 },
-            ) => match browser.recolor(scheme) {
-                Err(error) if !error.is::<Rejected>() => return Err(error),
-                // A page keeps the previous colors if Ladybird refuses.
-                _ => {}
-            },
-            Ok(Command::Send {
-                id,
-                command: Control::Close,
-            }) => {
-                if let Some(view) = views.remove(&id) {
-                    browser.close(&view.context)?;
-                }
-            }
-            Ok(Command::Send { id, command }) => {
-                if let Some(view) = views.get_mut(&id)
-                    && let Err(error) = view.control(browser, command)
-                {
-                    if !error.is::<Rejected>() {
-                        return Err(error);
+                Ok(Command::Send {
+                    id,
+                    command: Control::Close,
+                }) => {
+                    if let Some(view) = views.remove(&id) {
+                        browser.close(&view.context)?;
                     }
-                    view.interrupted(browser)?;
                 }
+                Ok(Command::Send { id, command }) => {
+                    if let Some(view) = views.get_mut(&id)
+                        && let Err(error) = view.control(browser, command)
+                    {
+                        if !error.is::<Rejected>() {
+                            return Err(error);
+                        }
+                        view.interrupted(browser)?;
+                    }
+                }
+                Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break 'serving,
+                Err(RecvTimeoutError::Timeout) => break,
+                _ => anyhow::bail!("unexpected command"),
             }
-            Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => (),
-            _ => anyhow::bail!("unexpected command"),
+            let until = *until.get_or_insert_with(|| Instant::now() + Duration::from_millis(25));
+            if Instant::now() >= until {
+                break;
+            }
+            wait = Duration::ZERO;
         }
     }
     Ok(())
