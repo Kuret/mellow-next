@@ -24,7 +24,10 @@ if [[ ${1:-} != --inside ]]; then
     certutil -A -d "sql:$work/nss" -t C,, -n corpus -i "$work/tls/root.crt"
     for name in MELLOW_CEF_OSR MELLOW_GECKO; do
         [[ -n ${!name:-} ]] || continue
-        helper=$(readlink -f "${!name}")
+        if ! helper=$(readlink -e "${!name}"); then
+            echo "$name is set to ${!name}, which does not exist." >&2
+            exit 1
+        fi
         sed "s#@helper#$helper#; s#@nss#$work/nss#" "$tools/trusting-helper.sh" \
             > "$work/bin/$(basename "$helper")"
         chmod +x "$work/bin/$(basename "$helper")"
