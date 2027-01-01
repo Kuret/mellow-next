@@ -13,7 +13,7 @@ function orderedInput(target, send, interrupt) {
   function discard() {
     if (active) window.clearTimeout(active.timer);
     active = null;
-    backlog.length = 0;
+    for (const item of backlog.splice(0)) item.drop?.();
   }
 
   function clear() {
@@ -48,8 +48,19 @@ function orderedInput(target, send, interrupt) {
         return;
       const item = backlog.shift();
       if (item.owner !== target()) {
+        item.drop?.();
         clear();
         return;
+      }
+      // A question waits for the input before it. Nothing waits for it.
+      if (item.action.Ask) {
+        item.action.Ask();
+        continue;
+      }
+      // Linked input is for the document that was asked, and only for that.
+      if (item.guard && !item.guard(item.action)) {
+        item.drop?.();
+        continue;
       }
       if (now() - item.start >= maxAge) return stop();
       const deadline = Math.min(now() + limit, item.start + maxAge);
@@ -79,22 +90,29 @@ function orderedInput(target, send, interrupt) {
     }
   }
 
-  function push(action) {
-    if (dialog) return;
+  function push(action, guard = null, drop = null) {
+    if (dialog) return drop?.();
     const owner = target();
-    if (!owner) return clear();
+    if (!owner) {
+      drop?.();
+      return clear();
+    }
     if (active && active.owner !== owner) clear();
-    if (needsClick) {
+    if (needsClick && !action.Ask) {
       if (action.Click?.down) needsClick = false;
-      else if (!action.Motion && !action.Scroll && action !== "Leave") return;
+      else if (!action.Motion && !action.Scroll && action !== "Leave")
+        return drop?.();
     }
     const last = backlog.at(-1);
-    if (action.Motion && last?.action.Motion) {
+    if (action.Motion && last?.action.Motion && !guard && !last.guard) {
       last.action = action;
       return;
     }
-    if (backlog.length >= 128) return stop();
-    backlog.push({ owner, action, start: now() });
+    if (backlog.length >= 128) {
+      drop?.();
+      return stop();
+    }
+    backlog.push({ owner, action, start: now(), guard, drop });
     pump();
   }
   return { push, clear, setDialog };

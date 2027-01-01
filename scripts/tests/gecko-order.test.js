@@ -508,3 +508,51 @@ test("sign-in sends only a focus generation for eligible top-level fields", asyn
   assert.equal(events.at(-1), null);
   assert.deepEqual(delivered, [{ Text: "x" }, { Text: "x" }]);
 });
+
+test("a question waits for the keys before it, and nothing waits for it", async () => {
+  const h = harness();
+  const heard = [];
+  const ask = (name) => ({ Ask: () => heard.push(name) });
+  h.push(key);
+  h.push(ask("first"));
+  h.push(key);
+  assert.deepEqual(heard, []);
+  await h.ack();
+  assert.deepEqual(heard, ["first"]);
+  assert.equal(h.sent.length, 2);
+  h.push(ask("second"));
+  assert.deepEqual(heard, ["first"]);
+  await h.ack();
+  assert.deepEqual(heard, ["first", "second"]);
+});
+
+test("a question is given up with the input around it", async () => {
+  const h = harness();
+  let lost = 0;
+  h.push(key);
+  h.push({ Ask: () => assert.fail() }, null, () => lost++);
+  h.clear();
+  assert.equal(lost, 1);
+  await h.ack();
+  h.push(key);
+  h.push({ Ask: () => assert.fail() }, null, () => lost++);
+  h.replace();
+  await h.ack();
+  assert.equal(lost, 2);
+});
+
+test("linked input checks its page when its turn comes, not when it arrives", async () => {
+  const h = harness();
+  let there = true;
+  let dropped = 0;
+  h.push(key);
+  h.push(down, () => there, () => dropped++);
+  there = false;
+  await h.ack();
+  assert.deepEqual(h.sent, [key]);
+  assert.equal(dropped, 1);
+  there = true;
+  h.push(down, () => there, () => dropped++);
+  assert.deepEqual(h.sent, [key, down]);
+  assert.equal(dropped, 1);
+});

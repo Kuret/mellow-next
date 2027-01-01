@@ -408,7 +408,34 @@ function makeInput(view, protection, tools, beforeDispatch) {
       cursor = "Default";
       emit({ Cursor: "Default" });
     },
-    pointer: order.push,
+    pointer: (action) => order.push(action),
+    // Ask about the page once it has handled the input before this.
+    ask: (question, drop) => order.push({ Ask: question }, null, drop),
+    // Each step checks the page again when its turn comes.
+    bound(steps, holds, drop) {
+      let dropped = false;
+      const guard = (action) => {
+        if (dropped || !holds()) return false;
+        if (!action.Key && typeof action.Text !== "string") return true;
+        const root = browser.browsingContext;
+        const focused = Services.focus.focusedContentBrowsingContext;
+        return holds(focused?.top === root ? focused : root);
+      };
+      const refuse = () => {
+        buttons = 0;
+        if (!dropped) drop();
+        dropped = true;
+      };
+      for (const step of steps) {
+        let action = step.Act ?? step;
+        if (action.Focus === true) {
+          if (holds()) dispatch.web(action);
+          continue;
+        }
+        if (typeof action.Paste === "string") action = { Text: action.Paste };
+        order.push(action, guard, refuse);
+      }
+    },
     web(action) {
       if (typeof action.Focus === "boolean") {
         if (!action.Focus) cancel();

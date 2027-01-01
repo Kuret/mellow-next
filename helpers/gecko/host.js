@@ -365,6 +365,12 @@ function startView({ extension, action }, owners) {
   // to the actual page, never the active tab or synthetic tab-switch events.
   const progress = {
     async onLocationChange(target, prog, request, uri, flags) {
+      if (
+        comparable &&
+        target === browser &&
+        !(flags & wp.LOCATION_CHANGE_SAME_DOCUMENT)
+      )
+        leaving.delete(prog?.browsingContext?.id);
       if (target !== browser || !prog?.isTopLevel) return;
       const source = browser.browsingContext?.currentWindowGlobal;
       // An inline replaceState can win the race with the first method query.
@@ -430,6 +436,11 @@ function startView({ extension, action }, owners) {
       reportTitle();
     },
     onStateChange(target, prog, request, flags) {
+      if (comparable && target === browser && flags & wp.STATE_IS_DOCUMENT) {
+        const id = prog?.browsingContext?.id;
+        if (id && flags & wp.STATE_START) leaving.add(id);
+        else if (id && flags & wp.STATE_STOP) leaving.delete(id);
+      }
       if (
         target !== browser ||
         !prog?.isTopLevel ||
@@ -497,53 +508,108 @@ function startView({ extension, action }, owners) {
     }
   }
 
-  // Frames can run in other processes. Only the one that the question
-  // names gives an answer. The others say nothing.
-  function askFrames(page, probe) {
-    const asked = [];
-    for (const context of page.getAllBrowsingContextsInSubtree()) {
-      if (asked.length >= 512) break;
+  // A linked pane answers questions about its controls. This process gives
+  // each frame a number, looks up which document it holds and asks only
+  // that one. Input that follows from an answer needs all of its documents.
+  const numbers = new Map();
+  const contexts = new Map();
+  const answers = new Map();
+  // Loads that can replace the document in a frame at any moment.
+  const leaving = new Set();
+
+  function numbered(context) {
+    let number = numbers.get(context);
+    if (!number) {
+      number = numbers.size + 1;
+      numbers.set(context, number);
+      contexts.set(number, context);
+    }
+    return number;
+  }
+
+  function pathOf(probe) {
+    const page = browser.browsingContext;
+    const path = [];
+    for (const id of [page?.id, ...(probe.frame ?? []).map((frame) => contexts.get(frame.id))]) {
+      const context = id && BrowsingContext.get(id);
+      const source = context?.currentWindowGlobal;
+      if (!source || context.top !== page || leaving.has(id)) return null;
+      path.push({ id, source: source.innerWindowId });
+    }
+    return path;
+  }
+
+  const standing = (path) =>
+    path.every(
+      ({ id, source }) =>
+        !leaving.has(id) &&
+        BrowsingContext.get(id)?.currentWindowGlobal?.innerWindowId === source,
+    );
+
+  // A frame that its parent wrote has no address, and no actor of its own.
+  function actorFor(context) {
+    for (let at = context; at; at = at.parent) {
       try {
-        asked.push(
-          context.currentWindowGlobal
-            .getActor("Mellow")
-            .sendQuery("ComparisonTarget", probe)
-            .then((reply) => reply ?? Promise.reject()),
-        );
+        return at.currentWindowGlobal.getActor("Mellow");
       } catch {
-        // No page there yet, or one without an address.
+        // The document around it can look inside.
       }
     }
-    return Promise.any(asked).catch(() => null);
+    return null;
   }
 
   async function compareTarget(probe) {
     const source = browser.browsingContext?.currentWindowGlobal;
+    const path = pathOf(probe);
     const valid = () =>
       !hidden &&
       comparable &&
       view.active === browser &&
       source &&
+      path &&
       source === browser.browsingContext?.currentWindowGlobal &&
-      web(source.documentURI?.spec);
-    let response;
+      web(source.documentURI?.spec) &&
+      standing(path);
+    let response = null;
     try {
-      if (valid())
-        response = probe.frame?.length
-          ? await askFrames(source.browsingContext, probe)
-          : await source
-              .getActor("Mellow")
-              .sendQuery("ComparisonTarget", probe);
+      if (valid()) {
+        const context = BrowsingContext.get(path.at(-1).id);
+        response = await actorFor(context)?.sendQuery("ComparisonTarget", {
+          probe,
+          context: context.id,
+        });
+      }
     } catch {
       // Navigation or a closed frame invalidates this exact question.
     }
-    if (!closed)
-      emit({
-        Compared:
-          response?.id === probe.id && valid()
-            ? response
-            : { id: probe.id, result: { Err: "Page" } },
-      });
+    if (closed) return;
+    let reply = response?.reply;
+    if (reply?.frame) {
+      const frame = response.frame && BrowsingContext.get(response.frame);
+      if (frame?.parent?.id === path.at(-1).id) reply.frame.id = numbered(frame.id);
+      else reply = null;
+    }
+    if (reply?.id !== probe.id || !valid())
+      reply = { id: probe.id, result: { Err: "Page" } };
+    else {
+      answers.set(probe.id, path);
+      if (answers.size > 256) answers.delete(answers.keys().next().value);
+    }
+    emit({ Compared: reply });
+  }
+
+  // Without an argument, only see if the documents are still there. With
+  // one, that has to be the document that was asked.
+  function holds(answer, context) {
+    const path = answers.get(answer);
+    return (
+      !hidden &&
+      comparable &&
+      view.active === browser &&
+      !!path &&
+      standing(path) &&
+      (!context || path.at(-1).id === context.id)
+    );
   }
 
   function control(data) {
@@ -585,6 +651,14 @@ function startView({ extension, action }, owners) {
         exitFullscreen();
       }
       applySound();
+    } else if (data.Bound) {
+      const { answer, steps } = data.Bound;
+      view.wake();
+      input.bound(
+        steps,
+        (context) => holds(answer, context),
+        () => emit({ Dropped: answer }),
+      );
     } else if (data.SignIn) {
       if (hidden) emit("InputInterrupted");
       else {
@@ -602,7 +676,11 @@ function startView({ extension, action }, owners) {
         return;
       }
       if (action.Compare) {
-        compareTarget(action.Compare);
+        const probe = action.Compare;
+        input.ask(
+          () => compareTarget(probe),
+          () => emit({ Compared: { id: probe.id, result: { Err: "Page" } } }),
+        );
         return;
       }
       if (action === "ExitFullscreen") {

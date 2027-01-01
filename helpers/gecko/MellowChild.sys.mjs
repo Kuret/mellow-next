@@ -219,6 +219,9 @@ async function deliverKey(actor, data, field = null) {
   return true;
 }
 
+// What a linked pane has seen of each document, out of reach of its scripts.
+const memories = new WeakMap();
+
 // Only answer for this exact document. A parent-process progress request
 // often lacks nsIHttpChannel, especially on cross-site navigations.
 export class MellowChild extends JSWindowActorChild {
@@ -383,21 +386,19 @@ export class MellowChild extends JSWindowActorChild {
     }
     if (name === "ComparisonTarget") {
       if (!this.manager.isCurrentGlobal) return null;
-      const reply = mellowTarget(this.document, data);
-      if (reply || !data.frame?.length) return reply;
-      // A frame its parent wrote has no address, and no actor of its own.
-      const win = this.contentWindow;
-      for (let i = 0; i < Math.min(win.length, 256); i++) {
-        let inner = null;
-        try {
-          if (win[i].document.URL.startsWith("about:")) inner = win[i].document;
-        } catch {
-          // Another origin answers through its own actor.
-        }
-        const nested = inner && mellowTarget(inner, data);
-        if (nested) return nested;
-      }
-      return null;
+      const context = BrowsingContext.get(data.context);
+      const doc =
+        context === this.browsingContext
+          ? this.document
+          : context?.docShell?.domWindow?.document;
+      if (!doc) return null;
+      let memory = memories.get(doc);
+      if (!memory) memories.set(doc, (memory = { frames: true }));
+      const reply = mellowTarget(doc, data.probe, undefined, memory);
+      return {
+        reply,
+        frame: reply?.frame ? (memory.frame?.browsingContext?.id ?? null) : null,
+      };
     }
     if (name === "InspectTarget") {
       const element = this.document.elementFromPoint(...data);

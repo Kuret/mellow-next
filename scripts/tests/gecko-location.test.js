@@ -42,6 +42,7 @@ function fixture() {
       web: () => true,
       navigation: 0,
       previousTitle: "",
+      comparable: false,
       closed: false,
       muted: false,
       hidden: false,
