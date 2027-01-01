@@ -209,7 +209,7 @@ test("a sign-in is guarded whatever its button is made of", () => {
   Object.defineProperty(field, "form", { value: outside });
   assert.ok(guard(outside, field));
   // The cookie dialog on a sign-in page is not a sign-in.
-  const cookies = h("div", { id: "onetrust-banner-sdk" }, spot(h("button", {}, "Accept")));
+  const cookies = h("div", { id: "onetrust-banner-sdk" }, spot(h("button", { id: "onetrust-accept-btn-handler" }, "Accept")));
   assert.equal(guard(h("main", {}, password()), cookies), 0);
   assert.equal(guard(form(password(), spot(h("a", { href: "/forgot" }, "Forgot?")))), 0);
 });
@@ -623,7 +623,7 @@ test("the heading above a control and the page in its frame count as well", () =
 
   // Inside a frame the app sees no address, so the page compares it.
   const framed = (url, id) => page(
-    [h("div", { id }, "Everything for your next trip", at([0, 0, 90, 30], h("button", {}, "Reject all")))],
+    [h("div", { id }, "Everything for your next trip", at([0, 0, 90, 30], h("button", { class: "cmpboxbtn" }, "Reject all")))],
     { url, parent: {} },
   );
   const first = framed("https://a.test/orders/1").hit("Press", 5, 5).Ok.target;
@@ -666,46 +666,135 @@ const consents = (button, around = (b) => b, options) => {
   return page([around(spot)], options).hit("Press", 5, 5).Ok.target.flags & (CONSENT | GUARD);
 };
 
-test("the name of a site never makes its buttons cookie choices", () => {
-  for (const host of ["insomniacookies.test", "privacytools.test", "consent.test", "cookiebot.com"])
+const words = JSON.parse(require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../../crates/compare/src/words.json"), "utf8"));
+const listed = (name) => words[name].join("|").split("|");
+
+test("only a host of a consent platform makes a page about cookies", () => {
+  for (const host of ["insomniacookies.test", "privacytools.test", "consent.test", "cookiebot.com", "www.usercentrics.eu"])
     for (const parent of [undefined, {}])
       assert.equal(consents("Accept", undefined, { url: `https://${host}/orders/10?visit=1`, parent }), 0, host);
-  // These hosts serve nothing else. A frame of Sourcepoint has an address of
-  // the site itself, and says what it is in its query.
-  for (const host of ["consent.youtube.com", "consent.google.nl", "myprivacy.dpgmedia.nl", "cdn.privacy-mgmt.com"])
+  // Each of them counts as a whole, and never as the start of another one.
+  let cases = 0;
+  for (const entry of listed("consent_hosts")) {
+    const host = entry.replace("*", "cdn");
     assert.equal(consents("Accept", undefined, { url: `https://${host}/m?a=1` }), CONSENT, host);
-  const url = "https://consent.site.test/index.html?message_id=1&consentUUID=null";
-  assert.equal(consents("Accept", undefined, { url, parent: {} }), CONSENT);
-  assert.equal(consents("Accept", undefined, { url }), 0);
+    for (const other of [`${host}.evil.test`, `${host}-cdn.test`, `x${host}`, `evil.test/${host}`, `${host.split(".").slice(0, -1).join(".")}.test`]) {
+      if (entry[0] === "*" && other === `x${host}`) continue;
+      assert.equal(consents("Accept", undefined, { url: `https://${other}/m?a=1` }), 0, other);
+      cases++;
+    }
+  }
+  assert.ok(cases > 250);
+});
+
+test("a frame is a message of Sourcepoint by its parts as well as by its address", () => {
+  const button = (attrs = { class: "message-component message-button" }) => h("button", attrs, "Accept all");
+  const message = (b) => h("div", { class: "message-container" }, h("div", { class: "message type-modal" }, b));
+  for (const query of ["?message_id=1&consentUUID=null", "?consent_origin=https://x.test"]) {
+    const url = "https://consent.site.test/index.html" + query;
+    assert.equal(consents(button(), message, { url, parent: {} }), CONSENT);
+    assert.equal(consents(button(), message, { url }), 0);
+    assert.equal(consents(button(), (b) => h("div", {}, b), { url, parent: {} }), 0);
+    assert.equal(consents(button({}), message, { url, parent: {} }), 0);
+    // A payment frame can carry any word in its address.
+    assert.equal(consents("Accept", undefined, { url, parent: {} }), 0);
+  }
+  assert.equal(consents(button(), message, { url: "https://site.test/", parent: {} }), 0);
+});
+
+const choices = [
+  "Accept all", "Agree & continue", "Reject all", "Necessary cookies only", "Confirm my choices", "Manage options",
+  "Got it", "OK", "Akkoord", "Alles accepteren", "Weigeren", "Alleen noodzakelijke cookies", "Keuzes opslaan",
+  "Alle akzeptieren", "Ablehnen", "Nur notwendige Cookies", "Auswahl speichern", "Tout accepter", "Continuer sans accepter",
+  "Aceptar todo", "Rechazar", "Accetta tutti", "Rifiuta", "Aceitar tudo", "Acceptér alle", "Godkänn alla", "Akceptuję wszystkie",
+  "Принять все", "同意する", "すべて拒否", "接受", "동의", "Yes, I agree", "I do not agree", "Reject Non-Essential", "Let me choose",
+  "Accept all and close", "Doorgaan zonder te accepteren", "Stel voorkeuren in", "Customize settings, Opens the preference center dialog",
+  "Akkoord: gegevensverwerking accepteren en sluiten", "Accept the use of cookies and other data for the purposes described",
+  "Akkoord gaan met het gebruik van cookies en andere gegevens voor de beschreven doeleinden",
+];
+// One simple selector of the list as an element, with a child.
+function made(selector, ...children) {
+  const attrs = {};
+  for (const [, name, value] of selector.matchAll(/\[([\w-]+)(?:\^?=([^\]]*))?\]/g)) attrs[name] = (value ?? "") + "1";
+  const plain = selector.replace(/\[[^\]]*\]/g, "");
+  const id = plain.match(/#([\w-]+)/)?.[1];
+  const name = plain.match(/\.([\w-]+)/)?.[1];
+  if (id) attrs.id = id;
+  if (name) attrs.class = "x " + name;
+  return h(plain.match(/^[\w-]+/)?.[0] ?? "div", attrs, ...children);
+}
+const platforms = words.consent_platforms.flatMap((line) => {
+  const [boxes, buttons] = line.split(" => ").map((side) => side.split(","));
+  return boxes.flatMap((box) => buttons.map((button) => [box, button]));
 });
 
 test("a cookie choice says so itself, in the window of a consent platform", () => {
-  const platforms = {
-    OneTrust: { id: "onetrust-banner-sdk" }, Cookiebot: { id: "CybotCookiebotDialog" },
-    Didomi: { id: "didomi-host", class: "didomi-host" }, Sourcepoint: { id: "sp_message_container_123" },
-    consentmanager: { id: "cmpbox", role: "dialog" }, Osano: { class: "x osano-cm-window y" },
-    CookieYes: { class: "cky-consent-container cky-box" }, Google: { id: "CXQnmb" },
-  };
-  const choices = [
-    "Accept all", "Agree & continue", "Reject all", "Necessary cookies only", "Confirm my choices", "Manage options",
-    "Got it", "OK", "Akkoord", "Alles accepteren", "Weigeren", "Alleen noodzakelijke cookies", "Keuzes opslaan",
-    "Alle akzeptieren", "Ablehnen", "Nur notwendige Cookies", "Auswahl speichern", "Tout accepter", "Continuer sans accepter",
-    "Aceptar todo", "Rechazar", "Accetta tutti", "Rifiuta", "Aceitar tudo", "Acceptér alle", "Godkänn alla", "Akceptuję",
-    "Принять все", "同意する", "すべて拒否", "接受", "동의",
+  assert.ok(platforms.length > 60);
+  for (const [box, button] of platforms)
+    assert.equal(consents("Accept all", (b) => made(box, h("p", {}, "We use cookies"), made(button, b))), CONSENT, `${box} ${button}`);
+  const onetrust = (b) => h("div", { id: "onetrust-banner-sdk" }, "We use cookies", h("div", { id: "onetrust-accept-btn-handler" }, b));
+  for (const text of choices) assert.equal(consents(text, onetrust), CONSENT, text);
+});
+
+test("the name of a platform on anything else makes no cookie choice", () => {
+  let cases = 0;
+  for (const [box, button] of platforms) {
+    const names = { "the window alone": (b) => made(box, b), "the button alone": (b) => h("div", {}, made(button, b)),
+      "the button around the window": (b) => made(button, made(box, b)), "around the page": (b) => made(box, h("main", {}, "All of it"), made(button, b)) };
+    // The same word as another kind of name.
+    const word = box.match(/^[#.]([\w-]+)$/)?.[1];
+    if (word && !platforms.some(([other, same]) => same === button && other === (box[0] === "#" ? "." : "#") + word))
+      names["another kind"] = (b) => h("div", box[0] === "#" ? { class: word } : { id: word }, made(button, b));
+    for (const [name, around] of Object.entries(names)) {
+      assert.equal(consents("Accept", around), 0, `${box} ${button}: ${name}`);
+      cases++;
+    }
+  }
+  for (const name of ["ccc", "klaro", "cc-main", "cc-window", "cmpbox", "truste", "consent", "cookie"])
+    for (const attrs of [{ id: name }, { class: name }, { class: `card ${name}` }])
+      assert.equal(consents("Accept", (b) => h("div", attrs, "An invitation", b)), 0, name);
+  assert.ok(cases > 250);
+});
+
+test("one other word makes it no cookie choice any more", () => {
+  const around = (b) => h("div", { role: "dialog", "aria-label": "Cookie settings" }, b);
+  const actions = [
+    "create account", "register", "delete history", "send", "send application", "offer", "delete", "download", "install", "share",
+    "invite", "join", "start trial", "submit", "unsubscribe", "upload", "publish", "post", "call", "transfer", "book", "pay", "log in",
+    "sign up", "subscribe", "order", "account aanmaken", "verzenden", "verwijderen", "uitnodiging", "betalen", "Konto erstellen", "löschen",
+    "senden", "créer un compte", "supprimer", "enviar", "crear cuenta", "invia", "elimina", "radera", "wyślij", "удалить", "送信", "删除", "삭제",
+    "invitation", "location", "notifications", "microphone", "terms", "contract", "friend request", "challenge", "meeting",
   ];
-  for (const [name, attrs] of Object.entries(platforms))
-    for (const text of choices)
-      assert.equal(consents(text, (b) => h("div", attrs, "We use cookies", h("div", {}, b))), CONSENT, `${name}: ${text}`);
-  // Nor is everything in there a choice about cookies.
-  for (const text of [
-    "Place your order", "Pay €12", "Log in", "Reject all and subscribe", "Accept and pay", "Agree and log in",
-    "Accepteren en afrekenen", "Akzeptieren und abonnieren", "Continue with Google", "Accept and order now",
+  let cases = 0;
+  for (const word of ["Accept", "Agree", "Allow", "Akkoord", "Akzeptieren", "Accepter", "Aceptar", "Accetta"])
+    for (const action of actions)
+      for (const text of [`${word} and ${action}`, `${action} & ${word}`, `${word} ${action}`, `${word} all cookies and ${action}`]) {
+        assert.equal(consents(text, around) & CONSENT, 0, text);
+        cases++;
+      }
+  for (const text of ["Delete", "Send", "Add to cart", "Close my account", "Save recipe", "Continue", "Close", "Cookies", "All", "More", "Yes"])
+    assert.equal(consents(text, around), 0, text);
+  assert.equal(consents(h("button", { "aria-label": "Accept" }, "Accept and pay"), around), GUARD);
+  assert.ok(cases > 1700);
+});
+
+test("no other dialog is about the cookies of a site", () => {
+  const dialog = (title) => [
+    (b) => h("div", { role: "dialog", "aria-label": title }, b),
+    (b) => h("dialog", {}, h("h2", {}, title), b),
+  ];
+  for (const title of listed("consent_titles"))
+    for (const around of dialog(title[0].toUpperCase() + title.slice(1))) assert.equal(consents("Accept", around), CONSENT, title);
+  for (const title of ["This website uses cookies", "Mogen we cookies gebruiken?", "Jouw cookie-instellingen", "Diese Website verwendet Cookies", "Nous utilisons des cookies"])
+    for (const around of dialog(title)) assert.equal(consents("Accept", around), CONSENT, title);
+  for (const title of [
+    "Chocolate chip cookies", "Cookies & Cream", "Cookies", "Cookie", "Oatmeal cookie recipe", "Invitation from Cookies & Cream", "Cookie exchange party",
+    "Fortune cookie", "Cookie dough", "Girl Scout cookies", "Koekjes en cookies", "Plätzchen und Cookies", "Cookie Monster", "Your cookies are ready", "Cookie jar settings",
+    "Privacy consent", "Consent settings", "Consent preferences", "Parental consent", "Consent to treatment", "Patient consent form", "We value your privacy",
+    "Privacy settings", "Terms of use", "Permissions", "Connect your account", "Accept invitation", "Toestemming", "Einwilligung",
   ])
-    assert.equal(consents(text, (b) => h("div", platforms.OneTrust, "We use cookies", b)), GUARD, text);
-  for (const text of ["Delete", "Send", "Add to cart", "Close my account", "Save recipe"])
-    assert.equal(consents(text, (b) => h("div", platforms.OneTrust, "We use cookies", b)), 0, text);
-  // What it shows counts as well as what it is called.
-  assert.equal(consents(h("button", { "aria-label": "Accept" }, "Accept and pay"), (b) => h("div", platforms.OneTrust, b)), GUARD);
+    for (const around of dialog(title))
+      for (const text of ["Accept", "Save", "Allow", "I agree"]) assert.equal(consents(text, around), 0, `${title}: ${text}`);
 });
 
 test("only the title of a dialog makes it about cookies", () => {
@@ -734,12 +823,13 @@ test("only the title of a dialog makes it about cookies", () => {
   ])
     assert.equal(consents("Accept", around), 0);
   // A name on something around the whole page says nothing either.
-  assert.equal(consents("Accept", (b) => h("div", { id: "cmpbox" }, h("main", {}, "The page"), b)), 0);
-  assert.equal(consents("Accept", (b) => h("main", { id: "cmpbox" }, body, b)), 0);
-  assert.equal(consents(h("a", { href: "/cookies" }, "Manage cookies"), (b) => h("div", { id: "cmpbox" }, b)), 0);
+  const titled = { role: "dialog", "aria-label": "Cookie settings" };
+  assert.equal(consents("Accept", (b) => h("div", titled, h("main", {}, "The page"), b)), 0);
+  assert.equal(consents("Accept", (b) => h("main", titled, body, b)), 0);
+  assert.equal(consents(h("a", { href: "/cookies" }, "Manage cookies"), (b) => h("div", titled, b)), 0);
   const tick = h("label", {}, h("input", { type: "checkbox" }), "Accept marketing");
   tick.control = tick.children[0];
-  assert.equal(consents(tick, (b) => h("div", { id: "cmpbox" }, b)), 0);
+  assert.equal(consents(tick, (b) => h("div", titled, b)), 0);
 });
 
 test("a button waits for the user when anything private could be around it", () => {
@@ -832,7 +922,7 @@ test("search, filters, menus and cookie choices never wait", () => {
     menu: [bar(field({ name: "q" })), h("main", {}, "Text", button("Menu"))],
     "more beside advertisements": [bar(), h("main", {}, h("div", {}, h("ul", {}, h("li", {}, "News")), button("Load more")), ad(), tall())],
     "page with a closed sign-in": [hidden(), h("main", {}, h("p", {}, "News"), button("Load more"))],
-    "cookie banner on a sign-in page": [h("form", {}, field({ type: "password" })), h("div", { id: "onetrust-banner-sdk" }, "We use cookies", button("Confirm my choices"))],
+    "cookie banner on a sign-in page": [h("form", {}, field({ type: "password" })), h("div", { id: "onetrust-pc-sdk" }, "We use cookies", button("Confirm my choices", { class: "save-preference-btn-handler" }))],
     "order in another sense": [h("main", {}, button("Orders")), h("p", {}, "Sort order")],
     component: [h("div", {}, h("fancy-icon", {}), h("fancy-text", {}, "Hello"), button("Next slide"))],
   })) {
@@ -1121,6 +1211,7 @@ test("a picture that sticks out of its link belongs to the link", () => {
   const { area } = page([h("main", {}, link)]).hit("Press", 150, 50).Ok;
   assert.deepEqual(area.map((v) => Math.round((v * 1000) / 65535)), [20, 40, 200, 140]);
 });
+
 
 test("a wheel never turns a field that has focus", () => {
   const make = (field) => {

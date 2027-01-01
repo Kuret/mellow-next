@@ -80,11 +80,13 @@ class Element {
     return list.split(",").some((one) => {
       const parts = one
         .trim()
-        .match(/^[\w-]+|\[[^\]]+\]|:not\([^)]*\)+|:disabled|\*/g);
+        .match(/^[\w-]+|[#.][\w-]+|\[[^\]]+\]|:not\([^)]*\)+|:disabled|\*/g);
       return (parts ?? []).every((part) => {
         if (part === "*") return true;
         if (part === ":disabled") return "disabled" in this.attrs;
         if (part.startsWith(":not(")) return !this.matches(part.slice(5, -1));
+        if (part[0] === "#") return this.id === part.slice(1);
+        if (part[0] === ".") return (this.attrs.class ?? "").split(/\s+/).includes(part.slice(1));
         if (!part.startsWith("[")) return this.localName === part;
         const [, name, op, value] = part.match(/^\[([\w-]+)(?:([*^]?=)(.*))?\]$/);
         const have = this.attrs[name], want = value?.replace(/['"]/g, "");

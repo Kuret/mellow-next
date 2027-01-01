@@ -47,27 +47,76 @@
     "stripe|adyen|mollie|braintree|klarna|worldpay|buckaroo|checkoutcom|cryptogram|hostedfield|cardnumber|cardnr|ccnumber"
   ],
   "paying_words": ["card|kaart|karte|carte|tarjeta|cvc|cvv|iban|checkout"],
-  "consent_choices": [
-    "accept|accepting|accept all|agree|disagree|allow|allow all|reject|decline|deny|refuse|consent|got it|necessary|essential|non essential|save choices|save my choices|save preferences|save my preferences|save settings|save selection|save and close|save and exit|confirm choices|confirm my choices|confirm selection|manage|customise|customize|let me choose|cookie settings|cookie preferences|privacy settings|privacy preferences|view preferences|show purposes|more options|take me to settings|=ok|=okay|=save|=settings|=preferences|=options|=i understand",
-    "akkoord|accepteer|accepteren|toestaan|sta toe|weiger|weigeren|afwijzen|afwijs|noodzakelijke|keuzes opslaan|keuze opslaan|voorkeuren opslaan|selectie opslaan|keuzes bevestigen|keuze bevestigen|voorkeuren beheren|voorkeuren aanpassen|stel voorkeuren in|cookie instellingen|cookies beheren|beheer cookies|=instellingen|=opslaan|=voorkeuren|=beheren|=aanpassen|=begrepen|=prima",
-    "akzeptieren|akzeptiere|zustimmen|zustimme|einverstanden|ablehnen|erlauben|zulassen|notwendige|erforderliche|auswahl speichern|einstellungen speichern|auswahl bestatigen|cookie einstellungen|einstellungen verwalten|=verstanden|=speichern|=einstellungen",
-    "accepter|accepte|autoriser|refuser|necessaires|enregistrer mes choix|enregistrer et fermer|confirmer mes choix|parametrer|parametrer les cookies|personnaliser|gerer les cookies|gerer mes choix|=parametres|=enregistrer|=compris",
-    "aceptar|acepto|aceitar|aceito|rechazar|rejeitar|recusar|permitir|denegar|necesarias|necessarios|guardar preferencias|confirmar mis preferencias|configurar cookies|configuracion de cookies|=configurar|=personalizar|=guardar|=entendido|=gerir",
-    "accetta|accetto|accettare|rifiuta|rifiuto|consenti|necessari|salva preferenze|salva le mie preferenze|personalizza|gestisci|=nega|=salva|=impostazioni|=ho capito",
-    "accepterer|godkend|tillad|afvis|nodvendige|acceptera|godkann|tillat|avvisa|neka|nodvandiga|godta|godkjenn|avvis|hyvaksy|salli|hylkaa|valttamattomat|akceptuj|akceptuje|zgadzam|zezwol|odrzuc|niezbedne|prijmout|souhlasim|povolit|odmitnout|nezbytne|elfogad|elfogadom|elutasit|accepta|respinge|kabul|reddet|αποδοχη|αποδοχη ολων|απορριψη|принять|согласен|согласна|отклонить|同意|許可|拒否|接受|拒绝|拒絕|允许|동의|수락|거부"
-  ],
-  "consent_titles": [
-    "cookie|cookies|kakor|evasteet|evasteiden|informasjonskapsler|ciasteczka|ciasteczek|suti|sutik|cerez|cerezler|クッキー|쿠키|consent preferences|consent settings|privacy consent|toestemmingsbeheer|einwilligungseinstellungen"
-  ],
-  "consent_marks": [
-    "onetrust-consent-sdk|onetrust-banner-sdk|onetrust-pc-sdk|CybotCookiebotDialog|CookiebotWidget|didomi-host|didomi-popup|didomi-notice|usercentrics-root|usercentrics-cmp-ui|qc-cmp2-container|fc-consent-root|truste_box_overlay|truste_overlay|truste-consent-track|sp_message_container_*|sp_message_iframe_*|cmpwrapper|cmpbox|osano-cm-window|cky-consent-container|cky-modal|cmplz-cookiebanner|cmplz-cookiebanner-container|iubenda-cs-banner|tb-banner-wrapper|BorlabsCookieBox|axeptio_overlay|tarteaucitronRoot|klaro|cookiefirst-root|termly-code-snippet-support|cc-window|cc-main|cookie-law-info-bar|moove_gdpr_cookie_info_bar|moove_gdpr_cookie_modal|hs-eu-cookie-confirmation|hs-banner-parent|shopify-pc__banner|shopify-pc__prefs|ccc|sp-cc|govuk-cookie-banner|bbccookies|ytd-consent-bump-v2-lightbox|CXQnmb"
-  ],
-  "consent_hosts": [
-    "consent.google.*|consent.youtube.com|myprivacy.dpgmedia.nl|myprivacy.dpgmedia.be|*.privacy-mgmt.com|*.privacy-center.org|consentcdn.cookiebot.com|consent-pref.trustarc.com|consent.trustarc.com|app.usercentrics.eu|*.consensu.org"
-  ],
-  "consent_queries": ["consentUUID|consent_origin"],
   "tracking": [
     "utm_*|gclid|fbclid|msclkid|dclid|gbraid|wbraid|_ga|_gl|mc_eid"
   ],
-  "sizes": ["w|h|width|height|q|quality|dpr|fm|format|auto|fit|crop|v|ver"]
+  "sizes": ["w|h|width|height|q|quality|dpr|fm|format|auto|fit|crop|v|ver"],
+  "consent_words": [
+    "accept|accepting|agree|agreed|disagree|allow|allowed|reject|rejecting|decline|deny|refuse|consent|necessary|essential|manage|customise|customize|choose|configure|save|confirm|settings|preferences|options|ok|okay|got|understand",
+    "akkoord|accepteer|accepteren|toestaan|sta|weiger|weigeren|afwijzen|afwijs|noodzakelijke|noodzakelijk|beheer|beheren|aanpassen|instellen|instellingen|voorkeuren|opslaan|bewaren|bevestig|bevestigen|kiezen|begrepen|prima|toestemmen",
+    "akzeptieren|akzeptiere|zustimmen|zustimme|einverstanden|ablehnen|erlauben|zulassen|notwendige|notwendigen|erforderliche|erforderlichen|speichern|bestätigen|verwalten|anpassen|einstellungen|verstanden|auswählen",
+    "accepter|accepte|autoriser|refuser|refuse|nécessaires|enregistrer|confirmer|paramétrer|paramètres|personnaliser|gérer|choisir|compris|configurer|préférences",
+    "aceptar|acepto|aceitar|aceito|rechazar|rejeitar|recusar|permitir|denegar|necesarias|necessários|guardar|confirmar|configurar|personalizar|gestionar|gerir|entendido|entendi|preferencias|preferências|configuración|definições",
+    "accetta|accetto|accettare|rifiuta|rifiuto|consenti|nega|necessari|salva|conferma|personalizza|gestisci|impostazioni|preferenze|capito",
+    "acceptér|accepterer|godkend|tillad|afvis|nødvendige|acceptera|godkänn|tillåt|avvisa|neka|nödvändiga|godta|godkjenn|avvis|tilpas|anpassa|tilpass|indstillinger|inställningar|innstillinger|gem|spara|lagre|hyväksy|salli|hylkää|välttämättömät|asetukset|tallenna",
+    "akceptuj|akceptuję|zgadzam|zezwól|odrzuć|niezbędne|ustawienia|zapisz|přijmout|souhlasím|povolit|odmítnout|nezbytné|nastavení|uložit|elfogad|elfogadom|elutasít|beállítások|mentés|accepta|respinge|refuz|necesare|setări|salvează|kabul|reddet|gerekli|ayarlar|kaydet",
+    "αποδοχή|απόρριψη|ρυθμίσεις|принять|принимаю|согласен|согласна|отклонить|необходимые|настройки|сохранить|同意|同意する|同意します|すべて同意する|同意しない|許可|許可する|すべて許可|すべて許可する|拒否|拒否する|すべて拒否|すべて拒否する|すべて受け入れる|必須のみ|設定|接受|全部接受|接受全部|接受所有|拒绝|全部拒绝|拒绝全部|拒絕|全部拒絕|全部同意|仅必要|管理|동의|동의합니다|동의함|모두동의|수락|거부|허용|설정"
+  ],
+  "consent_fillers": [
+    "all|cookies|cookie|and|the|my|our|your|i|we|me|it|to|of|for|no|yes|not|do|non|only|just|use|using|optional|additional|selected|selection|choices|choice|other|others|continue|close|exit|without|with|thanks|let|on|off|as|is|proceed|required|functional|performance|analytics|analytical|statistics|marketing|advertising|tracking|purposes|described|data|please|now|this|that|preference|center|dialog|opens|more|view|show|privacy",
+    "alle|alles|cookies|en|de|het|mijn|onze|je|ik|we|ja|nee|niet|alleen|optionele|aanvullende|geselecteerde|selectie|keuzes|keuze|overige|doorgaan|verder|sluiten|zonder|te|met|bedankt|gaan|gebruik|van|andere|gegevens|voor|beschreven|doeleinden|stel|in|toe|af|ermee|eens|vereiste|functionele|analytische|statistieken|gegevensverwerking|opent|dialoogvenster|voorkeurencentrum|meer|zelf",
+    "alle|allen|cookies|und|die|der|das|den|meine|unsere|ich|wir|ja|nein|nicht|nur|optionale|ausgewählte|auswahl|weiter|fortfahren|schließen|ohne|zu|mit|ab|technisch|verwenden|verwendung|von|anderen|daten|für|beschriebenen|zwecke|mehr|optionen|bin",
+    "tout|tous|toutes|les|le|la|l|et|des|mes|mon|nos|je|j|nous|vous|oui|non|ne|pas|uniquement|seulement|cookies|optionnels|sélection|choix|continuer|fermer|sans|avec|ai|en|utilisation|autres|données|aux|fins|décrites|plus",
+    "todo|todos|todas|las|los|el|la|y|e|mis|mi|nuestras|no|sí|solo|sólo|só|cookies|opcionales|selección|seleccionadas|continuar|cerrar|fechar|sin|sem|con|com|uso|de|y|otros|datos|para|los|fines|descritos|más|mais|as|os|minhas|apenas|seleção|tudo",
+    "tutto|tutti|tutte|i|il|gli|le|e|ed|miei|mie|no|sì|solo|soltanto|cookie|opzionali|selezione|selezionati|continua|continuare|chiudi|senza|con|ho|uso|di|altri|dati|per|scopi|descritti|più",
+    "alle|alla|allt|kaikki|vain|kun|endast|bara|og|och|ja|mina|mine|valg|val|valda|valgte|cookies|fortsæt|fortsätt|fortsett|luk|stäng|lukk|uden|utan|uten|jag|jeg|evästeet|evästeiden|sulje",
+    "wszystkie|wszystko|tylko|i|moje|wybrane|pliki|cookie|cookies|dalej|przejdź|zamknij|bez|na|się|všechny|všechny|vše|pouze|jen|a|moje|vybrané|soubory|pokračovat|zavřít|az|összes|összeset|csak|a|sütik|sütiket|toate|doar|și|tümünü|tüm|sadece|çerezleri|çerezler|ve|et",
+    "όλων|όλα|μόνο|τα|και|все|всё|только|и|файлы|продолжить|закрыть|с|не|モーダル|모두|필수|만|쿠키|쿠키만|和|所有"
+  ],
+  "consent_titles": [
+    "cookie settings|cookie preferences|cookie preference|cookie consent|cookie policy|cookie notice|cookie choices|cookie declaration|cookie banner|cookie control|use cookies|uses cookies|using cookies|use of cookies|manage cookies|manage your cookies|accept cookies",
+    "cookie instellingen|cookieinstellingen|cookie voorkeuren|cookievoorkeuren|cookiebeleid|cookie beleid|cookieverklaring|cookiemelding|cookietoestemming|cookie toestemming|gebruikt cookies|gebruiken cookies|cookies gebruiken|gebruik van cookies|cookies beheren|cookies accepteren|cookies toestaan",
+    "cookie einstellungen|cookieeinstellungen|cookie richtlinie|cookie hinweis|cookiehinweis|cookie zustimmung|verwendet cookies|verwenden cookies|nutzt cookies|nutzen cookies|verwendung von cookies|cookies verwalten",
+    "utilise des cookies|utilisons des cookies|utilisation des cookies|utilisation de cookies|gestion des cookies|paramètres des cookies|paramètres de cookies|préférences de cookies|préférences en matière de cookies|politique de cookies|politique relative aux cookies",
+    "utiliza cookies|utilizamos cookies|usa cookies|usamos cookies|uso de cookies|política de cookies|configuración de cookies|preferencias de cookies|definições de cookies|preferências de cookies|utilizza cookie|utilizziamo cookie|utilizziamo i cookie|utilizza i cookie|usa i cookie|uso dei cookie|impostazioni cookie|impostazioni dei cookie|preferenze cookie|preferenze sui cookie|informativa sui cookie",
+    "bruger cookies|cookieindstillinger|cookiepolitik|använder cookies|cookieinställningar|bruker informasjonskapsler|bruker cookies|innstillinger for informasjonskapsler|käytämme evästeitä|evästeasetukset|używa plików cookie|używamy plików cookie|ustawienia plików cookie|používá soubory cookie|používáme soubory cookie|nastavení cookies|nastavení souborů cookie|sütiket használ|süti beállítások|folosește cookie|setări cookie|çerez ayarları|çerez politikası|cookie設定|クッキーの設定|쿠키 설정|cookie设置"
+  ],
+  "consent_platforms": [
+    "#onetrust-banner-sdk,#onetrust-pc-sdk => #onetrust-accept-btn-handler,#onetrust-reject-all-handler,#onetrust-pc-btn-handler,#accept-recommended-btn-handler,.save-preference-btn-handler,.ot-pc-refuse-all-handler",
+    "#CybotCookiebotDialog => [id^=CybotCookiebotDialogBodyButton],[id^=CybotCookiebotDialogBodyLevelButton]",
+    "#didomi-host => .didomi-components-button",
+    "#usercentrics-root,#usercentrics-cmp-ui => button[data-testid^=uc-],button[data-action-type],.uc-accept-button,.uc-deny-button,.uc-more-button,.uc-save-button",
+    "#qc-cmp2-container,.qc-cmp2-container => .qc-cmp2-summary-buttons,.qc-cmp2-footer",
+    ".fc-consent-root => button.fc-button",
+    "#truste-consent-track,#consent_blackbar => #truste-consent-button,#truste-consent-required,#truste-show-consent,[id^=truste-]",
+    "#cmpbox => .cmpboxbtn,.cmplink",
+    ".osano-cm-window => button.osano-cm-button",
+    ".cky-consent-container,.cky-modal => .cky-btn",
+    ".cmplz-cookiebanner => .cmplz-btn",
+    "#iubenda-cs-banner => .iubenda-cs-accept-btn,.iubenda-cs-reject-btn,.iubenda-cs-customize-btn",
+    "div.tb-banner-wrapper => tb-action-button",
+    "#BorlabsCookieBox => [data-cookie-accept],[data-cookie-accept-all],[data-cookie-refuse]",
+    "#axeptio_overlay => [id^=axeptio_btn_]",
+    "#tarteaucitronRoot => .tarteaucitronCTAButton,.tarteaucitronAllow,.tarteaucitronDeny",
+    "#klaro-cookie-notice,.klaro => button.cm-btn",
+    "[class^=cookiefirst-root],.cookiefirst-root => [data-cookiefirst-action]",
+    ".cc-window => .cc-btn",
+    "#cc-main => .cm__btn,.pm__btn",
+    "#cookie-law-info-bar => .cli_action_button,.cli-plugin-button",
+    "#moove_gdpr_cookie_info_bar,#moove_gdpr_cookie_modal => .mgbutton",
+    "#hs-eu-cookie-confirmation => #hs-eu-confirmation-button,#hs-eu-decline-button",
+    "#shopify-pc__banner => [id^=shopify-pc__banner__btn]",
+    "#ccc => .ccc-notify-button,.ccc-accept-button,.ccc-reject-button",
+    "#sp-cc => #sp-cc-accept,#sp-cc-rejectall-link,#sp-cc-customize",
+    ".govuk-cookie-banner => button.govuk-button",
+    "#bbccookies => #bbccookies-continue-button",
+    "ytd-consent-bump-v2-lightbox => .eom-button-row,.eom-buttons",
+    "#CXQnmb => #L2AGLb,#W0wltc,#VnjCcb"
+  ],
+  "consent_messages": [".message-container => button.message-button"],
+  "consent_queries": ["consentUUID|consent_origin"],
+  "consent_hosts": [
+    "consent.google.com|consent.google.nl|consent.google.be|consent.google.de|consent.google.fr|consent.google.es|consent.google.it|consent.google.pt|consent.google.pl|consent.google.at|consent.google.ch|consent.google.dk|consent.google.se|consent.google.no|consent.google.fi|consent.google.ie|consent.google.cz|consent.google.hu|consent.google.ro|consent.google.gr|consent.google.bg|consent.google.hr|consent.google.sk|consent.google.si|consent.google.lt|consent.google.lv|consent.google.ee|consent.google.lu|consent.google.ca|consent.google.co.uk|consent.google.co.jp|consent.google.co.in|consent.google.co.kr|consent.google.co.nz|consent.google.co.za|consent.google.com.au|consent.google.com.br|consent.google.com.mx|consent.google.com.tr|consent.google.com.ua|consent.google.com.ar|consent.google.com.sg|consent.google.com.hk",
+    "consent.youtube.com|myprivacy.dpgmedia.nl|myprivacy.dpgmedia.be|consentcdn.cookiebot.com|consent-pref.trustarc.com|consent.trustarc.com|app.usercentrics.eu|*.privacy-mgmt.com|*.privacy-center.org|*.consensu.org"
+  ]
 }

@@ -822,6 +822,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       // Another "Open" a row further on ends this row, wherever that one leads.
       const akin = blank(keys[LABEL]) ? others : alike(keys, true).filter(beside);
       const apart = (block) => !akin.some((other) => holds(block, other));
+      const consent = purpose === "Press" ? aboutConsent(el) : null;
       let levels = 0;
       let around = content(el, el);
       let item = null;
@@ -849,7 +850,6 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         // A cookie dialog means the same with half of its partners loaded, so
         // there the block that says something is enough.
         const box = closest(el, DIALOG);
-        const choice = aboutConsent(el);
         const inBox = (block) => box && block !== box && holds(box, block);
         for (let next = up(el), at = el; next && levels < 64 && apart(next); next = up(next)) {
           // The rest of the page has nothing to do with it any more.
@@ -857,7 +857,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
           const more = content(next, el);
           const enough =
             around.amount >= PLENTY || (around.amount && at !== el && overlay(at));
-          const ends = choice || (more.size > CARD && !inBox(at));
+          const ends = consent || (more.size > CARD && !inBox(at));
           if (enough && ends && !others.some(peer)) break;
           at = next;
           levels++;
@@ -925,24 +925,36 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       return found.length === 1 ? found[0] : null;
     }
 
-    // The choice itself, such as "Accept all" or "Alleen noodzakelijke". Not
-    // one that also signs in, pays or takes a subscription.
-    const choice = (text) =>
-      says(["consent_choices"], text) && !says(["sign_in", "pay", "order"], text);
-    // It has to be in the window of a known consent platform, or in a dialog
-    // whose own title is about cookies. What a dialog says further on decides
-    // nothing, and neither does a name on something around the whole page.
-    function consentPlace(el) {
-      if (guidePort !== undefined) return false;
+    // Nothing but a choice about cookies, such as "Accept all" or "Alleen
+    // noodzakelijke cookies". One other word can make it do something else.
+    function choice(text) {
+      const words = wordsOf(text, 1000);
+      const among = (name) => (word) => list(name).includes(word);
+      return (
+        words.some(among("consent_words")) &&
+        words.every((word) => among("consent_words")(word) || among("consent_fillers")(word))
+      );
+    }
+    // Where such a choice counts, as the box around it: a page or a frame that
+    // a consent platform serves, its window with one of its own buttons, or a
+    // dialog whose title is about the cookies of this site. What a dialog says
+    // further on decides nothing. Neither does a name on something around the
+    // whole page, or a name that anyone could give to anything.
+    function consentBox(el) {
+      if (guidePort !== undefined) return null;
       const { hostname, search } = new URL(doc.URL);
-      if (fits("consent_hosts", hostname)) return true;
+      if (fits("consent_hosts", hostname)) return closest(el, DIALOG) ?? body;
       const named = [...new URLSearchParams(search).keys()];
-      if (!top && named.some((name) => fits("consent_queries", name))) return true;
+      const message = !top && named.some((name) => fits("consent_queries", name));
+      const windows = mellowWords.consent_platforms
+        .concat(message ? mellowWords.consent_messages : [])
+        .map((line) => line.split(" => "));
       for (let e = el; e && !wider(e); e = up(e)) {
-        const marks = [part(e, "localName"), part(e, "id")].concat(
-          (part(e, "getAttribute", "class") || "").split(/\s+/),
-        );
-        if (marks.some((mark) => mark && fits("consent_marks", mark))) return true;
+        for (const [box, button] of windows) {
+          if (!part(e, "matches", box)) continue;
+          const own = closest(el, button);
+          if (own && own !== e && holds(e, own)) return e;
+        }
         if (!part(e, "matches", DIALOG)) continue;
         const heading = e.querySelector(HEADING);
         if (
@@ -950,17 +962,16 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
             says(["consent_titles"], tidy(name)),
           )
         )
-          return true;
+          return e;
       }
-      return false;
+      return null;
     }
     // Dialogs about cookies open at their own pace in each engine. The app
     // may wait longer for one of these than for an ordinary button.
     const aboutConsent = (el) =>
-      presses(el) &&
-      choice(labelOf(el)) &&
-      (!shown(el) || choice(shown(el))) &&
-      consentPlace(el);
+      presses(el) && choice(labelOf(el)) && (!shown(el) || choice(shown(el)))
+        ? consentBox(el)
+        : null;
     // What it says on the button, whatever its label says.
     const shown = (el) => (typed(el) ? "" : part(el, "textContent")?.trim() || "");
 
@@ -1124,8 +1135,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         );
       const consent =
         fits("consent_hosts", home.replace(/^https?:\/\//, "")) ||
-        (query ?? "").split("&").some((item) => fits("consent_queries", item.split("=")[0])) ||
-        fits("consent_marks", part(el, "id"));
+        (/^sp_message_iframe_\d+$/.test(part(el, "id")) &&
+          (query ?? "").split("&").some((item) => fits("consent_queries", item.split("=")[0])));
       if (asks && !consent) return "asks";
       if (!foreign)
         return inner?.querySelector?.("input[type=password],[autocomplete^=cc-]")

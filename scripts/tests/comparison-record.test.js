@@ -77,7 +77,7 @@ for (const risk of [
     (r) => [["section", {}, ["div", {}, r], ["div", {}, input({ type: "checkbox" }), go()]]],
     (r) => [["div", {}, ["form", {}, r], go()]],
     (r) => [["header", {}, input({ type: "search" }), ["a", { href: "/in" }, "Sign in"]], ["main", {}, r, ["p", {}, go()]]],
-    (r) => [r, ["div", { id: "onetrust-banner-sdk" }, "We use cookies", go({}, "Accept all")]],
+    (r) => [r, ["div", { id: "onetrust-banner-sdk" }, "We use cookies", go({ id: "onetrust-accept-btn-handler" }, "Accept all")]],
   ])
     add(...put(risk));
 for (const text of ["Pay € 12", "Place order", "Order", "Orders", "Bevestigen", "Zapłać", "Войти", "購入する", "Confirm", "Search", "Giriş yap"])
@@ -110,13 +110,30 @@ add(["button", { "#target": 1 }, ["svg", {}, ["path", { d: "M1 2h3" }]]], ["butt
 add(["form", { action: "/save" }, ["button", { value: "3", name: "n", "data-testid": "t", "#target": 1 }, "Save"]]);
 add(["div", { "#shadow": [["p", {}, "In here"], go({ "aria-expanded": "true" })] }, ["h1", {}, "Outside"]]);
 // Cookie choices, and what only looks like one.
-for (const text of ["Accept", "Alleen noodzakelijke cookies", "OK", "Ok then", "Place your order", "Log in", "Accept and pay", "同意する"])
+for (const text of ["Accept", "Alleen noodzakelijke cookies", "OK", "Ok then", "Place your order", "Accept and create account", "Accept and pay", "同意する", "Save my choices"])
   for (const around of [
-    { id: "didomi-host" }, { class: "a cky-consent-container b" }, { id: "sp_message_container_12" }, { role: "dialog", "aria-label": "Cookie settings" },
-    { role: "dialog", "aria-label": "Privacy" }, { class: "has-consent privacy" },
-  ]) add(["div", around, ["p", {}, "You agree to our privacy notice and cookies."], go({}, text)]);
-add(["div", { role: "dialog" }, ["h2", {}, "We use cookies"], go({}, "Accept")], ["div", { id: "cmpbox" }, ["main", {}, "Page", go({}, "Accept")]]);
-add(["ytd-consent-bump-v2-lightbox", {}, go({ "aria-label": "Accept" }, "Accept and pay")], ["ytd-consent-bump-v2-lightbox", {}, go({}, "Reject all")]);
+    { role: "dialog", "aria-label": "Cookie settings" }, { role: "dialog", "aria-label": "Privacy" }, { role: "dialog", "aria-label": "Chocolate chip cookies" },
+    { class: "has-consent privacy" }, { id: "ccc" }, { class: "cc-window" },
+  ]) add(["div", around, ["p", {}, "You agree to our privacy notice and cookies."], ["span", { class: "toggle on" }], ["i", { role: "switch", "aria-checked": "true" }], go({}, text)]);
+// Every platform with each of its buttons, and the button on its own.
+const made = (selector, ...children) => {
+  const attrs = {};
+  for (const [, name, value] of selector.matchAll(/\[([\w-]+)(?:\^?=([^\]]*))?\]/g)) attrs[name] = (value ?? "") + "1";
+  const plain = selector.replace(/\[[^\]]*\]/g, "");
+  const id = plain.match(/#([\w-]+)/)?.[1], name = plain.match(/\.([\w-]+)/)?.[1];
+  if (id) attrs.id = id;
+  if (name) attrs.class = "x " + name;
+  return [plain.match(/^[\w-]+/)?.[0] ?? "div", attrs, ...children];
+};
+const { consent_platforms: lines } = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../crates/compare/src/words.json"), "utf8"));
+for (const line of lines) {
+  const [boxes, buttons] = line.split(" => ").map((side) => side.split(","));
+  for (const box of boxes)
+    for (const button of buttons) add(made(box, "We use cookies", made(button, go({}, "Accept all"))), made(button, go({}, "Reject all")));
+}
+add(["div", { role: "dialog" }, ["h2", {}, "We use cookies"], go({}, "Accept")], ["div", { role: "dialog", "aria-label": "Cookie settings" }, ["main", {}, "Page", go({}, "Accept")]]);
+add(["ytd-consent-bump-v2-lightbox", {}, ["div", { class: "eom-buttons" }, go({ "aria-label": "Accept" }, "Accept and pay")]], ["ytd-consent-bump-v2-lightbox", {}, ["div", { class: "eom-buttons" }, go({}, "Reject all")]]);
+add(["div", { id: "usercentrics-root", "#shadow": [["p", {}, "We value your privacy"], ["input", { type: "checkbox", "#on": 1 }], go({ "data-testid": "uc-save-button" }, "Save settings")] }]);
 
 // Everything on the page that is selected.
 const row = (name, attrs, ...more) => ["tr", attrs, ["td", {}, name], ...more];
@@ -150,9 +167,9 @@ add(["div", {}, go({}, "Word ".repeat(40))], ["div", {}, go({}, "Continue with G
 for (const name of ["Recovery phrase", "Security answer", "Memorable word", "Passport number", "Clave", "Mother's maiden name", "Search for shoes", "Your message to Bob", "Phone number", "Number shown", "mat-input-3", "user_name"])
   add(["div", {}, input({ "aria-label": name, "#target": 1 })], ["div", {}, input({ id: name, "#target": 1 })]);
 
-for (const url of ["https://cookies.test/cmp?visit=1", "https://consent.youtube.com/m?a=1", "https://sp.a.test/index.html?consentUUID=1", "https://a.test/orders/1?page=2"])
+for (const url of ["https://cookies.test/cmp?visit=1", "https://consent.youtube.com/m?a=1", "https://sp.a.test/index.html?consentUUID=1", "https://consent.google.evil.test/", "https://consent.google.nl/m", "https://a.test/orders/1?page=2"])
   for (const top of [true, false])
-    pages.push({ url, top, children: [["div", {}, "Everything for your next trip", go({}, "Accept")]] });
+    pages.push({ url, top, children: [["div", { class: "message-container" }, "Everything for your next trip", go({ class: "message-button" }, "Accept")]] });
 
 function described() {
   return pages.map(({ url = "https://site.test/", top = true, children }) => {

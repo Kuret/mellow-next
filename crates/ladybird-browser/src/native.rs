@@ -263,11 +263,70 @@ fn sensitive(name: &str) -> bool {
 /// Signing in, paying, ordering or confirming.
 const RISKS: &[&str] = &["sign_in", "pay", "order", "confirm"];
 
-/// The choice itself, such as "Accept all". Not one that also signs in, pays
-/// or takes a subscription.
+/// Nothing but a choice about cookies, such as "Accept all". One other word
+/// can make it do something else.
 fn choice(text: &str) -> bool {
-    says(&["consent_choices"], text) && !says(&["sign_in", "pay", "order"], text)
+    let words = words_in(text, 1000);
+    words.iter().any(|word| listed("consent_words", word))
+        && words
+            .iter()
+            .all(|word| listed("consent_words", word) || listed("consent_fillers", word))
 }
+
+/// The windows of the consent platforms and the buttons in them, as the
+/// simple selectors that the other engines match.
+struct Window {
+    boxes: Vec<Simple>,
+    buttons: Vec<Simple>,
+}
+
+#[derive(Default)]
+struct Simple {
+    local: Option<String>,
+    id: Option<String>,
+    class: Option<String>,
+    /// A name, what it holds, and if that is only the start.
+    attribute: Option<(String, Option<String>, bool)>,
+}
+
+impl Simple {
+    /// `tag`, `#id`, `.class`, `[name]`, `[name=value]` and `[name^=value]`.
+    fn parse(text: &str) -> Self {
+        let mut simple = Self::default();
+        let (plain, attribute) = text.split_once('[').unwrap_or((text, ""));
+        if let Some(inside) = attribute.strip_suffix(']') {
+            simple.attribute = Some(match inside.split_once('=') {
+                Some((name, value)) => match name.strip_suffix('^') {
+                    Some(name) => (name.to_owned(), Some(value.to_owned()), true),
+                    None => (name.to_owned(), Some(value.to_owned()), false),
+                },
+                None => (inside.to_owned(), None, false),
+            });
+        }
+        let at = plain.find(['#', '.']).unwrap_or(plain.len());
+        let (local, name) = plain.split_at(at);
+        simple.local = (!local.is_empty()).then(|| local.to_owned());
+        simple.id = name.strip_prefix('#').map(str::to_owned);
+        simple.class = name.strip_prefix('.').map(str::to_owned);
+        simple
+    }
+}
+
+fn windows(name: &str) -> Vec<Window> {
+    let lists: HashMap<String, Vec<String>> = serde_json::from_str(LISTS).unwrap();
+    let all = |side: &str| side.split(',').map(Simple::parse).collect();
+    lists[name]
+        .iter()
+        .map(|line| line.split_once(" => ").unwrap())
+        .map(|(boxes, buttons)| Window {
+            boxes: all(boxes),
+            buttons: all(buttons),
+        })
+        .collect()
+}
+
+static PLATFORMS: LazyLock<Vec<Window>> = LazyLock::new(|| windows("consent_platforms"));
+static MESSAGES: LazyLock<Vec<Window>> = LazyLock::new(|| windows("consent_messages"));
 
 fn cut(text: &str, units: usize) -> String {
     let mut left = units;
@@ -1288,6 +1347,7 @@ impl Tree {
         const PLENTY: usize = 24;
         // Two lines of text or a small card. Anything longer is a page.
         const CARD: usize = 1000;
+        let consent = self.consents(page, top, i);
         let beside = |other: &usize| !self.within(*other, i) && !self.within(i, *other);
         let mut others = self.alike(page, keys, false);
         others.retain(beside);
@@ -1318,7 +1378,6 @@ impl Tree {
             // All of a dialog counts, and all of a card. Nothing marks a card,
             // so go on while what is around it still reads like one.
             let dialog = self.chain(i).find(|&at| self.dialog(at));
-            let choice = self.consents(page, top, i);
             let inside = |at: usize| dialog.is_some_and(|d| d != at && self.within(d, at));
             for (level, &at) in chain.iter().enumerate().take(limit + 1).skip(1) {
                 // The rest of the page has nothing to do with it any more.
@@ -1329,7 +1388,7 @@ impl Tree {
                 let last = chain[level - 1];
                 let enough =
                     around.amount >= PLENTY || around.amount > 0 && last != i && self.dialog(last);
-                let ends = choice || more.size() > CARD && !inside(last);
+                let ends = consent.is_some() || more.size() > CARD && !inside(last);
                 if enough && ends && !peer(levels, &around) {
                     break;
                 }
@@ -1373,7 +1432,7 @@ impl Tree {
         live: &Live,
         i: usize,
         want: &Context,
-        consent: bool,
+        consent: Option<usize>,
     ) -> bool {
         let (Some(block), Some(scope)) = (
             self.chain(i).nth(want.up.into()),
@@ -1387,14 +1446,14 @@ impl Tree {
         text == want.text
             && values == want.values
             && self.filled(page, live, i) == want.form
-            && (consent || self.chosen(live, i) == want.chosen)
+            && (consent.is_some() || self.chosen(live, i) == want.chosen)
             && (if loading {
                 here.amount >= 24
             } else {
                 pictures == want.pictures
             })
             && self.title(&self.order(), scope, i) == want.title
-            && (consent || self.place_in(page, top) == want.place)
+            && (consent.is_some() || self.place_in(page, top) == want.place)
     }
 
     /// Every control that could be the one the leading page named, and that
@@ -1403,7 +1462,10 @@ impl Tree {
         let mut found = self.alike(page, &want.keys, false);
         if let Some(context) = &want.context {
             found.retain(|&i| {
-                let consent = want.is(Target::CONSENT) && self.consents(page, top, i);
+                let consent = want
+                    .is(Target::CONSENT)
+                    .then(|| self.consents(page, top, i))
+                    .flatten();
                 self.surrounded(page, top, live, i, context, consent)
             });
         }
@@ -1559,14 +1621,50 @@ impl Tree {
         }
     }
 
-    /// A cookie choice, in the window of a known consent platform or in a
-    /// dialog whose own title is about cookies.
-    fn consents(&self, page: &Url, top: bool, i: usize) -> bool {
+    fn fits(&self, i: usize, any: &[Simple]) -> bool {
+        any.iter().any(|simple| {
+            let node = &self.nodes[i];
+            self.element(i)
+                && simple
+                    .local
+                    .as_ref()
+                    .is_none_or(|local| *local == node.local)
+                && simple.id.as_ref().is_none_or(|id| id == self.id(i))
+                && simple.class.as_ref().is_none_or(|class| {
+                    let all = self.attr(i, "class").unwrap_or_default();
+                    all.split_whitespace().any(|one| one == class)
+                })
+                && simple
+                    .attribute
+                    .as_ref()
+                    .is_none_or(|(name, value, starts)| {
+                        self.attr(i, name).is_some_and(|have| match value {
+                            Some(value) if *starts => have.starts_with(value),
+                            Some(value) => have == value,
+                            None => true,
+                        })
+                    })
+        })
+    }
+
+    /// The box around a cookie choice: a page that a consent platform serves,
+    /// its window with one of its own buttons, or a dialog whose title is
+    /// about the cookies of this site.
+    fn consents(&self, page: &Url, top: bool, i: usize) -> Option<usize> {
         let shown = self.face(i);
         if !self.presses(page, i) || !choice(&self.label(i)) || !shown.is_empty() && !choice(&shown)
         {
-            return false;
+            return None;
         }
+        if fits("consent_hosts", page.host_str().unwrap_or_default()) {
+            let body = || (0..self.nodes.len()).find(|&at| self.nodes[at].local == "body");
+            return self.chain(i).find(|&at| self.dialog(at)).or_else(body);
+        }
+        let message = !top
+            && page
+                .query_pairs()
+                .any(|(name, _)| fits("consent_queries", &name));
+        let messages = if message { &MESSAGES[..] } else { &[] };
         let first_heading = |at: usize| {
             let mut below = self.below(at);
             below.sort_unstable();
@@ -1575,22 +1673,18 @@ impl Tree {
                 .find(|&at| self.heading(at))
                 .map_or_else(String::new, |at| tidy(&self.text(at)))
         };
-        fits("consent_hosts", page.host_str().unwrap_or_default())
-            || !top
-                && page
-                    .query_pairs()
-                    .any(|(name, _)| fits("consent_queries", &name))
-            || self.chain(i).take_while(|&at| !self.wider(at)).any(|at| {
-                let class = self.attr(at, "class").unwrap_or_default();
-                [self.nodes[at].local.as_str(), self.id(at)]
-                    .into_iter()
-                    .chain(class.split_whitespace())
-                    .any(|mark| !mark.is_empty() && fits("consent_marks", mark))
-                    || self.dialog(at)
-                        && [self.name(at), first_heading(at)]
-                            .iter()
-                            .any(|name| says(&["consent_titles"], name))
-            })
+        self.chain(i).take_while(|&at| !self.wider(at)).find(|&at| {
+            PLATFORMS.iter().chain(messages).any(|window| {
+                self.fits(at, &window.boxes)
+                    && self
+                        .chain(i)
+                        .find(|&own| self.fits(own, &window.buttons))
+                        .is_some_and(|own| own != at && self.within(at, own))
+            }) || self.dialog(at)
+                && [self.name(at), first_heading(at)]
+                    .iter()
+                    .any(|name| says(&["consent_titles"], name))
+        })
     }
 
     fn bar(&self, i: usize) -> bool {
@@ -1633,13 +1727,17 @@ impl Tree {
                     || listed("paying_words", word.strip_suffix('s').unwrap_or(word))
             });
         let from = self.base(page).join(src.trim());
-        let consent = fits("consent_marks", self.id(i))
-            || from.as_ref().is_ok_and(|from| {
-                fits("consent_hosts", from.host_str().unwrap_or_default())
-                    || from
+        let message = self
+            .id(i)
+            .strip_prefix("sp_message_iframe_")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()));
+        let consent = from.as_ref().is_ok_and(|from| {
+            fits("consent_hosts", from.host_str().unwrap_or_default())
+                || message
+                    && from
                         .query_pairs()
                         .any(|(name, _)| fits("consent_queries", &name))
-            });
+        });
         if asks && !consent {
             return Some(Risk::Asks);
         }
@@ -1690,7 +1788,7 @@ impl Tree {
 
     fn guarded(&self, page: &Url, top: bool, live: &Live, i: usize) -> bool {
         let item = self.switched(i);
-        let consent = self.consents(page, top, item);
+        let consent = self.consents(page, top, item).is_some();
         let acts = self.presses(page, i);
         let link = self.leads(item).filter(|_| !acts);
         let risks = |text: &str| says(RISKS, text);
@@ -1839,7 +1937,7 @@ impl Tree {
                 Target::GUARD,
                 (acts || self.leads(item).is_some()) && self.guarded(page, top, live, i),
             ),
-            (Target::CONSENT, self.consents(page, top, i)),
+            (Target::CONSENT, self.consents(page, top, i).is_some()),
             (Target::SELECT, self.nodes[item].local == "select"),
             (
                 Target::LABELLED,
