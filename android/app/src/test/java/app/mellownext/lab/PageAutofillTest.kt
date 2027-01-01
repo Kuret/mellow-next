@@ -22,12 +22,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.mozilla.geckoview.GeckoView
 import org.robolectric.Robolectric
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAutofillManager
+import org.robolectric.shadows.ShadowViewGroup
 import org.robolectric.shadows.ShadowWebView
 
 @RunWith(BrowserTestRunner::class)
@@ -364,6 +366,80 @@ class PageAutofillTest {
     }
 
     @Test
+    fun webViewSeparatesSitesAndCancelsPendingRequests() = checkSites(Engine.Chromium)
+
+    @Test
+    @Config(shadows = [FakeGeckoForms::class])
+    fun geckoSeparatesSitesAndCancelsPendingRequests() = checkSites(Engine.Gecko)
+
+    private fun checkSites(engine: Engine) {
+        val window = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            Session.open(folder.newFolder().path, null).use { core ->
+                val tab = create(core, engine)
+                val forms = tab.forms
+                val activity = window.get()
+                val service =
+                    Shadow.extract<FormService>(
+                        activity.getSystemService(AutofillManager::class.java)
+                    )
+                val view =
+                    if (engine == Engine.Gecko) GeckoSurface(activity, forms)
+                    else ChromiumSurface(activity, forms)
+                val fake = Shadow.extract<SyntheticFields>(view)
+                activity.setContentView(view)
+                window.windowFocusChanged(true)
+                tab.access.attach(view) { it == fake.origin + "/login" }
+                tab.lifecycle(true, true)
+                fun load(host: String) {
+                    tab.started()
+                    fake.origin = "https://$host"
+                    tab.committed(fake.origin + "/login", true)
+                    tab.finished(true)
+                    checkPrivateForm(view)
+                    view.autofill(response)
+                    assertEquals(0, fake.fills)
+                    val offer = requireNotNull(forms.offer)
+                    assertEquals(fake.origin, offer.origin)
+                    assertTrue(forms.approve(offer))
+                    // An app-wide response has no request on this document.
+                    view.autofill(response)
+                    assertEquals(0, fake.fills)
+                    assertEquals(fake.origin, service.requestOrigin(view))
+                }
+                load("lake.example")
+                load("ridge.test")
+                assertEquals(1, service.cancellations)
+                forms.scope = {
+                    AutofillScope(
+                        "",
+                        2uL,
+                        PasswordPolicy(PasswordState.RESTRICTED, PasswordReason.SUBSET),
+                    )
+                }
+                view.autofill(response)
+                assertFalse(forms.approved)
+                assertNull(forms.offer)
+                checkPrivateForm(view)
+                assertEquals(2, service.cancellations)
+                assertEquals(0, fake.fills)
+                assertFalse(tab.edited)
+                forms.scope = { unconfigured }
+                assertTrue(forms.approve(requireNotNull(forms.offer)))
+                assertEquals("https://ridge.test", service.requestOrigin(view))
+                view.autofill(response)
+                view.autofill(response)
+                assertEquals(1, fake.fills)
+                assertTrue(tab.edited)
+                tab.destroy()
+                if (view is WebView) view.destroy()
+            }
+        } finally {
+            window.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun privateGeckoStartsWithoutAnAutofillDelegate() {
         val window = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
@@ -380,18 +456,44 @@ class PageAutofillTest {
 internal val unconfigured =
     AutofillScope("", 1uL, PasswordPolicy(PasswordState.ELIGIBLE, PasswordReason.UNCONFIGURED))
 
-// Chromium itself requires a device. These shadows stand in for the engine and
-// system service at the Android SDK boundary, never for the app's gate.
+// The shadows supply synthetic engine metadata. This tests the Android surfaces
+// and structure writer, without claiming native engines report real sites correctly.
+interface SyntheticFields {
+    var origin: String
+    var fills: Int
+
+    fun write(structure: ViewStructure) {
+        structure.setChildCount(1)
+        structure.newChild(0).setWebDomain(origin)
+    }
+}
+
 @Implements(WebView::class)
-class FakeFormEngine : ShadowWebView() {
+class FakeFormEngine : ShadowWebView(), SyntheticFields {
+    override var origin = "https://lake.example"
+    override var fills = 0
     var structures = 0
-    var fills = 0
 
     @Implementation
     fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
         structures++
-        structure.setChildCount(1)
-        structure.newChild(0).setWebDomain("lake.example")
+        write(structure)
+    }
+
+    @Implementation
+    fun autofill(values: SparseArray<AutofillValue>) {
+        fills++
+    }
+}
+
+@Implements(GeckoView::class, isInAndroidSdk = false)
+class FakeGeckoForms : ShadowViewGroup(), SyntheticFields {
+    override var origin = ""
+    override var fills = 0
+
+    @Implementation
+    fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
+        write(structure)
     }
 
     @Implementation
@@ -403,6 +505,13 @@ class FakeFormEngine : ShadowWebView() {
 @Implements(AutofillManager::class)
 class FormService : ShadowAutofillManager() {
     var cancellations = 0
+
+    fun requestOrigin(view: View): String {
+        val structure = captureForm(view)
+        assertEquals(1, structure.childCount)
+        val field = structure.getChildAt(0)
+        return "${field.webScheme}://${field.webDomain}"
+    }
 
     @Implementation
     fun cancel() {
