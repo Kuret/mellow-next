@@ -132,38 +132,90 @@ class ComparisonChannelTest {
         assertFalse(pipe.measure())
     }
 
+    private class Line {
+        val asked = mutableListOf<String>()
+    }
+
     @Test
-    fun onlyAFrameOfTheLivePageCanAnswerAQuestionAboutAFrame() {
+    fun aWebViewFrameIsTheOneThatHandedInTheWord() {
         val pipe = ComparisonChannel(object : ComparisonEvents {})
-        val page = Any()
-        val frame = Any()
-        val top = mutableListOf<String>()
-        val inner = mutableListOf<String>()
+        val page = Line()
+        val ad = Line()
+        val card = Line()
         val answers = mutableListOf<String>()
-        pipe.connect(page, top::add)
-        pipe.join(frame, inner::add)
-        val plain = """{"id":1,"purpose":"Press"}"""
-        assertTrue(pipe.inspect(plain, answers::add))
-        assertTrue(inner.isEmpty())
+        pipe.connect(page, page.asked::add)
+        pipe.join(ad, ad.asked::add)
+        pipe.join(card, card.asked::add)
+        fun ask(id: Int, frame: Int? = null): Boolean {
+            val path = frame?.let { ""","frame":[{"id":$it}]""" } ?: ""
+            return pipe.inspect("""{"id":$id,"purpose":"Press"$path}""", answers::add)
+        }
+        fun frame(id: Int, word: String) =
+            """{"id":$id,"frame":{"id":0},"hello":"$word"}"""
+        // The word can arrive before or after the answer that it belongs to.
+        for ((id, first) in listOf(1 to true, 2 to false)) {
+            assertTrue(ask(id))
+            if (first) pipe.receive(card, """{"hello":"w$id"}""")
+            pipe.receive(page, frame(id, "w$id"))
+            // Nobody else has the word, and the page can't name a frame itself.
+            pipe.receive(ad, """{"hello":"guess"}""")
+            pipe.receive(page, """{"hello":"w$id"}""")
+            if (!first) {
+                assertEquals(id - 1, answers.size)
+                pipe.receive(card, """{"hello":"w$id"}""")
+            }
+            assertEquals(2, JSONObject(answers.last()).getJSONObject("frame").getInt("id"))
+            assertFalse(JSONObject(answers.last()).has("hello"))
+        }
+        // The question goes to that frame alone, and only it can answer.
+        assertTrue(ask(3, 2))
+        assertTrue(ad.asked.isEmpty())
+        assertEquals(1, card.asked.size)
+        pipe.receive(ad, """{"id":3}""")
+        pipe.receive(page, """{"id":3}""")
+        assertEquals(2, answers.size)
+        pipe.receive(card, """{"id":3}""")
+        assertEquals(3, answers.size)
+        assertTrue(pipe.holds(3u))
+        // It leaves with its document.
+        pipe.disconnect(card)
+        assertFalse(pipe.holds(3u))
+        assertFalse(ask(4, 2))
+        assertTrue(pipe.holds(1u))
+    }
+
+    @Test
+    fun anAnswerCountsForThePageThatGaveItOnly() {
+        val pipe = ComparisonChannel(object : ComparisonEvents {})
+        val page = Line()
+        fun ask(id: Int, path: String = "") =
+            pipe.inspect("""{"id":$id,"purpose":"Press"$path}""") {}
+        pipe.connect(page, page.asked::add)
+        assertFalse(pipe.holds(1u))
+        assertTrue(ask(1))
         pipe.receive(page, """{"id":1}""")
-        val question = """{"id":2,"purpose":"Press","frame":[{"index":0}]}"""
-        assertTrue(pipe.inspect(question, answers::add))
-        assertEquals(listOf(question), inner)
-        pipe.receive(Any(), """{"id":2}""")
-        assertEquals(1, answers.size)
-        pipe.receive(frame, """{"id":2}""")
-        assertEquals(2, answers.size)
-        // A frame can't report the size of the page, and leaves with it.
-        assertTrue(pipe.measure())
-        val ticket = JSONObject(top.last()).getString("id")
-        pipe.receive(frame, """{"id":"$ticket","viewport":{"width":1,"height":1}}""")
-        assertNull(pipe.viewport)
-        pipe.disconnect(page)
-        pipe.connect(Any(), top::add)
-        assertTrue(pipe.inspect(question, answers::add))
-        pipe.receive(frame, """{"id":2}""")
-        assertEquals(1, inner.size)
-        assertEquals(2, answers.size)
+        assertTrue(pipe.holds(1u))
+        // A navigation that comes to nothing leaves the page in place.
+        pipe.leave()
+        assertFalse(pipe.holds(1u))
+        pipe.stay()
+        assertTrue(pipe.holds(1u))
+        // A change within the page does too. A new document doesn't, not
+        // even at the same address.
+        pipe.address("https://example.test/#a", true, true)
+        assertTrue(pipe.holds(1u))
+        pipe.address("https://example.test/", true, false)
+        assertFalse(pipe.holds(1u))
+        // GeckoView names its frames itself, and says when one moves on.
+        assertTrue(ask(2, ""","frame":[{"id":4}]"""))
+        pipe.receive(page, """{"id":2}""")
+        assertTrue(pipe.holds(2u))
+        pipe.receive(page, """{"moved":4}""")
+        assertFalse(pipe.holds(2u))
+        assertTrue(ask(3))
+        pipe.receive(page, """{"id":3}""")
+        pipe.connect(Line()) {}
+        assertFalse(pipe.holds(3u))
     }
 
     @Test
@@ -209,13 +261,17 @@ class ComparisonChannelTest {
             // The stores of Mellow Checks never hold an ordinary tab.
             refuse { make(test, pair = null) }
             make(test).destroy()
-            val live = ComparisonChannel(
-                object : ComparisonEvents {
-                    override fun refused() {
-                        refused++
+            var linked = false
+            val live =
+                ComparisonChannel(
+                    object : ComparisonEvents {
+                        override fun refused() {
+                            refused++
+                        }
+
+                        override fun followedLink() = linked
                     }
-                }
-            )
+                )
             val page = make(regular, pair = live)
             val engine = TestComparisonEngine()
             page.driver = engine
@@ -229,7 +285,11 @@ class ComparisonChannelTest {
             page.uploads.userGesture()
             assertNull(page.uploads.offer(false) { fail() })
             assertEquals(2, refused)
-            // A link that wants a tab of its own opens in the pane itself.
+            // A link that wants a tab of its own opens in the pane itself. A
+            // window that no link asked for doesn't.
+            page.openLink("https://example.test/form")
+            assertEquals(3, refused)
+            linked = true
             page.openLink("https://example.test/next")
             page.openLink("intent://example.test")
             assertEquals(listOf("https://example.test/next"), engine.loads)

@@ -147,7 +147,8 @@ internal class MobileComparison(
                 realign[i] = 0
                 fieldChoice = null
                 // The gesture belongs to the page that went away.
-                if (i == leader && !separate) outputs[i]?.cancel()
+                if (!separate) outputs[i]?.cancel()
+                if (i == leader && reason == null) apply(input.invalidate(i, true))
             }
             tell { input.address(i, url, get, sameDocument) }
         }
@@ -155,6 +156,8 @@ internal class MobileComparison(
         override fun proven() = tell { input.proven(i) }
 
         override fun loading(running: Boolean) = tell { input.loading(i, running) }
+
+        override fun followedLink() = !closed && (separate || input.followedLink(i))
     }
 
     fun canRetry(stopped: MobileTab): Boolean =
@@ -462,7 +465,12 @@ internal class MobileComparison(
             while (keys.size > MAX_KEYS) keys.remove(keys.keys.first())
             val down = event.action == KeyEvent.ACTION_DOWN
             val presses = enter || event.keyCode == KeyEvent.KEYCODE_SPACE
-            input.typed(i, ticket, enter && down, presses, down)
+            val paste =
+                event.keyCode == KeyEvent.KEYCODE_PASTE ||
+                    event.keyCode == KeyEvent.KEYCODE_V && event.isCtrlPressed
+            val letter = event.unicodeChar != 0 && !event.isCtrlPressed
+            val text = down && !enter && (paste || letter)
+            input.typed(i, ticket, enter && down, presses, down, text)
         }
 
     /** The on-screen keyboard talks to the leading page by itself. */
@@ -561,6 +569,12 @@ internal class MobileComparison(
 
     private fun perform(step: ComparisonStep, epoch: Long) {
         val i = step.pane
+        // Meant for a page that has since gone, or is about to go.
+        if (step.answer != 0u && !channel(i).holds(step.answer)) {
+            outputs[i]?.cancel()
+            apply(input.dropped(i, step.answer))
+            return
+        }
         when (step.action) {
             ComparisonAction.CANCEL -> outputs[i]?.cancel()
             ComparisonAction.INSPECT -> {

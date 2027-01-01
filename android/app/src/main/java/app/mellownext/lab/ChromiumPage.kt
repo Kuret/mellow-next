@@ -262,6 +262,7 @@ internal class ChromiumPage(
                 object : NavigationListener {
                     override fun onNavigationStarted(navigation: androidx.webkit.Navigation) {
                         if (!closed && !navigation.isSameDocument) {
+                            page.comparison?.leave()
                             requests.start(
                                 navigation,
                                 navigation.url,
@@ -276,6 +277,9 @@ internal class ChromiumPage(
 
                     override fun onNavigationCompleted(navigation: androidx.webkit.Navigation) {
                         if (closed) return
+                        // A download or an empty reply leaves the page in place.
+                        if (!navigation.isSameDocument && !navigation.didCommit())
+                            page.comparison?.stay()
                         val get = requests.finish(navigation, navigation.url)
                         if (navigation.didCommit()) {
                             locations.completed(

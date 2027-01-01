@@ -85,6 +85,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
                 return GeckoResult.fromValue(AllowOrDeny.DENY)
             }
             page.access.invalidate()
+            page.comparison?.leave()
             return GeckoResult.fromValue(AllowOrDeny.ALLOW)
         }
 
@@ -247,7 +248,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
                 "get" ->
                     if (page.failure == null)
                         navigation.verifiedGet(source)?.let { live ->
-                            page.committed(live, true)
+                            page.committed(live, true, proof = true)
                             page.named(live, name)
                             if (success) page.finished(true)
                         }

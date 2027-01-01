@@ -72,6 +72,7 @@ class ComparisonScreenTest {
                                             else
                                                 hit(
                                                     query.getString("at"),
+                                                    page = page.engine.ordinal,
                                                     flags = if (secret) 2 else 16,
                                                 )
                                         channel.receive(page, """{"id":$id,"result":$result}""")
@@ -428,7 +429,7 @@ class ComparisonScreenTest {
                                 channel.connect(page) { raw ->
                                     val query = JSONObject(raw)
                                     if (query.optString("purpose") != "Viewport") {
-                                        val result = hit(query.getString("at"))
+                                        val result = hit(query.getString("at"), page = page.engine.ordinal)
                                         channel.receive(
                                             page,
                                             """{"id":${query.getLong("id")},"result":$result}""",

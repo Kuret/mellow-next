@@ -42,7 +42,7 @@ private fun MobileComparison.notice(): String? {
         reason != null -> "Input stopped. Choose Link to continue."
         keptPrivate -> "This field is private. What you type stays in the $lead pane."
         refusal != null ->
-            "${engines[refusal!!.pane]} asked for a file, a permission or a dialog. A comparison doesn’t offer those."
+            "${engines[refusal!!.pane]} asked for a file, a permission, a dialog or a new window. A comparison doesn’t offer those."
         else -> null
     }
 }

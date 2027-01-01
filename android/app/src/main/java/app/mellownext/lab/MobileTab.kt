@@ -253,12 +253,19 @@ internal class MobileTab(
         comparison?.started()
     }
 
-    fun committed(value: String, share: Boolean, sameDocument: Boolean = false) {
+    /**
+     * `proof` repeats the address of the page that is already here, now that its request turned out
+     * to be a GET. Anything else is another document, even at the same address.
+     */
+    fun committed(
+        value: String,
+        share: Boolean,
+        sameDocument: Boolean = false,
+        proof: Boolean = false,
+    ) {
         if (!alive) return
         val dest = webAddress(value) ?: return
-        // Gecko reports the method of a request after its address.
-        val repeated = hasCommit && dest.url == url
-        val wasLocal = localResult
+        val proven = proof && hasCommit && dest.url == url && localResult && share
         if (!sameDocument) exitFullscreen()
         if (!sameDocument || dest.url != url) links.reset()
         val allowed =
@@ -278,8 +285,8 @@ internal class MobileTab(
         hasCommit = true
         localResult = !allowed
         comparison?.let {
-            if (repeated && wasLocal && allowed) it.proven()
-            else it.address(dest.url, allowed, sameDocument || repeated)
+            if (proven) it.proven()
+            else if (!proof) it.address(dest.url, allowed, sameDocument)
         }
         if (recovered) document.recoveredCommit(dest.url, allowed)
         else
@@ -336,7 +343,8 @@ internal class MobileTab(
     fun openLink(link: String) {
         if (comparison != null) {
             // There is no room for another tab. Each pane opens the link itself.
-            if (alive && visible) webAddress(link)?.let { driver?.go(it.url) }
+            if (alive && visible && comparison.opens()) webAddress(link)?.let { driver?.go(it.url) }
+            else comparison.refuse()
             return
         }
         if (

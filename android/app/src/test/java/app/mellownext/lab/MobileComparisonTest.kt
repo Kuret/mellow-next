@@ -43,6 +43,9 @@ class MobileComparisonTest {
             return true
         }
 
+        /** Every look at the page shows one more key. */
+        var beat = 0
+
         override fun cancel() {
             cancelCount++
         }
@@ -189,6 +192,103 @@ class MobileComparisonTest {
         pair.wait { native[0].loads.size > 1 }
         assertEquals("https://example.test/receipt", native[0].loads.last())
         assertNull(pair.reason)
+    }
+
+    @Test
+    fun aNewDocumentAtTheSameAddressIsAnotherDocument() = exercise { pair ->
+        val native = List(2) { TestComparisonEngine() }
+        pair.pages.forEachIndexed { i, page -> page.driver = native[i] }
+        pair.gesture(1, ComparisonAction.PRESS)
+        pair.gesture(1, ComparisonAction.RELEASE)
+        pair.settle()
+        // The leading page posts to its own address. WebView reports the
+        // commit before it says that a page started.
+        receivers.forEach { it.actions.clear() }
+        pair.pages[1].committed("https://example.test/", false)
+        pair.pages[1].started()
+        pair.pages[1].committed("https://example.test/", false)
+        pair.pages[1].finished(true)
+        pair.gesture(1, ComparisonAction.PRESS)
+        pair.gesture(1, ComparisonAction.RELEASE)
+        repeat(20) {
+            pair.settle()
+            Thread.sleep(16)
+            now += 16
+            pair.tick()
+        }
+        assertEquals(2, receivers[1].actions.size)
+        assertTrue(receivers[0].actions.isEmpty())
+        // Once the other pane is there too, it gets the same click.
+        pair.pages[0].started()
+        pair.pages[0].committed("https://example.test/", false)
+        pair.pages[0].finished(true)
+        pair.wait { receivers[0].actions.isNotEmpty() }
+        assertEquals(receivers[1].actions, receivers[0].actions)
+    }
+
+    @Test
+    fun aClickForAPageThatIsLeavingIsHeldBack() = exercise { pair ->
+        pair.gesture(1, ComparisonAction.PRESS)
+        pair.gesture(1, ComparisonAction.RELEASE)
+        pair.reply(1)
+        // The other pane has answered, and starts to load something else.
+        pair.pages[0].comparison!!.leave()
+        pair.reply(0)
+        assertTrue(receivers[0].actions.isEmpty())
+        assertEquals(ComparisonStanding.MISSED, pair.standings[0])
+        assertNull(pair.reason)
+    }
+
+    @Test
+    fun navigationDuringAHeldTouchLetsGoOfTheOldPage() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            for (i in listOf(1, 0)) {
+                native.forEach { it.touches.clear() }
+                // A stylus presses at once. A finger could still swipe.
+                touch(MotionEvent.ACTION_DOWN, 120f, 60f, stylus = true)
+                pair.settle()
+                assertEquals(
+                    "${pair.standings} ${pair.reason} $i",
+                    List(2) { listOf(MotionEvent.ACTION_DOWN) },
+                    native.map { page -> page.touches.map { it.first } },
+                )
+                pair.pages[i].started()
+                pair.pages[i].committed("https://example.test/next$i", true)
+                pair.pages[i].finished(true)
+                // Nothing comes up on the page that took its place.
+                assertEquals(MotionEvent.ACTION_CANCEL, native[i].touches.last().first)
+                touch(MotionEvent.ACTION_UP, 120f, 60f, stylus = true)
+                pair.settle()
+                assertTrue(native[i].touches.none { it.first == MotionEvent.ACTION_UP })
+                assertFalse(views.any { it.pressing })
+                assertNull(pair.reason)
+                pair.pages[1 - i].started()
+                pair.pages[1 - i].committed("https://example.test/next$i", true)
+                pair.pages[1 - i].finished(true)
+                pair.wait { !pair.ticking }
+            }
+            close()
+        }
+    }
+
+    @Test
+    fun onlyALinkOpensTheWindowThatAPageAsksFor() = exercise { pair ->
+        val native = List(2) { TestComparisonEngine() }
+        pair.pages.forEachIndexed { i, page ->
+            page.driver = native[i]
+            page.lifecycle(true, true)
+        }
+        // A form with a target of its own. Its address is no page to open.
+        pair.pages[1].openLink("https://example.test/order")
+        assertTrue(native.all { it.loads.isEmpty() })
+        assertEquals(1, pair.refusal!!.pane)
+        pair.gesture(1, ComparisonAction.PRESS)
+        pair.gesture(1, ComparisonAction.RELEASE)
+        pair.settle()
+        for (i in 0..1) pair.pages[i].openLink("https://example.test/more")
+        // Each press opens one window in its own pane.
+        for (i in 0..1) pair.pages[i].openLink("https://example.test/again")
+        assertTrue(native.all { it.loads == listOf("https://example.test/more") })
     }
 
     @Test
@@ -674,7 +774,9 @@ class MobileComparisonTest {
         val at =
             if (mapped == null) q.getJSONObject("at")
             else JSONObject().put("x", mapped.first).put("y", mapped.second)
-        val result = if (fail == null) hit(at.toString(), flags) else failed(fail)
+        val result =
+            if (fail == null) hit(at.toString(), flags, page = i, beat = ++receivers[i].beat)
+            else failed(fail)
         pages[i].comparison!!.receive(
             receivers[i],
             """{"id":${q.getLong("id")},"result":$result}""",
@@ -720,8 +822,9 @@ class MobileComparisonTest {
                 }
             }
 
-        fun touch(action: Int, x: Float, y: Float, i: Int = 1) {
+        fun touch(action: Int, x: Float, y: Float, i: Int = 1, stylus: Boolean = false) {
             val event = MotionEvent.obtain(1L, 5L, action, x, y, 0)
+            if (stylus) event.source = android.view.InputDevice.SOURCE_STYLUS
             try {
                 views[i].dispatchTouchEvent(event)
             } finally {

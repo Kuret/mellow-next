@@ -22,6 +22,9 @@ internal interface ComparisonEvents {
     fun proven() = Unit
 
     fun loading(running: Boolean) = Unit
+
+    /** The user just pressed a link, so a new window is not a form in disguise. */
+    fun followedLink() = false
 }
 
 /**
@@ -34,7 +37,24 @@ internal class ComparisonChannel(private val events: ComparisonEvents) {
     private var send: ((String) -> Unit)? = null
     // WebView gives each frame a connection of its own. GeckoView reaches
     // them through the connection of the page.
-    private val frames = mutableMapOf<Any, (String) -> Unit>()
+    private class Frame(val number: Int, val post: (String) -> Unit)
+
+    private val frames = mutableMapOf<Any, Frame>()
+    private var lastFrame = 0
+    // A word that the page sent through a frame element, and the connection
+    // that handed it in. Both can come first.
+    private val greetings = mutableMapOf<String, Any>()
+    private var waiting: Pair<String, JSONObject>? = null
+    // Which page gave an answer, and the frames on the way to it.
+    private class Path(val port: Any, val frames: List<Long>)
+
+    private val answers =
+        object : LinkedHashMap<Long, Path>() {
+            override fun removeEldestEntry(eldest: Map.Entry<Long, Path>) = size > 256
+        }
+    private val moved = mutableSetOf<Long>()
+    private var leaving = false
+    private var asked: Any? = null
     private var expected: Long? = null
     private var answer: ((String) -> Unit)? = null
     // Size checks must never replace a pending click or scroll query.
@@ -63,11 +83,35 @@ internal class ComparisonChannel(private val events: ComparisonEvents) {
     }
 
     fun join(frame: Any, post: (String) -> Unit) {
-        if (!closed && frames.size < MAX_FRAMES) frames[frame] = post
+        if (!closed && frames.size < MAX_FRAMES) frames[frame] = Frame(++lastFrame, post)
+    }
+
+    /** A navigation has started. It can replace the page at any moment. */
+    fun leave() {
+        leaving = true
+    }
+
+    fun stay() {
+        leaving = false
+    }
+
+    /** True once after the user pressed a link here. A page may then open it. */
+    fun opens() = !closed && events.followedLink()
+
+    /** True if every document on the way to this answer is still there. */
+    fun holds(answer: UInt): Boolean {
+        val path = answers[answer.toLong()] ?: return false
+        return !closed &&
+            !leaving &&
+            path.port === port &&
+            path.frames.none { it in moved } &&
+            (path.frames.isEmpty() ||
+                frames.isEmpty() ||
+                path.frames.all { number -> frames.values.any { it.number.toLong() == number } })
     }
 
     fun disconnect(owner: Any) {
-        frames.remove(owner)
+        if (frames.remove(owner) != null) greetings.values.removeAll { it === owner }
         if (port !== owner) return
         clear()
         if (!closed) events.changed()
@@ -85,7 +129,12 @@ internal class ComparisonChannel(private val events: ComparisonEvents) {
     }
 
     fun address(url: String, get: Boolean, sameDocument: Boolean) {
-        if (!sameDocument) layoutChanged()
+        leaving = false
+        if (!sameDocument) {
+            layoutChanged()
+            // Every answer so far was about the page before this one.
+            answers.clear()
+        }
         if (!closed) events.address(url, get, sameDocument)
     }
 
@@ -94,6 +143,7 @@ internal class ComparisonChannel(private val events: ComparisonEvents) {
     }
 
     fun finished() {
+        leaving = false
         if (!closed) events.loading(false)
     }
 
@@ -104,6 +154,8 @@ internal class ComparisonChannel(private val events: ComparisonEvents) {
     fun cancel() {
         expected = null
         answer = null
+        asked = null
+        waiting = null
     }
 
     private fun clear() {
@@ -113,6 +165,9 @@ internal class ComparisonChannel(private val events: ComparisonEvents) {
         port = null
         send = null
         frames.clear()
+        greetings.clear()
+        answers.clear()
+        moved.clear()
     }
 
     fun close() {
@@ -123,12 +178,21 @@ internal class ComparisonChannel(private val events: ComparisonEvents) {
     fun inspect(json: String, receive: (String) -> Unit): Boolean {
         val dispatch = send ?: return false
         val question = parse(json) ?: return false
-        expected = id(question) ?: return false
+        val ticket = id(question) ?: return false
+        val path = question.optJSONArray("frame")
+        val numbers = (0 until (path?.length() ?: 0)).map { path!!.getJSONObject(it).getLong("id") }
+        // Only the document that the last answer named gets this one.
+        val inner = numbers.lastOrNull()?.takeIf { frames.isNotEmpty() }
+        val frame =
+            inner?.let { number ->
+                frames.entries.firstOrNull { it.value.number.toLong() == number } ?: return false
+            }
+        expected = ticket
         answer = receive
-        // Only the frame that the question names gives an answer.
-        if ((question.optJSONArray("frame")?.length() ?: 0) > 0)
-            frames.values.toList().forEach { runCatching { it(json) } }
-        return runCatching { dispatch(json) }.onFailure { cancel() }.isSuccess
+        asked = frame?.key ?: port
+        answers[ticket] = Path(requireNotNull(port), numbers)
+        val send = frame?.value?.post ?: dispatch
+        return runCatching { send(json) }.onFailure { cancel() }.isSuccess
     }
 
     fun measure(): Boolean {
@@ -143,6 +207,17 @@ internal class ComparisonChannel(private val events: ComparisonEvents) {
     fun receive(owner: Any, json: String) {
         if (owner !== port && owner !in frames) return
         val reply = parse(json) ?: return
+        if (owner === port && reply.opt("moved") is Number) {
+            moved += reply.getLong("moved")
+            return
+        }
+        val word = reply.opt("hello") as? String
+        if (word != null && !reply.has("id")) {
+            if (owner === port || frames[owner] == null || greetings.size > 64) return
+            greetings[word] = owner
+            greet()
+            return
+        }
         val ticket = reply.opt("id")
         if (ticket is String) {
             if (owner !== port || ticket != sizeRequest) return
@@ -152,10 +227,26 @@ internal class ComparisonChannel(private val events: ComparisonEvents) {
             sizeRequest = null
             return
         }
+        if (owner !== asked || id(reply) != expected) return
+        if (word != null) {
+            reply.remove("hello")
+            waiting = word to reply
+            greet()
+        } else finish(json)
+    }
+
+    private fun finish(json: String) {
         val done = answer ?: return
-        if (id(reply) != expected) return
         cancel()
         done(json)
+    }
+
+    // The frame is whichever connection got the word through its element.
+    private fun greet() {
+        val (word, reply) = waiting ?: return
+        val frame = greetings.remove(word)?.let { frames[it] } ?: return
+        reply.getJSONObject("frame").put("id", frame.number)
+        finish(reply.toString())
     }
 
     private fun parse(json: String) =

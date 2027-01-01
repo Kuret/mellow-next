@@ -89,7 +89,7 @@ class GestureTrialTest {
                     // Pressed in GeckoView, released in Chromium.
                     val toggled = stages.lastOrNull() == GestureStage.Toggle && !sample
                     val state = if (toggled) if (i == 1) "[1,1]" else "[2,2]" else "[0,0]"
-                    val result = hit(at.toString(), state = state)
+                    val result = hit(at.toString(), state = state, page = i)
                     channel.receive(engine, """{"id":${question.getLong("id")},"result":$result}""")
                 }
                 ComparisonView(RuntimeEnvironment.getApplication(), pair, i, engine).apply {
