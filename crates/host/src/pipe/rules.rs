@@ -527,3 +527,91 @@ mod tests {
         Ok(std::fs::read_dir(path)?.next().is_none())
     }
 }
+
+/// After the first frame and on changes to rules_generation(), queue WebKitGTK
+/// compilation without waiting for the probe, the list manager or a helper.
+/// A foreground tab can always compile on demand if this optional work fails.
+#[cfg(target_os = "linux")]
+pub fn compile_webkit_ahead() -> Result<()> {
+    static WORK: Mutex<Option<SyncSender<()>>> = Mutex::new(None);
+    let mut slot = WORK.lock().unwrap();
+    if slot.is_none() {
+        let (send, recv) = mpsc::sync_channel(1);
+        thread::Builder::new()
+            .name("webkit-lists".into())
+            .spawn(move || {
+                // Linux sets niceness per thread. The compiler it starts inherits
+                // this value. The helper also yields to a foreground tab's lock.
+                let _ = rustix::process::nice(19);
+                for () in recv {
+                    if let Some(binary) = crate::webkit_helper()
+                        && let Ok(files) = webkit_rules()
+                    {
+                        let _ = compile_ahead(&binary, &files);
+                    }
+                }
+            })?;
+        *slot = Some(send);
+    }
+    // Multiple publications during one compile need only one follow-up.
+    if let Some(send) = slot.as_ref() {
+        let _ = send.try_send(());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn compile_ahead(binary: &Path, files: &WebKitRules) -> std::io::Result<bool> {
+    let status = Command::new(binary)
+        .env_clear()
+        .current_dir("/")
+        .env(mellow_surface::RULES_DIR, &files.dir)
+        .arg("--compile-ahead")
+        .args(&files.lists)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    Ok(status.success())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn webkit_warmup_uses_only_the_ordered_public_list_names() -> Result<()> {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let root = tempfile::tempdir()?;
+    let helper = root.path().join("mellow-webkit");
+    let files = WebKitRules {
+        dir: root.path().to_owned(),
+        base: "a".repeat(64),
+        library: root.path().join("library.json"),
+        lists: vec!["c".repeat(64), "b".repeat(64)],
+        _leases: vec![],
+    };
+    for code in [0, 7] {
+        let script = format!(
+            r#"#!/bin/sh
+if [ "$1" = --probe ]; then echo '{}'; exit 0; fi
+test -z "$DISPLAY$WAYLAND_DISPLAY$MELLOW_MODE$MELLOW_BLOCKING_LIBRARY" || exit 9
+if read -r line; then exit 10; fi
+printf '%s\n' "$@" > "$MELLOW_BLOCKING_DIR/args"
+echo {code} > "$MELLOW_BLOCKING_DIR/code"
+exit {code}
+"#,
+            mellow_surface::webkit_protocol()
+        );
+        fs::write(&helper, script)?;
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700))?;
+        assert!(crate::probe_webkit(&helper));
+        assert_eq!(compile_ahead(&helper, &files)?, code == 0);
+        assert_eq!(
+            fs::read_to_string(root.path().join("code"))?.trim(),
+            code.to_string()
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("args"))?,
+            format!("--compile-ahead\n{}\n", files.lists.join("\n"))
+        );
+    }
+    Ok(())
+}

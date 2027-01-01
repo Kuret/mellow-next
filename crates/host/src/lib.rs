@@ -7,6 +7,8 @@ pub mod guide;
 #[cfg(target_os = "linux")]
 pub mod optional;
 mod pipe;
+#[cfg(target_os = "linux")]
+pub use pipe::rules::compile_webkit_ahead;
 #[doc(hidden)]
 pub use pipe::rules::test_resources;
 pub use pipe::rules::{
