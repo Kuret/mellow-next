@@ -18,6 +18,7 @@ use std::{
 // starts. They are relative to the home that it shares with this helper.
 pub const LISTS: &str = "mellow-lists.txt";
 pub const OVERLAY: &str = "mellow-rules.txt";
+const SEEDS: usize = 256;
 const NOTHING: &[u8] = b"! Nothing is blocked.\n";
 
 /// The browser cannot run with the rules it was given.
@@ -171,19 +172,17 @@ impl Rules {
         self.update.overlay.enabled || self.update.overlay.sites.iter().any(|site| site.on)
     }
 
-    /// Ladybird compares whole hosts. These are known before any visit.
+    /// Ladybird compares whole hosts. These are known before any visit. Its
+    /// settings page slows down with thousands of them, so a longer list
+    /// leaves the rest to the first visit.
     pub fn seeds(&self) -> BTreeSet<String> {
-        self.update
-            .overlay
-            .sites
-            .iter()
-            .filter(|site| !site.on)
-            .flat_map(|site| {
-                let www = (!site.exact).then(|| format!("www.{}", site.host));
-                [Some(site.host.clone()), www]
-            })
-            .flatten()
+        let sites = || self.update.overlay.sites.iter().filter(|site| !site.on);
+        let wide = sites().filter(|site| !site.exact);
+        sites()
+            .map(|site| site.host.clone())
+            .chain(wide.map(|site| format!("www.{}", site.host)))
             .filter(|host| !self.active(host, None))
+            .take(SEEDS)
             .collect()
     }
 }

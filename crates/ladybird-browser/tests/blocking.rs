@@ -605,6 +605,62 @@ fn unusable_rules_open_no_page() -> Result<()> {
     Ok(())
 }
 
+/// The most that an owner can have: 2,000 sites and 48 KiB of rules.
+fn full(sites: usize) -> Overlay {
+    let line = "||tracker.advertising-network.example^$third-party,domain=news.example\n";
+    let mut rules = line.repeat(48 * 1024 / line.len());
+    rules.replace_range(..line.len(), "||ads.localhost^\n###banner\n");
+    Overlay {
+        sites: (0..sites)
+            .map(|n| SiteRule {
+                host: format!("afdeling-{n:04}.regionale-nieuwssite.example"),
+                exact: false,
+                on: false,
+            })
+            .collect(),
+        rules,
+        ..Default::default()
+    }
+}
+
+#[test]
+#[ignore = "requires a Ladybird runtime"]
+fn the_largest_settings_still_work() -> Result<()> {
+    let (site, folders) = (Site::start()?, Folders::new()?);
+    let base = folders.publish(b"||nothing.localhost^\n")?;
+    let mut helper = Helper::start(&folders, false)?;
+    let mut overlay = full(1999);
+    helper.rules(1, &base, overlay.clone())?;
+    helper.open(1, site.url("news", "/"), None)?;
+    helper.title(1, BLOCKED)?;
+    overlay.sites.push(off("news"));
+    let start = Instant::now();
+    helper.rules(2, &base, overlay)?;
+    helper.applied(1, 2)?;
+    println!("one switch among 2000: {} ms", start.elapsed().as_millis());
+    helper.web(1, W::Reload { fresh: false })?;
+    helper.title(1, OPEN)?;
+    helper.quit()?;
+
+    // More than that never leaves the host. A helper that gets it anyway
+    // stops before it opens a page.
+    site.clear();
+    let mut helper = Helper::start(&folders, false)?;
+    let update = RulesUpdate {
+        generation: 1,
+        base,
+        lists: Vec::new(),
+        overlay: full(2001),
+    };
+    assert!(P::Rules(update.clone()).write(&mut Vec::new()).is_err());
+    let update = serde_json::json!({"Rules": update}).to_string();
+    writeln!(helper.input.as_mut().context("input")?, "{update}")?;
+    let _ = helper.open(1, site.url("news", "/"), None);
+    helper.wait()?;
+    assert!(site.hits.lock().unwrap().is_empty());
+    Ok(())
+}
+
 /// Private memory of the helper and everything that it started.
 #[cfg(target_os = "linux")]
 fn memory(pid: u32) -> u64 {

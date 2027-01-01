@@ -19,8 +19,8 @@ const SETTINGS: &str = "document.addEventListener('WebUIMessage', ({detail}) => 
         customFilters: blocking.customFilters ?? ''
     };
 }), ladybird.sendMessage('refreshSettings'), 0";
-const HOSTS: usize = 256;
-const SEEDS: usize = 32;
+const NEW: usize = 32;
+const EACH: Duration = Duration::from_millis(50);
 
 fn switch(host: &str, on: bool) -> String {
     let data = json!({"site":host,"enabled":on});
@@ -630,7 +630,6 @@ impl Browser {
             .filter(|host| {
                 !self.rules.active(host, None) && !self.windows.values().any(|w| w.on(host))
             })
-            .take(HOSTS)
             .cloned()
             .collect::<BTreeSet<_>>();
         for window in self.windows.values() {
@@ -642,14 +641,13 @@ impl Browser {
                     .cloned(),
             );
         }
-        // Every change makes Ladybird read its lists again. Leave the rest
-        // of a long list to the first visit.
+        // Every change makes Ladybird read its lists again.
         let new = self
             .rules
             .seeds()
             .into_iter()
             .filter(|host| !now.contains(host));
-        targets.extend(new.take(SEEDS));
+        targets.extend(new.take(NEW));
         targets
     }
 
@@ -726,7 +724,8 @@ impl Browser {
             disabled_sites: targets,
             custom_filters,
         };
-        let deadline = Instant::now() + ipc::TIMEOUT;
+        // Ladybird reads its lists again for every single switch.
+        let deadline = Instant::now() + ipc::TIMEOUT + messages.len() as u32 * EACH;
         while self.switches(&page)? != expected {
             ensure!(Instant::now() < deadline, "settings");
             std::thread::sleep(Duration::from_millis(4));
