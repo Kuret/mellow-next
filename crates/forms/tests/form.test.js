@@ -1051,3 +1051,28 @@ test("submissions stay independent of form reports", () => {
   f.api.stop();
   assert.equal(f.handlers.length + f.time.timers.size, 0);
 });
+
+test("the button follows the focused field without forwarding its value or consuming form revisions", () => {
+  const pass = password();
+  const { doc } = action(pass);
+  const time = clock(doc), reports = [], boxes = [];
+  time.api.watch(r => reports.push(r), b => boxes.push(b));
+  const { revision, forms: [group] } = reports[0];
+  assert.deepEqual(boxes, [{ revision, field: group.focused, x: 10, y: 10,
+    width: 120, height: 24, view_width: 1000, view_height: 700 }]);
+  for (let i = 0; i < 10; i++) {
+    pass.rect.top += 1;
+    time.listeners.get("scroll")();
+    time.advance(300);
+  }
+  assert.equal(boxes.length, 11);
+  assert.equal(reports.length, 1);
+  assert.equal(boxes.at(-1).y, 20);
+  doc.active = null;
+  time.listeners.get("focusout")();
+  time.advance(300);
+  assert.equal(reports.at(-1).forms[0].focused, null);
+  assert.equal(boxes.length, 11);
+  time.api.stop();
+  assert.equal(pass.reads, 0);
+});

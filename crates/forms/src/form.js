@@ -613,16 +613,47 @@ function mellowForms(doc) {
     previous = undefined;
   }
 
-  function watch(callback) {
+  function watch(callback, fieldCallback) {
     disconnect?.();
+    let lastBox;
+    function position({ report, inputs }) {
+      if (typeof fieldCallback !== "function" || report.overflow) return;
+      const field = report.forms.find(f => f.focused)?.focused;
+      if (!field) {
+        lastBox = undefined;
+        return;
+      }
+      const rect = inputs.get(field).getBoundingClientRect();
+      const box = {
+        revision: report.revision, field,
+        x: Math.round(rect.left), y: Math.round(rect.top),
+        width: Math.round(rect.width), height: Math.round(rect.height),
+        view_width: Math.round(view.innerWidth), view_height: Math.round(view.innerHeight),
+      };
+      if (![box.width, box.height, box.view_width, box.view_height].every(n => n > 0 && n <= 16384) ||
+          !(Math.abs(box.x) <= 1048576 && Math.abs(box.y) <= 1048576)) return;
+      const key = JSON.stringify(box);
+      if (lastBox === key) return;
+      lastBox = key;
+      fieldCallback(box);
+    }
     // Past the budget a new watch answers once, like scan(), and observes
     // nothing. Otherwise a long sign-in in one document ends without a field.
-    if (reports >= 8) return void callback(snapshot().report);
+    if (reports >= 8) {
+      const current = snapshot();
+      callback(current.report);
+      position(current);
+      return;
+    }
     let timer, sent, closed = false;
     const events = ["focusin", "focusout", "visibilitychange", "resize", "scroll"];
     const observer = new view.MutationObserver(schedule);
+    const resize = typeof fieldCallback === "function" && view.ResizeObserver
+      ? new view.ResizeObserver(schedule) : null;
+    let observed;
     function close() {
       closed = true;
+      resize?.disconnect();
       observer.disconnect();
       for (const event of events) view.removeEventListener(event, schedule, true);
       if (timer !== undefined) view.clearTimeout(timer);
@@ -645,7 +676,16 @@ function mellowForms(doc) {
       publish();
     }
     function publish() {
-      const { report, roots } = snapshot();
+      const current = snapshot();
+      const { report, roots } = current;
+      if (resize) {
+        const input = current.inputs?.get(report.forms.find(f => f.focused)?.focused);
+        if (input !== observed) {
+          resize.disconnect();
+          if (input) resize.observe(input);
+          observed = input;
+        }
+      }
       observer.disconnect();
       for (const root of roots) observer.observe(root, {
         subtree: true, childList: true, characterData: true,
@@ -656,10 +696,12 @@ function mellowForms(doc) {
           "maxlength", "minlength", "pattern", "passwordrules", "href",
         ],
       });
-      if (sent === report.revision) return;
-      sent = report.revision;
-      if (++reports === 8) close();
-      callback(report);
+      if (sent !== report.revision) {
+        sent = report.revision;
+        if (++reports === 8) close();
+        callback(report);
+      }
+      position(current);
     }
     disconnect = close;
     for (const event of events) view.addEventListener(event, schedule, true);
