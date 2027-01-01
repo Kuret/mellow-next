@@ -379,6 +379,7 @@ class Gecko(unittest.TestCase):
             self.assertEqual(sum(p == "/blocked.js" for p, *_ in self.site.requests), 1)
             pipe.send({"DropSpace": 10})
             pipe.until("Closed")
+            pipe.send(rules(10, 6))
             for view, key in [(3, 10), (4, 99)]:
                 pipe.open(self.url + "?forbidden", view, key)
                 self.assertEqual(pipe.until("Failure", view=view)["code"], 226)

@@ -208,3 +208,61 @@ test("every authenticated startup interleaving releases exactly one first naviga
     }
   }
 });
+
+test("failed Space binding reports 226 before closing without a load", async () => {
+  const { source: profile } = require("./gecko-window.js");
+  const messages = [],
+    replies = [];
+  const child = {
+    addEventListener() {},
+    close() {
+      this.closed = true;
+    },
+  };
+  const receive = vm.runInNewContext(
+    profile + "\nprofileController(blocker, new Map(), null, null, spare)",
+    {
+      blocker: { installed: () => true },
+      spare: { take: async () => child, touch() {} },
+      socket: {
+        readyState: "open",
+        send: (data) => replies.push(Buffer.from(data)),
+      },
+      encode: new TextEncoder(),
+      closed: false,
+      inspectable: false,
+      nativeWayland: false,
+      textureHandshake: false,
+      guardTabs() {},
+      web: () => true,
+      quit: assert.fail,
+      logFailure() {},
+      Services: {
+        prefs: { setBoolPref() {} },
+        scriptloader: { loadSubScript() {} },
+      },
+      ChromeUtils: {
+        importESModule: () => ({
+          bindView(child, view) {
+            const handle = (msg) => messages.push(msg);
+            handle.ready = Promise.reject(new Error("space"));
+            view.ready(child, handle);
+          },
+        }),
+      },
+    },
+  );
+  const url = "https://example.test/first";
+  receive({ Open: { id: 5, space: 3, url } });
+  receive({ Send: { id: 5, command: { Web: { Load: url } } } });
+  await new Promise(setImmediate);
+  assert.deepEqual(messages, []);
+  assert.equal(child.closed, true);
+  assert.equal(replies.length, 2);
+  assert.equal(replies[0].readUInt32LE(0), 5);
+  assert.equal(replies[0].toString("ascii", 4, 8), "MLE1");
+  assert.deepEqual(JSON.parse(replies[0].subarray(12)), {
+    Failure: { url, code: 226 },
+  });
+  assert.equal(replies[1].readUInt32LE(4), 5);
+});

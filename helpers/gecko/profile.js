@@ -257,7 +257,12 @@ function profileController(blocker, owners, transfers, media, spare) {
         child,
       );
       if (!slot.receive) throw new Error("Browser surface did not start.");
-      await slot.receive.ready;
+      try {
+        await slot.receive.ready;
+      } catch (error) {
+        if (slots.has(id)) refuseRules(slot);
+        throw error;
+      }
       if (!slots.has(id)) return;
       slot.receive({ Input: { Resize: size } });
       slot.receive({ Web: { Load: url } });
