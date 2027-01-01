@@ -1429,7 +1429,10 @@ fn a_page_keeps_the_switch_of_its_own_space_behind_another_one() {
         let off = this.sidebar.space_id.clone();
         let on = this.core.create_space("On".into()).unwrap();
         let core = this.core.clone();
-        let refused = core.save_rules(off.clone(), "/mellow-tracker.gif".into());
+        // EasyList disables generic hiding on 127.0.0.1. A site-specific
+        // rule makes Chromium install a document script on the timer move.
+        let rules = "/mellow-tracker.gif\n127.0.0.1##.mellow-ad";
+        let refused = core.save_rules(off.clone(), rules.into());
         assert!(refused.unwrap().is_empty());
         core.set_space_filtering(off.clone(), Some(false)).unwrap();
         this.switch_space(on.clone(), cx);
