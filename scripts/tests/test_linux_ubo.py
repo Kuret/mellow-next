@@ -21,10 +21,10 @@ class LinuxLauncher(unittest.TestCase):
         )
         self.desktop.chmod(0o700)
 
-    def invoke(self, *args):
+    def invoke(self, *args, **inherited):
         return subprocess.run(
             [self.launch, *args],
-            env={"PATH": os.environ["PATH"]},
+            env={"PATH": os.environ["PATH"], **inherited},
             cwd=self.app.parent,
             capture_output=True,
             check=False,
@@ -59,6 +59,13 @@ class LinuxLauncher(unittest.TestCase):
             result = self.invoke(*flags, *args)
             result.check_returncode()
             self.assertEqual(result.stdout.splitlines(), ["", *args])
+
+    def test_a_helper_from_the_terminal_of_an_earlier_version_is_ignored(self):
+        # That version exported its own Chromium to everything it started.
+        old = {"MELLOW_CEF_OSR": "/old/cef/mellowcef", "MELLOW_CEF_UBO": "/old/cef-ubo/mellowcef"}
+        result = self.invoke("--data", "folder", **old)
+        result.check_returncode()
+        self.assertEqual(result.stdout.splitlines(), ["", "--data", "folder"])
 
     def test_webkit_is_optional_and_combines_with_the_former_chromium_option(self):
         helper = self.app / "webkit/mellow-webkit"
