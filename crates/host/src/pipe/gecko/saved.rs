@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 mod compatibility;
 
@@ -53,37 +54,52 @@ fn resources(binary: &Path) -> Result<PathBuf> {
     Ok(dir.to_path_buf())
 }
 
-fn verify(profile: &Path) -> Result<()> {
+fn verified_legacy_extension(profile: &Path) -> Result<bool> {
     let dir = profile.join("extensions");
     let Some(meta) = existing(&dir)? else {
-        return Ok(());
+        return Ok(false);
     };
     ensure!(meta.is_dir() && plain(&meta));
+    let mut legacy = false;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         ensure!(entry.file_name() == LEGACY_XPI);
         match digest(&entry.path())?.as_str() {
-            PIN | PREVIOUS => (),
+            PIN | PREVIOUS => legacy = true,
             _ => anyhow::bail!("Unexpected Gecko extension"),
         }
     }
-    Ok(())
+    Ok(legacy)
 }
 
-pub(in crate::pipe) struct Saved<'a>(&'a Path);
+pub(in crate::pipe) struct Saved<'a> {
+    pub(super) path: &'a Path,
+    legacy: bool,
+}
 impl<'a> Saved<'a> {
     pub(in crate::pipe) fn prepare(path: &'a Path, binary: &Path) -> Result<Self> {
         compatibility::check(path, binary)?;
-        verify(path).context("Could not verify the saved Gecko extensions.")?;
+        let legacy = verified_legacy_extension(path)
+            .context("Could not verify the saved Gecko extensions.")?;
         remove_session(path).context("Gecko could not clear its previous session.")?;
-        Ok(Self(path))
+        Ok(Self { path, legacy })
+    }
+
+    pub(super) fn configure(&self, command: &mut Command) {
+        // An in-place upgrade can keep Firefox's build ID and install path.
+        // Its startup cache then runs the old helper, which still requires
+        // the bundled XPI. Let Gecko rebuild that cache until it uninstalls
+        // the verified legacy add-on.
+        if self.legacy {
+            command.env("MOZ_PURGE_CACHES", "1");
+        }
     }
 }
 impl Drop for Saved<'_> {
     fn drop(&mut self) {
         // A crash or Windows sharing violation can interrupt removal. The
         // same check must succeed on the next launch before opening a page.
-        let _ = remove_session(self.0);
+        let _ = remove_session(self.path);
     }
 }
 
@@ -121,6 +137,43 @@ mod tests {
         assert!(Saved::prepare(data.path(), Path::new("firefox")).is_err());
         fs::rename(dir.join(LEGACY_XPI), dir.join("other.xpi")).unwrap();
         assert!(Saved::prepare(data.path(), Path::new("firefox")).is_err());
+    }
+
+    fn purges_cache(saved: &Saved<'_>) -> bool {
+        let mut command = Command::new("firefox");
+        saved.configure(&mut command);
+        command.get_envs().any(|(key, value)| {
+            key == "MOZ_PURGE_CACHES" && value == Some(std::ffi::OsStr::new("1"))
+        })
+    }
+
+    #[test]
+    fn only_a_legacy_profile_needs_fresh_startup_scripts() -> Result<()> {
+        let data = tempfile::tempdir()?;
+        let path = data.path();
+        let binary = Path::new("firefox");
+        assert!(!purges_cache(&Saved::prepare(path, binary)?));
+        fs::create_dir(path.join("extensions"))?;
+        assert!(!purges_cache(&Saved::prepare(path, binary)?));
+        assert!(purges_cache(&Saved { path, legacy: true }));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires MELLOW_GECKO_PRIOR from the previous package"]
+    fn rebuild_startup_cache_until_gecko_removes_the_verified_xpi() -> Result<()> {
+        let prior = PathBuf::from(std::env::var_os("MELLOW_GECKO_PRIOR").unwrap());
+        let data = tempfile::tempdir()?;
+        let path = data.path();
+        fs::create_dir(path.join("extensions"))?;
+        let xpi = path.join("extensions").join(LEGACY_XPI);
+        fs::copy(resources(&prior)?.join("mellow-ubo.xpi"), &xpi)?;
+        for _ in 0..2 {
+            assert!(purges_cache(&Saved::prepare(path, &prior)?));
+        }
+        fs::remove_file(xpi)?;
+        assert!(!purges_cache(&Saved::prepare(path, &prior)?));
+        Ok(())
     }
 
     #[test]

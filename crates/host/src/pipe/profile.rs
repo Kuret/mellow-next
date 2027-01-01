@@ -1456,7 +1456,7 @@ fn supervise(
             )
         })
         .transpose()?;
-    let _gecko = if matches!(backend, Backend::Gecko { .. }) {
+    let saved_gecko = if matches!(backend, Backend::Gecko { .. }) {
         lease
             .as_ref()
             .map(|l| gecko::Saved::prepare(l.path(), binary))
@@ -1513,7 +1513,7 @@ fn supervise(
                     gecko::Mode::Profile {
                         namespace: namespace.as_deref(),
                         capture: hub.can_capture,
-                        saved: lease.as_ref().map(|lease| lease.path()),
+                        saved: saved_gecko.as_ref(),
                         #[cfg(windows)]
                         graphics: (inspector && hub.can_capture).then_some(&hub.graphics),
                     },
