@@ -71,11 +71,18 @@ class CheckSelection(unittest.TestCase):
             "helpers/cef/Cargo.lock",
             "helpers/cef/experimental/macos.patch",
             "helpers/cef/experimental/check-macos.sh",
-            "crates/host/tests/web/chromium_stock.rs",
             "scripts/macos-cef.py",
         ]:
             with self.subTest(path=path):
                 self.assertEqual(ci.checks([path]), {"macos"})
+
+    def test_engine_sources_and_mobile(self):
+        for path in ["helpers/gecko/profile.js", "crates/host/tests/web/chromium_stock.rs",
+                     "crates/host/tests/web/comparison.rs"]:
+            self.assertLessEqual({"core", "windows", "macos"}, ci.checks([path]))
+            self.assertIn("desktop", ci.select([path])[1])
+        self.assertEqual(ci.checks(["android/app/src/main/java/Tab.kt"]), {"android"})
+        self.assertTrue(ci.select(["new-engine/adapter"])[2])
 
     def test_local_only(self):
         for path in [
