@@ -1,4 +1,5 @@
 //! Disposable Chromium and Gecko profiles, local origins and no personal data.
+mod support;
 use anyhow::{Context, Result, bail, ensure};
 use mellow_host::{Button, Host, Input, SiteData, Size, WebAction as A, WebEvent as E, browse};
 use std::{
@@ -78,6 +79,7 @@ mod video;
 mod webkit;
 
 fn installed(profile: &mut SiteData, url: String, size: Size) -> Result<Box<dyn Host>> {
+    support::seed();
     let chromium = mellow_host::chromium().context("Set MELLOW_CEF_OSR.")?;
     profile.open_chromium(&chromium, url, size)
 }
@@ -141,6 +143,7 @@ impl Site {
     }
 
     fn at_port(remote: String, port: u16) -> Result<Self> {
+        support::seed();
         let socket = TcpListener::bind(("127.0.0.1", port))?;
         socket.set_nonblocking(true)?;
         let origin = format!("http://{}", socket.local_addr()?);
@@ -565,6 +568,7 @@ impl Tab {
     }
 
     fn gecko_at(url: &str, size: Size) -> Result<Self> {
+        support::seed();
         let path = env::var("MELLOW_GECKO")?;
         Ok(Self {
             host: mellow_host::browse_gecko(path.into(), url.into(), size)?,
@@ -573,6 +577,7 @@ impl Tab {
     }
 
     fn at(url: &str, size: Size) -> Result<Self> {
+        support::seed();
         Ok(Self {
             host: browse(env::var("MELLOW_CEF_OSR")?.into(), url.into(), size, true)?,
             seen: Vec::new(),
@@ -1555,5 +1560,33 @@ fn check_wheel(
     tab.host.web(A::Text("Café".into()));
     tab.title("Typed")?;
     tab.paint(|f| f.pixels[128..132] == [0x6c, 0xab, 0x13, 0xff])?;
+    Ok(())
+}
+
+#[test]
+fn bare_test_binary_finds_the_shipped_rules() -> Result<()> {
+    const CHILD: &str = "MELLOW_BARE_WEB_TEST";
+    if env::var_os(CHILD).is_some() {
+        support::seed();
+        let (dir, library) = mellow_host::rules_paths(mellow_blocking::Target {
+            flavor: mellow_blocking::Flavor::Chromium,
+            mobile: false,
+        })?;
+        ensure!(
+            library.is_file()
+                && std::fs::read_dir(dir)?
+                    .flatten()
+                    .any(|e| e.path().extension().is_some_and(|s| s == "rules"))
+        );
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let binary = dir.path().join(format!("web{}", env::consts::EXE_SUFFIX));
+    std::fs::copy(env::current_exe()?, &binary)?;
+    let status = std::process::Command::new(binary)
+        .env(CHILD, "1")
+        .args(["--exact", "bare_test_binary_finds_the_shipped_rules"])
+        .status()?;
+    ensure!(status.success());
     Ok(())
 }

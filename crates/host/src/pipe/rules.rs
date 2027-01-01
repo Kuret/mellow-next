@@ -11,6 +11,15 @@ struct Installed {
     library: PathBuf,
 }
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
+static TEST_RESOURCES: OnceLock<PathBuf> = OnceLock::new();
+
+/// Supply the source tree's resources only from the integration test harness.
+/// A packaged installation or an explicit manager always takes precedence.
+#[doc(hidden)]
+pub fn test_resources(path: PathBuf) {
+    let _ = TEST_RESOURCES.set(path);
+}
+
 static ORDINARY: Mutex<String> = Mutex::new(String::new());
 
 /// Install once at shell startup. A supervisor obtains files on demand, so
@@ -66,7 +75,7 @@ pub fn refuse_webkit_rules(base: &str) {
 /// Return the shared directory and pinned library path for native WebKit.
 /// Call off the UI thread, as the first use of an engine can compile its lists.
 pub fn rules_paths(target: Target) -> Result<(PathBuf, PathBuf)> {
-    let installed = INSTALLED.get().context(UNAVAILABLE)?;
+    let installed = installation()?;
     let ready = installed.manager.current(target)?;
     Ok((
         ready.path.parent().context(UNAVAILABLE)?.to_owned(),
@@ -205,15 +214,27 @@ pub(super) fn obtain(target: Target, settings: &Settings) -> Result<Files> {
         }
         return Ok(files);
     }
+    managed(target, installation()?)
+}
+
+fn installation() -> Result<&'static Installed> {
     if let Some(installed) = INSTALLED.get() {
-        return managed(target, installed);
+        return Ok(installed);
     }
     // Standalone hosts (including the web tests) have no desktop session.
     // Share an offline seed manager for this process only. The temporary
     // store is locked until exit and reclaimed by the normal crash sweep.
     static SEED: OnceLock<(Installed, TemporaryHome)> = OnceLock::new();
     if SEED.get().is_none() {
-        let shipped = mellow_filters::shipped()?;
+        let shipped = mellow_filters::shipped().or_else(|error| {
+            TEST_RESOURCES
+                .get()
+                .map(|root| mellow_filters::Shipped {
+                    lists: root.join("lists"),
+                    library: root.join("ublock/library.json"),
+                })
+                .ok_or(error)
+        })?;
         let home = TemporaryHome::new("Rules")?;
         let manager = Manager::open_on_thread(home.path(), &shipped.lists)?;
         manager.network(true, false);
@@ -225,7 +246,7 @@ pub(super) fn obtain(target: Target, settings: &Settings) -> Result<Files> {
             home,
         ));
     }
-    managed(target, &SEED.get().context(UNAVAILABLE)?.0)
+    Ok(&SEED.get().context(UNAVAILABLE)?.0)
 }
 
 #[derive(Default)]

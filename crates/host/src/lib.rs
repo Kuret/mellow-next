@@ -7,6 +7,8 @@ pub mod guide;
 #[cfg(target_os = "linux")]
 pub mod optional;
 mod pipe;
+#[doc(hidden)]
+pub use pipe::rules::test_resources;
 pub use pipe::rules::{
     RulesFallback, WebKitRules, install_rules, refuse_webkit_rules, rules_generation, rules_paths,
     set_ordinary_rules, webkit_rules,

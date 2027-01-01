@@ -2,6 +2,7 @@
 //! ordinary engine functionality. Unknown results must never count as a pass.
 #![cfg(any(windows, target_os = "linux"))]
 
+mod support;
 use anyhow::{Context, Result, ensure};
 use mellow_host::{Host, RendererStatus, SiteData, Size, WebEvent};
 use mellow_probe::Probe;
@@ -38,6 +39,7 @@ async fn inspect(host: &dyn Host) -> Result<RendererStatus> {
 #[tokio::test]
 #[ignore = "requires packaged browser engines and native process restrictions"]
 async fn renderer_restrictions() -> Result<()> {
+    support::seed();
     let site = Probe::start().await?;
     let size = Size::new(720, 460);
     let mut failures = Vec::new();

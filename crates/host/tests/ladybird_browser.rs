@@ -1,6 +1,7 @@
 //! Disposable panes and regular Ladybird tabs with an isolated test site.
 #![cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
 
+mod support;
 use anyhow::{Result, ensure};
 use mellow_host::{
     Button, Edit, Host, Input, SiteData, Size, WebAction, WebEvent, browse_ladybird,
@@ -35,6 +36,7 @@ fn refuse_an_implicit_helper_or_a_privileged_address() -> Result<()> {
 #[test]
 #[cfg(target_os = "linux")]
 fn the_helper_gets_a_disposable_home_then_resize_rules_and_load() -> Result<()> {
+    support::seed();
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir()?;
     let helper = dir.path().join("helper");
@@ -180,6 +182,7 @@ struct Site {
 }
 
 fn serve(home: &'static str) -> Result<Site> {
+    support::seed();
     let server = TcpListener::bind("127.0.0.1:0")?;
     let url = format!("http://{}/", server.local_addr()?);
     server.set_nonblocking(true)?;
@@ -241,6 +244,7 @@ fn serve(home: &'static str) -> Result<Site> {
 }
 
 fn open(url: &str) -> Result<Box<dyn Host>> {
+    support::seed();
     let helper = PathBuf::from(std::env::var("MELLOW_LADYBIRD_BROWSER")?);
     let host = browse_ladybird(&helper, url, Size::new(640, 480))?;
     until(&*host, |e| titled(e, "Ready"))?;

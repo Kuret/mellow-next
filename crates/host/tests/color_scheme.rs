@@ -1,5 +1,6 @@
 //! Pages follow the light or dark preference that the shell reports. Every
 //! test starts real engines with disposable profiles and local pages.
+mod support;
 use anyhow::{Result, bail, ensure};
 use mellow_host::{
     ColorScheme::{self, Dark, Light},
@@ -44,6 +45,7 @@ const INNER: &str = r#"<!doctype html><script>
 const PLAIN: &str = "<!doctype html><title>Plain</title><p>Trail</p>";
 
 fn site() -> Result<String> {
+    support::seed();
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let origin = format!("http://{}", listener.local_addr()?);
     thread::spawn(move || {
@@ -277,6 +279,7 @@ fn starts_dark(open: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host
 }
 
 fn helper(name: &str) -> Result<PathBuf> {
+    support::seed();
     env::var_os(name)
         .map(PathBuf::from)
         .ok_or_else(|| anyhow::anyhow!("Set {name} to the built helper."))

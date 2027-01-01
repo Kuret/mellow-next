@@ -1,5 +1,6 @@
 //! Record the last working stage on intermittent cold starts. Each sample
 //! gets a separate helper process, including any sample after a timeout.
+mod support;
 use anyhow::{Context, Result, ensure};
 use mellow_host::{Host, OpeningStatus, SiteData, Size, WebEvent};
 use mellow_probe::Probe;
@@ -164,6 +165,7 @@ async fn gecko_starts() -> Result<()> {
 }
 
 async fn starts(engine: &str, launch: Launch) -> Result<()> {
+    support::seed();
     let n: usize = env::var("MELLOW_TEST_STARTS")
         .unwrap_or_else(|_| "2".into())
         .parse()?;
@@ -201,6 +203,7 @@ async fn starts(engine: &str, launch: Launch) -> Result<()> {
 #[tokio::test]
 #[ignore = "requires packaged Chromium and Gecko helpers"]
 async fn pair_starts() -> Result<()> {
+    support::seed();
     let site = Probe::start().await?;
     let mut profile = SiteData::default();
     let mut panes = vec![];
