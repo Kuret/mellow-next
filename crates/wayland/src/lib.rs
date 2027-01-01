@@ -363,6 +363,14 @@ mod tests {
         ensure!(frame(50).is_none(), "An idle client caused an image.");
         client.draw(0x77)?;
         ensure!(frame(3000).is_some_and(|f| f.pixels[0] == 0x77));
+        // A child's pixels can wait for its parent, which then has nothing
+        // of its own to add to its request for the next turn.
+        client.cover(0x3c)?;
+        let mut last = None;
+        while let Some(frame) = frame(200) {
+            last = Some(frame.pixels[0]);
+        }
+        ensure!(last == Some(0x3c), "The child's image was lost.");
         Ok(())
     }
 
@@ -375,6 +383,7 @@ mod tests {
             protocol::{
                 wl_buffer::WlBuffer, wl_callback::WlCallback, wl_compositor::WlCompositor,
                 wl_registry::WlRegistry, wl_shm, wl_shm::WlShm, wl_shm_pool::WlShmPool,
+                wl_subcompositor::WlSubcompositor, wl_subsurface::WlSubsurface,
                 wl_surface::WlSurface,
             },
         };
@@ -428,6 +437,8 @@ mod tests {
             }
         }
         delegate_noop!(State: ignore WlCompositor);
+        delegate_noop!(State: ignore WlSubcompositor);
+        delegate_noop!(State: ignore WlSubsurface);
         delegate_noop!(State: ignore WlSurface);
         delegate_noop!(State: ignore WlShm);
         delegate_noop!(State: ignore WlShmPool);
@@ -439,6 +450,8 @@ mod tests {
             queue: EventQueue<State>,
             state: State,
             shm: WlShm,
+            compositor: WlCompositor,
+            children: WlSubcompositor,
             surface: WlSurface,
             size: Size,
         }
@@ -451,6 +464,7 @@ mod tests {
                 let compositor: WlCompositor = globals.bind(&handle, 1..=4, ())?;
                 let shell: XdgWmBase = globals.bind(&handle, 1..=1, ())?;
                 let shm = globals.bind(&handle, 1..=1, ())?;
+                let children = globals.bind(&handle, 1..=1, ())?;
                 let surface = compositor.create_surface(&handle, ());
                 shell
                     .get_xdg_surface(&surface, &handle, ())
@@ -464,12 +478,34 @@ mod tests {
                     queue,
                     state,
                     shm,
+                    compositor,
+                    children,
                     surface,
                     size,
                 })
             }
 
             pub fn draw(&mut self, shade: u8) -> Result<()> {
+                self.fill(&self.surface, shade)?;
+                self.turn()
+            }
+
+            /// Put a synchronized child on top. Its image appears along with
+            /// the next commit of the window.
+            pub fn cover(&mut self, shade: u8) -> Result<()> {
+                let handle = self.queue.handle();
+                let child = self.compositor.create_surface(&handle, ());
+                self.children
+                    .get_subsurface(&child, &self.surface, &handle, ());
+                self.fill(&child, shade)?;
+                child.commit();
+                self.queue.flush()?;
+                // The display has long looked at the child by itself.
+                thread::sleep(Duration::from_millis(80));
+                self.turn()
+            }
+
+            fn fill(&self, surface: &WlSurface, shade: u8) -> Result<()> {
                 let (width, height) = self.size.pair();
                 let bytes = (width * height * 4) as usize;
                 let mut file = tempfile::tempfile()?;
@@ -480,9 +516,9 @@ mod tests {
                     .create_pool(file.as_fd(), bytes as i32, &handle, ());
                 let format = wl_shm::Format::Xrgb8888;
                 let buffer = pool.create_buffer(0, width, height, width * 4, format, &handle, ());
-                self.surface.attach(Some(&buffer), 0, 0);
-                self.surface.damage(0, 0, width, height);
-                self.turn()
+                surface.attach(Some(&buffer), 0, 0);
+                surface.damage(0, 0, width, height);
+                Ok(())
             }
 
             /// Ask for a frame callback and wait until it arrives.
