@@ -179,6 +179,17 @@ pub(super) struct Filtering {
 }
 
 impl Filtering {
+    pub fn next(&self) -> Option<rules::Snapshot> {
+        self.pages.next.clone()
+    }
+    pub fn document(&self, main: bool, url: &str) -> Option<(rules::Snapshot, String)> {
+        if main {
+            Some((self.pages.pending.as_ref()?.1.clone(), url.into()))
+        } else {
+            Some((self.pages.active.clone()?, self.top.clone()))
+        }
+    }
+
     pub fn install(&mut self, snapshot: rules::Snapshot) {
         self.pages.next = Some(snapshot);
     }
@@ -334,6 +345,7 @@ wrap_resource_handler! {
         fn response_headers(&self,response:Option<&mut Response>,length:Option<&mut i64>,_redirect:Option<&mut CefString>){
             if let Some(length)=length{*length=self.body.len() as i64;}
             if let Some(response)=response{
+                if self.mime.is_empty(){response.set_error(Errorcode::BLOCKED_BY_CLIENT);return}
                 response.set_status(200);
                 response.set_mime_type(Some(&CefString::from(self.mime.as_str())));
                 response.set_header_by_name(Some(&CefString::from("Access-Control-Allow-Origin")),Some(&CefString::from("*")),1);

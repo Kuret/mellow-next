@@ -14,6 +14,7 @@ pub(super) struct View {
     /// May answer questions about its controls.
     linked: Option<compare::Questions>,
     _answers: Option<Registration>,
+    documents: documents::Watch,
     closing: bool,
     muted: bool,
     hidden: bool,
@@ -100,6 +101,7 @@ impl View {
             .host()
             .context("CEF did not create a browser host.")?;
         host.set_focus(1);
+        let documents = documents::Watch::new(&browser, &host, state.clone(), &page)?;
         let (linked, _answers) = match linked && web {
             true => {
                 let (questions, answers) = compare::Questions::watch(state.clone(), &host);
@@ -127,6 +129,7 @@ impl View {
             inspectable,
             linked,
             _answers,
+            documents,
             closing: false,
             muted: false,
             hidden: false,
@@ -152,6 +155,7 @@ impl View {
             return;
         }
         self.flush_ime();
+        self.documents.expire(&self.state);
         self.state.report();
         self.state.expire_dialog();
         self.state.expire_download();

@@ -32,6 +32,8 @@ mod devtools;
 mod dialog;
 #[path = "display.rs"]
 mod display;
+#[path = "documents.rs"]
+mod documents;
 #[path = "download.rs"]
 mod download;
 #[path = "edits.rs"]
@@ -365,6 +367,11 @@ wrap_resource_request_handler! {
             }
             match self.state.check(request,&url,&self.origin){
                 Verdict::Allow=>{},
+                // CANCEL is ERR_ABORTED. XHR would see an abort rather than
+                // a network error, so fail it locally with ERR_BLOCKED_BY_CLIENT.
+                Verdict::Block if request.resource_type()==ResourceType::XHR=>{
+                    *self.replacement.lock().unwrap()=Some((String::new(),Vec::new()));
+                }
                 Verdict::Block | Verdict::Stop=>return ReturnValue::CANCEL,
                 Verdict::Rewrite(next)=>{
                     if !web_url(&next){return ReturnValue::CANCEL}
@@ -372,7 +379,7 @@ wrap_resource_request_handler! {
                 }
                 Verdict::Replace{mime,body}=>*self.replacement.lock().unwrap()=Some((mime,body)),
             }
-            ReturnValue::CONTINUE
+            documents::hold(&self.state,_browser,_callback,request)
         }
         fn resource_handler(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,_request:Option<&mut Request>)->Option<ResourceHandler>{
             filter::replacement(&self.replacement)

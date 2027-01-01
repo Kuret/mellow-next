@@ -80,8 +80,8 @@ pub(super) fn attach_frames(host: &BrowserHost, session: &str) {
         session,
         "Target.setAutoAttach",
         json!({
-            "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true,
-            "filter": [{"type": "iframe"}]
+            "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
+            "filter": [{"type": "iframe"}, {"type":"worker"}, {"exclude":true}]
         }),
     );
 }
