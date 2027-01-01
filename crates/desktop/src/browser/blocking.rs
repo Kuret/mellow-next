@@ -395,7 +395,7 @@ impl Browser {
         }
         let limits = page.map(|page| limits(page.engine));
         if self.preview.is_some() {
-            let mut detail = "Preview always blocks ads and trackers. Keep the page to change this for its site.".to_owned();
+            let mut detail = "Preview always blocks ads and trackers. Keep the page to change blocking for this site.".to_owned();
             if let Some(line) = limits {
                 detail.push('\n');
                 detail.push_str(&line);
@@ -424,7 +424,7 @@ impl Browser {
         if !shield.page.on && page.is_some_and(|page| page.engine == "Ladybird") {
             // Ladybird has one setting for every ordinary Space.
             lines.push(if self.on_in_another_space(&shield.url) {
-                "Ladybird still blocks on this site, because another Space has blocking on.".into()
+                "Ladybird still blocks ads and trackers on this site because another Space has blocking on.".into()
             } else {
                 "Ladybird still blocks requests from this site’s service workers.".into()
             });
