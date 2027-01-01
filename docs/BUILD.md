@@ -237,6 +237,8 @@ To exercise readback, add `--window-icd /path/to/lvp_icd.json --expect-readback`
 
 ### Desktop Gecko
 
+Gecko’s blocker is compiled to WebAssembly. Run `rustup target add wasm32-unknown-unknown` first.
+
 Run the [Gecko builder](../helpers/gecko/build.py) on Linux with Python 3.11+, Git, Node.js, make, GNU tar, curl and the [Mozilla build prerequisites](https://firefox-source-docs.mozilla.org/setup/linux_build.html). For Windows, install 7-Zip with `7z` on PATH. For a Mac target, install `7zz` or `7z` and `rsync`. The first run unpacks the source tree and runs Mozilla’s [artifact build](https://firefox-source-docs.mozilla.org/contributing/build/artifact_builds.html) with the matching native libraries. The build, caches and temporary source checkout stay under `target/gecko-build`. Use a filesystem with room for an expanded browser source tree.
 
 ```sh
@@ -436,7 +438,7 @@ The CEF helper is a DLL loaded by the matching bootstrap. Keep the manifest, lib
 **Cross-build Windows x64 on Linux** · Put LLVM-MinGW on PATH and install `jq`. Set `GPUI_SHADERS_DIR` to the directory containing the 16 release `.cso` files produced by `gpui_renderer_d3d11` on Windows with the pinned GPUI sources. The [cross-build script](../scripts/windows-cross.sh) verifies each compiled shader in the linked executable. It downloads the pinned Windows CEF distribution, checks its SHA-256, links the browser helper and packages it alongside Gecko. To use a cached archive, set `MELLOW_WINDOWS_CEF_ARCHIVE` to the Windows x64 minimal archive. Use `MELLOW_DIST` to choose the output directory.
 
 ```sh
-rustup target add x86_64-pc-windows-gnullvm
+rustup target add x86_64-pc-windows-gnullvm wasm32-unknown-unknown
 scripts/windows-cross.sh
 ```
 
@@ -518,7 +520,7 @@ MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
     target/dist/Mellow-Next-Windows.zip --proton /path/to/proton/files --scale 1.5
 ```
 
-**macOS** · Use macOS 14 or newer with Xcode, its command line tools, CMake, Ninja, Python 3.9 or newer and Rustup. For Gecko, install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11+, Node.js, rsync and 7-Zip. Build the private app with both engines by running
+**macOS** · Use macOS 14 or newer with Xcode, its command line tools, CMake, Ninja, Python 3.9 or newer and Rustup. For Gecko, install the [Mac build prerequisites](https://firefox-source-docs.mozilla.org/setup/macos_build.html), Python 3.11+, Node.js, rsync and 7-Zip, and run `rustup target add wasm32-unknown-unknown`. Build the private app with both engines by running
 
 ```sh
 MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh
@@ -599,7 +601,7 @@ On a Mac, also check the pointer and trackpad by hand. Verify that one click on 
 **Android** · On Linux or macOS use JDK 21, the Android SDK platform 37.2, build tools and NDK 29.0.14206865. Set `ANDROID_HOME` to the SDK root. Gradle generates the Kotlin bindings and packages the shared Rust core for each supported architecture.
 
 ```sh
-rustup target add aarch64-linux-android x86_64-linux-android
+rustup target add aarch64-linux-android x86_64-linux-android wasm32-unknown-unknown
 android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
