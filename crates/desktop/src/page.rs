@@ -535,11 +535,8 @@ impl Page {
             Ok(host) => (Some(host), None),
             Err(message) => (None, Some(message)),
         };
-        let ublock = engine == "Gecko"
-            || host.as_ref().map_or_else(
-                || !restricted && chromium.is_some_and(|chromium| chromium.ublock),
-                |host| host.has_ublock(),
-            );
+        // Stock Chromium has no extension. Gecko drops its own in WP6.
+        let ublock = engine == "Gecko";
         Self {
             preview: document.detached(),
             restricted,

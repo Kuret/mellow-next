@@ -696,8 +696,6 @@ impl Browser {
                     _ => "Use Space default",
                 };
                 let adapters = self.tab_engines();
-                let chromium_ublock = mellow_host::chromium()
-                    .is_some_and(|chromium| self.storage.uses_ublock(&chromium));
                 for name in ["Inherit", "Chromium", "Gecko", "WebKit", "Ladybird"] {
                     if name == "Ladybird" && !adapters.supports(name) && name != selected {
                         continue;
@@ -715,7 +713,7 @@ impl Browser {
                             && self.pages.get(id).is_some_and(|p| p.engine == name)
                         {
                             "In use"
-                        } else if name == "Gecko" || name == "Chromium" && chromium_ublock {
+                        } else if name == "Gecko" {
                             "uBlock Origin"
                         } else if name == "Ladybird" {
                             "Alpha"
