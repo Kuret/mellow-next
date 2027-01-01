@@ -390,6 +390,9 @@ impl Browser {
         } else if !shield.usual && !shield.page.on {
             lines.push("Blocking is off in this Space.".to_owned());
         }
+        if !shield.page.on && page.is_some_and(|page| page.engine == "Ladybird") {
+            lines.push("Ladybird still blocks requests from this site’s service workers.".into());
+        }
         if page.is_some_and(|page| page.blocking.fallback && page.failure.is_none()) {
             lines.push(
                 "This page uses the last rules that worked, because the newest ones didn’t load."
@@ -449,6 +452,14 @@ impl Browser {
             Some((None, false)) => "Follow (off)",
             None => "",
         }
+    }
+
+    pub(super) fn space_filter_header(&self) -> (String, String) {
+        let mut detail = "Follow uses the Block ads and trackers switch. A site that you turned on or off keeps its own setting.".to_owned();
+        if !self.core.is_isolated() && self.tab_engines().supports("Ladybird") {
+            detail.push_str(" In Ladybird, ordinary Spaces share blocking. If their settings differ, blocking stays on.");
+        }
+        ("Blocking in this Space".into(), detail)
     }
 
     pub(super) fn space_filter_items(&self) -> Vec<Entry> {

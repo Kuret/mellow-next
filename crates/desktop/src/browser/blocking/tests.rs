@@ -1355,7 +1355,7 @@ impl Lab {
 /// `MELLOW_CEF_OSR=… cargo test -p mellow-desktop --bin mellow-desktop \
 /// a_page_keeps -- --ignored`
 #[test]
-#[ignore = "requires the Chromium helper, and fails until the host keeps rules per Space"]
+#[ignore = "requires the Chromium helper; expected to fail until the Space keys of surface v33 (RulesFor, Open.space) reach SiteData"]
 fn a_page_keeps_the_switch_of_its_own_space_behind_another_one() {
     assert!(mellow_host::chromium().is_some(), "Set MELLOW_CEF_OSR.");
     let site = Site::start();

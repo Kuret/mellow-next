@@ -58,7 +58,7 @@ pub fn limits(engine: &str) -> String {
         );
     }
     if can.site_scope == SiteScope::ExactHost {
-        line.push_str(" After you turn blocking off, another part of the site may need a reload.");
+        line.push_str(" After you turn blocking off, other hosts of this site may need a reload.");
     }
     line
 }
@@ -287,7 +287,7 @@ mod tests {
         );
         assert_eq!(
             line("Ladybird"),
-            "Ladybird can’t run a list’s advanced page rules or count what it blocks. After you turn blocking off, another part of the site may need a reload."
+            "Ladybird can’t run a list’s advanced page rules or count what it blocks. After you turn blocking off, other hosts of this site may need a reload."
         );
     }
 }

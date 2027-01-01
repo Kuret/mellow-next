@@ -1648,10 +1648,7 @@ impl Browser {
             FilterGroup(group) => return self.group_header(group),
             FilterList(id) => return self.list_header(id),
             FilterSites => return self.site_list_header(),
-            SpaceFilter => (
-                "Blocking in this Space",
-                "Follow uses the setting for all Spaces. A site that you switched on or off keeps its own setting.",
-            ),
+            SpaceFilter => return self.space_filter_header(),
             CheckList(state) => return state.header(),
             NewList(offer, _) => return offer.header(),
             CookieLists => (
