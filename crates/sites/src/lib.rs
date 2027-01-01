@@ -42,6 +42,8 @@ impl Engine {
 /// one writer. Both locks are released by the OS after a browser crash.
 pub struct Lease {
     path: PathBuf,
+    /// Where a Space records which Chromium profile is its own.
+    choice: Option<(PathBuf, &'static str)>,
     _writer: File,
     _former: Option<File>,
     _generation: File,
@@ -49,6 +51,31 @@ pub struct Lease {
 impl Lease {
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Call this once a page has opened from the profile, and no earlier. A
+    /// start that fails must not decide which sign-ins a Space keeps.
+    pub fn opened_page(&self) -> Result<()> {
+        let Some((base, name)) = &self.choice else {
+            return Ok(());
+        };
+        let record = base.join(CHROMIUM_CHOICE);
+        if recorded_choice(&record)? == Some(name) {
+            return Ok(());
+        }
+        let next = record.with_extension("new");
+        match fs::remove_file(&next) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        let mut file = File::options().create_new(true).write(true).open(&next)?;
+        writeln!(file, "{name}")?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(next, record)?;
+        #[cfg(unix)]
+        File::open(base)?.sync_all()?;
+        Ok(())
     }
 }
 
@@ -152,14 +179,16 @@ impl Store {
         } else {
             None
         };
-        let path = base.join(if former.is_some() {
+        let name = if former.is_some() {
             chromium_profile(&base)?
         } else {
             name
-        });
+        };
+        let path = base.join(name);
         create_private(&path)?;
         Ok(Some(Lease {
             path,
+            choice: (engine == Engine::Chromium).then_some((base, name)),
             _writer: writer,
             _former: former,
             _generation: generation,
@@ -231,43 +260,33 @@ impl Store {
 /// in its own folder. A Space now has one Chromium profile. Never merge the
 /// two: the unused one stays as it is until `erase` removes the generation.
 const FORMER_CHROMIUM: &str = "chromium-ubo";
+/// Of two equally good profiles, the last one wins.
+const CHROMIUM_PROFILES: [&str; 2] = ["chromium", FORMER_CHROMIUM];
 const CHROMIUM_CHOICE: &str = "chromium.choice";
 
-/// The caller holds both writer locks. The first launch with both folders
-/// picks the one used last and records it, so a later clock change or a
-/// restored backup cannot move the Space to its other sign-ins.
+/// The caller holds both writer locks. A recorded choice stands as long as
+/// its folder does, so a later clock change, a restored backup or a while on
+/// an earlier build cannot move the Space to other sign-ins. A folder that
+/// can't be read is an error, never a reason to open the other one.
 fn chromium_profile(base: &Path) -> Result<&'static str> {
-    let names = [Engine::Chromium.directory(), FORMER_CHROMIUM];
-    let [current, former] = [
-        last_used(&base.join(names[0]))?,
-        last_used(&base.join(names[1]))?,
-    ];
-    let (Some(current), Some(former)) = (current, former) else {
-        return Ok(names[usize::from(former.is_some())]);
-    };
-    let record = base.join(CHROMIUM_CHOICE);
-    if let Some(name) = recorded_choice(&record)?
-        && let Some(name) = names.into_iter().find(|n| *n == name)
+    if let Some(name) = recorded_choice(&base.join(CHROMIUM_CHOICE))?
+        && last_used(&base.join(name))?.is_some()
     {
         return Ok(name);
     }
-    let name = names[usize::from(former >= current)];
-    let next = record.with_extension("new");
-    match fs::remove_file(&next) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
-        _ => {}
+    // Without a record, this is the first page since the engines merged or
+    // the chosen folder is gone. Take the one used last.
+    let mut best = None;
+    for name in CHROMIUM_PROFILES {
+        let path = base.join(name);
+        if let Some(last) = last_used(&path)? {
+            best = best.max(Some((last, name)));
+        }
     }
-    let mut file = File::options().create_new(true).write(true).open(&next)?;
-    writeln!(file, "{name}")?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(next, record)?;
-    #[cfg(unix)]
-    File::open(base)?.sync_all()?;
-    Ok(name)
+    Ok(best.map_or(CHROMIUM_PROFILES[0], |(_, name)| name))
 }
 
-fn recorded_choice(record: &Path) -> Result<Option<String>> {
+fn recorded_choice(record: &Path) -> Result<Option<&'static str>> {
     match fs::symlink_metadata(record) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         result => ensure!(result?.is_file(), "Invalid site data marker."),
@@ -276,7 +295,9 @@ fn recorded_choice(record: &Path) -> Result<Option<String>> {
     open_control(record, false)?
         .take(32)
         .read_to_string(&mut name)?;
-    Ok(Some(name.trim_end().into()))
+    Ok(CHROMIUM_PROFILES
+        .into_iter()
+        .find(|known| *known == name.trim_end()))
 }
 
 /// Chromium replaces these files on every run, at the latest when it quits.
@@ -496,30 +517,57 @@ mod tests {
         assert!(store.try_claim(Engine::Gecko).is_err());
         Ok(())
     }
-    /// A profile left by an earlier build, last used `age` seconds ago.
+    /// A profile of an earlier build in which a site left a cookie, last used
+    /// `age` seconds ago.
     fn previous(store: &Store, name: &str, age: u64) -> Result<PathBuf> {
+        let path = attempted(store, name, age)?;
+        let cookies = rusqlite::Connection::open(path.join("Default/Cookies"))?;
+        cookies.execute("DELETE FROM cookies", [])?;
+        cookies.execute("INSERT INTO cookies VALUES ('site.example')", [])?;
+        drop(cookies);
+        date(&path, age)?;
+        Ok(path)
+    }
+
+    /// The same, from a start that stopped before it opened a page. Chromium
+    /// has already created all of its databases by then.
+    fn attempted(store: &Store, name: &str, age: u64) -> Result<PathBuf> {
         let path = store.root().join(name);
         create_private(&path)?;
-        let stamp = SystemTime::now() - std::time::Duration::from_secs(age);
-        for file in ["Local State", "Cookies"] {
-            let mut file = File::create(path.join(file))?;
-            write!(file, "{name}")?;
-            file.set_modified(stamp)?;
-        }
-        let mut folder = File::options();
-        #[cfg(unix)]
-        folder.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
-            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x200_0000;
-            folder
-                .access_mode(FILE_WRITE_ATTRIBUTES)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
-        }
-        folder.open(&path)?.set_modified(stamp)?;
+        fs::create_dir_all(path.join("Default/WebStorage"))?;
+        fs::write(path.join("Local State"), name)?;
+        rusqlite::Connection::open(path.join("Default/Cookies"))?
+            .execute_batch("CREATE TABLE IF NOT EXISTS cookies (host_key TEXT)")?;
+        rusqlite::Connection::open(path.join("Default/WebStorage/QuotaManager"))?.execute_batch(
+            "CREATE TABLE IF NOT EXISTS buckets (storage_key TEXT);
+             INSERT INTO buckets VALUES ('chrome-extension://ublock/')",
+        )?;
+        date(&path, age)?;
         Ok(path)
+    }
+
+    fn date(profile: &Path, age: u64) -> Result<()> {
+        let stamp = SystemTime::now() - std::time::Duration::from_secs(age);
+        for path in [
+            profile.join("Local State"),
+            profile.join("Default"),
+            profile.to_owned(),
+        ] {
+            let mut options = File::options();
+            #[cfg(unix)]
+            options.read(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+                const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x200_0000;
+                options
+                    .access_mode(FILE_WRITE_ATTRIBUTES)
+                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+            }
+            options.open(path)?.set_modified(stamp)?;
+        }
+        Ok(())
     }
 
     #[test]
@@ -531,7 +579,11 @@ mod tests {
             for _ in 0..2 {
                 assert_eq!(store.claim(Engine::Chromium)?.path(), path);
             }
+            // Only a page that opened makes it this Space's profile for good.
             assert!(!store.root().join(CHROMIUM_CHOICE).exists());
+            store.claim(Engine::Chromium)?.opened_page()?;
+            let record = fs::read_to_string(store.root().join(CHROMIUM_CHOICE))?;
+            assert_eq!(record, format!("{name}\n"));
         }
         let store = Store::reserve(dir.path(), Uuid::new_v4())?;
         let fresh = store.claim(Engine::Chromium)?;
@@ -547,13 +599,18 @@ mod tests {
             let store = Store::reserve(dir.path(), Uuid::new_v4())?;
             let path = previous(&store, used, 60)?;
             let unused = previous(&store, other, 3600)?;
-            assert_eq!(store.claim(Engine::Chromium)?.path(), path);
+            fs::write(unused.join("note"), other)?;
+            date(&unused, 3600)?;
+            let lease = store.claim(Engine::Chromium)?;
+            assert_eq!(lease.path(), path);
+            lease.opened_page()?;
+            drop(lease);
             // A changed clock or a restored backup makes the other look newer.
             previous(&store, other, 0)?;
             let lease = store.claim(Engine::Chromium)?;
             assert_eq!(lease.path(), path);
-            assert_eq!(fs::read_to_string(path.join("Cookies"))?, used);
-            assert_eq!(fs::read_to_string(unused.join("Cookies"))?, other);
+            assert!(!path.join("note").exists());
+            assert_eq!(fs::read_to_string(unused.join("note"))?, other);
             assert!(store.erase().is_err());
             drop(lease);
             store.erase()?;
@@ -574,7 +631,9 @@ mod tests {
         let record = store.root().join(CHROMIUM_CHOICE);
         for damaged in ["", "../elsewhere\n", "gecko\n"] {
             fs::write(&record, damaged)?;
-            assert_eq!(store.claim(Engine::Chromium)?.path(), path);
+            let lease = store.claim(Engine::Chromium)?;
+            assert_eq!(lease.path(), path);
+            lease.opened_page()?;
             assert_eq!(fs::read_to_string(&record)?, "chromium-ubo\n");
         }
         fs::remove_file(&record)?;
@@ -583,9 +642,91 @@ mod tests {
         #[cfg(unix)]
         {
             fs::remove_dir(&record)?;
-            std::os::unix::fs::symlink(path.join("Cookies"), &record)?;
+            std::os::unix::fs::symlink(path.join("Local State"), &record)?;
             assert!(store.claim(Engine::Chromium).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn going_back_to_an_earlier_build_for_a_while_keeps_the_sign_ins() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for (only, other) in [(FORMER_CHROMIUM, "chromium"), ("chromium", FORMER_CHROMIUM)] {
+            let store = Store::reserve(dir.path(), Uuid::new_v4())?;
+            let path = previous(&store, only, 3600)?;
+            let lease = store.claim(Engine::Chromium)?;
+            assert_eq!(lease.path(), path);
+            lease.opened_page()?;
+            drop(lease);
+            // The earlier build opens its other engine in a folder of its own.
+            previous(&store, other, 0)?;
+            for _ in 0..2 {
+                let lease = store.claim(Engine::Chromium)?;
+                assert_eq!(lease.path(), path);
+                lease.opened_page()?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_crash_before_the_choice_is_recorded_leads_to_the_same_profile() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::reserve(dir.path(), Uuid::new_v4())?;
+        let path = previous(&store, FORMER_CHROMIUM, 60)?;
+        previous(&store, "chromium", 3600)?;
+        let record = store.root().join(CHROMIUM_CHOICE);
+        assert_eq!(store.claim(Engine::Chromium)?.path(), path);
+        assert!(!record.exists());
+        // The second crash came halfway through writing the record.
+        fs::write(record.with_extension("new"), "chrom")?;
+        let lease = store.claim(Engine::Chromium)?;
+        assert_eq!(lease.path(), path);
+        lease.opened_page()?;
+        assert_eq!(fs::read_to_string(&record)?, "chromium-ubo\n");
+        assert!(!record.with_extension("new").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_deleted_profile_gives_way_but_an_unreadable_one_is_an_error() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::reserve(dir.path(), Uuid::new_v4())?;
+        let chosen = previous(&store, FORMER_CHROMIUM, 60)?;
+        let other = previous(&store, "chromium", 3600)?;
+        store.claim(Engine::Chromium)?.opened_page()?;
+        // Something else is in its place. Opening the other would look like
+        // being signed out everywhere, without a word about why.
+        let aside = dir.path().join("aside");
+        fs::rename(&chosen, &aside)?;
+        fs::write(&chosen, "")?;
+        assert!(store.claim(Engine::Chromium).is_err());
+        fs::remove_file(&chosen)?;
+        fs::rename(&aside, &chosen)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let access = |mode| fs::set_permissions(&chosen, fs::Permissions::from_mode(mode));
+            access(0)?;
+            // The superuser can read it anyway.
+            if fs::read_dir(&chosen).is_err() {
+                assert!(store.claim(Engine::Chromium).is_err());
+            }
+            access(0o700)?;
+        }
+        assert_eq!(store.claim(Engine::Chromium)?.path(), chosen);
+        // An unusable spare can't stop the profile in use.
+        fs::rename(&other, &aside)?;
+        fs::write(&other, "")?;
+        assert_eq!(store.claim(Engine::Chromium)?.path(), chosen);
+        fs::remove_file(&other)?;
+        fs::rename(&aside, &other)?;
+        fs::remove_dir_all(&chosen)?;
+        let lease = store.claim(Engine::Chromium)?;
+        assert_eq!(lease.path(), other);
+        lease.opened_page()?;
+        let record = fs::read_to_string(store.root().join(CHROMIUM_CHOICE))?;
+        assert_eq!(record, "chromium\n");
         Ok(())
     }
 

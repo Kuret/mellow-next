@@ -387,6 +387,8 @@ pub(super) struct Hub {
     supervisor: std::sync::OnceLock<thread::Thread>,
     stop: AtomicBool,
     retired: AtomicBool,
+    /// A page was committed. Until then a start can still fail.
+    opened: AtomicBool,
     last_heartbeat: Mutex<Option<Instant>>,
     scheme: crate::scheme::Follower,
     routes: Mutex<BTreeMap<ViewId, Route>>,
@@ -920,6 +922,9 @@ impl Hub {
                     target.publish(texture.map(Surface::Texture));
                 }
                 Some(Packet::Event(event)) => {
+                    if matches!(event, WebEvent::Address { .. }) {
+                        self.opened.store(true, Ordering::Release);
+                    }
                     #[cfg(target_os = "linux")]
                     if let Some(output) = &target.output
                         && matches!(event, WebEvent::Address { .. })
@@ -1386,7 +1391,21 @@ fn supervise(
     let commands = thread::Builder::new()
         .name(format!("{label}-profiles-out"))
         .spawn(move || target.send(reader, input))?;
+    // Never stop a working page because its Space couldn't make a note. The
+    // next start then weighs the profiles again and finds this one in use.
+    let mut recorded = false;
+    let mut record = || {
+        if let Some(lease) = lease.as_ref().filter(|_| !recorded)
+            && hub.opened.load(Ordering::Acquire)
+        {
+            recorded = true;
+            if let Err(error) = lease.opened_page() {
+                eprintln!("Couldn’t record the {label} profile of this Space. {error:#}");
+            }
+        }
+    };
     while !hub.stop.load(Ordering::Acquire) {
+        record();
         // A stopped camera must never be left running behind a hung view.
         // Returning drops the supervised process tree even on a blocked pipe.
         ensure!(
@@ -1440,6 +1459,7 @@ fn supervise(
         }
         thread::park_timeout(Duration::from_millis(100));
     }
+    record();
     let grace = if lease.is_some() && !hub.capture.releasing() {
         SAVE_GRACE
     } else {
