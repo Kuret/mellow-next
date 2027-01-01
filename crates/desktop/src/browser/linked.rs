@@ -91,6 +91,10 @@ fn status(scene: &Comparison) -> String {
             _ => format!("Input stopped in {engine}."),
         };
     }
+    // "Gecko is" or "Gecko and Ladybird are".
+    let agree = |names: &str, one: &'static str, more: &'static str| {
+        if names.contains(" and ") { more } else { one }
+    };
     let missed = names(scene, |s| matches!(s, Standing::Missed(_)));
     let elsewhere = names(scene, |s| s == Standing::Elsewhere);
     let waiting = names(scene, |s| s == Standing::Waiting);
@@ -102,17 +106,22 @@ fn status(scene: &Comparison) -> String {
         format!("This field is private. What you type stays in the {leader} pane.")
     } else if let Some(pane) = scene.refused() {
         format!(
-            "{} asked for a file, permission or dialog. A comparison doesn’t offer those.",
+            "{} asked for a file, a permission or a dialog. A comparison doesn’t offer those.",
             scene.panes[pane].engine
         )
     } else if !missed.is_empty() && scene.mismatch_point().is_some() {
-        format!("No match in {missed} for the marked control. It rejoins at the next match.")
+        let rejoin = agree(&missed, "It rejoins", "They rejoin");
+        format!("No match in {missed} for the marked control. {rejoin} at the next match.")
     } else if !missed.is_empty() {
-        format!("{missed} missed the last action. It rejoins at the next match.")
+        let rejoin = agree(&missed, "It rejoins", "They rejoin");
+        format!("{missed} missed the last action. {rejoin} at the next match.")
     } else if !elsewhere.is_empty() {
-        format!("{elsewhere} shows a different page. It follows from the next page on.")
+        let show = agree(&elsewhere, "shows", "show");
+        let follow = agree(&elsewhere, "It follows", "They follow");
+        format!("{elsewhere} {show} a different page. {follow} from the next page on.")
     } else if !waiting.is_empty() {
-        format!("{waiting} is catching up.")
+        let are = agree(&waiting, "is", "are");
+        format!("{waiting} {are} catching up.")
     } else {
         format!("Use {leader} to control all panes.")
     }
@@ -600,9 +609,9 @@ impl Browser {
                         } else if scene.guide_only() {
                             "Use the pointer and navigation keys. Typing is disabled in Ladybird. Pause linked input to type in another pane."
                         } else if paused {
-                            "Choose an engine to lead. The others follow from its next page on."
+                            "Choose an engine to lead. The other panes follow from the next page on."
                         } else {
-                            "Clicks and typing run in every pane, with the accounts you’re signed in to. Passwords and payment details stay in one pane."
+                            "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. Passwords and payment details stay in the leading pane."
                         },
                     ),
             );
