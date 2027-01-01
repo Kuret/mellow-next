@@ -3,7 +3,10 @@
 mod pixels;
 pub use pixels::{FrameBand, PixelCounts, compare_pixels};
 
-use mellow_compare::{Action, Command, Gesture, Instruction, Key, Point, Reason, Replay, Reply};
+use mellow_compare::{
+    Action, Command, Course, Follow, Gesture, Instruction, Key, Link, Place, Point, Reason, Replay,
+    Reply, Typed,
+};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -86,6 +89,7 @@ pub struct ComparisonStep {
     pub dx: i16,
     pub dy: i16,
     pub question: Option<String>,
+    #[uniffi(default = 0)]
     pub ticket: u32,
 }
 
@@ -146,6 +150,22 @@ impl From<Instruction> for ComparisonStep {
     }
 }
 
+/// Load this address in the pane with a plain GET.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct ComparisonVisit {
+    pub pane: i32,
+    pub url: String,
+}
+
+/// Where a pane stands next to the one that leads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum ComparisonStanding {
+    Following,
+    Waiting,
+    Elsewhere,
+    Missed,
+}
+
 #[derive(Clone, uniffi::Record)]
 pub struct ComparisonPoint {
     pub x: f64,
@@ -159,18 +179,59 @@ pub struct ComparisonBatch {
     pub reason: Option<ComparisonPause>,
     pub mismatch_point: Option<ComparisonPoint>,
     pub steps: Vec<ComparisonStep>,
+    pub visits: Vec<ComparisonVisit>,
+    pub standings: Vec<ComparisonStanding>,
+    /// What was typed stayed in the leading pane.
+    pub kept_private: bool,
+}
+
+struct Pair {
+    replay: Replay,
+    follow: Follow,
+    ready: [bool; 2],
+}
+
+impl Pair {
+    fn standing(&self, pane: usize) -> ComparisonStanding {
+        use ComparisonStanding as S;
+        if pane == self.replay.leader() {
+            return S::Following;
+        }
+        match (self.follow.course(pane), self.replay.link(pane)) {
+            (Course::Elsewhere, _) => S::Elsewhere,
+            (Course::Underway, _) | (_, Link::Waiting) => S::Waiting,
+            (_, Link::Diverged(_)) => S::Missed,
+            (Course::Same, Link::Linked) => S::Following,
+        }
+    }
 }
 
 #[derive(uniffi::Object)]
 pub struct ComparisonInput {
     start: Instant,
-    replay: Mutex<Replay>,
+    pair: Mutex<Pair>,
 }
 
 impl ComparisonInput {
-    fn update(&self, f: impl FnOnce(&mut Replay, u64) -> Vec<Instruction>) -> ComparisonBatch {
-        let mut replay = self.replay.lock().unwrap();
-        let instructions = f(&mut replay, self.start.elapsed().as_millis() as u64);
+    fn update(&self, f: impl FnOnce(&mut Pair, u64) -> Vec<Instruction>) -> ComparisonBatch {
+        let mut pair = self.pair.lock().unwrap();
+        let now = self.start.elapsed().as_millis() as u64;
+        for pane in 0..2 {
+            let place = Place {
+                origin: pair.follow.origin(pane),
+                address: pair.follow.place(pane),
+                ready: pair.ready[pane],
+            };
+            pair.replay.place(pane, place);
+        }
+        let instructions = f(&mut pair, now);
+        let linked = pair.replay.stopped().is_none();
+        let visits = if linked {
+            pair.follow.tick(now)
+        } else {
+            Vec::new()
+        };
+        let replay = &pair.replay;
         ComparisonBatch {
             leader: replay.leader() as i32,
             problem: replay.stopped().map(|s| s.pane as i32),
@@ -180,22 +241,149 @@ impl ComparisonInput {
                 y: f64::from(at.y) / f64::from(u16::MAX),
             }),
             steps: instructions.into_iter().map(Into::into).collect(),
+            visits: visits
+                .into_iter()
+                .map(|visit| ComparisonVisit {
+                    pane: visit.pane as i32,
+                    url: visit.url,
+                })
+                .collect(),
+            standings: (0..2).map(|pane| pair.standing(pane)).collect(),
+            kept_private: linked && replay.kept_private(),
         }
     }
+}
+
+fn index(pane: i32) -> usize {
+    usize::try_from(pane).unwrap_or(usize::MAX)
 }
 
 #[uniffi::export]
 impl ComparisonInput {
     #[uniffi::constructor]
     pub fn new(gecko_leads: bool) -> Self {
+        let leader = gecko_leads as usize;
         Self {
             start: Instant::now(),
-            replay: Mutex::new(Replay::new(2, gecko_leads as usize).unwrap()),
+            pair: Mutex::new(Pair {
+                replay: Replay::new(2, leader).unwrap(),
+                follow: Follow::new(2, leader),
+                ready: [false; 2],
+            }),
         }
     }
 
+    /// A page reported its address. Only a plain GET can load it elsewhere.
+    pub fn address(
+        &self,
+        pane: i32,
+        url: String,
+        get: bool,
+        same_document: bool,
+    ) -> ComparisonBatch {
+        self.update(|pair, now| {
+            pair.follow
+                .address(now, index(pane), &url, get, same_document);
+            if same_document {
+                Vec::new()
+            } else {
+                pair.replay.invalidate(index(pane), Reason::Page)
+            }
+        })
+    }
+
+    /// The page at the last address turned out to be a plain GET.
+    pub fn proven(&self, pane: i32) -> ComparisonBatch {
+        self.update(|pair, now| {
+            pair.follow.proven(now, index(pane));
+            Vec::new()
+        })
+    }
+
+    /// The user did something in the leading pane that isn't a gesture,
+    /// such as Back or a word from the on-screen keyboard.
+    pub fn acted(&self) {
+        let now = self.start.elapsed().as_millis() as u64;
+        self.pair.lock().unwrap().follow.acted(now);
+    }
+
+    pub fn loading(&self, pane: i32, running: bool) -> ComparisonBatch {
+        self.update(|pair, _| {
+            pair.follow.loading(index(pane), running);
+            Vec::new()
+        })
+    }
+
+    /// The pane shows its page and can take input.
+    pub fn usable(&self, pane: i32, ready: bool) -> ComparisonBatch {
+        self.update(|pair, _| {
+            if let Some(slot) = pair.ready.get_mut(index(pane)) {
+                *slot = ready;
+            }
+            Vec::new()
+        })
+    }
+
+    /// A new page replaces this one. Forget where it was.
+    pub fn reopen(&self, pane: i32) -> ComparisonBatch {
+        self.update(|pair, _| {
+            if let Some(slot) = pair.ready.get_mut(index(pane)) {
+                *slot = false;
+                pair.follow.reset(index(pane));
+            }
+            pair.replay.invalidate(index(pane), Reason::Page)
+        })
+    }
+
+    /// Where a replacement can join. Never the result of a form.
+    pub fn joining(&self) -> Option<String> {
+        let pair = self.pair.lock().unwrap();
+        pair.follow.joining().map(str::to_owned)
+    }
+
+    /// Put a pane that rejoined at the same place on the page.
+    pub fn realign(&self, pane: i32) -> ComparisonBatch {
+        self.update(|pair, now| pair.replay.realign(now, index(pane)))
+    }
+
+    /// A key from a hardware keyboard. The app holds the event itself.
+    pub fn typed(
+        &self,
+        pane: i32,
+        ticket: u32,
+        submits: bool,
+        presses: bool,
+        down: bool,
+    ) -> ComparisonBatch {
+        self.update(|pair, now| {
+            pair.follow.acted(now);
+            let gesture = Gesture {
+                at: Point::default(),
+                action: Action::Typed(Typed {
+                    ticket,
+                    submits,
+                    presses,
+                    down,
+                    local: false,
+                }),
+            };
+            pair.replay.input(now, index(pane), gesture)
+        })
+    }
+
     pub fn settled(&self) -> bool {
-        self.replay.lock().unwrap().settled()
+        self.pair.lock().unwrap().replay.settled()
+    }
+
+    /// The leading pane is still busy with the last action.
+    pub fn leading(&self) -> bool {
+        self.pair.lock().unwrap().replay.leading()
+    }
+
+    /// No pane has anything left to do, so the clock can stop.
+    pub fn resting(&self) -> bool {
+        let pair = self.pair.lock().unwrap();
+        pair.replay.stopped().is_some() || pair.replay.settled() && pair.follow.settled()
     }
 
     pub fn gesture(
@@ -208,11 +396,14 @@ impl ComparisonInput {
         dy: i16,
     ) -> ComparisonBatch {
         self.update(
-            |replay, now| match (Point::from_ratio(x, y), action.action(dx, dy)) {
+            |pair, now| match (Point::from_ratio(x, y), action.action(dx, dy)) {
                 (Some(at), Some(action)) => {
-                    replay.input(now, pane as usize, Gesture { at, action })
+                    if action == Action::Release {
+                        pair.follow.acted(now);
+                    }
+                    pair.replay.input(now, index(pane), Gesture { at, action })
                 }
-                _ => replay.stop(pane as usize, Reason::Interrupted),
+                _ => Vec::new(),
             },
         )
     }
@@ -226,70 +417,57 @@ impl ComparisonInput {
         horizontal: bool,
     ) -> ComparisonBatch {
         self.update(
-            |replay, now| match (Point::from_ratio(x, y), Point::from_ratio(to_x, to_y)) {
+            |pair, now| match (Point::from_ratio(x, y), Point::from_ratio(to_x, to_y)) {
                 (Some(from), Some(to)) => {
-                    replay.begin_swipe(now, pane as usize, from, to, horizontal)
+                    pair.replay
+                        .begin_swipe(now, index(pane), from, to, horizontal)
                 }
-                _ => replay.stop(pane as usize, Reason::Layout),
+                _ => Vec::new(),
             },
         )
     }
 
     pub fn sample_text(&self, pane: i32, x: f64, y: f64) -> ComparisonBatch {
-        self.update(|replay, now| match Point::from_ratio(x, y) {
-            Some(at) => replay.sample_text(now, pane as usize, at),
-            None => replay.stop(pane as usize, Reason::Layout),
+        self.update(|pair, now| match Point::from_ratio(x, y) {
+            Some(at) => pair.replay.sample_text(now, index(pane), at),
+            None => Vec::new(),
         })
     }
     pub fn answer(&self, pane: i32, json: String) -> ComparisonBatch {
-        self.update(|replay, now| match Reply::parse(&json) {
-            Some(r) => replay.answer(now, pane as usize, r),
+        self.update(|pair, now| match Reply::parse(&json) {
+            Some(r) => pair.replay.answer(now, index(pane), r),
             // Not an answer to anything. The question runs out by itself.
             None => Vec::new(),
         })
     }
     pub fn tick(&self) -> ComparisonBatch {
-        self.update(Replay::tick)
+        self.update(|pair, now| pair.replay.tick(now))
     }
 
     pub fn pause(&self) -> ComparisonBatch {
-        self.update(|replay, _| {
-            let stop = replay.stop(replay.leader(), Reason::Paused);
-            replay.separate();
+        self.update(|pair, _| {
+            let stop = pair.replay.stop(pair.replay.leader(), Reason::Paused);
+            pair.replay.separate();
             stop
         })
     }
 
     pub fn resume(&self, pane: i32) -> ComparisonBatch {
-        self.update(|replay, _| {
-            let stop = replay.stop(replay.leader(), Reason::Paused);
-            replay.resume(pane as usize);
+        self.update(|pair, _| {
+            let stop = pair.replay.stop(pair.replay.leader(), Reason::Paused);
+            if pair.replay.resume(index(pane)) {
+                pair.follow.lead(index(pane));
+            }
             stop
         })
     }
 
     pub fn invalidate(&self, pane: i32, layout: bool) -> ComparisonBatch {
-        self.update(|replay, _| {
-            replay.invalidate(
-                pane as usize,
+        self.update(|pair, _| {
+            pair.replay.invalidate(
+                index(pane),
                 if layout { Reason::Layout } else { Reason::Page },
             )
-        })
-    }
-
-    pub fn interrupt(&self, pane: i32, reason: ComparisonPause) -> ComparisonBatch {
-        self.update(|replay, _| {
-            let reason = match reason {
-                ComparisonPause::Page => Reason::Page,
-                ComparisonPause::Focus => Reason::Focus,
-                ComparisonPause::Layout => Reason::Layout,
-                ComparisonPause::Sensitive => Reason::Sensitive,
-                ComparisonPause::Prompt => Reason::Prompt,
-                ComparisonPause::Control => Reason::Control,
-                ComparisonPause::Timeout => Reason::Timeout,
-                _ => Reason::Interrupted,
-            };
-            replay.stop(pane as usize, reason)
         })
     }
 }
@@ -319,9 +497,72 @@ mod tests {
         .json()
     }
 
+    fn pair() -> ComparisonInput {
+        let input = ComparisonInput::new(true);
+        for pane in 0..2 {
+            input.address(pane, "https://site.test/".into(), true, false);
+            input.usable(pane, true);
+        }
+        input
+    }
+
+    #[test]
+    fn a_pane_that_stays_behind_is_sent_once_by_address_only() {
+        let input = pair();
+        assert_eq!(input.tick().standings, [ComparisonStanding::Following; 2]);
+        input.address(1, "https://site.test/next".into(), true, false);
+        assert_eq!(input.tick().standings[0], ComparisonStanding::Waiting);
+        std::thread::sleep(std::time::Duration::from_millis(1250));
+        assert_eq!(
+            input.tick().visits,
+            [ComparisonVisit {
+                pane: 0,
+                url: "https://site.test/next".into()
+            }]
+        );
+        assert!(input.tick().visits.is_empty());
+        input.address(1, "https://site.test/receipt".into(), false, false);
+        assert_eq!(input.joining(), None);
+        assert_eq!(input.tick().standings[0], ComparisonStanding::Elsewhere);
+    }
+
+    #[test]
+    fn a_page_proven_to_be_a_get_later_still_brings_the_other_pane() {
+        let input = pair();
+        std::thread::sleep(std::time::Duration::from_millis(1250));
+        input.tick();
+        assert!(input.resting());
+        input.address(1, "https://site.test/next".into(), false, false);
+        assert!(!input.resting());
+        std::thread::sleep(std::time::Duration::from_millis(1250));
+        assert!(input.tick().visits.is_empty());
+        input.proven(1);
+        std::thread::sleep(std::time::Duration::from_millis(1250));
+        assert_eq!(input.tick().visits.len(), 1);
+        assert!(input.resting());
+    }
+
+    #[test]
+    fn a_key_waits_for_the_leading_field_and_a_password_keeps_it() {
+        let input = pair();
+        let asked = input.typed(1, 7, false, false, true);
+        let sent = input.answer(1, answer(&asked.steps[0]));
+        assert_eq!(
+            (sent.steps[0].action, sent.steps[0].ticket),
+            (ComparisonAction::Type, 7)
+        );
+        let other = input.answer(0, answer(&sent.steps[1]));
+        assert_eq!((other.steps[0].pane, other.steps[0].ticket), (0, 7));
+        let asked = input.typed(1, 8, false, false, true);
+        let secret = answer(&asked.steps[0]).replace("\"flags\":16", "\"flags\":17");
+        let kept = input.answer(1, secret);
+        assert_eq!(kept.steps.len(), 1);
+        assert!(kept.kept_private);
+    }
+
     #[test]
     fn the_leading_pane_acts_first_and_the_other_at_its_own_point() {
-        let input = ComparisonInput::new(true);
+        let input = pair();
         let source = input.gesture(1, ComparisonAction::Press, 0.4, 0.6, 0, 0);
         assert_eq!(source.steps[0].pane, 1);
         let reply = answer(&source.steps[0]);
@@ -350,7 +591,7 @@ mod tests {
 
     #[test]
     fn a_miss_is_marked_where_the_user_acted_until_the_view_changes() {
-        let input = ComparisonInput::new(true);
+        let input = pair();
         let source = input.gesture(1, ComparisonAction::Press, 0.4, 0.6, 0, 0);
         let asked = input.answer(1, answer(&source.steps[0]));
         let q = Probe::parse(asked.steps[1].question.as_ref().unwrap()).unwrap();

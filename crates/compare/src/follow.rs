@@ -171,6 +171,29 @@ impl Follow {
         }
     }
 
+    /// A browser can report how a page was requested after its address.
+    /// The page is the same one, and it can now be loaded elsewhere.
+    pub fn proven(&mut self, now: u64, pane: usize) {
+        let Some(page) = self.pages.get_mut(pane).filter(|page| !page.get) else {
+            return;
+        };
+        page.get = true;
+        if pane == self.leader {
+            self.goal = Some(Goal {
+                since: now,
+                grace: GRACE_MS,
+            });
+            for page in &mut self.pages {
+                page.tried = false;
+            }
+        }
+    }
+
+    /// Nothing left to compare until another address arrives.
+    pub fn settled(&self) -> bool {
+        self.goal.is_none()
+    }
+
     /// Forget a pane's page before it starts again.
     pub fn reset(&mut self, pane: usize) {
         if let Some(page) = self.pages.get_mut(pane) {
