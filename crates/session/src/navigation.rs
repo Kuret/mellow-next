@@ -165,6 +165,8 @@ impl Session {
     /// A page link opens beside the tab it came from. An Essential is
     /// shared by ordinary Spaces, so use the visible Space for its links.
     /// Never publish a temporary tab with the wrong engine preference.
+    /// A link opened without an engine choice stays in the engine its page
+    /// asks for, when a new tab in that place would ask for another one.
     pub fn open_page_link(
         &self,
         space: String,
@@ -184,6 +186,7 @@ impl Session {
         };
         let id = Id::new_v4();
         let mut error = LabError::Changed;
+        let vault_default = self.vault.is_some().then(|| self.inherited_engine());
         let operation = self
             .client
             .edit_batch(|model, push| {
@@ -204,6 +207,12 @@ impl Session {
                         at.after = Some(source);
                     }
                 }
+                let engine = engine.or_else(|| {
+                    let global = vault_default.unwrap_or(model.global.value);
+                    let kept = model.requested_with_default(source, global)?;
+                    let fresh = model.spaces[&space].engine.value.or(global);
+                    (fresh != Some(kept)).then_some(kept)
+                });
                 error = LabError::Save;
                 push(Command::Reopen {
                     id,
@@ -586,6 +595,64 @@ mod tests {
         assert_eq!(other.rows.len(), 1);
         assert_eq!(other.rows[0].id, child.id);
         assert_eq!(other.rows[0].tab_engine, "Inherit");
+    }
+
+    #[test]
+    fn page_links_stay_in_the_engine_of_their_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Session::desktop(dir.path(), None).unwrap();
+        let open = || s.open_url("".into(), "https://a.test/".into()).unwrap();
+        let follow = |from: &Visit, space: &str, engine: &str| {
+            let link = s
+                .open_page_link(
+                    space.into(),
+                    from.id.clone(),
+                    from.navigation_id.clone(),
+                    "https://b.test/".into(),
+                    engine.into(),
+                )
+                .unwrap();
+            let side = s.workspace(space.into());
+            let row = side.rows.iter().find(|r| r.id == link.id).unwrap();
+            (link, row.tab_engine.clone(), row.requested.clone())
+        };
+        let set = |action, id: &str, engine: &str| {
+            s.perform(action, id.into(), engine.into()).unwrap();
+        };
+        let plain = open();
+        let other = open();
+        set(Action::TabEngine, &other.id, "Gecko");
+        assert_eq!(follow(&plain, "", "Inherit").1, "Inherit");
+        let (child, pinned, _) = follow(&other, "", "Inherit");
+        assert_eq!(pinned, "Gecko");
+        // A link from the new tab stays there too. An explicit choice wins.
+        assert_eq!(follow(&child, "", "Inherit").1, "Gecko");
+        assert_eq!(follow(&other, "", "WebKit").1, "WebKit");
+        // The button for a new tab still follows the defaults.
+        let fresh = open().id;
+        let side = s.sidebar();
+        let row = side.rows.iter().find(|r| r.id == fresh).unwrap();
+        assert_eq!(row.tab_engine, "Inherit");
+
+        // A tab that names the default needs no copy. It moves with the default.
+        set(Action::GlobalEngine, "", "Gecko");
+        assert_eq!(follow(&other, "", "Inherit").1, "Inherit");
+        set(Action::SpaceEngine, "", "Chromium");
+        assert_eq!(follow(&other, "", "Inherit").1, "Gecko");
+        let (_, pinned, requested) = follow(&plain, "", "Inherit");
+        assert_eq!(
+            (pinned.as_str(), requested.as_str()),
+            ("Inherit", "Chromium")
+        );
+
+        // An Essential ignores the engine of the Space its link opens in.
+        s.relocate(plain.id.clone(), crate::DropTarget::Essentials, "".into())
+            .unwrap();
+        assert_eq!(follow(&plain, "", "Inherit").1, "Gecko");
+        let away = s.create_space("Away".into()).unwrap();
+        assert_eq!(follow(&plain, &away, "Inherit").1, "Inherit");
+        set(Action::SpaceEngine, &away, "WebKit");
+        assert_eq!(follow(&plain, &away, "Inherit").1, "Gecko");
     }
 
     #[test]
