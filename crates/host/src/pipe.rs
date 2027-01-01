@@ -178,6 +178,7 @@ impl State {
 #[cfg(target_os = "linux")]
 struct NativeOutput {
     viewport: Mutex<Size>,
+    resizes: std::sync::atomic::AtomicU32,
     present: AtomicBool,
     focus: Option<Mutex<Option<Instant>>>,
 }
@@ -187,6 +188,7 @@ impl NativeOutput {
     fn new(size: Size, uses_seat: bool) -> Self {
         Self {
             viewport: Mutex::new(Self::extent(size)),
+            resizes: Default::default(),
             present: AtomicBool::new(false),
             focus: (!uses_seat).then(|| Mutex::new(Some(Instant::now()))),
         }
@@ -831,6 +833,7 @@ impl Host for PipeHost {
             #[cfg(target_os = "linux")]
             if let Some(output) = self.state.output.as_ref() {
                 *output.viewport.lock().unwrap() = NativeOutput::extent(size);
+                output.resizes.fetch_add(1, Ordering::AcqRel);
                 self.notify();
             }
         }
@@ -1183,6 +1186,8 @@ fn serve(
                 }
             }
         })?;
+    #[cfg(target_os = "linux")]
+    let mut resizes = 0;
     while !target.stop.load(Ordering::Acquire) {
         if let Some(status) = child.try_wait()? {
             bail!("{label} stopped ({status}).")
@@ -1197,6 +1202,11 @@ fn serve(
                 bail!(error);
             }
             host.send(Input::Resize(*output.viewport.lock().unwrap()));
+            let latest = output.resizes.load(Ordering::Acquire);
+            if latest != resizes {
+                resizes = latest;
+                host.settle();
+            }
             let frozen = target.frozen.load(Ordering::Acquire);
             if frozen != host.frozen() {
                 host.freeze(frozen)

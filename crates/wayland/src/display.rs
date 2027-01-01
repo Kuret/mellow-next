@@ -44,7 +44,7 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{
             CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
-            TraversalAction, with_surface_tree_downward,
+            TraversalAction, with_states, with_surface_tree_downward,
         },
         output::{OutputHandler, OutputManagerState},
         selection::{
@@ -60,6 +60,9 @@ use smithay::{
         viewporter::ViewporterState,
     },
 };
+use std::time::{Duration, Instant};
+
+const HOLD: Duration = Duration::from_millis(20);
 
 #[derive(Default)]
 pub struct Connection(CompositorClientState);
@@ -78,7 +81,14 @@ pub struct Scene {
     surface: Option<ToplevelSurface>,
     windows: Option<windows::Windows>,
     size: Size,
+    /// A client has new pixels.
     pub dirty: bool,
+    /// A client asked when it may draw again.
+    pub waiting: bool,
+    /// Until then, a client can still be catching up with a new size.
+    settling: Option<Instant>,
+    /// No image before this moment, so the page can follow the new size.
+    pub hold: Option<Instant>,
 }
 
 impl Scene {
@@ -110,12 +120,32 @@ impl Scene {
             output,
             size,
             dirty: false,
+            waiting: false,
+            settling: None,
+            hold: None,
             data: DataDeviceState::new::<Self>(display),
             surface: None,
             windows: None,
         };
         scene.resize(size);
         Ok(scene)
+    }
+
+    /// GTK can show its new size around the page's previous layout. Hold on
+    /// to the pace for a moment after a resize, and show the image again on
+    /// any sign of life. A resize can also end where it began, and a static
+    /// page then has no new pixels to offer.
+    pub fn settle(&mut self) {
+        self.dirty = true;
+        self.waiting = true;
+        let now = Instant::now();
+        self.settling = Some(now + Duration::from_millis(1500));
+        // A stream of resizes never pushes this back.
+        self.hold.get_or_insert(now + HOLD);
+    }
+
+    pub fn settling(&self) -> bool {
+        self.settling.is_some_and(|until| Instant::now() < until)
     }
 
     fn configure(&self, surface: &ToplevelSurface) {
@@ -150,9 +180,9 @@ impl Scene {
         );
         self.output.set_preferred(mode);
         if let Some(surface) = self.surface.as_ref() {
-            // Keep any pending frame callbacks alive. If the client waits
-            // for one before rendering the new size, clearing dirty here
-            // would stall the page. draw() discards stale buffer sizes.
+            // Keep any pending frame callbacks alive. The client can wait
+            // for one before rendering the new size. draw() discards stale
+            // buffer sizes.
             self.configure(surface);
         }
     }
@@ -160,7 +190,8 @@ impl Scene {
     pub fn input(&mut self, input: Input, time: u32) {
         if let Input::Resize(size) = input {
             if self.size != size {
-                self.resize(size)
+                self.resize(size);
+                self.settle();
             }
             return;
         }
@@ -231,12 +262,23 @@ impl Scene {
         pointer.frame(self);
     }
 
-    pub fn draw(&mut self, renderer: &mut PixmanRenderer, time: u32) -> Result<Option<Frame>> {
+    pub fn draw(&mut self, renderer: &mut PixmanRenderer) -> Result<Option<Frame>> {
         self.dirty = false;
         let Some(top) = self.surface.as_ref() else {
             return Ok(None);
         };
-        Self::compose(top, self.size, renderer, time)
+        Self::compose(top, self.size, renderer)
+    }
+
+    /// Tell waiting clients to draw. This keeps the pace. Their pixels pass
+    /// through as soon as they arrive.
+    pub fn tick(&mut self, time: u32) {
+        self.waiting = false;
+        if let Some(windows) = &mut self.windows {
+            windows.tick(time);
+        } else if let Some(top) = &self.surface {
+            Self::presented(top.wl_surface(), time);
+        }
     }
 
     fn presented(surface: &WlSurface, time: u32) {
@@ -263,7 +305,6 @@ impl Scene {
         top: &ToplevelSurface,
         extent: Size,
         renderer: &mut PixmanRenderer,
-        time: u32,
     ) -> Result<Option<Frame>> {
         let surface = top.wl_surface();
         let elements: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
@@ -278,7 +319,6 @@ impl Scene {
         frame.clear(Color32F::new(1., 1., 1., 1.), &damage)?;
         draw_render_elements(&mut frame, 1., &elements, &damage)?;
         let _ = frame.finish()?;
-        Self::presented(surface, time);
         // A native select menu can extend beyond the page by a few pixels.
         // Validate the root buffer for stale resizes and clip subsurfaces to
         // the page, including any overhanging menu shadows.
@@ -357,11 +397,19 @@ impl CompositorHandler for Scene {
         &client.get_data::<Connection>().unwrap().0
     }
     fn commit(&mut self, surface: &WlSurface) {
+        // A client that only asks for its next turn has no new pixels. Any
+        // other commit can also move or remove a surface.
+        let fresh = with_states(surface, |states| {
+            let mut state = states.cached_state.get::<SurfaceAttributes>();
+            let state = state.current();
+            state.buffer.is_some() || state.frame_callbacks.is_empty()
+        }) || self.settling();
         on_commit_buffer_handler::<Self>(surface);
         if let Some(windows) = &mut self.windows {
-            windows.committed(surface);
+            windows.committed(surface, fresh);
         }
-        self.dirty = true;
+        self.dirty |= fresh;
+        self.waiting = true;
     }
 }
 impl BufferHandler for Scene {

@@ -10,8 +10,11 @@ use mellow_surface::validate;
 pub use mellow_surface::{Frame, Input, Size};
 use nix::{
     errno::Errno,
-    poll::{PollFd, PollFlags, PollTimeout, poll},
-    sys::eventfd::{EfdFlags, EventFd},
+    poll::{PollFd, PollFlags, ppoll},
+    sys::{
+        eventfd::{EfdFlags, EventFd},
+        time::TimeSpec,
+    },
 };
 pub use profile::{Profile, Viewport};
 use smithay::{
@@ -30,6 +33,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const FRAME: Duration = Duration::from_nanos(16_666_667);
+
 struct Mailbox {
     input: EventFd,
     host: Option<thread::Thread>,
@@ -37,6 +42,7 @@ struct Mailbox {
     error: Mutex<Option<String>>,
     stop: AtomicBool,
     frozen: AtomicBool,
+    settle: AtomicBool,
 }
 
 /// A fresh channel pair is the generation token. An old host cannot publish into
@@ -99,6 +105,7 @@ impl Host {
             error: Mutex::new(None),
             stop: AtomicBool::new(false),
             frozen: AtomicBool::new(false),
+            settle: AtomicBool::new(false),
         });
         let target = Arc::clone(&state);
         let worker = thread::Builder::new().name(label).spawn(move || {
@@ -138,6 +145,11 @@ impl Host {
     fn notify(&self) {
         // Eventfd coalesces bursts. EAGAIN means the fd is already readable.
         while self.state.input.write(1) == Err(Errno::EINTR) {}
+    }
+    /// Show the current image again, even if the size stays the same.
+    pub fn settle(&self) {
+        self.state.settle.store(true, Ordering::Release);
+        self.notify();
     }
     pub fn freeze(&self, frozen: bool) {
         self.state.frozen.store(frozen, Ordering::Release);
@@ -200,6 +212,9 @@ fn run(
     }
     let mut renderer = PixmanRenderer::new()?;
     let start = Instant::now();
+    // One clock for when clients may draw and a floor between two images of
+    // a client that ignores it.
+    let mut tick = start;
     let mut next = start;
     let mut frozen = false;
     while !target.stop.load(Ordering::Acquire) {
@@ -215,6 +230,7 @@ fn run(
             }
             if !requested {
                 scene.dirty = true;
+                scene.waiting = true;
             }
             frozen = requested;
         }
@@ -232,15 +248,32 @@ fn run(
         for input in events.try_iter().take(256) {
             scene.input(input, time)
         }
-        if scene.dirty && Instant::now() >= next && !frozen {
-            next = Instant::now() + Duration::from_micros(16_667);
+        let now = Instant::now();
+        if scene.waiting && now >= tick && !frozen {
+            scene.tick(time);
+            // Keep the beat after a late wakeup, but never catch up.
+            tick = (tick + FRAME).max(now + FRAME / 2);
+        }
+        if target.settle.swap(false, Ordering::AcqRel) {
+            scene.settle();
+        }
+        if let Some(hold) = scene.hold
+            && scene.dirty
+        {
+            next = next.max(hold);
+            if now >= next {
+                scene.hold = None;
+            }
+        }
+        if scene.dirty && now >= next && !frozen {
+            next = now + if scene.settling() { FRAME } else { FRAME / 4 };
             if let Some((_, channels)) = &profile {
-                if scene.compose_windows(&mut renderer, time, channels)?
+                if scene.compose_windows(&mut renderer, channels)?
                     && let Some(host) = &target.host
                 {
                     host.unpark();
                 }
-            } else if let Some(frame) = scene.draw(&mut renderer, time)? {
+            } else if let Some(frame) = scene.draw(&mut renderer)? {
                 *target.frame.lock().unwrap() = Some(frame);
                 if let Some(host) = &target.host {
                     host.unpark();
@@ -252,20 +285,21 @@ fn run(
         // Sleep until a client connects or commits, a frame is due, or the
         // host changes state. Only a child we own here needs a periodic
         // process check. The attached Gecko backend has its own supervisor.
-        let timeout = if scene.dirty && !frozen {
-            let micros = next.saturating_duration_since(Instant::now()).as_micros();
-            PollTimeout::from(micros.div_ceil(1000).min(17) as u16)
-        } else if process.is_some() {
-            PollTimeout::from(200_u16)
-        } else {
-            PollTimeout::NONE
+        let due = [(scene.waiting, tick), (scene.dirty, next)]
+            .into_iter()
+            .filter_map(|(pending, due)| (pending && !frozen).then_some(due))
+            .min();
+        // A whole number of milliseconds would add up to a slower beat.
+        let timeout = match due {
+            Some(due) => Some(due.saturating_duration_since(Instant::now())),
+            None => process.is_some().then_some(Duration::from_millis(200)),
         };
         let mut fds = [
             PollFd::new(target.input.as_fd(), PollFlags::POLLIN),
             PollFd::new(socket.as_fd(), PollFlags::POLLIN),
             PollFd::new(display.as_fd(), PollFlags::POLLIN),
         ];
-        match poll(&mut fds, timeout) {
+        match ppoll(&mut fds, timeout.map(TimeSpec::from), None) {
             Err(Errno::EINTR) => continue,
             Err(e) => return Err(e.into()),
             Ok(_) if fds[0].any().unwrap_or(false) => {
@@ -300,5 +334,167 @@ mod tests {
         thread.join().unwrap()?;
         ensure!(!home.path().join("wayland-0").exists());
         Ok(())
+    }
+
+    #[test]
+    fn asking_for_the_next_turn_costs_no_image() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let size = Size::new(320, 200);
+        let display = Host::attach(home.path(), size)?;
+        let mut client = client::Window::open(&home.path().join("wayland-0"), size)?;
+        let frame = |limit: u64| {
+            let until = Instant::now() + Duration::from_millis(limit);
+            loop {
+                let frame = display.take_frame();
+                if frame.is_some() || Instant::now() > until {
+                    return frame;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+        };
+        client.draw(0x11)?;
+        ensure!(frame(3000).is_some_and(|f| f.pixels[0] == 0x11));
+        // Turns keep coming at the pace of the display, without an image.
+        let start = Instant::now();
+        for _ in 0..12 {
+            client.turn()?;
+        }
+        ensure!(start.elapsed() > Duration::from_millis(120));
+        ensure!(frame(50).is_none(), "An idle client caused an image.");
+        client.draw(0x77)?;
+        ensure!(frame(3000).is_some_and(|f| f.pixels[0] == 0x77));
+        Ok(())
+    }
+
+    mod client {
+        use super::*;
+        use std::{io::Write, os::unix::net::UnixStream};
+        use wayland_client::{
+            Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
+            globals::{GlobalListContents, registry_queue_init},
+            protocol::{
+                wl_buffer::WlBuffer, wl_callback::WlCallback, wl_compositor::WlCompositor,
+                wl_registry::WlRegistry, wl_shm, wl_shm::WlShm, wl_shm_pool::WlShmPool,
+                wl_surface::WlSurface,
+            },
+        };
+        use wayland_protocols::xdg::shell::client::{
+            xdg_surface::{self, XdgSurface},
+            xdg_toplevel::XdgToplevel,
+            xdg_wm_base::XdgWmBase,
+        };
+
+        #[derive(Default)]
+        struct State {
+            ready: bool,
+            turns: usize,
+        }
+        impl Dispatch<WlRegistry, GlobalListContents> for State {
+            fn event(
+                _: &mut Self,
+                _: &WlRegistry,
+                _: <WlRegistry as Proxy>::Event,
+                _: &GlobalListContents,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+        impl Dispatch<XdgSurface, ()> for State {
+            fn event(
+                state: &mut Self,
+                surface: &XdgSurface,
+                event: xdg_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    surface.ack_configure(serial);
+                    state.ready = true;
+                }
+            }
+        }
+        impl Dispatch<WlCallback, ()> for State {
+            fn event(
+                state: &mut Self,
+                _: &WlCallback,
+                _: <WlCallback as Proxy>::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                state.turns += 1;
+            }
+        }
+        delegate_noop!(State: ignore WlCompositor);
+        delegate_noop!(State: ignore WlSurface);
+        delegate_noop!(State: ignore WlShm);
+        delegate_noop!(State: ignore WlShmPool);
+        delegate_noop!(State: ignore WlBuffer);
+        delegate_noop!(State: ignore XdgToplevel);
+        delegate_noop!(State: ignore XdgWmBase);
+
+        pub struct Window {
+            queue: EventQueue<State>,
+            state: State,
+            shm: WlShm,
+            surface: WlSurface,
+            size: Size,
+        }
+
+        impl Window {
+            pub fn open(socket: &Path, size: Size) -> Result<Self> {
+                let connection = Connection::from_socket(UnixStream::connect(socket)?)?;
+                let (globals, mut queue) = registry_queue_init::<State>(&connection)?;
+                let handle = queue.handle();
+                let compositor: WlCompositor = globals.bind(&handle, 1..=4, ())?;
+                let shell: XdgWmBase = globals.bind(&handle, 1..=1, ())?;
+                let shm = globals.bind(&handle, 1..=1, ())?;
+                let surface = compositor.create_surface(&handle, ());
+                shell
+                    .get_xdg_surface(&surface, &handle, ())
+                    .get_toplevel(&handle, ());
+                surface.commit();
+                let mut state = State::default();
+                while !state.ready {
+                    queue.blocking_dispatch(&mut state)?;
+                }
+                Ok(Self {
+                    queue,
+                    state,
+                    shm,
+                    surface,
+                    size,
+                })
+            }
+
+            pub fn draw(&mut self, shade: u8) -> Result<()> {
+                let (width, height) = self.size.pair();
+                let bytes = (width * height * 4) as usize;
+                let mut file = tempfile::tempfile()?;
+                file.write_all(&vec![shade; bytes])?;
+                let handle = self.queue.handle();
+                let pool = self
+                    .shm
+                    .create_pool(file.as_fd(), bytes as i32, &handle, ());
+                let format = wl_shm::Format::Xrgb8888;
+                let buffer = pool.create_buffer(0, width, height, width * 4, format, &handle, ());
+                self.surface.attach(Some(&buffer), 0, 0);
+                self.surface.damage(0, 0, width, height);
+                self.turn()
+            }
+
+            /// Ask for a frame callback and wait until it arrives.
+            pub fn turn(&mut self) -> Result<()> {
+                let next = self.state.turns + 1;
+                self.surface.frame(&self.queue.handle(), ());
+                self.surface.commit();
+                while self.state.turns < next {
+                    self.queue.blocking_dispatch(&mut self.state)?;
+                }
+                Ok(())
+            }
+        }
     }
 }

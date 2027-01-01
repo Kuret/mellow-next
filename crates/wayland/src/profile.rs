@@ -9,6 +9,8 @@ pub struct Viewport {
     pub size: Size,
     pub frozen: bool,
     pub focused: bool,
+    /// Counts every request for a size, even for the one it already has.
+    pub resizes: u32,
 }
 
 pub(crate) type Layout = BTreeMap<ViewId, Viewport>;
@@ -177,6 +179,7 @@ mod tests {
             size,
             frozen: false,
             focused: true,
+            resizes: 0,
         };
         let frames = profile.update(BTreeMap::from([
             (id(1), visible),

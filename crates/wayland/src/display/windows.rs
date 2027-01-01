@@ -16,6 +16,8 @@ struct Window {
     id: Option<ViewId>,
     viewport: Option<Viewport>,
     dirty: bool,
+    /// The client waits for permission to draw its next frame.
+    waiting: bool,
 }
 
 pub(super) struct Windows {
@@ -41,6 +43,7 @@ impl Windows {
             id: None,
             viewport: None,
             dirty: true,
+            waiting: true,
         });
         self.bind(top);
     }
@@ -90,7 +93,7 @@ impl Windows {
             .map(|v| v.size)
     }
 
-    pub(super) fn committed(&mut self, surface: &WlSurface) {
+    pub(super) fn committed(&mut self, surface: &WlSurface, fresh: bool) {
         // A subsurface commit (such as a dropdown) damages its own page.
         let mut root = surface.clone();
         while let Some(parent) = get_parent(&root) {
@@ -101,7 +104,18 @@ impl Windows {
             .iter_mut()
             .find(|w| w.top.wl_surface() == &root)
         {
-            window.dirty = true;
+            window.dirty |= fresh;
+            window.waiting = true;
+        }
+    }
+
+    /// Give each visible client its next turn. A frozen page keeps waiting.
+    pub(super) fn tick(&mut self, time: u32) {
+        for window in &mut self.surfaces {
+            if window.waiting && window.viewport.is_none_or(|v| !v.frozen) {
+                window.waiting = false;
+                Scene::presented(window.top.wl_surface(), time);
+            }
         }
     }
 }
@@ -144,6 +158,7 @@ impl Scene {
             return;
         }
         let mut focus = None;
+        let mut changed = false;
         for window in &mut windows.surfaces {
             let next = window.id.and_then(|id| windows.layout.get(&id).copied());
             if let Some(viewport) = next {
@@ -157,7 +172,7 @@ impl Scene {
             if window.viewport != next {
                 window.viewport = next;
                 window.dirty = true;
-                self.dirty = true;
+                changed = true;
             }
         }
         let leave = windows
@@ -179,6 +194,9 @@ impl Scene {
                 );
             }
             keyboard.set_focus(self, focus, SERIAL_COUNTER.next_serial());
+        }
+        if changed {
+            self.settle();
         }
         if leave {
             self.clear_pointer(time);
@@ -259,7 +277,6 @@ impl Scene {
     pub(crate) fn compose_windows(
         &mut self,
         renderer: &mut PixmanRenderer,
-        time: u32,
         channels: &Channels,
     ) -> Result<bool> {
         self.dirty = false;
@@ -268,10 +285,9 @@ impl Scene {
             if !std::mem::take(&mut window.dirty) {
                 continue;
             }
+            // Initial chrome and the blank coordinator must never contribute
+            // any pixels.
             let (Some(id), Some(viewport)) = (window.id, window.viewport) else {
-                // Initial chrome and the blank coordinator also have to
-                // finish GTK startup, but must never contribute any pixels.
-                Self::presented(window.top.wl_surface(), time);
                 continue;
             };
             if viewport.frozen {
@@ -279,10 +295,10 @@ impl Scene {
             }
             let frame = if let Some(graphics) = &mut self.graphics {
                 graphics
-                    .compose(&window.top, viewport.size, time)?
+                    .compose(&window.top, viewport.size)?
                     .map(Surface::Texture)
             } else {
-                Self::compose(&window.top, viewport.size, renderer, time)?.map(Surface::Pixels)
+                Self::compose(&window.top, viewport.size, renderer)?.map(Surface::Pixels)
             };
             if let Some(frame) = frame {
                 channels.frames.lock().unwrap().insert(id, frame);

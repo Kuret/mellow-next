@@ -124,7 +124,6 @@ impl Graphics {
         &mut self,
         top: &ToplevelSurface,
         extent: Size,
-        time: u32,
     ) -> Result<Option<DmaBuffer>> {
         let surface = top.wl_surface();
         let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
@@ -137,13 +136,11 @@ impl Graphics {
                 Kind::Unspecified,
             );
         let root = with_renderer_surface_state(surface, |state| state.surface_size()).flatten();
-        let result = if elements.is_empty() || root != Some(extent.pair().into()) {
-            None
-        } else {
-            Some(self.draw(extent, &elements, Color32F::new(1., 1., 1., 1.))?)
-        };
-        Scene::presented(surface, time);
-        Ok(result)
+        if elements.is_empty() || root != Some(extent.pair().into()) {
+            return Ok(None);
+        }
+        self.draw(extent, &elements, Color32F::new(1., 1., 1., 1.))
+            .map(Some)
     }
 
     fn draw(

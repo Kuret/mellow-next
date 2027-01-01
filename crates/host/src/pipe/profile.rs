@@ -562,6 +562,7 @@ impl Hub {
                     size: *output.viewport.lock().unwrap(),
                     frozen,
                     focused: !frozen && keyboard == Some(id),
+                    resizes: output.resizes.load(Ordering::Acquire),
                 },
             );
         }
