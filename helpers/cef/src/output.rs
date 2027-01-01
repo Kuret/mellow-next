@@ -240,10 +240,20 @@ impl Output {
     }
     pub fn form(self: &Arc<Self>, event: mellow_surface::forms::Event) {
         let mut pending = self.pending.lock().unwrap();
-        if pending.closed || pending.forms.len() >= 32 || !event.valid() {
+        if pending.closed || !event.valid() {
             return;
         }
         let idle = pending.empty();
+        // A moving field must not fill the queue. Only its last place counts,
+        // and it stays behind the report that names the field.
+        use mellow_surface::forms::Event::Field;
+        if let (Some(last @ Field(_)), Field(_)) = (pending.forms.back_mut(), &event) {
+            *last = event;
+            return;
+        }
+        if pending.forms.len() >= 32 {
+            return;
+        }
         pending.forms.push_back(event);
         if idle {
             let _ = self.ready.send(Ready::Data(self.clone()));
@@ -304,6 +314,51 @@ mod tests {
         let mut bytes = Vec::with_capacity(PRIVATE);
         login.write(&mut bytes)?;
         assert_eq!(bytes.capacity(), PRIVATE);
+        Ok(())
+    }
+
+    #[test]
+    fn a_moving_field_waits_once_behind_its_report() -> anyhow::Result<()> {
+        use mellow_surface::forms::{Capabilities, Document, Event, FieldBox};
+        let origin = "https://login.example.test".to_owned();
+        let document = Document {
+            generation: 1,
+            top: 1,
+            frame: 1,
+            frame_id: 0,
+            top_origin: origin.clone(),
+            origin,
+        };
+        let (send, _receive) = mpsc::channel();
+        let output = Writer::new(send).open(Some(ViewId::MIN));
+        output.form(Event::Forms {
+            document: document.clone(),
+            revision: 1,
+            forms: vec![],
+            overflow: false,
+        });
+        for y in 0..100 {
+            output.form(Event::Field(FieldBox {
+                document: document.clone(),
+                revision: 1,
+                field: 2,
+                x: 0,
+                y,
+                width: 240,
+                height: 32,
+                view_width: 1280,
+                view_height: 720,
+            }));
+        }
+        output.form(Event::Capabilities(Capabilities::default()));
+        let next = || output.next();
+        assert!(matches!(next()?, Some(Packet::Forms(Event::Forms { .. }))));
+        assert!(matches!(next()?, Some(Packet::Forms(Event::Field(f))) if f.y == 99));
+        assert!(matches!(
+            next()?,
+            Some(Packet::Forms(Event::Capabilities(_)))
+        ));
+        assert!(next()?.is_none());
         Ok(())
     }
 
