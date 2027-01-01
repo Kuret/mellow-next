@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a separate Linux x64 CEF for the uBlock Origin experiment."""
+"""Build the patched Linux x64 CEF with uBlock Origin support."""
 
 import argparse
 import hashlib
@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import shutil
+import stat
 import subprocess as sp
 import zipfile
 from pathlib import Path
@@ -83,9 +84,19 @@ def download(cache, item):
 def unpack(archive, dest, *options):
     dest.mkdir(parents=True, exist_ok=True)
     if archive.suffix == ".zip":
+        # A tool package from Chromium's own package server.
         with zipfile.ZipFile(archive) as source:
-            (dest / "gn").write_bytes(source.read("gn"))
-        (dest / "gn").chmod(0o700)
+            for entry in source.infolist():
+                parts = Path(entry.filename).parts
+                mode = entry.external_attr >> 16
+                if entry.is_dir() or parts[0] == ".cipdpkg":
+                    continue
+                if Path(entry.filename).is_absolute() or ".." in parts or stat.S_ISLNK(mode):
+                    raise ValueError(f"Unexpected entry {entry.filename!r} in {archive.name}")
+                target = dest / entry.filename
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(source.read(entry))
+                target.chmod(0o700 if mode & 0o111 else 0o600)
     else:
         run(
             dest,
@@ -99,17 +110,22 @@ def unpack(archive, dest, *options):
         )
 
 
-def prepare(work, source):
+def checkout(work, source, tools):
+    """Unpack Chromium and its host tools, then apply CEF's own patches."""
     cache = work / "cache"
     cache.mkdir(exist_ok=True)
     archive = download(cache, SOURCES["chromium"])
-    tools = [(download(cache, tool), tool["dest"]) for tool in SOURCES["tools"]]
+    packages = [(download(cache, tool), tool) for tool in tools]
     source.mkdir()
     unpack(archive, source, "--strip-components=1")
 
-    # Several official LLVM archives share the same destination.
-    for archive, dest in tools:
-        unpack(archive, source / dest)
+    # Several official LLVM archives share the same destination. The source
+    # archive ships Linux copies of a few tools. Never mix two platforms.
+    for _, tool in packages:
+        if tool.get("replace"):
+            shutil.rmtree(source / tool["dest"], ignore_errors=True)
+    for archive, tool in packages:
+        unpack(archive, source / tool["dest"])
     revision = source / "third_party/llvm-build/Release+Asserts/cr_build_revision"
     if revision.read_text().strip() != "llvmorg-24-init-14453-ge063be79-1":
         raise ValueError("Unexpected Chromium LLVM toolchain")
@@ -136,6 +152,10 @@ def prepare(work, source):
         raise ValueError(report)
     for name, sha256 in SOURCES["before_patch"].items():
         verify(source / name, sha256)
+
+
+def prepare(work, source):
+    checkout(work, source, SOURCES["tools"])
     run(source, "patch", "-p1", "--fuzz=0", "--forward", "--batch", "-i", PATCH)
     (source / "out/Mellow").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(SETTINGS, source / "out/Mellow/args.gn")
