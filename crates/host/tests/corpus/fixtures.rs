@@ -1,6 +1,6 @@
 //! Every fixture page in every engine, without rules and with them.
 use crate::engines::{Engine, Rules, Running};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use mellow_host::{Button, Host, Input, WebAction, WebEvent};
 use mellow_probe::blocking::{FIXTURES, Fixture, Limits, Role, Site, Visit, core::Source};
 use mellow_surface::{Overlay, SiteRule};
@@ -46,7 +46,20 @@ pub fn finish(site: &Site, visit: &Visit, host: &mut dyn Host) -> Result<()> {
         }
         click(host);
     }
-    site.wait(visit, LIMIT, || drain(site, visit, host))
+    site.wait(visit, LIMIT, || drain(site, visit, host))?;
+    // The page reports before the helper does. A click can open a tab after
+    // that, and nothing else would read the event.
+    let start = Instant::now();
+    let rest = Duration::from_secs(u64::from(visit.fixture.clicks > 0));
+    loop {
+        if let Some(error) = drain(site, visit, host) {
+            bail!("{}: {error}", visit.fixture.name);
+        }
+        if start.elapsed() >= rest {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 pub fn rules<'a>(sources: &'a [Source<'a>]) -> Rules<'a> {
