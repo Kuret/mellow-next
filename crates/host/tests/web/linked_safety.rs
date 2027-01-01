@@ -140,7 +140,7 @@ pub(super) fn serve(path: &str, remote: &str) -> (String, Vec<u8>) {
             <button style="position:fixed;left:0;top:400px;width:720px;height:60px" onclick="document.title='Bought'">Buy now</button>
             <script>if (CSS.supports('-moz-appearance','none')) box.style.height='1600px'</script>"#
         ),
-        "consent" => "<button id=ok style='left:0;top:0' onclick=\"parent.postMessage('Agreed','*')\">Accept cookies</button><script>if (innerHeight > 900) ok.style.top='1400px'</script>".into(),
+        "consent" => "<div role=dialog aria-label='Cookie settings'><button id=ok style='left:0;top:0' onclick=\"parent.postMessage('Agreed','*')\">Accept cookies</button></div><script>if (innerHeight > 900) ok.style.top='1400px'</script>".into(),
         // Every event takes a while, and a Tab takes longest.
         "busy" => r#"<title>Busy</title><input id=user aria-label=Name style="top:40px"><input id=pass type=password aria-label=Secret style="top:120px">
             <script>

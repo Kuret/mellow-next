@@ -79,6 +79,7 @@ fn html(body: &str) -> Vec<u8> {
     let build = BUILD.fetch_add(1, Ordering::Relaxed);
     format!("<!doctype html><meta charset=utf-8><title>Site</title>{STYLE}{SCRIPT}<main><h1>Market</h1><a href=/second>Read more</a></main>{body}")
         .replace("BUILD", &format!("x{build}"))
+        .replace("NUMBER", &build.to_string())
         .replace("ACCEPT", "data-accept onclick=accept()")
         .into_bytes()
 }
@@ -102,11 +103,25 @@ pub(super) fn serve(path: &str, post: bool, remote: &str, host: &str) -> (String
         "usercentrics" => ok(html(USERCENTRICS)),
         // The id of a message differs per campaign, and so per visitor.
         "sourcepoint" => ok(html(&format!(
-            r#"<div id=layer><div id="sp_message_container_12BUILD" style="display:block"><iframe id="sp_message_iframe_12BUILD" title="SP Consent Message" src="{remote}/cookies/sourcepoint-message?message_id=12BUILD&consentUUID=null"></iframe></div></div><script>if (given) layer.remove()</script>"#
+            r#"<div id=layer><div id="sp_message_container_12NUMBER" style="display:block"><iframe id="sp_message_iframe_12NUMBER" title="SP Consent Message" src="{remote}/cookies/sourcepoint-message?message_id=12BUILD&consentUUID=null"></iframe></div></div><script>if (given) layer.remove()</script>"#
         ))),
         "sourcepoint-message" => ok(frame(
             r#"<div class="message-container" role="dialog" aria-label="Privacy"><div class="message type-modal"><div class="message-row"><button title="Manage" aria-label="Manage" class="message-component message-button no-children focusable sp_choice_type_12">Manage</button><button title="Accept all" aria-label="Accept all" class="message-component message-button no-children focusable sp_choice_type_11" SEND>Accept all</button></div></div></div>"#,
         )),
+        // The dialog is still on its way in one engine. Another button passes
+        // under the point where the right one was.
+        "sliding" => ok(html(&format!(
+            r#"<style>#slide{{position:absolute;left:40px;top:60px;width:300px;height:330px;background:#fff}}#slide button{{left:30px;width:200px;height:30px;top:auto}}
+              .moving{{animation:slide .14s linear infinite alternate}}@keyframes slide{{from{{transform:translateY(-290px)}}to{{transform:none}}}}</style>
+              <div id=slide role=dialog aria-label="Cookie settings">{}</div><script>
+              if (gecko === location.search.includes('gecko')) {{ slide.className = 'moving'; setTimeout(() => slide.className = '', 6000); }}</script>"#,
+            (0..9)
+                .map(|i| {
+                    let (name, done) = if i == 4 { ("Accept all", "Accepted") } else { ("Reject all", "Rejected") };
+                    format!("<button style='top:{}px' onclick=\"document.title='{done}'\">{name}</button>", 20 + 32 * i)
+                })
+                .collect::<String>()
+        ))),
         // Two levels deep, with a link that acts as a button.
         "trustarc" => ok(html(&format!(
             r#"<div id=layer><div class="truste_overlay"></div><div class="truste_box_overlay"><div class="truste_box_overlay_inner"><iframe id="pop-frame0BUILD" name="pop-frame0BUILD" title="TrustArc Cookie Consent Manager" src="{remote}/cookies/trustarc-outer"></iframe></div></div></div><script>if (given) layer.remove()</script>"#
@@ -136,7 +151,7 @@ pub(super) fn serve(path: &str, post: bool, remote: &str, host: &str) -> (String
             vec![],
         ),
         "form-consent" => ok(html(r#"<form action="/cookies/form-save" method="POST"><input type=hidden name=continue id=next><input type=hidden name=set_eom value=false>
-            <div role=dialog aria-label="Before you continue: cookies"><button jsname="tWT92d" type=submit aria-label="Reject all"><span>Reject all</span></button><button jsname="tWT92d" type=submit aria-label="Accept all" data-accept><span>Accept all</span></button></div></form>
+            <div role=dialog aria-label="We use cookies"><button jsname="tWT92d" type=submit aria-label="Reject all"><span>Reject all</span></button><button jsname="tWT92d" type=submit aria-label="Accept all" data-accept><span>Accept all</span></button></div></form>
             <script>next.value = new URL(location).searchParams.get('continue')</script>"#)),
         "form-save" if post => (
             // The test server knows one destination. Real ones check it.
@@ -232,4 +247,26 @@ fn one_click_submits_a_full_page_consent_form_in_every_pane() -> Result<()> {
     group.title("Asking")?;
     group.click(525., 335.)?;
     group.title("Front page")
+}
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_dialog_that_still_slides_in_never_gets_the_press_on_another_button() -> Result<()> {
+    let site = Site::new(String::new())?;
+    for (leader, late) in [(0, "gecko"), (1, "chromium"), (0, "gecko"), (1, "chromium")] {
+        let url = format!("{}/cookies/sliding?{late}", site.origin);
+        let mut group = Group::new(&url)?.following();
+        group.title("Asking")?;
+        if leader > 0 {
+            group.ready()?;
+            group.change_leader(leader);
+        }
+        group.click(40. + 130., 60. + 20. + 32. * 4. + 15.)?;
+        group.title_in(leader, "Accepted")?;
+        group.title_in(1 - leader, "Accepted")?;
+        for pane in 0..2 {
+            group.silent_in(pane, "Rejected");
+        }
+    }
+    Ok(())
 }
