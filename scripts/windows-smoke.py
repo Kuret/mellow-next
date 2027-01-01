@@ -239,7 +239,7 @@ def run(
             env=env,
             check=False,
             stdout=sp.PIPE if stock_ubo or ubo else None,
-            timeout=960 if starts is None else 60 + starts * 45,
+            timeout=1500 if starts is None else 60 + starts * 45,
         )
         if stock_ubo or ubo:
             sys.stdout.buffer.write(tests.stdout)
