@@ -46,7 +46,7 @@ The [engine update workflow](../.github/workflows/engine-updates.yml) runs every
 | Engine | Compared with |
 |---|---|
 | Chromium | The newest stable CEF build on the [extended branch](#which-chromium-to-follow) we follow, Chrome’s release posts and the `cef` crate |
-| uBlock Origin | The signed extension for Gecko and the security advisories |
+| uBlock Origin scriptlet library | Stable uBlock Origin releases and their security advisories, against the release in [`pin.json`](../resources/ublock/pin.json). Until GeckoView on Android uses the built-in blocker, also the signed uBlock Origin add-on that the app installs there |
 | Gecko and GeckoView | Firefox releases, Mozilla’s Maven repository and the security advisories |
 | Ladybird | Official Windows releases and the security advisories. For the Ladybird lab, the age of the pinned commit |
 | WebKitGTK | Stable releases and security advisories, against the [minimum version](BUILD.md#webkitgtk-on-linux) |
@@ -60,6 +60,10 @@ Android System WebView and WKWebView are updated on the device, outside Mellow N
 | `security` | A newer version fixes security issues. |
 | `urgent` | Upstream reports that one of the fixed bugs was exploited in the wild, or an advisory has critical impact or severity. |
 | `unknown` | The script couldn’t read a pin or an upstream source. This never counts as up to date. |
+
+### Why uBlock Origin is still watched
+
+Mellow Next has a built-in blocker, but the filter lists call scriptlets and replacement files by name. Those come from uBlock Origin and ship as a [separate library](../resources/ublock/SOURCE.md) in every package. A new release can add or fix some of them, and the lists start to rely on those changes soon after. A newer release without security fixes opens a `routine` issue. Security advisories for uBlock Origin raise the class in the same way as for Ladybird.
 
 ### Which Chromium to follow
 
@@ -209,11 +213,11 @@ python3 -B scripts/test-updates.py --ladybird-upgrade \
   --package "$PWD/target/dist/ladybird/Mellow-Ladybird-Linux-x64.tar.zst"
 ```
 
-The offline lab uses a separate preview repository. Before signing, the release builder checks the file list and checksums, including both copies of uBlock Origin, the launcher and the source revisions. The test signs the archive with temporary keys and downloads it from a local HTTPS server. The [test](../scripts/tests/ladybird-upgrade.sh) checks the build IDs of LibWeb, the renderer and the helper against the new build. It also checks that LibWeb changed.
+The offline lab uses a separate preview repository. Before signing, the [release check](../scripts/release_ladybird.py) verifies the file list and checksums, including the filter lists, the scriptlet library, the launcher and the source revisions. `test-updates.py --ladybird-upgrade` signs the archive with temporary keys and downloads it from a local HTTPS server. The [upgrade check](../scripts/tests/ladybird-upgrade.sh) then checks the build IDs of LibWeb, the renderer and the helper against the new build. It also checks that LibWeb changed.
 
-The previous engine and uBlock Origin 1.78.0 write sample site data and filter rules. The downloaded engine and uBlock Origin 1.78.2 open that profile in a new network namespace. The test checks the first page, opens a separate profile and runs [linked input checks](../scripts/ladybird-site-smoke.py) from the extracted download. The comparison window uses temporary profiles throughout.
+It then runs the [linked input checks](../scripts/ladybird-site-smoke.py) from the extracted download. The comparison window uses temporary profiles throughout. It no longer opens a profile from the previous snapshot, because that part relied on uBlock Origin, which the lab no longer uses.
 
-On x86-64 Linux, the upgrade from [28 December](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55) to [29 December](https://github.com/LadybirdBrowser/ladybird/tree/ebac2eb1103983c7835847bcf6be3c62067b50bb) kept the cookie, local storage, IndexedDB, Cache Storage, service worker registration and filter rules. The separate profile had none of them. These were two source snapshots. Repeat this check when upstream publishes a security release.
+An earlier version did open a profile from the previous snapshot. On x86-64 Linux, the upgrade from [28 December](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55) to [29 December](https://github.com/LadybirdBrowser/ladybird/tree/ebac2eb1103983c7835847bcf6be3c62067b50bb) kept the cookie, local storage, IndexedDB, Cache Storage, service worker registration and filter rules. The separate profile had none of them. These were two source snapshots. Until the lab has a new profile check, test an upgrade by hand when upstream publishes a security update.
 
 ## Prepare a channel
 
