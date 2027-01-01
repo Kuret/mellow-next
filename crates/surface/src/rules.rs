@@ -27,6 +27,7 @@ pub struct RulesUpdate {
 pub struct Hit {
     pub host: String,
     pub kind: Kind,
+    /// Total for this host and kind in the current main document. Replace the row.
     pub count: u32,
 }
 

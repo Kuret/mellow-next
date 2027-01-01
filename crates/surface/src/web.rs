@@ -282,13 +282,21 @@ impl WebAction {
 pub enum WebEvent {
     /// Sent only after the generation is installed and passes its self-check.
     RulesApplied(u64),
-    /// Current document totals. Helpers send at most four reports per second.
+    /// Reports belong to the last committed main document on this ordered
+    /// stream. On Address with same_document=false, clear the total and rows.
+    /// Discard late reports from the old document at the sender. Send the new
+    /// totals after Address even when zero. Same-document moves keep counts.
+    /// Send at most four reports per second. The receiver replaces blocked
+    /// with the document total and upserts only the changed rows in recent
+    /// (capped by the protocol). Missing rows have not been reset.
     Filtering {
         enabled: bool,
         blocked: u32,
         recent: Vec<super::Hit>,
     },
-    /// Main navigation stopped before opening this page.
+    /// Main navigation stopped before commit. No Address follows for this
+    /// attempt. Keep the previous address until a navigation commits, including
+    /// one the owner confirms via OpenStopped.
     Stopped {
         url: String,
     },
