@@ -67,7 +67,6 @@ fn switch_list(
 
 pub(super) fn fetch_error(error: FetchError) -> &'static str {
     match error {
-        FetchError::NotImplemented => "This build can’t download lists yet.",
         FetchError::Offline => "Couldn’t reach the server. Check your connection and try again.",
         FetchError::Address => "This address can’t be used for a list.",
         FetchError::Refused => "The server didn’t return the list.",
@@ -108,7 +107,12 @@ impl Lists {
     pub fn open(data: &Path, seed: &Path) -> Result<Arc<Self>, LabError> {
         static OPEN: Folders<Lists> = Mutex::new(BTreeMap::new());
         shared(&OPEN, data, || {
-            let manager = Manager::open(data, seed).map_err(|_| LabError::Filters)?;
+            // A test has no main program that can compile in a process.
+            #[cfg(test)]
+            let manager = Manager::open_on_thread(data, seed);
+            #[cfg(not(test))]
+            let manager = Manager::open(data, seed);
+            let manager = manager.map_err(|_| LabError::Filters)?;
             Ok(Arc::new(Self::new(manager)))
         })
     }
@@ -164,15 +168,23 @@ impl Session {
         let crate::protected::Access::Ordinary(directory) = &self.access else {
             return Err(LabError::FilterScope);
         };
+        let mut updates = self.client.subscribe();
+        // Choose before anyone can ask for the first file.
+        let chosen = |model: &Model| selection(model, catalog());
+        let mut last = updates.borrow_and_update().model.as_deref().map(chosen);
+        if let Some(first) = &last {
+            lists.select(first.clone());
+        }
         let target = Arc::downgrade(&lists);
         directory.lock().map_err(|_| LabError::Filters)?.lists = Some(lists);
-        let mut updates = self.client.subscribe();
-        let mut last = None;
         self._runtime.spawn(async move {
             loop {
+                if updates.changed().await.is_err() {
+                    return;
+                }
                 let model = updates.borrow_and_update().model.clone();
                 // A locked browser keeps the lists it had.
-                if let Some(next) = model.map(|m| selection(&m, catalog()))
+                if let Some(next) = model.as_deref().map(chosen)
                     && last.as_ref() != Some(&next)
                 {
                     let Some(lists) = target.upgrade() else {
@@ -180,9 +192,6 @@ impl Session {
                     };
                     lists.select(next.clone());
                     last = Some(next);
-                }
-                if updates.changed().await.is_err() {
-                    return;
                 }
             }
         });

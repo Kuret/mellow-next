@@ -9,12 +9,12 @@ use crate::{LabError, Session};
 use mellow_blocking::{
     Base, Document, Flavor, Kind, Library, Policy, Query, Target, Trust, Verdict, page_scripts,
 };
-use mellow_filters::Ready;
+use mellow_filters::{InUse, Ready};
 use mellow_model::Id;
 use std::{
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 pub(super) type Previewed = Result<FilterPreview, LabError>;
@@ -40,6 +40,9 @@ pub struct MobileFilters {
     session: Arc<Session>,
     lists: Arc<Lists>,
     library: PathBuf,
+    /// Keeps the newest files that an app received while it reads them. The
+    /// store itself keeps the set before the current one.
+    reading: Mutex<VecDeque<InUse>>,
     /// WebKit on iOS. Otherwise Android WebView, a mobile Chromium.
     ios: bool,
 }
@@ -93,11 +96,8 @@ impl MobileFilters {
     fn load(&self, target: Target) -> Result<(String, Arc<Base>), LabError> {
         // A damaged file gives way to the one before it, then the shipped one.
         for _ in 0..3 {
-            let ready = self
-                .lists
-                .manager
-                .current(target)
-                .map_err(|_| LabError::Filters)?;
+            let (ready, _reading) =
+                (self.lists.manager.take(target)).map_err(|_| LabError::Filters)?;
             let current = self
                 .session
                 .page_rules
@@ -174,6 +174,20 @@ impl MobileFilters {
         Ok(())
     }
 
+    fn refuse(&self, flavor: Flavor, sha256: &str) {
+        if digest(sha256).is_some() {
+            self.lists.manager.refuse(self.target(flavor), sha256);
+        }
+    }
+
+    fn keep(&self, guard: InUse) {
+        let mut reading = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+        reading.push_back(guard);
+        if reading.len() > 4 {
+            reading.pop_front();
+        }
+    }
+
     /// Another session of this app may have chosen other lists meanwhile.
     fn choose(&self) -> Result<(), LabError> {
         self.lists.select(self.session.filter_selection()?);
@@ -244,6 +258,7 @@ impl MobileFilters {
             session,
             lists,
             library: shipped.join("ublock").join("library.json"),
+            reading: Mutex::default(),
             ios,
         }))
     }
@@ -355,12 +370,14 @@ impl MobileFilters {
     pub fn gecko_rules(&self, space: String) -> Result<GeckoRules, LabError> {
         let overlay = self.session.filter_overlay(&space)?;
         self.choose()?;
+        let target = self.target(Flavor::Gecko);
+        let (ready, guard) = (self.lists.manager.take(target)).map_err(|_| LabError::Filters)?;
+        self.keep(guard);
         let Ready {
             generation,
             sha256,
             path,
-        } = (self.lists.manager.current(self.target(Flavor::Gecko)))
-            .map_err(|_| LabError::Filters)?;
+        } = ready;
         Ok(GeckoRules {
             generation,
             sha256,
@@ -372,31 +389,36 @@ impl MobileFilters {
     /// The file from `gecko_rules` did not match its checksum. The next call
     /// returns the one before it, and in the end the shipped one.
     pub fn refuse_gecko(&self, sha256: String) {
-        if digest(&sha256).is_some() {
-            let target = self.target(Flavor::Gecko);
-            self.lists.manager.refuse(target, &sha256);
-        }
+        self.refuse(Flavor::Gecko, &sha256);
     }
 
     /// JSON files for WKContentRuleListStore. Private rules stay outside the shared folder.
     pub fn webkit_files(&self, space: String) -> Result<Vec<RuleFile>, LabError> {
         self.session.filter_space(&space)?;
         self.choose()?;
-        let files = self
+        let (ready, guard) = self
             .lists
             .manager
             .webkit(self.target(Flavor::WebKit), &self.shared_rules()?)
             .map_err(|_| LabError::Filters)?;
-        files
+        self.keep(guard);
+        ready
+            .lists
             .into_iter()
-            .map(|path| {
+            .map(|id| {
+                let path = ready.dir.join(format!("{id}.json"));
                 Some(RuleFile {
-                    id: path.file_stem()?.to_str()?.into(),
                     path: path.to_str()?.into(),
+                    id,
                 })
             })
             .collect::<Option<_>>()
             .ok_or(LabError::Filters)
+    }
+
+    /// WebKit could not use the file with this id from `webkit_files`.
+    pub fn refuse_webkit(&self, id: String) {
+        self.refuse(Flavor::WebKit, &id);
     }
 
     /// The own rules of an isolated or protected Space as WebKit JSON, in
@@ -443,40 +465,189 @@ pub struct PrivateRuleList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mellow_filters::catalog;
+
+    /// The source tree has the layout that the apps unpack.
+    fn shipped() -> String {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../resources").into()
+    }
+
+    /// Only the smallest shipped list, so compiling takes no time.
+    fn root(dir: &Path) -> Arc<Session> {
+        let root = Arc::new(Session::from_path(dir, None).unwrap());
+        for entry in catalog().iter().filter(|e| e.on && e.id != "ubo-quick") {
+            root.set_filter_list(entry.id.clone(), false).unwrap();
+        }
+        assert_eq!(root.filter_selection().unwrap().lists, ["ubo-quick"]);
+        root
+    }
+
+    fn open(
+        session: &Arc<Session>,
+        data: &Path,
+        ios: bool,
+    ) -> Result<Arc<MobileFilters>, LabError> {
+        let data = data.to_str().unwrap().into();
+        MobileFilters::open(session.clone(), data, shipped(), ios)
+    }
+
+    fn check(filters: &MobileFilters, top: &str, kind: &str, url: &str) -> MobileVerdict {
+        filters.check(
+            String::new(),
+            url.into(),
+            top.into(),
+            top.into(),
+            kind.into(),
+            "GET".into(),
+        )
+    }
 
     #[test]
-    fn nothing_loads_without_a_list_store_or_a_policy() {
+    fn a_phone_blocks_by_the_settings_of_the_space_that_shows_the_page() {
         let dir = tempfile::tempdir().unwrap();
-        let root = Arc::new(Session::from_path(dir.path(), None).unwrap());
-        let data = dir.path().join("app");
-        let open = |session: &Arc<Session>| {
-            MobileFilters::open(
-                session.clone(),
-                data.to_str().unwrap().into(),
-                dir.path().join("shipped").to_str().unwrap().into(),
-                false,
-            )
-        };
+        let root = root(dir.path());
         let child = crate::protected::tests::new_space(&root);
         // A child never creates a second store for the same folder.
-        assert!(matches!(open(&child), Err(LabError::Filters)));
-        let Ok(filters) = open(&root) else {
+        assert!(matches!(
+            open(&child, dir.path(), false),
+            Err(LabError::Filters)
+        ));
+        let filters = open(&root, dir.path(), false).unwrap();
+        let (page, ad) = ("https://news.nl/", "https://ads.marker.test/banner.js");
+        // Nothing is allowed before the rules are ready.
+        let blocked =
+            |f: &MobileFilters| matches!(check(f, page, "script", ad), MobileVerdict::Block);
+        assert!(blocked(&filters));
+        assert!(filters.prepare(String::new()));
+        assert!(!blocked(&filters));
+        root.save_rules(String::new(), "||ads.marker.test^".into())
+            .unwrap();
+        // The open document keeps its rules. The next one has the new ones.
+        assert!(!blocked(&filters));
+        assert!(matches!(
+            check(&filters, page, "document", page),
+            MobileVerdict::Allow
+        ));
+        assert!(blocked(&filters));
+        root.set_site_filtering(String::new(), page.into(), false, Some(false))
+            .unwrap();
+        assert!(filters.prepare(String::new()) && !blocked(&filters));
+        assert!(!filters.active(String::new(), page.into()));
+
+        let private = open(&child, dir.path(), false).unwrap();
+        child
+            .save_rules(String::new(), "||marker-only.test^".into())
+            .unwrap();
+        child
+            .set_site_filtering(String::new(), page.into(), false, Some(true))
+            .unwrap();
+        let only = "https://marker-only.test/x.js";
+        assert!(private.prepare(String::new()) && blocked(&private));
+        assert!(matches!(
+            check(&private, page, "script", only),
+            MobileVerdict::Block
+        ));
+        assert!(matches!(
+            check(&filters, page, "script", only),
+            MobileVerdict::Allow
+        ));
+        let document = private.document(String::new(), page.into(), page.into());
+        assert!(document.main_script.is_empty() || !document.main_script.contains("marker"));
+        root.lock_protected_spaces().unwrap();
+        // The policy went with the key. Nothing is allowed any more.
+        assert!(child.page_rules.lock().unwrap().spaces.is_empty());
+        assert!(!private.prepare(String::new()));
+        assert!(matches!(
+            check(&private, page, "document", page),
+            MobileVerdict::Stop
+        ));
+        assert!(matches!(
+            check(&private, page, "image", page),
+            MobileVerdict::Block
+        ));
+        assert!(filters.prepare(String::new()));
+        crate::protected::tests::scan_for(dir.path(), &["marker-only"]);
+    }
+
+    #[test]
+    fn each_engine_gets_files_and_a_refused_one_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = root(dir.path());
+        let filters = open(&root, dir.path(), false).unwrap();
+        // Another session on this folder shares the store.
+        let local = tempfile::tempdir().unwrap();
+        let second = self::root(local.path());
+        let other = open(&second, dir.path(), false).unwrap();
+        assert!(Arc::ptr_eq(&filters.lists, &other.lists));
+        drop(other);
+
+        let first = filters.gecko_rules(String::new()).unwrap();
+        assert_eq!(sha(&first.path), first.sha256);
+        let overlay: Overlay = serde_json::from_str(&first.overlay).unwrap();
+        assert_eq!(overlay, root.filter_overlay("").unwrap());
+        filters.refuse_gecko("not a digest".into());
+        assert_eq!(
+            filters.gecko_rules(String::new()).unwrap().sha256,
+            first.sha256
+        );
+        std::fs::write(&first.path, b"damaged").unwrap();
+        filters.refuse_gecko(first.sha256.clone());
+        let next = filters.gecko_rules(String::new()).unwrap();
+        assert!(next.generation > first.generation);
+        assert_eq!(sha(&next.path), next.sha256);
+    }
+
+    #[test]
+    fn webkit_gets_the_rules_of_a_private_space_only_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = root(dir.path());
+        root.save_rules(String::new(), "||shared.test^".into())
+            .unwrap();
+        let child = crate::protected::tests::new_space(&root);
+        let filters = open(&root, dir.path(), true).unwrap();
+        let phone = open(&child, dir.path(), true).unwrap();
+        child
+            .save_rules(String::new(), "||marker-only.test^".into())
+            .unwrap();
+        let files = phone.webkit_files(String::new());
+        if mellow_blocking::webkit_lists(filters.target(Flavor::WebKit), &[], "||a.test^").is_err()
+        {
+            // The core can't convert rules yet. Then there is nothing to use.
+            assert!(matches!(files, Err(LabError::Filters)));
             return;
-        };
-        // No rules were shipped in this folder, so no policy can exist.
-        assert!(!filters.prepare(String::new()));
-        for (kind, stop) in [("document", true), ("script", false), ("new", false)] {
-            let verdict = filters.check(
-                String::new(),
-                "https://example.nl/".into(),
-                String::new(),
-                "https://example.nl/".into(),
-                kind.into(),
-                "GET".into(),
-            );
-            assert_eq!(matches!(verdict, MobileVerdict::Stop), stop);
-            assert!(!matches!(verdict, MobileVerdict::Allow));
         }
+        let files = files.unwrap();
+        assert!(!files.is_empty());
+        for file in &files {
+            assert_eq!(sha(&file.path), file.id);
+        }
+        phone.refuse_webkit(files[0].id.clone());
+        let next = phone.webkit_files(String::new()).unwrap();
+        assert!(!next.is_empty());
+        // Its own rules come separately and in memory.
+        let own = phone.webkit_private_rules(String::new()).unwrap();
+        assert!(own.iter().any(|list| list.json.contains("marker-only")));
+        assert!(
+            filters
+                .webkit_private_rules(String::new())
+                .unwrap()
+                .is_empty()
+        );
+        crate::protected::tests::scan_for(dir.path(), &["marker-only"]);
+        root.lock_protected_spaces().unwrap();
+        for denied in [
+            phone.webkit_private_rules(String::new()).err(),
+            phone.webkit_files(String::new()).err(),
+            phone.gecko_rules(String::new()).err(),
+        ] {
+            assert!(matches!(denied, Some(LabError::Locked)));
+        }
+    }
+
+    fn sha(path: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(std::fs::read(path).unwrap());
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     #[test]
