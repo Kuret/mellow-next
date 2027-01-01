@@ -344,7 +344,7 @@ pub fn webkit_helper() -> Option<PathBuf> {
         static PROBED: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
         PROBED
             .get_or_init(|| {
-                let path = optional::Helper::WebKit.requested()?;
+                let path = optional::requested_webkit()?;
                 probe_webkit(&path).then_some(path)
             })
             .clone()
