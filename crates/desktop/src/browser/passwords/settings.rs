@@ -36,7 +36,7 @@ fn allowed_only(access: &PasswordAccess, id: Id) -> PasswordAccess {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Id, PasswordAccess, allowed_only, label};
     #[test]
     fn choosing_one_account_does_not_grant_the_rest() {
         let a = Id::from_u128(1);
