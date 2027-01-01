@@ -5,7 +5,10 @@
 //! `CORPUS_UPDATE=1 cargo test -p mellow-probe --test core_replay`
 use anyhow::{Context, Result};
 use mellow_probe::{
-    blocking::core::{Base, Flavor, Library, Overlay, Policy, Target, compile},
+    blocking::core::{
+        Base, Flavor, Kind, Library, Overlay, Policy, Query, Target, Verdict, compile,
+    },
+    budget,
     corpus::{Group, Page, replay},
 };
 use std::{fs, path::PathBuf, sync::Arc};
@@ -54,6 +57,22 @@ fn the_core_gives_the_stored_answers() -> Result<()> {
     };
     check(corpus().join("lists.txt"), replay::fingerprint(&lists))?;
     for page in Page::read_all(&corpus().join("pages"))? {
+        // The replay's own script and reports, from every document.
+        for frame in page
+            .queries()
+            .filter(|q| q.kind == Kind::Frame || q.source.is_empty())
+        {
+            for (kind, path) in [(Kind::Script, "script"), (Kind::Fetch, "seen")] {
+                let url = format!("https://corpus.test/__corpus/{path}?page={}&i=1", page.id);
+                let own = Query {
+                    url: &url,
+                    source: frame.url,
+                    kind,
+                    ..frame
+                };
+                anyhow::ensure!(policy.check(&own) == Verdict::Allow, "{own:?} is blocked");
+            }
+        }
         let file = corpus().join("pages").join(&page.id).join("verdicts.txt");
         check(file, replay::verdicts(&*policy, &page))?;
     }
@@ -76,6 +95,27 @@ fn a_switched_off_blocker_allows_every_recorded_request() -> Result<()> {
         assert_eq!(replay::verdicts(&*policy, &page), "", "{}", page.id);
     }
     Ok(())
+}
+
+#[test]
+#[ignore = "only means something with --release"]
+fn a_request_check_stays_within_its_budget() -> Result<()> {
+    let lists = replay::default_lists(&root().join("resources/lists"))?;
+    let policy = policy(Flavor::Chromium, &lists, true)?;
+    let pages = Page::read_all(&corpus().join("pages"))?;
+    let mut samples = budget::Samples::default();
+    // The first round warms the caches, as the first page in an app does.
+    for round in 0..5 {
+        for query in pages.iter().flat_map(Page::queries) {
+            let start = std::time::Instant::now();
+            std::hint::black_box(policy.check(&query));
+            if round > 0 {
+                samples.add(start.elapsed());
+            }
+        }
+    }
+    budget::CHECK_MEDIAN.check(&samples)?;
+    budget::CHECK_SLOW.check(&samples)
 }
 
 #[test]
