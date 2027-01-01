@@ -200,6 +200,7 @@ mod tests {
             update: RulesUpdate {
                 generation: 1,
                 base: "a".repeat(64),
+                lists: Vec::new(),
                 overlay: Overlay {
                     enabled,
                     sites,

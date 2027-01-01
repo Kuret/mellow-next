@@ -228,6 +228,7 @@ impl Helper {
         self.send(P::Rules(RulesUpdate {
             generation,
             base: base.to_owned(),
+            lists: Vec::new(),
             overlay,
         }))
     }
@@ -580,5 +581,92 @@ fn unusable_rules_open_no_page() -> Result<()> {
     helper.title(1, BLOCKED)?;
     helper.rules(2, &"b".repeat(64), Overlay::default())?;
     assert_eq!(helper.wait()?.code(), Some(RULES_UNUSABLE));
+    Ok(())
+}
+
+/// Private memory of the helper and everything that it started.
+#[cfg(target_os = "linux")]
+fn memory(pid: u32) -> u64 {
+    let rollup = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).unwrap_or_default();
+    let own = rollup
+        .lines()
+        .filter(|l| l.starts_with("Private_"))
+        .filter_map(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .sum::<u64>();
+    let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"));
+    let children = children.unwrap_or_default();
+    own + children
+        .split_whitespace()
+        .filter_map(|pid| pid.parse().ok())
+        .map(memory)
+        .sum::<u64>()
+}
+
+/// Prints figures and judges none. Use a release build on a quiet machine.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires a Ladybird runtime and MELLOW_LADYBIRD_LIST"]
+fn measure_the_default_lists() -> Result<()> {
+    let Some(path) = env::var_os("MELLOW_LADYBIRD_LIST") else {
+        println!("Set MELLOW_LADYBIRD_LIST to the text of the default lists.");
+        return Ok(());
+    };
+    let (site, folders) = (Site::start()?, Folders::new()?);
+    let bases = [
+        folders.publish(LIST.as_bytes())?,
+        folders.publish(&[&fs::read(path)?, LIST.as_bytes()].concat())?,
+    ];
+    let mut starts = [Vec::new(), Vec::new()];
+    for round in 0..8 {
+        for (size, base) in bases.iter().enumerate() {
+            site.clear();
+            let start = Instant::now();
+            let mut helper = Helper::start(&folders, false)?;
+            helper.rules(1, base, Overlay::default())?;
+            helper.open(1, site.url("news", "/"), None)?;
+            while site.count("news/") == 0 {
+                ensure!(start.elapsed() < Duration::from_secs(20), "no request");
+                thread::sleep(Duration::from_millis(1));
+            }
+            starts[size].push(start.elapsed().as_millis());
+            helper.title(1, BLOCKED)?;
+            if round == 0 {
+                thread::sleep(Duration::from_secs(1));
+                println!(
+                    "list {size}: {} MB private",
+                    memory(helper.child.id()) / 1024
+                );
+                let mut overlay = Overlay::default();
+                let all = (0..40)
+                    .map(|n| off(&format!("site{n}")))
+                    .collect::<Vec<_>>();
+                for (generation, name, sites, rules) in [
+                    (2, "first switch", &all[..1], ""),
+                    (3, "switch", &all[..2], ""),
+                    (4, "40 switches", &all[..], ""),
+                    (5, "40 back on", &all[..0], ""),
+                    (6, "own rule", &all[..0], "##.a"),
+                ] {
+                    overlay.sites = sites.to_vec();
+                    overlay.rules = rules.into();
+                    let start = Instant::now();
+                    helper.rules(generation, base, overlay.clone())?;
+                    helper.applied(1, generation)?;
+                    println!("list {size}: {name} {} ms", start.elapsed().as_millis());
+                    if generation == 3 {
+                        println!(
+                            "list {size}: {} MB private with switches",
+                            memory(helper.child.id()) / 1024
+                        );
+                    }
+                }
+            }
+            helper.quit()?;
+        }
+    }
+    for (size, times) in starts.iter_mut().enumerate() {
+        times.sort_unstable();
+        println!("list {size}: first request {times:?} ms");
+    }
     Ok(())
 }
