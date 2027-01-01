@@ -2,6 +2,13 @@ name: iOS Simulator checks
 
 on:
   workflow_call:
+    inputs:
+      uncached:
+        type: boolean
+        default: false
+      repeat_sites:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       architecture:
@@ -34,6 +41,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: ${{ !inputs.uncached }}
       - name: Prepare
         timeout-minutes: 10
         run: scripts/test-ios-simulator.sh prepare

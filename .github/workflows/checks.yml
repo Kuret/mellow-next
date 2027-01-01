@@ -55,6 +55,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.checks != 'all'
       - run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           sdkmanager "platforms;android-37.2"
@@ -73,6 +75,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.checks != 'all'
       - run: |
           sudo apt-get update
           sudo apt-get install -y libgbm-dev libpixman-1-dev libxkbcommon-dev libwayland-dev
@@ -98,6 +102,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.checks != 'all'
       - run: cargo test --locked -p mellow-host --tests --no-run
       - run: >-
           cargo test --locked --lib --bins --features mellow-desktop/windows-ladybird,mellow-desktop/bundled-ubo
@@ -120,6 +126,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.checks != 'all'
       - run: python -m unittest discover -s scripts/tests -p test_windows_ladybird.py
       - run: python scripts/windows-ladybird.py --github-runner
 
@@ -140,6 +148,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        if: inputs.checks != 'all'
       - run: cargo test --locked -p mellow-host --tests --no-run
       - name: Check the Mac packaging scripts
         run: >-
@@ -164,3 +174,6 @@ jobs:
     needs: select
     if: needs.select.outputs.ios == 'true'
     uses: ./.github/workflows/ios-simulator.yml
+    with:
+      uncached: ${{ inputs.checks == 'all' }}
+      repeat_sites: ${{ inputs.checks == 'all' }}
