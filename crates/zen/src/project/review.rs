@@ -140,7 +140,8 @@ mod tests {
             prior: None,
             selector: Some(PasswordSelector { name: None }),
         };
-        now.apply(Id::new_v4(), &Command::Password(account)).unwrap();
+        now.apply(Id::new_v4(), &Command::Password(account))
+            .unwrap();
         assert!(!still_reviewed(&base, &now, &BTreeSet::new()));
     }
     #[test]
