@@ -83,7 +83,12 @@ try {
             }),
             kind: { mime: type },
             content: Buffer.from(body).toString('base64'),
-            ...more,
+            dependencies: more.dependencies,
+            // The name is a promise too. Upstream 1.78.2 has no mark on
+            // trusted-prevent-xhr.js, which would open it to every list.
+            permission: more.trusted
+                || [name, ...aliases].some(ident => ident.startsWith('trusted-')) ? 1 : 0,
+            ...more.extra,
         });
     };
     for (const entry of builtinScriptlets) {
@@ -100,12 +105,14 @@ try {
         }
         add(entry.name, [...new Set(entry.aliases ?? [])], type, source, {
             dependencies: entry.dependencies ?? [],
-            permission: entry.requiresTrust ? 1 : 0,
-            // adblock ignores the next two. Upstream runs ISOLATED scriptlets
-            // in the content script world, where the page cannot reach them,
-            // and scriptlets with a higher priority before the others.
-            ...(entry.world === 'ISOLATED' ? { world: 'ISOLATED' } : {}),
-            ...(entry.priority ? { priority: entry.priority } : {}),
+            trusted: entry.requiresTrust,
+            // adblock ignores these. Upstream runs ISOLATED scriptlets in the
+            // content script world, where the page cannot reach them, and
+            // scriptlets with a higher priority before the others.
+            extra: {
+                ...(entry.world === 'ISOLATED' ? { world: 'ISOLATED' } : {}),
+                ...(entry.priority ? { priority: entry.priority } : {}),
+            },
         });
     }
     const TEXT = /\.(css|html|js|json|txt|xml)$/;
@@ -120,7 +127,7 @@ try {
         }
         add(name, [].concat(details.alias ?? []), mime(name), body, {
             dependencies: [],
-            permission: details.requiresTrust ? 1 : 0,
+            trusted: details.requiresTrust,
         });
     }
     const names = new Set(library.map(entry => entry.name));

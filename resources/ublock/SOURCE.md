@@ -34,3 +34,4 @@ Change `release` in `pin.json` by hand.
 - `click2load.html` is left out. It is a page of the extension and does not work outside it. A rule that names it only blocks the request.
 - `adblock` has no field for the script world or for priority. The properties `world` and `priority` are in `library.json` for our own code; `adblock` ignores them.
 - `adblock` never uses a replacement file that needs trust. That affects `google-ima-dai.js`.
+- Every scriptlet whose name or alias starts with `trusted-` needs trust here. uBlock Origin 1.78.2 has no such mark on `trusted-prevent-xhr.js`.
