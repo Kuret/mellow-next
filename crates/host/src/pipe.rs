@@ -1421,11 +1421,11 @@ mod tests {
         state.publish(None);
         assert!(pulse.0.swap(false, Ordering::Acquire));
         assert!(state.enqueue(WebEvent::Edited));
-        assert!(state.enqueue(WebEvent::Blocked));
+        assert!(state.enqueue(WebEvent::RulesApplied(7)));
         assert!(pulse.0.swap(false, Ordering::Acquire));
         assert_eq!(
             *state.events.lock().unwrap(),
-            [WebEvent::Edited, WebEvent::Blocked]
+            [WebEvent::Edited, WebEvent::RulesApplied(7)]
         );
         state.discard();
         state.publish(None);

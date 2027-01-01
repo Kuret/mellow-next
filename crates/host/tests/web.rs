@@ -726,7 +726,16 @@ fn browser_navigation() -> Result<()> {
     }
     tab.address(&root, true)?;
     tab.title("Seabirds")?;
-    tab.wait(|e| matches!(e, E::Blocked))?;
+    tab.wait(|e| {
+        matches!(
+            e,
+            E::Filtering {
+                enabled: true,
+                blocked: 1..,
+                ..
+            }
+        )
+    })?;
     tab.wait(|e| matches!(e, E::Loading { running: false, .. }))?;
     tab.wait(|e| matches!(e,E::Icon{url,..} if url==&root))?;
     let blue = [208, 112, 20, 255];
@@ -807,20 +816,33 @@ fn browser_navigation() -> Result<()> {
 #[test]
 #[ignore = "Run via scripts/desktop-lab.sh with the sandboxed CEF helper"]
 fn browser_protection() -> Result<()> {
-    check_built_in_blocking(Tab::at)
-}
-
-fn check_built_in_blocking(open: impl FnOnce(&str, Size) -> Result<Tab>) -> Result<()> {
     let a = Site::new(String::new())?;
     // Generic cosmetic blocking is disabled on 127.0.0.1 by EasyList.
     let origin = a.origin.replace("127.0.0.1", "rules.localhost");
-    let mut tab = open(&format!("{origin}/protection"), Size::new(720, 460))?;
-    tab.wait(|e| matches!(e, E::Blocked))?;
+    let mut profile = SiteData::default();
+    let mut tab = Tab::new(profile.chromium(
+        env::var("MELLOW_CEF_OSR")?.into(),
+        format!("{origin}/protection"),
+        Size::new(720, 460),
+        true,
+    )?);
+    tab.wait(|e| {
+        matches!(
+            e,
+            E::Filtering {
+                enabled: true,
+                blocked: 1..,
+                ..
+            }
+        )
+    })?;
     tab.title("blocked hidden")?;
-    tab.host.web(A::Shield(false));
-    tab.title("allowed visible")?;
-    tab.host.web(A::Shield(true));
-    tab.title("blocked hidden")?;
+    for (enabled, title) in [(false, "allowed visible"), (true, "blocked hidden")] {
+        let generation = profile.set_rules(Default::default(), Some(enabled))?;
+        tab.wait(|e| matches!(e, E::RulesApplied(g) if *g == generation))?;
+        tab.host.web(A::Reload { fresh: true });
+        tab.title(title)?;
+    }
     Ok(())
 }
 
@@ -1366,7 +1388,7 @@ fn browser_native_tools() -> Result<()> {
                 | E::Address { .. }
                 | E::Edited
                 | E::Refused
-                | E::Blocked => false,
+                | E::Filtering { blocked: 1.., .. } => false,
                 _ => true,
             }),
             "{:#?}",

@@ -2158,7 +2158,7 @@ mod tests {
         for id in [ViewId::new(37).unwrap(), ViewId::MAX] {
             ProfileReply {
                 id,
-                packet: Some(Packet::Event(WebEvent::Blocked)),
+                packet: Some(Packet::Event(WebEvent::RulesApplied(7))),
             }
             .write(&mut bytes)
             .unwrap();
@@ -2176,7 +2176,7 @@ mod tests {
         assert!(one.stop.load(Ordering::Acquire));
         assert_eq!(one.events.lock().unwrap().len(), 512);
         assert!(!two.stop.load(Ordering::Acquire));
-        assert_eq!(*two.events.lock().unwrap(), vec![WebEvent::Blocked]);
+        assert_eq!(*two.events.lock().unwrap(), vec![WebEvent::RulesApplied(7)]);
     }
 
     #[test]
