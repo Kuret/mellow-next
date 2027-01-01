@@ -371,8 +371,8 @@ fn split(url: &str, visit: Uuid) -> Option<(String, String)> {
     Some((host.split(':').next()?.to_owned(), file.to_owned()))
 }
 
-async fn serve(State(site): State<Arc<Shared>>, mut parts: Parts) -> Response {
-    let mut response = match route(&site, &mut parts).await {
+async fn serve(State(site): State<Arc<Shared>>, mut parts: Parts, body: Body) -> Response {
+    let mut response = match route(&site, &mut parts, body).await {
         Ok(response) => response,
         Err(status) => status.into_response(),
     };
@@ -404,7 +404,7 @@ fn field(uri: &Uri, name: &str) -> Option<String> {
     )
 }
 
-async fn route(site: &Arc<Shared>, parts: &mut Parts) -> Result<Response, StatusCode> {
+async fn route(site: &Arc<Shared>, parts: &mut Parts, body: Body) -> Result<Response, StatusCode> {
     let uri = parts.uri.clone();
     let path: Vec<_> = uri.path().trim_start_matches('/').splitn(3, '/').collect();
     let (name, visit, file) = match path[..] {
@@ -492,6 +492,16 @@ async fn route(site: &Arc<Shared>, parts: &mut Parts) -> Result<Response, Status
     if let Some(rest) = file.strip_prefix("hop-ads-") {
         let next = site.url(visit, fixture, Role::Ads, rest);
         return Ok(Redirect::temporary(&next).into_response());
+    }
+    if name == "navigation" && file.ends_with(".html") {
+        if file == "post.html"
+            && (parts.method != axum::http::Method::POST
+                || axum::body::to_bytes(body, 64).await.ok().as_deref()
+                    != Some(b"via=form".as_slice()))
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        return Ok(Html(fill(fixture.html)).into_response());
     }
     let typed = |mime: &'static str, body: Bytes| {
         Ok(([(header::CONTENT_TYPE, mime)], body).into_response())

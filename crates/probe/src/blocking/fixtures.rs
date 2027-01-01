@@ -129,6 +129,68 @@ pub const FIXTURES: &[Fixture] = &[
         ],
         ..BASE
     },
+    // Two real link clicks, then a chain driven entirely by the page.
+    Fixture {
+        name: "navigation",
+        html: include_str!("pages/navigation.html"),
+        rules: "||{ads}^*/navigation/*/blocked-*.js|$script
+{page}##.nav-home
+{frame},{ads}##.nav-away
+{page}##+js(set-constant, mellowNavHome, true)
+{frame},{ads}##+js(set-constant, mellowNavAway, true)",
+        clicks: 2,
+        parts: &[
+            blocked("same", Kind::Script, "blocked-same.js"),
+            blocked("other", Kind::Script, "blocked-other.js"),
+            blocked("post", Kind::Script, "blocked-post.js"),
+            blocked("timer", Kind::Script, "blocked-timer.js"),
+            blocked("redirect", Kind::Script, "blocked-redirect.js"),
+            blocked("back", Kind::Script, "blocked-back.js"),
+            blocked("forward", Kind::Script, "blocked-forward.js"),
+            blocked("meta", Kind::Script, "blocked-meta.js"),
+            blocked("frame", Kind::Script, "blocked-frame.js"),
+            allowed("control", Kind::Script, "allowed.js"),
+            seen("scriptlets", "none", "first"),
+            seen("css", "none", "first"),
+            request(
+                "first-hop",
+                Kind::Document,
+                Page,
+                "hop-page-redirect.html",
+                Allow,
+                "",
+                "",
+            ),
+            request(
+                "second-hop",
+                Kind::Document,
+                Ads,
+                "hop-ads-redirect.html",
+                Allow,
+                "",
+                "",
+            ),
+            request(
+                "frame-origin",
+                Kind::Frame,
+                Page,
+                "child.html",
+                Allow,
+                "",
+                "",
+            ),
+            request(
+                "frame-destination",
+                Kind::Frame,
+                Frame,
+                "frame.html",
+                Allow,
+                "",
+                "",
+            ),
+        ],
+        ..BASE
+    },
     // Only the last of three hops has a rule.
     Fixture {
         name: "redirect",

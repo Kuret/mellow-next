@@ -356,3 +356,19 @@ fn the_core_gives_each_document_its_rules() {
     assert!(scripts.contains("mellowScriptlet") && scripts.contains("mellowTrustedList"));
     assert!(!scripts.contains("mellowStandardList"));
 }
+
+#[test]
+fn the_navigation_fixture_requires_the_original_post_body() {
+    let site = Site::start(Names::Localhost).unwrap();
+    let visit = site.open("navigation");
+    let send = |method: &str, body: &str| {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", site.ports()[0])).unwrap();
+        write!(stream, "{method} /navigation/{}/post.html HTTP/1.1\r\nHost: page.localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", visit.id, body.len()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response.split_whitespace().nth(1).unwrap().to_owned()
+    };
+    assert_eq!(send("GET", ""), "400");
+    assert_eq!(send("POST", ""), "400");
+    assert_eq!(send("POST", "via=form"), "200");
+}

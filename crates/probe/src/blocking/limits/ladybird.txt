@@ -1,6 +1,7 @@
 # fixture/part: unfiltered or blocked | reason
 procedural/*: unfiltered | Its content blocker has no procedural rules.
 scriptlet/order: unfiltered | Its content blocker has no scriptlets.
+navigation/scriptlets: unfiltered | Its content blocker has no scriptlets.
 trust/trusted-list: unfiltered | Its content blocker has no scriptlets.
 frames/cross-scriptlet: unfiltered | Its content blocker has no scriptlets.
 switch/scriptlet: unfiltered | Its content blocker has no scriptlets.

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<style>a { position: fixed; inset: 0 }</style>
+<body>
+<div class="nav-home"></div><div class="nav-away"></div>
+<script>
+// Read both hosts' markers in the very first inline script. Inheriting
+// another document's script or sheet must fail even if it hides something.
+const hidden = selector => getComputedStyle(document.querySelector(selector)).display === 'none'
+const identify = (local, remote) => local ? (remote ? 'both' : 'home') : (remote ? 'away' : 'none')
+const firstScript = identify(window.mellowNavHome, window.mellowNavAway)
+const firstStyle = identify(hidden('.nav-home'), hidden('.nav-away'))
+</script>
+<script>@lib
+const file = location.pathname.split('/').pop().split('.')[0]
+const steps = ['same', 'other', 'post', 'timer', 'redirect', 'back', 'forward', 'meta', 'frame']
+const link = async (target, signal) => {
+  const a = document.createElement('a')
+  a.href = target
+  document.body.append(a)
+  await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+  await note(...signal)
+}
+const inspect = async step => {
+  const destination = { other: far, redirect: ads, forward: ads, frame: far }[step] || home
+  const expected = destination === home ? 'home' : 'away'
+  if (location.origin !== new URL(destination).origin || (self !== top) !== (step === 'frame')) {
+    await note(step, 'wrong destination')
+    return
+  }
+  const result = actual => actual === expected ? 'first' : actual
+  await Promise.all([
+    note(step + '-script', result(firstScript)),
+    note(step + '-style', result(firstStyle)),
+    script(ads + 'allowed.js').then(value => note(step + '-control', value)),
+    script(ads + 'blocked-' + step + '.js').then(value => note(step, value)),
+  ])
+}
+const report = async () => {
+  const { notes } = await fetch(here + 'state').then(r => r.json())
+  for (const [part, suffix] of [['control', 'control'], ['scriptlets', 'script'], ['css', 'style']]) {
+    const values = steps.map(step => notes[step + '-' + suffix])
+    const summary = steps.map((step, i) => step + '=' + values[i]).join(' ')
+    await note(part, values.every(v => v === values[0]) ? values[0] : summary)
+  }
+  await finish()
+}
+// pageshow also runs on a history traversal that restored a live document.
+addEventListener('pageshow', async () => {
+  if (!file) return link(home + 'same.html', ['ready', 'yes'])
+  if (file === 'child') {
+    location.href = far + 'frame.html'
+    return
+  }
+  const step = history.state?.returning || file
+  await inspect(step)
+  switch (step) {
+    case 'same':
+      return link(far + 'other.html', ['clicked', 1])
+    case 'other': {
+      await note('clicked', 2)
+      const form = document.createElement('form')
+      form.method = 'post'
+      form.action = home + 'post.html'
+      form.innerHTML = '<input name="via" value="form">'
+      document.body.append(form)
+      form.submit()
+      break
+    }
+    case 'post':
+      setTimeout(() => { location = home + 'timer.html' }, 0)
+      break
+    case 'timer':
+      history.replaceState({ returning: 'back' }, '')
+      location.href = home + 'hop-page-redirect.html'
+      break
+    case 'redirect':
+      history.replaceState({ returning: 'forward' }, '')
+      history.back()
+      break
+    case 'back':
+      history.forward()
+      break
+    case 'forward': {
+      const refresh = document.createElement('meta')
+      refresh.httpEquiv = 'refresh'
+      refresh.content = '0;url=' + home + 'meta.html'
+      document.head.append(refresh)
+      break
+    }
+    case 'meta':
+      document.body.append(Object.assign(document.createElement('iframe'), { src: home + 'child.html' }))
+      break
+    case 'frame':
+      await report()
+      break
+  }
+})
+</script>
