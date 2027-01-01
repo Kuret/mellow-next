@@ -127,11 +127,13 @@ impl Navigation {
                 self.chain = self.chain.take().and_then(|chain| chain.response(data));
                 self.going = data["request"]["url"].as_str().and_then(rules::host);
             }
-            // Ladybird's own text for a request that its blocker refused.
+            // Ladybird's own text for a request that its blocker refused. It
+            // says the same about a port that no browser opens.
             "network.fetchError"
                 if id.is_some()
                     && self.request.as_deref() == id
-                    && data["errorText"] == "Request was blocked" =>
+                    && data["errorText"] == "Request was blocked"
+                    && !data["request"]["url"].as_str().is_some_and(rules::bad_port) =>
             {
                 self.stops += 1;
                 self.stopped = data["request"]["url"]

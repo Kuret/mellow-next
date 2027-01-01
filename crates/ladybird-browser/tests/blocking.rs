@@ -532,6 +532,12 @@ fn a_malicious_page_is_stopped_until_the_owner_opens_it() -> Result<()> {
     helper.web(1, W::Load(evil.clone()))?;
     helper.until(1, |e| matches!(e, E::Stopped { .. }))?;
     assert_eq!(site.count("evil/"), 1);
+    // A port that no browser opens says nothing about the site.
+    helper.web(1, W::Load("http://news.localhost:6000/".into()))?;
+    helper.until(1, |e| {
+        assert!(!matches!(e, E::Stopped { .. }), "{e:?}");
+        matches!(e, E::Failure { .. })
+    })?;
     helper.quit()
 }
 
