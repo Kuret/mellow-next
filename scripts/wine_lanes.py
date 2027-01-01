@@ -85,7 +85,7 @@ def run_locked(archive, binary, count, output, state, spec):
     code, _ = execute([*base, "--list-tests"], listing, memory)
     names = re.findall(r"^(\S+): test$", listing.read_text(), re.M)
     if code or len(set(names)) < spec["minimum"] or len(set(names)) != len(names):
-        raise RuntimeError(f"Found {len(names)} Windows tests. Check {listing}")
+        raise RuntimeError(f"Windows test listing failed or found {len(names)} tests. See {listing}")
     timing = state / "timings.json"
     previous = json.loads(timing.read_text()) if timing.exists() else {}
     if count == 3 and not (previous.get("two_peak") and

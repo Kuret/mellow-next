@@ -426,7 +426,7 @@ def main():
     parser.add_argument("--artifact", action="append", default=[], metavar="NAME=PATH")
     args = parser.parse_args()
     if args.final and (args.suite or args.since or args.tier != "change"):
-        parser.error("--final always runs the full candidate and release checks")
+        parser.error("--final always runs every change, matcher, candidate and release suite")
     os.chdir(ROOT)
     config = json.loads(CONFIG.read_text())
     suites = expand(config)
@@ -440,7 +440,7 @@ def main():
     chosen, unknown = select(suites, "final" if args.final else args.tier, paths)
     if args.suite:
         if missing := set(args.suite) - suites.keys():
-            parser.error(f"Unknown suites {missing}")
+            parser.error("Unknown suites " + ", ".join(sorted(missing)))
         chosen = {name: suites[name] for name in args.suite}
     if not chosen:
         parser.error("No suites selected")
@@ -450,7 +450,7 @@ def main():
         return 0
     args.results = args.results.resolve()
     if args.results.is_relative_to(ROOT) or args.results.is_relative_to("/tmp"):
-        parser.error("Keep results outside the source tree")
+        parser.error("Keep results outside the source tree and off /tmp.")
     args.results.mkdir(parents=True, mode=0o700, exist_ok=True)
     disk(args.results)
     directory = Path(tempfile.mkdtemp(dir=args.results, prefix=time.strftime("%Y%m%d-%H%M%S-")))

@@ -21,7 +21,7 @@ def available():
     for line in Path("/proc/meminfo").read_text().splitlines():
         if line.startswith("MemAvailable:"):
             return int(line.split()[1]) * 1024
-    raise RuntimeError("No MemAvailable reading")
+    raise RuntimeError("Could not read MemAvailable from /proc/meminfo.")
 
 
 def fits(gib, reserved=0, reader=available):
@@ -98,9 +98,9 @@ def execute(command, log, gib, env=None, timeout=3600, coordinator=False):
                 "-p", f"MemoryMax={gib}G", sys.executable, __file__, peak, *command,
             ]
         elif not coordinator:
-            print("No memory scopes. Using admission control only.", file=sys.stderr)
+            print("No systemd user scopes. Checking available memory before each job.", file=sys.stderr)
         if STOP.is_set() or not fits(gib):
-            print("Cancelled or less than 12 GiB would remain available.", file=out)
+            print("Cancelled, or starting this job would leave less than 12 GiB available.", file=out)
             return 125, None
         child = sp.Popen(
             command, start_new_session=True, stdout=out, stderr=sp.STDOUT,

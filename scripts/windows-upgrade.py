@@ -42,7 +42,7 @@ class App:
 
         def alive():
             if self.p.poll() is not None:
-                raise RuntimeError("exited")
+                raise RuntimeError("The Windows app exited.")
 
         self.win, self.left, self.top, self.w, self.h = locate(alive)
         time.sleep(0.6)
@@ -74,7 +74,7 @@ class App:
             )
         except TimeoutError:
             ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).save(SHOT)
-            raise AssertionError(f"expected {name}, title {self.title()!r}")
+            raise AssertionError(f"Expected {name}, title {self.title()!r}")
 
     def named(self, text):
         wait_for(lambda: self.title() == text, 25)
@@ -175,13 +175,13 @@ with tempfile.TemporaryDirectory(dir=disk(), prefix="mw-") as work:
             b.color("BLUE")
             b.quit()
             say(
-                "published ZIP, second folder: signed in with Chromium + uBO; profiles",
+                "published ZIP, second folder: signed in with Chromium and uBlock Origin; profiles",
                 stores("Two"),
             )
             b = App(start, env, r"C:\Two", "old3")
             signed_in(b, base, "BLUE")
             b.quit()
-            say("then stock Chromium used last, with a sign-in of its own; profiles", stores("Two"))
+            say("Stock Chromium was used last and kept a separate sign-in.; profiles", stores("Two"))
             unpack(NEW, folder)
             before = ops()
             a = App(start, env, r"C:\One", "new1")

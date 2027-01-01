@@ -50,7 +50,7 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path)
     args = parser.parse_args()
     if not 0 < args.rate <= 1 or args.count < 1:
-        parser.error("Choose a positive count and a probability in (0, 1].")
+        parser.error("Choose a positive count and a --rate greater than 0 and at most 1.")
     if not args.binary:
         import json
         build = sp.check_output([

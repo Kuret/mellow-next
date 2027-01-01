@@ -73,7 +73,7 @@ def external(path, commit, artifacts, tests):
         with artifact.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         if report["sha256"][artifact.name] != digest:
-            raise ValueError(f"Evidence belongs to a different {artifact.name}")
+            raise ValueError(f"Evidence SHA-256 does not match {artifact.name}")
     for name in tests:
         proof = report["passed"][name]
         if not isinstance(proof, str) or not proof.strip():
