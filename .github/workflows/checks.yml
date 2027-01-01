@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - run: |
-          python3 -m unittest scripts.tests.test_ci_checks scripts.tests.test_windows_cef \
+          python3 -m unittest scripts.tests.test_ci_checks scripts.tests.test_cef_sdk \
             scripts.tests.test_windows_zip scripts.tests.test_prepare_personal
       - id: scope
         env:
@@ -106,7 +106,7 @@ jobs:
         if: inputs.checks != 'all'
       - run: cargo test --locked -p mellow-host --tests --no-run
       - run: >-
-          cargo test --locked --lib --bins --features mellow-desktop/windows-ladybird,mellow-desktop/bundled-ubo
+          cargo test --locked --lib --bins --features mellow-desktop/windows-ladybird
           -p mellow-desktop -p mellow-host -p mellow-sites -p mellow-session
           -p mellow-downloads -p mellow-surface -- --test-threads=3
       - name: Open a Ladybird tab in the Windows desktop
@@ -153,16 +153,11 @@ jobs:
       - run: cargo test --locked -p mellow-host --tests --no-run
       - name: Check the Mac packaging scripts
         run: >-
-          python3 -m unittest scripts.tests.test_macos_cef scripts.tests.test_macos_chromium
-          scripts.tests.test_release_macos scripts.tests.test_sign_macos
-          scripts.tests.test_mac_shell scripts.tests.test_macho
-      # The patched runtime takes hours to build. Stock CEF is enough to show
-      # that the helper builds, verifies its extension and refuses to start.
-      - name: Check that the uBlock Origin helper refuses stock Chromium
+          python3 -m unittest scripts.tests.test_macos_cef scripts.tests.test_release_macos
+          scripts.tests.test_sign_macos scripts.tests.test_mac_shell
+      - name: Build and sign the Chromium helper
         if: ${{ !cancelled() }}
-        env:
-          MELLOW_MACOS_UBO_FIXTURE: "1"
-        run: scripts/desktop-lab.sh helpers/cef/experimental/check-macos.sh
+        run: scripts/desktop-lab.sh true
       - name: Test the Mac desktop
         if: ${{ !cancelled() }}
         run: >-
