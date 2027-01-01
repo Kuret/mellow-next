@@ -431,9 +431,9 @@ fn webkit_requires_the_exact_helper_protocol() {
     assert!(probe_webkit(&path));
 }
 
-/// The only Chromium this installation runs. Builds for Linux and Windows
-/// ship a patched runtime with uBlock Origin. A source tree without one and
-/// the Mac app use stock CEF with the built-in blocker.
+/// The only Chromium this installation runs. Packages can ship a patched
+/// runtime with uBlock Origin. A source tree or a Mac app without one uses
+/// stock CEF with the built-in blocker.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Chromium {
     pub path: PathBuf,
@@ -464,13 +464,9 @@ impl Chromium {
             });
         }
         let dir = dir?;
-        #[cfg(target_os = "macos")]
-        let (patched, stock) = (
-            None::<PathBuf>,
-            dir.parent()?
-                .join("Helpers/mellowcef.app/Contents/MacOS/mellowcef"),
-        );
-        #[cfg(not(target_os = "macos"))]
+        if cfg!(target_os = "macos") {
+            return Self::in_app(dir, bundled);
+        }
         let (patched, stock) = {
             use std::env::consts::EXE_SUFFIX;
             let helper = |name| dir.join(name).join(format!("mellowcef{EXE_SUFFIX}"));
@@ -480,7 +476,6 @@ impl Chromium {
                 helper("cef"),
             )
         };
-        let _ = bundled;
         if let Some(path) = patched {
             return Some(Self { path, ublock: true });
         }
@@ -494,6 +489,18 @@ impl Chromium {
             path: stock,
             ublock: false,
         })
+    }
+
+    /// A Mac app has one nested Chromium app. The patched one carries the
+    /// extension in its resources. `dir` is the outer `Contents/MacOS`. If
+    /// either half is gone, the helper refuses to open pages.
+    fn in_app(dir: &std::path::Path, bundled: bool) -> Option<Self> {
+        let path = dir
+            .parent()?
+            .join("Helpers/mellowcef.app/Contents/MacOS/mellowcef");
+        let extension = path.parent()?.with_file_name("Resources/mellow-ublock");
+        let ublock = bundled || extension.symlink_metadata().is_ok();
+        (ublock || path.is_file()).then_some(Self { path, ublock })
     }
 }
 
@@ -547,6 +554,29 @@ pub fn compare_chromium(url: String, size: Size, private: bool) -> Result<Box<dy
             inspector: false,
         },
     )?))
+}
+
+#[cfg(test)]
+#[test]
+fn a_mac_app_runs_only_the_chromium_inside_it() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let dir = home.path().join("Mellow Next.app/Contents/MacOS");
+    let nested = dir.with_file_name("Helpers/mellowcef.app/Contents");
+    let path = nested.join("MacOS/mellowcef");
+    let extension = nested.join("Resources/mellow-ublock");
+    let find = |bundled| Chromium::in_app(&dir, bundled).map(|c| (c.path, c.ublock));
+    std::fs::create_dir_all(&dir)?;
+    assert_eq!(find(false), None);
+    // A build that ships uBlock Origin reports its missing files.
+    assert_eq!(find(true), Some((path.clone(), true)));
+    std::fs::create_dir_all(nested.join("MacOS"))?;
+    std::fs::write(&path, "")?;
+    assert_eq!(find(false), Some((path.clone(), false)));
+    std::fs::create_dir_all(&extension)?;
+    assert_eq!(find(false), Some((path.clone(), true)));
+    std::fs::remove_file(&path)?;
+    assert_eq!(find(false), Some((path, true)));
+    Ok(())
 }
 
 #[cfg(all(test, not(target_os = "macos")))]

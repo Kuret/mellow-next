@@ -48,7 +48,7 @@ async fn first_page() -> Result<()> {
     .await
 }
 
-#[cfg(all(any(target_os = "linux", windows), feature = "extension-tests"))]
+#[cfg(feature = "extension-tests")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
 async fn chromium_extension() -> Result<()> {

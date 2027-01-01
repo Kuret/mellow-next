@@ -93,12 +93,14 @@ fn saved_filter_after_update() -> Result<()> {
 #[test]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
 fn modified_extension_cannot_load_a_tab() -> Result<()> {
+    #[cfg(not(target_os = "macos"))]
+    use std::path::Path;
     use std::{
         fs,
-        path::Path,
         process::{Command, Stdio},
     };
 
+    #[cfg(not(target_os = "macos"))]
     fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         fs::create_dir(to)?;
         for entry in fs::read_dir(from)? {
@@ -116,7 +118,25 @@ fn modified_extension_cannot_load_a_tab() -> Result<()> {
     let binary = fs::canonicalize(env::var("MELLOW_CEF_UBO")?)?;
     let runtime = binary.parent().unwrap();
     let scratch = tempfile::tempdir()?;
-    let helper = scratch.path().join(binary.file_name().unwrap());
+    // The helper finds its files through this path, so it has no links.
+    let root = scratch.path().canonicalize()?;
+    #[cfg(target_os = "macos")]
+    let (helper, package) = {
+        let app = binary.ancestors().nth(3).unwrap();
+        let copied = Command::new("/usr/bin/ditto")
+            .arg(app)
+            .arg(root.join("mellowcef.app"))
+            .status()?;
+        ensure!(copied.success());
+        let contents = root.join("mellowcef.app/Contents");
+        (
+            contents.join("MacOS/mellowcef"),
+            contents.join("Resources/mellow-ublock"),
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    let helper = root.join(binary.file_name().unwrap());
+    #[cfg(not(target_os = "macos"))]
     fs::copy(&binary, &helper)?;
     #[cfg(windows)]
     for name in [
@@ -128,7 +148,9 @@ fn modified_extension_cannot_load_a_tab() -> Result<()> {
     ] {
         fs::copy(runtime.join(name), scratch.path().join(name))?;
     }
-    let package = scratch.path().join("mellow-ublock");
+    #[cfg(not(target_os = "macos"))]
+    let package = root.join("mellow-ublock");
+    #[cfg(not(target_os = "macos"))]
     copy_tree(&runtime.join("mellow-ublock"), &package)?;
     // A one-byte change preserves the expected file lengths and inventory.
     let script = package.join("js/start.js");
@@ -292,17 +314,24 @@ fn on_disk(root: &std::path::Path, text: &[u8]) -> Result<bool> {
 /// Chromium loads an unpacked extension only into a profile with a folder.
 /// Preview and a protected Space that keeps no site data stay in memory
 /// instead, in the same runtime with Mellow's own blocker.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
 fn pages_that_must_stay_in_memory_leave_no_site_data_on_disk() -> Result<()> {
     const WRITE: &str = "Ready cookie local page index cache worker";
     let size = Size::new(720, 460);
     let binary = || env::var("MELLOW_CEF_UBO").map(std::path::PathBuf::from);
-    let temporary = env::temp_dir().join(format!(
-        "mellow-next-{}",
-        rustix::process::geteuid().as_raw()
-    ));
+    // Long temporary paths, as on a Mac, don't fit Chromium's socket.
+    let name = format!("mellow-next-{}", rustix::process::geteuid().as_raw());
+    let on_disk = |text: &[u8]| -> Result<bool> {
+        for folder in [env::temp_dir(), "/tmp".into()] {
+            let folder = folder.join(&name);
+            if folder.is_dir() && on_disk(&folder, text)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
     let mut ordinary = SiteData::default();
     let mut protected = SiteData::restricted(None);
     // Each site has its own port, so a file names exactly one of them.
@@ -324,19 +353,19 @@ fn pages_that_must_stay_in_memory_leave_no_site_data_on_disk() -> Result<()> {
     let start = Instant::now();
     let origin = pages[0].2.origin.clone();
     // The ordinary page proves that this search can find site data.
-    while !on_disk(&temporary, origin.as_bytes())? {
+    while !on_disk(origin.as_bytes())? {
         ensure!(start.elapsed() < Duration::from_secs(45), "Nothing saved.");
         thread::sleep(Duration::from_millis(250));
     }
     thread::sleep(Duration::from_secs(3));
     for (name, ublock, site, page) in &pages {
         ensure!(page.host.error().is_none(), "{name}");
-        let found = on_disk(&temporary, site.origin.as_bytes())?;
+        let found = on_disk(site.origin.as_bytes())?;
         println!("{name}: uBlock Origin {ublock}, site data on disk {found}");
         ensure!(found == *ublock, "{name}");
     }
     drop((pages, ordinary, protected));
-    ensure!(!on_disk(&temporary, origin.as_bytes())?);
+    ensure!(!on_disk(origin.as_bytes())?);
     Ok(())
 }
 

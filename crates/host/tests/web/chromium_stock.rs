@@ -1,10 +1,10 @@
-//! Pair the experimental DLL with stock libcef only on this negative path.
+//! Pair the uBlock Origin helper with stock CEF only on this negative path.
 //! Neither the ordinary helper nor comparison may contact the test page.
 use super::*;
 use mellow_host::SiteData;
 
 #[test]
-#[ignore = "Requires the experimental Windows helper with unmodified CEF"]
+#[ignore = "Requires the uBlock Origin helper with unmodified CEF"]
 fn unavailable_extension_stops_both_launch_paths() -> Result<()> {
     let binary = env::var("MELLOW_CEF_UBO")?;
     let size = Size::new(720, 460);

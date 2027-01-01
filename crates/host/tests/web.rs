@@ -18,16 +18,19 @@ mod accessibility;
 #[cfg(all(target_os = "linux", feature = "extension-tests"))]
 #[path = "web/blocker_exit.rs"]
 mod blocker_exit;
+#[cfg(all(target_os = "macos", feature = "extension-tests"))]
+#[path = "web/blocker_process.rs"]
+mod blocker_process;
 #[cfg(all(
     target_os = "linux",
     any(feature = "extension-tests", feature = "ladybird-profiles")
 ))]
 #[path = "web/blocker_stop.rs"]
 mod blocker_stop;
-#[cfg(all(windows, feature = "extension-tests"))]
+#[cfg(all(any(windows, target_os = "macos"), feature = "extension-tests"))]
 #[path = "web/chromium_stock.rs"]
 mod chromium_stock;
-#[cfg(all(any(target_os = "linux", windows), feature = "extension-tests"))]
+#[cfg(feature = "extension-tests")]
 #[path = "web/chromium_ubo.rs"]
 mod chromium_ubo;
 #[path = "web/comparison.rs"]
@@ -42,13 +45,13 @@ mod dialogs;
 mod downloads;
 #[cfg(any(
     all(target_os = "linux", feature = "ladybird-profiles"),
-    all(any(target_os = "linux", windows), feature = "extension-tests")
+    feature = "extension-tests"
 ))]
 #[path = "web/dynamic.rs"]
 mod dynamic;
 #[cfg(any(
     all(target_os = "linux", feature = "ladybird-profiles"),
-    all(any(target_os = "linux", windows), feature = "extension-tests")
+    feature = "extension-tests"
 ))]
 #[path = "web/filter_list.rs"]
 mod filter_list;
@@ -89,7 +92,7 @@ mod sound;
 mod storage_probe;
 #[cfg(any(
     all(target_os = "linux", feature = "ladybird-profiles"),
-    all(any(target_os = "linux", windows), feature = "extension-tests")
+    feature = "extension-tests"
 ))]
 #[path = "web/test_origin.rs"]
 mod test_origin;
