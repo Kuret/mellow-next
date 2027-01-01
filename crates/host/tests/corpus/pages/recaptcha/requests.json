@@ -14,7 +14,7 @@
   {"kind":"frame","url":"https://www.google.com/recaptcha/api2/anchor?ar=1&k=x&co=x&hl=en&v=x&size=normal&sa=action&anchor-ms=x&execute-ms=x&ovv=x&cb=x"},
   {"kind":"style","url":"https://www.gstatic.com/recaptcha/releases/x-x/styles__ltr.css","source":"https://www.google.com/recaptcha/api2/anchor?ar=1&k=x&co=x&hl=en&v=x&size=normal&sa=action&anchor-ms=x&execute-ms=x&ovv=x&cb=x"},
   {"kind":"script","url":"https://www.gstatic.com/recaptcha/releases/x-x/recaptcha__en.js","source":"https://www.google.com/recaptcha/api2/anchor?ar=1&k=x&co=x&hl=en&v=x&size=normal&sa=action&anchor-ms=x&execute-ms=x&ovv=x&cb=x"},
-  {"kind":"script","url":"https://www.google.com/recaptcha/api2/webworker.js?hl=en&v=x","source":"https://www.google.com/recaptcha/api2/webworker.js?hl=en&v=x"},
+  {"kind":"script","url":"https://www.google.com/recaptcha/api2/webworker.js?hl=en&v=x"},
   {"kind":"image","url":"https://www.gstatic.com/recaptcha/api2/logo_48.png","source":"https://www.google.com/recaptcha/api2/anchor?ar=1&k=x&co=x&hl=en&v=x&size=normal&sa=action&anchor-ms=x&execute-ms=x&ovv=x&cb=x"},
   {"kind":"font","url":"https://fonts.gstatic.com/s/roboto/v48/x.x","source":"https://www.google.com/recaptcha/api2/anchor?ar=1&k=x&co=x&hl=en&v=x&size=normal&sa=action&anchor-ms=x&execute-ms=x&ovv=x&cb=x"},
   {"kind":"other","url":"https://www.gstatic.com/recaptcha/releases/x-x/x__x.js"},

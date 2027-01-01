@@ -7,7 +7,7 @@ use super::{FORMAT, Group, Page, Recorded, kind_from};
 use anyhow::{Context, Result, ensure};
 use mellow_blocking::Kind;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
 
 /// What takes the place of a removed value.
@@ -345,9 +345,15 @@ pub fn address(kind: Kind, text: &str) -> Option<String> {
         0..=5 => labels,
         n => [&[GONE], &labels[n - 4..]].concat(),
     };
+    // The registered domain is public, and it is what most rules name.
+    let registered = labels.len().saturating_sub(2);
     let host: Vec<_> = labels
         .into_iter()
-        .map(|label| {
+        .enumerate()
+        .map(|(i, label)| {
+            if i >= registered {
+                return label.to_owned();
+            }
             let piece = pieces(label, &['-', '_']);
             // A label of an IP address is a short number and stays.
             if piece.contains("--") || label.starts_with("xn--") {
@@ -570,13 +576,36 @@ pub fn page(raw: &Raw) -> Result<(Page, String)> {
         format: FORMAT,
         id: raw.id.clone(),
         group: raw.group,
-        top,
         recorded: raw.recorded.clone(),
-        requests,
+        requests: link(&top, requests),
+        top,
     };
     page.valid()?;
     clean(&page)?;
     Ok((page, html(&raw.tree)))
+}
+
+/// Make the links between requests consistent again.
+fn link(top: &str, mut requests: Vec<Recorded>) -> Vec<Recorded> {
+    let frames: BTreeSet<_> = requests
+        .iter()
+        .filter(|r| r.kind == Kind::Frame)
+        .map(|r| r.url.clone())
+        .collect();
+    let site = |url: &str| Url::parse(url).map(|url| url.origin()).ok();
+    let mut taken = BTreeSet::new();
+    for request in &mut requests {
+        // Without their values, two addresses can become one that seems to
+        // redirect to several places. Keep the first, and let the page ask for
+        // the others itself.
+        request.via = request.via.filter(|via| taken.insert(*via));
+        // A page can change its own address while it stays the same document.
+        request.source = request
+            .source
+            .take()
+            .filter(|source| frames.contains(source) || site(source) != site(top));
+    }
+    requests
 }
 
 /// Apply stricter rules to a stored page, without recording it again.
@@ -589,6 +618,7 @@ pub fn again(page: &mut Page) -> Result<()> {
             *source = address(Kind::Frame, source).with_context(gone)?;
         }
     }
+    page.requests = link(&page.top, std::mem::take(&mut page.requests));
     page.valid()?;
     clean(page)
 }
@@ -703,6 +733,10 @@ mod tests {
             (
                 "https://4a3b5c6d7e8f90.safeframe.example/container.html",
                 "https://x.safeframe.example/container.html",
+            ),
+            (
+                "https://k.p4xq7zt.example/a.gif",
+                "https://k.p4xq7zt.example/a.gif",
             ),
             ("https://127.0.0.1:8080/a", "https://127.0.0.1:8080/a"),
             (

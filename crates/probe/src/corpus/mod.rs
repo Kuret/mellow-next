@@ -151,7 +151,10 @@ impl Page {
             first.kind == Kind::Document && first.url == self.top,
             "the first request is not the page"
         );
+        let mut hops = std::collections::BTreeSet::new();
         for (i, r) in self.requests.iter().enumerate() {
+            let single = r.via.is_none_or(|via| hops.insert(via));
+            ensure!(single, "two redirects from the same request at {i}");
             ensure!(i == 0 || r.kind != Kind::Document, "second document at {i}");
             ensure!(r.via.is_none_or(|v| v < i), "redirect from a later request");
             ensure!(

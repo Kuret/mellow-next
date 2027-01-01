@@ -95,13 +95,13 @@
   {"kind":"script","url":"https://www.googletagmanager.com/gtm.js?id=x&gtg_health=1"},
   {"kind":"script","url":"https://anwb1.cdn-expoints.nl/m/Scripts/dist/expoints-external.min.js"},
   {"kind":"fetch","url":"https://anwb1.cdn-expoints.nl/m/x-x/x-x-x-x-x.json"},
-  {"kind":"fetch","url":"https://sst.anwb.nl/g/collect","source":"https://www.anwb.nl/verkeer?expoints=x&latitude=x&longitude=x&showFullscreenMap=false&zoom=x"},
-  {"kind":"fetch","url":"https://pagead2.googlesyndication.com/ccm/collect?rcb=17&frm=0&apvc=1&ae=g&en=page_view&dl=x&x=x&rnd=x&navt=n&npa=1&ep.ads_data_redaction=0&_tu=CA&gtb=1&gtm=x&gcs=x&gcd=x&dma_cps=x&dma=1&tag_exp=x&tft=x&tfd=x&gap.gtb=1&fmt=8","method":"POST","source":"https://www.anwb.nl/verkeer?expoints=x&latitude=x&longitude=x&showFullscreenMap=false&zoom=x"},
-  {"kind":"fetch","url":"https://nomad.anwb.nl/icon/ui/x-x.svg","source":"https://www.anwb.nl/verkeer?expoints=x&latitude=x&longitude=x&showFullscreenMap=false&zoom=x"},
+  {"kind":"fetch","url":"https://sst.anwb.nl/g/collect"},
+  {"kind":"fetch","url":"https://pagead2.googlesyndication.com/ccm/collect?rcb=17&frm=0&apvc=1&ae=g&en=page_view&dl=x&x=x&rnd=x&navt=n&npa=1&ep.ads_data_redaction=0&_tu=CA&gtb=1&gtm=x&gcs=x&gcd=x&dma_cps=x&dma=1&tag_exp=x&tft=x&tfd=x&gap.gtb=1&fmt=8","method":"POST"},
+  {"kind":"fetch","url":"https://nomad.anwb.nl/icon/ui/x-x.svg"},
   {"kind":"style","url":"https://anwb1.cdn-expoints.nl/m/content/dist/custom/external/button/x-x-x-x-x.css"},
   {"kind":"style","url":"https://anwb1.cdn-expoints.nl/m/content/dist/custom/V4_popup_knop_Nieuwe_stijl_2023.css"},
   {"kind":"font","url":"https://anwb1.cdn-expoints.nl/m/content/dist/files/FFClanMedium.woff"},
-  {"kind":"fetch","url":"https://logx.optimizely.com/v1/events","method":"POST","source":"https://www.anwb.nl/verkeer?expoints=x&latitude=x&longitude=x&showFullscreenMap=false&zoom=x"},
-  {"kind":"fetch","url":"https://sst.anwb.nl/g/collect?v=2&tid=x&gtm=x&_p=x&gcs=x&gcd=x&npa=1&dma_cps=x&dma=1&ecid=x&_eu=x&_fplc=0&cid=x&ec_mode=c&frm=0&ir=1&ngs=1&pscdl=denied&rcb=5&sr=x&tt=prod&uaa=x&uab=64&uafvl=x&uam=&uamb=0&uap=Linux&uapv=&uaw=0&ul=en-us&ur=&sst.rnd=x&sst.ngs=1&sst.gch=1&sst.tft=x&sst.lpc=x&sst.navt=n&sst.ude=0&gaf=2&tag_exp=x&dl=x&dr=&sid=x&sct=1&seg=0&dt=x&gtb=2&_tu=x&_s=2&tfd=x&x","method":"POST","source":"https://www.anwb.nl/verkeer?expoints=x&latitude=x&longitude=x&showFullscreenMap=false&zoom=x"}
+  {"kind":"fetch","url":"https://logx.optimizely.com/v1/events","method":"POST"},
+  {"kind":"fetch","url":"https://sst.anwb.nl/g/collect?v=2&tid=x&gtm=x&_p=x&gcs=x&gcd=x&npa=1&dma_cps=x&dma=1&ecid=x&_eu=x&_fplc=0&cid=x&ec_mode=c&frm=0&ir=1&ngs=1&pscdl=denied&rcb=5&sr=x&tt=prod&uaa=x&uab=64&uafvl=x&uam=&uamb=0&uap=Linux&uapv=&uaw=0&ul=en-us&ur=&sst.rnd=x&sst.ngs=1&sst.gch=1&sst.tft=x&sst.lpc=x&sst.navt=n&sst.ude=0&gaf=2&tag_exp=x&dl=x&dr=&sid=x&sct=1&seg=0&dt=x&gtb=2&_tu=x&_s=2&tfd=x&x","method":"POST"}
  ]
 }

@@ -12,7 +12,7 @@
   {"kind":"script","url":"https://assets.msn.com/bundles/v1/homePage/latest/microsoft.x.js"},
   {"kind":"script","url":"https://assets.msn.com/bundles/v1/homePage/latest/common.x.js"},
   {"kind":"script","url":"https://assets.msn.com/bundles/v1/homePage/latest/experience.x.js"},
-  {"kind":"script","url":"https://www.msn.com/bundles/v1/homePage/latest/web-worker.x.js","source":"https://www.msn.com/bundles/v1/homePage/latest/web-x.x.js"},
+  {"kind":"script","url":"https://www.msn.com/bundles/v1/homePage/latest/web-worker.x.js"},
   {"kind":"fetch","url":"https://assets.msn.com/resolver/api/resolve/v3/config/?expType=AppConfig&expInstance=default&apptype=homePage&v=x&targetScope=x"},
   {"kind":"script","url":"https://adsdk.microsoft.com/ast/ast.js"},
   {"kind":"fetch","url":"https://assets.msn.com/staticsb/statics/latest/MSCMP/1.18/assets/x-x.json"},

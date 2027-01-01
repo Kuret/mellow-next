@@ -28,6 +28,6 @@ Each folder under `pages/` is one page. `requests.json` lists what the page aske
 | `url` | The full address |
 | `method` | Left out for `GET` |
 | `source` | The document that asked. Left out when that is `top`. For the first request, the document itself, pass an empty source |
-| `via` | Index, from 0, of the request that redirected here. Left out for an ordinary request |
+| `via` | Index, from 0, of the request that redirected here. Left out for an ordinary request. A request redirects to one other at most |
 
 A reader must refuse unknown fields and kinds. In Rust, use `mellow_probe::corpus::Page::read_all` and `Page::queries`.

@@ -6,7 +6,7 @@
  "recorded": "2027-01-01",
  "requests": [
   {"kind":"document","url":"https://www.booking.com/index.nl.html"},
-  {"kind":"fetch","url":"https://www.booking.com/__challenge_x/x/x/telemetry?region=x","method":"POST","source":"https://www.booking.com/"},
+  {"kind":"fetch","url":"https://www.booking.com/__challenge_x/x/x/telemetry?region=x","method":"POST"},
   {"kind":"style","url":"https://cf.bstatic.com/psb/capla/static/css/client.x.css"},
   {"kind":"style","url":"https://cf.bstatic.com/psb/capla/static/css/x.x.chunk.css"},
   {"kind":"script","url":"https://cf.bstatic.com/psb/capla/static/js/x.x.chunk.js"},
