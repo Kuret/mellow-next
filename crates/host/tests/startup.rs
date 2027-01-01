@@ -202,30 +202,38 @@ async fn starts(engine: &str, launch: Launch) -> Result<()> {
 #[ignore = "requires packaged Chromium and Gecko helpers"]
 async fn pair_starts() -> Result<()> {
     let site = Probe::start().await?;
-    let (_, url) = site.open(false);
     let mut profile = SiteData::default();
     let mut panes = vec![];
     let start = Instant::now();
     for engine in ["Chromium", "Gecko"] {
+        let (id, url) = site.open(false);
         let host = profile.compare(engine, url.clone(), Size::new(720, 460))?;
-        panes.push((engine, host, Evidence::default()));
+        panes.push((engine, id, url, host, Evidence::default()));
     }
     loop {
         let age = start.elapsed();
         let mut ready = true;
-        for (engine, host, seen) in &mut panes {
-            seen.observe(&**host, &url, age.as_millis());
+        for (engine, id, url, host, seen) in &mut panes {
+            let now = age.as_millis();
+            seen.observe(&**host, url, now);
+            let counts = site.counters(*id).unwrap();
+            if counts.page > 0 {
+                seen.request.get_or_insert(now);
+            }
+            if counts.ready > 0 {
+                seen.ready.get_or_insert(now);
+            }
             if let Some(reason) = host.error() {
                 anyhow::bail!("{engine} failed: {reason} {seen:?}");
             }
             ensure!(seen.error.is_none(), "{engine} failed: {seen:?}");
-            if seen.navigation.is_none() || seen.pixels.is_none() || seen.title.is_none() {
+            if !seen.loaded(false) {
                 ensure!(age < DEADLINE, "{engine} did not load: {seen:?}");
                 ready = false;
             }
         }
         if ready {
-            for (engine, _, seen) in panes {
+            for (engine, _, _, _, seen) in panes {
                 println!("{engine} {seen:?}");
             }
             return Ok(());
