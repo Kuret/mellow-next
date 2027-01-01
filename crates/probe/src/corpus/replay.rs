@@ -69,8 +69,9 @@ pub fn sources(lists: &[List]) -> Vec<Source<'_>> {
 pub fn core(root: &Path, engine: &str) -> Result<Arc<Policy>> {
     let flavor = match engine {
         "chromium" | "webview" => Flavor::Chromium,
-        "gecko" => Flavor::Gecko,
-        "webkit" => Flavor::WebKit,
+        // WebKit's own file has no request rules. Those are in the lists that
+        // WebKit compiles, so the answers of Gecko's file are the standard.
+        "gecko" | "webkit" => Flavor::Gecko,
         "ladybird" => Flavor::Ladybird,
         _ => anyhow::bail!("no engine {engine}"),
     };

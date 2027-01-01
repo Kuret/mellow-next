@@ -46,6 +46,13 @@ echo 0 > /proc/sys/net/ipv4/ip_unprivileged_port_start
 mount --bind "$work/hosts" /etc/hosts
 mount --bind "$work/nsswitch.conf" /etc/nsswitch.conf
 mount --bind "$work/bundle.crt" "$(readlink -f /etc/ssl/certs/ca-certificates.crt)"
+# WebKitGTK asks GnuTLS, which reads these anchors where p11-kit has them.
+for anchors in /etc/ca-certificates/trust-source/anchors /etc/pki/ca-trust/source/anchors; do
+    [[ -d $anchors ]] || continue
+    mount -t tmpfs tmpfs "$(readlink -f "$anchors")"
+    cp "$work/tls/root.crt" "$anchors/mellow-corpus.crt"
+    break
+done
 # A browser refuses to run as root, so go back to the ordinary user.
 export CORPUS_CONTROL=http://127.0.0.1:8199
 exec unshare --user --map-user="${CORPUS_USER%:*}" --map-group="${CORPUS_USER#*:}" bash -c '
