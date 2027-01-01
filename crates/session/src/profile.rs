@@ -102,8 +102,9 @@ impl Session {
         }
         let loaded = storage.load(&source, paired, true)?;
         let session = Self::prepare(dir, source, storage, paired, &loaded.profile, None)?;
+        let mut hint_key = loaded.hint_key;
         if let Some(original) = loaded.original {
-            session.files.storage.save(
+            hint_key = session.files.storage.save(
                 &session.files.source,
                 paired,
                 &loaded.profile,
@@ -115,7 +116,8 @@ impl Session {
         if paired && session.files.storage.legacy_local(&dir.join(LOCAL)) {
             Self::load(dir, None, session.files.storage.clone())?;
         }
-        session.load_password_offers();
+        session.load_password_device(hint_key);
+        session.watch_password_hints();
         session.set_online(paired);
         Ok(session)
     }
@@ -134,28 +136,32 @@ impl Session {
         let target = dir.join(PAIRED);
         ensure!(!target.try_exists()?, "This profile is already paired.");
         let session = Self::prepare(dir, target, storage, true, profile, grant)?;
-        session
+        let hint_key = session
             .files
             .storage
             .save(&session.files.source, true, profile, None)?;
-        session.load_password_offers();
+        session.load_password_device(hint_key);
+        session.watch_password_hints();
         session.set_online(true);
         Ok(session)
     }
 
     pub(super) fn device_profile(&self) -> Result<Profile> {
+        Ok(self.load_device()?.profile)
+    }
+
+    fn load_device(&self) -> Result<storage::Loaded> {
         ensure!(!self.is_isolated(), "Choose an ordinary profile.");
-        let mut profile = self
+        let mut loaded = self
             .files
             .storage
-            .load(&self.files.source, self.paired, false)?
-            .profile;
+            .load(&self.files.source, self.paired, false)?;
         ensure!(
-            profile.binding == self.files.binding,
+            loaded.profile.binding == self.files.binding,
             "The device profile changed."
         );
-        self.client.resolve_device_profile(&mut profile)?;
-        Ok(profile)
+        self.client.resolve_device_profile(&mut loaded.profile)?;
+        Ok(loaded)
     }
 
     fn prepare(
@@ -236,7 +242,7 @@ impl Session {
             siblings: Default::default(),
             moving: Default::default(),
             enrolling: Default::default(),
-            password_device: matches!(files.storage, Storage::Device(_)).then(Default::default),
+            password_device: crate::passwords::Device::for_files(&files),
             files,
             fresh_on_device,
             access: protected::Access::Ordinary(Default::default()),
@@ -342,10 +348,10 @@ impl Session {
         if self.is_isolated() {
             return Err(LabError::Locked);
         }
-        let profile = self.device_profile().map_err(|_| LabError::Profile)?;
-        let key = Key::decode(&profile.key).map_err(|_| LabError::Profile)?;
+        let loaded = self.load_device().map_err(|_| LabError::Profile)?;
+        let key = Key::decode(&loaded.profile.key).map_err(|_| LabError::Profile)?;
         self.client.unlock(key).map_err(opening)?;
-        self.load_password_offers();
+        self.load_password_device(loaded.hint_key);
         Ok(())
     }
 }

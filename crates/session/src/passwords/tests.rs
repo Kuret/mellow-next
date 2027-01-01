@@ -187,3 +187,182 @@ fn mobile_password_offers_never_override_a_space_or_disclose_selectors() {
     let reopened = Arc::new(Session::managed(dir.path(), store).unwrap());
     assert!(!MobilePasswords::new(reopened).offers_enabled());
 }
+
+#[test]
+fn hints_survive_restart_but_never_cross_accounts_spaces_or_grants() {
+    let dir = tempdir().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let open = || Session::managed(dir.path(), store.clone()).unwrap();
+    let root = open();
+    let account = root
+        .add_password_account(Some("SyntheticAccount".into()))
+        .unwrap();
+    let other = root.add_password_account(Some("Extra".into())).unwrap();
+    let second = root.create_space("Extra".into()).unwrap();
+    assert!(root.password_hint_key("", account).is_err());
+    let mut revision = HOME;
+    for field in root.password_settings("").unwrap().accounts {
+        root.confirm_password_account(field.id, field.revision)
+            .unwrap();
+        if field.id == account {
+            revision = field.revision;
+        }
+    }
+    let key = root.password_hint_key("", account).unwrap();
+    assert!(key != root.password_hint_key("", other).unwrap());
+    assert!(key != root.password_hint_key(&second, account).unwrap());
+    let payload = b"synthetic-opaque-hint-payload";
+    let before = root.client.snapshot().pending;
+    root.save_password_hints("", account, payload).unwrap();
+    assert_eq!(before, root.client.snapshot().pending);
+    assert!(root.password_hints("", other).unwrap().is_none());
+    assert!(root.password_hints(&second, account).unwrap().is_none());
+    root.lock().unwrap();
+    assert!(root.password_hint_key("", account).is_err());
+    assert!(root.password_hints("", account).is_err());
+    assert!(root.clear_password_hints("", account).is_err());
+    root.unlock().unwrap();
+    assert!(key == root.password_hint_key("", account).unwrap());
+    drop(root);
+    crate::protected::tests::scan_for(
+        dir.path(),
+        &["SyntheticAccount", "synthetic-opaque-hint-payload"],
+    );
+    let root = open();
+    assert!(key == root.password_hint_key("", account).unwrap());
+    assert_eq!(root.password_hints("", account).unwrap().unwrap(), payload);
+    root.clear_password_hints("", account).unwrap();
+    assert!(root.password_hints("", account).unwrap().is_none());
+    root.save_password_hints("", account, payload).unwrap();
+    root.set_password_access("", HOME, PasswordAccess::Off)
+        .unwrap();
+    assert!(root.password_hint_key("", account).is_err());
+    assert!(root.save_password_hints("", account, payload).is_err());
+    assert!(root.password_hints("", account).is_err());
+    let prior = root.password_settings("").unwrap().revision;
+    root.set_password_access("", prior, PasswordAccess::All)
+        .unwrap();
+    assert!(key != root.password_hint_key("", account).unwrap());
+    assert!(root.password_hints("", account).unwrap().is_none());
+    let private = new_space(&root);
+    assert!(private.password_hint_key("", account).is_err());
+    private
+        .set_password_access("", HOME, PasswordAccess::All)
+        .unwrap();
+    assert!(private.password_hint_key("", account).unwrap() != key);
+    private.save_password_hints("", account, payload).unwrap();
+    let path = private.hint_path("", account).unwrap();
+    root.lock_protected_spaces().unwrap();
+    assert!(private.password_hints("", account).is_err());
+    assert!(path.exists());
+    root.remove_password_account(account, revision).unwrap();
+    assert!(!path.exists());
+    assert!(root.password_hint_key("", account).is_err());
+}
+
+#[test]
+fn hints_reject_stale_refreshes_corruption_and_oversize_payloads() {
+    let dir = tempdir().unwrap();
+    let root = Session::managed(dir.path(), Arc::new(MemoryStore::default())).unwrap();
+    let id = root.add_password_account(Some("Synthetic".into())).unwrap();
+    let rev = root.password_settings("").unwrap().accounts[0].revision;
+    root.confirm_password_account(id, rev).unwrap();
+    let current = root.password_settings("").unwrap();
+    let other = root.create_space("Extra".into()).unwrap();
+    assert!(
+        root.save_password_hints_if_current(&other, id, b"wrong", &current)
+            .is_err()
+    );
+    root.save_password_hints_if_current("", id, b"original", &current)
+        .unwrap();
+    root.set_password_suggestions(true).unwrap();
+    assert!(
+        root.save_password_hints_if_current("", id, b"stale", &current)
+            .is_err()
+    );
+    assert_eq!(root.password_hints("", id).unwrap().unwrap(), b"original");
+    let path = root.hint_path("", id).unwrap();
+    let mut sealed = std::fs::read(&path).unwrap();
+    sealed[0] ^= 1;
+    std::fs::write(&path, sealed).unwrap();
+    assert!(root.password_hints("", id).is_err());
+    let current = root.password_settings("").unwrap();
+    root.clear_password_hints("", id).unwrap();
+    assert!(
+        root.save_password_hints_if_current("", id, b"late", &current)
+            .is_err()
+    );
+    assert!(!path.exists());
+    let mut large = vec![3; 8 * 1024 * 1024];
+    root.save_password_hints("", id, &large).unwrap();
+    large.push(0);
+    assert!(root.save_password_hints("", id, &large).is_err());
+    assert_eq!(
+        root.password_hints("", id).unwrap().unwrap().len(),
+        large.len() - 1
+    );
+}
+
+#[test]
+fn peer_rename_and_policy_changes_revoke_local_bindings_and_retire_files() {
+    use crate::peers::{paired, wait_for};
+    let dir = tempdir().unwrap();
+    let (_runtime, task, a, b) = paired(dir.path());
+    drop((a, b));
+    let managed = |name| {
+        Arc::new(
+            Session::managed(&dir.path().join(name), Arc::new(MemoryStore::default())).unwrap(),
+        )
+    };
+    let owner = managed("laptop");
+    let peer = managed("phone");
+    let mobile = MobilePasswords::new(peer.clone());
+    let before = mobile.revision(String::new());
+    let id = owner
+        .add_password_account(Some("SyntheticPeerSelector".into()))
+        .unwrap();
+    let revision = owner.password_settings("").unwrap().accounts[0].revision;
+    owner.confirm_password_account(id, revision).unwrap();
+    owner.set_password_suggestions(true).unwrap();
+    wait_for("the account", || {
+        peer.password_settings("").is_ok_and(|s| s.allowed == [id])
+    });
+    let local = peer.password_settings("").unwrap();
+    assert!(!local.accounts[0].confirmed && !local.suggest_saves);
+    assert_ne!(before, mobile.revision(String::new()));
+    peer.confirm_password_account(id, revision).unwrap();
+    assert!(peer.password_hint_key("", id).unwrap() != owner.password_hint_key("", id).unwrap());
+    peer.save_password_hints("", id, b"synthetic-peer-bytes")
+        .unwrap();
+    let path = peer.hint_path("", id).unwrap();
+    assert!(path.exists() && owner.password_hints("", id).unwrap().is_none());
+    let before = mobile.revision(String::new());
+    owner
+        .rename_password_account(id, revision, Some("Replacement".into()))
+        .unwrap();
+    wait_for("retiring the old binding", || {
+        !path.exists()
+            && peer
+                .password_settings("")
+                .is_ok_and(|s| !s.accounts[0].confirmed)
+    });
+    assert_ne!(before, mobile.revision(String::new()));
+    assert!(peer.password_hint_key("", id).is_err());
+    let revision = peer.password_settings("").unwrap().accounts[0].revision;
+    peer.confirm_password_account(id, revision).unwrap();
+    peer.save_password_hints("", id, b"synthetic-peer-bytes")
+        .unwrap();
+    let path = peer.hint_path("", id).unwrap();
+    owner
+        .set_password_access("", HOME, PasswordAccess::Off)
+        .unwrap();
+    wait_for("remote Off", || {
+        !path.exists() && mobile.policy(String::new()).reason == PasswordReason::Disabled
+    });
+    assert!(peer.password_hint_key("", id).is_err());
+    crate::protected::tests::scan_for(
+        dir.path(),
+        &["SyntheticPeerSelector", "synthetic-peer-bytes"],
+    );
+    task.abort();
+}

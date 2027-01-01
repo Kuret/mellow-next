@@ -70,6 +70,7 @@ struct Record {
 
 pub(super) struct Loaded {
     pub profile: Profile,
+    pub hint_key: Option<Key>,
     pub original: Option<Zeroizing<Vec<u8>>>,
 }
 
@@ -96,7 +97,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Profile> {
 }
 
 impl Record {
-    fn open(&self, vault: &dyn DeviceStorage, paired: bool) -> Result<Profile> {
+    fn open(&self, vault: &dyn DeviceStorage, paired: bool) -> Result<(Profile, Key)> {
         ensure!(
             self.version == 1 && !self.slot.is_nil(),
             "Unknown device profile version."
@@ -110,10 +111,15 @@ impl Record {
                 .context("The device key is unavailable.")?,
         );
         let key = Key::decode(std::str::from_utf8(&bytes)?)?;
-        key.open_device(self.slot, paired, &self.sealed)
+        let profile = key.open_device(self.slot, paired, &self.sealed)?;
+        Ok((profile, key.password_device_key(self.slot)?))
     }
 
-    fn protect(vault: &dyn DeviceStorage, paired: bool, profile: &Profile) -> Result<Vec<u8>> {
+    fn protect(
+        vault: &dyn DeviceStorage,
+        paired: bool,
+        profile: &Profile,
+    ) -> Result<(Vec<u8>, Key)> {
         let slot = Id::new_v4();
         let key = Key::generate();
         let sealed = key.seal_device(slot, paired, profile)?;
@@ -130,7 +136,7 @@ impl Record {
         ensure!(bytes.len() < MAX_RECORD, "Invalid profile size.");
         // Do not replace a usable profile unless the OS can read back the key.
         let saved: Self = serde_json::from_slice(&bytes)?;
-        let restored = saved.open(vault, paired)?;
+        let (restored, hint_key) = saved.open(vault, paired)?;
         ensure!(
             restored.binding == profile.binding
                 && restored.endpoint == profile.endpoint
@@ -138,7 +144,7 @@ impl Record {
                 && restored.token == profile.token,
             "Couldn’t verify the saved profile."
         );
-        Ok(bytes)
+        Ok((bytes, hint_key))
     }
 }
 
@@ -156,18 +162,22 @@ impl Storage {
             ensure!(path.symlink_metadata()?.is_file(), "Choose a profile file.");
             let bytes = read(path, MAX_RECORD)?;
             if let Ok(saved) = serde_json::from_slice::<Record>(&bytes) {
+                let (profile, key) = saved.open(vault.as_ref(), paired)?;
                 return Ok(Loaded {
-                    profile: saved.open(vault.as_ref(), paired)?,
+                    profile,
+                    hint_key: Some(key),
                     original: None,
                 });
             }
             ensure!(migrate, "The device profile changed.");
             return Ok(Loaded {
+                hint_key: None,
                 profile: parse(&bytes)?,
                 original: Some(bytes),
             });
         }
         Ok(Loaded {
+            hint_key: None,
             profile: parse(&incoming(path)?)?,
             original: None,
         })
@@ -181,12 +191,16 @@ impl Storage {
         paired: bool,
         profile: &Profile,
         original: Option<&[u8]>,
-    ) -> Result<()> {
+    ) -> Result<Option<Key>> {
         let directory = path.parent().context("Invalid data directory.")?;
-        let bytes = Zeroizing::new(match self {
-            Self::Test => serde_json::to_vec(profile)?,
-            Self::Device(vault) => Record::protect(vault.as_ref(), paired, profile)?,
-        });
+        let (bytes, hint_key) = match self {
+            Self::Test => (serde_json::to_vec(profile)?, None),
+            Self::Device(vault) => {
+                let (bytes, key) = Record::protect(vault.as_ref(), paired, profile)?;
+                (bytes, Some(key))
+            }
+        };
+        let bytes = Zeroizing::new(bytes);
         let mut temp = tempfile::NamedTempFile::new_in(directory)?;
         temp.write_all(&bytes)?;
         temp.as_file().sync_all()?;
@@ -201,6 +215,6 @@ impl Storage {
         }
         #[cfg(unix)]
         fs::File::open(directory)?.sync_all()?;
-        Ok(())
+        Ok(hint_key)
     }
 }

@@ -181,6 +181,7 @@ impl Session {
                 ..Default::default()
             })?;
         }
+        child.watch_password_hints();
         Ok(child)
     }
 

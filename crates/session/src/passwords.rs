@@ -1,5 +1,6 @@
 //! Only selectors live in the ordinary directory. A separate Space resolves
 //! the IDs in its own policy against that directory while both are unlocked.
+mod hints;
 mod mobile;
 pub use mobile::*;
 #[cfg(test)]
@@ -26,6 +27,9 @@ pub(super) struct Device {
     generation: AtomicU64,
     offers: AtomicBool,
     writes: std::sync::Mutex<()>,
+    hint_key: std::sync::Mutex<Option<crate::Key>>,
+    hints: std::path::PathBuf,
+    has_hints: AtomicBool,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -56,6 +60,9 @@ pub struct PasswordSettings {
     pub suggest_saves: bool,
     // Invalidates an outstanding comparison even across lock + unlock.
     generation: u64,
+    partition: Id,
+    space: Id,
+    exclusions_at: Vec<Id>,
 }
 
 pub fn password_site(url: &str) -> Option<String> {
@@ -102,13 +109,17 @@ impl Session {
         }
     }
 
-    pub(super) fn load_password_offers(&self) {
+    pub(super) fn load_password_device(&self, key: Option<crate::Key>) {
         if let Some(device) = &self.password_device {
             let enabled = self
                 .client
                 .read_local::<Local>(LOCAL)
                 .is_ok_and(|local| !local.offers_disabled);
-            device.offers.store(enabled, Ordering::Release);
+            let mut slot = device.hint_key.lock().unwrap_or_else(|e| e.into_inner());
+            if self.client.snapshot().model.is_some() {
+                *slot = key;
+                device.offers.store(enabled, Ordering::Release);
+            }
         }
     }
 
@@ -198,6 +209,9 @@ impl Session {
             .map(|(key, _)| key.clone())
             .collect();
         Ok(PasswordSettings {
+            partition: self.files.binding.stream.scope,
+            space: id,
+            exclusions_at: settings.exclusions.values().map(|f| f.revision).collect(),
             accounts,
             allowed,
             access,
@@ -238,6 +252,7 @@ impl Session {
                 }))
             })
             .map_err(save_error)?;
+        self.prune_password_hints();
         Ok(())
     }
 
@@ -313,6 +328,7 @@ impl Session {
                 access,
             }))
             .map_err(save_error)?;
+        self.prune_password_hints();
         Ok(())
     }
 

@@ -228,7 +228,7 @@ impl Session {
         *index = Default::default();
         let locked = self.client.lock();
         // After the lock: whoever fills these again checks it first.
-        self.invalidate_passwords();
+        self.lock_passwords();
         self.forget_filters();
         locked.map_err(|_| LabError::Save)
     }
