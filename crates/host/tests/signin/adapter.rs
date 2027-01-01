@@ -40,7 +40,10 @@ fn wait(host: &dyn Host, mut accept: impl FnMut(Event) -> Result<bool>) -> Resul
                 event,
                 Event::Submitted { .. } | Event::Values { .. }
             ));
-            found |= accept(event)?;
+            // A field position may follow any report. It never has a value.
+            if !matches!(event, Event::Field(_)) {
+                found |= accept(event)?;
+            }
         }
         if found {
             return Ok(());

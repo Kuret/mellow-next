@@ -29,6 +29,9 @@ fn until<T>(host: &dyn Host, mut accept: impl FnMut(Event) -> Result<Option<T>>)
     loop {
         let mut found = None;
         for event in events(host)? {
+            if matches!(event, Event::Field(_)) {
+                continue;
+            }
             let next = accept(event)?;
             ensure!(found.is_none() || next.is_none(), "repeated answer");
             found = found.or(next);
