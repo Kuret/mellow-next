@@ -75,7 +75,7 @@ echo "Checking pages, profiles and the uBlock Origin dashboard."
 host_tests web '[1-9][0-9]*' --test-threads 2 chromium_ubo:: \
     partitions::browser_ uploads::browser_ downloads::browser_
 echo "Checking that pages follow light and dark mode."
-host_tests color_scheme 3 --test-threads 1 chromium_ubo
+host_tests color_scheme 4 --test-threads 1 chromium_ubo
 if [[ -n ${MELLOW_GECKO:-} ]]; then
     echo "Comparing with Gecko."
     host_tests web '[1-9][0-9]*' --test-threads 2 comparison:: consent:: dynamic:: filter_list::

@@ -5,7 +5,7 @@
 //! the starting value, each page gets the same override that the developer
 //! tools use. Frames in other renderers need a session of their own.
 use super::{
-    devtools::{Sessions, attach_frames, call, track},
+    devtools::{Observing, Sessions, attach_frames, call, track},
     *,
 };
 use mellow_surface::ColorScheme;
@@ -51,6 +51,7 @@ wrap_dev_tools_message_observer! {
             browser: Option<&mut Browser>,
             message: Option<&[u8]>,
         ) -> i32 {
+            let _observing = Observing::new();
             if let Some(Ok(event)) = message.map(serde_json::from_slice::<Value>)
                 && let Some(session) = track(&self.sessions, &event)
                 && let Some(host) = browser.and_then(|browser| browser.host())

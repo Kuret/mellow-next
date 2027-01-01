@@ -1,8 +1,54 @@
 //! Chromium's own inspector, without a window or a port. Every observer on
 //! a page sees all messages, so the numbers are shared.
+//!
+//! Chromium answers some messages before the call returns. With more than one
+//! observer on a page it aborts if that happens while it still tells them
+//! about another message. So nothing is ever sent from inside an observer.
 use super::*;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::atomic::AtomicI32};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, VecDeque},
+    sync::atomic::AtomicI32,
+};
+
+thread_local! {
+    static OBSERVING: Cell<u32> = const { Cell::new(0) };
+    static LATER: RefCell<VecDeque<(BrowserHost, String)>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// Hold this for as long as an observer runs.
+pub(super) struct Observing(());
+
+impl Observing {
+    pub fn new() -> Self {
+        OBSERVING.set(OBSERVING.get() + 1);
+        Self(())
+    }
+}
+
+impl Drop for Observing {
+    fn drop(&mut self) {
+        OBSERVING.set(OBSERVING.get() - 1);
+    }
+}
+
+wrap_task! {
+    struct Send {}
+    impl Task {
+        fn execute(&self) {
+            // A nested message loop can get here while an observer runs.
+            while OBSERVING.get() == 0
+                && let Some((host, message)) = LATER.with_borrow_mut(VecDeque::pop_front)
+            {
+                host.send_dev_tools_message(Some(message.as_bytes()));
+            }
+            if LATER.with_borrow(|later| !later.is_empty()) {
+                post_task(ThreadId::UI, Some(&mut Send::new()));
+            }
+        }
+    }
+}
 
 /// A session for each frame in another renderer process, with that frame.
 pub(super) type Sessions = Arc<Mutex<BTreeMap<String, String>>>;
@@ -15,7 +61,16 @@ pub(super) fn call(host: &BrowserHost, session: &str, method: &str, params: Valu
     if !session.is_empty() {
         message["sessionId"] = session.into();
     }
-    host.send_dev_tools_message(Some(message.to_string().as_bytes()));
+    let waiting = LATER.with_borrow(|later| !later.is_empty());
+    if OBSERVING.get() == 0 && !waiting {
+        host.send_dev_tools_message(Some(message.to_string().as_bytes()));
+    } else {
+        // In the same order as the numbers.
+        LATER.with_borrow_mut(|later| later.push_back((host.clone(), message.to_string())));
+        if !waiting {
+            post_task(ThreadId::UI, Some(&mut Send::new()));
+        }
+    }
     id
 }
 

@@ -295,6 +295,18 @@ fn chromium_tabs() -> Result<()> {
     )
 }
 
+/// A pane that follows the scheme has two observers on its DevTools messages.
+/// Chromium aborts if one of them sends while it is being told something.
+#[test]
+#[ignore = "Set MELLOW_CEF_UBO to the patched helper"]
+fn chromium_ubo_linked_pane() -> Result<()> {
+    helper("MELLOW_CEF_UBO")?;
+    follow_tabs(
+        |space, url, size| space.compare("Chromium", url, size),
+        SiteData::default,
+    )
+}
+
 #[test]
 #[ignore = "requires Chromium and Gecko"]
 fn linked_panes() -> Result<()> {
@@ -421,6 +433,12 @@ fn ladybird_tabs() -> Result<()> {
         |space, url, size| space.ladybird(helper("MELLOW_LADYBIRD_BROWSER")?, url, size),
         || SiteData::saved(store.clone()),
     )
+}
+
+#[test]
+#[ignore = "Set MELLOW_CEF_UBO to the patched helper"]
+fn chromium_ubo_starts_dark() -> Result<()> {
+    starts_dark(|space, url, size| space.chromium_ubo(helper("MELLOW_CEF_UBO")?, url, size))
 }
 
 #[test]
