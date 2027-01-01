@@ -15,19 +15,26 @@ export class Documents {
     const cleanup = async () => {
       clearTimeout(timer);
       this.active.delete(d.requestId);
-      await Promise.all(scripts.map((s) => s.unregister()));
-      if (this.waiting.get(url) === done) this.waiting.delete(url);
-      release();
+      try {
+        await Promise.all(scripts.map((s) => s.unregister()));
+      } finally {
+        if (this.waiting.get(url) === done) this.waiting.delete(url);
+        release();
+      }
     };
     if (previous) await previous;
-    if (!doc || !(doc.css || doc.isolated || doc.main || doc.generic)) {
-      await cleanup();
-      return;
-    }
+    // A disabled response can race an enabled response for this same URL.
+    // Keep its place until its own document_start acknowledgement, too.
+    doc ??= {};
     const match = new URL(url);
     const options = {
-      matches: [match.protocol + "//" + match.hostname + "/*"],
-      includeGlobs: [url.replace(/[?*\\]/g, "\\$&")],
+      // MatchPattern treats ? literally, while MatchGlob accepts the port.
+      // Neither supports backslash escapes. Use both so the query separator
+      // cannot match an unrelated path. page_scripts also checks the full URL.
+      matches: [
+        match.protocol + "//" + match.hostname + match.pathname + match.search,
+      ],
+      includeGlobs: [url.replaceAll("*", "?")],
       allFrames: d.type === "sub_frame",
       runAt: "document_start",
     };
@@ -48,11 +55,23 @@ export class Documents {
           signature +
           "}).catch(()=>{});",
       });
+      // A literal * is a wildcard in a match pattern. Restrict its sheet
+      // to the same URL as the guarded scripts.
+      const css =
+        doc.css && url.includes("*")
+          ? "@-moz-document url(" +
+            JSON.stringify(url) +
+            "), url-prefix(" +
+            JSON.stringify(url + "#") +
+            "){" +
+            doc.css +
+            "}"
+          : doc.css;
       await register({
         world: "ISOLATED",
         js,
         cssOrigin: "user",
-        css: doc.css ? [{ code: doc.css }] : [],
+        css: css ? [{ code: css }] : [],
       });
       this.active.set(d.requestId, {
         tabId: d.tabId,

@@ -225,6 +225,15 @@ class Gecko(unittest.TestCase):
             self.assertEqual(pipe.until("Stopped")["url"], url)
             self.assertEqual(sum(p == "/stop-here" for p, *_ in self.site.requests), 1)
 
+    def test_query_document_start(self):
+        rules = self.rules()
+        with self.run_gecko() as pipe:
+            pipe.send(rules)
+            pipe.send({"Prepare": 1})
+            pipe.until("Prepare")
+            pipe.open(self.url + "?document=first*page#details")
+            self.wait("/done/true/none/false")
+
     def test_private_update(self):
         self.site.resume.clear()
         rules = self.rules()
