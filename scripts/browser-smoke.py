@@ -2726,6 +2726,11 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             checked("wtype", "-s", "150", "-k", "Tab", "-k", "Down", "-s", "60")
             capture("loading")
             history.set()
+        # The tab has the same color, so the pixels alone can still be its own.
+        wait(
+            "both panes",
+            lambda: sum(visits[f"/observe/{i}/ready"] for i in [0, 1]) == 3,
+        )
         for x in (480, 840):
             left.pixel("1470d0", x=x, y=50)
         time.sleep(0.6)
