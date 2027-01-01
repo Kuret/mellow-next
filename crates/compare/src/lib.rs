@@ -373,7 +373,8 @@ fn compact() -> &'static str {
 }
 
 /// Ladybird takes no more than 64 KB at a time. Its helper decides about
-/// presses by itself, so its copy goes without what cookie dialogs are called.
+/// presses by itself, so its copy goes without what cookie dialogs are called
+/// and without the check of a press that arrives.
 fn brief() -> &'static str {
     static SCRIPT: LazyLock<String> = LazyLock::new(|| {
         let mut words: std::collections::BTreeMap<String, Vec<String>> =
@@ -384,10 +385,13 @@ fn brief() -> &'static str {
             }
         }
         let words = serde_json::to_string(&words).expect("lists of words");
-        shorten(&format!(
-            "const mellowWords = {words};\n{}",
-            include_str!("target.js")
-        ))
+        let (before, rest) = include_str!("target.js")
+            .split_once("// Ladybird's copy ends its look at presses here.")
+            .expect("the check of a press");
+        let (_, after) = rest
+            .split_once("// And it goes on here.")
+            .expect("the end of that check");
+        shorten(&format!("const mellowWords = {words};\n{before}{after}"))
     });
     &SCRIPT
 }

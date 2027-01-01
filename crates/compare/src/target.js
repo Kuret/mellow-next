@@ -88,28 +88,44 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     // The answer to a press names a point, and something can slide there before
     // the press arrives. So look once more at the moment it does. A press that
     // would land on something else never reaches the page.
+    // Ladybird's copy ends its look at presses here.
     if (!memory.guard) {
+      const near = (event, p) =>
+        Math.abs(event.clientX - p.x) <= 2 && Math.abs(event.clientY - p.y) <= 2;
       memory.guard = (event) => {
         if (!event.isTrusted) return;
-        const begins = event.type === "pointerdown";
-        if (begins) memory.stopped = null;
-        const press = memory.armed;
-        if (press && (begins || event.type === "mousedown")) {
-          const near = (a, b) => Math.abs(a - b) <= 2;
-          const ours =
-            (near(event.clientX, press.p.x) &&
-              near(event.clientY, press.p.y) &&
-              event.timeStamp < press.until) ||
-            (!top && event.timeStamp - press.at < 1500);
+        const { type, timeStamp: now } = event;
+        const begins = type === "pointerdown";
+        const down = begins || type === "mousedown";
+        if (begins) memory.stopped = memory.held = null;
+        const armed = memory.armed;
+        if (armed && down) {
+          // Nobody else presses anything in a pane that follows, so this is
+          // the press that the answer was for, wherever it lands. An answer
+          // can also stay without one. The user may have this pane by then.
+          if (now - armed.at < armed.lasts || (armed.stays && near(event, armed.p)))
+            memory.held = { ...armed, down: { x: event.clientX, y: event.clientY } };
           memory.armed = null;
-          if (ours) {
-            memory.landed = press.takes(event);
-            if (!memory.landed) memory.stopped = Infinity;
+        }
+        // A finger only clicks when it is up again, and the page can have moved
+        // by then. A mouse that let go elsewhere clicks nothing that matters,
+        // and a click with a key has no place.
+        const held = memory.held;
+        if (held && (down || (type === "click" && event.detail !== 0 && near(event, held.down)))) {
+          const fits = held.takes(event, down);
+          // What the page took away on the first touch did get it.
+          memory.landed = fits || (!begins && held.gone());
+          if (!fits) {
+            memory.stopped = type === "click" ? now : Infinity;
+            memory.held = null;
           }
         }
+        if (memory.held && type === "pointerup" && event.pointerType === "touch")
+          memory.held.due = now + 400;
+        if (type === "click") memory.held = null;
         // Nothing of that press counts, up to the click at its end.
-        if (!memory.stopped || event.timeStamp > memory.stopped) return;
-        if (/up$|end$/.test(event.type)) memory.stopped = event.timeStamp + 1000;
+        if (!memory.stopped || now > memory.stopped) return;
+        if (/up$|end$/.test(type)) memory.stopped = now + 1000;
         if (event.cancelable) event.preventDefault();
         event.stopImmediatePropagation();
       };
@@ -125,9 +141,14 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       ])
         view.addEventListener?.(type, memory.guard, { capture: true, passive: passive(type) });
     }
+    // And it goes on here.
     // The app asks afterwards if its press got there.
-    if (purpose === "Release")
-      return fail(memory.armed ? "Interrupted" : memory.landed === false ? "Layout" : "Paused");
+    if (purpose === "Release") {
+      if (memory.armed) return fail("Interrupted");
+      if (memory.landed === false) return fail("Layout");
+      const clicks = memory.held?.due > (view.performance?.now() ?? 0);
+      return fail(clicks ? "Interrupted" : "Paused");
+    }
     // What was read around a field only holds for keys that follow directly.
     // A click in between can have put another message or contact there.
     if (purpose !== "Keyboard") memory.named = memory.field = undefined;
@@ -1602,27 +1623,31 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
 
     // From here on only this element takes the press that comes next. In the
     // page around a frame that is the frame itself, which gets no event here.
-    function arm(p, owns, until = Infinity) {
-      const takes = (event) => {
+    // The app sends the press within seconds, or not at all.
+    function arm(p, el, owns, stays = true) {
+      const says = () => labelOf(el) + "\n" + shown(el);
+      const said = says();
+      const takes = (event, reads) => {
         const hit = event.composedPath?.()[0];
         const leaf = !hit || shadow(hit) ? leafAt({ x: event.clientX, y: event.clientY }) : hit;
-        return !!leaf && owns(leaf);
+        return !!leaf && owns(leaf) && (!reads || says() === said);
       };
       memory.landed = undefined;
+      memory.held = null;
       const now = view.performance?.now() ?? 0;
-      memory.armed = { p, takes, at: now, until: now + until };
+      memory.armed = { p, takes, gone: () => !visible(el), at: now, stays, lasts: stays ? 5000 : 1500 };
     }
     if (purpose === "Cover") {
       // Something else can lie over a frame, and would get its click.
       const p = point(at);
       const leaf = leafAt(p);
       if (!frames(leaf)) return fail("Layout");
-      arm(p, (other) => other === leaf, 1500);
+      arm(p, leaf, (other) => other === leaf, false);
       return into(leaf, p);
     }
     // A question about the leading page means that the next press is the
     // user's own.
-    if (!expected) memory.armed = null;
+    if (!expected) memory.armed = memory.held = null;
     if (sampling) return sample();
     if (keyboard) return focusSame();
     if (choosing) return choose();
@@ -1697,7 +1722,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       const spot = aim(el, expected.within, press);
       if (!spot) return fail("Layout");
       if (press && disabled(el)) return fail("Control");
-      if (press) arm(spot.p, (leaf) => takes(el, leaf));
+      if (press) arm(spot.p, el, (leaf) => takes(el, leaf));
       return found(el, spot.p, spot.box);
     }
     function turns(leaf) {

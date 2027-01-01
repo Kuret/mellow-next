@@ -1265,7 +1265,7 @@ test("a press that something slid under never reaches the page", () => {
       return !event.stopped;
     };
     const click = (target, x, y) => ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].map((type) => send(type, target, x, y));
-    return { ...p, accept, reject, click, send, landed: () => p.hit("Release", 0, 0).Err };
+    return { ...p, accept, reject, click, send, later: (ms) => (clock += ms), landed: () => p.hit("Release", 0, 0).Err };
   };
   const source = make().hit("Press", 5, 5).Ok.target;
   const all = (value) => [value, value, value, value, value];
@@ -1282,9 +1282,17 @@ test("a press that something slid under never reaches the page", () => {
   assert.equal(p.landed(), "Layout");
   // That was all. The next click is the user's own.
   assert.deepEqual(p.click(p.reject, 5, 55), all(true));
-  // So is one at another place, and one after a question about this page.
+  // A press that came out somewhere else is the same press.
+  for (const [x, y] of [[45, 65], [10, 52], [8, 5]]) {
+    p = make();
+    assert.ok(p.hit("Press", 1, 1, source).Ok);
+    assert.deepEqual(p.click(p.reject, x, y), all(false));
+    assert.equal(p.landed(), "Layout");
+  }
+  // One long after that is not, nor one after a question about this page.
   p = make();
   assert.ok(p.hit("Press", 1, 1, source).Ok);
+  p.later(6000);
   assert.deepEqual(p.click(p.reject, 45, 65), all(true));
   p = make();
   assert.ok(p.hit("Press", 1, 1, source).Ok);
@@ -1295,4 +1303,46 @@ test("a press that something slid under never reaches the page", () => {
   assert.ok(p.hit("Press", 1, 1, source).Ok);
   p.send("pointerdown", p.accept, 5, 5, { isTrusted: false });
   assert.deepEqual(p.click(p.reject, 5, 5), all(false));
+  // The same button says something else by now.
+  for (const say of [(b) => (b.childNodes[0].data = "Delete account"), (b) => (b.attrs["aria-label"] = "Delete account")]) {
+    p = make();
+    assert.ok(p.hit("Press", 1, 1, source).Ok);
+    say(p.accept);
+    assert.deepEqual(p.click(p.accept, 5, 5), all(false));
+    assert.equal(p.landed(), "Layout");
+  }
+  // A finger clicks when it is up again. What is there then counts too.
+  const touch = { pointerType: "touch" };
+  const tap = (p, later, click = later, x = 5, y = 5) => {
+    const first = ["pointerdown", "touchstart", "pointerup", "touchend"].map((type) => p.send(type, p.accept, x, y, touch));
+    const waits = p.landed();
+    return [first, waits, ["mousedown", "mouseup"].map((type) => p.send(type, later, x, y)), p.send("click", click, x, y, { detail: 1 })];
+  };
+  p = make();
+  assert.ok(p.hit("Press", 1, 1, source).Ok);
+  assert.deepEqual(tap(p, p.accept), [[true, true, true, true], "Interrupted", [true, true], true]);
+  assert.equal(p.landed(), "Paused");
+  p = make();
+  assert.ok(p.hit("Press", 1, 1, source).Ok);
+  assert.deepEqual(tap(p, p.reject).slice(2), [[false, false], false]);
+  assert.equal(p.landed(), "Layout");
+  p = make();
+  assert.ok(p.hit("Press", 1, 1, source).Ok);
+  assert.deepEqual(tap(p, p.accept, p.reject).slice(2), [[true, true], false]);
+  assert.equal(p.landed(), "Layout");
+  // It did its work on the first touch and is gone. What was under it gets
+  // nothing, and the press is not made again.
+  p = make();
+  assert.ok(p.hit("Press", 1, 1, source).Ok);
+  p.send("pointerdown", p.accept, 5, 5, touch);
+  p.accept.box = [0, 0, 0, 0];
+  assert.equal(p.send("mousedown", p.reject, 5, 5), false);
+  assert.equal(p.landed(), "Paused");
+  // A finger that only held on clicks nothing, and a key has no place.
+  p = make();
+  assert.ok(p.hit("Press", 1, 1, source).Ok);
+  for (const type of ["pointerdown", "pointerup"]) p.send(type, p.accept, 5, 5, touch);
+  p.later(500);
+  assert.equal(p.landed(), "Paused");
+  assert.equal(p.send("click", p.reject, 5, 5, { detail: 0 }), true);
 });
