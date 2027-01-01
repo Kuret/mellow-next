@@ -456,7 +456,9 @@ Tap the device indicator to stop access without reloading. Mellow Next also asks
 
 **New desktop profiles keep site data.** Ordinary Spaces share one store per engine. A new passwordless isolated Space gets its own store per engine, which survives locking and quitting. Existing profiles keep their current settings. Explicit `--profile` test sessions start with temporary storage. Preview always uses temporary storage.
 
-Check that **Settings → Site data → Keep site data after quitting** is on, or type `> site data` in Finder. If it’s off, turn it on before signing in. Changing the setting starts a fresh profile. Cookies with an expiry date, local storage and uBlock Origin settings can survive a restart. Session cookies still expire when you quit. Quitting or locking clears temporary site data. After a crash, Mellow Next checks for abandoned temporary profiles on the next launch.
+Check that **Settings → Site data → Keep site data after quitting** is on, or type `> site data` in Finder. If it’s off, turn it on before signing in. Changing the setting starts a fresh profile. Cookies with an expiry date, local storage and uBlock Origin settings can survive a restart. Session cookies still expire when you quit.
+
+If the setting is off, a Space without a password still has its site data on disk for the session. Mellow Next deletes it when you quit. In a passwordless isolated Space, locking deletes it too. If the browser crashes, the data can stay on disk until you open Mellow Next again. It’s deleted before any page opens. Chromium keeps its part in the `temporary-sites` folder of this browser data folder, which only your user account can open.
 
 Choose **Clear site data** to start over, or turn the setting off to return to temporary sessions. Either action signs you out of sites in every engine, closes live pages, discards unsaved work and resets uBlock Origin. Tabs stay in the sidebar. Your history and downloaded files stay intact. The setting affects all ordinary Spaces together. Inside an isolated Space, it affects only that Space.
 
