@@ -1,7 +1,7 @@
 //! One route per view. A command in this queue has no conversion to input,
 //! linked steps, replayable controls or ordinary browser events.
 use super::{Control, Pending, PipeHost, State, WebAction, WebEvent};
-use mellow_surface::forms::{Command, Document, Event, Form, Target};
+use mellow_surface::forms::{Capabilities, Command, Document, Event, Form, Target};
 use std::sync::{atomic::Ordering, mpsc};
 use std::time::{Duration, Instant};
 
@@ -26,8 +26,31 @@ pub(super) struct Route {
     generation: Option<u64>,
     latest: Option<(Document, u64, Vec<Form>)>,
     last_ticket: u64,
+    watch_forms: bool,
+    watch_submits: bool,
+    capabilities: Capabilities,
+    last_offer: u64,
+    save: Option<Save>,
     request: Option<Request>,
     events: Vec<Event>,
+}
+
+// A submission is an offer, never permission to read. The shell can
+// redeem its ticket only once, on this view's original watch.
+struct Save {
+    ticket: u64,
+    source: Target,
+    until: Instant,
+    phase: SavePhase,
+}
+
+#[derive(PartialEq)]
+enum SavePhase {
+    CaptureQueued,
+    Capturing,
+    Offered,
+    TakeQueued,
+    Taking,
 }
 
 struct Request {
@@ -46,6 +69,8 @@ enum Phase {
 
 impl Route {
     pub(super) fn invalidate(&mut self) {
+        self.save = None;
+        self.capabilities = Capabilities::default();
         self.latest = None;
         self.request = None;
         self.events.clear();
@@ -61,7 +86,7 @@ impl Route {
             })
     }
 
-    fn still_requested(&self, command: &Command) -> bool {
+    fn dispatch(&mut self, command: &Command) -> bool {
         match command {
             Command::Fill { ticket, target, .. } | Command::Prepare { ticket, target } => {
                 self.current(target)
@@ -82,7 +107,37 @@ impl Route {
                 submits,
             } => self.generation == (*forms || *submits).then_some(*generation),
             Command::Drop { .. } => true,
-            _ => false,
+            Command::Capture { ticket, target } => {
+                if !self.current(target) {
+                    return false;
+                }
+                let Some(save) = &mut self.save else {
+                    return false;
+                };
+                if save.ticket != *ticket
+                    || save.source != *target
+                    || save.phase != SavePhase::CaptureQueued
+                    || Instant::now() >= save.until
+                {
+                    return false;
+                }
+                save.phase = SavePhase::Capturing;
+                true
+            }
+            Command::Take { ticket } => {
+                let Some(save) = &mut self.save else {
+                    return false;
+                };
+                if save.ticket != *ticket
+                    || save.phase != SavePhase::TakeQueued
+                    || Instant::now() >= save.until
+                {
+                    return false;
+                }
+                save.phase = SavePhase::Taking;
+                true
+            }
+            Command::InspectUsername { .. } => false,
         }
     }
 
@@ -98,9 +153,14 @@ impl Route {
             } => {
                 self.invalidate();
                 self.generation = (*forms || *submits).then_some(*generation);
+                self.watch_forms = *forms;
+                self.watch_submits = *submits;
+                self.last_offer = 0;
             }
             Command::Prepare { ticket, target } => {
-                if *ticket <= self.last_ticket
+                if !self.watch_forms
+                    || self.save.is_some()
+                    || *ticket <= self.last_ticket
                     || !self.current(target)
                     || !target.document.top_level()
                 {
@@ -131,14 +191,49 @@ impl Route {
                 request.phase = Phase::Sent;
             }
             Command::Drop { ticket } => {
+                if self.save.as_ref().is_some_and(|s| s.ticket == *ticket) {
+                    self.save = None;
+                }
+                self.events.retain(|e| match e {
+                    Event::Submitted { ticket: t, .. } | Event::Values { ticket: t, .. } => {
+                        t != ticket
+                    }
+                    _ => true,
+                });
                 if self.request.as_ref().is_some_and(|r| r.ticket == *ticket) {
                     self.request = None;
                 }
             }
-            // No private readback until an adapter proves the capture path.
-            Command::Capture { .. } | Command::Take { .. } | Command::InspectUsername { .. } => {
-                return false;
+            Command::Capture { ticket, target } => {
+                if !self.watch_forms
+                    || !self.capabilities.capture
+                    || self.request.is_some()
+                    || self.save.is_some()
+                    || *ticket <= self.last_ticket
+                    || !self.current(target)
+                    || !target.save_source()
+                {
+                    return false;
+                }
+                self.last_ticket = *ticket;
+                self.save = Some(Save {
+                    ticket: *ticket,
+                    source: target.clone(),
+                    phase: SavePhase::CaptureQueued,
+                    until: now + Duration::from_secs(60),
+                });
             }
+            Command::Take { ticket } => {
+                let Some(save) = &mut self.save else {
+                    return false;
+                };
+                if *ticket != save.ticket || save.phase != SavePhase::Offered || now >= save.until {
+                    return false;
+                }
+                save.phase = SavePhase::TakeQueued;
+                save.until = save.until.min(now + Duration::from_secs(60));
+            }
+            Command::InspectUsername { .. } => return false,
         }
         true
     }
@@ -152,9 +247,10 @@ impl Route {
         }
         match &event {
             Event::Capabilities(c) => {
-                if !c.fill {
+                if self.capabilities != *c {
                     self.invalidate();
                 }
+                self.capabilities = *c;
                 self.events.retain(|e| !matches!(e, Event::Capabilities(_)));
             }
             Event::Forms {
@@ -173,6 +269,60 @@ impl Route {
                     self.request = None;
                     self.events.retain(|e| !matches!(e, Event::Prepared { .. }));
                 }
+            }
+            Event::Submitted { ticket, source }
+                if source.document.generation == generation && source.save_source() =>
+            {
+                let now = Instant::now();
+                if let Some(save) = &mut self.save
+                    && save.phase == SavePhase::Capturing
+                {
+                    if save.ticket != *ticket || save.source != *source || now >= save.until {
+                        return;
+                    }
+                    save.phase = SavePhase::Offered;
+                } else {
+                    if !self.watch_submits
+                        || !self.capabilities.submits
+                        || *ticket <= self.last_offer
+                        || self.request.is_some()
+                        || self
+                            .save
+                            .as_ref()
+                            .is_some_and(|s| s.phase != SavePhase::Offered)
+                    {
+                        return;
+                    }
+                    self.last_offer = *ticket;
+                    self.save = Some(Save {
+                        ticket: *ticket,
+                        source: source.clone(),
+                        until: now + Duration::from_secs(120),
+                        phase: SavePhase::Offered,
+                    });
+                }
+                self.events
+                    .retain(|e| !matches!(e, Event::Submitted { .. }));
+            }
+            Event::Values { ticket, values } => {
+                let Some(save) = &self.save else { return };
+                if save.ticket != *ticket || save.phase != SavePhase::Taking {
+                    return;
+                }
+                let save = self.save.take().unwrap();
+                if Instant::now() >= save.until
+                    || values.len() != 2
+                    || !save.source.fields.iter().any(|f| f.role == values[1].0)
+                {
+                    return;
+                }
+            }
+            Event::Refused { ticket, .. }
+                if self.save.as_ref().is_some_and(|s| s.ticket == *ticket) =>
+            {
+                self.save = None;
+                self.events
+                    .retain(|e| !matches!(e, Event::Submitted { .. }));
             }
             Event::Prepared { ticket, target } if self.current(target) => {
                 let Some(request) = &mut self.request else {
@@ -245,7 +395,10 @@ impl Pending {
         matches!(
             self.fifo.lock().unwrap().front(),
             Some(Message::Private(
-                Command::Prepare { .. } | Command::Fill { .. }
+                Command::Prepare { .. }
+                    | Command::Fill { .. }
+                    | Command::Capture { .. }
+                    | Command::Take { .. }
             ))
         )
     }
@@ -254,7 +407,7 @@ impl Pending {
         if !self.has_form() {
             return None;
         }
-        let route = state.forms.lock().unwrap();
+        let mut route = state.forms.lock().unwrap();
         let mut queue = self.fifo.lock().unwrap();
         while matches!(queue.front(), Some(Message::Private(_))) {
             let Some(Message::Private(command)) = queue.pop_front() else {
@@ -262,7 +415,7 @@ impl Pending {
             };
             if !state.stop.load(Ordering::Acquire)
                 && (cancels(&command) || !state.frozen.load(Ordering::Acquire))
-                && route.still_requested(&command)
+                && route.dispatch(&command)
             {
                 return Some(command);
             }
@@ -306,7 +459,7 @@ impl PipeHost {
         if let Command::Drop { ticket } = command {
             queue.retain(|m| {
                 !matches!(m, Message::Private(
-                    Command::Fill{ticket:t,..} | Command::Prepare{ticket:t,..}
+                    Command::Fill{ticket:t,..} | Command::Prepare{ticket:t,..} | Command::Capture{ticket:t,..} | Command::Take{ticket:t}
                 ) if *t==ticket)
             });
         }
@@ -576,5 +729,194 @@ mod tests {
                 Some(Command::Fill { .. })
             ));
         }
+    }
+
+    fn login_target() -> Target {
+        let mut target = reported(&mut Route::default());
+        target.purpose = Purpose::SignIn;
+        target.fields.push(Field {
+            id: 2,
+            role: Role::CurrentPassword,
+            min: None,
+            max: None,
+            patterned: false,
+        });
+        target
+    }
+
+    fn observe(route: &mut Route, submits: bool) {
+        assert!(route.authorize(
+            &Command::Watch {
+                generation: 1,
+                forms: !submits,
+                submits
+            },
+            Instant::now()
+        ));
+        route.receive(Event::Capabilities(Capabilities {
+            fill: true,
+            submits: true,
+            capture: true,
+            frames: false,
+        }));
+        route.events.clear();
+    }
+
+    fn values(ticket: u64, role: Role) -> Event {
+        Event::Values {
+            ticket,
+            values: vec![
+                (Role::Username, Secret::new(b"fixture".to_vec()).unwrap()),
+                (role, Secret::new(b"fixture".to_vec()).unwrap()),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_save_requires_an_offer_then_one_explicit_take_on_its_own_route() {
+        let mut route = Route::default();
+        let mut other = Route::default();
+        let now = Instant::now();
+        let take = Command::Take { ticket: 11 };
+        for r in [&mut route, &mut other] {
+            observe(r, true);
+        }
+        assert!(!route.authorize(&take, now));
+        route.receive(Event::Submitted {
+            ticket: 11,
+            source: login_target(),
+        });
+        assert!(matches!(
+            route.events.pop(),
+            Some(Event::Submitted { ticket: 11, .. })
+        ));
+        route.receive(values(11, Role::CurrentPassword));
+        assert!(route.events.is_empty());
+        assert!(!other.authorize(&take, now));
+        assert!(!route.authorize(&Command::Take { ticket: 12 }, now));
+        assert!(!route.authorize(&Command::InspectUsername { ticket: 11 }, now));
+        assert!(route.authorize(&take, now));
+        route.receive(values(11, Role::CurrentPassword));
+        assert!(route.events.is_empty());
+        assert!(!route.authorize(&take, now));
+        assert!(route.dispatch(&take));
+        assert!(!route.dispatch(&take));
+        route.receive(values(12, Role::CurrentPassword));
+        assert!(route.events.is_empty());
+        route.receive(values(11, Role::CurrentPassword));
+        assert!(matches!(
+            route.events.pop(),
+            Some(Event::Values { ticket: 11, .. })
+        ));
+        route.receive(values(11, Role::CurrentPassword));
+        route.receive(Event::Submitted {
+            ticket: 11,
+            source: login_target(),
+        });
+        assert!(route.events.is_empty());
+        assert!(!route.authorize(&take, now));
+    }
+
+    #[test]
+    fn a_disabled_watch_wrong_document_or_wrong_role_never_releases_values() {
+        let mut route = Route::default();
+        let take = Command::Take { ticket: 9 };
+        for mode in 0..6 {
+            observe(&mut route, mode != 0);
+            let mut source = login_target();
+            match mode {
+                1 => source.document.generation = 3,
+                2 => source.document.frame_id = 1,
+                3 => source.fields[1].role = Role::Code,
+                4 => source.purpose = Purpose::Change,
+                5 => route.capabilities.submits = false,
+                _ => (),
+            }
+            route.receive(Event::Submitted { ticket: 9, source });
+            assert!(route.events.is_empty());
+            assert!(!route.authorize(&take, Instant::now()));
+        }
+        observe(&mut route, true);
+        route.receive(Event::Submitted {
+            ticket: 9,
+            source: login_target(),
+        });
+        route.events.clear();
+        assert!(route.authorize(&take, Instant::now()));
+        assert!(route.dispatch(&take));
+        route.receive(values(9, Role::NewPassword));
+        route.receive(values(9, Role::CurrentPassword));
+        assert!(route.events.is_empty());
+    }
+
+    #[test]
+    fn revocation_wipes_the_offer_and_any_unread_reply() {
+        let take = Command::Take { ticket: 9 };
+        for when in 0..3 {
+            for drop in [false, true] {
+                let mut route = Route::default();
+                observe(&mut route, true);
+                route.receive(Event::Submitted {
+                    ticket: 9,
+                    source: login_target(),
+                });
+                let now = Instant::now();
+                assert!(!route.authorize(&take, now + Duration::from_secs(121)));
+                assert!(route.authorize(&take, now));
+                if when >= 1 {
+                    assert!(route.dispatch(&take));
+                }
+                if when == 2 {
+                    route.receive(values(9, Role::CurrentPassword));
+                }
+                if drop {
+                    assert!(route.authorize(&Command::Drop { ticket: 9 }, now));
+                } else {
+                    route.invalidate();
+                }
+                assert!(!route.dispatch(&take));
+                route.receive(values(9, Role::CurrentPassword));
+                assert!(route.events.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn manual_save_is_bound_to_the_focused_form_through_capture() {
+        let mut route = Route::default();
+        observe(&mut route, false);
+        let source = login_target();
+        let capture = Command::Capture {
+            ticket: 4,
+            target: source.clone(),
+        };
+        let take = Command::Take { ticket: 4 };
+        let now = Instant::now();
+        assert!(!route.authorize(&capture, now));
+        route.receive(Event::Forms {
+            document: source.document.clone(),
+            revision: source.revision,
+            forms: vec![Form {
+                id: source.id,
+                purpose: source.purpose,
+                fields: source.fields.clone(),
+                focused: Some(2),
+            }],
+            overflow: false,
+        });
+        assert!(route.authorize(&capture, now));
+        assert!(route.dispatch(&capture));
+        let mut wrong = source.clone();
+        wrong.id += 1;
+        route.receive(Event::Submitted {
+            ticket: 4,
+            source: wrong,
+        });
+        assert!(!route.authorize(&take, now));
+        route.receive(Event::Submitted { ticket: 4, source });
+        assert!(route.authorize(&take, now));
+        assert!(route.dispatch(&take));
+        route.receive(values(4, Role::CurrentPassword));
+        assert!(matches!(route.events.pop(), Some(Event::Values { .. })));
     }
 }
