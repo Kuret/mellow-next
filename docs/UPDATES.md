@@ -144,7 +144,7 @@ The [test](../scripts/test-android-stable.py) signs both a release build and a d
 
 ### Check a stable Windows release
 
-On x64 Linux, use the [Windows cross-build setup](BUILD.md#windows-and-macos), OpenSSL and [osslsigncode](https://github.com/mtrojnar/osslsigncode) 2.9. Leave `MELLOW_TRIAL` and the four release variables unset. Run this separately from other Windows builds.
+On x64 Linux, use the [Windows cross-build setup](BUILD.md#windows-and-macos), OpenSSL and [osslsigncode](https://github.com/mtrojnar/osslsigncode) 2.9. Set `MELLOW_WINDOWS_UBO_WORK` to the [patched Chromium build](CHROMIUM-UBO.md#build-the-windows-package). Leave `MELLOW_TRIAL` and the four release variables unset. Run this separately from other Windows builds.
 
 ```sh
 cargo build --locked --release -p mellow-update
@@ -157,7 +157,7 @@ Before a release, sign the files on Windows with SignTool and the intended certi
 
 ### Check both engine upgrades
 
-Use the personal Linux package built with both engines. Install bubblewrap with working user namespaces. Allow disk space for a second Gecko source tree, both versions of Chromium and temporary profiles. The [older Gecko fixture](../scripts/tests/prior_gecko.py) uses the [Mozilla 162.0.1 archives](https://archive.mozilla.org/pub/firefox/releases/162.0.1/) in a separate build directory. The [CEF fixture](../scripts/tests/release_patch.py) checks a pinned SHA-256 before extracting the [earlier Chromium client](https://cef-builds.spotifycdn.com/index.html). Neither older runtime belongs in a release.
+Use the personal Linux package with Chromium and Gecko. Install bubblewrap with working user namespaces. Allow disk space for a second Gecko source tree, both versions of Chromium and temporary profiles. The [older Gecko fixture](../scripts/tests/prior_gecko.py) uses the [Mozilla 162.0.1 archives](https://archive.mozilla.org/pub/firefox/releases/162.0.1/) in a separate build directory. The [CEF fixture](../scripts/tests/release_patch.py) checks a pinned SHA-256 before extracting the [earlier Chromium client](https://cef-builds.spotifycdn.com/index.html). Neither older runtime belongs in a release.
 
 ```sh
 python3 -B scripts/tests/prior_gecko.py
@@ -171,7 +171,7 @@ python3 -B scripts/test-browser-update.py \
 
 This runs the previous engines and the engines from the verified download in a network namespace with only loopback. The [test](../crates/host/tests/web/patch.rs) checks the engine versions reported at runtime. It saves a cookie, local storage, IndexedDB, a cache entry and a service worker in one profile. It opens that profile with the newer engine, checks that the saved data survived and confirms that session storage is empty. It then tries the older engine on that profile. The test fails if the test server receives a request or the newer engine can no longer read the saved data. A second profile starts clean and keeps its data when the first is erased. The Gecko upgrade also replaces the [Mozilla-signed uBlock Origin 1.78.0 package](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) with 1.78.2. The browser verifies the replacement before launching Gecko. A missing, damaged or older replacement must leave the saved copy intact. An element picker rule must survive the upgrade. Update the version pairs with each new engine or extension pin.
 
-For a package with the optional [Chromium uBlock Origin helper](CHROMIUM-UBO.md), add `--chromium-ubo` to the last command. The signing tool checks the extension contents. After the desktop saves the verified archive, the offline tests run against the extracted helper. One check opens the helper from a different directory and verifies that the profile still applies a saved filter.
+The package has one Chromium runtime, in `cef-ubo`. Earlier packages also shipped stock CEF in `cef` and used it for ordinary tabs. `--prior-cef` saves a profile with that stock helper, then opens it in the new runtime with [uBlock Origin](CHROMIUM-UBO.md). Add `--chromium-ubo` to also run the offline uBlock Origin tests on the downloaded package. The signing tool checks the extension contents and rejects a package with two Chromium runtimes. One test opens the helper from a different directory and verifies that the profile still applies a saved filter.
 
 To also check the Chromium upgrade from [uBlock Origin 1.78.0](https://github.com/gorhill/uBlock/releases/tag/1.78.0) to [1.78.2](https://github.com/gorhill/uBlock/releases/tag/1.78.2), build the earlier fixture first. Use the same `--work` path as the current [Linux build](CHROMIUM-UBO.md#build-the-linux-package). The fixture uses a private copy of the object files. Its helper runs only inside the loopback test. If the browser protocol changes, rebuild the earlier fixture in a new directory with `--destination`. Pass that directory to `--prior-ubo`.
 
@@ -256,7 +256,7 @@ Before signing the update metadata, the [release tool](../scripts/release_androi
 
 ### Sign the Windows ZIP
 
-Set the four [release variables](#prepare-a-channel), choose `stable` and build a [Windows ZIP](BUILD.md#windows-and-macos) with Chromium and Gecko. Leave `MELLOW_WITH_LADYBIRD` and `MELLOW_WINDOWS_UBO_WORK` unset. Stable signing excludes Ladybird and the Chromium + uBO runtime. On the build host, record the SHA-256 digest of `Mellow-Next-Windows.zip`. Keep the digest with the trusted release records, separate from the ZIP.
+Set the four [release variables](#prepare-a-channel), choose `stable` and build a [Windows ZIP](BUILD.md#windows-and-macos) with Chromium and Gecko. Set `MELLOW_WINDOWS_UBO_WORK` to the [patched Chromium build](CHROMIUM-UBO.md#build-the-windows-package) and leave `MELLOW_WITH_LADYBIRD` unset. Stable signing excludes Ladybird. On the build host, record the SHA-256 digest of `Mellow-Next-Windows.zip`. Keep the digest with the trusted release records, separate from the ZIP.
 
 On Windows, use a private NTFS staging directory and the Windows SDK [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool). Your code signing certificate must be available in the current user’s Personal store. Export **only the public certificate** as a DER file. Set `$Certificate` to that file and `$SignTool` to the full path of `signtool.exe`. Supply the original ZIP digest in `$Digest`, the public update root in `$Root` and the HTTPS address of your RFC 3161 service in `$Timestamp`.
 
@@ -269,7 +269,7 @@ python scripts/sign-windows.py --archive .\Mellow-Next-Windows.zip `
 
 The script writes `Mellow-Next-Personal-Windows.zip` in the output directory. The last command prints the SHA-256 fingerprint of the public certificate.
 
-Use the same build number throughout. The [signing script](../scripts/sign-windows.py) checks the ZIP digest, update settings, file list and CEF helper before signing copies of ten files. It leaves the Microsoft D3D compiler and Mozilla’s binaries intact. The [CEF bootstrap](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/libcef_dll/bootstrap/bootstrap_win.cc#L163-L187) checks that `mellowcef.exe`, `mellowcef.dll` and `chrome_elf.dll` share a primary signer. SignTool selects the certificate by thumbprint and uses SHA-256 for the file digest and the timestamp digest.
+Use the same build number throughout. The [signing script](../scripts/sign-windows.py) checks the ZIP digest, update settings, file list and CEF helper before signing copies of twelve files. It leaves the Microsoft D3D compiler and Mozilla’s binaries intact. The [CEF bootstrap](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/libcef_dll/bootstrap/bootstrap_win.cc#L163-L187) checks that `mellowcef.exe`, `mellowcef.dll` and `chrome_elf.dll` share a primary signer. SignTool selects the certificate by thumbprint and uses SHA-256 for the file digest and the timestamp digest.
 
 On the Linux release host, use [osslsigncode](https://github.com/mtrojnar/osslsigncode) 2.9. Set `FINGERPRINT` to the SHA-256 fingerprint of the trusted public certificate and `ROOTS` to a PEM file with the trusted code signing and timestamp roots. Add these arguments to the [release command](#prepare-a-channel) and select `--channel stable`.
 
@@ -278,7 +278,7 @@ On the Linux release host, use [osslsigncode](https://github.com/mtrojnar/osslsi
 --windows-cert-sha256 "$FINGERPRINT" --windows-ca "$ROOTS"
 ```
 
-The [release check](../scripts/release_windows.py) requires a single verified signature from that certificate and a verified SHA-256 timestamp on each of the ten files. It also checks the vendor binaries, the build number, channel and exact public update root before signing the update metadata.
+The [release check](../scripts/release_windows.py) requires a single verified signature from that certificate and a verified SHA-256 timestamp on each of the twelve files. It also checks the vendor binaries, the build number, channel and exact public update root before signing the update metadata.
 
 ### Sign the Mac app
 

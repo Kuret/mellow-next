@@ -201,9 +201,9 @@ Open **Rendering engine** on desktop or Android, or **Tab engine** on iPhone or 
 
 | Build | Local engines and filtering |
 |---|---|
-| Windows | Chromium by default. Gecko and **Chromium + uBO** run full uBlock Origin. The personal Windows x64 build can also include [Ladybird](LADYBIRD.md#ladybird-on-windows). |
-| Linux | Chromium by default. Gecko includes full uBlock Origin. See [Optional engines](#optional-engines-on-linux) for Chromium with full uBlock Origin and WebKit. |
-| macOS | Chromium through CEF. The optional Gecko build includes full uBlock Origin. Choose the [WebKit test build](APPLE.md#try-webkit-in-tabs-and-splits) for tabs and splits, or enable WebKit just for [linked comparisons](APPLE.md#compare-webkit-with-chromium-or-gecko). The three engines have run together on Apple Silicon. |
+| Windows | Chromium by default. Chromium and Gecko run full uBlock Origin. The personal Windows x64 build can also include [Ladybird](LADYBIRD.md#ladybird-on-windows). |
+| Linux | Chromium by default. Chromium and Gecko run full uBlock Origin. You can also turn on [WebKit](#optional-engines-on-linux). |
+| macOS | Chromium with Mellow’s built-in blocker. The optional Gecko build includes full uBlock Origin. Choose the [WebKit test build](APPLE.md#try-webkit-in-tabs-and-splits) for tabs and splits, or enable WebKit just for [linked comparisons](APPLE.md#compare-webkit-with-chromium-or-gecko). The three engines have run together on Apple Silicon. |
 | Android | GeckoView by default in ordinary Spaces. Passwordless isolated Spaces default to Chromium when WebView supports named profiles. Open **Page protections** to install the signed uBlock Origin extension. Chromium requires Android System WebView with named profiles. |
 | iOS and iPadOS | WKWebView with WebKit content rules. The device keeps other requested engines in the shared model. |
 
@@ -213,9 +213,9 @@ On desktop, ordinary Spaces share one profile per engine. If you sign in with Ge
 
 In the personal Windows x64 build, extract the entire ZIP into a new folder. Close all Mellow Next windows and start `mellow-desktop.exe` from that folder. Open a test page and press **Ctrl+E**.
 
-- Choose **Chromium + uBO** to use [full uBlock Origin](CHROMIUM-UBO.md#windows-x64). Open the shield menu for the popup or logger. Standard **Chromium** keeps its own sign-ins and uses the built-in blocker.
+- **Chromium** and **Gecko** run [full uBlock Origin](CHROMIUM-UBO.md). Choose the shield, then **Open uBlock Origin** or **uBlock Origin logger**. Each engine keeps its own sign-ins and filter settings.
 - Choose **Ladybird** to use the bundled alpha in the current tab. Use public pages or test accounts. Ladybird has no ad blocker in this build.
-- Both choices require the matching runtime in the ZIP. They’re available in ordinary Spaces and passwordless isolated Spaces. Preview and protected Spaces use the standard engines.
+- Ladybird is available in ordinary Spaces and passwordless isolated Spaces. Preview and protected Spaces use Chromium or Gecko.
 
 Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings apply to other Gecko tabs in the same profile. The desktop extension ships with the helper and has no automatic update path yet.
 
@@ -225,7 +225,7 @@ In Android Chromium tabs, [WebView](https://developer.android.com/reference/andr
 
 On iPhone and iPad, Mellow Next waits for WebKit to load its ad and tracker rules before opening the first page. Compiling the rules can take a few seconds on the first launch and after a filter update. WebKit reuses the compiled rules on later launches. The app also hides matching elements on the page. See [Check site data on iPhone or iPad](APPLE.md#check-site-data-on-iphone-or-ipad) to test blocking.
 
-Standard Chromium uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
+Mellow’s built-in blocker covers Chromium on a Mac, in Preview and in protected Spaces that don’t keep site data. It uses [adblock-rust](https://github.com/brave/adblock-rust) with [EasyList and EasyPrivacy](https://easylist.to/) for network rules and a subset of cosmetic rules. See the [list credits](../crates/blocking/data/NOTICE.txt) and [AdAway hosts](../crates/address/data/adaway.txt).
 
 Temporary Chromium profiles skip optional component updates when Chromium policy allows it. Chromium can still [update security data](https://raw.githubusercontent.com/chromium/chromium/main/components/policy/resources/templates/policy_definitions/Miscellaneous/ComponentUpdatesEnabled.yaml) such as certificate revocation lists, even on a local test page. Profiles that keep site data use Chromium’s existing component update settings. Component updates don’t upgrade the browser itself.
 
@@ -261,19 +261,23 @@ On Linux, Windows and macOS, the report also shows which restrictions Mellow cou
 
 ### Optional engines on Linux
 
-In an ordinary Space, open **Settings → Optional engines** or type `> optional engines` in Finder. Choose **Chromium with uBlock Origin** or **WebKit**, choose **Turn on** and restart Mellow Next. You can enable both. To go back, choose **Turn off** and restart. Changes leave open tabs alone until you quit.
+In an ordinary Space, open **Settings → Optional engines** or type `> optional engines` in Finder. Choose **WebKit**, then **Turn on**, and restart Mellow Next. To turn WebKit off, choose **Turn off** and restart. Changes leave open tabs alone until you quit.
 
-The choices stay in this browser data folder and apply to both local and synced tabs on this device. **Launch option** means the command you used to start the browser enabled the option for this session. Start without that option to use your saved choice. If the applications menu listing includes a launch option, choose **Remove listing…**, start Mellow Next without that option, then add the listing again.
+The choice stays in this browser data folder and applies to both local and synced tabs on this device. **Launch option** means the command you used to start the browser enabled the option for this session. Start without that option to use your saved choice. If the applications menu listing includes a launch option, choose **Remove listing…**, start Mellow Next without that option, then add the listing again.
 
-### Try full uBlock Origin in Chromium on Linux
+### uBlock Origin in Chromium
 
-This option requires the `cef-ubo` folder from the Linux x64 package. Use [Optional engines](#optional-engines-on-linux) or launch with `./Mellow-Next --chromium-ubo`. Choose the shield to open the extension or its logger. If the selected helper is missing, Chromium stops before opening the page with the standard Chromium sign-in.
+On Windows and Linux, Chromium starts uBlock Origin before it opens your first page. Choose the shield, then **Open uBlock Origin** or **uBlock Origin logger**. Ordinary Spaces share one Chromium profile, including your filter settings. Each isolated Space and each protected Space that keeps site data has its own Chromium profile. A [linked comparison](#compare-with-linked-input) uses the profile of its Space. If uBlock Origin stops in a profile, Chromium tabs in that profile stop too. Choose **Try again** to start it again.
 
-The experimental helper keeps its site data separate from the standard Chromium helper. You may need to sign in again the first time you use it. Ordinary Spaces share one profile on this helper. Each passwordless isolated Space gets its own profile and its own uBlock Origin settings. A linked comparison uses the profile of its Space. Preview and protected Spaces keep using the standard Chromium helper. If uBlock Origin stops in a profile, Chromium tabs in that profile stop too. Choose **Try again** to repeat the blocker check. Save your work before you try this helper.
+Chromium runs uBlock Origin only in a profile with a folder on disk. Preview and protected Spaces that don’t keep site data stay in memory instead, so they use Mellow’s built-in blocker. The shield then shows **Page protections** instead of the uBlock Origin menu. To use uBlock Origin in a protected Space, turn on [Keep site data after quitting](#site-data-on-this-device) in that Space.
+
+If the Chromium files are missing or damaged, Chromium tabs show an error. Extract the complete package again. Mellow Next does not open your pages in a different Chromium.
+
+**After an upgrade** · Earlier builds had two Chromium engines with separate sign-ins. Each Space now has one Chromium profile. If a Space used both, Mellow Next keeps the one you used last. Sign in again to sites you only used in the other one. Its files stay on this device until you choose **Clear site data** in that Space. Tabs that asked for **Chromium + uBO** now open in Chromium. Older versions of Mellow Next on your other devices also read that choice as Chromium.
 
 ### Try WebKit on Linux
 
-If the extracted package has a `webkit` folder, install the [WebKitGTK 6.0](https://webkitgtk.org/) runtime, version 2.54.6 or later. Enable WebKit in [Optional engines](#optional-engines-on-linux) or launch with `./Mellow-Next --webkit`. Press **Ctrl+E** and choose **WebKit** for the current tab. You can combine this with `--chromium-ubo`. Other devices keep their requested engine even when this device uses a fallback.
+If the extracted package has a `webkit` folder, install the [WebKitGTK 6.0](https://webkitgtk.org/) runtime, version 2.54.6 or later. Turn on WebKit in [Optional engines](#optional-engines-on-linux) or launch with `./Mellow-Next --webkit`. Press **Ctrl+E** and choose **WebKit** for the current tab. Other devices keep their requested engine even when this device uses a fallback.
 
 This experimental helper uses the system WebKitGTK libraries. Keep them up to date through your distribution. The helper uses WebKit content rules for requests and Mellow’s cosmetic filters. It has no uBlock Origin controls. You can save downloads from ordinary and passwordless isolated Spaces. This helper saves only HTTP and HTTPS downloads requested with GET. To share files, choose them on the main page. The helper blocks file requests from embedded frames. Website dialogs, camera and microphone are unavailable in this helper.
 
@@ -471,7 +475,7 @@ On desktop, run `mellow-desktop --preview https://example.org/` or supply a sing
 
 **Linux** · In the extracted Linux browser, choose **Settings → Linux web links → Add to applications menu**. This adds Mellow Next to your applications menu and lists it for HTTP and HTTPS links. Your desktop still chooses the default browser. Use a test link in Preview before changing any defaults.
 
-The listing keeps the `--webkit` and `--chromium-ubo` options from the launch that added it. To change either option or move the folder, choose **Remove listing…** first. Start Mellow Next again with the options you want, then add the listing again. Keep the folder path free of `%` and `=`. Mellow leaves other copies’ listings and hand-edited desktop entries alone.
+The listing keeps the `--webkit` option from the launch that added it. To change that option or move the folder, choose **Remove listing…** first. Start Mellow Next again with or without `--webkit`, then add the listing again. Keep the folder path free of `%` and `=`. Mellow leaves other copies’ listings and hand-edited desktop entries alone.
 
 Opening Mellow Next again without a link asks your desktop to activate the existing window. Your desktop can decide whether to bring it to the front.
 

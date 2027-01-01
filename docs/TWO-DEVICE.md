@@ -7,7 +7,7 @@ For your own relay and device approvals, use the [personal sync guide](PERSONAL-
 ## Join a running test
 
 1. Connect the PC and phone to Tailscale using the same account as the host. Open the private HTTPS page on both devices. Use the same test link for both downloads.
-2. On Windows, extract the **whole ZIP** to a new folder. Run `Mellow-Next.exe` next to `cef` and `gecko`. Choose **Join sync test** in the sidebar and confirm. The build is unsigned.
+2. On Windows, extract the **whole ZIP** to a new folder. Run `Mellow-Next.exe` from that folder and leave the other folders next to it. Choose **Join sync test** in the sidebar and confirm. The build is unsigned.
 3. On Android, install the ARM64 debug APK and choose **Join test**. Swipe from the edge or tap the edge handle to reveal the sidebar.
 4. Check that the private page shows both devices connected. Copy the **Stillwater Lake** link from that page into Mellow Next on the PC. The phone should show the tab without loading it. Tap it to load the page. On the PC, change that tab’s address to **Marble Ridge**. The phone should follow automatically. Return to **Stillwater Lake** for the next test.
 5. On the PC press **Ctrl+E** and choose **Compare with Gecko**. Drag the divider. Try selecting each pane on the phone and folding the screen. The PC should keep the same proportions. On the phone, hold a tab and choose **Rendering engine** to set an override.

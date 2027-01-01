@@ -12,7 +12,7 @@ Install the [personal relay](docs/PERSONAL-SYNC.md) on x64 or ARM64 Linux. Use [
 
 Use [Search history](docs/BROWSER.md#search-your-history) to find a page you visited on another device. Only visits in ordinary Spaces sync.
 
-In the personal Windows x64 build, press **Ctrl+E** to change the current tab’s engine. Alongside Chromium and Gecko, the menu offers [Ladybird](docs/LADYBIRD.md#ladybird-on-windows) and [Chromium + uBO](docs/CHROMIUM-UBO.md#windows-x64) when the build includes them. Use **Compare with linked input** to try the same page in several engines.
+On Windows and Linux, Chromium and Gecko run [full uBlock Origin](docs/CHROMIUM-UBO.md). Press **Ctrl+E** to change the current tab’s engine. The personal Windows x64 build can also include [Ladybird](docs/LADYBIRD.md#ladybird-on-windows). Use **Compare with linked input** to try the same page in several engines.
 
 ## Start a disposable two-window test
 

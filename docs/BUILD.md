@@ -96,7 +96,7 @@ scripts/desktop-lab.sh target/release/mellow-lab demo 2
 scripts/linux-package.sh
 ```
 
-The [desktop launcher](../scripts/desktop-lab.sh) builds the CEF helper, picks up a staged Linux Gecko build and also makes the [older controlled engine tests](../scripts/linux-engines.sh) available. Close the demo before packaging. The archive goes to `target/dist`. Extract it into a fresh directory. Set `MELLOW_WITH_GECKO=0` for a CEF-only browser package. The separate Firefox probe still ships for the lab.
+The [desktop launcher](../scripts/desktop-lab.sh) builds the stock CEF helper and picks up a staged Linux Gecko build. If you have [built the patched Chromium](CHROMIUM-UBO.md#build-the-linux-package) in `target/cef-ubo`, the browser uses that instead. Set `MELLOW_CEF_UBO=` to run stock Chromium with the built-in blocker. The launcher also makes the [older controlled engine tests](../scripts/linux-engines.sh) available. Close the demo before packaging. The archive goes to `target/dist`. Extract it into a fresh directory. Set `MELLOW_WITH_GECKO=0` for a CEF-only browser package. The separate Firefox probe still ships for the lab.
 
 ### Build for Debian 12
 
@@ -228,7 +228,6 @@ Use the [Sway test setup](#check-full-screen-playback) with an extracted Linux b
 
 ```sh
 export MELLOW_BIN=/path/to/Mellow-Next
-export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
 python3 scripts/idle-browser.py --seconds 12 --pages 1
 python3 scripts/idle-browser.py --seconds 12 --pages 8
 ```
@@ -243,7 +242,6 @@ On Linux, point `MELLOW_BIN` at an extracted desktop build. Install Sway, swayms
 
 ```sh
 export MELLOW_BIN=/path/to/Mellow-Next
-export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
 export MELLOW_GECKO="$MELLOW_BIN/gecko/firefox"
 python3 scripts/video-smoke.py --engine Chromium --fps 60
 python3 scripts/video-smoke.py --engine Gecko --fps 60
@@ -314,9 +312,9 @@ The source renderer uses software WebRender. On Windows, `MELLOW_GECKO_COMPOSITO
 
 ### Check saved engine choices on Linux
 
-Set `MELLOW_BIN` to the extracted Linux directory with both `webkit` and `cef-ubo`. Install WebKitGTK and the [display tools](#reproduce-the-checks). Run `python3 scripts/linux-options-smoke.py` from the repository root. Add `--desktop target/release/mellow-desktop` to run a matching local build against the helpers in `MELLOW_BIN`.
+Set `MELLOW_BIN` to the extracted Linux directory. Install the [display tools](#reproduce-the-checks) and, if the package includes `webkit`, WebKitGTK. Run `python3 scripts/linux-options-smoke.py` from the repository root. Add `--desktop target/release/mellow-desktop` to run a matching local build against the helpers in `MELLOW_BIN`.
 
-The test opens a disposable profile on a private display. It saves both options through Finder, restarts the browser and checks the uBlock Origin logger, WebKit and the original Chromium sign-in. It removes a temporary link to the uBlock Origin helper to check that no request reaches the site. It also checks that the two launch flags leave saved choices intact.
+The test opens a disposable profile on a private display, starting from the Chromium engine choice an earlier build saved. It checks the uBlock Origin logger, restarts with the former `--chromium-ubo` option and expects the same Chromium sign-in. If the package includes WebKit, it turns that on through Finder and opens a page. It then replaces the Chromium runtime with an older `cef` folder and checks that no request reaches the site.
 
 ### Check full uBlock Origin on Chromium
 
@@ -347,7 +345,6 @@ The first command builds the debug helper and runs the WebKit tests. For the [Li
 
 ```sh
 cargo build --locked -p mellow-wayland --example smoke-pointer --example smoke-ime
-export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
 export MELLOW_WEBKIT="$MELLOW_BIN/webkit/mellow-webkit"
 python3 scripts/browser-smoke.py --three-engines
 python3 scripts/browser-smoke.py --webkit --preedit
@@ -389,7 +386,7 @@ rustup target add x86_64-pc-windows-gnullvm
 scripts/windows-cross.sh
 ```
 
-The personal ZIP includes the relay tools, `Demo.cmd` and [Ladybird](LADYBIRD.md#build-or-test-the-windows-package). Extracting Ladybird requires Wine, Xvfb, xauth, Openbox and Pillow. Use `MELLOW_LADYBIRD_INSTALLER` for a cached installer or `MELLOW_LADYBIRD_DIR` for a matching extracted runtime. Set `MELLOW_WITH_LADYBIRD=0` to skip it. To include [Chromium + uBO](CHROMIUM-UBO.md#windows-x64), point `MELLOW_WINDOWS_UBO_WORK` at the directory containing the patched Chromium source and Windows build. The [two-device test](TWO-DEVICE.md) and signed release builds omit both additions.
+The personal ZIP includes the relay tools, `Demo.cmd` and [Ladybird](LADYBIRD.md#build-or-test-the-windows-package). Extracting Ladybird requires Wine, Xvfb, xauth, Openbox and Pillow. Use `MELLOW_LADYBIRD_INSTALLER` for a cached installer or `MELLOW_LADYBIRD_DIR` for a matching extracted runtime. Set `MELLOW_WITH_LADYBIRD=0` to skip it. Point `MELLOW_WINDOWS_UBO_WORK` at the directory containing the [patched Chromium source and Windows build](CHROMIUM-UBO.md#build-the-windows-package). The ZIP then has one Chromium runtime, in `cef-ubo`, with full uBlock Origin. Without that variable you get a development ZIP with stock CEF in `cef` and Mellow’s built-in blocker. The personal download checks and the signed release checks reject it. The [two-device test](TWO-DEVICE.md) and signed release builds omit Ladybird.
 
 To run the Windows engine tests on Linux, install Wine with Wayland support, Sway and swaymsg. The [smoke test](../scripts/windows-smoke.py) builds the Windows host tests, starts a private Sway display and a fresh Wine prefix, extracts the ZIP and runs both Windows helpers against local pages. It skips the external HTTPS check. It does not launch the GPUI window.
 
@@ -538,12 +535,12 @@ The [same 16 visits](../android/app/src/deviceCheck/shared/app/mellownext/lab/St
 
 The [restart check](HARDWARE.md#check-android-site-data-after-a-restart) runs in Mellow Checks. The second launch binds the original loopback port to keep the same origin. Only a new process can use the saved test, and it can use it once. The [JVM tests](../android/app/src/test/java/app/mellownext/lab/RestartStorageTest.kt) cover cancellation, Chromium missing on the second launch and an Activity that reopens in the same process.
 
-The [uBlock Origin check](HARDWARE.md#check-android-ublock-origin) uses the same [local page](../crates/probe/src/filter.html) as the Linux [engine tests](../crates/host/tests/web/filter_probe.rs). Mellow Next and Mellow Checks wait for GeckoView’s extension startup callback before sending the first request with uBlock Origin enabled. The local server counts the requests that actually arrive. Run the desktop tests from the project root with the three helpers from the extracted Linux package.
+The [uBlock Origin check](HARDWARE.md#check-android-ublock-origin) uses the same [local page](../crates/probe/src/filter.html) as the Linux [engine tests](../crates/host/tests/web/filter_probe.rs). Mellow Next and Mellow Checks wait for GeckoView’s extension startup callback before sending the first request with uBlock Origin enabled. The local server counts the requests that actually arrive. Run the desktop tests from the project root with the helpers from the extracted Linux package. The unfiltered first-page run uses `MELLOW_CEF_OSR`.
 
 ```sh
-export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
-export MELLOW_GECKO="$MELLOW_BIN/gecko/firefox"
 export MELLOW_CEF_UBO="$MELLOW_BIN/cef-ubo/mellowcef"
+export MELLOW_CEF_OSR="$MELLOW_CEF_UBO"
+export MELLOW_GECKO="$MELLOW_BIN/gecko/firefox"
 cargo test --locked -p mellow-host --features extension-tests --test web filter_probe:: -- --ignored --nocapture
 ```
 
@@ -665,7 +662,7 @@ The `--uploads` runs require `dbus-daemon` and PyGObject with Gio. A [file picke
 
 The `--profile-rollback` test uses Tesseract and `smoke-pointer`. It writes a newer version into a temporary profile, checks that the page does not load and chooses the other engine. With `--mixed` it starts with Gecko. The [upgrade test](UPDATES.md#check-both-engine-upgrades) repeats the refusal with two real releases of each engine.
 
-The `--engine-checks` test uses Tesseract and `wl-paste` on a private display. It cancels the checks, retries while a page stays open, closes the menu and opens it again to copy the results. For a run with no window and no saved browser profile, use `mellow-desktop --check-engines`. The process exits with a nonzero status if it finds no engines or any check fails. The Linux package launcher also accepts `./Mellow-Next --webkit --chromium-ubo --check-engines` when both optional helpers are installed.
+The `--engine-checks` test uses Tesseract and `wl-paste` on a private display. It cancels the checks, retries while a page stays open, closes the menu and opens it again to copy the results. For a run with no window and no saved browser profile, use `mellow-desktop --check-engines`. The process exits with a nonzero status if it finds no engines or any check fails. To include WebKit from the Linux package, run `./Mellow-Next --webkit --check-engines`.
 
 The `--preedit` check uses a [test input method](../crates/wayland/examples/smoke-ime.rs) on the private Sway display. It composes Japanese text in a real page, converts a phrase, cancels a composition and commits a single Latin character. The test checks that the original field keeps the text when Finder opens and ignores a late result when focus returns to the page. Use `--mixed --preedit` for Gecko.
 
@@ -762,7 +759,6 @@ The [Linux X11 test](../scripts/x11-smoke.py) creates a private Xvfb display, Op
 
 ```sh
 export MELLOW_BIN=/absolute/path/to/Mellow-Next
-export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
 export MELLOW_GECKO="$MELLOW_BIN/gecko/firefox"
 python3 scripts/x11-smoke.py --demo --scale 1.5
 python3 scripts/x11-smoke.py --scale 2
@@ -894,7 +890,7 @@ scripts/hyprland-test.sh --timing "$out/restart.jsonl" --clients 5 --engine Geck
 
 ### Time Windows under Wine with Linux
 
-Use the [Windows and Linux timing test](../scripts/cross-timing.py) with the unpaired Windows desktop ZIP that contains `mellow-desktop.exe`. Install Wine, python-xlib and the [X11 test dependencies](#run-on-x11). The commands use the Linux release binaries from the sidebar test above. To test an extracted Linux package, set `MELLOW_BIN` to its directory and `MELLOW_CEF_OSR` to `"$MELLOW_BIN/cef/mellowcef"`, then omit `scripts/desktop-lab.sh`.
+Use the [Windows and Linux timing test](../scripts/cross-timing.py) with the unpaired Windows desktop ZIP that contains `mellow-desktop.exe`. Install Wine, python-xlib and the [X11 test dependencies](#run-on-x11). The commands use the Linux release binaries from the sidebar test above. To test an extracted Linux package, set `MELLOW_BIN` to its directory and omit `scripts/desktop-lab.sh`.
 
 ```sh
 out=$(mktemp -d)

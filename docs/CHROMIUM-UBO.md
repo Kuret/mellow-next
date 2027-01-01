@@ -1,27 +1,36 @@
 # Full uBlock Origin on Chromium
 
-Mellow Next runs the [official uBlock Origin 1.78.2 Chromium package](https://github.com/gorhill/uBlock/releases/tag/1.78.2) with a [patched Chromium runtime](../helpers/cef/experimental/ublock-origin.patch). Standard Chromium uses the built-in blocker.
+Mellow Next has one Chromium engine. On Windows x64 and Linux x64 it runs the [official uBlock Origin 1.78.2 Chromium package](https://github.com/gorhill/uBlock/releases/tag/1.78.2) on a [patched Chromium runtime](../helpers/cef/experimental/ublock-origin.patch), in the `cef-ubo` folder of the package. There is nothing to turn on. Choose the shield to open uBlock Origin or its logger. See [uBlock Origin in Chromium](BROWSER.md#ublock-origin-in-chromium) for how it behaves in Spaces and what happens to sign-ins from earlier builds.
 
-## Windows x64
+| Build | Chromium runtime | Blocker |
+|---|---|---|
+| Windows x64 and Linux x64 packages | Patched, in `cef-ubo` | uBlock Origin |
+| Preview and protected Spaces that keep no site data, in those packages | The same runtime | Mellow’s built-in blocker |
+| Linux source tree without a patched build | Stock CEF from `target/cef` | Mellow’s built-in blocker |
+| macOS | Stock CEF in the app bundle | Mellow’s built-in blocker |
+| Android | Android System WebView | Mellow’s page filter |
 
-In a personal build that includes `cef-ubo`, open a page, press **Ctrl+E**, and choose **Chromium + uBO**. Choose the shield to open uBlock Origin or its logger. You can compare this engine with standard Chromium on the same page. Each has its own sign-ins, site data and filter settings. A [linked comparison](BROWSER.md#compare-with-linked-input) uses the same profile as your other **Chromium + uBO** tabs in that Space, including its sign-ins and filter settings.
+A package never contains two Chromium runtimes. The [host](../crates/host/src/lib.rs) picks the runtime once. If the patched one is configured and its files are missing or damaged, pages show an error. They don’t open in another Chromium runtime.
 
-To build the package on x64 Linux, follow the [Windows build instructions](BUILD.md#windows-and-macos). You also need Git, patch, GNU tar, Ninja, ripgrep, LLVM tools, Python 3.11 or newer and room for the Chromium sources and object files. Run as an unprivileged user. The [toolchain script](../helpers/cef/experimental/windows_toolchain.py) uses [xwin](https://github.com/Jake-Shadle/xwin) for Microsoft’s Windows SDK and C++ libraries. Review the license before accepting it. For an unattended build, add `--accept-license` only if you agree.
+A [linked comparison](BROWSER.md#compare-with-linked-input) opens its Chromium pane in the same profile as your other Chromium tabs in that Space, with the same sign-ins and filter settings. In a protected Space, the pane stays in memory and uses the built-in blocker.
 
-```sh
-python3 helpers/cef/experimental/windows.py --jobs 8
-MELLOW_WINDOWS_UBO_WORK="$PWD/target/cef-ubo" scripts/windows-cross.sh
-python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 --ubo
-python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --ubo
-```
+## Pages that stay in memory
 
-Add `--prepare-only` to the first command to check the toolchain and build graph. Repeat the command without that flag to start or resume the build. To reuse a local extension archive, set `MELLOW_UBO_EXTENSION` to the path of the original Chromium ZIP. The [packager](../scripts/windows-ubo.py) checks the patched library, helper and extension. Keep `cef` and `cef-ubo` together in the extracted ZIP.
+Chromium doesn’t load unpacked extensions into an off-the-record profile, so uBlock Origin always needs a profile folder. In an ordinary temporary session, that folder is a private directory that Mellow deletes when the session ends. If the browser crashes, the folder stays until the next launch.
 
-The [host tests](../crates/host/tests/web/chromium_ubo.rs) exercise the packaged Windows helper under Wine. The window check switches engines, opens the logger and switches back to the original profile. Both use local test pages.
+Preview and protected Spaces that keep no site data stay in memory. Their cookies and cache never reach the disk. They run the same helper with the extension off, an in-memory profile and the built-in blocker. That mode refuses to open a saved profile. A protected Space with **Keep site data after quitting** already has its own folder, so it runs uBlock Origin there. Its filter settings stay in that folder and go when you clear the Space’s site data.
 
-## Try the Linux package
+The [disk check](../crates/host/tests/web/chromium_ubo.rs) opens the same page in an ordinary session, a protected Space without saved site data and Preview. It waits until the ordinary session’s address shows up in a file, then searches the temporary folder for the other two.
 
-When the extracted folder includes `cef-ubo`, follow the [launcher instructions](BROWSER.md#try-full-ublock-origin-in-chromium-on-linux). Use a test profile. The helper needs a [Linux pidfd](https://man7.org/linux/man-pages/man2/pidfd_open.2.html) to monitor uBlock Origin’s background renderer. If the operating system denies pidfd access, the startup check fails.
+## One profile per Space
+
+Earlier builds kept stock Chromium in a `chromium` folder and the uBlock Origin engine in `chromium-ubo`. [Each Space now has one Chromium profile](../crates/sites/src/lib.rs).
+
+- If only one folder has a profile, Mellow uses it and leaves its name alone.
+- If both do, Mellow uses the folder Chromium wrote to last and records the choice in `chromium.choice`. It never merges them.
+- The other folder stays as it is until you clear that Space’s site data, which removes both. If you go back to an older build, it still finds both folders.
+
+A synced tab that asked for **Chromium + uBO** now reads as Chromium. Older clients already read it that way.
 
 ## What other browsers do
 
@@ -37,7 +46,7 @@ We ran the first three browsers headless on Linux in a private network namespace
 ## How Mellow starts a tab
 
 1. The [build](../helpers/cef/experimental/build.py) applies CEF’s patches to Chromium 158.0.8127.108, then applies the [Mellow patch](../helpers/cef/experimental/ublock-origin.patch). That patch allows a specific unpacked MV2 package at a fixed path and handles the extension’s first-install reload. It preserves Chromium’s host permission checks and lets uBO target a windowless CEF tab by ID.
-2. At launch the helper [checks the installed files](../helpers/cef/src/ubo/package.rs) against a pinned digest. It refuses to open pages with a damaged extension or an incompatible CEF library. The extension runs without component privileges. The built-in Chromium blocker stays off for these tabs.
+2. At launch the helper [checks the installed files](../helpers/cef/src/ubo/package.rs) against a pinned digest. In every mode, it refuses to open pages with a damaged extension or an incompatible CEF library. The extension runs without component privileges. The built-in blocker stays off for these tabs.
 3. Before opening the requested site, the helper [tests a page in memory](../helpers/cef/src/ubo/canary.rs). A normal script must run, an ad script must be blocked and a cosmetic rule must hide an element. If the check never passes, the helper stops after 15 seconds. The check runs once per profile process. Rules that disable filtering on the test page can also prevent startup.
 4. After the check passes, the helper watches the verified background page and its process. If either goes away, the helper stops accepting requests and closes the profile’s live tabs. A retry starts a new helper and repeats the check. Requests a site has already received can’t be recalled.
 
@@ -57,7 +66,7 @@ helpers/cef/experimental/check.sh
 
 Reduce `--jobs` if memory is tight. Add `--prepare-only` to stop after preparing the source and checking the build graph. Repeat the build command to resume an interrupted compile. For a different work directory, pass the same `--work` path to both Python scripts. The [staging script](../helpers/cef/experimental/bundle.py) accepts `--archive` for a local copy of the official ZIP and `--destination` for a new bundle directory. It verifies the ZIP before extracting it. If you change the destination, set `MELLOW_CEF_UBO` to the absolute path of the new helper before running the checks.
 
-The [18 offline tests](../crates/host/tests/web/chromium_ubo.rs) cover the first page, site exceptions, the popup, logger, dashboard, element picker, a saved picker rule and rejection of a modified extension. The [editor test](../crates/host/tests/web/partitions.rs) types a cosmetic rule in **My filters** and applies it. After restarting, the element stays hidden in that profile and visible in a fresh one. The tests also check that linked input shares the extension profile of its Space. A dedicated helper for one page still rejects an existing profile, inspector or probe.
+The [offline tests](../crates/host/tests/web/chromium_ubo.rs) cover the first page, site exceptions, the popup, logger, dashboard, element picker, a saved picker rule, rejection of a modified extension, pages that stay in memory and a profile saved by stock Chromium. The [editor test](../crates/host/tests/web/partitions.rs) types a cosmetic rule in **My filters** and applies it. After restarting, the element stays hidden in that profile and visible in a fresh one. The tests also check that linked input shares the extension profile of its Space. A dedicated helper for one page still rejects an existing profile, inspector or probe.
 
 The [filter list test](../crates/host/tests/web/filter_list.rs) imports a list in the dashboard and refreshes it through a redirect to a second local server. The first run exposed a bug. With the dashboard open, [CEF’s request context](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/libcef/browser/net_service/resource_request_handler_wrapper.cc#L1233-L1256) sent uBlock Origin’s background downloads through the dashboard’s resource checks. Mellow rejected even the extension’s own list updates. The helper now accepts [background requests](../helpers/cef/src/worker.rs) from the verified extension for HTTP or HTTPS lists. The request must be a GET with no body, no attached CEF browser or frame and no credentials in the address. The same check applies after redirection. The dashboard itself still loads only bundled content and local images.
 
@@ -67,31 +76,40 @@ Four [failure tests](../crates/host/tests/web/blocker_exit.rs) cover a renderer 
 
 An interrupted reload can leave a saved profile waiting for Chromium to finish reloading the extension. At the next launch, Mellow asks Chromium to finish the reload only if `DISABLE_RELOAD` is the verified package’s only disable reason. Chromium still decides whether to enable it.
 
-To include the optional helper in the Linux desktop archive, run the following after building CEF. The package includes the standard helper too.
+To build the Linux desktop archive with this runtime, run the following.
 
 ```sh
 MELLOW_CHROMIUM_UBO_WORK="$PWD/target/cef-ubo" scripts/linux-package.sh
 ```
 
-Set `MELLOW_CHROMIUM_UBO_ARCHIVE` to the absolute path of a local copy of the upstream ZIP to reuse it. Test the extracted archive with `MELLOW_BIN` set to its `Mellow-Next` directory and `python3 scripts/browser-smoke.py --mixed --packaged-ubo` on a [private display](BUILD.md#reproduce-the-checks). See the [signed update rehearsal](UPDATES.md#check-both-engine-upgrades) for the download test.
+Without that variable, the script packages stock CEF with the built-in blocker for development. The release checks reject such a package. Set `MELLOW_CHROMIUM_UBO_ARCHIVE` to the absolute path of a local copy of the upstream ZIP to reuse it. Test the extracted archive with `MELLOW_BIN` set to its `Mellow-Next` directory and `python3 scripts/browser-smoke.py --packaged-ubo` on a [private display](BUILD.md#reproduce-the-checks). See the [signed update rehearsal](UPDATES.md#check-both-engine-upgrades) for the download test.
 
-For a separate demo from the source build, run these commands.
+[desktop-lab.sh](../scripts/desktop-lab.sh) uses `target/cef-ubo/bundle` when it exists. For a demo from the source build, run `scripts/desktop-lab.sh target/release/mellow-lab demo 2`. Set `MELLOW_CEF_UBO=` to run stock Chromium instead.
+
+This build gives its copy of uBlock Origin a stable ID, so a saved rule follows the profile when you move the app. Older source builds used a path-based ID. Export any rules from those builds before upgrading. The helper needs a [Linux pidfd](https://man7.org/linux/man-pages/man2/pidfd_open.2.html) to monitor uBlock Origin’s background renderer. If the operating system denies pidfd access, the startup check fails.
+
+For a saved profile test, run `python3 scripts/browser-smoke.py --device-sites` with the same `MELLOW_BIN`. The test opens the uBlock Origin logger in a passwordless isolated Space. It checks which profile each Space used, restarts the browser and verifies that clearing site data in the isolated Space leaves the ordinary sign-in intact.
+
+## Build the Windows package
+
+To build the package on x64 Linux, follow the [Windows build instructions](BUILD.md#windows-and-macos). You also need Git, patch, GNU tar, Ninja, ripgrep, LLVM tools, Python 3.11 or newer and room for the Chromium sources and object files. Run as an unprivileged user. The [toolchain script](../helpers/cef/experimental/windows_toolchain.py) uses [xwin](https://github.com/Jake-Shadle/xwin) for Microsoft’s Windows SDK and C++ libraries. Review the license before accepting it. For an unattended build, add `--accept-license` only if you agree.
 
 ```sh
-export MELLOW_CEF_UBO="$PWD/target/cef-ubo/bundle/mellowcef"
-scripts/desktop-lab.sh target/release/mellow-lab demo 2
-unset MELLOW_CEF_UBO
+python3 helpers/cef/experimental/windows.py --jobs 8
+MELLOW_WINDOWS_UBO_WORK="$PWD/target/cef-ubo" scripts/windows-cross.sh
+python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 --ubo
+python3 scripts/windows-ui.py target/dist/Mellow-Next-Windows.zip --ubo
 ```
 
-With the optional helper, ordinary Spaces share one Chromium profile. Each passwordless isolated Space has its own profile and uBlock Origin settings. These profiles are separate from stock Chromium and Gecko. Protected Spaces and Preview use the standard helpers. This build gives its copy of uBlock Origin a stable ID, so a saved rule follows the profile when you move the app. Older source builds used a path-based ID. Export any rules from those builds before upgrading.
+Add `--prepare-only` to the first command to check the toolchain and build graph. Repeat the command without that flag to start or resume the build. To reuse a local extension archive, set `MELLOW_UBO_EXTENSION` to the path of the original Chromium ZIP. The [packager](../scripts/windows-ubo.py) checks the patched library, helper and extension.
 
-For a saved profile test, set `MELLOW_CEF_UBO` to `$MELLOW_BIN/cef-ubo/mellowcef` and run `python3 scripts/browser-smoke.py --device-sites`. The test opens the uBlock Origin logger in a passwordless isolated Space. It checks which profile each Space used, restarts the browser and verifies that clearing the isolated profile leaves the ordinary sign-in intact.
+The [host tests](../crates/host/tests/web/chromium_ubo.rs) exercise the packaged Windows helper under Wine. To check the upgrade of a saved profile, add `--prior` and an earlier ZIP that still contains `cef`. The window check opens the logger, switches to Gecko and back, and expects the first sign-in. Both use local test pages.
 
 ## Test the Windows helper with stock CEF
 
 This check verifies that a helper for full uBlock Origin refuses to load a page with the standard runtime.
 
-On Linux, use the [Windows build tools](BUILD.md#windows-and-macos), Wine and Xvfb. Start with a Windows ZIP built from this checkout and the official [uBlock Origin 1.78.2 Chromium ZIP](https://github.com/gorhill/uBlock/releases/tag/1.78.2). Set `UBO_ZIP` to the path of that extension ZIP.
+On Linux, use the [Windows build tools](BUILD.md#windows-and-macos), Wine and Xvfb. Start with a development ZIP built from this checkout without `MELLOW_WINDOWS_UBO_WORK`, and the official [uBlock Origin 1.78.2 Chromium ZIP](https://github.com/gorhill/uBlock/releases/tag/1.78.2). Set `UBO_ZIP` to the path of that extension ZIP.
 
 ```sh
 scripts/windows-cross.sh --ubo-fixture
@@ -99,7 +117,7 @@ python3 -B scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 \
   --stock-ubo target/cef-ubo-helper/x86_64-pc-windows-gnullvm/release/mellowcef.dll "$UBO_ZIP"
 ```
 
-The first command builds the extension helper DLL in its own directory. The second runs it with the stock CEF runtime in a temporary Wine prefix. A new tab and a comparison must both fail before they contact the test page. The helper must also reject a changed extension file and a request to open a saved profile from a dedicated helper. The [Windows packager](../scripts/windows-zip.py) rejects this DLL in the standard `cef` folder.
+The first command builds the extension helper DLL in its own directory. The second runs it with the stock CEF runtime in a temporary Wine prefix. A new tab and a comparison must both refuse to open before either contacts the test page. The helper must also reject a changed extension file and a comparison that requests a saved profile. The [Windows packager](../scripts/windows-zip.py) rejects this DLL next to stock CEF.
 
 ## Remaining checks
 
