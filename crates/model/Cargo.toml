@@ -9,6 +9,4 @@ serde = { workspace = true, features = ["rc"] }
 thiserror.workspace = true
 mellow-address.workspace = true
 uuid.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true

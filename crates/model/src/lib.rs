@@ -1,9 +1,11 @@
 //! A deterministic model for a single privacy boundary. Revisions are editing operation IDs.
 //! The relay decides delivery order. Local time and renderer state are never inputs.
 mod engine;
+mod filters;
 mod grid;
 
 pub use engine::*;
+pub use filters::*;
 pub use grid::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -138,6 +140,11 @@ impl Node {
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Space {
+    #[serde(
+        default = "filters::inherit",
+        skip_serializing_if = "filters::inherited"
+    )]
+    pub filters: Field<Option<bool>>,
     #[serde(default = "home_name")]
     pub name: Field<String>,
     #[serde(with = "engine::wire::field")]
@@ -153,6 +160,7 @@ fn home_name() -> Field<String> {
 impl Space {
     fn new(revision: Revision) -> Self {
         Self {
+            filters: filters::inherit(),
             name: if revision.is_nil() {
                 home_name()
             } else {
@@ -214,6 +222,7 @@ pub struct CloseGroup {
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Command {
+    Filter(FilterEdit),
     Protect(ProtectedSpace),
     NewSpace {
         id: Id,
@@ -315,6 +324,8 @@ pub enum Conflict {
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Model {
+    #[serde(default, skip_serializing_if = "Filters::is_default")]
+    pub filters: Filters,
     #[serde(with = "engine::wire::field")]
     pub global: Field<Option<Engine>>,
     #[serde(default)]
@@ -336,6 +347,7 @@ pub struct Model {
 impl Default for Model {
     fn default() -> Self {
         Self {
+            filters: Filters::default(),
             global: Field::new(None, HOME),
             essentials: vec![],
             spaces: [(HOME, Space::new(HOME))].into(),
@@ -581,6 +593,16 @@ impl Model {
             return Err(Conflict::Invalid);
         }
         match *command {
+            Command::Filter(ref edit) => {
+                if serde_json::to_vec(command)
+                    .map_err(|_| Conflict::Invalid)?
+                    .len()
+                    > 32 * 1024
+                {
+                    return Err(Conflict::Invalid);
+                }
+                self.edit_filters(rev, edit)?;
+            }
             Command::Protect(ref entry) => {
                 if !entry.valid() || self.protected.len() >= 64 {
                     return Err(Conflict::Invalid);
@@ -752,7 +774,8 @@ impl Model {
 
     /// Check imported checkpoints before exposing their contents to a client.
     pub fn validate(&self) -> Result<(), Conflict> {
-        if !self.spaces.contains_key(&HOME)
+        if !self.filters.valid()
+            || !self.spaces.contains_key(&HOME)
             || self.space_order.len() + 1 != self.spaces.len()
             || self
                 .space_order
