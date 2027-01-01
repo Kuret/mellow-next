@@ -1,6 +1,18 @@
 //! Files below `<data>/blocking`. Everything can be lost or damaged without
 //! harm: a text that does not match its checksum counts as missing, and the
 //! shipped lists take its place.
+//!
+//! Disk use on a desktop with the default lists, measured on 2027-01-01. It
+//! counts the texts (3 MB) and the current and previous set of each engine:
+//!
+//! | Engines in use | About |
+//! |---|---|
+//! | Chromium | 24 MB |
+//! | Chromium and Gecko | 46 MB |
+//! | Chromium, Gecko, WebKit and Ladybird | 115 MB |
+//!
+//! The first design estimated 30 MB, which only holds for one engine. The
+//! sets of an engine that was not used for 30 days are deleted.
 use crate::{FetchError, fetch::LIST_LIMIT};
 use anyhow::{Context, Result, ensure};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};

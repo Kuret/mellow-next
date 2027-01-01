@@ -1,6 +1,9 @@
 //! Filter lists on this device: the catalogue, the only component that
 //! downloads lists, the store with the last good copies, and the separate
 //! process that compiles them. Nothing here is synced or belongs to a Space.
+//!
+//! Disk use with the default lists: about 24 MB for Chromium alone, 46 MB
+//! with Gecko, and 115 MB when all four desktop engines are in use.
 mod catalog;
 mod fetch;
 mod manager;

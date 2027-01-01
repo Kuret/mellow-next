@@ -553,7 +553,7 @@ impl Inner {
         sets.into_iter().flatten().find(complete).cloned()
     }
 
-    /// One flavour takes 10 to 20 MB, twice. Give up those that no engine
+    /// All engines together take about 115 MB, see `store.rs`. Give up those that no engine
     /// uses any longer, and sets that this version cannot read.
     fn prune(&self, shared: &mut Shared) {
         let now = self.now();
