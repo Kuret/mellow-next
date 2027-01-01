@@ -115,10 +115,6 @@ android {
         targetSdk = 37
         versionCode = releaseCode
         manifestPlaceholders["mellowChannel"] = releaseConfig["MELLOW_RELEASE_CHANNEL"] ?: "off"
-        // GeckoView composites faster in a surface of its own. This build
-        // option stays off until it has been checked on real phones.
-        val surfaceView = providers.gradleProperty("mellowGeckoSurfaceView").orNull == "true"
-        buildConfigField("boolean", "GECKO_SURFACE_VIEW", surfaceView.toString())
         buildConfigField("boolean", "RELEASE_UPDATES", configured.toString())
         buildConfigField("boolean", "PREVIEW_RELEASE", (releaseConfig["MELLOW_RELEASE_CHANNEL"] == "preview").toString())
         versionName = "0.1.0"

@@ -6,6 +6,8 @@ import androidx.core.content.edit
 import app.mellownext.core.Session
 import java.io.File
 
+internal const val FASTER_GECKO = true
+
 /**
  * The browser, the probe activity and each dedicated trial have separate profiles. Reopening an
  * Activity must not start a second SQLite writer.
@@ -23,6 +25,13 @@ internal class BrowserProfiles(private val context: Context, private val storage
         get() = settings.getBoolean("localOnly", false)
         set(value) {
             settings.edit { putBoolean("localOnly", value) }
+        }
+
+    /** For this device only. Each tab keeps the surface that it opened with. */
+    var fasterGecko: Boolean
+        get() = settings.getBoolean("fasterGecko", FASTER_GECKO)
+        set(value) {
+            settings.edit { putBoolean("fasterGecko", value) }
         }
 
     @Synchronized fun currentSession(): Session? = current

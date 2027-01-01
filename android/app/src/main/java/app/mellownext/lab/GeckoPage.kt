@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import android.content.Context
+import android.os.Build
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -9,13 +10,16 @@ import kotlinx.coroutines.Job
 import org.mozilla.geckoview.*
 
 /**
- * A SurfaceView skips a copy and a frame of delay, but it is no part of the window's own image. A
- * comparison reads that image. A page that loads behind another has to stay invisible. Private and
- * protected pages keep the path that was checked with FLAG_SECURE.
+ * A SurfaceView skips a copy and a frame of delay, but it is no part of the window's own image.
+ * Hiding the window leaves it in view, so private and protected pages never get one. A comparison
+ * reads the image of the window. A page that loads behind another has to stay invisible. Before
+ * Android 13 only FLAG_SECURE keeps a page out of the recent apps. That was checked with this
+ * surface on Android 15, and nothing older than Android 12 gets it.
  */
-internal fun MobileTab.geckoBackend(surfaceView: Boolean): Int =
+internal fun MobileTab.geckoBackend(faster: Boolean, sdk: Int = Build.VERSION.SDK_INT): Int =
     if (
-        surfaceView &&
+        faster &&
+            sdk >= Build.VERSION_CODES.S &&
             sites != null &&
             comparison == null &&
             partition == null &&
@@ -49,6 +53,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     }
 
     private var screen: GeckoView? = null
+    private var backend: Int? = null
     private var closed = false
     private var opened = false
     private var active = false
@@ -325,7 +330,9 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             }
         // GeckoView starts with a SurfaceView. Asking for that again gives it
         // a second one that never hears about its surface and stays black.
-        val backend = page.geckoBackend(BuildConfig.GECKO_SURFACE_VIEW)
+        val app = context.applicationContext as? LabApplication
+        val backend = backend ?: page.geckoBackend(app?.profiles?.fasterGecko == true)
+        this.backend = backend
         if (backend != GeckoView.BACKEND_SURFACE_VIEW) view.setViewBackend(backend)
         screen?.let(page.access::detach)
         screen?.releaseSession()

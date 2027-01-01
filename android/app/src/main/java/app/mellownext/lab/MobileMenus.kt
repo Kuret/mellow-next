@@ -1,5 +1,6 @@
 package app.mellownext.lab
 
+import android.os.Build
 import android.view.autofill.AutofillManager
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.*
@@ -869,6 +870,20 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
 }
 
 @Composable
+private fun FasterGecko() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    val profiles = (LocalContext.current.applicationContext as? LabApplication)?.profiles ?: return
+    var faster by remember { mutableStateOf(profiles.fasterGecko) }
+    Option(R.drawable.ic_monitor_smartphone, "Faster Gecko drawing", status(faster)) {
+        faster = !faster
+        profiles.fasterGecko = faster
+    }
+    Note(
+        "Applies to new tabs. If a Gecko page stays blank or looks wrong, turn this off and open the page in a new tab."
+    )
+}
+
+@Composable
 private fun Settings(state: BrowserState, actions: MobileActions) {
     val prefs = state.prefs
     Option(R.drawable.ic_palette, "Appearance", prefs.appearance) { state.show(Card.Appearance) }
@@ -890,6 +905,7 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     Option(R.drawable.ic_layers, "Spaces", state.side.spaceName) {
         state.show(Card.Space, state.side.spaceId)
     }
+    FasterGecko()
     Divider()
     Option(R.drawable.ic_shield, "Page protections") { state.show(Card.Shield) }
     Option(R.drawable.ic_history, "Remember visits", status(prefs.rememberHistory)) {
