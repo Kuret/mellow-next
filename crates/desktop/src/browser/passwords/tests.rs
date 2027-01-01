@@ -1581,6 +1581,25 @@ fn selecting_a_login_on_a_code_field_requests_only_the_code() {
     app.setup();
     app.confirm();
     *app.page.code.lock().unwrap() = true;
+    // The verification page was reached via a private form POST and redirect.
+    app.page.events.lock().unwrap().extend([
+        WebEvent::Loading {
+            running: true,
+            back: true,
+            forward: false,
+        },
+        WebEvent::Address {
+            url: format!("{ORIGIN}/verify"),
+            share: false,
+            same_document: false,
+        },
+        WebEvent::Loading {
+            running: false,
+            back: true,
+            forward: false,
+        },
+    ]);
+    app.settle();
     app.edit(|this, _, _| this.passwords.worker.matched = true);
     app.keys("ctrl-shift-p");
     app.edit(|this, _, _| {
