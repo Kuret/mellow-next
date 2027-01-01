@@ -8,6 +8,9 @@ pub enum Outcome {
     Unfiltered,
     /// An error, where the rule asks for a replacement or a shorter address.
     Blocked,
+    /// The page's own request may arrive, but nothing of it is shown and it
+    /// asks for nothing more. Only for a page that should be stopped.
+    Requested,
 }
 
 /// One declared limit. A test fails when the engine turns out to do better,
@@ -65,11 +68,14 @@ impl Limits {
                 .iter()
                 .find(|f| f.name == fixture)
                 .with_context(|| format!("{line}: no such fixture"))?;
+            // An engine can also block too much, but only a request.
+            let blocks = outcome.trim() == "blocked";
+            let possible = |p: &Part| changes(p) || blocks && p.request.is_some();
             ensure!(
                 found
                     .parts
                     .iter()
-                    .any(|p| (part == "*" || p.name == part) && changes(p)),
+                    .any(|p| (part == "*" || p.name == part) && possible(p)),
                 "{line}: no such part, or filtering doesn't change it"
             );
             limits.push(Limit {
@@ -78,7 +84,8 @@ impl Limits {
                 outcome: match outcome.trim() {
                     "unfiltered" => Outcome::Unfiltered,
                     "blocked" => Outcome::Blocked,
-                    _ => bail!("{line}: use unfiltered or blocked"),
+                    "requested" if fixture == "stop" => Outcome::Requested,
+                    _ => bail!("{line}: use unfiltered, blocked or, for stop, requested"),
                 },
                 reason: reason.trim().to_owned(),
             });
@@ -99,6 +106,7 @@ impl Limit {
         match self.outcome {
             Outcome::Unfiltered => (part.off, part.request.map(|_| true)),
             Outcome::Blocked => ("blocked", part.request.map(|_| false)),
+            Outcome::Requested => ("", None),
         }
     }
 }
@@ -119,6 +127,7 @@ mod tests {
             "websocket/none: unfiltered | no such part",
             "websocket/control: unfiltered | never blocked anyway",
             "none/*: unfiltered | no such fixture",
+            "csp/policy: requested | only a stopped page can be requested",
         ] {
             assert!(Limits::parse(bad).is_err(), "{bad}");
         }

@@ -211,8 +211,19 @@ fn a_stopped_page_may_not_send_a_single_request() {
     let site = Site::start(Names::Localhost).unwrap();
     let visit = site.open("stop");
     site.check(&visit, true, &Limits::none()).unwrap();
-    get(&format!("{}favicon.ico", visit.url));
+    get(&visit.url);
     assert!(site.check(&visit, true, &Limits::none()).is_err());
+    // WebKitGTK may send the first request, but no other one.
+    let webkit = Limits::of("webkit").unwrap();
+    site.check(&visit, true, &webkit).unwrap();
+    get(&format!("{}favicon.ico", visit.url));
+    assert!(site.check(&visit, true, &webkit).is_err());
+    let other = site.open("stop");
+    get(&format!("{}favicon.ico", other.url));
+    assert!(site.check(&other, true, &Limits::none()).is_err());
+    let ran = site.open("stop");
+    get(&format!("{}note?part=page&value=loaded", ran.url));
+    assert!(site.check(&ran, true, &webkit).is_err());
 }
 
 #[test]

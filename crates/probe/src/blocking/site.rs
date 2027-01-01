@@ -119,7 +119,21 @@ impl Shared {
                         problems.push(format!("{name}: the page saw {got}, expected {value}"));
                     }
                 }
-                let (Some(request), Some(arrives)) = (part.request, arrives) else {
+                let Some(request) = part.request else {
+                    continue;
+                };
+                if request.answer == Answer::Stop && filtering && value.is_empty() {
+                    if !record.notes.is_empty() {
+                        problems.push(format!("{name}: the page ran"));
+                    }
+                    // Even under a limit, a stopped page may ask for no more.
+                    let more = record.seen.iter().filter(|s| s.file != request.file);
+                    let more: Vec<_> = more.map(|s| s.file.as_str()).collect();
+                    if !more.is_empty() {
+                        problems.push(format!("{name}: it also asked for {more:?}"));
+                    }
+                }
+                let Some(arrives) = arrives else {
                     continue;
                 };
                 let host = self.names.host(request.role);
@@ -127,10 +141,6 @@ impl Shared {
                 if record.seen.iter().any(arrived) != arrives {
                     let text = if arrives { MISSING } else { "arrived" };
                     problems.push(format!("{name}: the request for {:?} {text}", request.file));
-                }
-                // A stopped page must not even ask for an icon.
-                if request.answer == Answer::Stop && !arrives && !record.seen.is_empty() {
-                    problems.push(format!("{name}: {} requests arrived", record.seen.len()));
                 }
             }
             problems
