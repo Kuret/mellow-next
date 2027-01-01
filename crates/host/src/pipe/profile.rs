@@ -949,8 +949,27 @@ impl Hub {
                 if self.stop.load(Ordering::Acquire) {
                     return ProfileCommand::Shutdown.write(&mut writer);
                 }
+                // Keep private bodies out of the reusable buffer. Ordinary
+                // frames are flushed by ProfileCommand::write before this.
+                let forms: Vec<_> = self
+                    .routes
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, r)| r.open.is_none() && !r.state.stop.load(Ordering::Acquire))
+                    .filter_map(|(&id, route)| {
+                        route.control.take_form().map(|message| (id, message))
+                    })
+                    .collect();
+                let sent = !forms.is_empty();
+                for (id, command) in forms {
+                    if self.stop.load(Ordering::Acquire) {
+                        return ProfileCommand::Shutdown.write(&mut writer);
+                    }
+                    mellow_surface::write_forms(writer.get_mut(), Some(id), command)?;
+                }
                 let batch = self.next();
-                if batch.is_empty() {
+                if batch.is_empty() && !sent {
                     break;
                 }
                 for command in batch {
@@ -1121,6 +1140,7 @@ impl Hub {
                 Some(Packet::Direct3D(_)) if !target.frozen.load(Ordering::Acquire) => {
                     target.publish(texture.map(Surface::Texture));
                 }
+                Some(Packet::Forms(event)) => target.form_event(event),
                 Some(Packet::Event(event)) => {
                     if matches!(event, WebEvent::Address { .. }) {
                         self.opened.store(true, Ordering::Release);

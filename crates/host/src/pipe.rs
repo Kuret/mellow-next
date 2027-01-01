@@ -1,6 +1,8 @@
 mod capture;
 mod dialog;
 mod download;
+mod forms;
+use forms::Message;
 mod gecko;
 mod lifetime;
 pub use lifetime::wait_for_renderers;
@@ -47,6 +49,7 @@ struct State {
     window: std::sync::OnceLock<std::task::Waker>,
     frame: Mutex<Option<Surface>>,
     events: Mutex<Vec<WebEvent>>,
+    forms: Mutex<forms::Route>,
     dialogs: Mutex<dialog::Inbox>,
     transfer: Mutex<download::Transfer>,
     upload: Mutex<upload::Inbox>,
@@ -125,6 +128,7 @@ impl State {
         if matches!(event, WebEvent::RendererProcess(_)) {
             return true;
         }
+        self.form_navigation(&event);
         self.witness.lock().unwrap().see(&event);
         let mut events = self.events.lock().unwrap();
         if self.stop.load(Ordering::Acquire) {
@@ -171,6 +175,7 @@ impl State {
         self.stop.store(true, Ordering::Release);
         self.frame.lock().unwrap().take();
         self.events.lock().unwrap().clear();
+        self.forms.lock().unwrap().invalidate();
     }
 
     fn set_frozen(&self, frozen: bool) {
@@ -217,7 +222,7 @@ impl NativeOutput {
 /// sample on either side of every click, wheel event or keyboard command.
 #[derive(Default)]
 struct Pending {
-    fifo: Mutex<VecDeque<Control>>,
+    fifo: Mutex<VecDeque<Message>>,
     scheme: crate::scheme::Follower,
     monitor: Option<gecko::Monitor>,
 }
@@ -232,7 +237,7 @@ impl Pending {
         }
         if message == Control::Close {
             fifo.clear();
-        } else if let Some(last) = fifo.back_mut() {
+        } else if let Some(Message::Ordinary(last)) = fifo.back_mut() {
             if matches!(
                 (&*last, &message),
                 (
@@ -249,15 +254,22 @@ impl Pending {
                 *last = message;
                 return true;
             }
-            if fifo.len() >= 256 {
-                return false;
-            }
         }
-        fifo.push_back(message);
+        if fifo.len() >= 256 {
+            return false;
+        }
+        fifo.push_back(Message::Ordinary(message));
         true
     }
     fn pop(&self) -> Option<Control> {
-        self.fifo.lock().unwrap().pop_front()
+        let mut fifo = self.fifo.lock().unwrap();
+        if !matches!(fifo.front(), Some(Message::Ordinary(_))) {
+            return None;
+        }
+        let Some(Message::Ordinary(command)) = fifo.pop_front() else {
+            unreachable!()
+        };
+        Some(command)
     }
 
     // Only the most recent request needs a receipt. A newer resize
@@ -267,7 +279,7 @@ impl Pending {
         let fifo = self.fifo.lock().unwrap();
         if fifo
             .iter()
-            .any(|c| matches!(c, Control::Input(Input::Resize(_))))
+            .any(|c| matches!(c, Message::Ordinary(Control::Input(Input::Resize(_)))))
         {
             return None;
         }
@@ -635,6 +647,7 @@ impl PipeHost {
         if self.state.stop.load(Ordering::Acquire) {
             return;
         }
+        self.interrupt_forms(&message);
         if !self.control.push(message)
             || matches!(
                 self.wake.try_send(()),
@@ -708,6 +721,12 @@ impl Host for PipeHost {
             }
             self.post(Control::Web(action));
         }
+    }
+    fn forms(&self, command: mellow_surface::forms::Command) -> bool {
+        self.post_form(command)
+    }
+    fn form_events(&self) -> Vec<mellow_surface::forms::Event> {
+        self.drain_forms()
     }
     fn sign_in(&self, field: std::num::NonZeroU32, action: WebAction) -> bool {
         if self.web && !self.frozen() && action.keyboard_input() && action.valid() {
@@ -1195,6 +1214,7 @@ fn serve(
                             monitor.painted(ticket, Instant::now());
                         }
                     }
+                    Packet::Forms(event) if web => frame_target.form_event(event),
                     Packet::Event(event) if web && backend.accepts(&event) => {
                         #[cfg(target_os = "linux")]
                         if let Some(output) = frame_target.output.as_ref()
@@ -1219,10 +1239,19 @@ fn serve(
             let mut out = BufWriter::new(input);
             for () in reader {
                 // Filtered views have already sent their initial commands.
-                while let Some(command) = pending
-                    .pop()
-                    .or_else(|| pending.scheme.change().map(Control::ColorScheme))
-                {
+                loop {
+                    if let Some(command) = pending.take_form() {
+                        if mellow_surface::write_forms(out.get_mut(), None, command).is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                    let Some(command) = pending
+                        .pop()
+                        .or_else(|| pending.scheme.change().map(Control::ColorScheme))
+                    else {
+                        break;
+                    };
                     #[cfg(target_os = "linux")]
                     if native
                         && matches!(command, Control::Input(Input::Resize(_)))

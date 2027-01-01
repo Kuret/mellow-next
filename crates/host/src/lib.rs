@@ -34,7 +34,7 @@ pub use mellow_surface::{
 pub use mellow_surface::{
     CaptureCommand, CaptureEvent, CaptureId, CaptureRequest, Devices, capture_origin,
 };
-pub use mellow_surface::{ColorScheme, compare};
+pub use mellow_surface::{ColorScheme, compare, forms};
 pub use mellow_surface::{MAX_UPLOAD_FILES, UPLOAD_LIMIT, UploadEvent, UploadId, UploadRequest};
 pub use mellow_surface::{PageNode, PageRole, PageSemantics};
 #[cfg(target_os = "linux")]
@@ -85,6 +85,12 @@ pub trait Host: Send {
         false
     }
     fn web(&self, _action: WebAction) {}
+    fn forms(&self, _command: forms::Command) -> bool {
+        false
+    }
+    fn form_events(&self) -> Vec<forms::Event> {
+        Vec::new()
+    }
     fn sign_in(&self, _field: std::num::NonZeroU32, _action: WebAction) -> bool {
         false
     }
