@@ -10,6 +10,8 @@ use std::{
 };
 
 const LIMIT: Duration = Duration::from_secs(20);
+/// How long an event of the helper may take after the page has reported.
+const EVENTS: Duration = Duration::from_secs(3);
 
 /// Report new tabs to the site, which counts them as the popup's request.
 fn drain(site: &Site, visit: &Visit, host: &dyn Host) -> Option<String> {
@@ -54,7 +56,13 @@ fn noted(site: &Site, visit: &Visit, host: &dyn Host, note: &str, value: &str) -
 }
 
 /// Click if the fixture needs it, and wait until the page has reported.
-pub fn finish(site: &Site, visit: &Visit, host: &mut dyn Host) -> Result<()> {
+pub fn finish(
+    site: &Site,
+    visit: &Visit,
+    host: &mut dyn Host,
+    filtering: bool,
+    limits: &Limits,
+) -> Result<()> {
     if visit.fixture.clicks > 0 {
         noted(site, visit, host, "ready", "yes")?;
     }
@@ -63,18 +71,17 @@ pub fn finish(site: &Site, visit: &Visit, host: &mut dyn Host) -> Result<()> {
         noted(site, visit, host, "clicked", &click_number.to_string())?;
     }
     site.wait(visit, LIMIT, || drain(site, visit, host))?;
-    // The page reports before the helper does. A click can open a tab after
-    // that, and nothing else would read the event.
+    // The page reports before the helper does. Nothing else would read an
+    // event that follows, such as the tab that the last click opens.
     let start = Instant::now();
-    let rest = Duration::from_secs(u64::from(visit.fixture.clicks > 0));
     loop {
         if let Some(error) = drain(site, visit, host) {
             bail!("{}: {error}", visit.fixture.name);
         }
-        if start.elapsed() >= rest {
+        if !site.missing(visit, filtering, limits) || start.elapsed() > EVENTS {
             return Ok(());
         }
-        thread::sleep(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -98,8 +105,9 @@ fn off(engine: &dyn Engine, fixture: &'static Fixture) -> Result<()> {
         site.holding(&visit, LIMIT)?;
         site.release(&visit);
     }
-    finish(site, &visit, page.host())?;
-    site.check(&visit, false, &Limits::none())
+    let none = Limits::none();
+    finish(site, &visit, page.host(), false, &none)?;
+    site.check(&visit, false, &none)
 }
 
 fn on(engine: &dyn Engine, fixture: &'static Fixture) -> Result<()> {
@@ -124,13 +132,13 @@ fn on(engine: &dyn Engine, fixture: &'static Fixture) -> Result<()> {
         stopped(&visit, &mut *page)?;
         return site.check(&visit, true, &limits);
     }
-    finish(site, &visit, page.host())?;
+    finish(site, &visit, page.host(), true, &limits)?;
     site.check(&visit, true, &limits)?;
     if fixture.holds {
         // The next document in the same helper has the new rules.
         let next = site.open("update-next");
         page.next(&next.url)?;
-        finish(site, &next, page.host())?;
+        finish(site, &next, page.host(), true, &limits)?;
         site.check(&next, true, &limits)?;
     }
     if fixture.name.starts_with("switch") {
@@ -145,7 +153,7 @@ fn on(engine: &dyn Engine, fixture: &'static Fixture) -> Result<()> {
             page.update(&rules)?;
             let visit = site.open(fixture.name);
             page.next(&visit.url)?;
-            finish(site, &visit, page.host())?;
+            finish(site, &visit, page.host(), filtering, &limits)?;
             site.check(&visit, filtering, &limits)
                 .with_context(|| format!("after a switch, filtering: {filtering}"))?;
         }

@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 /// Requests that the page doesn't wait for get this long to arrive.
 const SETTLE: Duration = Duration::from_millis(400);
+const MISSING: &str = "never arrived";
 const LATE: Duration = Duration::from_secs(2);
 
 /// One opened fixture page.
@@ -124,7 +125,7 @@ impl Shared {
                 let host = self.names.host(request.role);
                 let arrived = |s: &Seen| s.host == host && s.file == request.file;
                 if record.seen.iter().any(arrived) != arrives {
-                    let text = if arrives { "never arrived" } else { "arrived" };
+                    let text = if arrives { MISSING } else { "arrived" };
                     problems.push(format!("{name}: the request for {:?} {text}", request.file));
                 }
                 // A stopped page must not even ask for an icon.
@@ -307,6 +308,13 @@ impl Site {
         });
     }
 
+    /// Whether something that should arrive is still missing. Events of the
+    /// helper, such as a new tab, can follow the page's own report.
+    pub fn missing(&self, visit: &Visit, filtering: bool, limits: &Limits) -> bool {
+        let problems = self.shared.problems(visit.id, filtering, limits);
+        problems.iter().any(|p| p.ends_with(MISSING))
+    }
+
     /// Compare the visit with what should happen. `filtering` is false for a
     /// run without rules and for a site that is switched off.
     pub fn check(&self, visit: &Visit, filtering: bool, limits: &Limits) -> Result<()> {
@@ -318,7 +326,7 @@ impl Site {
                 return Ok(());
             }
             // Only something still missing can get better.
-            let late = problems.iter().all(|p| p.ends_with("never arrived"));
+            let late = problems.iter().all(|p| p.ends_with(MISSING));
             ensure!(late && start.elapsed() < LATE, "{}", problems.join("\n"));
             thread::sleep(Duration::from_millis(50));
         }
