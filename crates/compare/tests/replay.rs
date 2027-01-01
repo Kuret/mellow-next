@@ -1682,7 +1682,7 @@ fn a_late_cookie_dialog_still_gets_its_click_while_following() {
     });
     lab.act(Action::Press);
     lab.act(Action::Release);
-    lab.wait(8000);
+    lab.wait(6000);
     assert_eq!(lab.replay.link(1), Link::Waiting);
     OPEN.set(true);
     lab.wait(400);

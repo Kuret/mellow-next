@@ -20,8 +20,10 @@ const PAGE_MS: u64 = 8000;
 const RETRY_MS: u64 = 220;
 const FIELD_MS: u64 = 2500;
 const CLICK_MS: u64 = 5000;
-/// A cookie dialog can open seconds later in one engine than in another.
-const CONSENT_MS: u64 = 15_000;
+/// A cookie dialog can open seconds later in one engine than in another. That
+/// is as long as a page gets to load. Later than that, the user is busy with
+/// something else, and nobody expects a click any more.
+const CONSENT_MS: u64 = PAGE_MS;
 const SETTLE_MS: u64 = 240;
 const SWIPE_SETTLE_MS: u64 = 680;
 const VERIFY_SCROLL_MS: u64 = 180;
