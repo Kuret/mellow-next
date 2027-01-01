@@ -10,7 +10,7 @@ On a public repository, [Check Mellow](../.github/workflows/checks.yml) compares
 
 Before a release, open **Actions → Check Mellow → Run workflow**, select `master`, set **Run all checks or select a platform** to **all** and start the run. To repeat one check, set that field to **core**, **macos**, **ios**, **android** or **ladybird**. Choose **windows** to run both the Windows desktop and Ladybird jobs.
 
-The desktop jobs run Rust tests on Windows x64 and an Intel Mac. The Mac job also [checks the uBlock Origin helper with stock CEF](CHROMIUM-UBO.md#test-the-mac-helper-with-stock-cef). The Ladybird job tests the stock Ladybird Windows alpha. The [iOS Simulator checks](../.github/workflows/ios-simulator.yml) run the iPhone UI tests on Apple Silicon. To repeat them on an Intel Mac, open **Actions → iOS Simulator checks → Run workflow**, set **Mac processor** to **Intel** and start the run. These jobs use standard GitHub-hosted runners and publish no packages. Still test the packaged apps and the [five-device handoff](HARDWARE.md#run-the-handoff) before release.
+The desktop jobs run Rust tests on Windows x64 and an Intel Mac. The Mac job also builds and signs the Chromium helper. The Ladybird job tests the stock Ladybird Windows alpha. The [iOS Simulator checks](../.github/workflows/ios-simulator.yml) run the iPhone UI tests on Apple Silicon. To repeat them on an Intel Mac, open **Actions → iOS Simulator checks → Run workflow**, set **Mac processor** to **Intel** and start the run. These jobs use standard GitHub-hosted runners and publish no packages. Still test the packaged apps and the [five-device handoff](HARDWARE.md#run-the-handoff) before release.
 
 ### Verify a release on Linux
 
@@ -146,7 +146,7 @@ scripts/desktop-lab.sh target/release/mellow-lab demo 2
 scripts/linux-package.sh
 ```
 
-The [desktop launcher](../scripts/desktop-lab.sh) builds the stock CEF helper and picks up a staged Linux Gecko build. If you have [built the patched Chromium](CHROMIUM-UBO.md#build-the-linux-package) in `target/cef-ubo`, the browser uses that instead. Set `MELLOW_CEF_UBO=` to run stock Chromium with the built-in blocker. The launcher also makes the [older controlled engine tests](../scripts/linux-engines.sh) available. Close the demo before packaging. The archive goes to `target/dist`. Extract it into a fresh directory. Set `MELLOW_WITH_GECKO=0` for a CEF-only browser package. The separate Firefox probe still ships for the lab.
+The [desktop launcher](../scripts/desktop-lab.sh) builds the stock CEF helper and picks up a staged Linux Gecko build. The launcher also makes the [older controlled engine tests](../scripts/linux-engines.sh) available. Close the demo before packaging. The archive goes to `target/dist`. Extract it into a fresh directory. Set `MELLOW_WITH_GECKO=0` for a CEF-only browser package. The separate Firefox probe still ships for the lab.
 
 ### Build for Debian 12
 
@@ -181,7 +181,6 @@ The [engine tests](../crates/host/tests/color_scheme.rs) start each engine in li
 ```sh
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test color_scheme -- --ignored chromium_pane chromium_tabs chromium_protected chromium_starts gecko_
 MELLOW_GECKO_WAYLAND=0 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test color_scheme -- --ignored gecko_
-MELLOW_CEF_UBO=/absolute/path/to/cef-ubo/mellowcef cargo test --locked -p mellow-host --test color_scheme -- --ignored chromium_ubo
 MELLOW_WEBKIT=/absolute/path/to/mellow-webkit cargo test --locked -p mellow-host --test color_scheme -- --ignored webkit_
 cargo test --locked -p mellow-host --features windows-ladybird --test color_scheme -- --ignored ladybird_
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --color-scheme --x11
@@ -279,14 +278,13 @@ The [pace benchmark](../scripts/pace.py) opens the same local pages in both engi
 Use the Sway tools from the [browser checks](#reproduce-the-checks), a systemd user session and release builds of both helpers. Each engine runs in its own systemd scope, so the CPU time includes every process it starts.
 
 ```sh
-# Or set MELLOW_CEF_OSR to a stock CEF helper
-export MELLOW_CEF_UBO="$PWD/target/cef-ubo/bundle/mellowcef"
+export MELLOW_CEF_OSR="$PWD/target/cef/release/mellowcef"
 export MELLOW_GECKO="$PWD/target/gecko-build/linux/dist/firefox/firefox"
 python3 scripts/pace.py
 python3 scripts/pace.py gecko --only scroll,answer --repeat 3
 MELLOW_GECKO_WAYLAND=0 python3 scripts/pace.py gecko
 python3 scripts/pace.py --linked chromium gecko ladybird
-# A folder with gecko and cef-ubo or cef from a Windows ZIP
+# A folder with gecko and cef from a Windows ZIP
 python3 scripts/pace.py --windows /path/to/helpers
 ```
 
@@ -386,23 +384,7 @@ The source renderer uses software WebRender. On Windows, `MELLOW_GECKO_COMPOSITO
 
 Set `MELLOW_BIN` to the extracted Linux directory. Install the [display tools](#reproduce-the-checks) and, if the package includes `webkit`, WebKitGTK. Run `python3 scripts/linux-options-smoke.py` from the repository root. Add `--desktop target/release/mellow-desktop` to run a matching local build against the helpers in `MELLOW_BIN`.
 
-The test opens a disposable profile on a private display, starting from the Chromium engine choice an earlier build saved. It checks the uBlock Origin logger, restarts with the former `--chromium-ubo` option and expects the same Chromium sign-in. If the package includes WebKit, it turns that on through Finder and opens a page. It then replaces the Chromium runtime with an older `cef` folder and checks that no request reaches the site.
-
-### Check full uBlock Origin on Chromium
-
-This Linux check tests whether CEF can load the [official uBlock Origin 1.78.2 Chromium package](https://github.com/gorhill/uBlock/releases/tag/1.78.2). Build the helper first. Install bubblewrap so the test can use only loopback. The script checks the ZIP against the pinned SHA-256 before extracting it. It opens two local pages in a fresh saved profile and in a temporary profile. It never uses your browser profile.
-
-```sh
-scripts/desktop-lab.sh true
-curl -fLSs --proto '=https' --proto-redir '=https' \
-    https://github.com/gorhill/uBlock/releases/download/1.78.2/uBlock0_1.78.2.chromium.zip \
-    -o target/ubo-chromium.zip
-bwrap --unshare-net --unshare-pid --die-with-parent --ro-bind / / \
-    --dev /dev --proc /proc --tmpfs /tmp \
-    python3 -B scripts/cef-extensions.py target/ubo-chromium.zip
-```
-
-On CEF 158, success means Chromium **rejected** the Manifest V2 package and the Manifest V3 control matched the [browser checks](RESULTS.md#browser-checks). For the separate Linux build that runs upstream uBlock Origin, see [Full uBlock Origin on Chromium](CHROMIUM-UBO.md).
+The test opens a disposable profile on a private display, starting from the Chromium engine choice an earlier build saved. It signs in to a local page, restarts with the former `--chromium-ubo` option and expects the same sign-in. If the package includes WebKit, it turns that on through Finder and opens a page. It then removes the `cef` folder, points the browser to a helper elsewhere and checks that no request reaches the site.
 
 ### WebKitGTK on Linux
 
@@ -458,7 +440,7 @@ rustup target add x86_64-pc-windows-gnullvm
 scripts/windows-cross.sh
 ```
 
-The personal ZIP includes the relay tools, `Demo.cmd` and [Ladybird](LADYBIRD.md#build-or-test-the-windows-package). Extracting Ladybird requires Wine, Xvfb, xauth, Openbox and Pillow. Use `MELLOW_LADYBIRD_INSTALLER` for a cached installer or `MELLOW_LADYBIRD_DIR` for a matching extracted runtime. Set `MELLOW_WITH_LADYBIRD=0` to skip it. Point `MELLOW_WINDOWS_UBO_WORK` at the directory containing the [patched Chromium source and Windows build](CHROMIUM-UBO.md#build-the-windows-package). The ZIP then has one Chromium runtime, in `cef-ubo`, with full uBlock Origin. Without that variable you get a development ZIP with stock CEF in `cef` and Mellow’s built-in blocker. The personal download checks and the signed release checks reject it. The [two-device test](TWO-DEVICE.md) and signed release builds omit Ladybird.
+The personal ZIP includes the relay tools, `Demo.cmd` and [Ladybird](LADYBIRD.md#build-or-test-the-windows-package). Extracting Ladybird requires Wine, Xvfb, xauth, Openbox and Pillow. Use `MELLOW_LADYBIRD_INSTALLER` for a cached installer or `MELLOW_LADYBIRD_DIR` for a matching extracted runtime. Set `MELLOW_WITH_LADYBIRD=0` to skip it. The ZIP has one Chromium, in `cef`, from the [pinned CEF](#move-to-a-new-cef). The [two-device test](TWO-DEVICE.md) and signed release builds omit Ladybird.
 
 To run the Windows engine tests on Linux, install Wine with Wayland support, Sway and swaymsg. The [smoke test](../scripts/windows-smoke.py) builds the Windows host tests, starts a private Sway display and a fresh Wine prefix, extracts the ZIP and runs both Windows helpers against local pages. It skips the external HTTPS check. It does not launch the GPUI window.
 
@@ -542,7 +524,7 @@ MELLOW_TEST_RENDER_NODE=/dev/dri/renderD129 python3 scripts/windows-ui.py \
 MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh
 ```
 
-Omit `MELLOW_WITH_GECKO` to build with Chromium only. Run `scripts/macos-app.sh` directly for a sidebar test without the engines. The [Chromium builder](../scripts/macos-cef.py) uses the release binaries and framework from one Cargo build. To replace stock CEF with [Chromium and full uBlock Origin](CHROMIUM-UBO.md#build-the-mac-package), build that runtime first and set `MELLOW_MACOS_UBO_WORK` to its work directory. The builder checks each architecture and signs the libraries, [versioned framework](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/cmake/cef_macros.cmake.in#L219-L241) and helpers before signing the Chromium app. `scripts/macos-app.sh` verifies the copied Chromium app, signs the finished app and prints its path. Use that path in the first line below. Run these checks in Terminal before trying a two-window demo.
+Omit `MELLOW_WITH_GECKO` to build with Chromium only. Run `scripts/macos-app.sh` directly for a sidebar test without the engines. The [Chromium builder](../scripts/macos-cef.py) uses the release binaries and framework from one Cargo build. The builder checks each architecture and signs the libraries, [versioned framework](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/cmake/cef_macros.cmake.in#L219-L241) and helpers before signing the Chromium app. `scripts/macos-app.sh` verifies the copied Chromium app, signs the finished app and prints its path. Use that path in the first line below. Run these checks in Terminal before trying a two-window demo.
 
 ```sh
 app="/path/to/Mellow Next.app"
@@ -556,6 +538,26 @@ codesign --verify --deep --strict "$app"
 ```
 
 The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2/mac/en-US/) provides the Intel and Apple Silicon binaries. The [builder](../helpers/gecko/build.py) verifies the image against its pinned [SHA-512 digest](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA512SUMS) and stages a private renderer without the Firefox updater. Only Mellow Next registers for web links. The [inside-out signing order](https://developer.apple.com/library/archive/technotes/tn2206/_index.html) uses local ad hoc signatures. On an Apple Silicon Mac, the locally signed app passed the renderer checks and drew Chromium, Gecko and WebKit side by side. Distribution signing and notarization still need separate checks.
+
+
+### Move to a new CEF
+
+Chromium comes from [CEF](https://cef-builds.spotifycdn.com/index.html) through the [`cef` crate](https://crates.io/crates/cef). Two places name the version: `helpers/cef/Cargo.toml` and [`helpers/cef/sdk.json`](../helpers/cef/sdk.json). The scripts, the Windows helper and the [engine watch](UPDATES.md#which-chromium-to-follow) read it there. Wait until CEF has a **stable** build for Linux x64, Windows x64 and both Mac processors, and a release of the crate that is made for it. Then run this with the version of the crate:
+
+```sh
+python3 scripts/cef_sdk.py 158.1.1
+```
+
+The [script](../scripts/cef_sdk.py) changes the crate version and its lock file, finds the matching build in the CEF index and downloads the Linux and Windows archives. It checks them against the index and records their SHA-256 digests. It also records the digest of every Windows file we ship, and the commit number and sandbox hash that the Windows helper checks. If anything doesn’t match, it changes nothing. Then follow these steps:
+
+1. Run `python3 -m unittest scripts.tests.test_cef_sdk scripts.tests.test_windows_zip scripts.tests.test_release_linux`.
+2. Build the helper with `scripts/desktop-lab.sh true`. A new CEF can rename or change functions that `helpers/cef/src` uses.
+3. If the Windows ZIP reports an unexpected or missing Chromium file, compare the archive with `WINDOWS` in `scripts/cef_sdk.py` and with the file list in `scripts/linux-package.sh`.
+4. Update the Chromium versions in these tests: `crates/host/tests/web.rs`, `crates/host/tests/web/patch.rs` and the fixture in `scripts/tests/release_patch.py`. The CEF we leave becomes the earlier version in the upgrade test.
+5. Build the [Linux package](#desktop) and the Windows ZIP. Run their engine and window checks, the [upgrade test](UPDATES.md#check-both-engine-upgrades) and the [saved profile check](UPDATES.md#check-profiles-from-published-builds).
+6. Start the **macos** and **windows** jobs on GitHub. Open the Mac app on a Mac.
+
+A profile that a newer Chromium has opened no longer opens in an older one. Keep a copy of the browser data folder before you try a new CEF on it.
 
 ### Mac WebKit tabs
 
@@ -609,11 +611,10 @@ The [same 16 visits](../android/app/src/deviceCheck/shared/app/mellownext/lab/St
 
 The [restart check](HARDWARE.md#check-android-site-data-after-a-restart) runs in Mellow Checks. The second launch binds the original loopback port to keep the same origin. Only a new process can use the saved test, and it can use it once. The [JVM tests](../android/app/src/test/java/app/mellownext/lab/RestartStorageTest.kt) cover cancellation, Chromium missing on the second launch and an Activity that reopens in the same process.
 
-The [uBlock Origin check](HARDWARE.md#check-android-ublock-origin) uses the same [local page](../crates/probe/src/filter.html) as the Linux [engine tests](../crates/host/tests/web/filter_probe.rs). Mellow Next and Mellow Checks wait for GeckoView’s extension startup callback before sending the first request with uBlock Origin enabled. The local server counts the requests that actually arrive. Run the desktop tests from the project root with the helpers from the extracted Linux package. The unfiltered first-page run uses `MELLOW_CEF_OSR`.
+The [uBlock Origin check](HARDWARE.md#check-android-ublock-origin) uses the same [local page](../crates/probe/src/filter.html) as the Linux [engine tests](../crates/host/tests/web/filter_probe.rs). Mellow Next and Mellow Checks wait for GeckoView’s extension startup callback before sending the first request with uBlock Origin enabled. The local server counts the requests that actually arrive. Run the desktop tests from the project root with the helpers from the extracted Linux package. The unfiltered first-page run uses Chromium.
 
 ```sh
-export MELLOW_CEF_UBO="$MELLOW_BIN/cef-ubo/mellowcef"
-export MELLOW_CEF_OSR="$MELLOW_CEF_UBO"
+export MELLOW_CEF_OSR="$MELLOW_BIN/cef/mellowcef"
 export MELLOW_GECKO="$MELLOW_BIN/gecko/firefox"
 cargo test --locked -p mellow-host --features extension-tests --test web filter_probe:: -- --ignored --nocapture
 ```

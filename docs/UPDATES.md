@@ -45,8 +45,8 @@ The [engine update workflow](../.github/workflows/engine-updates.yml) runs every
 
 | Engine | Compared with |
 |---|---|
-| Chromium | Chrome stable on each desktop platform, Chrome’s release posts, CEF builds and the `cef` crate |
-| uBlock Origin | Stable GitHub releases with a Chromium package, the signed extension for Gecko and the security advisories |
+| Chromium | The newest stable CEF build on the [extended branch](#which-chromium-to-follow) we follow, Chrome’s release posts and the `cef` crate |
+| uBlock Origin | The signed extension for Gecko and the security advisories |
 | Gecko and GeckoView | Firefox releases, Mozilla’s Maven repository and the security advisories |
 | Ladybird | Official Windows releases and the security advisories. For the Ladybird lab, the age of the pinned commit |
 | WebKitGTK | Stable releases and security advisories, against the [minimum version](BUILD.md#webkitgtk-on-linux) |
@@ -60,6 +60,15 @@ Android System WebView and WKWebView are updated on the device, outside Mellow N
 | `security` | A newer version fixes security issues. |
 | `urgent` | Upstream reports that one of the fixed bugs was exploited in the wild, or an advisory has critical impact or severity. |
 | `unknown` | The script couldn’t read a pin or an upstream source. This never counts as up to date. |
+
+### Which Chromium to follow
+
+CEF follows every second Chromium milestone. From 152 on, every fourth one is an [extended branch](https://chromiumembedded.github.io/cef/branches_and_building) with about eight weeks of security fixes: 156, 160, 164 and so on. The branches in between get no fixes once the next one is out. Mellow Next follows the extended branches only.
+
+- The target is the newest stable CEF build on that branch that exists for Linux, Windows and both Mac processors. The issue says whether the `cef` crate supports it. Beta builds don’t count.
+- Chrome milestones that CEF skips, such as 159 and 161, are reported as not applicable. They never open an issue by themselves.
+- If Chrome fixes an exploited bug and our branch has no fix yet, the update is `urgent`. It stays `urgent` until our pin contains the fix.
+- Two weeks before Chrome plans to release the next extended milestone, a `routine` update asks you to prepare the [move to the new branch](BUILD.md#move-to-a-new-cef).
 
 The Ladybird lab follows the master branch. It is `routine` once the pinned commit is more than 30 days old.
 
@@ -144,7 +153,7 @@ The [test](../scripts/test-android-stable.py) signs both a release build and a d
 
 ### Check a stable Windows release
 
-On x64 Linux, use the [Windows cross-build setup](BUILD.md#windows-and-macos), OpenSSL and [osslsigncode](https://github.com/mtrojnar/osslsigncode) 2.9. Set `MELLOW_WINDOWS_UBO_WORK` to the [patched Chromium build](CHROMIUM-UBO.md#build-the-windows-package). Leave `MELLOW_TRIAL` and the four release variables unset. Run this separately from other Windows builds.
+On x64 Linux, use the [Windows cross-build setup](BUILD.md#windows-and-macos), OpenSSL and [osslsigncode](https://github.com/mtrojnar/osslsigncode) 2.9. Leave `MELLOW_TRIAL` and the four release variables unset. Run this separately from other Windows builds.
 
 ```sh
 cargo build --locked --release -p mellow-update
@@ -171,19 +180,7 @@ python3 -B scripts/test-browser-update.py \
 
 This runs the previous engines and the engines from the verified download in a network namespace with only loopback. The [test](../crates/host/tests/web/patch.rs) checks the engine versions reported at runtime. It saves a cookie, local storage, IndexedDB, a cache entry and a service worker in one profile. It opens that profile with the newer engine, checks that the saved data survived and confirms that session storage is empty. It then tries the older engine on that profile. The test fails if the test server receives a request or the newer engine can no longer read the saved data. A second profile starts clean and keeps its data when the first is erased. The Gecko upgrade also replaces the [Mozilla-signed uBlock Origin 1.78.0 package](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) with 1.78.2. The browser verifies the replacement before launching Gecko. A missing, damaged or older replacement must leave the saved copy intact. An element picker rule must survive the upgrade. Update the version pairs with each new engine or extension pin.
 
-The package has one Chromium runtime, in `cef-ubo`. Earlier packages also shipped stock CEF in `cef` and used it for ordinary tabs. `--prior-cef` saves a profile with that stock helper, then opens it in the new runtime with [uBlock Origin](CHROMIUM-UBO.md). Add `--chromium-ubo` to also run the offline uBlock Origin tests on the downloaded package. The signing tool checks the extension contents and rejects a package with two Chromium runtimes. One test opens the helper from a different directory and verifies that the profile still applies a saved filter.
-
-To also check the Chromium upgrade from [uBlock Origin 1.78.0](https://github.com/gorhill/uBlock/releases/tag/1.78.0) to [1.78.2](https://github.com/gorhill/uBlock/releases/tag/1.78.2), build the earlier fixture first. Use the same `--work` path as the current [Linux build](CHROMIUM-UBO.md#build-the-linux-package). The fixture uses a private copy of the object files. Its helper runs only inside the loopback test. If the browser protocol changes, rebuild the earlier fixture in a new directory with `--destination`. Pass that directory to `--prior-ubo`.
-
-```sh
-python3 -B helpers/cef/experimental/prior.py --work "$PWD/target/cef-ubo"
-python3 -B scripts/test-browser-update.py \
-  --package "$PWD/target/dist/Mellow-Next-Linux-x64.tar.gz" \
-  --prior-cef "$PWD/target/upgrade-fixture/cef-158.0.6.tar.bz2" --prior-gecko \
-  --prior-ubo "$PWD/target/upgrade-fixture/ubo-1.78.0"
-```
-
-`--prior-ubo` includes the `--chromium-ubo` checks. Chromium stays at 158.0.8127.108 for this part. Both helpers must block requests on the first page. The new helper must keep saved site data and an element picker rule while a fresh profile starts without them.
+The package has one Chromium, in `cef`. `--prior-cef` saves a profile with the earlier Chromium and opens it with the one in the package. The signing tool rejects a package with two Chromium runtimes.
 
 ### Check the offline Ladybird lab
 
@@ -256,7 +253,7 @@ Before signing the update metadata, the [release tool](../scripts/release_androi
 
 ### Sign the Windows ZIP
 
-Set the four [release variables](#prepare-a-channel), choose `stable` and build a [Windows ZIP](BUILD.md#windows-and-macos) with Chromium and Gecko. Set `MELLOW_WINDOWS_UBO_WORK` to the [patched Chromium build](CHROMIUM-UBO.md#build-the-windows-package) and leave `MELLOW_WITH_LADYBIRD` unset. Stable signing excludes Ladybird. On the build host, record the SHA-256 digest of `Mellow-Next-Windows.zip`. Keep the digest with the trusted release records, separate from the ZIP.
+Set the four [release variables](#prepare-a-channel), choose `stable` and build a [Windows ZIP](BUILD.md#windows-and-macos) with Chromium and Gecko. Leave `MELLOW_WITH_LADYBIRD` unset. Stable signing excludes Ladybird. On the build host, record the SHA-256 digest of `Mellow-Next-Windows.zip`. Keep the digest with the trusted release records, separate from the ZIP.
 
 On Windows, use a private NTFS staging directory and the Windows SDK [SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool). Your code signing certificate must be available in the current user’s Personal store. Export **only the public certificate** as a DER file. Set `$Certificate` to that file and `$SignTool` to the full path of `signtool.exe`. Supply the original ZIP digest in `$Digest`, the public update root in `$Root` and the HTTPS address of your RFC 3161 service in `$Timestamp`.
 
@@ -269,7 +266,7 @@ python scripts/sign-windows.py --archive .\Mellow-Next-Windows.zip `
 
 The script writes `Mellow-Next-Personal-Windows.zip` in the output directory. The last command prints the SHA-256 fingerprint of the public certificate.
 
-Use the same build number throughout. The [signing script](../scripts/sign-windows.py) checks the ZIP digest, update settings, file list, CEF helper and the [recorded digests](../scripts/windows-chromium.sha256) of the Chromium runtime before signing copies of twelve files. It leaves the Microsoft D3D compiler and Mozilla’s binaries intact. The [CEF bootstrap](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/libcef_dll/bootstrap/bootstrap_win.cc#L163-L187) checks that `mellowcef.exe`, `mellowcef.dll` and `chrome_elf.dll` share a primary signer. SignTool selects the certificate by thumbprint and uses SHA-256 for the file digest and the timestamp digest.
+Use the same build number throughout. The [signing script](../scripts/sign-windows.py) checks the ZIP digest, update settings, file list, CEF helper and the [recorded digests](../helpers/cef/sdk.json) of the CEF files before signing copies of ten files. It leaves the Microsoft D3D compiler and Mozilla’s binaries intact. The [CEF bootstrap](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/libcef_dll/bootstrap/bootstrap_win.cc#L163-L187) checks that `mellowcef.exe`, `mellowcef.dll` and `chrome_elf.dll` share a primary signer. SignTool selects the certificate by thumbprint and uses SHA-256 for the file digest and the timestamp digest.
 
 On the Linux release host, use [osslsigncode](https://github.com/mtrojnar/osslsigncode) 2.9. Set `FINGERPRINT` to the SHA-256 fingerprint of the trusted public certificate and `ROOTS` to a PEM file with the trusted code signing and timestamp roots. Add these arguments to the [release command](#prepare-a-channel) and select `--channel stable`.
 

@@ -13,7 +13,7 @@ This is the first preview for testing one set of tabs on Linux, Windows, macOS, 
 
 1. [Link two devices](PERSONAL-SYNC.md), then add the others one at a time. Open a tab on one device. The other devices should show it without loading the page or taking focus. Move it to another Space from a second device.
 2. [Create a protected Space](BROWSER.md#test-a-protected-space) using test data. Its tabs sync in encrypted form. Unlock it separately on each device. Visits in protected and isolated Spaces stay on the device where you browsed.
-3. In the personal Windows x64 build, press **Ctrl+E** to switch a tab between Chromium and Gecko. Both run [full uBlock Origin](CHROMIUM-UBO.md). Some builds also include [Ladybird](LADYBIRD.md#ladybird-on-windows), an alpha with no ad blocker. Use test accounts.
+3. In the personal Windows x64 build, press **Ctrl+E** to switch a tab between Chromium and Gecko. Both [block ads and trackers](BLOCKING.md). Some builds also include [Ladybird](LADYBIRD.md#ladybird-on-windows), an alpha with no ad blocker. Use test accounts.
 
 ## Tested so far
 
