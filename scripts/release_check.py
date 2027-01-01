@@ -21,7 +21,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 import ci_checks
-from release_jobs import STOP, disk, execute, fits, scopes
+from release_jobs import STOP, HeavyJobs, disk, execute, fits, scopes
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = Path(__file__).with_name("release_suites.json")
@@ -239,6 +239,9 @@ def build_binary(options, log, gib):
     raise RuntimeError(f"No test binary in {log}")
 
 
+HEAVY = HeavyJobs()
+
+
 def verify(args, config, suites, force, directory, work):
     commit = sp.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     values = dict(root=ROOT, commit=commit, lanes=args.lanes, state=args.results / "wine",
@@ -322,8 +325,15 @@ def verify(args, config, suites, force, directory, work):
         try:
             if blocked:
                 raise RuntimeError("Insufficient memory to keep 12 GiB free")
-            code, peak = execute(spec["cmd"], log, spec["memory"], spec["environment"],
-                                 timeout=spec.get("timeout", 3600))
+            def start_job():
+                return execute(spec["cmd"], log, spec["memory"], spec["environment"],
+                               timeout=spec.get("timeout", 3600), coordinator=spec["report"] == "lanes")
+
+            if spec["memory"] >= 6 or spec["platform"] == "windows":
+                with HEAVY.hold():
+                    code, peak = start_job()
+            else:
+                code, peak = start_job()
             row.update(exit=code, peak_bytes=peak)
             output = log.read_text(errors="replace")
             row["result"], row["tests"] = verdict(spec, code, output)
@@ -422,6 +432,7 @@ def main():
     if args.results.is_relative_to(ROOT) or args.results.is_relative_to("/tmp"):
         parser.error("Keep results outside the source tree")
     args.results.mkdir(parents=True, mode=0o700, exist_ok=True)
+    disk(args.results)
     directory = Path(tempfile.mkdtemp(dir=args.results, prefix=time.strftime("%Y%m%d-%H%M%S-")))
     signal.signal(signal.SIGTERM, lambda *_: STOP.set())
     scopes()

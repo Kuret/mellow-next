@@ -8,6 +8,7 @@ import os
 import re
 import runpy
 import shutil
+import signal
 import subprocess as sp
 import sys
 import tempfile
@@ -17,7 +18,7 @@ from pathlib import Path, PureWindowsPath
 from zipfile import ZipFile
 
 from wayland_test import ROOT, headless_display
-from release_jobs import disk
+from release_jobs import STOP, disk
 import wine_lanes
 
 
@@ -369,6 +370,9 @@ if __name__ == "__main__":
         extension=bool(args.stock_ubo or args.ubo)
     )
     if args.lanes:
+        signal.signal(signal.SIGTERM, lambda *_: STOP.set())
+        args.state.mkdir(parents=True, exist_ok=True, mode=0o700)
+        disk(args.state)
         if args.x11 or args.gecko_compositor:
             parser.error("Use --lanes with the packaged Wayland tests.")
         spec = json.loads((ROOT / "scripts/release_suites.json").read_text())["suites"]["windows-general"]

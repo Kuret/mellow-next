@@ -155,3 +155,24 @@ class Verification(unittest.TestCase):
             self.assertEqual(result["flaky"], ["a"])
             self.assertEqual(result["attempts"][0]["failed"], ["a"])
             self.assertEqual(result["attempts"][-1]["lane"], "retry-1")
+
+
+class Cooperation(unittest.TestCase):
+    def test_sibling_jobs_share_a_lock_until_both_finish(self):
+        import fcntl
+        with tempfile.NamedTemporaryFile() as other:
+            runner = jobs.HeavyJobs(other.name)
+            with runner.hold():
+                with runner.hold():
+                    self.assertEqual(runner.users, 2)
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_explicit_helpers_take_precedence(self):
+        with patch.dict(jobs.os.environ, {"MELLOW_GECKO": "dev", "PYTHONOPTIMIZE": "1"}):
+            self.assertNotIn("MELLOW_GECKO", jobs.environment("here", {}))
+            env = jobs.environment("here", {"MELLOW_GECKO": "candidate"})
+            self.assertEqual(env["MELLOW_GECKO"], "candidate")
+            self.assertNotIn("PYTHONOPTIMIZE", env)
+            self.assertEqual(env["CARGO_BUILD_JOBS"], "4")
