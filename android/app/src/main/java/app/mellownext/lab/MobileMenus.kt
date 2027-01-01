@@ -692,7 +692,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         Note("Reopen a loaded tab in an ordinary Space to compare engines.")
                     else {
                         Note(
-                            "Open $address in Gecko and Chromium with the cookies and sign-ins of this Space. A tap in the leading pane also happens in the other pane, on the account you’re signed in to there."
+                            "Open $address in Gecko and Chromium with the cookies and sign-ins of this Space. A tap in the leading pane also happens in the other pane, on the account you’re signed in to in that engine."
                         )
                         for (engine in listOf(Engine.Gecko, Engine.Chromium)) {
                             Option(R.drawable.ic_link_2, "Lead with $engine") {

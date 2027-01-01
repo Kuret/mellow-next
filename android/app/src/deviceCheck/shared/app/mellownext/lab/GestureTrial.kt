@@ -16,7 +16,7 @@ internal enum class GestureStage(val task: String) {
     Frames("Comparing the button and field colors"),
     Up("Scrolling up in GeckoView"),
     Sample("Inserting “Café 42” once in each empty text field"),
-    Toggle("Tapping a button that is already released in the other engine"),
+    Toggle("Tapping a button in GeckoView that is already released in Chromium"),
 }
 
 internal enum class GestureIssue(val explanation: String) {

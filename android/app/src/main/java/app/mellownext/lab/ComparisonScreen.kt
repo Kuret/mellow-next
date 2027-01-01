@@ -38,11 +38,11 @@ private fun MobileComparison.notice(): String? {
                 "${engines[it.pane]} can’t go back. Use the Back arrow in the other pane."
             }
         reason == ComparisonPause.SENSITIVE ->
-            "This form asks for a password or payment details. Choose Use separately and fill it in for each pane. Then link input again."
+            "This form asks for a password or payment details. Choose Use separately and fill it in for each pane. Then choose Link."
         reason != null -> "Input stopped. Choose Link to continue."
         keptPrivate -> "This field is private. What you type stays in the $lead pane."
         refusal != null ->
-            "${engines[refusal!!.pane]} asked for a file, permission or dialog. A comparison doesn’t offer those."
+            "${engines[refusal!!.pane]} asked for a file, a permission or a dialog. A comparison doesn’t offer those."
         else -> null
     }
 }
@@ -288,7 +288,12 @@ internal fun ComparisonScreen(
                         ?: "Leave both pages?"
                 )
             },
-            text = { Text("You may lose unsaved edits.") },
+            text = {
+                Text(
+                    if (leaving.panes.size > 1) "You may lose unsaved edits in both pages."
+                    else "You may lose unsaved edits in this pane. The other page stays open."
+                )
+            },
             confirmButton = {
                 TextButton(enabled = working, onClick = { pair.confirmTravel(leaving) }) {
                     Text(if (leaving.forward) "Go forward" else "Go back", color = p.error)

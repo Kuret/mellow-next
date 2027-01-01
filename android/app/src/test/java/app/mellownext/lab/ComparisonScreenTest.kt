@@ -92,7 +92,7 @@ class ComparisonScreenTest {
                         .onNodeWithText("Compare with linked input…")
                         .performScrollTo()
                         .performClick()
-                    compose.onNodeWithText("signed in to there", substring = true).assertIsDisplayed()
+                    compose.onNodeWithText("signed in to in that engine", substring = true).assertIsDisplayed()
                     compose.onNodeWithText("Lead with Gecko").performClick()
                     compose.runOnIdle { runBlocking { state.drain() } }
                     compose.onNodeWithText("Linked input").assertIsDisplayed()
