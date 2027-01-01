@@ -2,6 +2,7 @@
 //! synchronized tab is always parsed strictly, never retried as a search.
 mod dialog;
 mod download;
+pub mod filtering;
 mod shield;
 mod upload;
 pub use dialog::{dialog_message, dialog_origin, dialog_value};
