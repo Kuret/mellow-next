@@ -50,6 +50,7 @@ const work = mkdtempSync(
   join(process.env.TMPDIR || "/var/tmp", "gecko-parity-"),
 );
 const file = join(work, "queries");
+const args = lists[0] === "--defaults" ? lists.splice(0, 2) : [];
 const input = lists.length
   ? lists
       .map((path) =>
@@ -65,10 +66,14 @@ try {
     status,
     stderr,
     stdout: bytes,
-  } = spawnSync(join(here, "target/release/fixture"), [library, file], {
-    input,
-    maxBuffer: 128 * 1024 * 1024,
-  });
+  } = spawnSync(
+    join(here, "target/release/fixture"),
+    [...args, library, file],
+    {
+      input,
+      maxBuffer: 128 * 1024 * 1024,
+    },
+  );
   assert.equal(status, 0, stderr.toString().slice(-800));
   const native = stderr
     .toString()

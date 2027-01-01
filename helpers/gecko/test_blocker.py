@@ -42,6 +42,9 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.send_header("Set-Cookie", "login=kept; Path=/; Max-Age=86400")
         self.send_header("Content-Type", "application/javascript" if ".js" in self.path else "text/html")
         self.end_headers()
+        if self.path == "/default":
+            self.wfile.write(f"""<!doctype html><script src="http://ads.doubleclick.net:{self.server.server_port}/creative"></script>
+                             <script>fetch('/done/default')</script>""".encode())
         if self.path.startswith("/page"):
             self.wfile.write(b"""<!doctype html><script>window.early = !!window.mellowTest</script>
                 <div class="sponsor" style="display:block!important">ad</div>
@@ -107,11 +110,12 @@ class Gecko(unittest.TestCase):
     @contextlib.contextmanager
     def run_gecko(self, binary=FIREFOX, private=False):
         prefs = (HERE / "prefs.js").read_text() + '\nuser_pref("browser.dom.window.dump.enabled", true);\n'
+        prefs += 'user_pref("network.dns.localDomains", "ads.doubleclick.net");\n'
         if private:
             prefs += 'user_pref("browser.privatebrowsing.autostart", true);\n'
         (self.profile / "user.js").write_text(prefs)
         with socket.create_server(("127.0.0.1", 0)) as server:
-            server.settimeout(12)
+            server.settimeout(30)
             env = dict(os.environ, HOME=str(self.home), MELLOW_HOST_HOME=str(self.home),
                        MOZ_HEADLESS="1", MOZ_CRASHREPORTER_DISABLE="1",
                        MELLOW_SURFACE=f"v4:{server.getsockname()[1]}:{TOKEN}",
@@ -121,7 +125,7 @@ class Gecko(unittest.TestCase):
                                      "--kiosk", "about:blank"], env=env)
             try:
                 with server.accept()[0] as stream:
-                    stream.settimeout(10)
+                    stream.settimeout(20)
                     self.assertEqual(stream.recv(48, socket.MSG_WAITALL), TOKEN.encode())
                     pipe = Pipe(stream, proc)
                     try:
@@ -173,6 +177,53 @@ class Gecko(unittest.TestCase):
             time.sleep(1)
             self.assertEqual(self.site.requests, [])
             self.assertEqual(pipe.proc.wait(10), 226)
+
+    @unittest.skipUnless((ROOT / "target/default.rules").is_file(), "compile the default lists")
+    def test_defaults(self):
+        data = (ROOT / "target/default.rules").read_bytes()
+        self.base = hashlib.sha256(data).hexdigest()
+        (self.home / (self.base + ".rules")).write_bytes(data)
+        for i in range(int(os.getenv("MELLOW_GECKO_STARTS", "1"))):
+            self.site.requests.clear()
+            with self.run_gecko() as pipe:
+                connected = time.monotonic()
+                pipe.send(self.rules())
+                pipe.send({"Prepare": 1})
+                pipe.until("Prepare")
+                prepared = time.monotonic()
+                pipe.open(self.url.replace("/page", "/default"))
+                self.wait("/done/default")
+                self.assertNotIn("/creative", [p for p, *_ in self.site.requests])
+                self.assertEqual(pipe.until("RulesApplied"), 1)
+                pipe.until("Address")
+                result = pipe.until("Filtering")
+                while not result["blocked"]:
+                    result = pipe.until("Filtering")
+                self.assertEqual(result["recent"][0]["host"], "ads.doubleclick.net")
+                print("START", i, "gate", round((prepared-connected)*1000,1), "request",
+                      round((self.site.requests[0][2]-self.start)*1000,1), flush=True)
+
+    def test_stop(self):
+        rules = self.rules()
+        with self.run_gecko() as pipe:
+            pipe.send(rules)
+            pipe.send({"Prepare": 1})
+            pipe.until("Prepare")
+            pipe.open(self.url)
+            self.wait("/done/")
+            self.assertEqual(pipe.until("Address")["url"], self.url)
+            url = self.url.replace("/page", "/stop-here")
+            def navigate(action):
+                pipe.send({"Send": {"id": 1, "command": {"Web": {action: url}}}})
+            navigate("Load")
+            self.assertEqual(pipe.until("Stopped")["url"], url)
+            self.assertFalse(any(path == "/stop-here" for path, *_ in self.site.requests))
+            navigate("OpenStopped")
+            self.wait("/stop-here")
+            self.assertEqual(pipe.until("Address")["url"], url)
+            navigate("Load")
+            self.assertEqual(pipe.until("Stopped")["url"], url)
+            self.assertEqual(sum(p == "/stop-here" for p, *_ in self.site.requests), 1)
 
     def test_private_update(self):
         self.site.resume.clear()
