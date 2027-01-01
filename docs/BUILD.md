@@ -197,7 +197,7 @@ python3 helpers/gecko/build.py --refresh linux windows macos
 
 Use the second command after JavaScript-only changes. See the [Gecko build notes](../helpers/gecko/NOTICE.txt) for exact sources and licensing. A private helper connects back once to the local shell. It follows the [site data setting](BROWSER.md#site-data-on-this-device) for that profile or isolated Space. A regular Firefox executable has no Mellow integration.
 
-On Linux each Gecko profile connects to a private Wayland compositor. Each page uses shared memory by default. The compositor pairs each blank window with a view ID before the page loads. Set `MELLOW_GECKO_WAYLAND=0` to test the separate headless snapshot path. The Windows build uses that headless path. Chromium supplies off-screen paint buffers through the CEF helper. Keep the staging directory and helper protocol in sync with the desktop binary.
+On Linux each Gecko profile connects to a private Wayland compositor. Each page uses shared memory by default. The compositor pairs each blank window with a view ID before the page loads. Set `MELLOW_GECKO_WAYLAND=0` to test the separate headless path. The Windows build uses that path. It reads each frame back from Gecko’s own compositor, with Mozilla’s unmodified binaries and software rendering. If pages stay white or stop updating, set `MELLOW_GECKO_SNAPSHOT=1` to ask each page to paint itself again for every frame instead. That path is slower. The Mac build still uses it. Chromium supplies off-screen paint buffers through the CEF helper. Keep the staging directory and helper protocol in sync with the desktop binary.
 
 ### Linux page audio
 
@@ -221,6 +221,24 @@ done
 ```
 
 When testing Windows under Wine, add `--failure-frame "$out/failure.png"` to the `scripts/windows-ui.py` command to save a PNG of the private test display on failure. Set `out` to an existing directory and use a new filename.
+
+### Compare Gecko with Chromium
+
+The [pace benchmark](../scripts/pace.py) opens the same local pages in both engines at 1920 × 1080 and takes frames where the browser window would take them. A colored ruler on the page encodes the scroll position, so a repeated or late image never counts as movement. It measures scrolling in touchpad steps and wheel notches, scrolling while a script keeps the page busy, clicks, typing, new tabs, page loads, a click right after a tab switch, and CPU time. It measures up to the browser window, not the display.
+
+Use the Sway tools from the [browser checks](#reproduce-the-checks), a systemd user session and release builds of both helpers. Each engine runs in its own systemd scope, so the CPU time includes every process it starts.
+
+```sh
+export MELLOW_CEF_OSR="$PWD/target/cef/release/mellowcef"
+export MELLOW_GECKO="$PWD/target/gecko-build/linux/dist/firefox/firefox"
+python3 scripts/pace.py
+python3 scripts/pace.py gecko --only scroll,answer --repeat 3
+MELLOW_GECKO_WAYLAND=0 python3 scripts/pace.py gecko
+# A folder with the cef and gecko folders from a Windows ZIP
+python3 scripts/pace.py --windows /path/to/helpers
+```
+
+The parts for `--only` are `open`, `switch`, `scroll`, `busy` and `answer`. Each run waits up to 45 seconds for a quiet machine and reports how busy the processors were. Set `MELLOW_PACE_WAIT` to wait longer. Another build on the same machine can halve every frame rate, so alternate between two builds and repeat. Set `MELLOW_PACE_SCALE` for another display scale.
 
 ### Measure an idle Linux window
 
@@ -520,7 +538,9 @@ rustup target add aarch64-linux-android x86_64-linux-android
 android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. It uses `app.mellownext` and supports ARM64 and x86-64 on Android 8 or later. Some engine checks require a current System WebView. A trial APK is ARM64 only and uses a separate application ID for each test. The tests use Robolectric native graphics. Set `-PmellowScreens=/absolute/output/path` on the Gradle invocation to save the Compose test views.
+The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. It uses `app.mellownext` and supports ARM64 and x86-64 on Android 8 or later. Some engine checks require a current System WebView. A trial APK is ARM64 only and uses a separate application ID for each test. The tests use Robolectric native graphics. Set `-PmellowScreens=/absolute/output/path` on the Gradle invocation to save the Compose test views. Run the unit tests on Java 21 or later.
+
+To try GeckoView with a surface of its own, add `-PmellowGeckoSurfaceView=true` to an assemble command. Ordinary Gecko pages then use a `SurfaceView`. Comparisons, private pages, protected Spaces and pages that load behind another keep the `TextureView`. See the [first measurements](RESULTS.md#gecko-and-chromium-side-by-side) and check it on a phone before you turn it on for a release.
 
 ### Android site data on a device
 
