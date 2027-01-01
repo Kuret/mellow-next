@@ -65,27 +65,6 @@ fn switch_list(
     }))
 }
 
-/// The phones receive this text, never the variant. So a new kind of error
-/// cannot break an app, and one with a line number can say so here.
-pub(super) fn fetch_error(error: FetchError) -> String {
-    match error {
-        FetchError::Offline => "Couldn’t download the list. Check your connection and try again.",
-        FetchError::Address => "This address can’t be used for a list.",
-        FetchError::Refused => "The server didn’t return the list.",
-        FetchError::TooLarge => "This list is too large, or your lists together are.",
-        FetchError::NotAList => "This address doesn’t contain a filter list.",
-        FetchError::Shrunk => {
-            "This list lost more than half its rules, so the previous copy stays in use."
-        }
-        #[allow(
-            unreachable_patterns,
-            reason = "the list manager can gain an error first"
-        )]
-        _ => "This list couldn’t be updated, so the previous copy stays in use.",
-    }
-    .into()
-}
-
 /// A list store and what it was last asked to hold. Two sessions of one
 /// process can share it: the phone opens synced tabs while the session with
 /// the local ones is still there. The one that loads a page decides.
@@ -234,6 +213,7 @@ impl Session {
                 updated: None,
                 updating: false,
                 error: None,
+                error_line: None,
             })
             .collect();
         for (id, field) in &model.filters.sources {
@@ -252,6 +232,7 @@ impl Session {
                 updated: None,
                 updating: false,
                 error: None,
+                error_line: None,
             });
         }
         for row in &mut rows {
@@ -259,7 +240,13 @@ impl Session {
                 row.rules = status.rules;
                 row.updated = status.updated;
                 row.updating = status.updating;
-                row.error = status.error.map(fetch_error);
+                // The phones get text and a line, never the variant. So an
+                // error that the list manager gains later can't break them.
+                row.error = status.error.map(|error| error.to_string());
+                row.error_line = match status.error {
+                    Some(FetchError::Directive { line }) => Some(line),
+                    _ => None,
+                };
             }
         }
         rows
@@ -391,7 +378,7 @@ impl Session {
 
 /// A preview for the owner, in the words of the screens.
 pub(super) fn preview(result: Result<mellow_filters::Preview, FetchError>) -> mobile::Previewed {
-    let preview = result.map_err(|error| LabError::ListPreview(fetch_error(error)))?;
+    let preview = result.map_err(|error| LabError::ListPreview(error.to_string()))?;
     Ok(super::FilterPreview {
         url: preview.url,
         title: preview.title,

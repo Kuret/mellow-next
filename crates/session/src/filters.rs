@@ -53,6 +53,8 @@ pub struct FilterList {
     pub updating: bool,
     /// Text for the owner.
     pub error: Option<String>,
+    /// The line of the list that `error` is about, counted from one.
+    pub error_line: Option<u32>,
 }
 
 /// A site switch belonging to this Space or inherited from the ordinary stream.

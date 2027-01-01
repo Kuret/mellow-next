@@ -23,12 +23,17 @@ pub(crate) fn scan_for(dir: &Path, markers: &[&str]) {
             let bytes = match crate::tests::profile_bytes(&path) {
                 Ok(bytes) => bytes,
                 // The last SQLite connection may unlink its transient files
-                // between read_dir and read as the sync task shuts down.
+                // between read_dir and read as the sync task shuts down. The
+                // list store renames a file when it is complete.
                 Err(e)
-                    if e.kind() == std::io::ErrorKind::NotFound
-                        && ["-wal", "-shm", "-journal"]
-                            .iter()
-                            .any(|s| entry.file_name().to_string_lossy().ends_with(s)) =>
+                    if e.kind() == std::io::ErrorKind::NotFound && {
+                        let name = entry.file_name();
+                        let name = name.to_string_lossy();
+                        name.starts_with(".tmp")
+                            || ["-wal", "-shm", "-journal"]
+                                .iter()
+                                .any(|s| name.ends_with(s))
+                    } =>
                 {
                     continue;
                 }

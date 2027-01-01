@@ -635,6 +635,9 @@ mod tests {
         ] {
             assert!(matches!(denied, Some(LabError::Locked)));
         }
+        // Nothing is being written any more once the store has closed.
+        drop((phone, filters, child, root));
+        crate::protected::tests::scan_for(dir.path(), &["marker-only"]);
     }
 
     fn sha(path: &str) -> String {
