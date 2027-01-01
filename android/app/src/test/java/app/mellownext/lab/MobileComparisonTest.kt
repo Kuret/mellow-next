@@ -235,7 +235,92 @@ class MobileComparisonTest {
         pair.pages[0].comparison!!.leave()
         pair.reply(0)
         assertTrue(receivers[0].actions.isEmpty())
-        assertEquals(ComparisonStanding.MISSED, pair.standings[0])
+        assertEquals(ComparisonStanding.LEFT_OUT, pair.standings[0])
+        assertEquals(ComparisonPause.PAGE, pair.leftOut)
+        assertNull(pair.reason)
+        // It gets nothing more, until the user links the panes again.
+        pair.pages[0].finished(true)
+        fun tap() {
+            pair.gesture(1, ComparisonAction.PRESS)
+            pair.gesture(1, ComparisonAction.RELEASE)
+            pair.settle()
+        }
+        tap()
+        assertEquals(4, receivers[1].actions.size)
+        assertTrue(receivers[0].actions.isEmpty())
+        pair.mirror()
+        assertFalse(pair.confirming)
+        assertNull(pair.leftOut)
+    }
+
+    @Test
+    fun nothingButMovementReachesTheOtherPaneUntilTheUserConfirmsIt() =
+        exercise(mirror = false) { pair ->
+            with(SwipeViews(pair)) {
+                fun everything() {
+                    touch(MotionEvent.ACTION_DOWN, 100f, 44f)
+                    touch(MotionEvent.ACTION_UP, 100f, 44f)
+                    pair.settle()
+                    for (code in listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_ENTER)) {
+                        views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                        views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                        pair.settle()
+                    }
+                    pair.beginSwipe(1, .5, .8, .5, .6, false)
+                    pair.settle()
+                    pair.gesture(1, ComparisonAction.MOVE, .5, .4)
+                    pair.gesture(1, ComparisonAction.RELEASE, .5, .4)
+                    pair.settle()
+                    pair.gesture(1, ComparisonAction.WHEEL, .2, .6, 0, 90)
+                    pair.settle()
+                    pair.wait { !pair.ticking }
+                }
+                everything()
+                assertTrue(native[1].touches.size >= 4 && native[1].keys.isNotEmpty())
+                assertTrue(native[0].touches.isEmpty() && native[0].keys.isEmpty())
+                assertTrue(MotionEvent.ACTION_SCROLL in native[0].generic)
+                assertNull(pair.reason)
+                assertEquals(ComparisonStanding.FOLLOWING, pair.standings[0])
+                pair.toggleField()
+                assertNull(pair.fieldChoice)
+
+                // Ctrl+Shift+K asks once in a comparison.
+                val toggle = key(KeyEvent.KEYCODE_K, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+                views[1].dispatchKeyEvent(toggle)
+                assertTrue(pair.askingToMirror)
+                assertFalse(pair.requestClose())
+                assertFalse(pair.askingToMirror || pair.mirrors)
+                pair.confirmMirror()
+                assertFalse(pair.mirrors)
+                pair.mirror()
+                pair.confirmMirror()
+                assertTrue(pair.mirrors)
+                pair.wait { !pair.ticking }
+                everything()
+                assertTrue(native[0].touches.isNotEmpty() && native[0].keys.isNotEmpty())
+                views[1].dispatchKeyEvent(toggle)
+                assertFalse(pair.mirrors)
+                views[1].dispatchKeyEvent(toggle)
+                assertTrue(pair.mirrors)
+
+                // Separate panes start with following when they are linked again.
+                pair.useSeparately()
+                pair.link(1)
+                assertFalse(pair.mirrors)
+                pair.useSeparately()
+                pair.mirror()
+                assertTrue(pair.mirrors)
+                close()
+            }
+        }
+
+    @Test
+    fun aNewPaneOnlyFollows() = exercise { pair ->
+        val page = pair.pages[0]
+        page.failure = "Stopped"
+        page.comparison!!.close()
+        assertTrue(pair.retry(page))
+        assertFalse(pair.mirrors)
         assertNull(pair.reason)
     }
 
@@ -411,6 +496,9 @@ class MobileComparisonTest {
         assertNull(pair.fieldChoice)
         assertTrue(receivers.all { it.queries.isEmpty() })
         pair.link(1)
+        // The sample goes into both pages, so that needs mirroring again.
+        assertFalse(pair.canChooseField)
+        pair.mirror()
         pair.wait { pair.canChooseField }
         pair.toggleField()
         val choice = requireNotNull(pair.fieldChoice)
@@ -723,7 +811,7 @@ class MobileComparisonTest {
         }
     }
 
-    private fun exercise(block: (MobileComparison) -> Unit) {
+    private fun exercise(mirror: Boolean = true, block: (MobileComparison) -> Unit) {
         Session.open(folder.newFolder().path, null).use { core ->
             val start = core.openUrl("", "https://example.test/")
             val row = core.sidebar().rows.single()
@@ -751,6 +839,12 @@ class MobileComparisonTest {
                 }
             }
             assertTrue(pair.ready)
+            assertFalse(pair.mirrors)
+            if (mirror) {
+                pair.mirror()
+                pair.confirmMirror()
+                assertTrue(pair.mirrors)
+            }
             pair.wait { !pair.ticking }
             receivers.forEach { it.queries.clear() }
             block(pair)
@@ -1213,11 +1307,11 @@ class MobileComparisonTest {
     }
 
     @Test
-    fun aMissedClickIsMarkedUntilALaterOneMatches() = exercise { pair ->
+    fun aMissedClickIsMarkedUntilTheUserLinksAgain() = exercise { pair ->
         pair.gesture(1, ComparisonAction.PRESS, 0.4, 0.7)
         pair.gesture(1, ComparisonAction.RELEASE, 0.4, 0.7)
         val deadline = System.nanoTime() + 20_000_000_000L
-        while (pair.standings[0] != ComparisonStanding.MISSED) {
+        while (pair.standings[0] != ComparisonStanding.LEFT_OUT) {
             assertTrue(System.nanoTime() < deadline)
             while (receivers[1].queries.isNotEmpty()) pair.reply(1)
             while (receivers[0].queries.isNotEmpty()) pair.reply(0, "Control")
@@ -1232,7 +1326,8 @@ class MobileComparisonTest {
         assertTrue(receivers[0].actions.isEmpty())
         assertEquals(ComparisonAction.RELEASE, receivers[1].actions.last())
 
-        // The next click that matches brings the pane back.
+        // Choosing to mirror once more brings the pane back.
+        pair.mirror()
         pair.gesture(1, ComparisonAction.PRESS)
         pair.gesture(1, ComparisonAction.RELEASE)
         pair.settle()

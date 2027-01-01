@@ -57,6 +57,18 @@ internal fun BrowserState.requestManualLock(lock: () -> Unit) {
     if (hasLocalEdits) show(Card.Hide) else lock()
 }
 
+/** Ctrl+Shift+K goes back and forth between following and mirroring. */
+internal fun MobileComparison.modeShortcut(event: KeyEvent): Boolean {
+    if (
+        event.action != KeyEvent.ACTION_DOWN ||
+            event.keyCode != KeyEvent.KEYCODE_K ||
+            !event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+    )
+        return false
+    if (event.repeatCount == 0) if (mirrors) follow() else mirror()
+    return true
+}
+
 internal fun BrowserState.lockShortcut(event: KeyEvent, lock: () -> Unit): Boolean {
     if (
         !separate ||
@@ -76,7 +88,10 @@ internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
     val state = this
     comparing?.let { pair ->
         if (
-            pair.historyShortcut(event) || pair.reloadShortcut(event) || pair.leaderShortcut(event)
+            pair.historyShortcut(event) ||
+                pair.reloadShortcut(event) ||
+                pair.modeShortcut(event) ||
+                pair.leaderShortcut(event)
         )
             return true
         if (

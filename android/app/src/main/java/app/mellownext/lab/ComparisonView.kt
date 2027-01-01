@@ -279,7 +279,7 @@ internal class ComparisonView(
         // Close the comparison, not something in the page.
         if (event.isCtrlPressed && event.keyCode == KeyEvent.KEYCODE_W) return false
         if (blocked) return true
-        if (pair.historyShortcut(event) || pair.reloadShortcut(event)) return true
+        if (pair.historyShortcut(event) || pair.reloadShortcut(event) || pair.modeShortcut(event)) return true
         if (pair.separate) return super.dispatchKeyEvent(event)
         // AndroidView can receive hardware keys before the Activity shortcut handler.
         if (pair.leaderShortcut(event) || KeyEvent.isModifierKey(event.keyCode)) return true

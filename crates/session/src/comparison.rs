@@ -64,7 +64,28 @@ pub enum ComparisonPause {
     Interrupted,
     Timeout,
     Paused,
+    Drag,
 }
+
+/// What the other pane does with what happens in the leading one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum ComparisonMode {
+    /// It scrolls along, goes to the same address and takes over a cookie
+    /// choice.
+    Follow,
+    /// It gets every click and key that fits its page.
+    Mirror,
+}
+
+impl From<Mode> for ComparisonMode {
+    fn from(mode: Mode) -> Self {
+        match mode {
+            Mode::Follow => Self::Follow,
+            Mode::Mirror => Self::Mirror,
+        }
+    }
+}
+
 impl From<Reason> for ComparisonPause {
     fn from(reason: Reason) -> Self {
         match reason {
@@ -77,7 +98,7 @@ impl From<Reason> for ComparisonPause {
             Reason::Interrupted => Self::Interrupted,
             Reason::Timeout => Self::Timeout,
             Reason::Paused => Self::Paused,
-            Reason::Drag => Self::Control,
+            Reason::Drag => Self::Drag,
         }
     }
 }
@@ -186,7 +207,10 @@ pub enum ComparisonStanding {
     Following,
     Waiting,
     Elsewhere,
+    /// Didn't find the cookie choice that was made in the leading pane.
     Missed,
+    /// Missed something else, and gets no click and no key for now.
+    LeftOut,
 }
 
 #[derive(Clone, uniffi::Record)]
@@ -203,7 +227,10 @@ pub struct ComparisonBatch {
     pub mismatch_point: Option<ComparisonPoint>,
     pub steps: Vec<ComparisonStep>,
     pub visits: Vec<ComparisonVisit>,
+    pub mode: ComparisonMode,
     pub standings: Vec<ComparisonStanding>,
+    /// Why a pane is left out.
+    pub left_out: Option<ComparisonPause>,
     /// What was typed stayed in the leading pane.
     pub kept_private: bool,
 }
@@ -223,7 +250,8 @@ impl Pair {
         match (self.follow.course(pane), self.replay.link(pane)) {
             (Course::Elsewhere, _) => S::Elsewhere,
             (Course::Underway, _) | (_, Link::Waiting) => S::Waiting,
-            (_, Link::Diverged(_) | Link::LeftOut(_)) => S::Missed,
+            (_, Link::Diverged(_)) => S::Missed,
+            (_, Link::LeftOut(_)) => S::LeftOut,
             (Course::Same, Link::Linked) => S::Following,
         }
     }
@@ -249,6 +277,11 @@ impl ComparisonInput {
             pair.replay.place(pane, place);
         }
         let instructions = f(&mut pair, now);
+        let mode = pair.replay.mode();
+        pair.follow.set_mode(mode);
+        if pair.replay.consented() {
+            pair.follow.together(now);
+        }
         let linked = pair.replay.stopped().is_none();
         let visits = if linked {
             pair.follow.tick(now)
@@ -272,7 +305,12 @@ impl ComparisonInput {
                     url: visit.url,
                 })
                 .collect(),
+            mode: mode.into(),
             standings: (0..2).map(|pane| pair.standing(pane)).collect(),
+            left_out: (0..2).find_map(|pane| match replay.link(pane) {
+                Link::LeftOut(reason) => Some(reason.into()),
+                _ => None,
+            }),
             kept_private: linked && replay.kept_private(),
         }
     }
@@ -287,16 +325,11 @@ impl ComparisonInput {
     #[uniffi::constructor]
     pub fn new(gecko_leads: bool) -> Self {
         let leader = gecko_leads as usize;
-        // Nobody can choose yet, so keep what there was.
-        let mut replay = Replay::new(2, leader).unwrap();
-        replay.set_mode(Mode::Mirror);
-        let mut follow = Follow::new(2, leader);
-        follow.set_mode(Mode::Mirror);
         Self {
             start: Instant::now(),
             pair: Mutex::new(Pair {
-                replay,
-                follow,
+                replay: Replay::new(2, leader).unwrap(),
+                follow: Follow::new(2, leader),
                 ready: [false; 2],
             }),
         }
@@ -330,10 +363,27 @@ impl ComparisonInput {
     }
 
     /// The user did something in the leading pane that isn't a gesture,
-    /// such as Back or a word from the on-screen keyboard.
+    /// such as a word from the on-screen keyboard.
     pub fn acted(&self) {
         let now = self.start.elapsed().as_millis() as u64;
         self.pair.lock().unwrap().follow.acted(now);
+    }
+
+    /// Both panes went back or forward in their own history.
+    pub fn travelled(&self) {
+        let now = self.start.elapsed().as_millis() as u64;
+        self.pair.lock().unwrap().follow.together(now);
+    }
+
+    /// The user chose this for the comparison that is open now. It goes back
+    /// to following when a pane is opened again or used separately.
+    pub fn set_mode(&self, mode: ComparisonMode) -> ComparisonBatch {
+        self.update(|pair, _| {
+            pair.replay.set_mode(match mode {
+                ComparisonMode::Follow => Mode::Follow,
+                ComparisonMode::Mirror => Mode::Mirror,
+            })
+        })
     }
 
     pub fn loading(&self, pane: i32, running: bool) -> ComparisonBatch {
@@ -360,7 +410,9 @@ impl ComparisonInput {
                 *slot = false;
                 pair.follow.reset(index(pane));
             }
-            pair.replay.invalidate(index(pane), Reason::Page)
+            let mut out = pair.replay.set_mode(Mode::Follow);
+            out.extend(pair.replay.invalidate(index(pane), Reason::Page));
+            out
         })
     }
 
@@ -392,7 +444,10 @@ impl ComparisonInput {
     /// A key from a hardware keyboard. The app holds the event itself.
     pub fn typed(&self, pane: i32, key: ComparisonKey) -> ComparisonBatch {
         self.update(|pair, now| {
-            pair.follow.acted(now);
+            // Scrolling with a key is no reason to follow a change of address.
+            if key.presses || !key.moves {
+                pair.follow.acted(now);
+            }
             let gesture = Gesture {
                 at: Point::default(),
                 action: Action::Typed(Typed {
@@ -436,7 +491,7 @@ impl ComparisonInput {
         self.update(
             |pair, now| match (Point::from_ratio(x, y), action.action(dx, dy)) {
                 (Some(at), Some(action)) => {
-                    if action == Action::Release {
+                    if action == Action::Release && !pair.replay.swiping() {
                         pair.follow.acted(now);
                     }
                     pair.replay.input(now, index(pane), Gesture { at, action })
@@ -513,7 +568,7 @@ impl ComparisonInput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mellow_compare::{Area, Probe, Sample, Target};
+    use mellow_compare::{Area, Context, Probe, Purpose, Sample, Target};
     fn key(ticket: u32) -> ComparisonKey {
         ComparisonKey {
             ticket,
@@ -543,7 +598,7 @@ mod tests {
                     keys: [[5, 6]; 7],
                     within: point,
                     flags: Target::LABELLED | Target::ORDINARY,
-                    context: Some(mellow_compare::Context::default()),
+                    context: Some(Context::default()),
                     ..Target::default()
                 },
                 page: [1, s.pane as u32],
@@ -560,6 +615,96 @@ mod tests {
             input.usable(pane, true);
         }
         input
+    }
+
+    fn mirrored() -> ComparisonInput {
+        let input = pair();
+        let batch = input.set_mode(ComparisonMode::Mirror);
+        assert_eq!(batch.mode, ComparisonMode::Mirror);
+        input
+    }
+
+    /// Answer every question as if each page has just that control.
+    fn finish(input: &ComparisonInput, batch: ComparisonBatch) -> Vec<ComparisonStep> {
+        let mut queue = std::collections::VecDeque::from(batch.steps);
+        let mut done = Vec::new();
+        while let Some(step) = queue.pop_front() {
+            if step.action == ComparisonAction::Inspect {
+                queue.extend(input.answer(step.pane, answer(&step)).steps);
+            }
+            done.push(step);
+        }
+        done
+    }
+
+    #[test]
+    fn the_other_pane_only_moves_along_until_the_user_wants_more() {
+        use ComparisonAction as A;
+        let actions = [
+            A::Move,
+            A::Press,
+            A::Release,
+            A::Wheel,
+            A::Tab,
+            A::BackTab,
+            A::Left,
+            A::Right,
+            A::Up,
+            A::Down,
+            A::Home,
+            A::End,
+        ];
+        for mirror in [false, true] {
+            let input = if mirror { mirrored() } else { pair() };
+            let mut steps = Vec::new();
+            for action in actions {
+                steps.extend(finish(&input, input.gesture(1, action, 0.4, 0.6, 0, 40)));
+            }
+            let enter = ComparisonKey {
+                submits: true,
+                presses: true,
+                ..key(3)
+            };
+            for key in [key(2), enter] {
+                steps.extend(finish(&input, input.typed(1, key)));
+            }
+            steps.extend(finish(&input, input.sample_text(1, 0.4, 0.6)));
+            steps.extend(finish(
+                &input,
+                input.begin_swipe(1, 0.4, 0.6, 0.4, 0.3, false),
+            ));
+            steps.extend(finish(&input, input.gesture(1, A::Release, 0.4, 0.3, 0, 0)));
+            let mine = |step: &&ComparisonStep| step.pane == 0;
+            let acts = steps.iter().filter(mine).any(|step| {
+                !matches!(step.action, A::Inspect | A::Move | A::Wheel)
+                    || step.question.as_ref().is_some_and(|question| {
+                        let looks = matches!(
+                            Probe::parse(question).unwrap().purpose,
+                            Purpose::Hover
+                                | Purpose::ScrollX
+                                | Purpose::ScrollY
+                                | Purpose::AlignX
+                                | Purpose::AlignY
+                        );
+                        !looks
+                    })
+            });
+            assert_eq!(acts, mirror);
+            for action in [A::Press, A::Release] {
+                let leads = |step: &ComparisonStep| step.pane == 1 && step.action == action;
+                assert!(steps.iter().any(leads));
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_page_or_separate_use_goes_back_to_following() {
+        let input = mirrored();
+        assert_eq!(input.reopen(0).mode, ComparisonMode::Follow);
+        let input = mirrored();
+        assert_eq!(input.resume(0).mode, ComparisonMode::Mirror);
+        input.pause();
+        assert_eq!(input.resume(0).mode, ComparisonMode::Follow);
     }
 
     #[test]
@@ -600,7 +745,7 @@ mod tests {
 
     #[test]
     fn a_key_waits_for_the_leading_field_and_a_password_keeps_it() {
-        let input = pair();
+        let input = mirrored();
         let asked = input.typed(1, key(7));
         let sent = input.answer(1, answer(&asked.steps[0]));
         assert_eq!(
@@ -614,7 +759,9 @@ mod tests {
         assert_eq!((step.pane, step.ticket), (0, 7));
         assert_ne!(step.answer, 0);
         assert!(input.dropped(0, step.answer).steps.is_empty());
-        assert_eq!(input.tick().standings[0], ComparisonStanding::Missed);
+        let batch = input.tick();
+        assert_eq!(batch.standings[0], ComparisonStanding::LeftOut);
+        assert_eq!(batch.left_out, Some(ComparisonPause::Page));
         let asked = input.typed(1, key(8));
         let secret = answer(&asked.steps[0]).replace("\"flags\":272", "\"flags\":17");
         let kept = input.answer(1, secret);
@@ -624,7 +771,7 @@ mod tests {
 
     #[test]
     fn the_leading_pane_acts_first_and_the_other_at_its_own_point() {
-        let input = pair();
+        let input = mirrored();
         let source = input.gesture(1, ComparisonAction::Press, 0.4, 0.6, 0, 0);
         assert_eq!(source.steps[0].pane, 1);
         let reply = answer(&source.steps[0]);
@@ -653,7 +800,7 @@ mod tests {
 
     #[test]
     fn a_miss_is_marked_where_the_user_acted_until_the_view_changes() {
-        let input = pair();
+        let input = mirrored();
         let source = input.gesture(1, ComparisonAction::Press, 0.4, 0.6, 0, 0);
         let asked = input.answer(1, answer(&source.steps[0]));
         let q = Probe::parse(asked.steps[1].question.as_ref().unwrap()).unwrap();

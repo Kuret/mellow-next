@@ -205,6 +205,9 @@ internal class GestureTrial(
         progress(GestureStage.Load)
         awaitResult(0, "top", GestureIssue.Timeout)
         check(pair.leader == 0)
+        // The page is our own, and taps are what this checks.
+        pair.mirror()
+        pair.confirmMirror()
         progress(GestureStage.FirstTap)
         tap()
         awaitResult(1, "top", GestureIssue.Tap)

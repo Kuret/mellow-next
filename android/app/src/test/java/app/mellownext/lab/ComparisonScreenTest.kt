@@ -96,7 +96,7 @@ class ComparisonScreenTest {
                     compose.onNodeWithText("signed in to in that engine", substring = true).assertIsDisplayed()
                     compose.onNodeWithText("Lead with Gecko").performClick()
                     compose.runOnIdle { runBlocking { state.drain() } }
-                    compose.onNodeWithText("Linked input").assertIsDisplayed()
+                    compose.onNodeWithText("Following").assertIsDisplayed()
                     return state.comparing!!
                 }
                 val pair = openComparison()
@@ -115,9 +115,26 @@ class ComparisonScreenTest {
                 compose.onRoot().saveScreen(screen)
                 activity.windowFocusChanged(true)
                 rest(pair)
+                fun option(label: String, status: String) {
+                    if (compose.onAllNodesWithText(label).fetchSemanticsNodes().isEmpty())
+                        compose.onNodeWithText(status).performClick()
+                    compose.onNodeWithText(label).assertIsDisplayed().performClick()
+                }
+                val mirror = "Mirror clicks and typing"
+                option(mirror, "Following")
+                compose.onNodeWithText("there is no guarantee", substring = true).assertIsDisplayed()
+                compose.onNode(isDialog()).saveScreen("$screen-mirror")
+                compose.onNodeWithText("Cancel").performClick()
+                compose.onNodeWithText("Following").assertIsDisplayed()
+                option(mirror, "Following")
+                compose.onNode(hasText(mirror) and hasAnyAncestor(isDialog())).performClick()
+                compose.onNodeWithText("Mirroring").assertIsDisplayed()
+                compose.onAllNodesWithText("Mirror").assertCountEquals(2)
+                compose.onRoot().saveScreen("$screen-mirroring")
+                rest(pair)
                 val sample = "Insert “Café 42”"
                 if (compose.onAllNodesWithText(sample).fetchSemanticsNodes().isEmpty())
-                    compose.onNodeWithText("Linked input").performClick()
+                    compose.onNodeWithText("Mirroring").performClick()
                 compose.onNodeWithText(sample).assertIsEnabled().performClick()
                 compose
                     .onNodeWithText("Tap an empty text field in the Gecko pane.")
@@ -161,7 +178,7 @@ class ComparisonScreenTest {
                 assertTrue(minOf(target.width, target.height) >= 48f)
                 compose.onRoot().saveScreen("$screen-history-linked")
                 systemBack()
-                compose.onNodeWithText("Linked input").assertIsDisplayed()
+                compose.onNodeWithText("Mirroring").assertIsDisplayed()
                 compose.runOnIdle {
                     assertSame(pair, state.comparing)
                     assertEquals(listOf(false), gecko.travels)
@@ -203,7 +220,7 @@ class ComparisonScreenTest {
                     }
                     pair.link(1)
                 }
-                compose.onNodeWithText("Linked input").assertIsDisplayed()
+                compose.onNodeWithText("Following").assertIsDisplayed()
                 rest(pair)
                 compose
                     .onNodeWithContentDescription("Compare pixels")
@@ -254,6 +271,11 @@ class ComparisonScreenTest {
                     assertEquals(0, pair.leader)
                 }
                 compose.runOnIdle {
+                    pair.mirror()
+                    assertTrue(pair.mirrors)
+                }
+                rest(pair)
+                compose.runOnIdle {
                     mismatch = true
                     pair.gesture(0, ComparisonAction.PRESS, 0.32, 0.51)
                     pair.gesture(0, ComparisonAction.RELEASE, 0.32, 0.51)
@@ -261,28 +283,23 @@ class ComparisonScreenTest {
                 compose.onNodeWithText("Marked action").assertIsDisplayed()
                 compose.onNodeWithText("No match yet").assertIsDisplayed()
                 compose.onRoot().saveScreen("$screen-mismatch")
-                compose.onNodeWithText("Linked input").assertIsDisplayed()
-                fun option(label: String, status: String) {
-                    if (compose.onAllNodesWithText(label).fetchSemanticsNodes().isEmpty())
-                        compose.onNodeWithText(status).performClick()
-                    compose.onNodeWithText(label).assertIsDisplayed().performClick()
-                }
-                option("Use separately", "Linked input")
+                compose.onNodeWithText("Mirroring").assertIsDisplayed()
+                option("Use separately", "Mirroring")
                 compose.onNodeWithText("Marked action").assertDoesNotExist()
                 mismatch = false
-                compose.onNodeWithText("Independent").assertIsDisplayed()
+                compose.onNodeWithText("Separate").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Compare pixels").assertDoesNotExist()
                 compose.onNodeWithText("Gecko").assertIsNotEnabled()
                 compose.runOnIdle {
                     pair.pages[0].committed("https://lake.example/redirected", true)
                 }
                 compose.onRoot().saveScreen("$screen-diverged")
-                option("Return to start", "Independent")
+                option("Return to start", "Separate")
                 compose.onNodeWithText("Return to the starting page?").assertIsDisplayed()
                 compose.onNode(isDialog()).saveScreen("$screen-return")
                 compose.onNodeWithText("Cancel").performClick()
                 compose.runOnIdle { assertTrue(chromium.loads.isEmpty() && gecko.loads.isEmpty()) }
-                option("Return to start", "Independent")
+                option("Return to start", "Separate")
                 compose
                     .onNode(hasText("Return to start") and hasAnyAncestor(isDialog()))
                     .assertIsDisplayed()
@@ -315,14 +332,14 @@ class ComparisonScreenTest {
                     assertEquals(listOf(false), chromium.travels)
                     pair.pages[1].back = false
                 }
-                option("Link", "Independent")
+                option("Follow", "Separate")
                 compose.onNodeWithContentDescription("Close comparison").performClick()
                 compose.onNodeWithText("Cancel").performClick()
                 compose.runOnIdle { assertSame(pair, state.comparing) }
                 compose.onNodeWithContentDescription("Restart both").performClick()
                 compose.onNodeWithText("Restart").performClick()
                 compose.runOnIdle { runBlocking { state.drain() } }
-                compose.onNodeWithText("Linked input").assertIsDisplayed()
+                compose.onNodeWithText("Following").assertIsDisplayed()
                 val fresh = state.comparing!!
                 assertNotSame(pair, fresh)
                 assertEquals(0, fresh.leader)
@@ -342,13 +359,13 @@ class ComparisonScreenTest {
                     assertEquals(views[1 - dead], mounts.getValue(survivor).viewport)
                 }
                 compose
-                    .onNodeWithText(if (dead == fresh.leader) "Not loaded" else "Linked input")
+                    .onNodeWithText(if (dead == fresh.leader) "Not loaded" else "Following")
                     .assertIsDisplayed()
                 compose.onNodeWithText("Retry ${stopped.engine}").assertIsDisplayed()
                 compose.onRoot().saveScreen("$screen-retry")
                 compose.onNodeWithText("Retry ${stopped.engine}").performClick()
                 compose.runOnIdle { runBlocking { state.drain() } }
-                compose.onNodeWithText("Linked input").assertIsDisplayed()
+                compose.onNodeWithText("Following").assertIsDisplayed()
                 compose.runOnIdle {
                     assertSame(fresh, state.comparing)
                     assertSame(survivor, fresh.pages[1 - dead])
@@ -366,7 +383,7 @@ class ComparisonScreenTest {
                     runBlocking { state.drain() }
                     assertSame(replacement, fresh.pages[dead])
                 }
-                compose.onNodeWithText("Linked input").assertIsDisplayed()
+                compose.onNodeWithText("Following").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Close comparison").performClick()
                 compose.onNodeWithText("Discard").performClick()
                 compose.runOnIdle {
@@ -452,7 +469,7 @@ class ComparisonScreenTest {
                     .performClick()
                 compose.onNodeWithText("Lead with Gecko").performClick()
                 compose.runOnIdle { runBlocking { state.drain() } }
-                compose.onNodeWithText("Linked input").assertIsDisplayed()
+                compose.onNodeWithText("Following").assertIsDisplayed()
                 val pair = state.comparing!!
                 assertEquals(1, pair.leader)
                 val history = core.recent()
@@ -468,7 +485,7 @@ class ComparisonScreenTest {
                     val other = pair.pages[1 - leader]
                     route(leader, step)
                     compose.onNodeWithText("Catching up").assertIsDisplayed()
-                    compose.onNodeWithText("Linked input").assertIsDisplayed()
+                    compose.onNodeWithText("Following").assertIsDisplayed()
                     compose.runOnIdle {
                         pair.gesture(leader, ComparisonAction.PRESS, 0.3, 0.4)
                         pair.gesture(leader, ComparisonAction.RELEASE, 0.3, 0.4)

@@ -38,8 +38,10 @@ private fun MobileComparison.notice(): String? {
                 "${engines[it.pane]} can’t go back. Use the Back arrow in the other pane."
             }
         reason == ComparisonPause.SENSITIVE ->
-            "This button could sign you in, pay or confirm something. Choose Use separately and complete that step in each pane. Then choose Link."
-        reason != null -> "Input stopped. Choose Link to continue."
+            "This could sign you in, pay or confirm something, so no pane got it. Choose Use separately and do it in each pane."
+        reason != null -> "Input stopped. Choose Follow to continue."
+        leftOut != null ->
+            "${engines[1 - leader]} is left out. It ${leftOut.why()}. It gets no taps or keys until both panes open a new page, or until you choose Link again."
         keptPrivate -> "This field is private. What you type stays in the $lead pane."
         refusal != null ->
             "${engines[refusal!!.pane]} asked for a file, a permission, a dialog or a new window. A comparison doesn’t offer those."
@@ -47,12 +49,34 @@ private fun MobileComparison.notice(): String? {
     }
 }
 
+/** Why a pane is left out, after its name. */
+private fun ComparisonPause?.why() =
+    when (this) {
+        ComparisonPause.PAGE -> "was on another page"
+        ComparisonPause.FOCUS -> "can’t repeat that key"
+        ComparisonPause.SENSITIVE -> "doesn’t have what you typed in a private field"
+        ComparisonPause.TIMEOUT -> "didn’t answer in time"
+        ComparisonPause.DRAG -> "can’t tell where you dragged something"
+        else -> "doesn’t show the same thing around that control"
+    }
+
+private const val MIRROR = "Mirror clicks and typing"
+
 private fun MobileComparison.standing(pane: Int) =
     when {
         reason != null || pane == leader || pages[pane].failure != null -> null
         standings[pane] == ComparisonStanding.WAITING -> "Catching up"
         standings[pane] == ComparisonStanding.ELSEWHERE -> "Different page"
-        standings[pane] == ComparisonStanding.MISSED -> "Out of step"
+        standings[pane] == ComparisonStanding.MISSED -> "No match"
+        standings[pane] == ComparisonStanding.LEFT_OUT ->
+            when (leftOut) {
+                ComparisonPause.PAGE -> "Left out: other page"
+                ComparisonPause.FOCUS -> "Left out: missed a key"
+                ComparisonPause.SENSITIVE -> "Left out: private field"
+                ComparisonPause.TIMEOUT -> "Left out: no answer"
+                ComparisonPause.DRAG -> "Left out: missed a drag"
+                else -> "Left out: no match"
+            }
         else -> null
     }
 
@@ -92,14 +116,15 @@ internal fun ComparisonScreen(
             Row(controls, verticalAlignment = Alignment.CenterVertically) {
                 val status =
                     when {
-                        pair.separate -> "Independent"
-                        pair.reason != null -> "Input paused"
-                        usable -> "Linked input"
+                        pair.separate -> "Separate"
+                        pair.reason != null -> "Paused"
+                        usable && pair.mirrors -> "Mirroring"
+                        usable -> "Following"
                         pair.pages[pair.leader].failure != null -> "Not loaded"
                         else -> "Loading…"
                     }
                 BoxWithConstraints(Modifier.weight(1f)) {
-                    val needed = if (pair.reason != null && !pair.separate) 554.dp else 425.dp
+                    val needed = if (pair.reason != null && !pair.separate) 640.dp else 530.dp
                     if (maxWidth < needed * LocalDensity.current.fontScale) {
                         var choosing by remember(pair, pair.reason) { mutableStateOf(false) }
                         Row(
@@ -127,7 +152,15 @@ internal fun ComparisonScreen(
                             Glyph(R.drawable.ic_chevron_down, size = 16.dp, color = p.sub)
                         }
                         DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
-                            if (pair.reason == null)
+                            if (pair.leftOut != null)
+                                DropdownMenuItem(
+                                    text = { Text("Link again") },
+                                    onClick = {
+                                        choosing = false
+                                        pair.mirror()
+                                    },
+                                )
+                            if (pair.mirrors)
                                 DropdownMenuItem(
                                     text = { Text("Insert “Café 42”") },
                                     enabled = pair.canChooseField,
@@ -136,13 +169,22 @@ internal fun ComparisonScreen(
                                         pair.toggleField()
                                     },
                                 )
-                            if (pair.reason != null)
+                            if (pair.reason != null || pair.mirrors)
                                 DropdownMenuItem(
-                                    text = { Text("Link") },
-                                    enabled = usable,
+                                    text = { Text("Follow") },
+                                    enabled = pair.canChooseMode,
                                     onClick = {
                                         choosing = false
-                                        pair.link(pair.leader)
+                                        pair.follow()
+                                    },
+                                )
+                            if (!pair.mirrors)
+                                DropdownMenuItem(
+                                    text = { Text(MIRROR) },
+                                    enabled = pair.canChooseMode,
+                                    onClick = {
+                                        choosing = false
+                                        pair.mirror()
                                     },
                                 )
                             if (!pair.separate)
@@ -177,7 +219,11 @@ internal fun ComparisonScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (pair.reason == null)
+                            if (pair.leftOut != null)
+                                TextButton(onClick = pair::mirror) {
+                                    Text("Link again", fontSize = 13.sp)
+                                }
+                            else if (pair.mirrors)
                                 TextButton(
                                     onClick = pair::toggleField,
                                     enabled = pair.canChooseField,
@@ -188,9 +234,13 @@ internal fun ComparisonScreen(
                                 TextButton(onClick = pair::useSeparately) {
                                     Text("Use separately", fontSize = 13.sp)
                                 }
-                            if (pair.reason != null)
-                                TextButton(onClick = { pair.link(pair.leader) }, enabled = usable) {
-                                    Text("Link", fontSize = 13.sp)
+                            if (pair.reason != null || pair.mirrors)
+                                TextButton(onClick = pair::follow, enabled = pair.canChooseMode) {
+                                    Text("Follow", fontSize = 13.sp)
+                                }
+                            if (!pair.mirrors)
+                                TextButton(onClick = pair::mirror, enabled = pair.canChooseMode) {
+                                    Text(MIRROR, fontSize = 13.sp)
                                 }
                             if (pair.reason != null)
                                 TextButton(
@@ -261,7 +311,23 @@ internal fun ComparisonScreen(
     }
     val leaving = pair.leaving
     val returning = pair.returning
-    if (returning != null)
+    if (pair.askingToMirror)
+        AlertDialog(
+            onDismissRequest = { state.leaveComparison() },
+            title = { Text("$MIRROR?") },
+            text = {
+                Text(
+                    "Both panes repeat your taps and typing, on the accounts you’re signed in to in that engine. Before each tap, Mellow checks that the panes show the same thing, and leaves a pane out when they differ. It can miss a difference, so there is no guarantee. Use this only where a wrong tap is harmless."
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = working, onClick = pair::confirmMirror) { Text(MIRROR) }
+            },
+            dismissButton = {
+                TextButton(onClick = { state.leaveComparison() }) { Text("Cancel") }
+            },
+        )
+    else if (returning != null)
         AlertDialog(
             onDismissRequest = { state.leaveComparison() },
             title = { Text("Return to the starting page?") },
@@ -428,11 +494,15 @@ private fun ComparisonPane(
                     )
             }
             if (driving) Text("Lead", fontSize = 12.sp, color = accent)
+            if (pair.mirrors && pair.standings[i] != ComparisonStanding.LEFT_OUT)
+                Text("Mirror", fontSize = 12.sp, color = p.accent)
             Column(Modifier.weight(1f)) {
                 Text(
                     when {
                         marker != null && lead -> "Marked action"
-                        marker != null && standing != null && !pair.separate -> "No match yet"
+                        marker != null &&
+                            pair.standings[i] == ComparisonStanding.WAITING &&
+                            !pair.separate -> "No match yet"
                         else -> standing ?: page.host
                     },
                     modifier =

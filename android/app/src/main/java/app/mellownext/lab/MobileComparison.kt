@@ -59,6 +59,22 @@ internal class MobileComparison(
     var standings by mutableStateOf(List(2) { ComparisonStanding.WAITING })
         private set
 
+    /** What the other pane does. Nothing but the user turns on mirroring. */
+    var mode by mutableStateOf(ComparisonMode.FOLLOW)
+        private set
+
+    val mirrors
+        get() = reason == null && mode == ComparisonMode.MIRROR
+
+    /** Why the other pane gets no more clicks and keys. */
+    var leftOut by mutableStateOf<ComparisonPause?>(null)
+        private set
+
+    /** The user has read what mirroring does, in this comparison. */
+    private var agreed = false
+    var askingToMirror by mutableStateOf(false)
+        private set
+
     /** What was typed stayed in the leading pane. */
     var keptPrivate by mutableStateOf(false)
         private set
@@ -220,7 +236,7 @@ internal class MobileComparison(
                 pages.none { it.edited || it.loading || it.localResult }
 
     val canChooseField
-        get() = idle && reason == null && inspection == null
+        get() = idle && mirrors && inspection == null
 
     fun toggleField() {
         if (fieldChoice != null) fieldChoice = null else if (canChooseField) fieldChoice = Any()
@@ -281,6 +297,39 @@ internal class MobileComparison(
         channel(i).cancel()
         outputs[i]?.cancel()
         apply(input.invalidate(i, true))
+    }
+
+    /** Only follow from now on. Links the panes again if they were used separately. */
+    fun follow() = choose(ComparisonMode.FOLLOW)
+
+    /** Asks the first time. Choosing it again takes back a pane that was left out. */
+    fun mirror() {
+        if (agreed) choose(ComparisonMode.MIRROR)
+        else if (canChooseMode) {
+            outputs.forEach { it?.cancel() }
+            confirming = true
+            askingToMirror = true
+        }
+    }
+
+    fun confirmMirror() {
+        if (!askingToMirror) return
+        askingToMirror = false
+        confirming = false
+        agreed = true
+        choose(ComparisonMode.MIRROR)
+    }
+
+    val canChooseMode
+        get() = !closed && !confirming && inspection == null && (reason == null || usable(leader))
+
+    private fun choose(next: ComparisonMode) {
+        if (!canChooseMode) return
+        if (reason != null) link(leader)
+        if (reason != null) return
+        fieldChoice = null
+        pulse()
+        apply(input.setMode(next))
     }
 
     fun useSeparately() {
@@ -366,7 +415,7 @@ internal class MobileComparison(
     }
 
     private fun move(step: Departure) {
-        input.acted()
+        input.travelled()
         step.panes.forEach { pages[it].travel(step.forward) }
     }
 
@@ -525,6 +574,8 @@ internal class MobileComparison(
         leader = batch.leader
         mismatchPoint = batch.mismatchPoint
         standings = batch.standings
+        mode = batch.mode
+        leftOut = batch.leftOut
         keptPrivate = batch.keptPrivate
         if (batch.reason != ComparisonPause.PAUSED) used = null
         if (batch.reason == null) historyNote = null
@@ -618,6 +669,7 @@ internal class MobileComparison(
             return false
         }
         if (confirming) {
+            askingToMirror = false
             leaving = null
             returning = null
             confirming = false
@@ -632,7 +684,7 @@ internal class MobileComparison(
 
     fun hide() {
         if (closed) return
-        if (leaving != null || returning != null) requestClose()
+        if (leaving != null || returning != null || askingToMirror) requestClose()
         stopInspection()
         fieldChoice = null
         if (reason == null) abandon(leader)
