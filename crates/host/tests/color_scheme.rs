@@ -108,7 +108,9 @@ impl Page {
     }
 
     fn wait_title(&mut self, expected: &str) -> Result<()> {
-        let end = Instant::now() + Duration::from_secs(9);
+        // A Windows helper can need 12 seconds to start. See web.rs.
+        let starting = cfg!(windows) && self.title.is_empty();
+        let end = Instant::now() + Duration::from_secs(if starting { 21 } else { 9 });
         while self.title != expected {
             self.poll()?;
             ensure!(
