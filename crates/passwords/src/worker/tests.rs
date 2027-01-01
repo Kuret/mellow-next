@@ -203,7 +203,7 @@ fn isolated_worker() {
     let mut other = Worker::default();
     assert_eq!(
         other.send(session.clone(), "", id, open(SITE)),
-        Err(Error::Unavailable)
+        Err(Error::Busy)
     );
     session.lock().unwrap();
     assert!(matches!(worker.try_recv(),Some((s,Err(Error::Stale))) if s==seq));

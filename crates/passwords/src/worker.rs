@@ -70,7 +70,7 @@ impl Permit {
     fn take() -> Result<Self, Error> {
         BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map(|_| Self)
-            .map_err(|_| Error::Unavailable)
+            .map_err(|_| Error::Busy)
     }
 }
 impl Drop for Permit {

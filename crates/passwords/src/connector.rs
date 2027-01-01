@@ -16,6 +16,8 @@ pub enum Error {
     Io,
     #[serde(skip)]
     Protocol,
+    #[serde(skip)]
+    Busy,
     Unavailable,
     Denied,
     Locked,
