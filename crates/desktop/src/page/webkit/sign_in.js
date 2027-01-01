@@ -6,7 +6,8 @@ const prior = Object.getOwnPropertyDescriptor(globalThis, key)?.value;
 prior?.stop();
 const doc = document;
 const root = doc.documentElement;
-if (!verifyFrame && globalThis[Symbol.for("app.mellownext.document")] !== doc) return "Unsafe";
+const marker = globalThis[Symbol.for("app.mellownext.document")];
+if (!verifyFrame && marker?.document !== doc) return "Unsafe";
 if (self !== top || !isSecureContext || self.origin !== origin || location.origin !== origin ||
     !globalThis.navigation?.currentEntry || navigation.transition) return "Unsafe";
 const entry = navigation.currentEntry;
@@ -49,6 +50,8 @@ function fill(ticket, values) {
     if (!active || active.ticket !== ticket) return "Refused";
     const guard = () => choice === active && Date.now() < active.deadline &&
         performance.now() < active.until && current();
+    // A site may select a username or code from inside an input listener.
+    if (!verifyFrame) marker.privateFields = true;
     try { return api.fill(active.target, values, guard); }
     catch { return "Partial"; }
     finally { cancel(); }

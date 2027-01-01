@@ -106,3 +106,15 @@ test("the verified session and ticket must both match and are single-use", async
     assert.equal(f.fill(), "Refused");
     assert.deepEqual(f.counts(), [1, 1]);
 });
+
+test("GTK marks form selections private before dispatch and through dismissal", async () => {
+    const f = fixture();
+    const marker = Symbol.for("app.mellownext.document");
+    f.world[marker] = { document: f.document, privateFields: false };
+    await f.watch(false);
+    assert.equal(f.prepare(), "Prepared");
+    assert.equal(f.world[marker].privateFields, false);
+    assert.equal(f.fill(), "Filled");
+    f.send("stop");
+    assert.equal(f.world[marker].privateFields, true);
+});

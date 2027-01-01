@@ -1,19 +1,17 @@
-//! One isolated main-frame session per view. No message handler is registered
-//! on GTK: WebKitGTK doesn't identify a script message's sending frame.
-//! The sole report path is the result of our own main-frame invocation.
+//! One isolated main-frame session per view. GTK does not identify a script
+//! message's sending frame, so form reports can only arrive as results of
+//! our own main-frame invocations.
 #[path = "../../../crates/desktop/src/page/webkit/sign_in.rs"]
 mod sign_in;
 use crate::Output;
 use mellow_surface::{Packet, forms::Command};
-use sign_in::{Call, Proof, Session, WORLD};
+pub use sign_in::WORLD;
+use sign_in::{Call, Proof, Session};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-use webkit6::{
-    LoadEvent, UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime,
-    WebView, gio, glib, prelude::*,
-};
+use webkit6::{LoadEvent, WebView, gio, glib, prelude::*};
 
 pub struct Forms {
     out: Output,
@@ -23,17 +21,7 @@ pub struct Forms {
 }
 
 impl Forms {
-    pub fn install(web: &WebView, manager: &UserContentManager, out: Output) -> Rc<Self> {
-        // Keep the named world alive between calls. This binds only the
-        // top document and performs no scan until the shell starts Watch.
-        manager.add_script(&UserScript::for_world(
-            r#"Object.defineProperty(globalThis, Symbol.for("app.mellownext.document"), {value: document});"#,
-            UserContentInjectedFrames::TopFrame,
-            UserScriptInjectionTime::Start,
-            WORLD,
-            &[],
-            &[],
-        ));
+    pub fn install(web: &WebView, out: Output) -> Rc<Self> {
         let this = Rc::new(Self {
             out,
             stamp: Cell::new(0),

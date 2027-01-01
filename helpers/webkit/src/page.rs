@@ -49,10 +49,16 @@ const EDITED: &str = r#"
 
 const SELECTION: &str = r#"
 (() => {
+    // This top-frame script also keeps the isolated world alive between
+    // calls. A document restored from page cache retains its privacy mark.
+    const marker = {document, privateFields: false};
+    Object.defineProperty(globalThis, Symbol.for("app.mellownext.document"), {value: marker});
     let last = "", queued = false;
     function selected() {
-        const node = document.activeElement;
+        let node = document.activeElement;
+        while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
         if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+            if (marker.privateFields && node instanceof HTMLInputElement) return "";
             if (node.type === "password" || /password|one-time-code|cc-/i.test(node.autocomplete)) return "";
             return node.value.slice(node.selectionStart, node.selectionEnd);
         }
@@ -194,14 +200,14 @@ impl Page {
             ));
         });
         ensure!(
-            manager.register_script_message_handler("selection", Some(WORLD)),
+            manager.register_script_message_handler("selection", Some(crate::forms::WORLD)),
             "WebKit could not track selected text."
         );
         manager.add_script(&UserScript::for_world(
             SELECTION,
             UserContentInjectedFrames::TopFrame,
             UserScriptInjectionTime::Start,
-            WORLD,
+            crate::forms::WORLD,
             &[],
             &[],
         ));
@@ -226,7 +232,7 @@ impl Page {
             web.network_session().as_ref() == Some(session),
             "WebKit did not attach the assigned session."
         );
-        let forms = crate::forms::Forms::install(&web, &manager, out);
+        let forms = crate::forms::Forms::install(&web, out);
         let navigation = policy::install(&web, &manager, out, filtering.clone(), files)?;
         let edits = navigation.clone();
         manager.connect_script_message_received(Some("edited"), move |_, _| {
