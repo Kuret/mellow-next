@@ -134,17 +134,17 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
     let frames = writer.frames.clone();
     let (post, commands) = pump.channel();
     thread::spawn(move || {
-        let mut reader = BufReader::new(io::stdin().lock());
-        while let Ok(message) = ProfileCommand::read(&mut reader) {
+        let mut reader = mellow_surface::forms::Reader::new(io::stdin().lock());
+        while let Ok(message) = Incoming::read(&mut reader, ProfileCommand::read) {
             // Receipt processing never waits on the UI message pump.
             #[cfg(target_os = "windows")]
-            if let ProfileCommand::Received(through) = message {
+            if let Ordinary(ProfileCommand::Received(through)) = message {
                 if !frames.lock().unwrap().acknowledge(through) {
                     break;
                 }
                 continue;
             }
-            let done = message == ProfileCommand::Shutdown;
+            let done = matches!(message, Ordinary(ProfileCommand::Shutdown));
             if !post(message) || done {
                 break;
             }
@@ -169,7 +169,18 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
                 true
             }
         });
-        match pump.wait(&commands, turn) {
+        let ordinary = match pump.wait(&commands, turn) {
+            Ok(Incoming::Forms(Some(id), command)) => {
+                if let Some(view) = views.get_mut(&id) {
+                    view.form(command);
+                }
+                continue;
+            }
+            Ok(Incoming::Forms(None, _)) => break,
+            Ok(Ordinary(command)) => Ok(command),
+            Err(error) => Err(error),
+        };
+        match ordinary {
             Ok(ProfileCommand::DropSpace(space)) => {
                 gate.forget(space);
                 for view in views.values_mut().filter(|v| v.space == Some(space)) {

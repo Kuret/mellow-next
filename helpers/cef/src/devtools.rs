@@ -53,10 +53,14 @@ wrap_task! {
 /// A session for each frame in another renderer process, with that frame.
 pub(super) type Sessions = Arc<Mutex<BTreeMap<String, String>>>;
 
+pub(super) fn next_id() -> i32 {
+    static LAST: AtomicI32 = AtomicI32::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+}
+
 // Empty for the page itself, or a session for one of its remote frames.
 pub(super) fn call(host: &BrowserHost, session: &str, method: &str, params: Value) -> i32 {
-    static LAST: AtomicI32 = AtomicI32::new(0);
-    let id = LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    let id = next_id();
     let mut message = json!({"id": id, "method": method, "params": params});
     if !session.is_empty() {
         message["sessionId"] = session.into();

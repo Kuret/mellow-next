@@ -634,6 +634,7 @@ wrap_dev_tools_message_observer! {
         fn on_dev_tools_message(&self,browser:Option<&mut Browser>,message:Option<&[u8]>)->i32{
             let _guard=Observing::new();
             if let Some(browser)=browser && let Some(host)=browser.host() && let Some(Ok(m))=message.map(serde_json::from_slice::<Value>){
+                self.state.forms.lock().unwrap().message(&self.state,&host,&m);
                 VIEWS.with_borrow_mut(|views|{
                     if let Some(installer)=views.get_mut(&browser.identifier()){
                         installer.message(&host,&self.state,&m);

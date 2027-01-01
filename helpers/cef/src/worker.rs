@@ -2,12 +2,12 @@
 //! Probe sessions are origin-pinned. A web session has a separate launch path.
 use anyhow::{Context, Result, ensure};
 use cef::*;
+use mellow_surface::Incoming::{self, Ordinary};
 use mellow_surface::{
     Control, Frame as Pixels, Input, Size as Viewport, WebAction, WebEvent, web_resource, web_url,
 };
 use std::{
-    env,
-    io::{self, BufReader},
+    env, io,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -42,6 +42,8 @@ mod edits;
 mod files;
 #[path = "filter.rs"]
 mod filter;
+#[path = "forms.rs"]
+mod forms;
 #[cfg(target_os = "linux")]
 #[path = "graphics.rs"]
 mod graphics;
@@ -91,6 +93,7 @@ struct State {
     web: bool,
     ime: Mutex<composition::Ime>,
     field: Mutex<sign_in::Field>,
+    forms: Mutex<forms::Session>,
     reader: Mutex<accessibility::Tree>,
     navigation: Mutex<navigation::Navigation>,
     tools: Option<inspector::Instance>,
@@ -117,6 +120,7 @@ impl State {
             web,
             ime: Mutex::default(),
             field: Mutex::default(),
+            forms: Mutex::default(),
             reader: Mutex::default(),
             navigation: Mutex::default(),
             tools: None,
@@ -466,6 +470,7 @@ wrap_request_handler! {
                 self.state.cancel_capture();
                 let get = CefString::from(&request.method()).to_string() == "GET"
                     && request.post_data().is_none();
+                self.state.forms.lock().unwrap().leaving();
                 self.state.navigation.lock().unwrap().request(url, get, redirect != 0, request.transition_type());
             }
             0
@@ -535,6 +540,7 @@ wrap_load_handler! {
                 self.state.cancel_capture();
                 self.state.ime.lock().unwrap().abandon();
                 self.state.focus_field(false);
+                self.state.forms.lock().unwrap().leaving();
                 self.state.navigation.lock().unwrap().load_start(transition_type);
             }
         }
@@ -745,22 +751,25 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
     let (post, commands) = pump.channel();
     let output = output::Writer::start().open(None);
     thread::spawn(move || {
-        let mut reader = BufReader::new(io::stdin().lock());
-        while let Ok(message) = Control::read(&mut reader) {
-            let done = message == Control::Close;
+        let mut reader = mellow_surface::forms::Reader::new(io::stdin().lock());
+        while let Ok(message) = Incoming::read(&mut reader, Control::read) {
+            let done = matches!(message, Ordinary(Control::Close));
             if !post(message) || done {
                 break;
             }
         }
     });
-    let Control::Input(Input::Resize(size)) = commands.recv_timeout(Duration::from_secs(8))? else {
+    let Ordinary(Control::Input(Input::Resize(size))) =
+        commands.recv_timeout(Duration::from_secs(8))?
+    else {
         anyhow::bail!("The first command must set the viewport.")
     };
     let web = probe.is_none();
     let mut gate = rules::Gate::default();
     let once = web && env::var("MELLOW_UNFILTERED_ONCE").as_deref() == Ok("1");
     let policy = if web && !once {
-        let Ok(Control::Rules(update)) = commands.recv_timeout(Duration::from_secs(8)) else {
+        let Ok(Ordinary(Control::Rules(update))) = commands.recv_timeout(Duration::from_secs(8))
+        else {
             return Err(rules::Unusable.into());
         };
         Some(gate.update(update)?)
@@ -770,7 +779,8 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
     let page = if let Some(page) = probe {
         page
     } else {
-        let Control::Web(WebAction::Load(url)) = commands.recv_timeout(Duration::from_secs(8))?
+        let Ordinary(Control::Web(WebAction::Load(url))) =
+            commands.recv_timeout(Duration::from_secs(8))?
         else {
             anyhow::bail!("The web session needs a starting address.")
         };
@@ -787,9 +797,13 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
         }
         view.tick();
         match pump.wait(&commands, turn) {
-            Ok(Control::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Ok(Control::Rules(update)) if web && !once => view.state.install(gate.update(update)?),
-            Ok(command) => view.dispatch(command),
+            Ok(Ordinary(Control::Close)) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(Ordinary(Control::Rules(update))) if web && !once => {
+                view.state.install(gate.update(update)?)
+            }
+            Ok(Ordinary(command)) => view.dispatch(command),
+            Ok(Incoming::Forms(None, command)) => view.form(command),
+            Ok(Incoming::Forms(Some(_), _)) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }

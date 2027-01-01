@@ -12,11 +12,12 @@ use std::{
 struct Pending {
     image: Option<Surface>,
     events: VecDeque<WebEvent>,
+    forms: VecDeque<mellow_surface::forms::Event>,
     closed: bool,
 }
 impl Pending {
     fn empty(&self) -> bool {
-        self.events.is_empty() && self.image.is_none()
+        self.events.is_empty() && self.forms.is_empty() && self.image.is_none()
     }
 }
 
@@ -139,7 +140,11 @@ pub(super) struct Output {
 impl Output {
     fn next(self: &Arc<Self>) -> anyhow::Result<Option<Packet>> {
         let mut pending = self.pending.lock().unwrap();
-        let event = pending.events.pop_front();
+        let event = pending
+            .events
+            .pop_front()
+            .map(Packet::Event)
+            .or_else(|| pending.forms.pop_front().map(Packet::Forms));
         let image = if event.is_none() {
             pending.image.take()
         } else {
@@ -151,7 +156,7 @@ impl Output {
         // Never hold the callback lock during a potentially blocking send.
         drop(pending);
         if let Some(event) = event {
-            return Ok(Some(Packet::Event(event)));
+            return Ok(Some(event));
         }
         Ok(match image {
             None => None,
@@ -193,6 +198,17 @@ impl Output {
         }
         let idle = pending.empty();
         pending.image = Some(image);
+        if idle {
+            let _ = self.ready.send(Ready::Data(self.clone()));
+        }
+    }
+    pub fn form(self: &Arc<Self>, event: mellow_surface::forms::Event) {
+        let mut pending = self.pending.lock().unwrap();
+        if pending.closed || pending.forms.len() >= 32 || !event.valid() {
+            return;
+        }
+        let idle = pending.empty();
+        pending.forms.push_back(event);
         if idle {
             let _ = self.ready.send(Ready::Data(self.clone()));
         }

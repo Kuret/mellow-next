@@ -46,6 +46,11 @@ impl State {
         }
     }
 
+    pub(super) fn sign_in_focus(&self, browser: &Browser) -> Option<NonZeroU32> {
+        let id = self.field.lock().unwrap().current?;
+        self.accepts_field(id, browser).then_some(id)
+    }
+
     pub(super) fn accepts_field(&self, field: NonZeroU32, browser: &Browser) -> bool {
         self.web
             && self.tools.is_none()

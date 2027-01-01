@@ -175,6 +175,12 @@ impl View {
         self.state.expire_capture();
         self.state.send_accessibility();
         self.tools.tick(&self.host, &self.state);
+        self.state.forms.lock().unwrap().tick(
+            &self.state,
+            &self.browser,
+            &self.host,
+            self.hidden || self.tools.active(),
+        );
         self.scheme.tick(&self.host, self.tools.active());
     }
 
@@ -218,6 +224,19 @@ impl View {
         }
     }
 
+    pub fn form(&mut self, command: mellow_surface::forms::Command) {
+        if self.closing || self.closed() || !self.state.web || self.state.once {
+            return;
+        }
+        forms::dispatch(
+            &self.state,
+            &self.browser,
+            &self.host,
+            self.hidden || self.tools.active(),
+            command,
+        );
+    }
+
     pub fn dispatch(&mut self, command: Control) {
         if self.closing || self.closed() {
             return;
@@ -252,6 +271,20 @@ impl View {
     fn apply(&mut self, command: Control) {
         if self.closing || self.closed() {
             return;
+        }
+        if matches!(
+            command,
+            Control::Freeze(true)
+                | Control::Inspector(..)
+                | Control::Web(
+                    WebAction::Focus(false)
+                        | WebAction::Back
+                        | WebAction::Forward
+                        | WebAction::Load(_)
+                        | WebAction::Reload { .. }
+                )
+        ) {
+            self.state.forms.lock().unwrap().stop(&self.host);
         }
         let Self {
             ref state,
