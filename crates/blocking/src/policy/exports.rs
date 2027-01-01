@@ -1,7 +1,7 @@
 use super::*;
 use adblock::{
     content_blocking::{CbRuleEquivalent, CbType},
-    filters::network::NetworkFilterMask,
+    filters::network::{FilterPart, NetworkFilterMask},
     lists::parse_filters,
 };
 use files::{check_limits, push};
@@ -11,6 +11,9 @@ use sha2::{Digest, Sha256};
 
 const MAX_LISTS: usize = 32;
 const MAX_ENTRIES: usize = 40_000;
+// ABP separators exclude letters, digits, underscore, dot, percent and dash.
+// WebKit's URL filters do not support alternation.
+const SEPARATOR: &str = "[^a-zA-Z0-9_.%-]";
 
 fn built_in(name: &str) -> bool {
     matches!(
@@ -166,21 +169,57 @@ impl Layer {
                 continue;
             }
             let important = filter.mask.contains(NetworkFilterMask::IS_IMPORTANT);
+            // adblock 0.14 folds ||host^ into an empty pattern with a
+            // hostname. Its converter drops that boundary and any final ^
+            // in a path, and treats internal separators as literal carets.
+            let host_boundary = filter.hostname.is_some()
+                && matches!(filter.filter, FilterPart::Empty)
+                && filter
+                    .raw_line
+                    .as_deref()
+                    .is_some_and(|s| s.split('$').next().is_some_and(|p| p.ends_with('^')));
+            let trailing = matches!(&filter.filter, FilterPart::Simple(s) if s.ends_with('^'));
+            let anchored = filter.mask.contains(NetworkFilterMask::IS_RIGHT_ANCHOR);
             let Ok(converted) = CbRuleEquivalent::try_from(filter) else {
                 continue;
             };
-            for rule in converted {
+            for mut rule in converted {
                 let group = match rule.action.typ {
                     CbType::Block if important => &mut layer.important,
                     CbType::Block => &mut layer.blocks,
                     CbType::IgnorePreviousRules => &mut layer.exceptions,
                     _ => continue,
                 };
+                let url = &mut rule.trigger.url_filter;
+                if url.contains(r"\^") {
+                    *url = url.replace(r"\^", SEPARATOR);
+                }
+                // A serialized HTTP(S) or WS(S) URL always has a slash or
+                // port after the host. A path may also end at the separator.
+                let end = if trailing {
+                    if anchored {
+                        url.pop(); // Restore the explicit | after the separator.
+                    }
+                    Some(format!("{url}$"))
+                } else {
+                    None
+                };
+                if host_boundary || trailing {
+                    url.push_str(SEPARATOR);
+                    if trailing && anchored {
+                        url.push('$');
+                    }
+                }
                 let mut value = serde_json::to_value(rule).map_err(|_| CompileError::Conversion)?;
                 if let Some(Value::Array(types)) = value["trigger"].get_mut("resource-type") {
                     types.sort_unstable_by(|a, b| a.as_str().cmp(&b.as_str()));
                 }
                 group.push(serde_json::to_string(&value).map_err(|_| CompileError::Conversion)?);
+                if let Some(end) = end {
+                    value["trigger"]["url-filter"] = Value::String(end);
+                    group
+                        .push(serde_json::to_string(&value).map_err(|_| CompileError::Conversion)?);
+                }
             }
         }
         Ok(layer)

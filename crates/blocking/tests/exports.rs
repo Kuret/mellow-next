@@ -142,3 +142,35 @@ fn webkit_owner_overrides_still_win_over_a_list() {
         assert_eq!(last["action"]["type"], expected);
     }
 }
+
+fn triggers(text: &str) -> Vec<Value> {
+    let list = webkit_lists(WEBKIT, &[], text).unwrap().pop().unwrap();
+    let mut entries: Vec<Value> = serde_json::from_str(&list.json).unwrap();
+    entries.pop(); // The final top-frame exception.
+    entries
+}
+
+#[test]
+fn webkit_preserves_separators_in_blocks_and_exceptions() {
+    let entries = triggers("||t.co^$image\n@@||new.local^\n||ads.localhost^*/a.js|\n/n.js^");
+    let patterns: Vec<_> = entries
+        .iter()
+        .map(|r| r["trigger"]["url-filter"].as_str().unwrap())
+        .collect();
+    let host = r"^[^:]+:(//)?([^/]+\.)?";
+    let sep = "[^a-zA-Z0-9_.%-]";
+    assert_eq!(
+        patterns,
+        [
+            format!(r"{host}t\.co{sep}"),
+            format!(r"{host}ads\.localhost{sep}.*/a\.js$"),
+            format!(r"/n\.js{sep}"),
+            r"/n\.js$".to_owned(),
+            format!(r"{host}new\.local{sep}"),
+        ]
+    );
+    assert_eq!(
+        entries.last().unwrap()["action"]["type"],
+        "ignore-previous-rules"
+    );
+}

@@ -16,7 +16,7 @@ pub use library::Library;
 
 /// File layout, adblock version and the 64-bit FxHasher reference result.
 /// Invalidate the local cache when any of these change.
-pub const FORMAT: &str = "Mellow-3/adblock-0.14.0/fx64-df217d0c52c702ce";
+pub const FORMAT: &str = "Mellow-4/adblock-0.14.0/fx64-df217d0c52c702ce";
 const LIST_LIMIT: usize = 16 * 1024 * 1024;
 pub use mellow_address::filtering::{Kind, Overlay, SiteRule};
 use std::{collections::BTreeMap, sync::Arc};
