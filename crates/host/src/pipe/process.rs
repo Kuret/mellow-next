@@ -54,6 +54,11 @@ impl Process {
 
     #[cfg(windows)]
     pub(super) fn spawn(command: &mut Command) -> io::Result<Self> {
+        Self::spawn_windows(command, 0)
+    }
+
+    #[cfg(windows)]
+    fn spawn_windows(command: &mut Command, flags: u32) -> io::Result<Self> {
         use std::os::windows::{
             io::{AsRawHandle, FromRawHandle},
             process::{ChildExt, CommandExt},
@@ -93,7 +98,7 @@ impl Process {
         // Attach before the first instruction, including the CEF bootstrap
         // or Firefox launcher. Drop also cleans up a failed assignment.
         let process = Self {
-            child: command.creation_flags(CREATE_SUSPENDED).spawn()?,
+            child: command.creation_flags(CREATE_SUSPENDED | flags).spawn()?,
             _job: job,
         };
         // SAFETY: all borrowed handles stay live through both calls.
@@ -197,6 +202,74 @@ impl Drop for Process {
     }
 }
 
+/// Owned by the account supervisor, independent of the blocking SDK worker.
+/// On Linux the launching thread must live for the lifetime of the account.
+pub struct PasswordProcess(Option<Process>);
+
+impl PasswordProcess {
+    pub fn start(
+        binary: &std::path::Path,
+    ) -> anyhow::Result<(Self, std::process::ChildStdout, std::process::ChildStdin)> {
+        use std::process::Stdio;
+        anyhow::ensure!(binary.is_absolute(), "Invalid helper path.");
+        let mut command = Command::new(binary);
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .env_clear();
+        #[cfg(target_os = "linux")]
+        let keys = ["HOME", "XDG_RUNTIME_DIR"];
+        #[cfg(all(unix, not(target_os = "linux")))]
+        let keys = ["HOME", "TMPDIR"];
+        #[cfg(windows)]
+        let keys = [
+            "SystemRoot",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "TEMP",
+            "TMP",
+        ];
+        for key in keys {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+        #[cfg(unix)]
+        let mut process = {
+            use rustix::process::{Resource, Rlimit, setrlimit};
+            use std::os::unix::process::CommandExt;
+            // SAFETY: Only setrlimit and errno conversion before exec.
+            unsafe {
+                command.pre_exec(|| {
+                    setrlimit(
+                        Resource::Core,
+                        Rlimit {
+                            current: Some(0),
+                            maximum: Some(0),
+                        },
+                    )?;
+                    Ok(())
+                });
+            }
+            Process::spawn(&mut command)?
+        };
+        #[cfg(windows)]
+        let mut process = Process::spawn_windows(
+            &mut command,
+            windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+        )?;
+        let reader = process.child.stdout.take().unwrap();
+        let writer = process.child.stdin.take().unwrap();
+        Ok((Self(Some(process)), reader, writer))
+    }
+
+    pub fn terminate(&mut self) {
+        self.0.take();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +280,23 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
+
+    #[cfg(unix)]
+    #[test]
+    fn private_account_process_terminates_while_its_writer_is_still_open() -> anyhow::Result<()> {
+        use std::path::Path;
+        assert!(PasswordProcess::start(Path::new("cat")).is_err());
+        let (mut helper, reader, mut writer) = PasswordProcess::start(Path::new("/bin/cat"))?;
+        let mut reader = BufReader::new(reader);
+        writeln!(writer, "hello")?;
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        assert_eq!(line, "hello\n");
+        helper.terminate();
+        helper.terminate();
+        assert_eq!(reader.read_line(&mut line)?, 0);
+        Ok(())
+    }
 
     #[cfg(windows)]
     #[test]
