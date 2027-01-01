@@ -37,7 +37,9 @@ async function installBlocker() {
   const channel = extension.mellow;
   if (!channel) throw Error("background");
   const views = new Map();
-  let generation;
+  const generations = new Map(),
+    retired = new Set();
+  const valid = (key) => Number.isInteger(key) && key > 0 && key <= 0xffffffff;
   channel.disconnect = () => {
     if (!closed && !Services.startup.shuttingDown) unusable();
   };
@@ -53,27 +55,55 @@ async function installBlocker() {
     views.get(tabId)?.receive(data);
   };
   return {
-    async rules(update) {
+    installed: (space) => generations.has(space),
+    async drop(space, retire) {
+      if (!valid(space)) throw Error("space");
+      if (retire) retired.add(space);
+      generations.delete(space);
+      await channel.send({ type: "forget", space });
+    },
+    async rules(update, space) {
+      // MAX_SPACE_KEYS plus the unkeyed startup policy.
+      if (
+        space !== undefined &&
+        (!valid(space) ||
+          retired.has(space) ||
+          (!generations.has(space) && generations.size >= 257))
+      )
+        throw Error("space");
       if (
         !Number.isSafeInteger(update.generation) ||
         update.generation < 0 ||
         !/^[0-9a-f]{64}$/.test(update.base)
       )
         throw Error("rules");
-      const result = await channel.send({ ...update, type: "rules", measure });
+      if (generations.get(space) >= update.generation) return;
+      const result = await channel.send({
+        ...update,
+        type: "rules",
+        measure,
+        space,
+      });
       if (!result) throw Error("policy");
-      generation = update.generation;
+      generations.set(space, update.generation);
       if (measure) dump("Mellow policy " + JSON.stringify(result) + "\n");
-      for (const view of views.values()) view.applied(generation);
+      for (const view of views.values())
+        if (view.space === space) view.applied(update.generation);
     },
-    bind(win, host, emit, filtering) {
+    bind(win, host, emit, filtering, space) {
       const tabId = extension.tabManager.getWrapper(
         win.gBrowser.getTabForBrowser(host),
       ).id;
       let committed = null,
         early = [];
+      let acknowledged;
       const view = {
-        applied: (value) => emit({ RulesApplied: value }),
+        space,
+        applied(value) {
+          if (value === undefined || value === acknowledged) return;
+          acknowledged = value;
+          emit({ RulesApplied: value });
+        },
         receive({ event, documentId }) {
           if (event.Stopped) {
             if (web(event.Stopped.url)) emit(event);
@@ -93,12 +123,18 @@ async function installBlocker() {
       views.set(tabId, view);
       win.addEventListener("unload", () => views.delete(tabId), { once: true });
       const ready = (async () => {
-        if (
+        if (space !== undefined) {
+          if (
+            !generations.has(space) ||
+            !(await channel.send({ type: "bind", space, tabId }))
+          )
+            throw Error("space");
+        } else if (
           typeof filtering === "boolean" &&
           !(await channel.send({ type: "switch", tabId, enabled: filtering }))
         )
           throw Error("switch");
-        if (generation !== undefined) view.applied(generation);
+        view.applied(generations.get(space));
       })();
       return {
         ready,
@@ -128,18 +164,37 @@ function gated(blocker, control) {
   let ready = false,
     busy = false;
   const queue = [];
+  async function apply(data) {
+    if (data.Rules) {
+      await blocker.rules(data.Rules);
+      ready = true;
+      return;
+    }
+    if (!ready) throw Error("rules");
+    if (data.DropSpace !== undefined) {
+      control(data);
+      return blocker.drop(data.DropSpace, true);
+    }
+    const { space, update } = data.RulesFor;
+    if (space === undefined) throw Error("space");
+    try {
+      await blocker.rules(update, space);
+    } catch (error) {
+      logFailure(error);
+      control({ DropSpace: space, failed: true });
+      await blocker.drop(space, false);
+    }
+  }
   function receive(data) {
     if (closed) return;
     if (data === "Shutdown" || data === "Close") return control(data);
     if (busy) {
       if (queue.length >= 1024) return unusable();
       queue.push(data);
-    } else if (data.Rules) {
+    } else if (data.Rules || data.RulesFor || data.DropSpace !== undefined) {
       busy = true;
-      blocker
-        .rules(data.Rules)
+      apply(data)
         .then(() => {
-          ready = true;
           busy = false;
           while (queue.length && !busy && !closed) receive(queue.shift());
         })

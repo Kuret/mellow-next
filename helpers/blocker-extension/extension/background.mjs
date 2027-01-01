@@ -10,6 +10,7 @@ const mobile = browser.runtime
 const api = browser.mellow;
 const tabs = new Map(),
   bindings = new Map();
+let keyed = false;
 const documents = new Documents();
 const once = new Exception(send);
 const file = async (name) =>
@@ -39,7 +40,7 @@ function report(tabId, event, context, documentId) {
 const filter = new Filter(report, (d, doc) => documents.register(d, doc));
 
 async function identity(tabId) {
-  if (!mobile) return tabs.get(tabId)?.context || "";
+  if (!mobile) return tabs.get(tabId)?.context ?? (keyed ? null : "");
   if (tabId < 0)
     return filter.current.size === 1
       ? filter.current.keys().next().value
@@ -199,6 +200,10 @@ if (!mobile) {
     enqueue(async () => {
       if (command.type === "rules") {
         measure = command.measure === true;
+        if (command.space !== undefined) {
+          keyed = true;
+          return install(command, command.space, read);
+        }
         const result = await install(command, "", read);
         latest = command;
         for (const context of ["on", "off"])
@@ -212,6 +217,16 @@ if (!mobile) {
               read,
             );
         return result;
+      }
+      if (command.type === "bind") {
+        if (tabs.has(command.tabId) || !filter.current.has(command.space))
+          return false;
+        tabs.set(command.tabId, { context: command.space });
+        return true;
+      }
+      if (command.type === "forget") {
+        filter.forget(command.space);
+        return true;
       }
       if (command.type === "switch") {
         const context = command.enabled ? "on" : "off";

@@ -163,7 +163,7 @@ function profileController(blocker, owners, transfers, media, spare) {
     if (child && !child.closed) child.close();
   }
   function deliver(slot, data) {
-    if (slot.receive) {
+    if (slot.started) {
       slot.receive(data);
     } else {
       const current = slot.queue.at(-1);
@@ -181,7 +181,20 @@ function profileController(blocker, owners, transfers, media, spare) {
       }
     }
   }
-  async function launch({ id, size, url, filtering, linked }) {
+  // A refused key may have no browser yet. Send the routed MLE1 failure
+  // before the close notice without starting a document for this slot.
+  function refuseRules({ id, url }) {
+    const bytes = encode.encode(
+      JSON.stringify({ Failure: { url, code: 226 } }),
+    );
+    const packet = new DataView(new ArrayBuffer(12 + bytes.length));
+    packet.setUint32(0, id, true);
+    packet.setUint32(4, 0x4d4c4531);
+    packet.setUint32(8, bytes.length, true);
+    new Uint8Array(packet.buffer).set(bytes, 12);
+    socket.send(packet.buffer);
+  }
+  async function launch({ id, size, url, filtering, linked, space }) {
     if (!Number.isInteger(id) || id <= last || id > 0xffffffff)
       throw new Error("Invalid page ID.");
     last = id;
@@ -189,7 +202,12 @@ function profileController(blocker, owners, transfers, media, spare) {
       notice(id);
       return;
     }
-    const slot = { id, queue: [] };
+    if (space !== undefined && !blocker.installed(space)) {
+      refuseRules({ id, url });
+      notice(id);
+      return;
+    }
+    const slot = { id, url, space, queue: [] };
     slots.set(id, slot);
     try {
       const child = await spare.take(size);
@@ -220,6 +238,7 @@ function profileController(blocker, owners, transfers, media, spare) {
         comparable: linked === true,
         blocker,
         filtering,
+        space,
         owners,
         transfers,
         media,
@@ -242,6 +261,7 @@ function profileController(blocker, owners, transfers, media, spare) {
       if (!slots.has(id)) return;
       slot.receive({ Input: { Resize: size } });
       slot.receive({ Web: { Load: url } });
+      slot.started = true;
       queued -= slot.queue.length;
       for (const data of slot.queue.splice(0)) {
         if (!slots.has(id)) break;
@@ -271,6 +291,12 @@ function profileController(blocker, owners, transfers, media, spare) {
       packet.setUint32(0, id, true);
       packet.setUint32(4, 0x4d4c5031); // MLP1
       socket.send(packet.buffer);
+    } else if (data.DropSpace !== undefined) {
+      for (const slot of slots.values()) {
+        if (slot.space !== data.DropSpace) continue;
+        if (data.failed) refuseRules(slot);
+        finish(slot);
+      }
     } else if (data.Open) launch(data.Open).catch(quit);
     else if (data.Send) {
       const { id, command } = data.Send;

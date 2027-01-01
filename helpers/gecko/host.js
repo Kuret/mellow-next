@@ -196,7 +196,7 @@ function startView(blocker, owners) {
   const view = makeSurface();
   const icon = siteIcon();
   const find = findInPage(view);
-  const protection = blocker.bind(window, browser, emit, attached?.filtering);
+  const protection = blocker.bind(window, browser, emit, attached?.filtering, attached?.space);
   const files = attached ? downloadController(attached.transfers) : null;
   const dialogs = attached
     ? pageDialogs(view, (open) => input.setDialog(open))

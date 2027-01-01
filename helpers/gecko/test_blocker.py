@@ -114,11 +114,12 @@ class Pipe:
     def send(self, command):
         self.stream.sendall(json.dumps(command).encode() + b"\n")
 
-    def open(self, url):
+    def open(self, url, view=1, space=None):
         self.send(
             {
                 "Open": {
-                    "id": 1,
+                    "id": view,
+                    **({"space": space} if space else {}),
                     "url": url,
                     "size": {"width": 640, "height": 480, "scale": 1024},
                     "shield": True,
@@ -126,13 +127,17 @@ class Pipe:
             }
         )
 
-    def until(self, key, *, forbidden=()):
+    def until(self, key, *, forbidden=(), view=1):
         deadline = time.monotonic() + 10
         read = self.reader.read
         while time.monotonic() < deadline:
             head = read(8)
             assert len(head) == 8, (head, self.proc.poll())
             tag = head[4:]
+            route = int.from_bytes(head[:4], "little")
+            if route == 0 and key == "Closed":
+                assert int.from_bytes(tag, "little") == view, (tag, view)
+                return
             if tag == b"MLP1":
                 assert key == "Prepare"
                 return
@@ -141,6 +146,7 @@ class Pipe:
                 if isinstance(event, dict):
                     assert not set(event).intersection(forbidden), event
                 if isinstance(event, dict) and key in event:
+                    assert route == view, (route, view, key)
                     return event[key]
             elif tag in (b"MLW1", b"MLW2"):
                 w, h = struct.unpack("<II", read(8))
@@ -336,6 +342,53 @@ class Gecko(unittest.TestCase):
                 pipe.until("Stopped", forbidden=("Address", "Failure"))["url"], url
             )
             self.assertEqual(sum(p == "/stop-here" for p, *_ in self.site.requests), 1)
+
+    def test_space_keys(self):
+        def rules(space, generation, off=False):
+            update = self.rules(generation, off)["Rules"]
+            return {"RulesFor": {"space": space, "update": update}}
+
+        with self.run_gecko() as pipe:
+            pipe.send(self.rules(100))
+            pipe.send({"Prepare": 1})
+            pipe.until("Prepare")
+            pipe.send(rules(10, 4))
+            pipe.send(rules(20, 1, off=True))
+            pipe.open(self.url, 1, 10)
+            self.assertEqual(pipe.until("RulesApplied"), 4)
+            self.wait("/done/true/none/false")
+            pipe.open(self.url, 2, 20)
+            self.assertEqual(pipe.until("RulesApplied", view=2), 1)
+            self.wait("/done/false/block/false")
+            self.assertEqual(sum(p == "/blocked.js" for p, *_ in self.site.requests), 1)
+            pipe.send(rules(10, 5, off=True))
+            self.assertEqual(pipe.until("RulesApplied"), 5)
+            pipe.send(rules(20, 2))
+            self.assertEqual(pipe.until("RulesApplied", view=2), 2)
+            self.site.requests.clear()
+            for view, expected in [(2, "true/none"), (1, "false/block")]:
+                pipe.send(
+                    {
+                        "Send": {
+                            "id": view,
+                            "command": {"Web": {"Reload": {"fresh": True}}},
+                        }
+                    }
+                )
+                self.wait("/done/" + expected)
+            self.assertEqual(sum(p == "/blocked.js" for p, *_ in self.site.requests), 1)
+            pipe.send({"DropSpace": 10})
+            pipe.until("Closed")
+            for view, key in [(3, 10), (4, 99)]:
+                pipe.open(self.url + "?forbidden", view, key)
+                self.assertEqual(pipe.until("Failure", view=view)["code"], 226)
+                pipe.until("Closed", view=view)
+            invalid = rules(20, 3)
+            invalid["RulesFor"]["update"]["base"] = "a" * 64
+            pipe.send(invalid)
+            self.assertEqual(pipe.until("Failure", view=2)["code"], 226)
+            pipe.until("Closed", view=2)
+            self.assertFalse(any("forbidden" in p for p, *_ in self.site.requests))
 
     def test_cross_origin_replacements(self):
         with self.run_gecko() as pipe:
