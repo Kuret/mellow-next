@@ -68,6 +68,8 @@ struct Navigation {
     committed: u64,
     dismissed: bool,
     failed: bool,
+    /// Started, and the old document is still there.
+    leaving: bool,
 }
 
 impl Navigation {
@@ -79,6 +81,7 @@ impl Navigation {
                 self.pending = id.map(str::to_owned);
                 self.chain = Some(GetChain::default());
                 self.failed = false;
+                self.leaving = true;
             }
             "network.responseStarted" if id.is_some() && self.pending.as_deref() == id => {
                 self.chain = self.chain.take().and_then(|chain| chain.response(data));
@@ -92,11 +95,13 @@ impl Navigation {
                         .and_then(|chain| chain.destination)
                         .is_some_and(|s| s.split('#').next() == url.split('#').next());
                 self.commit = Some((url.to_owned(), share));
+                self.leaving = false;
                 self.stamp = self.stamp.wrapping_add(1);
                 self.committed = self.stamp;
                 self.failed = !web_url(url);
             }
             "browsingContext.fragmentNavigated" | "browsingContext.historyUpdated" => {
+                self.leaving = false;
                 self.stamp = self.stamp.wrapping_add(1);
                 if id.is_some() && id == self.pending.as_deref() {
                     self.pending = None;
@@ -109,6 +114,7 @@ impl Navigation {
             {
                 self.pending = None;
                 self.chain = None;
+                self.leaving = false;
                 if name == "browsingContext.navigationFailed" {
                     self.failed = true;
                 }
@@ -162,6 +168,7 @@ impl Navigation {
             failed: self.failed || ui["crashOverlayActive"] == true,
             stamp: self.stamp,
             committed: self.committed,
+            leaving: self.leaving,
         })
     }
 }
@@ -178,6 +185,7 @@ pub struct State {
     pub failed: bool,
     pub stamp: u64,
     pub committed: u64,
+    pub leaving: bool,
 }
 
 pub struct Browser {
@@ -477,36 +485,47 @@ impl Window<'_> {
         Ok(())
     }
 
-    /// The frames below this page, in tree order.
-    pub fn frames(&mut self) -> Result<Vec<String>> {
-        let tree = self
-            .browser
-            .command("browsingContext.getTree", json!({"root":self.id}))?;
-        let mut found = Vec::new();
-        let mut queue = vec![&tree["contexts"][0]["children"]];
-        while let Some(children) = queue.pop() {
-            for child in children.as_array().into_iter().flatten() {
-                if let Some(id) = child["context"].as_str()
-                    && found.len() < 256
-                {
-                    found.push(id.to_owned());
-                    queue.push(&child["children"]);
-                }
-            }
-        }
-        Ok(found)
+    /// The frames directly in this document, wherever their elements are.
+    pub fn children(&mut self) -> Result<Vec<String>> {
+        let tree = self.browser.command(
+            "browsingContext.getTree",
+            json!({"root":self.id,"maxDepth":1}),
+        )?;
+        Ok(tree["contexts"][0]["children"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|child| child["context"].as_str().map(str::to_owned))
+            .take(256)
+            .collect())
+    }
+
+    /// The address as the browser has it, never as the page says it.
+    pub fn address(&mut self) -> Result<Option<String>> {
+        let tree = self.browser.command(
+            "browsingContext.getTree",
+            json!({"root":self.id,"maxDepth":0}),
+        )?;
+        Ok(tree["contexts"][0]["url"].as_str().map(str::to_owned))
+    }
+
+    /// Call a function with one element. It runs in the page's own world.
+    pub fn command_in_page(&mut self, function: &str, element: &str) -> Result<()> {
+        self.browser.command(
+            "script.callFunction",
+            json!({
+                "functionDeclaration":function,"awaitPromise":false,
+                "target":{"context":self.id},"arguments":[{"sharedId":element}]
+            }),
+        )?;
+        Ok(())
     }
 
     pub fn evaluate(&mut self, source: &str) -> Result<Value> {
-        let id = self.id.to_owned();
-        self.evaluate_in(&id, source)
-    }
-
-    pub fn evaluate_in(&mut self, context: &str, source: &str) -> Result<Value> {
         let result = self.browser.command(
             "script.evaluate",
             json!({
-                "target":{"context":context},"expression":source,"awaitPromise":false
+                "target":{"context":self.id},"expression":source,"awaitPromise":false
             }),
         )?;
         if result["type"] != "success" {

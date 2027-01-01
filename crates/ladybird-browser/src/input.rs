@@ -21,7 +21,7 @@ fn actions(driver: &mut Window<'_>, source: Value) -> Result<()> {
     Ok(())
 }
 
-fn pointer(driver: &mut Window<'_>, action: Value) -> Result<()> {
+pub fn pointer(driver: &mut Window<'_>, action: Value) -> Result<()> {
     actions(
         driver,
         json!({"type":"pointer","id":"mouse","parameters":{"pointerType":"mouse"},"actions":[action]}),
@@ -109,6 +109,16 @@ impl Input {
             }
         }
         self.modifiers = requested;
+    }
+
+    /// Where the pointer already is, in the document that asked for it.
+    pub fn button(&mut self, driver: &mut Window<'_>, down: bool) -> Result<()> {
+        if (self.buttons & 1 != 0) != down {
+            let kind = if down { "pointerDown" } else { "pointerUp" };
+            pointer(driver, json!({"type":kind,"button":0}))?;
+            self.buttons ^= 1;
+        }
+        Ok(())
     }
 
     pub fn release(&mut self, driver: &mut Window<'_>) -> Result<()> {

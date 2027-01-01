@@ -1,13 +1,11 @@
 use crate::{
     browser::{Browser, Rejected, State},
-    input, pixels, point,
+    compare, input, pixels, point,
 };
 use anyhow::{Context, Result, ensure};
 use mellow_surface::{
     Control, Edit, Input, MAX_TEXT, Packet, ProfileReply, Size, ViewId, WebAction as W,
-    WebEvent as E,
-    compare::{Probe, Reason, Reply},
-    web_url,
+    WebEvent as E, web_url,
 };
 use serde_json::json;
 use std::{
@@ -27,42 +25,13 @@ pub fn send(id: Option<ViewId>, packet: Packet) -> Result<()> {
     }
 }
 
-// Only the page that a question names answers it. A frame can disappear
-// while the others are asked.
-fn compare(window: &mut crate::browser::Window<'_>, probe: &Probe) -> Result<Option<Reply>> {
-    let source = probe.expression();
-    let places = if probe.frame.is_empty() {
-        vec![window.id.to_owned()]
-    } else {
-        match window.frames() {
-            Ok(frames) => frames,
-            Err(error) if error.is::<Rejected>() => return Ok(None),
-            Err(error) => return Err(error),
-        }
-    };
-    for place in places {
-        let value = match window.evaluate_in(&place, &source) {
-            Ok(value) => value,
-            Err(error) if error.is::<Rejected>() => continue,
-            Err(error) => return Err(error),
-        };
-        if let Some(reply) = value
-            .as_str()
-            .and_then(Reply::parse)
-            .filter(|reply| reply.id() == probe.id)
-        {
-            return Ok(Some(reply));
-        }
-    }
-    Ok(None)
-}
-
 pub struct View {
     pub context: String,
     id: Option<ViewId>,
     /// A pane of a linked comparison. Other tabs are never asked about
     /// their controls.
     linked: bool,
+    questions: compare::Questions,
     input: input::Input,
     size: Size,
     css: Size,
@@ -96,6 +65,7 @@ impl View {
             context,
             id,
             linked,
+            questions: compare::Questions::default(),
             input: input::Input::default(),
             size,
             css: size,
@@ -414,10 +384,32 @@ impl View {
                 self.select(browser)?;
             }
             Control::Web(W::Compare(probe)) if self.linked => {
-                let reply = compare(&mut window, &probe)?;
-                self.event(E::Compared(
-                    reply.unwrap_or_else(|| Reply::stopped(probe.id, Reason::Interrupted)),
-                ))?;
+                let reply = self.questions.ask(
+                    browser,
+                    &self.context,
+                    self.css,
+                    &mut self.input,
+                    &probe,
+                )?;
+                self.event(E::Compared(reply))?;
+            }
+            Control::Bound { answer, steps } if self.linked => {
+                let outcome = self.questions.deliver(
+                    browser,
+                    &self.context,
+                    self.css,
+                    (scale_x, scale_y),
+                    &mut self.input,
+                    (answer, steps),
+                )?;
+                match outcome {
+                    compare::Outcome::Done => {}
+                    compare::Outcome::Dropped => self.event(E::Dropped(answer))?,
+                    compare::Outcome::Open(url) => self.event(E::Open {
+                        url,
+                        background: false,
+                    })?,
+                }
             }
             Control::Web(web) => {
                 let edit = match &web {
