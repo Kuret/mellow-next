@@ -122,7 +122,7 @@ jobs:
         run: >-
           python3 -m unittest scripts.tests.test_macos_cef scripts.tests.test_macos_chromium
           scripts.tests.test_release_macos scripts.tests.test_sign_macos
-          scripts.tests.test_mac_shell
+          scripts.tests.test_mac_shell scripts.tests.test_macho
       # The patched runtime takes hours to build. Stock CEF is enough to show
       # that the helper builds, verifies its extension and refuses to start.
       - name: Check that the uBlock Origin helper refuses stock Chromium

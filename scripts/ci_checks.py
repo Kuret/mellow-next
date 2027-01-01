@@ -31,6 +31,7 @@ SCOPE = (
             "helpers/cef/experimental/build.py",
             "scripts/desktop-lab.sh",
             "scripts/macos-cef.py",
+            "scripts/macho.py",
             "scripts/release_macos.py",
             "scripts/sign-macos.py",
             "scripts/windows-ubo.py",

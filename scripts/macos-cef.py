@@ -18,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 UBO = runpy.run_path(str(ROOT / "scripts/windows-ubo.py"))
+MACHO = runpy.run_path(str(ROOT / "scripts/macho.py"))
 
 FRAMEWORK = "Chromium Embedded Framework"
 ROLES = ("", "Alerts", "GPU", "Plugin", "Renderer")
@@ -144,8 +145,12 @@ def add_notices(root, work, runtime):
 
 
 def patched_symbols(framework):
-    exports = sp.check_output(["nm", "-gU", framework], text=True).split()
-    return {"_" + name.decode() in exports for name in UBO["EXPORTS"]}
+    """Which answers the Mellow patches give: both, neither or a mix."""
+    wanted = [name.decode() for name in UBO["EXPORTS"]]
+    found = MACHO["exports"](framework, ["cef_initialize", *wanted])
+    if "cef_initialize" not in found:
+        raise ValueError("This is not the CEF framework.")
+    return {name in found for name in wanted}
 
 
 def check_app(root, desktop=None):
@@ -156,7 +161,7 @@ def check_app(root, desktop=None):
     found = {
         folder.exists(),
         helper_has_ublock((contents / "MacOS/mellowcef").read_bytes()),
-        *patched_symbols(framework),
+        *patched_symbols(framework.read_bytes()),
     }
     if desktop is not None:
         found.add(UBO["enabled"](desktop))
@@ -275,7 +280,8 @@ def main():
         add_notices(order[-1], args.ubo_work, runtime)
     if args.ubo_fixture:
         # The test only means something if this framework lacks the patches.
-        if patched_symbols(order[-1] / "Contents/Frameworks" / framework.name / FRAMEWORK) != {False}:
+        staged = order[-1] / "Contents/Frameworks" / framework.name / FRAMEWORK
+        if patched_symbols(staged.read_bytes()) != {False}:
             raise ValueError("Use the stock CEF framework for this test.")
     else:
         check_app(order[-1])
