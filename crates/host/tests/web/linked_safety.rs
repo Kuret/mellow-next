@@ -69,7 +69,7 @@ pub(super) fn serve(path: &str, remote: &str) -> (String, Vec<u8>) {
             <iframe src="{remote}/guard/ad" style="left:40px;top:140px;width:300px;height:60px"></iframe>"#
         ),
         "card" => card.into(),
-        "zip" => r#"<input aria-label=Postcode style="left:0;top:0" oninput="parent.postMessage('Zip '+this.value,'*')">"#.into(),
+        "zip" => r#"<input aria-label=Postcode style="left:0;top:0" oninput="parent.postMessage('Zip '+this.value,'*')"><script>onload=()=>parent.postMessage('Zip ready','*')</script>"#.into(),
         "ad" => r#"<script>
             for (const name of ['some','every','map','filter']) {
               const own = Array.prototype[name];
@@ -96,6 +96,27 @@ pub(super) fn serve(path: &str, remote: &str) -> (String, Vec<u8>) {
             const names = CSS.supports('-moz-appearance','none') ? ['Alpha','Gamma'] : ['Alpha','Beta','Gamma'];
             list.innerHTML = names.map(name => `<li><span>${name}</span><button style="top:5px" onclick="document.title='Deleted ${name}'">Delete</button></li>`).join('');
             </script>"#.into(),
+        "toolbar" => r#"<title>Toolbar</title><button id=del style="top:0;left:0">Delete</button><ul style="position:absolute;top:50px;left:0;width:300px"><li>Untitled</li><li>Untitled</li><li>Gamma</li></ul><script>
+            let chosen;
+            document.querySelectorAll('li').forEach((li, i) => li.onclick = () => { chosen = i; document.title = 'Chose ' + i });
+            del.onclick = () => document.title = 'Deleted ' + chosen;
+            </script>"#.into(),
+        // One engine has another list above the archive.
+        "drag" => r#"<title>Drag</title><style>div{position:absolute;left:40px;width:300px;height:40px;background:#fff}</style><section><p style="margin:0">Everything that still has to be done today</p><div data-name=Beta style="top:50px">Beta</div></section><p style="position:absolute;top:500px" id=rest></p><script>
+            rest.textContent = 'More to read. '.repeat(100);
+            const extra = CSS.supports('-moz-appearance','none');
+            [...(extra ? ['More'] : []), 'Archive', 'Trash'].forEach((name, i) => {
+              const el = document.createElement('div'); el.textContent = el.dataset.name = name; el.style.top = (extra ? 170 : 230) + 60 * i + 'px'; document.body.append(el) });
+            let held; addEventListener('mousedown', e => { held = e.target.dataset.name; document.title = 'Holding ' + held; e.preventDefault() });
+            addEventListener('mouseup', e => { if (held && e.target.dataset.name && e.target.dataset.name !== held) document.title = held + ' to ' + e.target.dataset.name; held = null });
+            </script>"#.into(),
+        "notices" => {
+            let note = "You agree to our privacy notice and our use of cookies.";
+            let button = |top: usize, title: &str, text: &str| format!("<button style='top:{top}px' onclick=\"document.title='{title}'\">{text}</button>");
+            format!("<title>Notices</title><div role=dialog aria-label='Your cart'><p hidden>{note}</p>{}</div><div role=dialog class=privacy>{}<p hidden>{note}</p></div><div class=privacy>{}</div><div id=app class='has-consent cookie'>{}</div><div role=dialog aria-label='Privacy settings'>{}</div><div role=dialog aria-label='Cookie settings'>{}</div>",
+                button(0, "Order", "Place your order"), button(70, "Log in", "Log in"), button(140, "Pay", "Pay €12"),
+                button(210, "Wrapped", "Accept"), button(280, "Settings", "Accept all"), button(350, "Cookies", "Accept all cookies"))
+        }
         "slow" => {
             thread::sleep(Duration::from_millis(1500));
             "<title>Slow</title><button style='top:40px' onclick=\"document.title='Late click'\">Next step</button>".into()
@@ -261,16 +282,17 @@ fn two_equal_frames_in_components_are_never_mixed_up() -> Result<()> {
     let (_other, site) = sites()?;
     for leader in 0..2 {
         let mut pair = Group::pair(&format!("{}/guard/components", site.origin))?;
+        pair.title("Zip ready")?;
         pair.change_leader(leader);
+        pair.click(60., 160.)?;
+        pair.write("97")?;
+        pair.title("Zip 97")?;
         pair.press_alone(60., 60.)?;
         pair.write("4111")?;
         pair.title_in(leader, "Card 4")?;
         pair.rest(300)?;
         pair.silent_in(1 - leader, "Card 1");
         pair.silent_in(1 - leader, "Zip 4");
-        pair.click(60., 160.)?;
-        pair.write("97")?;
-        pair.title("Zip 97")?;
     }
     Ok(())
 }
@@ -320,13 +342,117 @@ fn a_row_that_is_gone_elsewhere_never_hands_its_click_to_the_next() -> Result<()
     let (_other, site) = sites()?;
     let mut group = Group::new(&format!("{}/guard/orders", site.origin))?;
     group.title("Orders")?;
+    // The row that both have is found wherever it is.
+    group.click(320., 145.)?;
+    group.title("Deleted Gamma")?;
+    for tab in &mut group.tabs {
+        tab.seen.clear();
+    }
     group.click(320., 85.)?;
     group.title_in(0, "Deleted Beta")?;
     group.rest(700)?;
     group.silent_in(1, "Deleted Gamma");
-    // The row that both have is found wherever it is.
-    group.click(320., 145.)?;
-    group.title("Deleted Gamma")
+    // From here on it can't be sure of any row, not even one that is there.
+    group.click(320., 25.)?;
+    group.title_in(0, "Deleted Alpha")?;
+    group.rest(6000)?;
+    group.silent_in(1, "Deleted Alpha");
+    assert!(matches!(group.replay.link(1), Link::LeftOut(_)));
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_pane_that_missed_a_row_never_uses_its_old_selection() -> Result<()> {
+    let (_other, site) = sites()?;
+    for leader in 0..2 {
+        let mut pair = Group::pair(&format!("{}/guard/toolbar", site.origin))?;
+        pair.change_leader(leader);
+        pair.click(60., 190.)?;
+        pair.title("Chose 2")?;
+        // Two rows that read the same. Then Delete, which looks the same.
+        pair.click(60., 70.)?;
+        pair.title_in(leader, "Chose 0")?;
+        pair.click(60., 20.)?;
+        pair.title_in(leader, "Deleted 0")?;
+        pair.rest(1500)?;
+        pair.silent_in(1 - leader, "Deleted 2");
+        pair.silent_in(1 - leader, "Deleted 0");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn something_that_is_dragged_away_is_dropped_in_front_only() -> Result<()> {
+    let (_other, site) = sites()?;
+    for leader in 0..2 {
+        let mut pair = Group::pair(&format!("{}/guard/drag", site.origin))?;
+        pair.change_leader(leader);
+        let (w, h) = (720., 460.);
+        pair.step(60. / w, 70. / h, Action::Motion)?;
+        pair.step(60. / w, 70. / h, Action::Press)?;
+        pair.title("Holding Beta")?;
+        for y in [90., 130., 190., 250.] {
+            pair.step(60. / w, y / h, Action::Motion)?;
+            pair.rest(30)?;
+        }
+        pair.step(60. / w, 250. / h, Action::Release)?;
+        pair.title_in(leader, "Beta to Archive")?;
+        pair.rest(700)?;
+        for place in ["Archive", "Trash", "More"] {
+            pair.silent_in(1 - leader, &format!("Beta to {place}"));
+        }
+        assert_eq!(pair.replay.link(1 - leader), Link::LeftOut(Reason::Drag));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_click_let_go_beside_the_button_happens_nowhere() -> Result<()> {
+    let (_other, site) = sites()?;
+    for leader in 0..all().len() {
+        let mut group = Group::new(&format!("{}/guard/card-text?same", site.origin))?;
+        group.title("Cards")?;
+        group.change_leader(leader);
+        group.ready()?;
+        // Its right edge is at 240. Too little for a drag.
+        for (x, action) in [
+            (238.5, Action::Motion),
+            (238.5, Action::Press),
+            (243., Action::Release),
+        ] {
+            group.step(x / 720., 120. / 460., action)?;
+            group.rest(700)?;
+        }
+        group.rest(500)?;
+        group.silent("Deleted");
+    }
+    Ok(())
+}
+
+// What only looks like a cookie dialog, and the real one beside it.
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn following_only_repeats_the_cookie_choice_of_a_page() -> Result<()> {
+    let (_other, site) = sites()?;
+    for (i, button) in ["Order", "Log in", "Pay", "Wrapped", "Settings"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut group = Group::new(&format!("{}/guard/notices", site.origin))?.following();
+        group.title("Notices")?;
+        group.click(60., 20. + 70. * i as f64)?;
+        group.title_in(0, button)?;
+        group.rest(900)?;
+        for pane in 1..group.tabs.len() {
+            group.silent_in(pane, button);
+        }
+        group.click(60., 20. + 70. * 5.)?;
+        group.title("Cookies")?;
+    }
+    Ok(())
 }
 
 fn shown(host: &dyn Host) -> Result<()> {
@@ -893,10 +1019,11 @@ fn a_shortcut_of_the_page_stays_in_front() -> Result<()> {
     for leader in 0..2 {
         let mut pair = Group::pair(&format!("{}/guard/shortcut", site.origin))?;
         pair.change_leader(leader);
-        pair.key(88, "x")?;
-        pair.title_in(leader, "Key x")?;
         pair.key(34, "")?;
         pair.title("Key PageDown")?;
+        pair.key(88, "x")?;
+        pair.title_in(leader, "Key x")?;
+        pair.rest(300)?;
         pair.silent_in(1 - leader, "Key x");
     }
     Ok(())

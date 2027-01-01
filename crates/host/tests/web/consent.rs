@@ -102,7 +102,7 @@ pub(super) fn serve(path: &str, post: bool, remote: &str, host: &str) -> (String
         "usercentrics" => ok(html(USERCENTRICS)),
         // The id of a message differs per campaign, and so per visitor.
         "sourcepoint" => ok(html(&format!(
-            r#"<div id=layer><div id="sp_message_container_12BUILD" style="display:block"><iframe id="sp_message_iframe_12BUILD" title="SP Consent Message" src="{remote}/cookies/sourcepoint-message"></iframe></div></div><script>if (given) layer.remove()</script>"#
+            r#"<div id=layer><div id="sp_message_container_12BUILD" style="display:block"><iframe id="sp_message_iframe_12BUILD" title="SP Consent Message" src="{remote}/cookies/sourcepoint-message?message_id=12BUILD&consentUUID=null"></iframe></div></div><script>if (given) layer.remove()</script>"#
         ))),
         "sourcepoint-message" => ok(frame(
             r#"<div class="message-container" role="dialog" aria-label="Privacy"><div class="message type-modal"><div class="message-row"><button title="Manage" aria-label="Manage" class="message-component message-button no-children focusable sp_choice_type_12">Manage</button><button title="Accept all" aria-label="Accept all" class="message-component message-button no-children focusable sp_choice_type_11" SEND>Accept all</button></div></div></div>"#,
@@ -123,7 +123,7 @@ pub(super) fn serve(path: &str, post: bool, remote: &str, host: &str) -> (String
         ),
         "gate-consent" => ok(html(r#"<div id="pg-root"></div><script>
             const tree = document.getElementById('pg-root').attachShadow({mode:'open'});
-            tree.innerHTML = `<style>${document.querySelector('style').textContent}</style><div class="pg-layer" role="dialog" aria-label="Jouw privacy-instellingen"><button id="pg-configure-btn" class="pg-button">Instellen</button><button id="pg-accept-btn" class="pg-button" data-accept>Akkoord</button></div>`;
+            tree.innerHTML = `<style>${document.querySelector('style').textContent}</style><div class="pg-layer" role="dialog" aria-label="Jouw cookie-instellingen"><button id="pg-configure-btn" class="pg-button">Instellen</button><button id="pg-accept-btn" class="pg-button" data-accept>Akkoord</button></div>`;
             tree.getElementById('pg-accept-btn').onclick = () => { location = new URL(location).searchParams.get('callbackUrl') + '?authId=' + Math.random(); };
           </script>"#)),
         "gate-accept" => (
@@ -136,7 +136,7 @@ pub(super) fn serve(path: &str, post: bool, remote: &str, host: &str) -> (String
             vec![],
         ),
         "form-consent" => ok(html(r#"<form action="/cookies/form-save" method="POST"><input type=hidden name=continue id=next><input type=hidden name=set_eom value=false>
-            <div role=dialog aria-label="Before you continue"><button jsname="tWT92d" type=submit aria-label="Reject all"><span>Reject all</span></button><button jsname="tWT92d" type=submit aria-label="Accept all" data-accept><span>Accept all</span></button></div></form>
+            <div role=dialog aria-label="Before you continue: cookies"><button jsname="tWT92d" type=submit aria-label="Reject all"><span>Reject all</span></button><button jsname="tWT92d" type=submit aria-label="Accept all" data-accept><span>Accept all</span></button></div></form>
             <script>next.value = new URL(location).searchParams.get('continue')</script>"#)),
         "form-save" if post => (
             // The test server knows one destination. Real ones check it.
@@ -164,11 +164,12 @@ fn button(name: &str) -> (f64, f64) {
     }
 }
 
+/// One click in front is enough, also while the panes only follow.
 fn accepts(name: &str) -> Result<()> {
     let company = Site::new(String::new())?;
     let site = Site::new(company.origin.clone())?;
     let url = format!("{}/cookies/{name}", site.origin);
-    let mut group = Group::new(&url)?;
+    let mut group = Group::new(&url)?.following();
     group.title("Asking")?;
     let (x, y) = button(name);
     group.click(x, y).with_context(|| name.to_owned())?;
@@ -212,7 +213,7 @@ fn one_click_answers_a_cookie_dialog_two_frames_deep() -> Result<()> {
 fn one_click_passes_a_consent_page_on_another_host() -> Result<()> {
     let company = Site::new(String::new())?;
     let site = Site::new(company.origin.clone())?;
-    let mut group = Group::new(&format!("{}/cookies/gate-start", site.origin))?;
+    let mut group = Group::new(&format!("{}/cookies/gate-start", site.origin))?.following();
     group.title("Asking")?;
     group.click(525., 335.)?;
     group.title("Front page")?;
@@ -227,7 +228,7 @@ fn one_click_submits_a_full_page_consent_form_in_every_pane() -> Result<()> {
     // The form is on the company's host and returns to the site. Its save
     // address only knows that host, so let both roles meet there.
     let home = Site::new(site.origin.clone())?;
-    let mut group = Group::new(&format!("{}/cookies/form-start", home.origin))?;
+    let mut group = Group::new(&format!("{}/cookies/form-start", home.origin))?.following();
     group.title("Asking")?;
     group.click(525., 335.)?;
     group.title("Front page")

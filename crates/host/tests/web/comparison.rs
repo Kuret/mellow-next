@@ -6,7 +6,8 @@ use mellow_host::{ComparisonPort, SiteData, Step, compare::*};
 
 const SIZE: (f64, f64) = (720., 460.);
 
-/// The panes of one comparison, driven the way the desktop shell does.
+/// The panes of one comparison, driven the way the desktop shell does. They
+/// mirror clicks and typing, unless a test asks for the other mode.
 pub(super) struct Group {
     // Keeps the engines running.
     _data: SiteData,
@@ -59,10 +60,13 @@ impl Group {
         }
         let count = tabs.len();
         let mut replay = Replay::new(count, 0).unwrap();
-        replay.set_mode(Mode::Mirror);
         if engines.contains(&"Ladybird") {
             replay.keep_keys();
         }
+        assert_eq!(replay.mode(), Mode::Follow);
+        replay.set_mode(Mode::Mirror);
+        let mut follow = Follow::new(count, 0);
+        follow.set_mode(Mode::Mirror);
         Ok(Self {
             _data: data,
             tabs,
@@ -73,10 +77,18 @@ impl Group {
             painted: vec![false; count],
             dropped: vec![0; count],
             replay,
-            follow: Follow::new(count, 0),
+            follow,
             strokes: Vec::new(),
             start: Instant::now(),
         })
+    }
+
+    /// What a comparison does until the user asks for more.
+    pub fn following(mut self) -> Self {
+        self.follow.set_mode(Mode::Follow);
+        let commands = self.replay.set_mode(Mode::Follow);
+        self.apply(commands);
+        self
     }
 
     fn now(&self) -> u64 {
@@ -273,14 +285,29 @@ impl Group {
 
     fn input(&mut self, x: f64, y: f64, action: Action) {
         let at = Point::from_ratio(x, y).unwrap();
+        let now = self.now();
         let commands = self
             .replay
-            .input(self.now(), self.replay.leader(), Gesture { at, action });
+            .input(now, self.replay.leader(), Gesture { at, action });
+        if self.replay.consented() {
+            self.follow.together(now);
+        }
         self.apply(commands);
     }
 
     fn send(&mut self, x: f64, y: f64, action: Action) -> Result<()> {
         self.input(x, y, action);
+        self.pump()
+    }
+
+    /// Back or Forward, which every pane does for itself.
+    fn travel(&mut self, forward: bool) -> Result<()> {
+        self.ready()?;
+        self.follow.together(self.now());
+        for tab in &mut self.tabs {
+            tab.seen.clear();
+            tab.host.web(if forward { A::Forward } else { A::Back });
+        }
         self.pump()
     }
 
@@ -844,6 +871,54 @@ fn typing_and_enter_search_in_every_pane() -> Result<()> {
     group.title("Results lake trail 42")?;
     group.same_address(&format!("{}/find?q=lake+trail+42", site.origin))?;
     group.linked();
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_link_and_a_search_are_followed_by_their_address_alone() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let find = format!("{}/find", site.origin);
+    for leader in 0..engines().len() {
+        let mut group = Group::new(&find)?.following();
+        group.ready()?;
+        group.change_leader(leader);
+        group.tap(0.25, 0.1)?;
+        group.write("lake")?;
+        group.title_in(leader, "Query lake")?;
+        group.rest(300)?;
+        group.key(13, "\r")?;
+        group.title("Results lake")?;
+        group.same_address(&format!("{find}?q=lake"))?;
+        for pane in (0..group.tabs.len()).filter(|&pane| pane != leader) {
+            group.silent_in(pane, "Query lake");
+            group.silent_in(pane, "Query l");
+        }
+        assert!(!group.replay.kept_private());
+
+        // A link, and back again in every pane.
+        let mut group = Group::new(&format!("{}/stray", site.origin))?.following();
+        group.ready()?;
+        group.change_leader(leader);
+        group.tap(0.2, 0.15)?;
+        group.title("Cliffs")?;
+        group.same_address(&format!("{}/second", site.origin))?;
+        group.travel(false)?;
+        group.same_address(&format!("{}/stray", site.origin))?;
+        // The answer to a form stays where it is. Only Chromium
+        // gets one from this page.
+        if engines()[leader] != "Chromium" {
+            continue;
+        }
+        group.ready()?;
+        group.tap(0.2, 0.45)?;
+        group.title_in(leader, "Private form")?;
+        group.rest(1500)?;
+        for pane in (0..group.tabs.len()).filter(|&pane| pane != leader) {
+            group.silent_in(pane, "Private form");
+            assert_eq!(group.follow.course(pane), Course::Elsewhere);
+        }
+    }
     Ok(())
 }
 
