@@ -2,19 +2,22 @@
 //! creates toplevels. HTML titles never become a Wayland routing key.
 mod download;
 mod dropdown;
+mod filtering;
 mod find;
 mod input;
 mod input_order;
 mod inspector;
+mod lists;
 mod page;
 mod policy;
 mod reader;
+mod rules;
 mod session;
 mod upload;
 
 use anyhow::{Context, Result, ensure};
 use mellow_surface::{
-    ColorScheme, Control, Packet, ProfileCommand, ProfileReply, ViewId, WebEvent,
+    ColorScheme, Control, Packet, ProfileCommand, ProfileReply, RULES_UNUSABLE, ViewId, WebEvent,
 };
 use page::Page;
 use std::{cell::RefCell, rc::Rc};
@@ -67,6 +70,18 @@ fn follow(scheme: ColorScheme) {
     }
 }
 
+/// No page has been opened. The supervisor can offer older rules.
+fn refuse<T>(error: anyhow::Error) -> T {
+    eprintln!("WebKit couldn't use its blocking rules. {error:#}");
+    std::process::exit(RULES_UNUSABLE)
+}
+
+fn ready(gate: &rules::Gate) {
+    if gate.current().is_none() {
+        refuse(anyhow::anyhow!("They did not arrive."))
+    }
+}
+
 fn main() -> Result<()> {
     let (a, b, c) = version();
     ensure!(
@@ -83,15 +98,7 @@ fn main() -> Result<()> {
             println!("WebKitGTK {a}.{b}.{c}");
             return Ok(());
         }
-        ensure!(command == "--compile-filters", "Unknown WebKit option.");
-        let path = PathBuf::from(
-            args.next()
-                .context("Specify a new directory for the WebKit filters.")?,
-        );
-        ensure!(args.next().is_none(), "Provide just one filter directory.");
-        std::fs::create_dir(&path)?;
-        glib::MainContext::default().block_on(session::compile(&path))?;
-        return Ok(());
+        anyhow::bail!("Unknown WebKit option.");
     }
     let namespace = env::var("MELLOW_WINDOWS")?;
     let mode = env::var("MELLOW_MODE")?;
@@ -164,7 +171,7 @@ fn main() -> Result<()> {
             glib::ControlFlow::Continue
         });
         let network = session::open(saved.as_deref(), dedicated)?;
-        let filter = session::shield().await?;
+        let gate = rules::Gate::open(&format!("{a}.{b}.{c}")).unwrap_or_else(refuse);
         ProfileReply::heartbeat(&mut io::stdout().lock())?;
         let mut pages = BTreeMap::new();
         // download-started belongs to the whole network session. WebKit
@@ -188,31 +195,38 @@ fn main() -> Result<()> {
         let mut last_id = None;
         while let Ok(command) = receive.recv().await {
             match command {
-                // WP8 installs the WebKit content lists.
+                ProfileCommand::Rules(update) => {
+                    if let Err(error) = gate.update(update).await {
+                        if gate.current().is_none() {
+                            return refuse(error);
+                        }
+                        eprintln!("WebKit kept its blocking rules. {error:#}");
+                    }
+                }
                 ProfileCommand::RulesFor { .. }
                 | ProfileCommand::DropSpace(_)
                 | ProfileCommand::Open { space: Some(_), .. } => {
                     anyhow::bail!("Unsupported Space policy")
                 }
-                ProfileCommand::Rules(_) => {
-                    #[cfg(debug_assertions)]
-                    eprintln!("WebKit filter updates are unavailable.");
+                ProfileCommand::Prepare(id) => {
+                    ready(&gate);
+                    Output(id).write(Some(Packet::Prepared));
                 }
-                ProfileCommand::Prepare(id) => Output(id).write(Some(Packet::Prepared)),
                 ProfileCommand::Open {
                     id,
                     size,
                     url,
-                    shield,
+                    filtering,
                     ..
                 } => {
+                    ready(&gate);
                     ensure!(
                         Some(id) > last_id && pages.len() < 32 && (!dedicated || last_id.is_none()),
                         "Invalid WebKit window."
                     );
                     last_id = Some(id);
                     let out = Output(id);
-                    let view = Page::new(&namespace, out, &network, &filter, size, shield, files)?;
+                    let view = Page::new(&namespace, out, &network, &gate, size, filtering, files)?;
                     out.send(WebEvent::Version(format!("{a}.{b}.{c}")));
                     targets.borrow_mut().insert(id, view.transfers.clone());
                     view.load(&url);

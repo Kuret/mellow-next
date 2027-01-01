@@ -1,4 +1,4 @@
-use crate::{Output, policy};
+use crate::{Output, filtering::Filtering, policy, rules::Gate};
 use anyhow::{Result, ensure};
 use mellow_surface::{
     Button, Control, Edit, Input, Pointer, Size, WebAction as Action, WebEvent as Event, compare,
@@ -6,8 +6,8 @@ use mellow_surface::{
 };
 use std::{cell::Cell, rc::Rc};
 use webkit6::{
-    NetworkSession, Settings, UserContentFilter, UserContentInjectedFrames, UserContentManager,
-    UserScript, UserScriptInjectionTime, WebView, gio, gtk, prelude::*,
+    NetworkSession, Settings, UserContentInjectedFrames, UserContentManager, UserScript,
+    UserScriptInjectionTime, WebView, gio, gtk, prelude::*,
 };
 
 pub const WORLD: &str = "MellowPage";
@@ -139,10 +139,8 @@ pub struct Page {
     web: WebView,
     pub transfers: Rc<crate::download::Transfers>,
     picker: Rc<crate::upload::Picker>,
-    manager: UserContentManager,
-    filter: UserContentFilter,
+    filtering: Rc<Filtering>,
     reader: crate::reader::Reader,
-    shield: Rc<Cell<bool>>,
     navigation: Rc<std::cell::RefCell<policy::Navigation>>,
     scale: Rc<Cell<f64>>,
     zoom: u16,
@@ -155,9 +153,9 @@ impl Page {
         namespace: &str,
         out: Output,
         session: &NetworkSession,
-        filter: &UserContentFilter,
+        gate: &Rc<Gate>,
         size: Size,
-        active: bool,
+        choice: Option<bool>,
         files: bool,
     ) -> Result<Self> {
         let settings = Settings::builder()
@@ -176,9 +174,7 @@ impl Page {
             .media_playback_requires_user_gesture(true)
             .build();
         let manager = UserContentManager::new();
-        if active {
-            manager.add_filter(filter);
-        }
+        let filtering = Filtering::install(gate.clone(), &manager, out, choice)?;
         manager.connect_script_message_received(Some("selection"), move |_, value| {
             if !value.is_string() {
                 return;
@@ -225,8 +221,7 @@ impl Page {
             web.network_session().as_ref() == Some(session),
             "WebKit did not attach the assigned session."
         );
-        let shield = Rc::new(Cell::new(active));
-        let navigation = policy::install(&web, &manager, out, shield.clone(), files)?;
+        let navigation = policy::install(&web, &manager, out, filtering.clone(), files)?;
         let edits = navigation.clone();
         manager.connect_script_message_received(Some("edited"), move |_, _| {
             edits.borrow_mut().edited();
@@ -276,9 +271,7 @@ impl Page {
             reader: crate::reader::Reader::install(&web, &manager, out)?,
             picker: crate::upload::Picker::install(&web, &manager, navigation.clone(), out, files),
             web,
-            manager,
-            filter: filter.clone(),
-            shield,
+            filtering,
             navigation,
             scale,
             zoom: 100,
@@ -478,6 +471,11 @@ impl Page {
                 self.reader.assist(generation, id, activate);
             }
             Action::Load(url) => self.load(&url),
+            Action::OpenStopped(url) => {
+                if self.filtering.confirm(&url) {
+                    self.load(&url);
+                }
+            }
             Action::Stop if self.dropdown.visible() => self.dropdown.dismiss(),
             Action::Stop => web.stop_loading(),
             Action::Back => web.go_back(),
@@ -509,18 +507,13 @@ impl Page {
                 GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE)
             }
             Action::Shield(active) => {
-                if self.shield.replace(active) != active {
-                    self.manager.remove_all_filters();
-                    if active {
-                        self.manager.add_filter(&self.filter);
-                    }
-                    if !web.is_loading()
-                        && web
-                            .uri()
-                            .is_some_and(|uri| self.navigation.borrow().can_reload(&uri))
-                    {
-                        web.reload_bypass_cache();
-                    }
+                if self.filtering.choose(active)
+                    && !web.is_loading()
+                    && web
+                        .uri()
+                        .is_some_and(|uri| self.navigation.borrow().can_reload(&uri))
+                {
+                    web.reload_bypass_cache();
                 }
             }
             Action::Mute(muted) => {

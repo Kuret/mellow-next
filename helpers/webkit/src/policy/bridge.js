@@ -6,23 +6,10 @@
     let active = 0;
     // What a linked comparison has seen of this document so far.
     const seen = {};
-    let sheet;
 
     async function run(ticket) {
-        const hello = await channel.postMessage("open\n" + location.origin);
-        if (ticket !== active || typeof hello !== "string") return;
-        const split = hello.indexOf("\n");
-        const generation = hello.slice(0, split);
-        const css = hello.slice(split + 1);
-        try {
-            if (css || sheet) {
-                if (!sheet) {
-                    sheet = new CSSStyleSheet();
-                    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-                }
-                sheet.replaceSync(css);
-            }
-        } catch { /* History and fullscreen still work without cosmetic rules. */ }
+        const generation = await channel.postMessage("open\n" + location.origin);
+        if (ticket !== active || typeof generation !== "string") return;
 
         let result = "";
         while (ticket === active) {

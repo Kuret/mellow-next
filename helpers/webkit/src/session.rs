@@ -1,9 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use std::{env, fs, path::Path};
-use webkit6::{
-    CookiePersistentStorage, NetworkSession, TLSErrorsPolicy, UserContentFilter,
-    UserContentFilterStore, WebsiteDataTypes, glib,
-};
+use webkit6::{CookiePersistentStorage, NetworkSession, TLSErrorsPolicy, WebsiteDataTypes, glib};
 
 // WebKitGTK has no public flush call. With 2.54.6 the network process
 // batches localStorage changes for 500 ms. Keep pumping the main loop
@@ -88,28 +85,4 @@ pub fn open(saved: Option<&Path>, dedicated: bool) -> Result<NetworkSession> {
     session.set_persistent_credential_storage_enabled(false);
     session.set_itp_enabled(true);
     Ok(session)
-}
-
-/// Run on the packaging host. Only the pinned rules go into this store.
-pub async fn compile(path: &Path) -> Result<UserContentFilter> {
-    let store = UserContentFilterStore::new(utf8(path)?);
-    let data = glib::Bytes::from_owned(mellow_blocking::webkit_rules()?);
-    let id = mellow_blocking::WEBKIT_FILTER_ID;
-    store.save_future(id, &data).await?;
-    Ok(store.load_future(id).await?)
-}
-
-pub async fn shield() -> Result<UserContentFilter> {
-    let mut bundled = env::current_exe()?;
-    bundled.set_file_name("webkit-filters");
-    if bundled.is_dir() && !bundled.is_symlink() {
-        let store = UserContentFilterStore::new(utf8(&bundled)?);
-        if let Ok(filter) = store.load_future(mellow_blocking::WEBKIT_FILTER_ID).await {
-            return Ok(filter);
-        }
-    }
-    // A distribution upgrade may change WebKit's binary format. Never
-    // disable protection if that happens. Recompile in the disposable
-    // helper home, without trying to modify the installation.
-    compile(&env::current_dir()?.join("filter")).await
 }

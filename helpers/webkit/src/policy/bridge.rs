@@ -4,10 +4,7 @@
 use super::{Navigation, Output, status, title};
 use crate::page::WORLD;
 use anyhow::{Result, ensure};
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 use webkit6::{
     ScriptMessageReply, UserContentInjectedFrames, UserContentManager, UserScript,
     UserScriptInjectionTime, WebView,
@@ -68,7 +65,6 @@ pub(super) fn install(
     web: &WebView,
     manager: &UserContentManager,
     state: Rc<RefCell<Navigation>>,
-    shield: Rc<Cell<bool>>,
     out: Output,
 ) -> Result<()> {
     manager.add_script(&UserScript::for_world(
@@ -96,12 +92,7 @@ pub(super) fn install(
                     && let Some(url) = mellow_address::parse_web(&nav.address)
                     && url.origin().ascii_serialization() == body
                 {
-                    let css = if shield.get() {
-                        mellow_blocking::cosmetic_stylesheet(&nav.address).unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
-                    let hello = format!("{}\n{css}", nav.generation);
+                    let hello = nav.generation.to_string();
                     reply.return_value(&Value::new_string(&context, Some(&hello)));
                 }
             } else if let Ok(generation) = tag.parse::<u64>()

@@ -1,13 +1,10 @@
 //! Only a confirmed main-frame GET may replace a shared address. WebKit
 //! also changes its active URI before load-started and during redirects.
 mod bridge;
-use crate::Output;
+use crate::{Output, filtering::Filtering};
 use bridge::Bridge;
 use mellow_surface::{WebEvent as Event, web_url};
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 use webkit6::{
     BackForwardListItem, LoadEvent, NavigationAction, NavigationPolicyDecision, NavigationType,
     NetworkError, PolicyDecision, PolicyDecisionType, ResponsePolicyDecision, UserContentManager,
@@ -197,6 +194,7 @@ fn decide(
     decision: &PolicyDecision,
     kind: PolicyDecisionType,
     nav: &RefCell<Navigation>,
+    filtering: &Filtering,
     downloads: bool,
 ) -> bool {
     use PolicyDecisionType::*;
@@ -258,7 +256,13 @@ fn decide(
                 let method = response.request().and_then(|r| r.http_method());
                 if inline(&reply) && response.is_mime_type_supported() {
                     if top {
+                        if !filtering.document(&uri) {
+                            decision.ignore();
+                            return true;
+                        }
                         nav.borrow_mut().responded(&uri, method.as_deref());
+                    } else {
+                        filtering.frame(&uri);
                     }
                     decision.use_();
                     return true;
@@ -278,6 +282,16 @@ fn decide(
     out.send(Event::Refused);
     decision.ignore();
     true
+}
+
+/// The first point where WebKitGTK tells the address of the main frame. Its
+/// request may be on its way already. Nothing of the answer gets to open.
+fn hold(web: &WebView, filtering: &Filtering, redirect: bool) {
+    if let Some(uri) = web.uri().filter(|uri| web_url(uri))
+        && filtering.starting(&uri, redirect)
+    {
+        web.stop_loading();
+    }
 }
 
 fn status(web: &WebView, out: Output) {
@@ -325,13 +339,14 @@ pub fn install(
     web: &WebView,
     manager: &UserContentManager,
     out: Output,
-    shield: Rc<Cell<bool>>,
+    filtering: Rc<Filtering>,
     downloads: bool,
 ) -> anyhow::Result<Rc<RefCell<Navigation>>> {
     let state = Rc::new(RefCell::new(Navigation::default()));
-    bridge::install(web, manager, state.clone(), shield, out)?;
+    bridge::install(web, manager, state.clone(), out)?;
     let nav = state.clone();
-    web.connect_decide_policy(move |_, d, k| decide(out, d, k, &nav, downloads));
+    let filters = filtering.clone();
+    web.connect_decide_policy(move |_, d, k| decide(out, d, k, &nav, &filters, downloads));
     let nav = state.clone();
     web.connect_resource_load_started(move |web, resource, request| {
         if web.main_resource().as_ref() == Some(resource) {
@@ -350,7 +365,11 @@ pub fn install(
     let navigation = state.clone();
     web.connect_load_changed(move |web, stage| {
         match stage {
-            LoadEvent::Started => state.borrow_mut().start(),
+            LoadEvent::Started => {
+                state.borrow_mut().start();
+                hold(web, &filtering, false);
+            }
+            LoadEvent::Redirected => hold(web, &filtering, true),
             LoadEvent::Committed => {
                 let uri = web.uri().unwrap_or_default();
                 let item = web.back_forward_list().and_then(|list| list.current_item());
@@ -361,6 +380,7 @@ pub fn install(
                     return;
                 };
                 out.send(event);
+                filtering.committed(&uri);
             }
             LoadEvent::Finished => {
                 state.borrow_mut().pending = false;
