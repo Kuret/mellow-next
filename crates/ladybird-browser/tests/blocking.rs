@@ -204,8 +204,13 @@ struct Helper {
 
 impl Drop for Helper {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // EOF asks the adapter to shut down its browser too. Killing the
+        // adapter first can leave Windows children holding the test pipes.
+        drop(self.input.take());
+        if self.wait().is_err() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 }
 
@@ -718,18 +723,42 @@ fn spaces_in_one_profile_keep_their_own_rules_apart_where_it_matters() -> Result
     helper.quit()
 }
 
-fn holds(folder: &Path, needle: &str) -> Result<bool> {
+fn holds(folder: &Path, needle: &str, live: bool) -> Result<bool> {
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
         let kind = path.symlink_metadata()?;
-        if path.to_string_lossy().contains(needle)
-            || kind.is_dir() && holds(&path, needle)?
-            || kind.is_file() && String::from_utf8_lossy(&fs::read(&path)?).contains(needle)
-        {
+        if path.to_string_lossy().contains(needle) || kind.is_dir() && holds(&path, needle, live)? {
             return Ok(true);
+        }
+        if kind.is_file() {
+            let bytes = match fs::read(&path) {
+                Ok(bytes) => bytes,
+                // ERROR_SHARING_VIOLATION. Check the entire tree again
+                // without exceptions once Ladybird releases its profile.
+                Err(error) if cfg!(windows) && live && error.raw_os_error() == Some(32) => continue,
+                Err(error) => return Err(error).with_context(|| format!("{path:?}")),
+            };
+            if String::from_utf8_lossy(&bytes).contains(needle) {
+                return Ok(true);
+            }
         }
     }
     Ok(false)
+}
+
+#[cfg(windows)]
+#[test]
+fn the_final_privacy_scan_requires_every_profile_file() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("profile");
+    fs::write(&path, "secret-rule")?;
+    let lock = fs::OpenOptions::new().read(true).share_mode(0).open(path)?;
+    assert!(!holds(folder.path(), "secret-", true)?);
+    assert!(holds(folder.path(), "secret-", false).is_err());
+    drop(lock);
+    assert!(holds(folder.path(), "secret-", false)?);
+    Ok(())
 }
 
 #[test]
@@ -749,13 +778,16 @@ fn a_private_overlay_stays_in_the_temporary_home() -> Result<()> {
         helper.title(1, BLOCKED)?;
         helper.rules(2, &base, overlay(2))?;
         helper.applied(1, 2)?;
-        assert!(holds(&folders.home, "secret-rule-2")?);
-        for outside in [&folders.shared, &folders.sites] {
-            assert!(!holds(outside, "secret-rule")?, "{outside:?}");
-        }
+        let rules = fs::read_to_string(folders.home.join("mellow-rules.txt"))?;
+        assert!(rules.contains("secret-rule-2"));
+        assert!(!holds(&folders.shared, "secret-rule", false)?);
+        assert!(!holds(&folders.sites, "secret-rule", saved)?);
         helper.quit()?;
         for folder in [&folders.home, &folders.shared, &folders.sites] {
-            assert!(!holds(folder, "secret-")?, "{folder:?}, saved {saved}");
+            assert!(
+                !holds(folder, "secret-", false)?,
+                "{folder:?}, saved {saved}"
+            );
         }
     }
     Ok(())
