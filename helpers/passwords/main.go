@@ -3,11 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
-
 	"io"
-
 	"reflect"
-
 	"strings"
 	"time"
 )
@@ -66,7 +63,9 @@ func (s *session) handle(ctx context.Context, c command, w io.Writer) error {
 	send := func(op string, data any) error { return (response{c.ID, op, data}).send(w) }
 	ok := func() error { return send("ok", struct{}{}) }
 	if s.hello.Protocol == "" {
-		if c.Op != "hello" || !c.parse(&s.hello) || s.hello.Protocol != protocol || !display(s.hello.Selector, 512) || strings.TrimSpace(s.hello.Selector) == "" || !display(s.hello.Version, 128) || s.hello.Version == "" {
+		if c.Op != "hello" || !c.parse(&s.hello) || s.hello.Protocol != protocol ||
+			!display(s.hello.Selector, 512) || strings.TrimSpace(s.hello.Selector) == "" ||
+			!display(s.hello.Version, 128) || s.hello.Version == "" {
 			return errWire
 		}
 		return send("ready", map[string]string{"protocol": protocol, "helper": helperVersion, "sdk": sdkVersion})
