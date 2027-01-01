@@ -1053,3 +1053,4 @@ if __name__ == "__main__":
                         (root / "peer-1").read_text(errors="replace"),
                         args.expect_pixels,
                     )
+    print("Window check passed.")
