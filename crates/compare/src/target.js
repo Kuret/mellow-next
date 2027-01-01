@@ -88,7 +88,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     // The answer to a press names a point, and something can slide there before
     // the press arrives. So look once more at the moment it does. A press that
     // would land on something else never reaches the page.
-    // Ladybird's copy ends its look at presses here.
+    // Ladybird's helper does this part by itself.
     if (!memory.guard) {
       const near = (event, p) =>
         Math.abs(event.clientX - p.x) <= 2 && Math.abs(event.clientY - p.y) <= 2;
@@ -141,7 +141,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       ])
         view.addEventListener?.(type, memory.guard, { capture: true, passive: passive(type) });
     }
-    // And it goes on here.
+    // So far that part.
     // The app asks afterwards if its press got there.
     if (purpose === "Release") {
       if (memory.armed) return fail("Interrupted");
@@ -1516,6 +1516,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       still: 128,
       ordinary: 256,
       unknown: 512,
+      glides: 1024,
+      rests: 2048,
     };
     // Text or empty space, where a click does nothing by itself.
     const still = (el) =>
@@ -1770,6 +1772,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       return all.length && (all.length < 2 || all[0][0] > all[1][0]) ? all[0][1] : null;
     }
 
+    // Ladybird's helper does this part by itself.
     // Keys go to the focused element. Put focus on the same field first.
     function focusSame() {
       let active = activeField();
@@ -1858,6 +1861,54 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       return found(el, { x: box.left, y: box.top }, box);
     }
 
+    // So far that part.
+    // Not every engine tells a page when an animation is over. So see if it is
+    // still at the same place a few frames later.
+    function rests(scroller) {
+      memory.places ??= new WeakMap();
+      const now = view.performance?.now() ?? 0;
+      const was = memory.places.get(scroller);
+      const at = scroller[pos];
+      const glides = memory.glide && now - memory.glide.seen < 250;
+      const same = !glides && was && was.pos === pos && Math.abs(was.at - at) < 0.5;
+      if (!same) memory.places.set(scroller, { pos, at, since: now });
+      return !!same && now - was.since >= 50;
+    }
+
+    // Smooth scrolling in an engine starts over with each new place, from where
+    // the page was a moment ago, and so steps back. This only ever comes closer.
+    function glideTo(scroller, goal, start) {
+      const now = () => view.performance?.now() ?? 0;
+      const go = (to) => scroller.scrollTo({ [start]: to, behavior: "instant" });
+      const calm = view.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      const last = memory.glide;
+      const runs = last?.scroller === scroller && last.pos === pos && now() - last.seen < 250;
+      if (runs) return void (last.goal = goal);
+      memory.glide = null;
+      if (!view.requestAnimationFrame || calm) return go(goal);
+      const mine = (memory.glide = { scroller, pos, goal, at: scroller[pos], seen: now(), last: 0 });
+      const step = () => {
+        if (memory.glide !== mine) return;
+        const was = scroller[pos];
+        const left = mine.goal - was;
+        // The user or the page moves it somewhere else.
+        if (Math.abs(was - mine.at) > 2) return void (memory.glide = null);
+        // A busy machine draws few frames. It takes as long there, in larger steps.
+        const time = Math.min(150, now() - mine.seen);
+        // It sets off slowly and gets there slowly.
+        const most = ((8 + 1.6 * mine.last) * time) / 16;
+        const part = Math.max(Math.min(Math.abs(left) * (1 - Math.exp(-time / 60)), most), 1);
+        mine.last = (part * 16) / Math.max(time, 1);
+        const done = Math.abs(left) <= 1;
+        go(done ? mine.goal : was + Math.sign(left) * part);
+        if (done) return void (memory.glide = null);
+        mine.at = scroller[pos];
+        mine.seen = now();
+        view.requestAnimationFrame(step);
+      };
+      view.requestAnimationFrame(step);
+    }
+
     // On a settled scroll, keep the same part of a named item in view.
     // Send only a checksum and two fractions. Never use a peer's name as
     // a selector, a click target or the identity of the scroll container.
@@ -1874,6 +1925,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       const start = horizontal ? "left" : "top";
       const size = horizontal ? "width" : "height";
       const length = extent(scroller);
+      const way = expected?.flags ?? 0;
+      if (way & FLAG.rests && !rests(scroller)) return fail("Interrupted");
       function anchorKey(el) {
         const test = testOf(el);
         const name = test || el.id;
@@ -1967,7 +2020,11 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
           }
         }
         if (Math.abs(scroller[pos] - goal) > 1) {
-          scroller.scrollTo({ [start]: goal, behavior: "instant" });
+          // A jump of a few lines looks like a hiccup. One of a whole page is
+          // what the leading page did as well.
+          const near = Math.abs(scroller[pos] - goal) < box[size];
+          if (way & FLAG.glides && near) glideTo(scroller, goal, start);
+          else scroller.scrollTo({ [start]: goal, behavior: "instant" });
         }
       }
       const offset = positionOf(scroller);

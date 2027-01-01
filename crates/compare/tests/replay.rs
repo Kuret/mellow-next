@@ -2237,3 +2237,130 @@ fn a_retry_looks_twice_again() {
     lab.wait(1500);
     assert_eq!((lab.got(1).len(), LOOKS.get(), ASKED.get()), (4, 4, 2));
 }
+
+const ALIGNS: [Purpose; 4] = [
+    Purpose::MeasureX,
+    Purpose::MeasureY,
+    Purpose::AlignX,
+    Purpose::AlignY,
+];
+
+#[test]
+fn a_wheel_stays_a_wheel_and_a_touchpad_stays_a_touchpad() {
+    for mode in [Mode::Follow, Mode::Mirror] {
+        let mut lab = Lab::new(3, same);
+        lab.replay.set_mode(mode);
+        let notch = Action::Wheel { dx: 0, dy: 120 };
+        let step = Action::Glide { dx: 0, dy: 7 };
+        for action in [notch, step, step, notch] {
+            lab.act(action);
+        }
+        for pane in 0..3 {
+            assert_eq!(lab.got(pane), [notch, step, step, notch], "{mode:?}");
+        }
+    }
+}
+
+#[test]
+fn steps_add_up_while_a_page_looks_and_ask_only_once() {
+    let mut lab = following(2, |pane, probe| {
+        (pane == 1 || probe.purpose != Purpose::ScrollY).then(|| same(pane, probe).unwrap())
+    });
+    // The leading page takes a while to say what is under the pointer.
+    let (notch, step) = (
+        Action::Wheel { dx: 0, dy: 120 },
+        Action::Glide { dx: 0, dy: 7 },
+    );
+    for action in [step, step, step, notch, notch, step] {
+        lab.act(action);
+    }
+    assert!(lab.got(0).is_empty());
+    let id = std::num::NonZeroU32::new(1).unwrap();
+    let commands = lab.replay.answer(lab.now, 0, hit(id, HERE, target(5)));
+    lab.run(commands);
+    // Never one sum of both kinds.
+    let all = [
+        step,
+        Action::Glide { dx: 0, dy: 14 },
+        Action::Wheel { dx: 0, dy: 240 },
+        step,
+    ];
+    assert_eq!(lab.got(0), all);
+    // The other pane looks for the list first, so more of it adds up.
+    let sum = Action::Glide { dx: 0, dy: 21 };
+    assert_eq!(lab.got(1), [sum, all[2], all[3]]);
+    let looks = |pane| {
+        let asked = lab.asked.iter();
+        asked
+            .filter(|ask| **ask == (pane, Purpose::ScrollY))
+            .count()
+    };
+    assert_eq!((looks(0), looks(1)), (1, 1));
+}
+
+#[test]
+fn panes_line_up_only_after_both_stand_still() {
+    use std::cell::RefCell;
+    thread_local!(static MOVING: RefCell<[bool; 2]> = const { RefCell::new([true; 2]) });
+    let mut lab = following(2, |pane, probe| {
+        if ALIGNS.contains(&probe.purpose) {
+            let flags = probe.expected.as_ref().unwrap().flags;
+            assert!(flags & Target::GLIDES != 0 && flags & Target::RESTS != 0);
+            if MOVING.with_borrow(|moving| moving[pane]) {
+                return Some(Reply::stopped(probe.id, Reason::Interrupted));
+            }
+        }
+        same(pane, probe)
+    });
+    let aligned = |lab: &mut Lab, pane| {
+        let count = lab
+            .asked
+            .iter()
+            .filter(|(i, purpose)| *i == pane && ALIGNS.contains(purpose));
+        let count = count.count();
+        lab.asked.retain(|(i, _)| *i != pane);
+        count
+    };
+    // Nobody is moved while the wheel still turns.
+    for _ in 0..20 {
+        lab.act(Action::Wheel { dx: 0, dy: 120 });
+        lab.wait(100);
+    }
+    assert_eq!((aligned(&mut lab, 0), aligned(&mut lab, 1)), (0, 0));
+    lab.wait(600);
+    assert!(aligned(&mut lab, 0) > 2);
+    assert_eq!(aligned(&mut lab, 1), 0);
+    MOVING.set([false, true]);
+    lab.wait(300);
+    assert!(aligned(&mut lab, 1) > 2);
+    assert!(!lab.replay.settled());
+    // The next notch comes first, and what was left starts over.
+    lab.got(1);
+    lab.act(Action::Wheel { dx: 0, dy: 120 });
+    assert_eq!(lab.got(1), [Action::Wheel { dx: 0, dy: 120 }]);
+    aligned(&mut lab, 1);
+    lab.wait(200);
+    assert_eq!(aligned(&mut lab, 1), 0);
+    MOVING.set([false, false]);
+    lab.wait(1000);
+    assert!(aligned(&mut lab, 1) > 0);
+    assert!(lab.replay.settled());
+}
+
+#[test]
+fn a_page_that_never_rests_is_lined_up_in_the_end() {
+    let mut lab = following(2, |pane, probe| {
+        let rests = probe
+            .expected
+            .as_ref()
+            .is_some_and(|t| t.flags & Target::RESTS != 0);
+        if rests {
+            return Some(Reply::stopped(probe.id, Reason::Interrupted));
+        }
+        same(pane, probe)
+    });
+    lab.act(Action::Wheel { dx: 0, dy: 120 });
+    lab.wait(9000);
+    assert!(lab.asked.contains(&(1, Purpose::AlignY)));
+    assert!(lab.replay.settled());
+}

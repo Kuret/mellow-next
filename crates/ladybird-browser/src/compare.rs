@@ -471,7 +471,7 @@ impl Questions {
                     Step::Motion(x, y) => {
                         input.motion(&mut browser.window(window), css, x * scale.0, y * scale.1)?
                     }
-                    Step::Scroll(x, y) => {
+                    Step::Scroll(x, y) | Step::Wheel(x, y) => {
                         input.scroll(&mut browser.window(window), x * scale.0, y * scale.1)?
                     }
                     Step::Act(_) => return Ok(Outcome::Dropped),

@@ -87,7 +87,7 @@ pub(crate) fn pass(mode: Mode, leader: usize, drafts: Vec<Draft>) -> Vec<Instruc
 fn follows(command: &Command, grant: Option<Grant>) -> bool {
     match command {
         Command::Deliver(gesture) => match gesture.action {
-            Action::Motion | Action::Wheel { .. } => true,
+            Action::Motion | Action::Wheel { .. } | Action::Glide { .. } => true,
             Action::Press | Action::Release => grant.is_some(),
             Action::Navigation(_) | Action::Typed(_) => false,
         },
@@ -324,5 +324,16 @@ mod tests {
             ..consent()
         };
         assert!(Grant::new(&silent, &silent).is_none());
+    }
+
+    #[test]
+    fn a_touchpad_is_movement_as_well() {
+        let command = Command::Deliver(Gesture {
+            at: Point::default(),
+            action: Action::Glide { dx: 3, dy: -9 },
+        });
+        for mode in [Mode::Follow, Mode::Mirror] {
+            assert!(out(mode, 1, &command, None));
+        }
     }
 }

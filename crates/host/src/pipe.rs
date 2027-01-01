@@ -689,7 +689,7 @@ impl Host for PipeHost {
             use mellow_surface::Step;
             self.post(match step {
                 Step::Motion(x, y) => Control::Input(Input::Motion(x, y)),
-                Step::Scroll(x, y) => Control::Input(Input::Scroll(x, y)),
+                Step::Scroll(x, y) | Step::Wheel(x, y) => Control::Input(Input::Scroll(x, y)),
                 Step::Act(action) => Control::Web(action),
             });
         }

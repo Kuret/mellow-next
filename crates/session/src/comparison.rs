@@ -168,7 +168,7 @@ impl From<Instruction> for ComparisonStep {
                     Action::Motion => C::Move,
                     Action::Press => C::Press,
                     Action::Release => C::Release,
-                    Action::Wheel { dx, dy } => {
+                    Action::Wheel { dx, dy } | Action::Glide { dx, dy } => {
                         step.dx = dx;
                         step.dy = dy;
                         C::Wheel

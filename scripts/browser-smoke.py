@@ -2627,8 +2627,8 @@ def zoom_comparison(visits, panes, width, height, capture):
 
 def check_nested_scroll(visits, panes=(0, 1)):
     # The lists have different content heights. Compare the final scroll
-    # fractions after both engines have processed the wheel gesture.
-    time.sleep(0.65)
+    # fractions after both pages came to rest and were lined up.
+    time.sleep(1.2)
     results = []
     observed = list(visits.copy())
     for pane in panes:
@@ -3088,7 +3088,7 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
         # Reach the practice list through the page, then use a real wheel
         # gesture in it. The first five stops are taller in Gecko.
         move(x + 170, 432)
-        send("wheel 7")
+        send("wheel 6")
         # For 1.5 s, Firefox gives the next wheel to what it scrolled last.
         time.sleep(1.7)
         capture("trail-view")
@@ -3096,7 +3096,7 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
         assert 90 < marker < 640, marker
         move(x + 170, marker)
         time.sleep(0.15)
-        send("wheel 4")
+        send("wheel 3")
         time.sleep(0.9)
         capture("trail-anchor")
         positions = [stop_in_view(i) for i in [0, 1]]

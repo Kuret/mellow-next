@@ -97,7 +97,7 @@ impl Lab {
             ["scroll", x, y, dy] => {
                 let pos = at(x, y)?;
                 scene.motion(pos);
-                scene.scroll(lead, pos, 0, dy.parse()?);
+                scene.scroll(lead, pos, 0, dy.parse()?, true);
             }
             ["type", ..] => {
                 for c in line[5..].chars() {

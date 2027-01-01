@@ -890,12 +890,16 @@ class MobileComparisonTest {
         }
     }
 
-    /** A press is looked at twice. Answer until no more questions follow. */
+    /**
+     * A press is looked at twice. Answer until no more questions follow. As long as a finger is
+     * down there is always another one, so don't wait for the end of that.
+     */
     private fun MobileComparison.settle(flags: Int = 272) {
         var quiet = 0
-        while (quiet < 7) {
+        repeat(40) {
             quiet = if (answer(flags)) 0 else quiet + 1
             pass()
+            if (quiet == 7) return
         }
     }
 

@@ -993,7 +993,8 @@ impl Browser {
                                 scene.change_zoom(if d.y > px(0.) { 10 } else { -10 });
                             } else {
                                 let units = |v: Pixels| (-f32::from(v)).round() as i16;
-                                scene.scroll(i, e.position, units(d.x), units(d.y));
+                                let wheel = matches!(e.delta, ScrollDelta::Lines(_));
+                                scene.scroll(i, e.position, units(d.x), units(d.y), wheel);
                             }
                         }
                         cx.stop_propagation();

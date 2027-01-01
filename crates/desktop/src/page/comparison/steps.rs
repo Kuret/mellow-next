@@ -117,7 +117,7 @@ impl Step {
                 }
                 scene.release(end);
             }
-            Self::Scroll(at, dy) => scene.scroll(leader, locate(at)?, 0, dy),
+            Self::Scroll(at, dy) => scene.scroll(leader, locate(at)?, 0, dy, true),
             Self::Key(key) => scene.navigate_key(key),
             Self::Lead(next) => scene.resume(next),
             Self::Zoom(zoom) => scene.set_zoom(zoom),

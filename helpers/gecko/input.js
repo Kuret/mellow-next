@@ -1,5 +1,7 @@
 // The shell counts this many pixels for one line of a mouse wheel.
 const LINE = 40;
+// And this many for one notch.
+const NOTCH = 3 * LINE;
 
 function makeInput(view, protection, tools, beforeDispatch) {
   let x = 0;
@@ -242,18 +244,23 @@ function makeInput(view, protection, tools, beforeDispatch) {
         const [dx, dy] = input.Wheel;
         if (view.menu.scroll(dy)) return view.wake();
         const rect = view.active.getBoundingClientRect();
-        window.windowUtils.sendWheelEvent(
-          rect.left + x,
-          rect.top + y,
-          dx / LINE,
-          dy / LINE,
-          0,
-          WheelEvent.DOM_DELTA_LINE,
-          0,
-          Math.trunc(dx / LINE),
-          Math.trunc(dy / LINE),
-          route,
-        );
+        // One event moves no more than a page. Notches that waited together
+        // can add up to more than that, so turn them one by one again.
+        const turns = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / NOTCH) || 1;
+        const [across, down] = [dx / LINE / turns, dy / LINE / turns];
+        for (let i = 0; i < turns; i++)
+          window.windowUtils.sendWheelEvent(
+            rect.left + x,
+            rect.top + y,
+            across,
+            down,
+            0,
+            WheelEvent.DOM_DELTA_LINE,
+            0,
+            Math.trunc(across),
+            Math.trunc(down),
+            route,
+          );
       }
       view.wake(!input.Motion);
     },
@@ -444,14 +451,7 @@ function makeInput(view, protection, tools, beforeDispatch) {
       cursor = "Default";
       emit({ Cursor: "Default" });
     },
-    // A linked comparison passes every scroll on as a distance in pixels. Only
-    // a wheel moves by whole lines, so animate that in the leading pane too. A
-    // pane that follows gets bound input. It is lined up with a jump, and an
-    // animation would go on from there and end too far.
-    pointer(action) {
-      const lines = action.Scroll?.every((distance) => distance % LINE === 0);
-      order.push(comparable && lines ? { Wheel: action.Scroll } : action);
-    },
+    pointer: (action) => order.push(action),
     // Ask about the page once it has handled the input before this.
     ask: (question, drop) => order.push({ Ask: question }, null, drop),
     // Each step checks the page again when its turn comes.

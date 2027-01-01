@@ -1568,14 +1568,23 @@ impl Comparison {
         }
     }
 
-    pub fn scroll(&mut self, pane: usize, pos: Pos, dx: i16, dy: i16) {
+    /// A wheel turns in notches. A touchpad glides.
+    pub fn scroll(&mut self, pane: usize, pos: Pos, dx: i16, dy: i16, wheel: bool) {
         if !self.interactive(pane) {
             return;
         }
         if (dx != 0 || dy != 0)
             && let Some(at) = self.panes[pane].point(pos)
         {
-            self.gesture(pane, at, Action::Wheel { dx, dy });
+            self.gesture(
+                pane,
+                at,
+                if wheel {
+                    Action::Wheel { dx, dy }
+                } else {
+                    Action::Glide { dx, dy }
+                },
+            );
         }
     }
 }
@@ -1780,6 +1789,7 @@ mod tests {
                 match step {
                     Step::Motion(x, y) => self.inputs.lock().unwrap().push(Input::Motion(x, y)),
                     Step::Scroll(x, y) => self.inputs.lock().unwrap().push(Input::Scroll(x, y)),
+                    Step::Wheel(x, y) => self.inputs.lock().unwrap().push(Input::Wheel(x, y)),
                     Step::Act(action) => self.web(action),
                 }
             }
@@ -2143,7 +2153,7 @@ mod tests {
         let (mut scene, hosts) = test_scene(false);
         let center = scene.panes[0].bounds.center();
         scene.press(0, center);
-        scene.scroll(0, center, 0, 120);
+        scene.scroll(0, center, 0, 120, true);
         scene.keyboard(Web::Text("x".into()));
         assert!(scene.linked() && scene.replay.settled());
         // After a zoom the old frame shows controls in the wrong place.

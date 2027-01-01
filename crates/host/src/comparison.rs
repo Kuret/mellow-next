@@ -75,7 +75,8 @@ impl ComparisonPort {
                 match gesture.action {
                     Action::Press => steps.push(Step::Act(button(true))),
                     Action::Release => steps.push(Step::Act(button(false))),
-                    Action::Wheel { dx, dy } => steps.push(Step::Scroll(dx as f64, dy as f64)),
+                    Action::Wheel { dx, dy } => steps.push(Step::Wheel(dx as f64, dy as f64)),
+                    Action::Glide { dx, dy } => steps.push(Step::Scroll(dx as f64, dy as f64)),
                     Action::Navigation(key) => steps.extend(navigation(key)),
                     // The app sends the keystroke that a ticket stands for.
                     Action::Typed(_) | Action::Motion => {}
@@ -88,6 +89,7 @@ impl ComparisonPort {
                         match step {
                             Step::Motion(x, y) => host.send(Input::Motion(x, y)),
                             Step::Scroll(x, y) => host.send(Input::Scroll(x, y)),
+                            Step::Wheel(x, y) => host.send(Input::Wheel(x, y)),
                             Step::Act(action) => host.web(action),
                         }
                     }

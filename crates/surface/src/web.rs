@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v30";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v31";
 
 /// One view per comparison pane, or a multiplexed Space process.
 pub fn ladybird_protocol(profile: bool) -> String {
@@ -110,13 +110,17 @@ pub enum BlockerPanel {
 pub enum Step {
     Motion(f64, f64),
     Scroll(f64, f64),
+    /// The same as a wheel says it. See [`super::Input::Wheel`].
+    Wheel(f64, f64),
     Act(WebAction),
 }
 
 impl Step {
     pub fn valid(&self) -> bool {
         match self {
-            Self::Motion(x, y) | Self::Scroll(x, y) => x.is_finite() && y.is_finite(),
+            Self::Motion(x, y) | Self::Scroll(x, y) | Self::Wheel(x, y) => {
+                x.is_finite() && y.is_finite()
+            }
             Self::Act(action) => {
                 action.valid()
                     && (action.keyboard_input()

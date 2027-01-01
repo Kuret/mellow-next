@@ -126,6 +126,11 @@ impl Target {
     pub const ORDINARY: u16 = 256;
     /// A field that nothing says anything about. Treat it as private.
     pub const UNKNOWN: u16 = 512;
+    /// These two say how a page gets to this place. Move there in an animation
+    /// if it is near.
+    pub const GLIDES: u16 = 1024;
+    /// Only answer once the page stands still.
+    pub const RESTS: u16 = 2048;
 
     pub fn is(&self, flag: u16) -> bool {
         self.flags & flag != 0
@@ -372,6 +377,9 @@ fn compact() -> &'static str {
     &SCRIPT
 }
 
+/// Marks what Ladybird's helper decides in Rust, or refuses.
+const OWN: &str = "// Ladybird's helper does this part by itself.";
+
 /// Ladybird takes no more than 64 KB at a time. Its helper decides about
 /// presses by itself, so its copy goes without what cookie dialogs are called
 /// and without the check of a press that arrives.
@@ -385,13 +393,14 @@ fn brief() -> &'static str {
             }
         }
         let words = serde_json::to_string(&words).expect("lists of words");
-        let (before, rest) = include_str!("target.js")
-            .split_once("// Ladybird's copy ends its look at presses here.")
-            .expect("the check of a press");
-        let (_, after) = rest
-            .split_once("// And it goes on here.")
-            .expect("the end of that check");
-        shorten(&format!("const mellowWords = {words};\n{before}{after}"))
+        let mut parts = include_str!("target.js").split(OWN);
+        let mut script = format!("const mellowWords = {words};\n");
+        script.push_str(parts.next().unwrap_or_default());
+        for part in parts {
+            let (_, rest) = part.split_once("// So far that part.").expect("an end");
+            script.push_str(rest);
+        }
+        shorten(&script)
     });
     &SCRIPT
 }

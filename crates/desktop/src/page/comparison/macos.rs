@@ -469,7 +469,9 @@ impl NativePane {
             Action::Release => self.mouse(local, NSEventType::LeftMouseUp),
             Action::Motion => self.motion(local),
             Action::Navigation(key) => self.navigate(key),
-            Action::Wheel { dx, dy } => self.wheel(local, dx, dy).is_some(),
+            Action::Wheel { dx, dy } | Action::Glide { dx, dy } => {
+                self.wheel(local, dx, dy).is_some()
+            }
             // The app sends the keystroke that a ticket stands for. This
             // pane takes none, so there is nothing to interrupt.
             Action::Typed(_) => true,

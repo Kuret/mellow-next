@@ -1388,6 +1388,72 @@ test("a choice with a price is a purchase", () => {
   assert.equal(consents("Ablehnen", undefined, sourcepoint), CONSENT);
 });
 
+test("a page is only lined up once it stands still, and never past its place", () => {
+  const [GLIDES, RESTS] = [1024, 2048];
+  const make = () => {
+    const list = at([0, 0, 200, 200], h("div", { id: "list", style: "" }, h("p", {}, "Text")));
+    Object.assign(list, { scrollHeight: 2200, clientHeight: 200, style: { overflowY: "auto" } });
+    list.scrollTo = (to) => (list.scrollTop = to.top);
+    const p = page([list]);
+    let clock = 0;
+    const frames = [];
+    p.view.performance = { now: () => clock };
+    p.view.requestAnimationFrame = (step) => frames.push(step);
+    // One frame after the other, with what the page shows in each.
+    const play = (count, each = 16) =>
+      Array.from({ length: count }, () => {
+        clock += each;
+        for (const step of frames.splice(0)) step();
+        return list.scrollTop;
+      });
+    return { ...p, list, play };
+  };
+  const source = make();
+  source.list.scrollTop = 500;
+  const want = source.hit("MeasureY", 5, 5, source.hit("ScrollY", 5, 5).Ok.target).Ok.target;
+  const ask = (p, flags, offset = want.offset) => p.hit("AlignY", 5, 5, { ...want, offset, flags });
+
+  // It has to be at the same place for a few frames first.
+  let p = make();
+  p.list.scrollTop = 460;
+  assert.equal(ask(p, GLIDES | RESTS).Err, "Interrupted");
+  p.list.scrollTop = 470;
+  p.play(5);
+  assert.equal(ask(p, GLIDES | RESTS).Err, "Interrupted");
+  p.play(5);
+  assert.ok(ask(p, GLIDES | RESTS).Ok);
+  assert.equal(p.list.scrollTop, 470);
+  let seen = p.play(40);
+  assert.ok(seen.every((y, i) => y >= (seen[i - 1] ?? 470) && y <= 500.5), String(seen));
+  assert.ok(new Set(seen).size > 5 && Math.abs(seen.at(-1) - 500) < 1);
+
+  // A new place on the way is a longer way, not another start.
+  p = make();
+  p.list.scrollTop = 400;
+  ask(p, GLIDES);
+  seen = p.play(4);
+  ask(p, GLIDES, Math.round((32767 * 560) / 2000));
+  seen = seen.concat(p.play(60));
+  assert.ok(seen.every((y, i) => y >= (seen[i - 1] ?? 400)) && Math.abs(seen.at(-1) - 560) < 1);
+
+  // The user goes on scrolling, and that wins.
+  p = make();
+  p.list.scrollTop = 400;
+  ask(p, GLIDES);
+  p.play(3);
+  p.list.scrollTop += 120;
+  const there = p.list.scrollTop;
+  assert.ok(p.play(20).every((y) => y === there));
+
+  // Farther than one page is a jump there as well. So is any other question.
+  for (const [from, flags] of [[1500, GLIDES], [470, 0]]) {
+    p = make();
+    p.list.scrollTop = from;
+    ask(p, flags);
+    assert.ok(Math.abs(p.list.scrollTop - 500) < 1);
+  }
+});
+
 test("a body that hides what sticks out is not a list of its own", () => {
   const make = (html) => {
     const p = page([at([0, 0, 900, 900], h("p", {}, "Text"))]);

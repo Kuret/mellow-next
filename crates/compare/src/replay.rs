@@ -31,11 +31,14 @@ const LAND_MS: u64 = 700;
 const SETTLE_MS: u64 = 240;
 const SWIPE_SETTLE_MS: u64 = 680;
 const VERIFY_SCROLL_MS: u64 = 180;
+/// When to ask again if a page still moves, and when to stop waiting.
+const REST_MS: u64 = 60;
+const RESTLESS_MS: u64 = 2000;
 const CHOICE_MS: u64 = 200;
 /// A page that is busy for longer didn't show what it did with a key.
 const HEARD_MS: u64 = 900;
-/// How often the others scroll along with a finger.
-const LIVE_MS: u64 = 120;
+/// How often the others get the place of a page that moves by itself.
+const LIVE_MS: u64 = 80;
 /// A hand moves a little during a click. A drag goes further.
 const SLACK: u16 = 500;
 
@@ -75,7 +78,17 @@ pub enum Action {
     Motion,
     Press,
     Release,
-    Wheel { dx: i16, dy: i16 },
+    /// The notches of a mouse wheel, as a distance in pixels. Each engine has
+    /// an animation of its own for these.
+    Wheel {
+        dx: i16,
+        dy: i16,
+    },
+    /// A small step of a touchpad, with its momentum. It moves right away.
+    Glide {
+        dx: i16,
+        dy: i16,
+    },
     Navigation(Key),
     Typed(Typed),
 }
@@ -216,6 +229,8 @@ enum Task {
         found: Arc<Found>,
         horizontal: bool,
         only: Option<usize>,
+        pace: Pace,
+        since: u64,
     },
     Choice(Arc<Found>),
     Sample(Point),
@@ -236,8 +251,7 @@ enum Job {
     Release(Point),
     Wheel {
         found: Arc<Found>,
-        dx: i16,
-        dy: i16,
+        roll: Roll,
     },
     Type {
         found: Arc<Found>,
@@ -246,6 +260,7 @@ enum Job {
     Align {
         found: Arc<Found>,
         horizontal: bool,
+        pace: Pace,
     },
     Choose(Arc<Found>),
     /// See if the press that followed from this answer got to its control.
@@ -292,13 +307,11 @@ impl Job {
         Some(match self {
             Self::Hover(found) => (found, Purpose::Hover),
             Self::Press(press) => (&press.found, Purpose::Press),
-            Self::Wheel { found, dx, dy } => {
-                (found, wheel_purpose(*dx, *dy).unwrap_or(Purpose::ScrollY))
-            }
+            Self::Wheel { found, roll } => (found, roll.purpose().unwrap_or(Purpose::ScrollY)),
             Self::Type { found, .. } => (found, Purpose::Keyboard),
-            Self::Align { found, horizontal } => {
-                (found, axis(horizontal, Purpose::AlignX, Purpose::AlignY))
-            }
+            Self::Align {
+                found, horizontal, ..
+            } => (found, axis(horizontal, Purpose::AlignX, Purpose::AlignY)),
             Self::Choose(found) => (found, Purpose::Choose),
             Self::Pan {
                 found, horizontal, ..
@@ -309,11 +322,71 @@ impl Job {
     }
 }
 
-fn wheel_purpose(dx: i16, dy: i16) -> Option<Purpose> {
-    if dx.unsigned_abs() > dy.unsigned_abs() {
-        Some(Purpose::ScrollX)
-    } else {
-        (dy != 0).then_some(Purpose::ScrollY)
+/// How far to scroll, and if a wheel or a touchpad says so.
+#[derive(Clone, Copy, Debug)]
+struct Roll {
+    dx: i16,
+    dy: i16,
+    glides: bool,
+}
+
+impl Roll {
+    fn of(action: Action) -> Option<Self> {
+        let (dx, dy, glides) = match action {
+            Action::Wheel { dx, dy } => (dx, dy, false),
+            Action::Glide { dx, dy } => (dx, dy, true),
+            _ => return None,
+        };
+        Some(Self { dx, dy, glides })
+    }
+
+    fn action(self) -> Action {
+        let Self { dx, dy, glides } = self;
+        if glides {
+            Action::Glide { dx, dy }
+        } else {
+            Action::Wheel { dx, dy }
+        }
+    }
+
+    fn purpose(self) -> Option<Purpose> {
+        if self.dx.unsigned_abs() > self.dy.unsigned_abs() {
+            Some(Purpose::ScrollX)
+        } else {
+            (self.dy != 0).then_some(Purpose::ScrollY)
+        }
+    }
+
+    /// Two steps of the same kind are one larger step.
+    fn add(&mut self, other: Self) -> bool {
+        if self.glides == other.glides {
+            self.dx = self.dx.saturating_add(other.dx);
+            self.dy = self.dy.saturating_add(other.dy);
+        }
+        self.glides == other.glides
+    }
+}
+
+/// How the others get to the place of the leading page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pace {
+    /// At once, as on a page that just opened.
+    Jump,
+    /// Along with a page that moves by itself, such as after Page Down.
+    Live,
+    /// A small correction, after both pages stand still. Before that, an
+    /// animation would go on from the corrected place and end somewhere else.
+    Rest,
+}
+
+impl Pace {
+    fn apply(self, target: &mut Target) {
+        target.flags &= !(Target::GLIDES | Target::RESTS);
+        target.flags |= match self {
+            Self::Jump => 0,
+            Self::Live => Target::GLIDES,
+            Self::Rest => Target::GLIDES | Target::RESTS,
+        };
     }
 }
 
@@ -569,6 +642,8 @@ pub struct Replay {
     hover: Option<Point>,
     held: Option<Held>,
     scroll: Option<Scroll>,
+    /// What to look at once the leading page stands still.
+    rests: Vec<(u64, Task)>,
     choosing: Option<Choosing>,
     lanes: Vec<Lane>,
     mark: Option<(u32, Point)>,
@@ -604,6 +679,7 @@ impl Replay {
             hover: None,
             held: None,
             scroll: None,
+            rests: Vec::new(),
             choosing: None,
             lanes: (0..count)
                 .map(|_| Lane {
@@ -687,6 +763,7 @@ impl Replay {
             && self.queue.is_empty()
             && self.hover.is_none()
             && self.scroll.is_none()
+            && self.rests.is_empty()
             && self.lanes.iter().all(Lane::idle)
     }
 
@@ -791,6 +868,7 @@ impl Replay {
         self.hover = None;
         self.held = None;
         self.scroll = None;
+        self.rests.clear();
         self.choosing = None;
         self.mark = None;
         self.kept = None;
@@ -833,6 +911,7 @@ impl Replay {
         self.mark = None;
         self.hover = None;
         self.scroll = None;
+        self.rests.clear();
         self.key = None;
         let mut out = Vec::new();
         let pending = self
@@ -1031,33 +1110,22 @@ impl Replay {
             out.extend(self.ticked(now));
             return out;
         }
-        if let Action::Wheel { dx, dy } = gesture.action {
-            let Some(purpose) = wheel_purpose(dx, dy) else {
+        if let Some(roll) = Roll::of(gesture.action) {
+            if roll.purpose().is_none() {
                 return out;
-            };
+            }
             if let Some((_, Task::Point(last))) = self.queue.back_mut()
-                && let Action::Wheel { dx: x, dy: y } = &mut last.action
+                && let Some(mut sum) = Roll::of(last.action)
                 && last.at == gesture.at
+                && sum.add(roll)
             {
-                *x = x.saturating_add(dx);
-                *y = y.saturating_add(dy);
+                last.action = sum.action();
                 return self.ticked(now);
             }
             if self.queue.is_empty()
                 && self.asking.is_none()
-                && let Some(scroll) = &mut self.scroll
-                && scroll.at == gesture.at
-                && scroll.horizontal == (purpose == Purpose::ScrollX)
+                && self.roll_on(now, gesture, &mut out)
             {
-                scroll.due = now.saturating_add(SETTLE_MS);
-                scroll.again = true;
-                let found = scroll.found.clone();
-                out.push(self.deliver(gesture));
-                self.share(now, |_| Job::Wheel {
-                    found: found.clone(),
-                    dx,
-                    dy,
-                });
                 out.extend(self.ticked(now));
                 return out;
             }
@@ -1076,6 +1144,30 @@ impl Replay {
         self.queue.push_back((now, Task::Point(gesture)));
         out.extend(self.ticked(now));
         out
+    }
+
+    /// More of the same, for a list that the panes already found.
+    fn roll_on(&mut self, now: u64, gesture: Gesture, out: &mut Out) -> bool {
+        let Some(roll) = Roll::of(gesture.action) else {
+            return false;
+        };
+        let horizontal = roll.purpose() == Some(Purpose::ScrollX);
+        let Some(scroll) = &mut self.scroll else {
+            return false;
+        };
+        if scroll.at != gesture.at || scroll.horizontal != horizontal {
+            return false;
+        }
+        scroll.due = now.saturating_add(SETTLE_MS);
+        scroll.again = true;
+        let found = scroll.found.clone();
+        self.stir();
+        out.push(self.deliver(gesture));
+        self.share(now, |_| Job::Wheel {
+            found: found.clone(),
+            roll,
+        });
+        true
     }
 
     fn presses_waiting(&self) -> bool {
@@ -1152,6 +1244,8 @@ impl Replay {
                 found: Arc::new(found.root(0)),
                 horizontal: false,
                 only: Some(pane),
+                pace: Pace::Jump,
+                since: now,
             },
         ));
         self.tick(now)
@@ -1175,16 +1269,15 @@ impl Replay {
                     continue;
                 }
                 (
-                    Some(Job::Wheel { found, dx, dy }),
+                    Some(Job::Wheel { found, roll }),
                     Job::Wheel {
                         found: same,
-                        dx: x,
-                        dy: y,
+                        roll: more,
                     },
                 ) if Arc::ptr_eq(found, same) => {
-                    *dx = dx.saturating_add(*x);
-                    *dy = dy.saturating_add(*y);
-                    continue;
+                    if roll.add(*more) {
+                        continue;
+                    }
                 }
                 _ => {}
             }
@@ -1259,6 +1352,11 @@ impl Replay {
                 self.idle(now, out);
                 return;
             };
+            if let Task::Point(gesture) = task
+                && self.roll_on(now, gesture, out)
+            {
+                continue;
+            }
             self.start(now, task, out);
         }
     }
@@ -1280,11 +1378,16 @@ impl Replay {
         {
             let found = scroll.found.clone();
             let horizontal = scroll.horizontal;
+            let pace = if now < scroll.live {
+                Pace::Live
+            } else {
+                Pace::Rest
+            };
             if now < scroll.live {
                 scroll.due = now.saturating_add(LIVE_MS);
             } else if scroll.again {
-                // A native animation can finish after the first correction,
-                // or coast through it in a follower. Look once more.
+                // What came into view can still change the page. Look once
+                // more.
                 scroll.again = false;
                 scroll.due = now.saturating_add(VERIFY_SCROLL_MS);
             } else {
@@ -1307,10 +1410,16 @@ impl Replay {
                         found,
                         horizontal,
                         only: None,
+                        pace,
+                        since: now,
                     },
                 ));
             }
             return self.lead(now, out);
+        }
+        if let Some(i) = self.rests.iter().position(|(due, _)| now >= *due) {
+            let (_, task) = self.rests.remove(i);
+            return self.start(now, task, out);
         }
         if let Some(choosing) = &mut self.choosing
             && now >= choosing.due
@@ -1346,10 +1455,12 @@ impl Replay {
                 }
                 Action::Press => (Purpose::Press, gesture.at),
                 Action::Release => return self.release(now, gesture.at, out),
-                Action::Wheel { dx, dy } => match wheel_purpose(dx, dy) {
-                    Some(purpose) => (purpose, gesture.at),
-                    None => return,
-                },
+                Action::Wheel { .. } | Action::Glide { .. } => {
+                    match Roll::of(gesture.action).unwrap().purpose() {
+                        Some(purpose) => (purpose, gesture.at),
+                        None => return,
+                    }
+                }
                 // Keys are for this page alone, if only because there is no
                 // answer to trust. The others just scroll along. Enter can
                 // follow a link, so that one is looked up.
@@ -1394,10 +1505,15 @@ impl Replay {
                 *at,
             ),
             Task::Measure {
-                found, horizontal, ..
+                found,
+                horizontal,
+                pace,
+                ..
             } => {
                 hops.clone_from(&found.hops);
-                expected = Some(found.sample.target.clone());
+                let mut target = found.sample.target.clone();
+                pace.apply(&mut target);
+                expected = Some(target);
                 (
                     if *horizontal {
                         Purpose::MeasureX
@@ -1455,8 +1571,21 @@ impl Replay {
         }
     }
 
+    /// The user scrolls on. What was still to be lined up starts over later.
+    fn stir(&mut self) {
+        self.rests.clear();
+        let rest = |pace: &Pace| *pace == Pace::Rest;
+        self.queue
+            .retain(|(_, task)| !matches!(task, Task::Measure { pace, .. } if rest(pace)));
+        for lane in &mut self.lanes {
+            lane.queue
+                .retain(|work| !matches!(&work.job, Job::Align { pace, .. } if rest(pace)));
+        }
+    }
+
     /// Something moved the page itself. Line the others up when it is done.
     fn scroll_page(&mut self, now: u64, at: Point) {
+        self.stir();
         let found = Found {
             hops: Vec::new(),
             sample: Sample::default(),
@@ -1594,6 +1723,7 @@ impl Replay {
         self.key = None;
         self.hover = None;
         self.scroll = None;
+        self.rests.clear();
         self.held = Some(Held {
             number,
             at: gesture.at,
@@ -1671,6 +1801,28 @@ impl Replay {
                         action: Action::Press,
                     }),
                 ));
+            }
+            Task::Measure {
+                found,
+                horizontal,
+                only,
+                pace: Pace::Rest,
+                since,
+            } if reason == Reason::Interrupted => {
+                // Something on this page never stands still.
+                let pace = if now.saturating_sub(since) < RESTLESS_MS {
+                    Pace::Rest
+                } else {
+                    Pace::Live
+                };
+                let again = Task::Measure {
+                    found,
+                    horizontal,
+                    only,
+                    pace,
+                    since,
+                };
+                self.rests.push((now.saturating_add(REST_MS), again));
             }
             Task::Measure { .. } => {}
             Task::Choice(_) => {
@@ -1855,12 +2007,14 @@ impl Replay {
                     let others = if select { Others::Stay } else { Others::Get };
                     self.hold(now, gesture, Some(found), others, out);
                 }
-                Action::Wheel { dx, dy } => {
+                Action::Wheel { .. } | Action::Glide { .. } => {
+                    let roll = Roll::of(gesture.action).unwrap();
+                    self.stir();
                     out.push(self.deliver(gesture));
                     self.scroll = Some(Scroll {
                         found: found.clone(),
                         at: gesture.at,
-                        horizontal: wheel_purpose(dx, dy) == Some(Purpose::ScrollX),
+                        horizontal: roll.purpose() == Some(Purpose::ScrollX),
                         due: now.saturating_add(SETTLE_MS),
                         again: true,
                         live: 0,
@@ -1870,8 +2024,7 @@ impl Replay {
                     }
                     self.share(now, |_| Job::Wheel {
                         found: found.clone(),
-                        dx,
-                        dy,
+                        roll,
                     });
                 }
                 Action::Typed(_) | Action::Navigation(_) => {
@@ -1880,6 +2033,7 @@ impl Replay {
                 Action::Release => {}
             },
             Task::Pan { at, to, horizontal } => {
+                self.stir();
                 self.presses = self.presses.wrapping_add(1);
                 let follow = self.mode == Mode::Follow;
                 out.push(self.deliver(Gesture {
@@ -1923,12 +2077,16 @@ impl Replay {
                 found: old,
                 horizontal,
                 only,
+                pace,
+                ..
             } => {
                 // Keep the way to the region the leader scrolled.
-                let found = Arc::new(Found {
+                let mut found = Found {
                     hops: old.hops.clone(),
                     sample: found.sample.clone(),
-                });
+                };
+                pace.apply(&mut found.sample.target);
+                let found = Arc::new(found);
                 let page = self.lanes[self.leader].place;
                 for pane in self.followers().filter(|&i| only.is_none_or(|n| n == i)) {
                     self.lanes[pane].queue.push_back(Work {
@@ -1939,6 +2097,7 @@ impl Replay {
                         job: Job::Align {
                             found: found.clone(),
                             horizontal,
+                            pace,
                         },
                     });
                 }
@@ -2050,6 +2209,7 @@ impl Replay {
         }
         if target.unfocused() {
             // Arrows, Space and Page Down move the page itself.
+            self.stir();
             self.scroll = Some(Scroll {
                 found: Arc::new(found.root(found.hops.len())),
                 at: gesture.at,
@@ -2221,9 +2381,9 @@ impl Replay {
                         }
                     }
                 }
-                Job::Wheel { dx, dy, .. } if lane.wheel.is_some() => {
+                Job::Wheel { roll, .. } if lane.wheel.is_some() => {
                     let (at, answer) = lane.wheel.unwrap();
-                    out.push(self.pass(pane, at, Action::Wheel { dx, dy }, answer));
+                    out.push(self.pass(pane, at, roll.action(), answer));
                 }
                 // The key is already down in the right field. Letting it go
                 // needs no second look.
@@ -2525,9 +2685,9 @@ impl Replay {
                 }
                 self.joined(pane);
             }
-            Job::Wheel { dx, dy, .. } => {
+            Job::Wheel { roll, .. } => {
+                let action = roll.action();
                 self.lanes[pane].wheel = Some((at, answer));
-                let action = Action::Wheel { dx: *dx, dy: *dy };
                 out.push(self.pass(pane, at, action, answer));
             }
             Job::Type {
@@ -2669,7 +2829,7 @@ impl Replay {
                     lane.miss(page, reason);
                 }
             }
-            Job::Wheel { found, dx, dy } => {
+            Job::Wheel { found, roll } => {
                 // No such list here. Let the page under the same point take
                 // it. The correction afterwards lines up what it can. Another
                 // site gets nothing.
@@ -2677,11 +2837,31 @@ impl Replay {
                     && let (Some(at), Some(answer)) = (found.through(0), work.answer)
                 {
                     lane.wheel = Some((at, answer));
-                    let action = Action::Wheel { dx: *dx, dy: *dy };
+                    let action = roll.action();
                     out.push(self.pass(pane, at, action, answer));
                 }
             }
             Job::Sample(_) => lane.miss(page, reason),
+            Job::Align {
+                found,
+                horizontal,
+                pace: Pace::Rest,
+            } if reason == Reason::Interrupted => {
+                let mut pace = Pace::Rest;
+                let mut found = found.clone();
+                if now.saturating_sub(work.entered) >= RESTLESS_MS {
+                    pace = Pace::Live;
+                    pace.apply(&mut Arc::make_mut(&mut found).sample.target);
+                }
+                let horizontal = *horizontal;
+                work.job = Job::Align {
+                    found,
+                    horizontal,
+                    pace,
+                };
+                work.next = now.saturating_add(REST_MS);
+                lane.queue.push_front(work);
+            }
             Job::Hover(_)
             | Job::Align { .. }
             | Job::Pan { .. }

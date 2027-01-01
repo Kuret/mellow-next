@@ -237,7 +237,7 @@ impl GuideCheck {
             Step::Click if all(&|r| r.clicked(clicks) && r.progress <= 10) => {
                 self.scroll_from = progress;
                 self.wheels += 1;
-                scene.scroll(self.leader, source.at(pane, 2), 0, 720);
+                scene.scroll(self.leader, source.at(pane, 2), 0, 720, true);
                 Step::Down
             }
             // A wheel event can advance a fraction of a short list. Check
@@ -252,13 +252,14 @@ impl GuideCheck {
                     source.at(pane, 2),
                     0,
                     if down { 720 } else { -720 },
+                    true,
                 );
                 if down { Step::Down } else { Step::Up }
             }
             Step::Up if progress < self.scroll_from && progress > 10 && aligned() => {
                 self.scroll_from = progress;
                 self.wheels += 1;
-                scene.scroll(self.leader, source.at(pane, 2), 0, -720);
+                scene.scroll(self.leader, source.at(pane, 2), 0, -720, true);
                 Step::Up
             }
             Step::Up if all(&|r| r.clicked(clicks) && r.progress <= 10) => {
