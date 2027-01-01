@@ -158,7 +158,9 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
         else if (page == null || page.failure != null) {
             if (state.replacement?.id == id) LaunchedEffect(id) { state.cancelSwitch() }
             Column(
-                Modifier.align(Alignment.Center).padding(18.dp),
+                Modifier.align(Alignment.Center)
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
