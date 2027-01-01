@@ -19,6 +19,7 @@ from wayland_test import ROOT, checked, headless_display, wait_for
 from webgl_test import PAGE, matches, site
 from x11_test import (
     check_fullscreen,
+    check_following,
     check_linked,
     check_menu,
     check_typing,
@@ -711,6 +712,20 @@ def check_window(options, start, env, root):
         wait_closed(12)
         return
 
+    if options.following:
+        check_following(
+            key,
+            left,
+            top,
+            width,
+            height,
+            scale,
+            lambda: checked("xdotool", "getwindowname", window).strip(),
+        )
+        key("alt+F4")
+        wait_closed(12)
+        return
+
     if options.typing:
         check_typing(key, window, snapshot, compare=True)
     if options.menu:
@@ -912,6 +927,11 @@ if __name__ == "__main__":
     mode.add_argument("--wheel", action="store_true")
     mode.add_argument("--tools", action="store_true", help="Navigate after closing Developer Tools.")
     mode.add_argument("--menu", action="store_true", help="Check tab and folder menus from the keyboard.")
+    mode.add_argument(
+        "--following",
+        action="store_true",
+        help="Check what a new comparison repeats before and after turning on mirroring.",
+    )
     mode.add_argument(
         "--typing",
         action="store_true",

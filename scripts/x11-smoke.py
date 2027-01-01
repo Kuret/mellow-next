@@ -13,6 +13,7 @@ from PIL import ImageGrab
 from wayland_test import BIN, ROOT, checked, wait_for, window_session
 from webgl_test import matches
 from x11_test import (
+    check_following,
     check_fullscreen,
     check_linked,
     check_site_data,
@@ -177,6 +178,8 @@ def test(root, start, options):
             lambda: wait_for(page_loaded, 25),
             title,
         )
+    elif options.following:
+        check_following(key, left, top, width, height, scale, title)
     elif options.typing:
         check_typing(key, window, snapshot, compare=True)
         key("alt+F4")
@@ -198,6 +201,11 @@ def main():
     group.add_argument("--demo", action="store_true")
     group.add_argument("--linked", action="store_true")
     group.add_argument("--device-sites", choices=("Chromium", "Gecko"))
+    group.add_argument(
+        "--following",
+        action="store_true",
+        help="check what a new comparison repeats before and after turning on mirroring",
+    )
     group.add_argument(
         "--typing",
         action="store_true",

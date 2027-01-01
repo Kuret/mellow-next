@@ -5,6 +5,7 @@ import runpy
 import secrets
 import subprocess as sp
 import time
+from collections import Counter
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
@@ -717,6 +718,124 @@ def check_typing(key, window, snapshot, compare):
                     time.sleep(1.5)
                     typed(current, "e")
                 print(f"{engine} kept the keyboard in {len(tabs)} new tabs, older tabs and behind everything that opened.")
+        finally:
+            server.shutdown()
+
+
+CHOICES = """<!doctype html><meta charset=utf-8><title>Choices</title>
+<style>body{margin:0;background:#1470d0}button{position:fixed;font-size:16px}
+#trail{left:10%%;top:8%%;width:30%%;height:12%%}
+[role=dialog]{position:fixed;left:8%%;top:30%%;width:84%%;height:55%%;background:#fff;padding:12px;box-sizing:border-box}
+[role=dialog] button{left:20%%;top:65%%;width:60%%;height:12%%}</style>
+<button id=trail>View trail</button>
+<div role=dialog aria-labelledby=about><h2 id=about>%s</h2>
+<p>%s</p><button id=choice>%s</button></div><script>
+const tell = (what) => fetch("/heard" + location.pathname + "/" + what, {method: "POST"});
+trail.onclick = () => tell("trail");
+choice.onclick = () => { tell("choice"); choice.parentElement.remove(); };
+onload = () => tell("ready");
+</script>"""
+PAGES = {
+    "/cookies": ("We use cookies", "They remember your choices here.", "Accept all"),
+    "/terms": ("Terms of Use and Cookie Policy", "Please read both.", "I agree"),
+}
+
+
+def check_following(key, left, top, width, height, scale, read_title):
+    """A new comparison only follows. Mirroring asks first."""
+    heard = Counter()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            page = PAGES.get(self.path)
+            self.send_response(200 if page else 404)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            if page:
+                self.wfile.write((CHOICES % page).encode())
+
+        def do_POST(self):
+            agent = self.headers.get("User-Agent", "")
+            pane = 1 if "Firefox/" in agent else 0
+            heard[self.path.removeprefix("/heard"), pane] += 1
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    w = (width / scale - 232 - 7 - 6) // 2
+    h = height / scale - 14 - 26
+
+    def press(pane, x, y):
+        checked(
+            "xdotool",
+            "mousemove",
+            str(round(left + scale * (232 + pane * (w + 6) + x * w))),
+            str(round(top + scale * (7 + y * h))),
+        )
+        time.sleep(0.4)
+        checked("xdotool", "click", "1")
+
+    def choose(n):
+        for _ in range(n):
+            key("Down")
+        key("Return")
+
+    def both(what):
+        wait_for(lambda: heard[what, 0] and heard[what, 1], 25)
+
+    def only_leading(what, count=1):
+        wait_for(lambda: heard[what, 0] == count)
+        time.sleep(2)
+        assert (heard[what, 0], heard[what, 1]) == (count, 0), heard
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            for page in PAGES:
+                key("ctrl+t")
+                checked(
+                    "xdotool", "type", "--delay", "18",
+                    f"http://127.0.0.1:{server.server_port}{page}",
+                )
+                key("Return")
+                wait_for(lambda ready=page + "/ready": heard[ready, 0] == 1, 25)
+                time.sleep(0.6)
+                heard.clear()
+                key("ctrl+e")
+                choose(5)
+                choose(1)
+                wait_for(lambda: read_title().startswith(b"Compare engines"), 12)
+                both(page + "/ready")
+                time.sleep(2)
+                press(0, 0.25, 0.14)
+                only_leading(page + "/trail")
+                press(0, 0.5, 0.72)
+                if page == "/cookies":
+                    both("/cookies/choice")
+                    # Asking and declining changes nothing.
+                    key("ctrl+shift+k")
+                    time.sleep(0.4)
+                    key("Escape")
+                    press(0, 0.25, 0.14)
+                    only_leading("/cookies/trail", 2)
+                    key("ctrl+shift+k")
+                    choose(1)
+                    time.sleep(0.5)
+                    press(0, 0.25, 0.14)
+                    both("/cookies/trail")
+                else:
+                    # Agreeing to terms is more than a choice about cookies.
+                    only_leading("/terms/choice")
+                key("ctrl+w")
+                if read_title().startswith(b"Compare engines"):
+                    choose(1)
+                wait_for(lambda: not read_title().startswith(b"Compare engines"))
+            print("A comparison only followed. It repeated a cookie choice, not an agreement to terms. Mirroring asked first.")
+        except Exception:
+            print("Following check", read_title(), heard)
+            raise
         finally:
             server.shutdown()
 
