@@ -24,4 +24,5 @@ url = "2"
 rustix = { version = "1", features = ["process", "net"] }
 
 [dev-dependencies]
+mellow-blocking = { path = "../blocking" }
 tempfile.workspace = true

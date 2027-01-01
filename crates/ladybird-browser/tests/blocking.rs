@@ -102,6 +102,21 @@ fn answer(mut stream: std::net::TcpStream, port: u16, seen: &Mutex<Vec<String>>)
              e => document.title = `worker ${e.data}`</script>"
                 .to_owned(),
         )
+    } else if path == "/separators" {
+        let urls = SEPARATORS
+            .map(|(url, _)| format!("'{}'", url.replace("PORT", &port.to_string())))
+            .join(",");
+        (
+            "text/html",
+            format!(
+                "<!doctype html><title>Loading</title><script>ran = {{}};\
+                 Promise.all([{urls}].map(src => new Promise(done => {{\
+                 const e = document.createElement('script'); e.src = src;\
+                 e.onload = () => done('loaded'); e.onerror = () => done('blocked');\
+                 document.documentElement.append(e) }}))).then(all => document.title = all.join(' '))\
+                 </script>"
+            ),
+        )
     } else if path.ends_with(".js") {
         (
             "text/javascript",
@@ -603,6 +618,61 @@ fn unusable_rules_open_no_page() -> Result<()> {
     helper.rules(2, &"b".repeat(64), Overlay::default())?;
     assert_eq!(helper.wait()?.code(), Some(RULES_UNUSABLE));
     Ok(())
+}
+
+/// `^` stands for the end of an address, or for one character that can't be
+/// part of a name. A browser that reads it differently blocks too much.
+const SEPARATOR_RULES: &str = "||new.local^\n||ads.localhost^*/a.js|\n\
+    ||pop.localhost^\n/n.js^$script\n||cdn.localhost^\n@@||cdn.local^\n\
+    ||web.localhost.localhost^\n@@||web.localhost^\n||img.localhost^\n@@||img.localhost^\n";
+const SEPARATORS: [(&str, &str); 13] = [
+    ("http://new.localhost:PORT/1.js", "loaded"),
+    ("http://pop.localhost:PORT/2.js", "blocked"),
+    ("http://a.pop.localhost:PORT/3.js", "blocked"),
+    ("http://pop.localhost.localhost:PORT/4.js", "loaded"),
+    ("http://ads.localhost:PORT/x/a.js", "blocked"),
+    ("http://ads.localhost:PORT/x/a.js?1", "loaded"),
+    ("http://ads.localhost:PORT/x/b.js", "loaded"),
+    ("http://own.localhost:PORT/n.js", "blocked"),
+    ("http://own.localhost:PORT/n.js?1", "blocked"),
+    ("http://own.localhost:PORT/n.jsx.js", "loaded"),
+    // An exception must not reach a longer name.
+    ("http://cdn.localhost:PORT/5.js", "blocked"),
+    ("http://web.localhost.localhost:PORT/6.js", "blocked"),
+    ("http://img.localhost:PORT/7.js", "loaded"),
+];
+
+#[test]
+#[ignore = "requires a Ladybird runtime"]
+fn separators_mean_what_they_mean_elsewhere() -> Result<()> {
+    use mellow_blocking::{Flavor, Source, Target, Trust, ladybird_text};
+    let (site, folders) = (Site::start()?, Folders::new()?);
+    let text = ladybird_text(
+        Target {
+            flavor: Flavor::Ladybird,
+            mobile: false,
+        },
+        &[Source {
+            id: "test",
+            text: SEPARATOR_RULES,
+            trust: Trust::Standard,
+            stop: false,
+        }],
+    );
+    assert_eq!(text.lines().count(), SEPARATOR_RULES.lines().count());
+    let base = folders.publish(text.as_bytes())?;
+    let mut helper = Helper::start(&folders, false)?;
+    helper.rules(1, &base, Overlay::default())?;
+    helper.open(1, site.url("news", "/separators"), None)?;
+    let expected = SEPARATORS.map(|(_, result)| result).join(" ");
+    helper.title(1, &expected)?;
+    let hits = site.hits.lock().unwrap().clone();
+    for (url, result) in SEPARATORS {
+        let (_, path) = url.split_once("PORT").context("port")?;
+        let arrived = hits.iter().any(|hit| hit.ends_with(path));
+        assert_eq!(arrived, result == "loaded", "{url} in {hits:?}");
+    }
+    helper.quit()
 }
 
 /// The most that an owner can have: 2,000 sites and 48 KiB of rules.
