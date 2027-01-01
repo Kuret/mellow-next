@@ -5,7 +5,9 @@ cd "$(dirname "$0")/.."
 umask 077
 ulimit -c 0
 bin=${MELLOW_BIN:?Set MELLOW_BIN to the extracted Linux Mellow-Next directory.}
-for file in mellow-lab mellow-desktop cef/mellowcef gecko/firefox; do
+chromium=cef-ubo
+[[ -d $bin/$chromium ]] || chromium=cef
+for file in mellow-lab mellow-desktop $chromium/mellowcef gecko/firefox; do
     if [[ ! -x "$bin/$file" ]]; then
         printf 'Missing test component: %s\n' "$file" >&2
         exit 1
@@ -77,7 +79,7 @@ fi
 "${launcher[@]}" --clearenv \
     --setenv LANG C.UTF-8 --setenv TMPDIR /tmp --setenv XDG_RUNTIME_DIR /tmp \
     --setenv PYTHONDONTWRITEBYTECODE 1 --setenv PYTHONUNBUFFERED 1 \
-    --setenv MELLOW_BIN /app --setenv MELLOW_CEF_OSR /app/cef/mellowcef \
+    --setenv MELLOW_BIN /app \
     --ro-bind /usr /usr --ro-bind /bin /bin --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
     --ro-bind /etc/fonts /etc/fonts --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
     --ro-bind /etc/hosts /etc/hosts --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf \

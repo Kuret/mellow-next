@@ -154,7 +154,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path, help="unpacked Mellow-Next directory")
     package = parser.parse_args().package.resolve(strict=True)
-    for name in ("mellow-desktop", "gecko/firefox", "cef/mellowcef"):
+    for name in ("mellow-desktop", "gecko/firefox", "cef-ubo/mellowcef"):
         if not (package / name).is_file():
             raise SystemExit(f"The Linux package is missing {name}.")
     uid, gid = os.getuid(), os.getgid()

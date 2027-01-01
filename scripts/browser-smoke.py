@@ -35,6 +35,7 @@ from wayland_test import (
     ROOT,
     browser_display,
     checked,
+    chromium_helper,
     close_window,
     default_engine,
     focus_window,
@@ -909,7 +910,7 @@ def exercise_engine_checks(root, mixed):
         key("t", value=base + "/lake")
         left.title("Lake journal · Mellow Next")
         left.pixel(GECKO if mixed else BLUE)
-        cef = Path(os.environ["MELLOW_CEF_OSR"]).resolve()
+        cef, _ = chromium_helper()
         original = renderer_children(first, cef)
 
         def enter():
@@ -955,8 +956,6 @@ def exercise_engine_checks(root, mixed):
         expected = ["Chromium", "Gecko"]
         if os.getenv("MELLOW_WEBKIT"):
             expected.append("WebKit")
-        if os.getenv("MELLOW_CEF_UBO"):
-            expected.append("Chromium + uBO")
         for name in expected:
             assert re.search(rf"^{re.escape(name)} [\d.]+ · Passed", report, re.MULTILINE), report
             assert re.search(
@@ -1369,12 +1368,9 @@ def check_private_page():
 
 
 def helper_binary(mixed):
-    binary = Path(
-        os.environ.get("MELLOW_GECKO", BIN / "gecko/firefox")
-        if mixed
-        else os.environ["MELLOW_CEF_OSR"]
-    ).resolve()
-    return gecko_executable(binary) if mixed else binary
+    if not mixed:
+        return chromium_helper()[0]
+    return gecko_executable(Path(os.environ.get("MELLOW_GECKO", BIN / "gecko/firefox")).resolve())
 
 
 def exercise_link(root, mixed, change_server=False):
@@ -4446,7 +4442,7 @@ def exercise_windows_engines(left, right, clients, reader, send, base, visits):
     left.title(original)
     left.pixel(BLUE)
     assert not renderer_children(clients[0], helper)
-    assert not renderer_children(clients[0], ubo)
+    assert renderer_children(clients[0], ubo)
     press("g")
     left.pixel(GREEN)
     key("e")
@@ -4471,19 +4467,15 @@ def exercise_windows_engines(left, right, clients, reader, send, base, visits):
     key("t", value=base + "/notes")
     left.title("Field notes · Mellow Next")
     left.pixel(BLUE)
-    key("e")
-    select("Chromium + uBO")
-    wait("Chromium + uBO tab", lambda: renderer_children(clients[0], ubo))
-    wait("Chromium + uBO request", lambda: visits["/notes"] == 2)
-    left.title("Field notes · Mellow Next")
-    left.pixel(BLUE)
+    wait("Chromium tab", lambda: renderer_children(clients[0], ubo))
+    wait("Chromium request", lambda: visits["/notes"] == 1)
     reader.wait(
         lambda nodes: any(
-            name.startswith("Rendering engine · Chromium + uBO ") for name, _, _ in nodes
+            name.startswith("Rendering engine · Chromium ") for name, _, _ in nodes
         )
     )
     reader.control("uBlock Origin", reader.roles.BUTTON)
-    print("Chromium + uBO loaded the second tab.")
+    print("Chromium loaded the second tab with uBlock Origin.")
 
     rect = left.get()["rect"]
     width, height = rect["width"], rect["height"]
@@ -4495,7 +4487,6 @@ def exercise_windows_engines(left, right, clients, reader, send, base, visits):
             )
 
     def observed(action):
-        # Both Chromium variants have the same user agent.
         return [visits[f"/observe/{i}/{action}"] for i in range(4)]
 
     key("t", value=base + "/compare")
@@ -4503,22 +4494,22 @@ def exercise_windows_engines(left, right, clients, reader, send, base, visits):
     left.pixel("1470d0", x=560, y=50)
     key("e")
     select("Compare with linked input…")
-    select("Chromium · Gecko · Ladybird · Chromium + uBO")
+    select("Chromium · Gecko · Ladybird")
     select("Lead with Ladybird")
     left.title("Compare engines · Mellow Next")
     try:
-        wait_for(lambda: observed("ready") == [3, 1, 0, 1], seconds=45)
-        for lane in range(4):
-            left.pixel("1470d0", x=480 + lane * 390, y=50)
+        wait_for(lambda: observed("ready") == [2, 1, 0, 1], seconds=45)
+        for lane in range(3):
+            left.pixel("1470d0", x=480 + lane * 520, y=50)
         reader.control("Pause linked input", reader.roles.BUTTON)
-        capture("four")
-        send(f"move {rect['x'] + 1268} 118 {2 * width} {height}")
+        capture("three")
+        send(f"move {rect['x'] + 1528} 118 {2 * width} {height}")
         wait("Ladybird hover", lambda: observed("hover")[3])
         send("press")
         send("release")
-        wait("four linked clicks", lambda: observed("click") == [2, 1, 0, 1])
+        wait("three linked clicks", lambda: observed("click") == [1, 1, 0, 1])
         assert not any(observed("wrong")), visits
-        print("Ladybird led all four engines to the same button.")
+        print("Ladybird led all three engines to the same button.")
     finally:
         capture("after")
 
@@ -5631,10 +5622,10 @@ def exercise_login(root, mixed):
 
 def exercise_capture(root, mixed):
     binary = helper_binary(mixed)
-    child_env = {"MELLOW_CEF_OSR": os.environ["MELLOW_CEF_OSR"]}
-    modes = [
-        ("MELLOW_CEF_OSR", "--use-fake-device-for-media-stream"),
-    ]
+    chromium, ublock = chromium_helper()
+    variable = "MELLOW_CEF_UBO" if ublock else "MELLOW_CEF_OSR"
+    child_env = {variable: str(chromium)}
+    modes = [(variable, "--use-fake-device-for-media-stream")]
     gecko = os.environ.get("MELLOW_GECKO", str(BIN / "gecko/firefox"))
     if mixed or Path(gecko).is_file():
         modes.append(("MELLOW_GECKO", ""))
@@ -6182,6 +6173,8 @@ def exercise_downloads(root, mixed, *, webkit=False):
 def exercise_storage(root, mixed, *, packaged_ubo=False):
     command = [BIN / "mellow-desktop"]
     if packaged_ubo:
+        # An earlier build needed this option. It must not change anything.
+        assert chromium_helper()[1]
         command = [BIN / "Mellow-Next", "--chromium-ubo"]
     with (
         site() as (base, visits, requests),
@@ -6211,7 +6204,7 @@ def exercise_storage(root, mixed, *, packaged_ubo=False):
         left.pixel(GREEN)
         assert requests["cookie"] == 1
         assert visits == Counter({"/entry": 1, "/article": 1})
-        if packaged_ubo or os.environ.get("MELLOW_CEF_UBO"):
+        if chromium_helper()[1]:
             key("t", value="> logger")
             wait("Chromium logger", lambda: left.logger_toolbar(245))
             checked("wtype", "-s", "90", "-k", "Escape")
@@ -6474,10 +6467,11 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         if ladybird:
             assert len(list(home.rglob("ladybird-lab.lock"))) == 2
             assert not list(home.rglob("chromium*.lock"))
-        if os.getenv("MELLOW_CEF_UBO") and not (mixed or webkit):
-            stores = list(home.rglob("chromium-ubo.lock"))
+        ublock = chromium_helper()[1] and not (mixed or webkit or ladybird)
+        if ublock:
+            stores = list(home.rglob("chromium.lock"))
             assert len(stores) == 2, stores
-            assert not list(home.rglob("chromium.lock"))
+            assert not list(home.rglob("chromium-ubo*"))
             key("t", value="> logger")
             wait("isolated Chromium logger", lambda: window.logger_toolbar(245))
             checked("wtype", "-s", "90", "-k", "Escape")
@@ -6562,9 +6556,8 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         if ladybird:
             assert len(list(home.rglob("ladybird-lab.lock"))) == 2
             assert not list(home.rglob("chromium*.lock"))
-        if os.getenv("MELLOW_CEF_UBO") and not (mixed or webkit):
-            assert len(list(home.rglob("chromium-ubo.lock"))) == 1
-            assert len(list(home.rglob("chromium.lock"))) == 1
+        if ublock:
+            assert len(list(home.rglob("chromium.lock"))) == 2
             print("Clearing the isolated Chromium profile left the ordinary profile signed in.")
         # One of the restored tabs has been selected. Restarting its
         # stalled helper should wait for this Space's writer lease to end.
@@ -8960,7 +8953,7 @@ if __name__ == "__main__":
     mode.add_argument(
         "--windows-engines",
         action="store_true",
-        help="switch tabs between Ladybird, Chromium and Chromium + uBO on Linux",
+        help="switch tabs between Ladybird and Chromium with uBlock Origin on Linux",
     )
     mode.add_argument(
         "--cleanup", action="store_true", help="verify cleanup after a crash"
@@ -8985,7 +8978,7 @@ if __name__ == "__main__":
         "--stall", action="store_true", help="suspend a page helper on Linux"
     )
     mode.add_argument(
-        "--packaged-ubo", action="store_true", help="check the optional Linux uBlock Origin launcher"
+        "--packaged-ubo", action="store_true", help="check uBlock Origin in the extracted Linux package"
     )
     mode.add_argument(
         "--storage", action="store_true", help="check site data across Spaces"
@@ -9129,8 +9122,7 @@ if __name__ == "__main__":
             if not (path.is_absolute() and path.is_file()):
                 cli.error(f"Set {name} to an absolute file path.")
     signal.signal(signal.SIGTERM, interrupt)
-    if not os.environ.get("MELLOW_CEF_OSR"):
-        raise SystemExit("Set MELLOW_CEF_OSR or run with scripts/desktop-lab.sh.")
+    chromium_helper()
     with tempfile.TemporaryDirectory(prefix=test_directory_prefix("mellow-browser-")) as tmp:
         run = (
             exercise_quit

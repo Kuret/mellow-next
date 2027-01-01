@@ -32,7 +32,7 @@ else
             done
         fi
     else
-        test -x "$bin/cef/mellowcef"
+        test -x "$bin/cef-ubo/mellowcef" || test -x "$bin/cef/mellowcef"
         test -x "$bin/gecko/firefox"
         test -x "$bin/webkit/mellow-webkit"
     fi
@@ -107,7 +107,14 @@ if [[ ${1:-} == --ladybird ]]; then
     /test --ignored --nocapture --exact sound::ladybird
     exit
 fi
-export MELLOW_CEF_OSR=/kit/cef/mellowcef
+args=()
+if [[ -x /kit/cef-ubo/mellowcef ]]; then
+    export MELLOW_CEF_UBO=/kit/cef-ubo/mellowcef
+    args+=(--skip sound::chromium_stock)
+else
+    export MELLOW_CEF_OSR=/kit/cef/mellowcef
+    args+=(--skip sound::chromium_with_ublock)
+fi
 export MELLOW_GECKO=/kit/gecko/firefox MELLOW_WEBKIT=/kit/webkit/mellow-webkit
 if [[ ${1:-} == --window || ${1:-} == --windows ]]; then
     if [[ -d /display ]]; then
@@ -130,12 +137,6 @@ if [[ ${1:-} == --window || ${1:-} == --windows ]]; then
     export MELLOW_BIN=/kit
     python3 -Bu /project/scripts/audio-window.py "${2:-chromium}"
     exit
-fi
-args=()
-if [[ -x /kit/cef-ubo/mellowcef ]]; then
-    export MELLOW_CEF_UBO=/kit/cef-ubo/mellowcef
-else
-    args+=(--skip sound::chromium_with_ublock)
 fi
 /test --ignored --nocapture --test-threads 1 "${args[@]}" "sound::${1:-}"
 RUN

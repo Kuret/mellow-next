@@ -13,6 +13,7 @@ from pathlib import Path
 from wayland_test import (
     BIN,
     checked,
+    chromium_helper,
     focus_window,
     headless_display,
     key,
@@ -72,7 +73,7 @@ def rates(before, after, duration):
 
 
 def run(root, port, args):
-    cef = Path(os.environ["MELLOW_CEF_OSR"]).resolve(strict=True)
+    cef, _ = chromium_helper()
     with headless_display(root, 940, keyring=True) as start:
         start("keys", "wtype", "-k", "Escape", "-s", "3600000")
         time.sleep(0.25)

@@ -25,6 +25,7 @@ from wayland_test import (
     arrange_row,
     browser_display,
     checked,
+    chromium_helper,
     focus_window,
     gecko_executable,
     has_pointer,
@@ -579,7 +580,7 @@ def page_helper(engine):
     if engine == "Gecko":
         executable = gecko_executable(Path(os.environ.get("MELLOW_GECKO", BIN / "gecko/firefox")))
     else:
-        executable = Path(os.getenv("MELLOW_CEF_UBO") or os.environ["MELLOW_CEF_OSR"])
+        executable, _ = chromium_helper()
     return executable.resolve(strict=True)
 
 
@@ -1779,8 +1780,7 @@ def main():
         parser.error("Choose between 1 and 10,000 open/close pairs.")
     if args.rtt_ms is not None and not 1 <= args.rtt_ms <= 2000:
         parser.error("Choose a simulated round trip between 1 and 2,000 ms.")
-    if not os.environ.get("MELLOW_CEF_OSR"):
-        parser.error("Run through scripts/desktop-lab.sh or set MELLOW_CEF_OSR.")
+    chromium_helper()
     start = time.monotonic()
     traffic = {} if args.traffic else None
     with (

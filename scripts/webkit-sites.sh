@@ -28,7 +28,6 @@ if [[ ${#trust[@]} == 0 ]]; then
 fi
 
 export MELLOW_BIN=${MELLOW_BIN:-$PWD/target/release}
-export MELLOW_CEF_OSR=${MELLOW_CEF_OSR:-$MELLOW_BIN/cef/mellowcef}
 export MELLOW_WEBKIT=${MELLOW_WEBKIT:-$MELLOW_BIN/webkit/mellow-webkit}
 bwrap --unshare-net --die-with-parent --ro-bind / / "${trust[@]}" \
     --proc /proc --dev /dev --tmpfs /tmp --tmpfs /dev/shm --tmpfs /run \

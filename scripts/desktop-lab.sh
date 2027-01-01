@@ -29,6 +29,12 @@ if [[ $# -eq 0 ]]; then
 fi
 if [[ $system == Linux ]]; then
     export MELLOW_CEF_OSR="$root/debug/mellowcef"
+    # The browser prefers the patched runtime with uBlock Origin if you built
+    # it. Set MELLOW_CEF_UBO to an empty value to run stock Chromium instead.
+    patched="$PWD/target/cef-ubo/bundle/mellowcef"
+    if [[ ! -v MELLOW_CEF_UBO && -x $patched ]]; then
+        export MELLOW_CEF_UBO="$patched"
+    fi
     gecko="$PWD/target/gecko-build/linux/dist/firefox/firefox"
     if [[ -z ${MELLOW_GECKO:-} && -x $gecko ]]; then
         export MELLOW_GECKO="$gecko"

@@ -280,8 +280,8 @@ fn on_disk(root: &std::path::Path, text: &[u8]) -> Result<bool> {
 }
 
 /// Chromium loads an unpacked extension only into a profile with a folder.
-/// Preview, a private comparison and a protected Space that keeps no site
-/// data stay in memory instead, in the same runtime with its own blocker.
+/// Preview and a protected Space that keeps no site data stay in memory
+/// instead, in the same runtime with Mellow's own blocker.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
@@ -301,15 +301,13 @@ fn pages_that_must_stay_in_memory_leave_no_site_data_on_disk() -> Result<()> {
         ("ordinary", true),
         ("protected", false),
         ("preview", false),
-        ("private comparison", false),
     ] {
         let site = Site::new(String::new())?;
         let url = format!("{}/write-state", site.origin);
         let host = match name {
             "ordinary" => launch(&mut ordinary, url, size)?,
             "protected" => launch(&mut protected, url, size)?,
-            "preview" => mellow_host::browse(binary()?, url, size, true)?,
-            _ => mellow_host::compare_chromium(url, size, true)?,
+            _ => mellow_host::browse(binary()?, url, size, true)?,
         };
         assert_eq!(host.has_ublock(), ublock, "{name}");
         assert!(ublock || !host.can_inspect() && !host.can_request_capture());
@@ -349,6 +347,16 @@ fn a_saved_profile_never_opens_without_the_extension() -> Result<()> {
     let lease = store.claim(mellow_sites::Engine::Chromium)?;
     assert!(lease.path().read_dir()?.next().is_none());
     Ok(())
+}
+
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn a_private_comparison_runs_without_the_extension() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/long-reader", site.origin);
+    let host = mellow_host::compare_chromium(url, Size::new(720, 460), true)?;
+    assert!(!host.has_ublock());
+    Tab { host, seen: vec![] }.title("Gazetteer")
 }
 
 /// Same runtime, other blocker. An ad request still never leaves.

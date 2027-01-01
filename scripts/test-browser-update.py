@@ -28,7 +28,7 @@ def demo(directory):
     extension = builder["fetch"]("ublock.xpi")
     with tarfile.open(package, "w:gz") as archive:
         archive.add(extension, f"Mellow-Next/{release_gecko.BLOCKER}")
-        for path in ("mellow-desktop", "Mellow-Next", "cef/mellowcef", "gecko/firefox"):
+        for path in ("mellow-desktop", "Mellow-Next", "cef-ubo/mellowcef", "gecko/firefox"):
             data = os.urandom(96 * 1024)
             member = tarfile.TarInfo(f"Mellow-Next/{path}")
             member.size = len(data)

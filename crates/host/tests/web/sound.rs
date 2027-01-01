@@ -214,7 +214,7 @@ fn playback(
 
 #[test]
 #[ignore = "scripts/test-audio.sh"]
-fn chromium() -> Result<()> {
+fn chromium_stock() -> Result<()> {
     play("Mellow Next", |profile, url, size| {
         profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)
     })

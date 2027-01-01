@@ -164,13 +164,17 @@ def prepare(files, archive, root, scale, system_wine=False, compositor=False, ub
             run("wineserver", "-w")
 
 
+def chromium_folder(folder):
+    return "cef-ubo" if (folder / "cef-ubo").is_dir() else "cef"
+
+
 def check_frames(root, env, executable, options):
     folder = root / "wine/drive_c/Mellow"
     shutil.copyfile(executable, folder / "test.exe")
     engines = {
         **env,
         "MELLOW_GECKO": r"C:\Mellow\gecko\firefox.exe",
-        "MELLOW_CEF_OSR": r"C:\Mellow\cef\mellowcef.exe",
+        "MELLOW_CEF_OSR": rf"C:\Mellow\{chromium_folder(folder)}\mellowcef.exe",
     }
 
     def run(case, **overrides):
@@ -588,21 +592,20 @@ def check_window(options, start, env, root):
             shade("BLUE")
             enter(base + "/article?state")
             shade("GREEN")
-            # Inherit, Chromium, Gecko, WebKit and optionally Ladybird
-            # precede the extension build.
-            ladybird = Path(env["WINEPREFIX"]) / "drive_c/Mellow/ladybird/bin/ladybird.exe"
-            engine(5 if ladybird.is_file() else 4)
-            shade("PLUM")
             enter("> logger")
             wait_for(logger, 20)
             key("Escape")
+            shade("GREEN")
+            # Inherit, Chromium and Gecko are the first three choices. Gecko
+            # has its own site data. Coming back finds the first sign-in.
+            engine(2)
             shade("PLUM")
             engine(1)
             shade("GREEN")
             assert visits["/article?state"] == 3, visits
         key("alt+F4")
         wait_closed(15)
-        print("Chromium + uBO opened its logger and kept its own site data.")
+        print("Chromium opened the uBlock Origin logger and kept its site data.")
         return
 
     if options.linked:

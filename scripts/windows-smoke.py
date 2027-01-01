@@ -52,16 +52,34 @@ def test_binary(suite="web", *, extension=False):
     return exe
 
 
+SAVED_PROFILE_TESTS = [
+    "downloads::browser_protected_downloads",
+    "partitions::browser_ordinary_and_two_isolated_profiles",
+    "partitions::browser_refuses_a_damaged_profile_version_before_loading",
+    "partitions::browser_refuses_a_newer_profile_before_loading",
+    "partitions::browser_saved_profile",
+    "partitions::browser_stalled_restart_preserves_saved_data",
+    "uploads::browser_protected_uploads",
+    "uploads::browser_uploads",
+]
+
+
 def extract(archive, folder, compositor=False, ubo=False):
+    """Extract the packaged helpers and return the folder of its one Chromium."""
     # The input must be our own build. Only run the packaged helpers.
     with ZipFile(archive) as source:
-        prefixes = ("cef/",) if compositor else ("cef/", "gecko/")
-        if ubo:
-            packaging = runpy.run_path(str(ROOT / "scripts/windows-zip.py"))
-            packaging["UBO"]["verify_archive"](
-                source, source.read("mellow-desktop.exe"), packaging["RUNTIME"], packaging["WEB"]
-            )
-            prefixes += ("cef-ubo/",)
+        packaging = runpy.run_path(str(ROOT / "scripts/windows-zip.py"))
+        desktop = next(
+            source.read(name) for name in ("mellow-desktop.exe", "Mellow-Next.exe")
+            if name in source.namelist()
+        )
+        packaging["UBO"]["verify_archive"](
+            source, desktop, packaging["RUNTIME"], packaging["WEB"]
+        )
+        chromium = "cef-ubo" if packaging["UBO"]["enabled"](desktop) else "cef"
+        if ubo and chromium != "cef-ubo":
+            raise ValueError("The Windows ZIP has no uBlock Origin for Chromium.")
+        prefixes = (chromium + "/",) if compositor else (chromium + "/", "gecko/")
         for entry in source.namelist():
             if not entry.startswith(prefixes):
                 continue
@@ -76,11 +94,10 @@ def extract(archive, folder, compositor=False, ubo=False):
         finally:
             sys.path.pop(0)
         copy_windows_for_test(folder)
-    for helper in ("cef/mellowcef.exe", "gecko/firefox.exe"):
+    for helper in (chromium + "/mellowcef.exe", "gecko/firefox.exe"):
         if not (folder / helper).is_file():
             raise ValueError(f"The Windows ZIP is missing {helper}.")
-    if ubo and not (folder / "cef-ubo/mellowcef.exe").is_file():
-        raise ValueError("The Windows ZIP is missing Chromium + uBO.")
+    return chromium
 
 
 def stage_blocker_test(folder, helper, addon):
@@ -133,7 +150,6 @@ def run(
         "WINEDLLOVERRIDES": "mscoree,mshtml=",
         "LIBGL_ALWAYS_SOFTWARE": "1",
         "MELLOW_TEST_NATIVE_INSPECTOR": "1",
-        "MELLOW_CEF_OSR": r"C:\Mellow\cef\mellowcef.exe",
         "MELLOW_GECKO": r"C:\Mellow\gecko\firefox.exe",
     }
     if x11:
@@ -160,7 +176,14 @@ def run(
         # the tests start in this new prefix.
         sp.run(["wineserver", "-w"], env=env, check=True, timeout=60)
         folder = prefix / "drive_c/Mellow"
-        extract(archive, folder, compositor, ubo)
+        chromium = extract(archive, folder, compositor, ubo)
+        # The general tests pass this helper's path to the built-in blocker
+        # mode. The patched runtime then runs with the extension off.
+        env["MELLOW_CEF_OSR"] = rf"C:\Mellow\{chromium}\mellowcef.exe"
+        skipped = ["https_document", "graphics::browser_animation"]
+        if chromium == "cef-ubo" and not ubo:
+            # That mode refuses saved profiles. --ubo has the same checks.
+            skipped += SAVED_PROFILE_TESTS
         shutil.copyfile(executable, folder / "test.exe")
         filters = [pattern]
         if stock_ubo or ubo:
@@ -178,7 +201,11 @@ def run(
             env["MELLOW_CEF_REPLACEMENT"] = r"C:\Mellow\update\mellowcef.exe"
             filters = ["chromium_ubo::" + name for name in (
                 "cold_start", "comparison_blocks_on_first_load",
-                "stock_and_extension_tabs_have_distinct_live_profiles",
+                "a_saved_profile_never_opens_without_the_extension",
+                "a_private_comparison_runs_without_the_extension",
+                "preview_uses_the_built_in_blocker",
+                "ordinary_isolated_and_protected_profiles",
+                "protected_downloads_stay_blocked", "protected_file_choices_stay_blocked",
                 "comparison_discards_its_site_data", "comparison_refuses_an_existing_profile",
                 "modified_extension_cannot_load_a_tab", "partition", "saved_profile",
                 "stalled_restart_preserves_saved_data", "navigation_under_the_dashboard",
@@ -195,10 +222,7 @@ def run(
                 "--ignored",
                 "--nocapture",
                 "--test-threads=1",
-                "--skip",
-                "https_document",
-                "--skip",
-                "graphics::browser_animation",
+                *(part for name in skipped for part in ("--skip", name)),
             ],
             cwd=folder,
             env=env,
@@ -225,11 +249,11 @@ if __name__ == "__main__":
     tests = parser.add_mutually_exclusive_group()
     tests.add_argument("--filter", default="", help="match part of a Rust test name")
     tests.add_argument(
-        "--ubo", action="store_true", help="Test Chromium + uBO from the Windows ZIP."
+        "--ubo", action="store_true", help="Test uBlock Origin in Chromium from the Windows ZIP."
     )
     tests.add_argument(
         "--stock-ubo", type=Path, nargs=2, metavar=("DLL", "UBO_ZIP"),
-        help="Check that the experimental DLL refuses stock CEF before loading a page.",
+        help="Check that the patched runtime’s DLL refuses stock CEF before loading a page.",
     )
     tests.add_argument(
         "--starts",
