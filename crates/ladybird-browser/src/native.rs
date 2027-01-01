@@ -75,6 +75,8 @@ struct Content {
     amount: usize,
     /// Set if there was too much to read. It is equal to nothing then.
     unlike: String,
+    /// Without how anything in it stands.
+    plainly: bool,
 }
 
 impl Content {
@@ -1059,7 +1061,10 @@ impl Tree {
                 "aria-pressed",
                 "aria-current",
             ] {
-                if let Some(value) = self.attr(i, name).filter(|value| *value != "false") {
+                if let Some(value) = self
+                    .attr(i, name)
+                    .filter(|value| *value != "false" && !out.plainly)
+                {
                     out.say(&format!(" {name}={value} "), false);
                 }
             }
@@ -1415,8 +1420,8 @@ impl Tree {
             text,
             pictures,
             values,
-            form: self.filled(page, live, i),
-            chosen: self.chosen(live, i),
+            form: self.entered(page, live, i, consent),
+            chosen: self.behind(page, live, i, consent),
             scope: scope as u8,
             title,
             place: self.place_in(page, top),
@@ -1445,8 +1450,8 @@ impl Tree {
         let loading = pictures == [0; 2] || want.pictures == [0; 2];
         text == want.text
             && values == want.values
-            && self.filled(page, live, i) == want.form
-            && (consent.is_some() || self.chosen(live, i) == want.chosen)
+            && self.entered(page, live, i, consent) == want.form
+            && self.behind(page, live, i, consent) == want.chosen
             && (if loading {
                 here.amount >= 24
             } else {
@@ -1685,6 +1690,88 @@ impl Tree {
                     .iter()
                     .any(|name| says(&["consent_titles"], name))
         })
+    }
+
+    /// "Save my choices" stands for the switches above it, and some of those
+    /// only show in their class how they stand.
+    fn saves(&self, i: usize) -> bool {
+        words(&self.label(i))
+            .iter()
+            .any(|word| listed("consent_saves", word))
+    }
+
+    fn switches(&self, live: &Live, block: usize) -> String {
+        if self.nodes.len() >= LIMIT {
+            return self.unlike();
+        }
+        let mut all = self.below(block);
+        let order = self.order();
+        let mut roots = all.iter().filter_map(|&at| self.nodes[at].shadow);
+        // A dialog in a tree of its own, below the box that names it.
+        let mut inside = roots.by_ref().collect::<Vec<_>>();
+        inside.extend(self.nodes[block].shadow);
+        while let Some(root) = inside.pop() {
+            for at in self.below(root) {
+                inside.extend(self.nodes[at].shadow);
+                all.push(at);
+            }
+        }
+        all.sort_unstable_by_key(|&at| order[at]);
+        all.into_iter()
+            .filter(|&at| self.element(at))
+            .filter(|&at| {
+                let class = self.attr(at, "class").unwrap_or_default();
+                matches!(self.kind(at).as_str(), "input:checkbox" | "input:radio")
+                    || self.role(at, &["switch", "checkbox", "radio"])
+                    || ["toggle", "switch", "checkbox"]
+                        .iter()
+                        .any(|part| class.contains(part))
+            })
+            .map(|at| {
+                let on = if self.nodes[at].local == "input" {
+                    live.checked.contains(&self.nodes[at].shared).to_string()
+                } else {
+                    self.attr(at, "aria-checked").unwrap_or_default().to_owned()
+                };
+                let class = self.attr(at, "class").unwrap_or_default();
+                let mut all = class.split_whitespace().collect::<Vec<_>>();
+                all.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+                all.insert(0, &on);
+                all.join(" ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// What is selected on the page. For a cookie choice that is the dialog
+    /// as a whole instead, without how its switches stand.
+    fn behind(&self, page: &Url, live: &Live, i: usize, consent: Option<usize>) -> [u32; 2] {
+        let Some(block) = consent else {
+            return self.chosen(live, i);
+        };
+        let mut all = Content {
+            plainly: true,
+            ..Content::default()
+        };
+        self.read(page, live, block, i, true, &mut all);
+        let mut text = String::new();
+        if all.size() <= 20_000 && self.nodes.len() < LIMIT {
+            let ([a, b], ..) = all.sums();
+            text = format!("{a},{b}");
+        }
+        if self.saves(i) {
+            text.push('\n');
+            text.push_str(&self.switches(live, block));
+        }
+        hint(&text)
+    }
+
+    fn entered(&self, page: &Url, live: &Live, i: usize, consent: Option<usize>) -> [u32; 2] {
+        if consent.is_some() && !self.saves(i) {
+            [0; 2]
+        } else {
+            self.filled(page, live, i)
+        }
     }
 
     fn bar(&self, i: usize) -> bool {

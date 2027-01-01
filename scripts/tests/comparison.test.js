@@ -1212,6 +1212,24 @@ test("a picture that sticks out of its link belongs to the link", () => {
   assert.deepEqual(area.map((v) => Math.round((v * 1000) / 65535)), [20, 40, 200, 140]);
 });
 
+test("saving cookie choices needs the same switches, and accepting all doesn't", () => {
+  const toggles = {
+    "a class": (on) => h("span", { class: `toggle ${on ? "is-on" : ""}` }),
+    "aria-checked": (on) => h("span", { role: "switch", "aria-checked": String(on) }),
+    "a checkbox": (on) => Object.assign(at([0, 200, 20, 20], h("input", { type: "checkbox" })), { checked: on }),
+  };
+  const make = (text, toggle, on) =>
+    page([h("div", { role: "dialog", "aria-label": "Cookie settings" }, h("section", {}, h("p", {}, "Marketing. ".repeat(20)), toggle(on)),
+      h("div", {}, h("p", {}, "You can change this at any time, as often as you like."), at([0, 0, 90, 30], h("button", {}, text))))]);
+  for (const [name, toggle] of Object.entries(toggles))
+    for (const text of ["Save my choices", "Selectie toestaan", "Auswahl speichern", "Confirm my choices", "Accept all", "Alles weigeren"]) {
+      const source = make(text, toggle, true).hit("Press", 5, 5).Ok.target;
+      assert.ok(source.flags & CONSENT, text);
+      assert.ok(make(text, toggle, true).hit("Press", 1, 1, source).Ok, `${name}: ${text}`);
+      const other = make(text, toggle, false).hit("Press", 1, 1, source);
+      assert.equal(!!other.Ok, /all|Alles/.test(text), `${name}: ${text}`);
+    }
+});
 
 test("a wheel never turns a field that has focus", () => {
   const make = (field) => {

@@ -607,7 +607,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       const items = (query ?? "").split("&").filter((item) => /=\d{1,12}$/.test(item));
       return path === undefined ? "" : [home, path, items.join("&")].join("|");
     }
-    function content(block, own) {
+    function content(block, own, plainly) {
       const words = [];
       const pictures = [];
       const values = [];
@@ -639,7 +639,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
           say(" ");
           if (el !== own) {
             if (get("aria-label")) say(get("aria-label") + " ", counts);
-            for (const name of PICKED)
+            for (const name of plainly ? [] : PICKED)
               if ((get(name) ?? "false") !== "false") say(" " + name + "=" + get(name) + " ");
           }
           if (/url\(/.test(get("style") ?? "") && /background/.test(get("style")))
@@ -847,8 +847,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       if (!item) {
         // All of a dialog counts, and all of a card. Nothing marks a card, so
         // go on for as long as what is around it still reads like one.
-        // A cookie dialog means the same with half of its partners loaded, so
-        // there the block that says something is enough.
+        // A cookie dialog is compared as a whole below.
         const box = closest(el, DIALOG);
         const inBox = (block) => box && block !== box && holds(box, block);
         for (let next = up(el), at = el; next && levels < 64 && apart(next); next = up(next)) {
@@ -883,8 +882,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
           text,
           pictures,
           values,
-          form: filled(el),
-          chosen: chosen(el),
+          form: entered(el, consent),
+          chosen: behind(el, consent),
           scope,
           title,
           place,
@@ -901,9 +900,9 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       return (
         equal(here.text, want.text) &&
         equal(here.values, want.values) &&
-        equal(filled(el), want.form) &&
+        equal(entered(el, consent), want.form) &&
         // A cookie choice is the same one whatever is selected behind it.
-        (consent || equal(chosen(el), want.chosen)) &&
+        equal(behind(el, consent), want.chosen) &&
         // A picture without an address says nothing yet. Enough text does.
         (loading ? here.amount >= PLENTY : equal(here.pictures, want.pictures)) &&
         equal(titleIn(scope, el), want.title) &&
@@ -972,6 +971,37 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       presses(el) && choice(labelOf(el)) && (!shown(el) || choice(shown(el)))
         ? consentBox(el)
         : null;
+    // "Save my choices" stands for the switches above it, and some of those
+    // only show in their class how they stand. "Accept all" doesn't look at
+    // them.
+    const SWITCHES =
+      "input[type=checkbox],input[type=radio],[role=switch],[role=checkbox],[role=radio],[class*=toggle],[class*=switch],[class*=checkbox]";
+    const saves = (el) => wordsOf(labelOf(el)).some((word) => list("consent_saves").includes(word));
+    function switches(box) {
+      const all = everything((e) => part(e, "matches", SWITCHES));
+      if (all.cut) return unlike();
+      return (
+        all
+          .filter((e) => holds(box, e))
+          .map((e) =>
+            [
+              e.localName === "input" ? e.checked : part(e, "getAttribute", "aria-checked"),
+              ...(part(e, "getAttribute", "class") ?? "").split(/\s+/).filter(Boolean).sort(),
+            ].join(" "),
+          )
+          .join("\n")
+      );
+    }
+    // The dialog as a whole counts too, without how its switches stand. Parts
+    // of it can still be loading, and then the app asks again. Only a dialog
+    // too long to read, with every partner in it, goes without.
+    function settled(el, box) {
+      const all = content(box, el, true);
+      const text = all.size > 20000 ? "" : all.text.join();
+      return hint(text + (saves(el) ? "\n" + switches(box) : ""));
+    }
+    const behind = (el, consent) => (consent ? settled(el, consent) : chosen(el));
+    const entered = (el, consent) => (consent && !saves(el) ? NONE : filled(el));
     // What it says on the button, whatever its label says.
     const shown = (el) => (typed(el) ? "" : part(el, "textContent")?.trim() || "");
 
