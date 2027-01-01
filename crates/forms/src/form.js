@@ -615,7 +615,9 @@ function mellowForms(doc) {
 
   function watch(callback) {
     disconnect?.();
-    if (reports >= 8) return;
+    // Past the budget a new watch answers once, like scan(), and observes
+    // nothing. Otherwise a long sign-in in one document ends without a field.
+    if (reports >= 8) return void callback(snapshot().report);
     let timer, sent, closed = false;
     const events = ["focusin", "focusout", "visibilitychange", "resize", "scroll"];
     const observer = new view.MutationObserver(schedule);

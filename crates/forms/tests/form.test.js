@@ -672,8 +672,16 @@ test("automatic reports stop at the per-document budget, even across watch resta
     time.advance(300);
   }
   time.api.stop();
-  time.api.watch(send);
   assert.equal(reports.length, 8);
+  // A new watch still says where the focus is, once, and observes nothing.
+  doc.active = pass;
+  time.api.watch(send);
+  assert.equal(reports.length, 9);
+  assert.equal(reports[8].forms[0].focused, reports[8].forms[0].fields[0].id);
+  doc.active = null;
+  time.mutate();
+  time.advance(2000);
+  assert.equal(reports.length, 9);
   assert.equal(time.observed.size + time.timers.size, 0);
   assert.equal(pass.reads, 0);
 });
