@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = (
     "scripts/desktop-lab.sh",
     "scripts/macos-app.sh",
+    "helpers/cef/experimental/check-macos.sh",
 )
 NEWER = re.compile(
     r"\[\[[^\n]*\s-v\s|\b(?:mapfile|readarray)\b|\b(?:declare|local) -[a-zA-Z]*[An]\b"
