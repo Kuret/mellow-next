@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
@@ -71,6 +72,7 @@ private class PageContainer(context: Context) : FrameLayout(context) {
 @Composable
 private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, actions: MobileActions) {
     val candidate = state.replacement === page
+    val cover = LocalShades.current.panel.toArgb()
     val driver = page.driver
     if (driver == null) {
         LaunchedEffect(page) {
@@ -93,6 +95,7 @@ private fun LiveSurface(state: BrowserState, id: String, page: MobileTab, action
                 PageContainer(context).apply {
                     pending(candidate)
                     page.behind = candidate
+                    page.cover = cover
                     selectPane = { clear ->
                         if (state.replacement !== page) {
                             page.localAction()

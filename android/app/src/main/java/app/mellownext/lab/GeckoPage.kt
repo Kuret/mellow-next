@@ -333,7 +333,9 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         val app = context.applicationContext as? LabApplication
         val backend = backend ?: page.geckoBackend(app?.profiles?.fasterGecko == true)
         this.backend = backend
-        if (backend != GeckoView.BACKEND_SURFACE_VIEW) view.setViewBackend(backend)
+        // Its cover is white, which flashes in a dark theme at each tab switch.
+        if (backend == GeckoView.BACKEND_SURFACE_VIEW) view.coverUntilFirstPaint(page.cover)
+        else view.setViewBackend(backend)
         screen?.let(page.access::detach)
         screen?.releaseSession()
         screen = view

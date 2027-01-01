@@ -185,6 +185,9 @@ internal class MobileTab(
 
     /** Attached while it still loads behind the page it will replace. */
     var behind = false
+
+    /** What a surface shows until the page has drawn on it. */
+    var cover = android.graphics.Color.WHITE
     var back by mutableStateOf(false)
     var forward by mutableStateOf(false)
     var icon by mutableStateOf<Bitmap?>(null)
