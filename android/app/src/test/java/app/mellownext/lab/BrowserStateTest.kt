@@ -151,6 +151,41 @@ class BrowserStateTest {
     }
 
     @Test
+    fun pageLinksStayInTheEngineOfTheirPage() = runBrowser {
+        val tab = core.openUrl("", "https://walks.test/")
+        core.perform(Action.TAB_ENGINE, tab.id, "Gecko")
+        observe()
+        select(tab.id)
+        suspend fun ready(): MobileTab {
+            val page = requireNotNull(current)
+            page.lifecycle(true, true)
+            page.committed(page.url, true)
+            page.finished(true)
+            drain()
+            return page
+        }
+        val page = ready()
+        assertEquals(Engine.Gecko, page.engine)
+        assertTrue(page.links.offer("https://lake.test/"))
+        follow(checkNotNull(page.links.current))
+        drain()
+        assertEquals("https://lake.test/", current?.url)
+        assertEquals(Engine.Gecko, current?.engine)
+        assertEquals("Gecko", row?.tabEngine)
+        // A page that opens a window gets the same engine for it.
+        ready().openLink("https://ridge.test/")
+        drain()
+        assertEquals("https://ridge.test/", current?.url)
+        assertEquals(Engine.Gecko, current?.engine)
+        // The button for a new tab still uses the default.
+        open("https://fresh.test/")
+        drain()
+        assertEquals("https://fresh.test/", current?.url)
+        assertEquals(Engine.Chromium, current?.engine)
+        assertEquals("Inherit", row?.tabEngine)
+    }
+
+    @Test
     fun lateImageHitsAndOldMenusDisappearWithTheirDocument() = runBrowser {
         val tab = core.openUrl("", "https://walks.test/")
         observe()
