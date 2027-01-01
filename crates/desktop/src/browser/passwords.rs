@@ -469,6 +469,7 @@ impl Browser {
             .passwords
             .continuation
             .as_ref()
+            .filter(|c| c.tab == self.active && c.site == site(&dest) && Instant::now() < c.until)
             .map(|c| c.login.account);
         let list = List::new(settings, preferred);
         self.passwords.panel = Some(View {
@@ -838,8 +839,8 @@ impl Browser {
             let view = self.passwords.panel.as_mut().unwrap();
             let query = view.list.query.take();
             let mut list = List::new(&updated, None);
-            // Do not reprompt accounts that failed or were declined.
-            list.queue.retain(|(id, _)| view.list.account(*id).opened);
+            // A new approval must never re-open any other account.
+            list.queue.clear();
             view.list = list;
             view.list.query = query;
             self.passwords.worker.forget();
@@ -888,7 +889,19 @@ impl Browser {
         match action {
             Action::Refresh => {
                 let (anchor, at) = (view.anchor.clone(), view.at);
+                let mut opened = view.list.accounts.iter().filter(|a| a.opened);
+                let only = opened
+                    .next()
+                    .map(|a| a.id)
+                    .filter(|_| opened.next().is_none());
                 self.open_logins(anchor, at, cx);
+                if let Some(id) = only
+                    && let Some(view) = &mut self.passwords.panel
+                    && view.list.accounts.iter().any(|a| a.id == id)
+                {
+                    view.list.queue.clear();
+                    view.list.queue.push_back((id, Read::Open));
+                }
                 return;
             }
             Action::Connect(id) => self.connect_password_account(id),

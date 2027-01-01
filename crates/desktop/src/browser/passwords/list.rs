@@ -75,12 +75,10 @@ impl List {
                     next: None,
                     vaults: vec![],
                 });
-                if a.confirmed {
-                    if preferred == Some(a.id) {
-                        list.queue.push_front((a.id, Read::Open))
-                    } else {
-                        list.queue.push_back((a.id, Read::Open))
-                    }
+                // Opening a chooser is not a request for every account. A
+                // continuation may refresh only the previously selected one.
+                if a.confirmed && (settings.allowed.len() == 1 || preferred == Some(a.id)) {
+                    list.queue.push_back((a.id, Read::Open));
                 }
             }
         }

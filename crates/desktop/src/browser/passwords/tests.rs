@@ -36,6 +36,7 @@ impl Drop for NoHelper {
 #[derive(Default)]
 pub(super) struct Worker {
     calls: Vec<&'static str>,
+    requested: Vec<Id>,
     pending: Option<(u64, Result<Reply, connector::Error>)>,
     opened: bool,
     hold: bool,
@@ -73,7 +74,7 @@ impl Worker {
         &mut self,
         _: Arc<Session>,
         _: &str,
-        _: Id,
+        account: Id,
         request: Request,
     ) -> Result<u64, connector::Error> {
         assert!(self.pending.is_none());
@@ -85,6 +86,7 @@ impl Worker {
             Request::Open { url } => {
                 assert_eq!(url, ORIGIN);
                 self.calls.push("open");
+                self.requested.push(account);
                 self.opened = true;
                 Reply::Opened {
                     load: connector::Load {
@@ -1562,4 +1564,39 @@ fn selecting_a_login_on_a_code_field_requests_only_the_code() {
     app.keys("down enter");
     assert_eq!(*app.page.filled.lock().unwrap(), [vec![forms::Role::Code]]);
     app.edit(|this, _, _| assert_eq!(this.passwords.worker.calls, ["open", "name", "get"]));
+}
+
+#[test]
+fn two_confirmed_accounts_open_only_the_one_chosen_even_on_refresh() {
+    let mut app = WindowTest::new();
+    app.setup();
+    let chosen = app.edit(|this, _, _| {
+        let id = this.core.add_password_account(Some("Work".into())).unwrap();
+        let settings = this.core.password_settings(&this.sidebar.space_id).unwrap();
+        for a in settings.accounts {
+            this.core
+                .confirm_password_account(a.id, a.revision)
+                .unwrap();
+        }
+        id
+    });
+    app.settle();
+    app.keys("ctrl-shift-p");
+    app.edit(|this, _, _| {
+        assert!(this.passwords.worker.calls.is_empty());
+        assert_eq!(
+            this.login_items()
+                .iter()
+                .filter(|e| matches!(e.op, super::Op::Password(_, Action::Connect(_))))
+                .count(),
+            2
+        );
+    });
+    app.act(Action::Connect(chosen));
+    app.act(Action::Refresh);
+    app.edit(move |this, _, _| {
+        assert_eq!(this.passwords.worker.requested, [chosen, chosen]);
+        assert!(this.passwords.worker.calls.iter().all(|c| *c != "get"));
+    });
+    assert!(app.page.filled.lock().unwrap().is_empty());
 }
