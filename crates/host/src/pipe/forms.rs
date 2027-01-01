@@ -215,7 +215,10 @@ impl PipeHost {
     pub(super) fn post_form(&self, command: Command) -> bool {
         if !self.web
             || self.once
-            || self.engine != Some(crate::Engine::Chromium)
+            || !matches!(
+                self.engine,
+                Some(crate::Engine::Chromium | crate::Engine::Gecko | crate::Engine::WebKit)
+            )
             || self.fixed
             || self.state.stop.load(Ordering::Acquire)
             || self.state.frozen.load(Ordering::Acquire)
