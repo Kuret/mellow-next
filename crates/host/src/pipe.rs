@@ -50,6 +50,8 @@ struct State {
     frame: Mutex<Option<Surface>>,
     events: Mutex<Vec<WebEvent>>,
     forms: Mutex<forms::Route>,
+    ladybird_tab: bool,
+    ladybird_fill: AtomicBool,
     dialogs: Mutex<dialog::Inbox>,
     transfer: Mutex<download::Transfer>,
     upload: Mutex<upload::Inbox>,
@@ -721,6 +723,13 @@ impl Host for PipeHost {
             }
             self.post(Control::Web(action));
         }
+    }
+    fn ladybird_fill(&self) -> bool {
+        self.engine == Some(crate::Engine::Ladybird)
+            && self.state.ladybird_tab
+            && !self.linked
+            && !self.state.stop.load(Ordering::Acquire)
+            && self.state.ladybird_fill.load(Ordering::Acquire)
     }
     fn forms(&self, command: mellow_surface::forms::Command) -> bool {
         self.post_form(command)

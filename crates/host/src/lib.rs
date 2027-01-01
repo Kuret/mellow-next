@@ -85,6 +85,10 @@ pub trait Host: Send {
         false
     }
     fn web(&self, _action: WebAction) {}
+    /// Only a regular Ladybird view with the runtime's bound-write protocol.
+    fn ladybird_fill(&self) -> bool {
+        false
+    }
     fn forms(&self, _command: forms::Command) -> bool {
         false
     }

@@ -1368,6 +1368,7 @@ impl Pool {
     ) -> Result<PipeHost> {
         let state = Arc::new(State {
             rules: self.hub.delivery.status.clone(),
+            ladybird_tab: self.engine == Engine::Ladybird && !linked,
             #[cfg(target_os = "linux")]
             output: self
                 .hub

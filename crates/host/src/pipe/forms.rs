@@ -362,6 +362,27 @@ impl Route {
 
 impl State {
     pub(super) fn form_event(&self, event: Event) {
+        // Only the native Ladybird profile adapter announces its runtime
+        // before any watch. A bundled stock runtime never receives a command.
+        if self.ladybird_tab {
+            if let Event::Capabilities(c) = &event {
+                let allowed = *c
+                    == Capabilities {
+                        fill: true,
+                        ..Default::default()
+                    };
+                self.ladybird_fill.store(allowed, Ordering::Release);
+                if !allowed {
+                    self.forms.lock().unwrap().invalidate();
+                    return;
+                }
+            }
+            if !self.ladybird_fill.load(Ordering::Acquire)
+                || matches!(event, Event::Submitted { .. } | Event::Values { .. })
+            {
+                return;
+            }
+        }
         let mut route = self.forms.lock().unwrap();
         if !self.stop.load(Ordering::Acquire) && !self.frozen.load(Ordering::Acquire) {
             route.receive(event);
@@ -443,10 +464,22 @@ impl PipeHost {
     pub(super) fn post_form(&self, command: Command) -> bool {
         if !self.web
             || self.once
-            || !matches!(
-                self.engine,
-                Some(crate::Engine::Chromium | crate::Engine::Gecko | crate::Engine::WebKit)
-            )
+            || !match self.engine {
+                Some(crate::Engine::Chromium | crate::Engine::Gecko | crate::Engine::WebKit) => {
+                    true
+                }
+                Some(crate::Engine::Ladybird) => {
+                    crate::Host::ladybird_fill(self)
+                        && matches!(
+                            command,
+                            Command::Watch { submits: false, .. }
+                                | Command::Prepare { .. }
+                                | Command::Fill { .. }
+                                | Command::Drop { .. }
+                        )
+                }
+                _ => false,
+            }
             || self.fixed
             || self.state.stop.load(Ordering::Acquire)
             || (self.state.frozen.load(Ordering::Acquire) && !cancels(&command))
@@ -648,7 +681,7 @@ mod tests {
     }
 
     #[test]
-    fn ladybird_never_receives_private_commands() {
+    fn unannounced_ladybird_never_receives_private_commands() {
         use crate::Host;
         let (host, reader) = test_host(crate::Engine::Ladybird);
         let target = reported(&mut Route::default());
@@ -672,6 +705,65 @@ mod tests {
         }
         assert!(host.form_events().is_empty() && reader.try_recv().is_err());
         assert!(!host.control.has_form());
+    }
+
+    #[test]
+    fn only_a_regular_ladybird_tab_with_bound_writes_can_fill() {
+        use crate::Host;
+        let (mut host, _reader) = test_host(crate::Engine::Ladybird);
+        let caps = || {
+            Event::Capabilities(Capabilities {
+                fill: true,
+                ..Default::default()
+            })
+        };
+        let watch = || Command::Watch {
+            forms: true,
+            submits: false,
+            generation: 1,
+        };
+        host.state.form_event(caps());
+        assert!(!host.forms(watch()));
+        std::sync::Arc::get_mut(&mut host.state)
+            .unwrap()
+            .ladybird_tab = true;
+        assert!(!host.forms(watch()));
+        host.state.form_event(caps());
+        assert!(host.ladybird_fill());
+        assert!(!host.forms(Command::Watch {
+            forms: true,
+            submits: true,
+            generation: 1
+        }));
+        assert!(host.forms(watch()));
+        assert!(matches!(
+            host.control.take_form(&host.state),
+            Some(Command::Watch { .. })
+        ));
+        let target = reported(&mut host.state.forms.lock().unwrap());
+        assert!(host.forms(Command::Prepare {
+            ticket: 5,
+            target: target.clone()
+        }));
+        assert!(matches!(
+            host.control.take_form(&host.state),
+            Some(Command::Prepare { .. })
+        ));
+        host.state.form_event(Event::Prepared {
+            ticket: 5,
+            target: target.clone(),
+        });
+        assert!(host.forms(fill(&target)));
+        assert!(matches!(
+            host.control.take_form(&host.state),
+            Some(Command::Fill { .. })
+        ));
+        host.linked = true;
+        assert!(!host.forms(watch()));
+        host.linked = false;
+        host.state
+            .form_event(Event::Capabilities(Capabilities::default()));
+        assert!(!host.forms(watch()));
     }
 
     #[test]
