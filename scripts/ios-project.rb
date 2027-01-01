@@ -21,17 +21,25 @@ phases.first.remove_from_project
 FileUtils.cp_r(source + "MellowNext", output)
 FileUtils.cp_r(source + "SimulatorTests", output)
 FileUtils.mkdir_p(output + "Resources")
+external = %w[
+  crates/session/src/site-icon.js helpers/webkit/src/names.js helpers/webkit/src/frame.js
+  resources/lists resources/ublock
+].map { |path| "../../#{path}" }
 project.files.each do |file|
   next unless file.path&.start_with?("../")
 
   if file.path == "../target/generated/ios/MellowCore.swift"
     file.path = "Core/MellowCore.swift"
   else
-    abort "Unknown external file." unless file.path == "../../crates/session/src/site-icon.js" || file.path.match?(%r{\A\.\./\.\./(?:crates/(?:address|blocking)/data|artwork)/[^/]+\z})
+    abort "Unknown external file #{file.path}." unless external.include?(file.path) ||
+      file.path.match?(%r{\A\.\./\.\./(?:crates/(?:address|blocking)/data|artwork)/[^/]+\z})
     path = file.real_path
     dest = output + "Resources" + path.basename
     abort "Duplicate resource." if dest.exist?
-    FileUtils.cp(path, dest)
+    # The filter lists are whole folders with their licences.
+    FileUtils.cp_r(path, dest)
+    # It makes the library in that folder. No package has it.
+    FileUtils.rm_f(dest + "build.mjs") if dest.directory?
     file.path = "../Resources/#{path.basename}"
   end
 end
