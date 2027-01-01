@@ -1005,3 +1005,125 @@ async fn a_dropped_manager_lets_go_of_the_folder_at_once() {
         assert!(second.text(CHROMIUM).contains("||shipped-main.test^"));
     }
 }
+
+fn with_core(rig: &Rig) -> Arc<Manager> {
+    rig.open_with(|setup| setup.compiler = Compiler::thread(Arc::new(worker::Core)))
+}
+
+fn compiled_policy(manager: &Manager) -> Arc<mellow_blocking::Policy> {
+    use mellow_blocking::{Base, Library, Overlay, Policy};
+    let ready = manager.current(CHROMIUM).unwrap();
+    let base = Base::open(
+        fs::read(ready.path).unwrap(),
+        hex::decode(ready.sha256).unwrap().try_into().unwrap(),
+    )
+    .unwrap();
+    let library = Library::open(include_bytes!("../../../resources/ublock/library.json")).unwrap();
+    let policy = Policy::new(base, library, &Overlay::default()).unwrap();
+    assert!(policy.self_check());
+    policy
+}
+
+fn blocks(policy: &mellow_blocking::Policy, name: &str) -> bool {
+    use mellow_blocking::{Kind, Query, Verdict};
+    let url = format!("https://{name}.test/ad.js");
+    policy.check(&Query {
+        url: &url,
+        top: "https://site.test/",
+        source: "https://site.test/",
+        kind: Kind::Script,
+        method: "GET",
+    }) == Verdict::Block
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bad_directive_keeps_the_downloaded_copy_while_another_list_updates() {
+    let rig = Rig::new().await;
+    let manager = with_core(&rig);
+    manager.select(select(&["main", "extra"]));
+    manager.refresh();
+    let before = compiled_policy(&manager);
+    assert!(blocks(&before, "main9"));
+    rig.server.set(
+        "/main.txt",
+        Reply::text("! header\n!#if (\n".to_string() + &rules("broken", 10)),
+    );
+    rig.server
+        .set("/extra.txt", Reply::text(rules("fresh", 10)));
+    manager.refresh();
+    let after = compiled_policy(&manager);
+    assert!(blocks(&after, "main9") && blocks(&after, "fresh9"));
+    assert!(!blocks(&after, "broken9") && !blocks(&after, "extra9"));
+    assert!(blocks(&before, "extra9"));
+    assert_eq!(
+        manager.one("main").error,
+        Some(FetchError::Directive { line: 2 })
+    );
+    assert_eq!(manager.one("extra").error, None);
+    drop(manager);
+    let reopened = with_core(&rig);
+    assert_eq!(
+        reopened.one("main").error,
+        Some(FetchError::Directive { line: 2 })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_custom_list_with_a_bad_directive_is_left_out() {
+    let rig = Rig::new().await;
+    let manager = with_core(&rig);
+    let id = Id::from_u128(7);
+    rig.server.set(
+        "/mine.txt",
+        Reply::text("! custom\n||broken.test^\n!#endif\n"),
+    );
+    manager.select(Selection {
+        sources: vec![(
+            id,
+            ListSource {
+                url: rig.server.url("lists.test", "/mine.txt"),
+                title: "Mine".into(),
+                trusted: false,
+                on: true,
+            },
+        )],
+        ..select(&["main"])
+    });
+    manager.refresh();
+    let status = manager.one(&id.to_string());
+    assert_eq!(status.error, Some(FetchError::Directive { line: 3 }));
+    assert_eq!((status.rules, status.updated), (0, None));
+    let policy = compiled_policy(&manager);
+    assert!(!blocks(&policy, "broken") && blocks(&policy, "main9"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_bad_directives_report_their_own_lines_in_one_update() {
+    let rig = Rig::new().await;
+    let manager = with_core(&rig);
+    manager.select(select(&["main", "extra", "late"]));
+    manager.refresh();
+    let _ = compiled_policy(&manager);
+    rig.server.set(
+        "/main.txt",
+        Reply::text("!#if env_mobile\n||changed.test^\n"),
+    );
+    rig.server.set(
+        "/extra.txt",
+        Reply::text("! header\n||changed.test^\n!#else\n"),
+    );
+    rig.server.set("/late.txt", Reply::text(rules("fresh", 10)));
+    manager.refresh();
+    assert_eq!(
+        manager.one("main").error,
+        Some(FetchError::Directive { line: 1 })
+    );
+    assert_eq!(
+        manager.one("extra").error,
+        Some(FetchError::Directive { line: 3 })
+    );
+    assert_eq!(manager.one("late").error, None);
+    let after = compiled_policy(&manager);
+    assert!(blocks(&after, "main9") && blocks(&after, "extra9") && blocks(&after, "fresh9"));
+    assert!(!blocks(&after, "changed"));
+}

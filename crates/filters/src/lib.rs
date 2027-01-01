@@ -110,6 +110,10 @@ pub enum FetchError {
     Refused,
     TooLarge,
     NotAList,
+    /// Invalid directive in this list. The line counts from one after includes.
+    Directive {
+        line: u32,
+    },
     /// More than half the rules disappeared. The old copy stays in use.
     Shrunk,
 }

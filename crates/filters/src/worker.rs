@@ -144,6 +144,10 @@ enum Reply {
     Files(Vec<String>),
     /// These texts do not match their checksum.
     Damaged(Vec<String>),
+    Directive {
+        id: String,
+        line: u32,
+    },
     Failed(String),
 }
 
@@ -212,6 +216,9 @@ fn attempt(job: &Job, rules: &dyn Rules) -> Result<Reply> {
             // now, before this list can hold back every other one.
             match rules.compile(target, &sources) {
                 Ok(_) | Err(CompileError::Empty) => {}
+                Err(CompileError::Directive { id, line }) => {
+                    return Ok(Reply::Directive { id, line });
+                }
                 Err(error) => return Err(error.into()),
             }
             Reply::Counts {
@@ -395,6 +402,9 @@ impl Compiler {
         Ok(match reply {
             Reply::Counts { counts, errors } => Done::Counts(counts, errors),
             Reply::Damaged(ids) => Done::Damaged(ids),
+            Reply::Directive { id, line } => {
+                return Err(CompileError::Directive { id, line }.into());
+            }
             Reply::Failed(error) => bail!(error),
             Reply::Files(names) => {
                 // The child read untrusted text. Accept only plain names.

@@ -9,7 +9,7 @@ use crate::{
     worker::{self, Compiler, Counts, Done, Input, Job, Output},
 };
 use anyhow::{Context, Result, anyhow, ensure};
-use mellow_blocking::{Flavor, LineError, Summary, Target, Trust};
+use mellow_blocking::{CompileError, Flavor, LineError, Summary, Target, Trust};
 use mellow_model::Id;
 use rand::Rng;
 use std::{
@@ -948,12 +948,18 @@ impl Inner {
     }
 
     /// Count the rules of a text in the compiler process.
-    fn inspect(&self, text: &str, trusted: bool, stop: bool) -> Result<Inspected, FetchError> {
+    fn inspect(
+        &self,
+        id: &str,
+        text: &str,
+        trusted: bool,
+        stop: bool,
+    ) -> Result<Inspected, FetchError> {
         // Our own disk or compiler failed. The old copy stays.
         let file = store::pack(&self.store.lists(), text.as_bytes());
         let file = file.map_err(|_| FetchError::NotAList)?;
         let input = Input {
-            id: "new".into(),
+            id: id.to_owned(),
             path: file.path().to_owned(),
             sha256: digest(text.as_bytes()),
             trusted,
@@ -969,8 +975,17 @@ impl Inner {
             .setup
             .compiler
             .run(job, &rules, self.setup.limit, &self.stop);
-        let Ok(Done::Counts(counts, errors)) = done else {
-            return Err(FetchError::NotAList);
+        let (counts, errors) = match done {
+            Ok(Done::Counts(counts, errors)) => (counts, errors),
+            Err(ref error)
+                if let Some(CompileError::Directive { id: source, line }) =
+                    error.downcast_ref()
+                    && source == id
+                    && *line > 0 =>
+            {
+                return Err(FetchError::Directive { line: *line });
+            }
+            _ => return Err(FetchError::NotAList),
         };
         let lines = text::rules(text).count() as u64;
         let usable = u64::from(counts.usable());
@@ -982,7 +997,7 @@ impl Inner {
 
     fn accept(&self, item: &Item, document: Document) -> Result<bool, FetchError> {
         let Document { text, parts } = document;
-        let (file, counts, _) = self.inspect(&text, item.trusted, item.stop)?;
+        let (file, counts, _) = self.inspect(&item.id, &text, item.trusted, item.stop)?;
         let rules = counts.usable();
         let bytes = text.len() as u64;
         let sha256 = digest(text.as_bytes());
@@ -1049,7 +1064,7 @@ impl Inner {
     }
 
     fn describe(&self, url: &str, text: &str, trust: Trust) -> Result<Preview, FetchError> {
-        let (_, counts, errors) = self.inspect(text, trust == Trust::Trusted, false)?;
+        let (_, counts, errors) = self.inspect("preview", text, trust == Trust::Trusted, false)?;
         let home = text::field(text, "Homepage");
         let home = home.and_then(mellow_address::parse_web);
         let title = text::field(text, "Title").map(|title| text::line(title, 100));
