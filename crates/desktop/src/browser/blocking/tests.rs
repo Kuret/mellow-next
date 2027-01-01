@@ -979,6 +979,30 @@ fn without_rules_a_page_opens_only_after_the_owner_reads_what_is_missing() {
 }
 
 #[test]
+fn ladybird_says_when_another_space_keeps_blocking_on() {
+    let mut lab = Lab::new();
+    lab.page("Ladybird", "https://one.test/");
+    let first = lab.edit(|this, _, cx| {
+        let first = this.sidebar.space_id.clone();
+        let off = this.core.create_space("Open".into()).unwrap();
+        this.core
+            .set_space_filtering(off.clone(), Some(false))
+            .unwrap();
+        this.switch_space(off, cx);
+        first
+    });
+    lab.page("Ladybird", SHOP);
+    // What an open page in the first Space leaves behind.
+    lab.edit(|this, _, _| this.filtered = vec![first]);
+    lab.panel(Panel::Protection);
+    let (title, detail) = lab.header();
+    assert_eq!(title, "Blocking off for example.nl");
+    assert!(detail.contains("another Space has blocking on"), "{detail}");
+    lab.edit(|this, _, _| this.filtered.clear());
+    assert!(lab.header().1.contains("service workers"));
+}
+
+#[test]
 fn a_page_says_why_it_waits_for_rules_and_never_looks_hung() {
     let mut lab = Lab::new();
     let host = lab.page("WebKit", SHOP);

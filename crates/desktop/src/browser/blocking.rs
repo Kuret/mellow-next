@@ -264,6 +264,20 @@ impl Browser {
         Some(Shield::new(url, page?, &*settings?))
     }
 
+    /// Only Spaces that opened a page share the profile with this one.
+    fn on_in_another_space(&self, url: &str) -> bool {
+        !self.core.is_isolated()
+            && self
+                .filtered
+                .iter()
+                .filter(|space| **space != self.sidebar.space_id)
+                .any(|space| {
+                    self.blocking()
+                        .filter_site(space.clone(), url.to_owned())
+                        .is_some_and(|page| page.on)
+                })
+    }
+
     /// The button beside the address.
     pub(super) fn shield_button(&self) -> (&'static str, String) {
         if self.page().is_some_and(|page| page.blocking.unfiltered) {
@@ -408,7 +422,12 @@ impl Browser {
             lines.push("Blocking is off in this Space.".to_owned());
         }
         if !shield.page.on && page.is_some_and(|page| page.engine == "Ladybird") {
-            lines.push("Ladybird still blocks requests from this site’s service workers.".into());
+            // Ladybird has one setting for every ordinary Space.
+            lines.push(if self.on_in_another_space(&shield.url) {
+                "Ladybird still blocks on this site, because another Space has blocking on.".into()
+            } else {
+                "Ladybird still blocks requests from this site’s service workers.".into()
+            });
         }
         if page.is_some_and(|page| page.blocking.fallback && page.failure.is_none()) {
             lines.push(
