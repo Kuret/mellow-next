@@ -10,6 +10,20 @@ use std::{env, fs, io::Read, path::PathBuf};
 mod webkit;
 
 fn main() {
+    let pin = "../../resources/ublock/pin.json";
+    println!("cargo:rerun-if-changed={pin}");
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&fs::read(pin).expect("resource pin")).expect("valid resource pin");
+    let hash = metadata["library_sha256"]
+        .as_str()
+        .expect("library SHA-256");
+    assert!(
+        hash.len() == 64
+            && hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
+    println!("cargo:rustc-env=MELLOW_LIBRARY_SHA256={hash}");
     // Never download or compile third-party data on a user's first navigation.
     let mut set = FilterSet::new(false);
     #[cfg(feature = "webkit")]

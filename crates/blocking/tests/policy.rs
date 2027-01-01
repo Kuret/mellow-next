@@ -91,7 +91,6 @@ fn only_trusted_sources_get_privileged_scriptlets() {
 }
 
 #[test]
-#[ignore = "WP1 step B"]
 fn cosmetic_rules_cannot_send_page_data() {
     for value in [
         "url(https://leak.test)",
@@ -204,7 +203,6 @@ fn self_check_requires_working_network_and_cosmetic_engines() {
 }
 
 #[test]
-#[ignore = "WP1 step B"]
 fn a_flipped_byte_is_refused_before_deserialization() {
     let mut c = compile(GECKO, &[list("||ad.test^")]).unwrap();
     c.bytes[0] ^= 1;
@@ -253,7 +251,6 @@ fn an_unusable_base_cannot_start_a_helper() {
 }
 
 #[test]
-#[ignore = "WP1 step B"]
 fn the_pinned_library_cannot_be_substituted_even_with_valid_json() {
     let mut bytes = library_bytes();
     assert!(Library::open(&bytes).is_ok());
@@ -283,7 +280,6 @@ fn a_new_overlay_cannot_change_an_existing_document() {
 }
 
 #[test]
-#[ignore = "WP1 step B"]
 fn compiler_rejects_excessive_input_before_building_an_engine() {
     let oversized = "x".repeat(16 * 1024 * 1024 + 1);
     assert!(matches!(

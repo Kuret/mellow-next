@@ -4164,6 +4164,7 @@ dependencies = [
  "base64 0.23.1",
  "flate2",
  "mellow-address",
+ "memmap2",
  "rustc-hash 2.1.5",
  "serde_json",
  "sha2 0.10.9",

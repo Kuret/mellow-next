@@ -1,6 +1,18 @@
 //! The policy API never reads files or fetches URLs. Callers must keep the
 //! previous policy until its replacement opens and passes the self-check.
-//! WP1 step B supplies the compiler and policy engines.
+mod conditions;
+mod files;
+mod input;
+mod library;
+pub use conditions::preprocess;
+pub use files::{Base, compile};
+pub use input::inspect;
+pub use library::Library;
+
+/// File layout, adblock version and the 64-bit FxHasher reference result.
+/// Invalidate the local cache when any of these change.
+pub const FORMAT: &str = "Mellow-1/adblock-0.14.0/fx64-df217d0c52c702ce";
+const LIST_LIMIT: usize = 16 * 1024 * 1024;
 pub use mellow_address::filtering::{Kind, Overlay, SiteRule};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -101,38 +113,6 @@ pub struct WebKitList {
     pub json: String,
 }
 
-/// Count usable rules without executing list content. Report unsafe CSS, CSP reporting
-/// directives and unsupported actions, even for trusted sources.
-pub fn inspect(text: &str, trust: Trust) -> Summary {
-    let _ = trust;
-    Summary {
-        unsupported: text.lines().count().min(u32::MAX as usize) as u32,
-        errors: vec![LineError {
-            line: 1,
-            reason: CompileError::NotImplemented.to_string(),
-        }],
-        ..Summary::default()
-    }
-}
-
-/// An empty result has no usable rules and must fail list acceptance.
-/// Evaluates `!#if`. The fetcher has already resolved `!#include`.
-pub fn preprocess(text: &str, target: Target) -> String {
-    let _ = target;
-    if text.lines().any(|line| line.trim_start().starts_with("!#")) {
-        String::new()
-    } else {
-        text.to_owned()
-    }
-}
-
-/// Build the base, stop and rewrite-exception engines. Limit inputs to 16 MiB per list,
-/// 64 MiB total and 500,000 rules. Never accept executable code from lists.
-pub fn compile(target: Target, sources: &[Source<'_>]) -> Result<Compiled, CompileError> {
-    let _ = (target, sources);
-    Err(CompileError::NotImplemented)
-}
-
 /// `rules` holds the owner's own rules. Their exceptions go into every list.
 /// Limit each JSON list to 40,000 entries including repeated exceptions. Omit method
 /// and document-only rules that would broaden during conversion.
@@ -150,38 +130,6 @@ pub fn webkit_lists(
 pub fn ladybird_text(target: Target, sources: &[Source<'_>]) -> String {
     let _ = (target, sources);
     String::new()
-}
-
-/// Compiled lists: the main engine, the stop engine and the exceptions to
-/// `removeparam`. Private fields hold the three engines.
-pub struct Base {
-    _private: (),
-}
-
-impl Base {
-    /// Check the digest and format before deserialization.
-    /// The bytes must never change while the value is alive.
-    pub fn open<T>(bytes: T, sha256: [u8; 32]) -> Result<Arc<Self>, OpenError>
-    where
-        T: AsRef<[u8]> + Send + Sync + 'static,
-    {
-        let _ = (bytes, sha256);
-        Err(OpenError::NotImplemented)
-    }
-}
-
-/// uBlock Origin's scriptlets and replacement files, from library.json.
-pub struct Library {
-    _private: (),
-}
-
-impl Library {
-    /// Refuses every file except the one pinned when this crate was built.
-    pub fn open(bytes: &[u8]) -> Result<Arc<Self>, OpenError> {
-        // No library is pinned until WP2 supplies the artifact.
-        let _ = bytes;
-        Err(OpenError::Library)
-    }
 }
 
 /// One request in a document pinned to this policy, including its HTTP method.
