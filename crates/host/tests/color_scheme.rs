@@ -229,6 +229,51 @@ fn follow_tabs(
     Ok(())
 }
 
+/// Watch every frame from launch. The window shows each of them.
+fn starts_dark(open: impl Fn(&mut SiteData, String, Size) -> Result<Box<dyn Host>>) -> Result<()> {
+    let _turn = alone();
+    let site = site()?;
+    set_color_scheme(Dark);
+    let mut space = SiteData::default();
+    for name in ["first", "second"] {
+        let started = Instant::now();
+        let mut page = Page::new(
+            name,
+            open(&mut space, format!("{site}/{name}"), Size::new(480, 320))?,
+        );
+        let mut shades = Vec::new();
+        let mut reported = None;
+        // The first dark frame can be an empty window. Keep watching for a
+        // while after the page's own script has run.
+        while reported.is_none_or(|at: Instant| at.elapsed() < Duration::from_millis(800)) {
+            page.poll()?;
+            if reported.is_none() && page.title == "dark 0" {
+                reported = Some(Instant::now());
+            }
+            if let Some(frame) = page.host.take_frame() {
+                shades.push((started.elapsed().as_millis(), frame.pixels[0]));
+            }
+            ensure!(
+                started.elapsed() < Duration::from_secs(25),
+                "{name}: no dark page, the title is “{}”",
+                page.title
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        eprintln!("{name} {shades:02x?}");
+        ensure!(
+            page.title == "dark 0" && !shades.is_empty(),
+            "{}",
+            page.title
+        );
+        ensure!(
+            shades.iter().all(|(_, shade)| *shade <= 0x48),
+            "The {name} page flashed light: {shades:02x?}"
+        );
+    }
+    Ok(())
+}
+
 fn helper(name: &str) -> Result<PathBuf> {
     env::var_os(name)
         .map(PathBuf::from)
@@ -344,4 +389,91 @@ fn ladybird_tabs() -> Result<()> {
         |space, url, size| space.ladybird(helper("MELLOW_LADYBIRD_BROWSER")?, url, size),
         || SiteData::saved(store.clone()),
     )
+}
+
+#[test]
+#[ignore = "Set MELLOW_CEF_OSR to the built helper"]
+fn chromium_starts_dark() -> Result<()> {
+    starts_dark(|space, url, size| space.chromium(helper("MELLOW_CEF_OSR")?, url, size, true))
+}
+
+#[test]
+#[ignore = "Set MELLOW_GECKO to the built helper"]
+fn gecko_starts_dark() -> Result<()> {
+    starts_dark(|space, url, size| space.gecko(helper("MELLOW_GECKO")?, url, size))
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "Set MELLOW_WEBKIT to the built helper"]
+fn webkit_starts_dark() -> Result<()> {
+    starts_dark(|space, url, size| space.webkit(helper("MELLOW_WEBKIT")?, url, size, true))
+}
+
+#[test]
+#[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+#[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
+fn ladybird_starts_dark() -> Result<()> {
+    starts_dark(|space, url, size| space.ladybird(helper("MELLOW_LADYBIRD_BROWSER")?, url, size))
+}
+
+// The developer tools attach a second client to the page, with media
+// settings of its own. They need a real display.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "Set MELLOW_CEF_OSR and run on a private Wayland display"]
+fn chromium_tools_keep_the_live_value() -> Result<()> {
+    use mellow_host::{InspectorCommand, InspectorEvent};
+    let _turn = alone();
+    let site = site()?;
+    set_color_scheme(Light);
+    let mut space = SiteData::default();
+    let host = space.chromium(
+        helper("MELLOW_CEF_OSR")?,
+        format!("{site}/tools"),
+        Size::new(480, 320),
+        true,
+    )?;
+    ensure!(
+        host.can_inspect(),
+        "Set WAYLAND_DISPLAY to a private display."
+    );
+    let mut page = Page::new("tools", host);
+    page.check(Light, 0)?;
+    set_color_scheme(Dark);
+    page.check(Dark, 1)?;
+    ensure!(page.host.inspect(1, InspectorCommand::Open { at: None }));
+    let end = Instant::now() + Duration::from_secs(9);
+    let mut events = Vec::new();
+    while !events
+        .iter()
+        .any(|e| matches!(e, WebEvent::Inspector(1, InspectorEvent::Ready)))
+    {
+        ensure!(Instant::now() < end, "No developer tools. {events:?}");
+        for event in page.host.events() {
+            if let WebEvent::Title { title, .. } = &event {
+                page.title.clone_from(title);
+            }
+            events.push(event);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    // The frontend clears media settings a little after its window opens,
+    // and again when it closes. The page may notice, but must recover.
+    for close in [false, true] {
+        if close {
+            ensure!(page.host.inspect(1, InspectorCommand::Close));
+        }
+        thread::sleep(Duration::from_secs(3));
+        page.poll()?;
+        ensure!(
+            page.title.starts_with("dark "),
+            "The tools left the page at {}",
+            page.title
+        );
+        page.host.freeze(true);
+        page.host.freeze(false);
+        page.wait_canvas(Dark)?;
+    }
+    Ok(())
 }
