@@ -474,6 +474,27 @@ fn a_second_page_requires_a_second_action() -> Result<()> {
 }
 
 #[test]
+#[ignore = "scripts/test-signin.py"]
+fn masked_dutch_code_after_a_login_redirect() -> Result<()> {
+    let mut host = launch(&Case::Challenge.url(LOGIN))?;
+    wait_title(&*host, "ready")?;
+    let mut account = Account::open("fixture")?;
+    let login = watch(&*host, 1, LOGIN, false)?.unwrap();
+    ensure!(login.roles() == [Role::Username, Role::CurrentPassword]);
+    prepare(&*host, 1, &login)?;
+    ensure!(host.forms(choice(&mut account, &login, 1, None)?));
+    filled(&*host, 1, &login.roles())?;
+    click(&mut *host, 90., 110.);
+    wait_title(&*host, "Tweestapsverificatie")?;
+    let code = watch(&*host, 2, LOGIN, false)?.unwrap();
+    ensure!(code.roles() == [Role::Code]);
+    prepare(&*host, 2, &code)?;
+    ensure!(host.forms(choice(&mut account, &code, 2, None)?));
+    filled(&*host, 2, &[Role::Code])?;
+    audit(&mut *host, "code")
+}
+
+#[test]
 #[ignore = "scripts/test-signin.py cef"]
 fn a_suggestion_needs_a_confirmed_create() -> Result<()> {
     use mellow_passwords::{connector::Error, policy::generate};

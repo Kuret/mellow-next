@@ -48,6 +48,15 @@ class Site(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def do_POST(self):
+        if (self.path != "/challenge" or self.headers.get("Host") != "login.example.test"
+                or self.headers.get("Content-Length", "0") != "0"):
+            self.send_error(400)
+            return
+        self.send_response(303)
+        self.send_header("Location", "/signin#otp")
+        self.end_headers()
+
     def do_GET(self):
         port = self.server.server_port
         if self.headers.get("Host") not in [

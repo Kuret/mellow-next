@@ -22,6 +22,8 @@ const cases = {
     '</label></td><td>' + password + '</td></tr></table>',
   first: username,
   second: password,
+  challenge: username + password + "<button>Sign in</button>",
+  otp: '<label>Voer de code in<input id="code" type="password"></label>',
   signup: username + fresh + fresh,
   change: password + fresh + fresh,
   selected: username + password + code,
@@ -34,7 +36,13 @@ form.innerHTML = cases[scenario] ?? (username + password + (saving ? "<button>Si
 const fields = [...form.querySelectorAll("input")];
 let submitted = false;
 const events = [];
-form.addEventListener("submit", e => { e.preventDefault(); submitted = true; if (saving) finish(); });
+if (scenario === "challenge") {
+  // A real POST with unnamed fields. No login values reach the server.
+  form.method = "post";
+  form.action = "/challenge";
+} else {
+  form.addEventListener("submit", e => { e.preventDefault(); submitted = true; if (saving) finish(); });
+}
 for (const type of ["input", "change"]) form.addEventListener(type, e => {
   events.push(type[0] + fields.indexOf(e.target));
   if (scenario === "selection" && type === "input" && e.target === fields[0]) {
@@ -59,6 +67,7 @@ function result() {
     return "bad";
   if (untouched(0) && !sequence) return "empty";
   if (sequence === "i0" && user && untouched(1)) return "partial";
+  if (scenario === "otp" && sequence === "i0c0" && values[0] === "123456") return "code";
   if (sequence === "i0c0" && user && untouched(1)) return "user";
   if (sequence === "i0c0" && values[0] === pass && untouched(1)) return "password";
   if (sequence === "i0c0i1c1" && user && values[1] === pass && untouched(2)) return "pair";
@@ -155,7 +164,7 @@ function install() {
   }
   // Wait for the first layout and paint before the harness sends a click.
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    document.title = "ready";
+    document.title = scenario === "otp" ? "Tweestapsverificatie" : "ready";
   }));
 }
 if (scenario === "delayed") setTimeout(install, 100);

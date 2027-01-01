@@ -14,6 +14,7 @@ pub enum Case {
     Copy,
     First,
     Second,
+    Challenge,
     Split,
     Signup,
     Change,
