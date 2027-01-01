@@ -331,7 +331,30 @@ final class SpaceAccess {
     }
   }
 
+  private(set) var passwordRevision: UInt64?
+  private(set) var savingPasswordTips = false
+
+  func setPasswordTips(_ on: Bool) async throws {
+    guard !savingPasswordTips else { return }
+    savingPasswordTips = true
+    defer { savingPasswordTips = false }
+    let passwords = MobilePasswords(session: root)
+    try await Task.detached(priority: .userInitiated) {
+      try passwords.setOffersEnabled(on: on)
+    }.value
+    refreshPasswordTips()
+  }
+
+  private func refreshPasswordTips() {
+    guard let window = current, window.sheet == .settings || window.sheet == .protections else {
+      return
+    }
+    let revision = MobilePasswords(session: window.session).revision(space: window.side.spaceId)
+    if revision != passwordRevision { passwordRevision = revision }
+  }
+
   func poll() {
+    refreshPasswordTips()
     current?.refresh()
     for window in Array(parked.values) where window.protectedSpace {
       let displaying =
@@ -363,7 +386,28 @@ final class SpaceAccess {
   }
 }
 
+extension PasswordPolicy {
+  var allowsTips: Bool { state == .eligible }
+}
+
 extension Browsing {
+  var passwordPolicy: PasswordPolicy {
+    // Observe remote policy edits even if the visible tab hasn't changed.
+    _ = linkAccess?.passwordRevision
+    return MobilePasswords(session: session).policy(space: side.spaceId)
+  }
+
+  // This only decides whether to explain system AutoFill in page protections.
+  // WKWebView and the system own all suggestions and approval.
+  func showsPasswordTip(on page: BrowserPage) -> Bool {
+    guard linkAccess?.current === self, !side.locked, !separate, preview == nil,
+      active === page, page.space == side.spaceId, panes.count == 1,
+      !page.preview, !page.local, !page.previous, page.stopped == nil,
+      page.activeOrigin?.hasPrefix("https://") == true
+    else { return false }
+    return passwordPolicy.allowsTips
+  }
+
   var activeSpace: String { session.partitionId() ?? side.spaceId }
   var visibleSpaces: [SpaceChoice] {
     linkAccess?.spaces ?? []

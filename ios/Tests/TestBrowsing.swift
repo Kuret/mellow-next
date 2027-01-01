@@ -328,7 +328,62 @@ private func exerciseWebNavigation() {
 }
 
 @MainActor
+private func exercisePasswordTips() async throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let child = Browsing(session: try session.createIsolated(title: "Separate"))
+  defer { child.dispose() }
+  let access = browser.access!
+  precondition(browser.passwordPolicy.reason == .unconfigured)
+  precondition(child.passwordPolicy.state == .off)
+  precondition(!PasswordPolicy(state: .restricted, reason: .subset).allowsTips)
+  precondition(!PasswordPolicy(state: .off, reason: .disabled).allowsTips)
+  precondition(PasswordPolicy(state: .eligible, reason: .all).allowsTips)
+
+  let tab = try session.openUrl(space: browser.side.spaceId, url: "https://first.example/login")
+  browser.refresh()
+  browser.select(tab.id)
+  let page = browser.active!
+  precondition(!browser.showsPasswordTip(on: page))
+  browser.commit(page, url: tab.url, share: true)
+  browser.finished(page, title: nil, success: true)
+  await browser.drain()
+  precondition(browser.showsPasswordTip(on: page))
+  page.loading = true
+  precondition(!browser.showsPasswordTip(on: page))
+  page.loading = false
+  page.committed = false
+  precondition(!browser.showsPasswordTip(on: page))
+  browser.commit(page, url: "http://second.example/", share: true)
+  browser.finished(page, title: nil, success: true)
+  await browser.drain()
+  precondition(!browser.showsPasswordTip(on: page))
+  browser.commit(page, url: tab.url, share: true)
+  browser.finished(page, title: nil, success: true)
+  await browser.drain()
+  precondition(browser.showsPasswordTip(on: page))
+
+  browser.sheet = .protections
+  access.poll()
+  let revision = access.passwordRevision
+  precondition(revision != nil)
+  try await access.setPasswordTips(false)
+  precondition(access.passwordRevision != revision)
+  precondition(browser.passwordPolicy.reason == .device && child.passwordPolicy.reason == .device)
+  precondition(!browser.showsPasswordTip(on: page))
+  try await access.setPasswordTips(true)
+  precondition(browser.showsPasswordTip(on: page) && !child.passwordPolicy.allowsTips)
+  try session.lock()
+  precondition(browser.passwordPolicy.reason == .locked)
+  precondition(!browser.showsPasswordTip(on: page))
+}
+
+@MainActor
 func exerciseBrowser() async throws {
+  try await exercisePasswordTips()
   try exerciseSidebarUpdates()
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: directory) }
@@ -378,6 +433,7 @@ func exerciseBrowser() async throws {
   let copy = browser.recovered[0]
   browser.select(copy)
   precondition(browser.active === original)
+  precondition(!browser.showsPasswordTip(on: original))
   browser.reopenAddress(copy)
   await browser.drain()
   precondition(browser.side.rows.count == 1)
