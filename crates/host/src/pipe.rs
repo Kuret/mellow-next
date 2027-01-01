@@ -237,8 +237,8 @@ impl Pending {
         }
         if message == Control::Close {
             fifo.clear();
-        } else if let Some(Message::Ordinary(last)) = fifo.back_mut() {
-            if matches!(
+        } else if let Some(Message::Ordinary(last)) = fifo.back_mut()
+            && (matches!(
                 (&*last, &message),
                 (
                     Control::Input(Input::Motion(..)),
@@ -250,10 +250,10 @@ impl Pending {
             ) || matches!(
                 (&*last, &message),
                 (Control::Pulse { document: a, .. }, Control::Pulse { document: b, .. }) if a == b
-            ) {
-                *last = message;
-                return true;
-            }
+            ))
+        {
+            *last = message;
+            return true;
         }
         if fifo.len() >= 256 {
             return false;
