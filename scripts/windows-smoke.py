@@ -195,7 +195,7 @@ def run(
             filters = [
                 "chromium_stock::unavailable_extension_stops_both_launch_paths",
                 "chromium_ubo::modified_extension_cannot_load_a_tab",
-                "chromium_ubo::comparison_refuses_an_existing_profile",
+                "chromium_ubo::a_helper_of_its_own_refuses_the_profile_that_tabs_use",
             ]
         elif ubo:
             # A second install location exercises saved rules after an upgrade.
@@ -208,7 +208,8 @@ def run(
                 "preview_uses_the_built_in_blocker",
                 "ordinary_isolated_and_protected_profiles",
                 "protected_downloads_stay_blocked", "protected_file_choices_stay_blocked",
-                "comparison_discards_its_site_data", "comparison_refuses_an_existing_profile",
+                "a_linked_pane_shares_the_extension_profile_of_its_space",
+                "a_helper_of_its_own_refuses_the_profile_that_tabs_use",
                 "modified_extension_cannot_load_a_tab", "partition", "saved_profile",
                 "stalled_restart_preserves_saved_data", "navigation_under_the_dashboard",
                 "logger", "picker", "picker_rules_stay_in_one_partition", "typed_rule",
