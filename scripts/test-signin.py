@@ -63,10 +63,9 @@ def connector(root):
         (root / (name + ".sha")).write_text(hashlib.sha256(binary.read_bytes()).hexdigest())
 
 
-def host_test(name):
+def rust_test(name, *selection):
     output = subprocess.check_output([
-        "cargo", "test", "--offline", "--locked", "-j4", "-p", "mellow-host",
-        "--test", name, "--no-run", "--message-format=json",
+        "cargo", "test", "--offline", "--locked", "-j4", *selection, "--no-run", "--message-format=json",
     ], cwd=ROOT, env={**os.environ, "TMPDIR": "/var/tmp"}, text=True)
     (test,) = [row["executable"] for row in map(json.loads, output.splitlines())
                if row.get("executable") and row["target"]["name"] == name]
@@ -118,6 +117,9 @@ def sandbox(root, mode, engine):
             mount(root / name, "/" + name)
         if (GO / "testdata").exists():
             mount(GO / "testdata", "/tmp/testdata")
+    if mode == "connector":
+        mount(rust_test("mellow_passwords", "-p", "mellow-passwords", "--features",
+                        "desktop", "--lib"), "/worker")
     if mode in ("tls", "forms", "manual"):
         if engine == "webkit":
             env, binary = "MELLOW_WEBKIT", "/webkit/mellow-webkit"
@@ -151,9 +153,9 @@ def sandbox(root, mode, engine):
         mount(ROOT / "resources", "/blocking")
         args.extend(["--setenv", env, binary])
         if mode == "manual":
-            mount(host_test("web"), "/web")
+            mount(rust_test("web", "-p", "mellow-host", "--test", "web"), "/web")
         else:
-            mount(host_test("signin"), "/signin")
+            mount(rust_test("signin", "-p", "mellow-host", "--test", "signin"), "/signin")
     args.extend(["/usr/bin/python3", "-I", "-B", "/fixtures/run.py", mode])
     result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=240)
     # Only emit test names and counts. Keep raw helper logs private even on failure.

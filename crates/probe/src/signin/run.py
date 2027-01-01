@@ -109,6 +109,11 @@ if __name__ == "__main__":
         check(subprocess.check_output(["/fake", "--version"], timeout=5).strip() ==
               b"mellow-passwords-fake 1 MellowNext-Passwords-v1")
         subprocess.run(["/go-tests", "-test.timeout=60s", "-test.parallel=4"], check=True)
+        if sys.argv[1] == "connector":
+            worker = subprocess.check_output(
+                ["/worker", "--ignored", "--exact", "worker::tests::isolated_worker"], timeout=90)
+            check(b"test result: ok. 1 passed;" in worker)
+            sys.stdout.buffer.write(worker)
         print("signin connector passed", flush=True)
     if sys.argv[1] == "manual":
         subprocess.run(["/web", "--ignored", "--test-threads=1", "sign_in::gecko_" if "MELLOW_GECKO" in os.environ else "sign_in::browser_"], check=True)
