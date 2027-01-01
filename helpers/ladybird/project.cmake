@@ -18,8 +18,10 @@ function(mellow_probe_target)
     # accepts no page content, profile, extension or destination URL.
     set(root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     set(target_script "${root}/../../crates/compare/src/target.js")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${target_script}")
+    set(target_words "${root}/../../crates/compare/src/words.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${target_script}" "${target_words}")
     file(READ "${target_script}" MELLOW_TARGET)
+    file(READ "${target_words}" MELLOW_WORDS)
     configure_file("${root}/target.h.in" "${CMAKE_CURRENT_BINARY_DIR}/mellow_target.h" @ONLY)
     set(asset "${CMAKE_CURRENT_BINARY_DIR}/mellow_guide.h")
     add_custom_command(OUTPUT "${asset}"

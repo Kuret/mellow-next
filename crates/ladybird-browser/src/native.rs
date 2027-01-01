@@ -6,10 +6,10 @@
 //! nodes of a document, and a search for `:hover` shows what its own hit
 //! test found under the pointer. This is the same description as target.js
 //! makes, for the controls that markup alone can name.
-use mellow_surface::compare::{Context, TARGET_SCRIPT, Target, fingerprint};
+use mellow_surface::compare::{Context, Target, WORDS as LISTS, fingerprint};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::LazyLock,
 };
 use unicode_normalization::UnicodeNormalization;
@@ -115,10 +115,6 @@ fn number(text: &str) -> bool {
     (1..=12).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn latin(c: char) -> bool {
-    c.is_ascii() || ('\u{c0}'..='\u{24f}').contains(&c) || ('\u{1e00}'..='\u{1eff}').contains(&c)
-}
-
 #[derive(Debug, Default)]
 pub struct Tree {
     nodes: Vec<Node>,
@@ -128,38 +124,50 @@ const FIELDS: &[&str] = &["textbox", "combobox", "searchbox", "spinbutton"];
 const ROLES: &[&str] = &[
     "button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "option", "slider",
 ];
-/// The same words as target.js knows. They are read from there, so the two
-/// can't drift apart.
-struct Words {
-    private_parts: Vec<String>,
-    private: HashSet<String>,
-    codes: Vec<String>,
-    harmless_codes: HashSet<String>,
-    empty: HashSet<String>,
-    risky: Vec<String>,
-    paying: Vec<String>,
+/// The same words as target.js knows, from the same file.
+static WORDS: LazyLock<HashMap<String, Vec<String>>> = LazyLock::new(|| {
+    let lists: HashMap<String, Vec<String>> = serde_json::from_str(LISTS).unwrap();
+    lists
+        .into_iter()
+        .map(|(name, lines)| (name, lines.join("|").split('|').map(fold).collect()))
+        .collect()
+});
+
+fn list(name: &str) -> &'static [String] {
+    &WORDS[name]
 }
 
-static WORDS: LazyLock<Words> = LazyLock::new(|| {
-    let list = |name: &str| -> Vec<String> {
-        let (_, rest) = TARGET_SCRIPT
-            .split_once(&format!("const {name} ="))
-            .unwrap_or_else(|| panic!("{name}"));
-        let (text, _) = rest.split_once(';').unwrap();
-        let text = text.split('"').skip(1).step_by(2).collect::<String>();
-        text.split('|').map(fold).collect()
-    };
-    let set = |name| list(name).into_iter().collect();
-    Words {
-        private_parts: list("PRIVATE_PARTS"),
-        private: set("PRIVATE_WORDS"),
-        codes: list("CODE_WORDS"),
-        harmless_codes: set("HARMLESS_CODES"),
-        empty: set("EMPTY_WORDS"),
-        risky: list("RISKY_WORDS"),
-        paying: list("PAYING_PARTS"),
-    }
-});
+fn listed(name: &str, word: &str) -> bool {
+    list(name).iter().any(|item| item == word)
+}
+
+/// "utm_*" stands for everything that starts with it.
+fn fits(name: &str, value: &str) -> bool {
+    list(name).iter().any(|item| {
+        if let Some(start) = item.strip_suffix('*') {
+            value.starts_with(start)
+        } else if let Some(end) = item.strip_prefix('*') {
+            value.ends_with(end)
+        } else {
+            value == item
+        }
+    })
+}
+
+/// Any of these words or phrases is in the text. "=ok" has to be all of it.
+fn says(names: &[&str], text: &str) -> bool {
+    let line = words_in(text, 4000).join(" ");
+    let around = format!(" {line} ");
+    names.iter().flat_map(|name| list(name)).any(|item| {
+        if let Some(all) = item.strip_prefix('=') {
+            line == all
+        } else if item.chars().all(|c| c.is_ascii_lowercase() || c == ' ') {
+            around.contains(&format!(" {item} "))
+        } else {
+            line.contains(item)
+        }
+    })
+}
 
 fn fold(text: &str) -> String {
     text.nfd()
@@ -191,9 +199,13 @@ fn plain(text: &str) -> String {
 
 /// "txtPass", "user-pass" and "Pass 2" all hold the word "pass".
 fn words(text: &str) -> Vec<String> {
+    words_in(text, 200)
+}
+
+fn words_in(text: &str, limit: usize) -> Vec<String> {
     let mut all = vec![String::new()];
     let mut small = false;
-    for c in fold(&cut(text, 200)).chars() {
+    for c in fold(&cut(text, limit)).chars() {
         if !c.is_alphabetic() || small && c.is_uppercase() {
             all.push(String::new());
         }
@@ -207,10 +219,8 @@ fn words(text: &str) -> Vec<String> {
 }
 
 fn sensitive(name: &str) -> bool {
-    let known = &*WORDS;
     let squeezed = plain(name);
-    if known
-        .private_parts
+    if list("private_parts")
         .iter()
         .any(|part| squeezed.contains(part))
     {
@@ -226,63 +236,33 @@ fn sensitive(name: &str) -> bool {
         "surpass",
     ];
     if words.iter().any(|word| {
-        known.private.contains(word) || word.ends_with("pass") && !INNOCENT.contains(&word.as_str())
+        listed("private_words", word)
+            || word.ends_with("pass") && !INNOCENT.contains(&word.as_str())
     }) {
         return true;
     }
-    if words.iter().any(|word| known.harmless_codes.contains(word)) {
+    if words.iter().any(|word| listed("harmless_codes", word)) {
         return false;
     }
     words.iter().any(|word| {
-        known
-            .codes
+        list("code_words")
             .iter()
             .find(|end| word.ends_with(*end) || word.strip_suffix('s') == Some(end))
             .is_some_and(|end| {
                 let what = &word[..word.rfind(end.as_str()).unwrap()];
-                !known.harmless_codes.contains(what)
+                !listed("harmless_codes", what)
             })
     })
 }
 
-/// Reads like signing in, paying, ordering or confirming.
-fn risky(text: &str) -> bool {
-    let words = words(text);
-    if words.is_empty() || text.encode_utf16().count() > 120 {
-        return false;
-    }
-    let line = format!(" {} ", words.join(" "));
-    line == " order "
-        || WORDS.risky.iter().any(|word| {
-            if word.chars().all(|c| c.is_ascii_lowercase() || c == ' ') {
-                line.contains(&format!(" {word} "))
-            } else {
-                line.contains(word)
-            }
-        })
-}
+/// Signing in, paying, ordering or confirming.
+const RISKS: &[&str] = &["sign_in", "pay", "order", "confirm"];
 
-const CONSENT: &[&str] = &[
-    "onetrust",
-    "ot-sdk",
-    "cookie",
-    "didomi",
-    "usercentrics",
-    "uc-banner",
-    "sp_message",
-    "sp_choice",
-    "truste",
-    "trustarc",
-    "qc-cmp",
-    "fc-consent",
-    "consent",
-    "gdpr",
-    "privacy",
-    "datenschutz",
-];
-const DECORATION: &[&str] = &[
-    "gclid", "fbclid", "msclkid", "dclid", "gbraid", "wbraid", "_ga", "_gl", "mc_eid",
-];
+/// The choice itself, such as "Accept all". Not one that also signs in, pays
+/// or takes a subscription.
+fn choice(text: &str) -> bool {
+    says(&["consent_choices"], text) && !says(&["sign_in", "pay", "order"], text)
+}
 
 fn cut(text: &str, units: usize) -> String {
     let mut left = units;
@@ -307,14 +287,6 @@ fn hint(text: &str) -> [u32; 2] {
     } else {
         fingerprint(text)
     }
-}
-
-fn consent(text: &str) -> bool {
-    let text = text.to_lowercase();
-    CONSENT.iter().any(|part| text.contains(part))
-        || text
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .any(|word| word == "cmp")
 }
 
 impl Tree {
@@ -601,6 +573,15 @@ impl Tree {
                     .unwrap_or(button),
             );
         }
+        if kind == "input:image" {
+            return tidy(
+                ["alt", "title", "value"]
+                    .iter()
+                    .filter_map(|name| self.attr(i, name))
+                    .find(|text| !text.is_empty())
+                    .unwrap_or_default(),
+            );
+        }
         if self.field(i) {
             return tidy(
                 &self
@@ -695,7 +676,7 @@ impl Tree {
             .split('&')
             .filter(|item| {
                 let name = item.split('=').next().unwrap();
-                !item.is_empty() && !name.starts_with("utm_") && !DECORATION.contains(&name)
+                !item.is_empty() && !fits("tracking", name)
             })
             .collect::<Vec<_>>();
         query.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
@@ -881,10 +862,6 @@ impl Tree {
             "src",
             "poster",
         ];
-        const SIZES: &[&str] = &[
-            "w", "h", "width", "height", "q", "quality", "dpr", "fm", "format", "auto", "fit",
-            "crop", "v", "ver",
-        ];
         let given = SOURCES
             .iter()
             .filter_map(|name| self.attr(i, name))
@@ -902,9 +879,7 @@ impl Tree {
             let [home, path, query] = self.short(page, given)?;
             let rest = query
                 .split('&')
-                .filter(|item| {
-                    !item.is_empty() && !SIZES.contains(&item.split('=').next().unwrap())
-                })
+                .filter(|item| !item.is_empty() && !fits("sizes", item.split('=').next().unwrap()))
                 .collect::<Vec<_>>();
             return Some(format!("{home}|{path}|{}", rest.join("&")));
         }
@@ -1140,8 +1115,8 @@ impl Tree {
         order
     }
 
-    /// The closest heading before a control, or the name of its dialog.
-    fn title(&self, order: &[usize], block: usize, i: usize) -> [u32; 2] {
+    /// The closest heading before a control.
+    fn heading_in(&self, order: &[usize], block: usize, i: usize) -> String {
         let last = (0..self.nodes.len())
             .filter(|&at| {
                 self.element(at)
@@ -1151,19 +1126,24 @@ impl Tree {
                     && !self.within(at, i)
             })
             .max_by_key(|&at| order[at]);
-        let text = last.map_or_else(String::new, |at| tidy(&self.text(at)));
+        last.map_or_else(String::new, |at| tidy(&self.text(at)))
+    }
+
+    /// The name of a dialog.
+    fn name(&self, i: usize) -> String {
+        let said = self.attr(i, "aria-label").filter(|name| !name.is_empty());
+        let named = || {
+            let id = self.attr(i, "aria-labelledby")?.split_whitespace().next()?;
+            Some(self.text(self.named(id)?))
+        };
+        tidy(&said.map(str::to_owned).or_else(named).unwrap_or_default())
+    }
+
+    /// The closest heading before a control, or the name of its dialog.
+    fn title(&self, order: &[usize], block: usize, i: usize) -> [u32; 2] {
+        let text = self.heading_in(order, block, i);
         let name = if self.dialog(block) {
-            let said = self
-                .attr(block, "aria-label")
-                .filter(|name| !name.is_empty());
-            let named = || {
-                let id = self
-                    .attr(block, "aria-labelledby")?
-                    .split_whitespace()
-                    .next()?;
-                Some(self.text(self.named(id)?))
-            };
-            tidy(&said.map(str::to_owned).or_else(named).unwrap_or_default())
+            self.name(block)
         } else {
             String::new()
         };
@@ -1188,6 +1168,11 @@ impl Tree {
             "li" | "tr" | "form" | "article" | "section"
         ) || self.role(i, &["row", "listitem"])
             || self.dialog(i)
+    }
+
+    /// Around the page itself, or around all that is in it.
+    fn wider(&self, i: usize) -> bool {
+        self.page_wide(i) || self.below(i).into_iter().any(|at| self.page_wide(at))
     }
 
     /// What was filled in together with this button.
@@ -1323,7 +1308,7 @@ impl Tree {
         let mut found = self.alike(page, &want.keys);
         if let Some(context) = &want.context {
             found.retain(|&i| {
-                let consent = !top && want.is(Target::CONSENT) && self.consents(page, top, i);
+                let consent = want.is(Target::CONSENT) && self.consents(page, top, i);
                 self.surrounded(page, top, live, i, context, consent)
             });
         }
@@ -1331,7 +1316,7 @@ impl Tree {
     }
 
     fn names(&self, i: usize) -> Vec<String> {
-        let mut names = ["id", "name", "aria-label", "placeholder", "title"]
+        let mut names = ["name", "aria-label", "placeholder", "title"]
             .iter()
             .filter_map(|name| self.attr(i, name).map(str::to_owned))
             .collect::<Vec<_>>();
@@ -1375,19 +1360,18 @@ impl Tree {
 
     fn private(&self, i: usize) -> bool {
         matches!(self.kind(i).as_str(), "input:password" | "input:file")
-            || self.completes(i).iter().any(|word| {
-                word.starts_with("cc-")
-                    || matches!(
-                        word.as_str(),
-                        "one-time-code" | "current-password" | "new-password"
-                    )
-            })
+            || self
+                .completes(i)
+                .iter()
+                .any(|word| fits("private_completes", word))
             || self.typed(i)
                 && (self.attr(i, "maxlength") == Some("1")
+                    || sensitive(self.id(i))
                     || self.names(i).iter().any(|name| sensitive(name)))
     }
 
-    /// Something says what goes in here, and it isn't private.
+    /// Known to be harmless, by its type or by one of its names. An id or an
+    /// unknown word says nothing.
     fn ordinary(&self, i: usize) -> bool {
         if self.private(i) {
             return false;
@@ -1400,32 +1384,38 @@ impl Tree {
                     "input:image" | "input:submit" | "input:button" | "input:reset"
                 );
         }
-        const KNOWN: &[&str] = &[
-            "name",
-            "given-name",
-            "family-name",
-            "additional-name",
-            "nickname",
-            "email",
-            "username",
-            "street-address",
-            "postal-code",
-            "language",
-            "url",
+        if kind == "select" {
+            return self.names(i).iter().any(|name| {
+                words(name)
+                    .iter()
+                    .any(|word| word.encode_utf16().count() > 2 && !listed("empty_words", word))
+            });
+        }
+        const TYPES: &[&str] = &[
+            "input:search",
+            "input:email",
+            "input:url",
+            "input:date",
+            "input:week",
+            "input:time",
+            "input:datetime-local",
         ];
-        const KNOWN_PARTS: &[&str] = &["tel", "address-", "country", "organization", "bday"];
-        kind == "input:search"
+        let short = self.attr(i, "name").unwrap_or_default().to_lowercase();
+        TYPES.contains(&kind.as_str())
             || self.role(i, &["searchbox"])
-            || self.completes(i).iter().any(|word| {
-                KNOWN.contains(&word.as_str())
-                    || KNOWN_PARTS.iter().any(|part| word.starts_with(part))
-            })
+            || self
+                .completes(i)
+                .iter()
+                .any(|word| fits("known_completes", word))
+            || matches!(short.as_str(), "q" | "s" | "k")
             || self.names(i).iter().any(|name| {
-                matches!(name.trim().to_lowercase().as_str(), "q" | "s" | "k")
-                    || words(name).iter().any(|word| {
-                        !WORDS.empty.contains(word)
-                            && (word.encode_utf16().count() > 2 || word.chars().any(|c| !latin(c)))
-                    })
+                let words = words(name);
+                let known = |word: &String| listed("known_words", word);
+                words.iter().any(|word| listed("strong_words", word))
+                    || words.iter().any(known)
+                        && words
+                            .iter()
+                            .all(|word| known(word) || listed("empty_words", word))
             })
     }
 
@@ -1446,6 +1436,13 @@ impl Tree {
             matches!(self.nodes[at].local.as_str(), "a" | "area") || self.role(at, &["link"])
         });
         if let Some(link) = link {
+            // A script of the page sends this one as a form.
+            if ["data-method", "data-turbo-method"]
+                .iter()
+                .any(|name| self.attr(link, name).is_some())
+            {
+                return true;
+            }
             let href = self.attr(link, "href").unwrap_or_default().trim();
             // One that stays on the page works like a button, too.
             return href.is_empty()
@@ -1458,21 +1455,46 @@ impl Tree {
             .any(|at| self.field(at) || self.role(at, TOGGLES))
     }
 
+    /// What it says on the button, whatever its label says.
+    fn face(&self, i: usize) -> String {
+        if self.typed(i) {
+            String::new()
+        } else {
+            self.text(i).trim().to_owned()
+        }
+    }
+
+    /// A cookie choice, in the window of a known consent platform or in a
+    /// dialog whose own title is about cookies.
     fn consents(&self, page: &Url, top: bool, i: usize) -> bool {
-        // The name of a site only counts in a frame.
-        !top && consent(&format!(
-            "{}{}",
-            page.host_str().unwrap_or_default(),
-            page.path()
-        )) || self
-            .chain(i)
-            .take(24)
-            .take_while(|&at| self.nodes[at].local != "body")
-            .any(|at| {
-                let class = cut(self.attr(at, "class").unwrap_or_default(), 200);
-                let dialog =
-                    self.nodes[at].local == "dialog" || self.role(at, &["dialog", "alertdialog"]);
-                consent(&format!("{} {class}", self.id(at))) || dialog && consent(&self.label(at))
+        let shown = self.face(i);
+        if !self.presses(page, i) || !choice(&self.label(i)) || !shown.is_empty() && !choice(&shown)
+        {
+            return false;
+        }
+        let first_heading = |at: usize| {
+            let mut below = self.below(at);
+            below.sort_unstable();
+            below
+                .into_iter()
+                .find(|&at| self.heading(at))
+                .map_or_else(String::new, |at| tidy(&self.text(at)))
+        };
+        fits("consent_hosts", page.host_str().unwrap_or_default())
+            || !top
+                && page
+                    .query_pairs()
+                    .any(|(name, _)| fits("consent_queries", &name))
+            || self.chain(i).take_while(|&at| !self.wider(at)).any(|at| {
+                let class = self.attr(at, "class").unwrap_or_default();
+                [self.nodes[at].local.as_str(), self.id(at)]
+                    .into_iter()
+                    .chain(class.split_whitespace())
+                    .any(|mark| !mark.is_empty() && fits("consent_marks", mark))
+                    || self.dialog(at)
+                        && [self.name(at), first_heading(at)]
+                            .iter()
+                            .any(|name| says(&["consent_titles"], name))
             })
     }
 
@@ -1506,20 +1528,27 @@ impl Tree {
         .flatten()
         .collect::<Vec<_>>()
         .join(" ");
-        const ASKS: &[&str] = &[
-            "card", "kaart", "karte", "carte", "tarjeta", "cvc", "cvv", "iban", "checkout",
-        ];
         let squeezed = plain(&names);
-        let asks = WORDS.paying.iter().any(|part| squeezed.contains(part))
+        let asks = list("paying_parts")
+            .iter()
+            .any(|part| squeezed.contains(part))
             || words(&names).iter().any(|word| {
                 word.starts_with("pay")
                     || word.ends_with("pay")
-                    || ASKS.contains(&word.strip_suffix('s').unwrap_or(word))
+                    || listed("paying_words", word.strip_suffix('s').unwrap_or(word))
             });
-        if asks && !consent(&names) {
+        let from = self.base(page).join(src.trim());
+        let consent = fits("consent_marks", self.id(i))
+            || from.as_ref().is_ok_and(|from| {
+                fits("consent_hosts", from.host_str().unwrap_or_default())
+                    || from
+                        .query_pairs()
+                        .any(|(name, _)| fits("consent_queries", &name))
+            });
+        if asks && !consent {
             return Some(Risk::Asks);
         }
-        let from = self.base(page).join(src.trim()).ok()?;
+        let from = from.ok()?;
         if !matches!(from.scheme(), "http" | "https") || from.origin() == page.origin() {
             return None;
         }
@@ -1543,10 +1572,58 @@ impl Tree {
         Some(if field { Risk::Field } else { Risk::Foreign })
     }
 
+    fn leads(&self, i: usize) -> Option<usize> {
+        self.chain(i).find(|&at| {
+            matches!(self.nodes[at].local.as_str(), "a" | "area") && self.attr(at, "href").is_some()
+                || self.role(at, &["link"])
+        })
+    }
+
+    /// "/orders/1/pay" and "/checkout", but not a headline with such a word.
+    fn buys(&self, page: &Url, link: usize) -> bool {
+        let Some([_, path, _]) = self.short(page, self.attr(link, "href").unwrap_or_default())
+        else {
+            return false;
+        };
+        path.split('/').any(|part| {
+            let words = words(part).join(" ");
+            ["pay", "order"]
+                .iter()
+                .any(|name| list(name).iter().any(|item| item.replace('=', "") == words))
+        })
+    }
+
     fn guarded(&self, page: &Url, top: bool, live: &Live, i: usize) -> bool {
         let item = self.switched(i);
         let consent = self.consents(page, top, item);
-        if !consent && risky(&self.label(item)) || self.nodes.len() >= LIMIT {
+        let acts = self.presses(page, i);
+        let link = self.leads(item).filter(|_| !acts);
+        let risks = |text: &str| says(RISKS, text);
+        if self.nodes.len() >= LIMIT {
+            return true;
+        }
+        if !consent {
+            let said = [self.label(item), self.face(item)];
+            // Nobody reads that much on a button.
+            if said
+                .iter()
+                .any(|text| risks(text) || acts && text.encode_utf16().count() > 120)
+            {
+                return true;
+            }
+        }
+        if let Some(link) = link {
+            // A link that only loads a page sends nothing around it.
+            return self.buys(page, link);
+        }
+        // A bare "Yes" or "Continue" does what the heading above it says, or
+        // the name of its dialog.
+        if !consent
+            && (risks(&self.heading_in(&self.order(), 0, item))
+                || self
+                    .chain(item)
+                    .any(|at| self.dialog(at) && risks(&self.name(at))))
+        {
             return true;
         }
         let elements = || (0..self.nodes.len()).filter(|&at| self.element(at));
@@ -1613,8 +1690,11 @@ impl Tree {
         };
         if !consent
             && group.is_some_and(|group| !self.bar(group))
-            && elements()
-                .any(|at| (button(at) || self.heading(at)) && within(at) && risky(&self.label(at)))
+            && elements().any(|at| {
+                (button(at) || self.heading(at))
+                    && within(at)
+                    && (risks(&self.label(at)) || risks(&self.face(at)))
+            })
         {
             return true;
         }
@@ -1660,7 +1740,10 @@ impl Tree {
         for (flag, set) in [
             (Target::SECRET, self.private(item)),
             (Target::ACTS, acts),
-            (Target::GUARD, acts && self.guarded(page, top, live, i)),
+            (
+                Target::GUARD,
+                (acts || self.leads(item).is_some()) && self.guarded(page, top, live, i),
+            ),
             (Target::CONSENT, self.consents(page, top, i)),
             (Target::SELECT, self.nodes[item].local == "select"),
             (

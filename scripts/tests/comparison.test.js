@@ -159,7 +159,7 @@ test("a private field is known by any of its names, in several languages", () =>
     assert.ok(focused(named, h("p", { id: "name" }, text)), text);
   }
   for (const name of [
-    "q", "search", "passenger", "compass", "passport_country", "email", "city",
+    "q", "search", "passenger", "compass", "email", "city",
     "zip", "postcode", "discount_code", "message", "spinner", "company", "description",
   ])
     assert.equal(focused(h("input", { type: "text", name })), 0, name);
@@ -209,7 +209,7 @@ test("a sign-in is guarded whatever its button is made of", () => {
   Object.defineProperty(field, "form", { value: outside });
   assert.ok(guard(outside, field));
   // The cookie dialog on a sign-in page is not a sign-in.
-  const cookies = h("div", { id: "cookie-banner" }, spot(h("button", {}, "Accept")));
+  const cookies = h("div", { id: "onetrust-banner-sdk" }, spot(h("button", {}, "Accept")));
   assert.equal(guard(h("main", {}, password()), cookies), 0);
   assert.equal(guard(form(password(), spot(h("a", { href: "/forgot" }, "Forgot?")))), 0);
 });
@@ -260,7 +260,6 @@ test("a switch reports where it stands", () => {
 });
 
 test("a dialog in a shadow root matches and counts as a cookie choice", () => {
-  const CONSENT = 4;
   const make = (left, host) =>
     page([at([0, 0, 1000, 1000], h("div", { id: host })).attachShadow(
       at([0, 0, 900, 900], h("div", { role: "dialog", "aria-label": "Cookie settings" },
@@ -624,7 +623,7 @@ test("the heading above a control and the page in its frame count as well", () =
 
   // Inside a frame the app sees no address, so the page compares it.
   const framed = (url, id) => page(
-    [h("div", { id }, "Everything for your next trip", at([0, 0, 90, 30], h("button", {}, "Delete order")))],
+    [h("div", { id }, "Everything for your next trip", at([0, 0, 90, 30], h("button", {}, "Reject all")))],
     { url, parent: {} },
   );
   const first = framed("https://a.test/orders/1").hit("Press", 5, 5).Ok.target;
@@ -632,8 +631,8 @@ test("the heading above a control and the page in its frame count as well", () =
     assert.equal(framed("https://a.test" + url).hit("Press", 1, 1, first).Err, "Control", url);
   assert.ok(framed("https://a.test/orders/1?utm_source=x").hit("Press", 1, 1, first).Ok);
   // The address of a consent page holds the visit.
-  const cookies = framed("https://a.test/cmp?visit=1", "cookie-wall").hit("Press", 5, 5).Ok.target;
-  assert.ok(framed("https://a.test/cmp?visit=2", "cookie-wall").hit("Press", 1, 1, cookies).Ok);
+  const cookies = framed("https://a.test/cmp?visit=1", "cmpbox").hit("Press", 5, 5).Ok.target;
+  assert.ok(framed("https://a.test/cmp?visit=2", "cmpbox").hit("Press", 1, 1, cookies).Ok);
   assert.equal(framed("https://a.test/cmp?visit=2", "orders").hit("Press", 1, 1, { ...cookies, flags: 0 }).Err, "Control");
 });
 
@@ -661,15 +660,86 @@ test("a picture that still has to load doesn't keep a pane out", () => {
   assert.equal(banner({}, "Item").hit("Press", 1, 1, bare).Err, "Control");
 });
 
+const CONSENT = 4;
+const consents = (button, around = (b) => b, options) => {
+  const spot = at([0, 0, 90, 30], typeof button === "string" ? h("button", {}, button) : button);
+  return page([around(spot)], options).hit("Press", 5, 5).Ok.target.flags & (CONSENT | GUARD);
+};
+
 test("the name of a site never makes its buttons cookie choices", () => {
-  const CONSENT = 4;
-  for (const host of ["insomniacookies.test", "privacytools.test", "consent.test"]) {
-    const flags = (parent) =>
-      page([at([0, 0, 90, 30], h("button", {}, "Reorder"))], { url: `https://${host}/orders/10`, parent })
-        .hit("Press", 5, 5).Ok.target.flags & CONSENT;
-    assert.equal(flags(), 0, host);
-    assert.ok(flags({}), host);
+  for (const host of ["insomniacookies.test", "privacytools.test", "consent.test", "cookiebot.com"])
+    for (const parent of [undefined, {}])
+      assert.equal(consents("Accept", undefined, { url: `https://${host}/orders/10?visit=1`, parent }), 0, host);
+  // These hosts serve nothing else. A frame of Sourcepoint has an address of
+  // the site itself, and says what it is in its query.
+  for (const host of ["consent.youtube.com", "consent.google.nl", "myprivacy.dpgmedia.nl", "cdn.privacy-mgmt.com"])
+    assert.equal(consents("Accept", undefined, { url: `https://${host}/m?a=1` }), CONSENT, host);
+  const url = "https://consent.site.test/index.html?message_id=1&consentUUID=null";
+  assert.equal(consents("Accept", undefined, { url, parent: {} }), CONSENT);
+  assert.equal(consents("Accept", undefined, { url }), 0);
+});
+
+test("a cookie choice says so itself, in the window of a consent platform", () => {
+  const platforms = {
+    OneTrust: { id: "onetrust-banner-sdk" }, Cookiebot: { id: "CybotCookiebotDialog" },
+    Didomi: { id: "didomi-host", class: "didomi-host" }, Sourcepoint: { id: "sp_message_container_123" },
+    consentmanager: { id: "cmpbox", role: "dialog" }, Osano: { class: "x osano-cm-window y" },
+    CookieYes: { class: "cky-consent-container cky-box" }, Google: { id: "CXQnmb" },
+  };
+  const choices = [
+    "Accept all", "Agree & continue", "Reject all", "Necessary cookies only", "Confirm my choices", "Manage options",
+    "Got it", "OK", "Akkoord", "Alles accepteren", "Weigeren", "Alleen noodzakelijke cookies", "Keuzes opslaan",
+    "Alle akzeptieren", "Ablehnen", "Nur notwendige Cookies", "Auswahl speichern", "Tout accepter", "Continuer sans accepter",
+    "Aceptar todo", "Rechazar", "Accetta tutti", "Rifiuta", "Aceitar tudo", "Acceptér alle", "Godkänn alla", "Akceptuję",
+    "Принять все", "同意する", "すべて拒否", "接受", "동의",
+  ];
+  for (const [name, attrs] of Object.entries(platforms))
+    for (const text of choices)
+      assert.equal(consents(text, (b) => h("div", attrs, "We use cookies", h("div", {}, b))), CONSENT, `${name}: ${text}`);
+  // Nor is everything in there a choice about cookies.
+  for (const text of [
+    "Place your order", "Pay €12", "Log in", "Reject all and subscribe", "Accept and pay", "Agree and log in",
+    "Accepteren en afrekenen", "Akzeptieren und abonnieren", "Continue with Google", "Accept and order now",
+  ])
+    assert.equal(consents(text, (b) => h("div", platforms.OneTrust, "We use cookies", b)), GUARD, text);
+  for (const text of ["Delete", "Send", "Add to cart", "Close my account", "Save recipe"])
+    assert.equal(consents(text, (b) => h("div", platforms.OneTrust, "We use cookies", b)), 0, text);
+  // What it shows counts as well as what it is called.
+  assert.equal(consents(h("button", { "aria-label": "Accept" }, "Accept and pay"), (b) => h("div", platforms.OneTrust, b)), GUARD);
+});
+
+test("only the title of a dialog makes it about cookies", () => {
+  const dialog = (attrs, ...inside) => (b) => h("div", { role: "dialog", ...attrs }, ...inside, b);
+  const body = h("p", {}, "By continuing you agree to our privacy notice and our use of cookies.");
+  for (const [name, around] of Object.entries({
+    label: dialog({ "aria-label": "Your cookie settings" }, body),
+    heading: dialog({}, h("h2", {}, "We use cookies"), body),
+    "labelled by": dialog({ "aria-labelledby": "t" }, h("p", { id: "t" }, "Jouw cookie-instellingen"), body),
+  })) {
+    assert.equal(consents("Accept", around), CONSENT, name);
+    for (const text of ["Place your order", "Log in", "Pay €12"]) assert.equal(consents(text, around), GUARD, `${name}: ${text}`);
   }
+  for (const text of ["Place your order", "Log in", "Pay €12"]) {
+    assert.equal(consents(text, dialog({}, h("h2", {}, "Almost there"), body)), GUARD, text);
+    for (const attrs of [{ class: "privacy" }, { id: "app", class: "has-consent" }, { class: "cookie-notice" }, { id: "consent" }])
+      assert.equal(consents(text, (b) => h("div", attrs, body, b)), GUARD, `${text} in ${JSON.stringify(attrs)}`);
+  }
+  // The same words elsewhere are an ordinary button.
+  for (const around of [
+    dialog({}, h("h2", {}, "Invitation from Ann"), body),
+    dialog({ "aria-label": "Privacy settings" }, body),
+    dialog({ class: "cookie-dialog" }, body),
+    (b) => h("div", { class: "consent privacy gdpr cookies" }, body, b),
+    (b) => h("div", { id: "app", class: "has-consent" }, body, b),
+  ])
+    assert.equal(consents("Accept", around), 0);
+  // A name on something around the whole page says nothing either.
+  assert.equal(consents("Accept", (b) => h("div", { id: "cmpbox" }, h("main", {}, "The page"), b)), 0);
+  assert.equal(consents("Accept", (b) => h("main", { id: "cmpbox" }, body, b)), 0);
+  assert.equal(consents(h("a", { href: "/cookies" }, "Manage cookies"), (b) => h("div", { id: "cmpbox" }, b)), 0);
+  const tick = h("label", {}, h("input", { type: "checkbox" }), "Accept marketing");
+  tick.control = tick.children[0];
+  assert.equal(consents(tick, (b) => h("div", { id: "cmpbox" }, b)), 0);
 });
 
 test("a button waits for the user when anything private could be around it", () => {
@@ -758,11 +828,11 @@ test("search, filters, menus and cookie choices never wait", () => {
     search: [h("form", {}, field({ type: "search" }), button("Search"))],
     "search in a bar": [bar(field({ name: "q" }), button("Search"))],
     filters: [h("form", {}, h("h2", {}, "Filter orders"), h("label", {}, h("input", { type: "checkbox" }), "Blue"), h("select", { "aria-label": "Sort order" }), button("Apply"))],
-    newsletter: [h("div", {}, field({ type: "email", name: "email" }), button("Subscribe"))],
+    newsletter: [h("div", {}, field({ type: "email", name: "email" }), button("Keep me posted"))],
     menu: [bar(field({ name: "q" })), h("main", {}, "Text", button("Menu"))],
     "more beside advertisements": [bar(), h("main", {}, h("div", {}, h("ul", {}, h("li", {}, "News")), button("Load more")), ad(), tall())],
     "page with a closed sign-in": [hidden(), h("main", {}, h("p", {}, "News"), button("Load more"))],
-    "cookie banner on a sign-in page": [h("form", {}, field({ type: "password" })), h("div", { id: "cookie-banner" }, "We use cookies", button("Confirm my choices"))],
+    "cookie banner on a sign-in page": [h("form", {}, field({ type: "password" })), h("div", { id: "onetrust-banner-sdk" }, "We use cookies", button("Confirm my choices"))],
     "order in another sense": [h("main", {}, button("Orders")), h("p", {}, "Sort order")],
     component: [h("div", {}, h("fancy-icon", {}), h("fancy-text", {}, "Hello"), button("Next slide"))],
   })) {
@@ -782,7 +852,7 @@ test("text only goes into a field that is known to be ordinary", () => {
     { type: "search" }, { name: "q" }, { name: "email" }, { type: "tel", autocomplete: "tel" },
     { "aria-label": "First name" }, { placeholder: "City" }, { name: "post_code" }, { name: "zipcode" },
     { name: "promo-code" }, { "aria-label": "Kortingscode" }, { type: "number", name: "quantity" },
-    { type: "date", name: "arrival" }, { type: "checkbox" }, { type: "range" }, { name: "keywords" }, { name: "compass" },
+    { type: "date", name: "arrival" }, { type: "checkbox" }, { type: "range" }, { name: "keywords" }, { name: "first_name" }, { name: "emailAddress" },
   ])
     assert.equal(flags(input(attrs)), ORDINARY, JSON.stringify(attrs));
   assert.equal(flags(h("select", { "aria-label": "Sort by" })), ORDINARY);
@@ -884,3 +954,94 @@ test("a button answers for everything that was filled in with it", () => {
       assert.ok(page([h("main", {}, put(mine()))]).hit("Press", 1, 1, source).Ok, `${what}, ${where}`);
     }
 });
+
+// Each of these pairs is a page and the same one about something else. What
+// was pressed in the first has no place in the second.
+const spot = (el) => at([0, 0, 90, 30], el);
+const option = (name, on) => h("div", { role: "option", "aria-selected": String(on) }, name);
+const ticked = (name, on) =>
+  h("tr", {}, h("td", {}, Object.assign(at([0, 200, 20, 20], h("input", { type: "checkbox" })), { checked: on })), h("td", {}, name));
+const abouts = {
+  "the text of a dialog with a long line below it": (n) =>
+    h("div", { role: "dialog" }, h("p", {}, `Delete ${n}?`),
+      h("footer", {}, "You can't undo this action afterwards.", spot(h("button", {}, "Delete")))),
+  "a dialog with much more in it": (n) =>
+    h("dialog", {}, h("p", {}, `Delete ${n}?`), h("p", {}, "Read this. ".repeat(200)),
+      h("div", {}, h("p", {}, "You can't undo this action afterwards."), spot(h("button", {}, "Delete")))),
+  "a name above the block with the button": (n) =>
+    h("div", {}, h("div", {}, h("b", {}, n)),
+      h("div", {}, h("p", {}, "This removes the project and all its files."), spot(h("button", {}, "Delete project")))),
+  "what a button shows itself": (n) =>
+    h("div", {}, spot(h("button", { "aria-label": "Remove" }, `${n} ✕`))),
+  "the chosen item in a list": (n) =>
+    h("div", {}, h("div", {}, option("Alpha", n === "Alpha"), option("Beta", n === "Beta")), spot(h("button", {}, "Delete"))),
+  "the chosen row far away from a toolbar": (n) =>
+    h("div", {}, h("div", {}, "Tools for everything that you select", spot(h("button", {}, "Delete"))), h("p", {}, "Text. ".repeat(300)),
+      h("table", {}, ticked("Alpha", n === "Alpha"), ticked("Beta", n === "Beta"))),
+  "the chosen item far away from a toolbar": (n) =>
+    h("div", {}, h("div", {}, "Tools for everything that you select", spot(h("button", {}, "Delete"))), h("p", {}, "Text. ".repeat(300)),
+      h("div", {}, option("Alpha", n === "Alpha"), option("Beta", n === "Beta"))),
+  "a switch in a card": (n) =>
+    h("div", {}, h("b", { role: "radio", "aria-checked": String(n === "Alpha") }, "All files"), h("p", {}, "Choose what should go away here."), spot(h("button", {}, "Delete"))),
+};
+
+
+
+
+
+
+test("paying and signing in wait for the user, also without a button or a field", () => {
+  const flags = (...children) => page([h("main", {}, ...children)]).hit("Press", 5, 5).Ok.target.flags & GUARD;
+  const link = (attrs, text) => spot(h("a", attrs, text));
+  for (const [name, children] of Object.entries({
+    "a link that sends a form": [link({ href: "/orders/1/pay", "data-method": "post" }, "Pay now")],
+    "a link to pay": [link({ href: "/pay?order=5" }, "Pay now")],
+    "a link that only leads there": [link({ href: "/orders/5/pay" }, "Continue")],
+    "a link to sign in": [link({ href: "/in" }, "Log in")],
+    "a bare yes": [h("h2", {}, "Confirm your payment"), spot(h("button", {}, "Yes"))],
+    "a heading further up": [h("h1", {}, "Confirm and pay"), h("p", {}, "You have two items."), h("div", {}, spot(h("button", {}, "Continue")))],
+    "a dialog by its name": [h("div", { role: "dialog", "aria-label": "Place your order" }, h("p", {}, "Two items"), spot(h("button", {}, "Yes")))],
+    "another account": [h("h2", {}, "Log in"), spot(h("button", {}, "Continue with Google"))],
+    "only another account": [spot(h("button", {}, "Continue with Google"))],
+    "a picture": [spot(h("input", { type: "image", alt: "Pay now" }))],
+    "a long label": [spot(h("button", {}, "Yes, this is what I want to do. ".repeat(5)))],
+    "what it shows": [spot(h("button", { "aria-label": "Continue" }, "Pay now"))],
+    ...Object.fromEntries(
+      ["Subscribe", "Book now", "Reserve", "Upgrade", "Book", "Abonneer", "Nu boeken", "Reserveren", "Jetzt buchen", "S'abonner", "Sign up"]
+        .map((text) => [text, [spot(h("button", {}, text))]]),
+    ),
+  }))
+    assert.ok(flags(...children), name);
+  for (const [name, children] of Object.entries({
+    "a headline": [link({ href: "/news/pay-rise-for-nurses" }, "Nurses get more")],
+    "a link beside a password": [h("form", {}, at([0, 300, 90, 30], h("input", { type: "password" })), link({ href: "/forgot" }, "Forgot?"))],
+    "a card with much to read": [link({ href: "/news/1" }, "A long story about the weather in the mountains. ".repeat(5))],
+    "a heading after it": [spot(h("button", {}, "More")), h("h2", {}, "Log in")],
+    "another heading in between": [h("h2", {}, "Log in"), h("h2", {}, "News"), spot(h("button", {}, "More"))],
+  }))
+    assert.equal(flags(...children), 0, name);
+});
+
+test("an unknown word, an id or a loose word beside it doesn't make a field known", () => {
+  const SHARED = 256, KEPT = 1 | 512;
+  const flags = (field, ...beside) => {
+    const p = page([h("div", {}, ...beside, at([0, 0, 90, 30], field))]);
+    p.doc.activeElement = field;
+    return p.hit("Keyboard", 5, 5).Ok.target.flags & (SHARED | KEPT);
+  };
+  for (const name of [
+    "Recovery phrase", "Security answer", "Memorable word", "Passport number", "Verification number",
+    "Mother's maiden name", "Clave", "Favourite teacher", "Reference", "Number shown on your phone", "Nummer op de brief",
+  ])
+    for (const attrs of [{ "aria-label": name }, { placeholder: name }, { name: name.replace(/\W+/g, "_") }, { title: name }])
+      assert.ok(flags(h("input", attrs)) & KEPT, `${name}: ${JSON.stringify(attrs)}`);
+  for (const id of ["mat-input-3", "headlessui-input-:r3:", "ctl00_MainContent_TextBox1", "search", "email"])
+    for (const word of ["PIN", "Wachtwoord", ""])
+      assert.ok(flags(h("input", { id }), h("span", {}, word)) & KEPT, `${id} beside ${word}`);
+  for (const name of [
+    "Search", "Search for products, brands and more", "Zoeken", "First name", "Your full name", "E-mail address", "City", "Postcode",
+    "Write a message to Bob", "Comment", "Title", "Company name", "Plaats", "Betreff", "Onderwerp", "Phone number", "firstName", "user_email",
+  ])
+    assert.equal(flags(h("input", { "aria-label": name })), SHARED, name);
+});
+

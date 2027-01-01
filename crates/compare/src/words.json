@@ -1,0 +1,73 @@
+{
+  "private_parts": [
+    "password|passwd|passphrase|passcode|passwort|passwrd|wachtwoord|kennwort|losenord|motdepasse|contrasen|senha|adgangskode|kodeord|passord|salasana|heslo|jelszo|haslo|parola|sifre|парол|密码|密碼|パスワード|暗証番号|비밀번호",
+    "cardn|cardholder|ccnum|ccno|ccname|ccexp|cccsc|creditcard|debitcard|kaartnummer|creditkaart|kartennummer|kartenprufnummer|kreditkarte|numerodecarte|numerodelacarte|numerodetarjeta|numerodelatarjeta|numerocarta|numerodellacarta|numerodocartao|cartebancaire|tarjetade|cardcode|cardcvc|cardcvv|expiry|expirat|expires|expdate|vervaldatum|gultigbis|ablaufdatum|mmyy|mmjj|mmaa|prufziffer|cryptogramme",
+    "bankaccount|accountnumber|routingnumber|sortcode|rekeningnummer|kontonummer|burgerservicenummer|socialsecurity|nationalid|passport|paspoort|reisepass|pasaporte|passeport",
+    "onetime|2fa|twofactor|authenticator|pincode|mnemonic|seedphrase|recovery|herstel|wiederherstell|verification|verificat|memorable|maiden|meisjesnaam|geburtsname|securityq|securitya|beveiligingsvraag|sicherheitsfrage|geheim|secret"
+  ],
+  "private_words": [
+    "pass|pw|pwd|psw|pin|otp|totp|hotp|tan|puk|mfa|cc|ccv|cvc|cvv|csc|cvn|exp|iban|bic|swift|ssn|bsn|cpf|nif|token|secret|key|keys|card|kaart|karte|carte|tarjeta|cartao|kort|karta|creditcard|clave|claves|clau|answer|antwoord|antwort"
+  ],
+  "code_words": ["code|kode|kod|codigo|codice|код|コード|代码|代碼|驗證碼|验证码|코드"],
+  "harmless_codes": [
+    "post|postal|zip|plz|country|land|area|region|language|lang|currency|promo|promotion|promotional|discount|coupon|voucher|referral|korting|kortings|actie|rabatt|gutschein|aktions|reduction|descuento|sconto|product|item|article|artikel|sort|source|status|color|colour|qr|bar|hs|dial|dialling|airport|station|course|campaign|en|de|geo|uni"
+  ],
+  "strong_words": [
+    "search|searches|query|keyword|keywords|zoek|zoeken|zoekterm|zoekopdracht|suche|suchen|suchbegriff|recherche|rechercher|buscar|busca|busqueda|cerca|ricerca|pesquisa|pesquisar|sok|soeg|sog|haku|hae|szukaj|hledat|kereses|cauta|поиск|найти|検索|搜索|搜尋|검색|filter|filters",
+    "message|messages|bericht|berichten|nachricht|mensaje|messaggio|mensagem|meddelande|besked|melding|сообщение|メッセージ|消息|메시지|comment|comments|reactie|opmerking|opmerkingen|kommentar|commentaire|comentario|commento|reply|beantwoorden|note|notes|notitie|notiz"
+  ],
+  "known_words": [
+    "email|mail|e|emailadres|mailadres|adres|address|adresse|direccion|indirizzo|endereco|street|straat|strasse|rue|calle|huisnummer|hausnummer|post|postcode|zip|zipcode|postal|postleitzahl|plz|city|town|stad|plaats|woonplaats|ort|stadt|ville|ciudad|citta|cidade|state|province|provincie|region|regio|country|land|pays|pais|paese|phone|telephone|telefoon|telefoonnummer|telefon|telefono|mobile|mobiel|language|taal|sprache|langue|idioma|lingua",
+    "firstname|lastname|fullname|surname|forename|nickname|username|voornaam|achternaam|gebruikersnaam|vorname|nachname|benutzername|prenom|nombre|apellido|apellidos|cognome|sobrenome|company|bedrijf|bedrijfsnaam|firma|unternehmen|entreprise|empresa|azienda|organisation|organization|organisatie|name|naam|names|nom|nome|namn|navn|nimi|nazwa|imie|jmeno|nev|nume|имя|first|last|full|given|family|middle|sur|user|display|voor|achter|gebruikers|volledige|contact|file|project|team|group|list|folder|document|event|channel",
+    "title|titel|titre|titulo|titolo|subject|onderwerp|betreff|sujet|objet|asunto|oggetto|assunto|description|beschrijving|omschrijving|beschreibung|descripcion|descrizione|descricao|feedback|caption|tag|tags|topic|review|bio|body",
+    "date|datum|fecha|quantity|aantal|anzahl|quantite|cantidad|quantita|price|prijs|preis|prix|precio|prezzo|minimum|maximum|departure|arrival|destination|bestemming|vertrek|aankomst|vehicle|size|maat|colour|color|kleur|category|categorie|kategorie|brand|brands|merk|sort|sortering|promo|coupon|voucher|discount|code|kortingscode|vak|course|cursus|product|products|article|articles|artikel|task|taak|aufgabe|url|website|地址|城市|电话|姓名|氏名|名前|住所|이름|주소"
+  ],
+  "empty_words": [
+    "field|input|text|textbox|textarea|textfield|value|val|data|box|item|element|form|txt|ctl|control|edit|editor|main|enter|your|the|a|an|of|for|in|on|and|or|please|type|here|optional|required|je|uw|jouw|een|de|het|vul|ihr|ihre|dein|der|die|das|bitte|votre|le|la|les|tu|su|el|number|nummer|numero|num|digit|digits|month|year|maand|jaar|monat|jahr|mois|annee|mes|ano|mese|anno|yyyy|aria|label|react|select|dropdown|choose|choice|option"
+  ],
+  "known_completes": [
+    "name|given-name|family-name|additional-name|honorific-*|nickname|email|username|tel*|street-address|address-*|postal-code|country*|organization*|language|bday*|url|sex"
+  ],
+  "private_completes": ["cc-*|one-time-code|current-password|new-password"],
+  "sign_in": [
+    "sign in|signin|log in|login|log on|logon|sign on|sign up|signup|inloggen|aanmelden|registreren|anmelden|einloggen|registrieren|se connecter|connexion|s identifier|s inscrire|iniciar sesion|registrarse|acceder|ingresar|entrar|iniciar sessao|accedi|registrati|logga in|log ind|logg inn|logg pa|kirjaudu|zaloguj|prihlasit|bejelentkezes|giris yap|oturum ac|autentificare|войти|登录|登錄|登入|ログイン|サインイン|로그인",
+    "with google|with apple|with facebook|with microsoft|with github|with email|with passkey|met google|met apple|met facebook|mit google|mit apple|mit facebook|avec google|avec apple|con google|con apple"
+  ],
+  "pay": [
+    "pay|payment|betaal|betaling|betalen|afrekenen|bezahlen|zahlen|zahlung|zahlungspflichtig|zur kasse|payer|paiement|pagar|pago|paga|pagamento|betala|betal|maksa|zaplac|zaplatit|fizetes|odeme|plateste|donate|doneer|doneren|spenden|transfer|overboeken|uberweisen|withdraw|оплатить|оплата|支付|付款|結帳|支払|결제"
+  ],
+  "order": [
+    "=order|place order|place your order|place my order|order now|submit order|complete order|complete your order|complete purchase|buy|purchase|checkout|check out|bestel|bestellen|bestelling plaatsen|kopen|koop|kaufen|commander|acheter|comprar|realizar pedido|finalizar compra|acquista|ordina|kjop|kob|bestall|osta|tilaa|kup|zamow|koupit|objednat|vasarlas|megrendeles|satin al|siparis ver|купить|заказать|购买|購買|下单|購入|注文|구매|주문",
+    "subscribe|abonneer|abonneren|abonnement nemen|abonnieren|s abonner|suscribirse|suscribirme|abbonati|assinar|prenumerera|abonner|book now|book a|book this|book your|=book|=boek|boek nu|nu boeken|buchen|jetzt buchen|reserver|reservar|prenota|reserve|reserveer|reserveren|reservieren|upgrade|upgraden|start trial|free trial|proefperiode"
+  ],
+  "confirm": [
+    "confirm|confirmation|bevestig|bevestigen|bestatigen|confirmer|valider|confirmar|conferma|bekrafta|bekraeft|bekreft|vahvista|potwierdz|potvrdit|megerosites|onayla|подтвердить|确认|確認|確定|확인|continue with"
+  ],
+  "paying_parts": [
+    "stripe|adyen|mollie|braintree|klarna|worldpay|buckaroo|checkoutcom|cryptogram|hostedfield|cardnumber|cardnr|ccnumber"
+  ],
+  "paying_words": ["card|kaart|karte|carte|tarjeta|cvc|cvv|iban|checkout"],
+  "consent_choices": [
+    "accept|accepting|accept all|agree|disagree|allow|allow all|reject|decline|deny|refuse|consent|got it|necessary|essential|non essential|save choices|save my choices|save preferences|save my preferences|save settings|save selection|save and close|save and exit|confirm choices|confirm my choices|confirm selection|manage|customise|customize|let me choose|cookie settings|cookie preferences|privacy settings|privacy preferences|view preferences|show purposes|more options|take me to settings|=ok|=okay|=save|=settings|=preferences|=options|=i understand",
+    "akkoord|accepteer|accepteren|toestaan|sta toe|weiger|weigeren|afwijzen|afwijs|noodzakelijke|keuzes opslaan|keuze opslaan|voorkeuren opslaan|selectie opslaan|keuzes bevestigen|keuze bevestigen|voorkeuren beheren|voorkeuren aanpassen|stel voorkeuren in|cookie instellingen|cookies beheren|beheer cookies|=instellingen|=opslaan|=voorkeuren|=beheren|=aanpassen|=begrepen|=prima",
+    "akzeptieren|akzeptiere|zustimmen|zustimme|einverstanden|ablehnen|erlauben|zulassen|notwendige|erforderliche|auswahl speichern|einstellungen speichern|auswahl bestatigen|cookie einstellungen|einstellungen verwalten|=verstanden|=speichern|=einstellungen",
+    "accepter|accepte|autoriser|refuser|necessaires|enregistrer mes choix|enregistrer et fermer|confirmer mes choix|parametrer|parametrer les cookies|personnaliser|gerer les cookies|gerer mes choix|=parametres|=enregistrer|=compris",
+    "aceptar|acepto|aceitar|aceito|rechazar|rejeitar|recusar|permitir|denegar|necesarias|necessarios|guardar preferencias|confirmar mis preferencias|configurar cookies|configuracion de cookies|=configurar|=personalizar|=guardar|=entendido|=gerir",
+    "accetta|accetto|accettare|rifiuta|rifiuto|consenti|necessari|salva preferenze|salva le mie preferenze|personalizza|gestisci|=nega|=salva|=impostazioni|=ho capito",
+    "accepterer|godkend|tillad|afvis|nodvendige|acceptera|godkann|tillat|avvisa|neka|nodvandiga|godta|godkjenn|avvis|hyvaksy|salli|hylkaa|valttamattomat|akceptuj|akceptuje|zgadzam|zezwol|odrzuc|niezbedne|prijmout|souhlasim|povolit|odmitnout|nezbytne|elfogad|elfogadom|elutasit|accepta|respinge|kabul|reddet|αποδοχη|αποδοχη ολων|απορριψη|принять|согласен|согласна|отклонить|同意|許可|拒否|接受|拒绝|拒絕|允许|동의|수락|거부"
+  ],
+  "consent_titles": [
+    "cookie|cookies|kakor|evasteet|evasteiden|informasjonskapsler|ciasteczka|ciasteczek|suti|sutik|cerez|cerezler|クッキー|쿠키|consent preferences|consent settings|privacy consent|toestemmingsbeheer|einwilligungseinstellungen"
+  ],
+  "consent_marks": [
+    "onetrust-consent-sdk|onetrust-banner-sdk|onetrust-pc-sdk|CybotCookiebotDialog|CookiebotWidget|didomi-host|didomi-popup|didomi-notice|usercentrics-root|usercentrics-cmp-ui|qc-cmp2-container|fc-consent-root|truste_box_overlay|truste_overlay|truste-consent-track|sp_message_container_*|sp_message_iframe_*|cmpwrapper|cmpbox|osano-cm-window|cky-consent-container|cky-modal|cmplz-cookiebanner|cmplz-cookiebanner-container|iubenda-cs-banner|tb-banner-wrapper|BorlabsCookieBox|axeptio_overlay|tarteaucitronRoot|klaro|cookiefirst-root|termly-code-snippet-support|cc-window|cc-main|cookie-law-info-bar|moove_gdpr_cookie_info_bar|moove_gdpr_cookie_modal|hs-eu-cookie-confirmation|hs-banner-parent|shopify-pc__banner|shopify-pc__prefs|ccc|sp-cc|govuk-cookie-banner|bbccookies|ytd-consent-bump-v2-lightbox|CXQnmb"
+  ],
+  "consent_hosts": [
+    "consent.google.*|consent.youtube.com|myprivacy.dpgmedia.nl|myprivacy.dpgmedia.be|*.privacy-mgmt.com|*.privacy-center.org|consentcdn.cookiebot.com|consent-pref.trustarc.com|consent.trustarc.com|app.usercentrics.eu|*.consensu.org"
+  ],
+  "consent_queries": ["consentUUID|consent_origin"],
+  "tracking": [
+    "utm_*|gclid|fbclid|msclkid|dclid|gbraid|wbraid|_ga|_gl|mc_eid"
+  ],
+  "sizes": ["w|h|width|height|q|quality|dpr|fm|format|auto|fit|crop|v|ver"]
+}

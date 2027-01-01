@@ -289,7 +289,10 @@ class LadybirdLab(unittest.TestCase):
         )
 
     def test_lab_needs_the_current_comparison_script_even_when_checksums_match(self):
-        target = (lab.ROOT / "crates/compare/src/target.js").read_bytes()
+        compare = lab.ROOT / "crates/compare/src"
+        target = b";\n".join(
+            (compare / name).read_bytes() for name in ("words.json", "target.js")
+        )
         prefix = b"\0" * (256 * 1024 - 20)
         self.examine(helper=prefix + target + b"\0tail")
         with self.assertRaisesRegex(ValueError, "ladybird-lab.sh --snapshot"):

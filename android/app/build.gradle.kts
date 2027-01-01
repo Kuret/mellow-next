@@ -72,6 +72,7 @@ val buildArtwork = tasks.register<Exec>("buildArtwork") {
     inputs.files(fileTree(file("src/main/java")), fileTree(repository.resolve("artwork/lucide")),
         repository.resolve("scripts/android-artwork.py"), repository.resolve("artwork/stillwater.jpg"),
         repository.resolve("crates/compare/src/target.js"),
+        repository.resolve("crates/compare/src/words.json"),
         repository.resolve("crates/session/src/site-icon.js"),
         repository.resolve("crates/address/data/adaway.txt"), fileTree(repository.resolve("crates/blocking/data")))
     outputs.dir(art)

@@ -73,7 +73,11 @@ def generate(out):
     shutil.copyfile(root / "crates/address/data/adaway.txt", assets / "adaway.txt")
     navigation = assets / "navigation"
     navigation.mkdir(exist_ok=True)
-    shutil.copyfile(root / "crates/compare/src/target.js", navigation / "target.js")
+    compare = root / "crates/compare/src"
+    words, script = ((compare / name).read_text(encoding="utf-8") for name in ("words.json", "target.js"))
+    (navigation / "target.js").write_text(
+        f"const mellowWords = {words};\n{script}", encoding="utf-8"
+    )
     shutil.copyfile(root / "crates/session/src/site-icon.js", navigation / "site-icon.js")
     for filename in ("NOTICE.txt", "MPL-2.0.txt", "easylist.txt.gz", "easyprivacy.txt.gz"):
         shutil.copyfile(root / "crates/blocking/data" / filename, assets / filename)

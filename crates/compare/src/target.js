@@ -2,7 +2,8 @@
 // The caller runs this where the page's own scripts can't reach it, asks one
 // document at a time and passes the same `memory` for the life of that
 // document. Keep the input numeric and the result free of page text, URLs
-// and DOM references.
+// and DOM references. Every loader puts the lists of words.json in front of
+// this, as `mellowWords`. The Ladybird helper reads the same file.
 function mellowTarget(doc, query, guidePort, memory = {}) {
   const { id, purpose, at } = query;
   const expected = query.expected ?? null;
@@ -23,7 +24,6 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
           guidePort > 65535)
     )
       return fail("Page");
-
 
     // A page can name an image "body" or a form field "matches", and so hide
     // the property of that name. Read those from the prototypes instead.
@@ -175,6 +175,51 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       ];
     };
 
+    // What fields, buttons and cookie dialogs are called.
+    const FOLDED = { ł: "l", ø: "o", ı: "i", ß: "ss", æ: "ae", đ: "d" };
+    const fold = (text) =>
+      text
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .normalize("NFC")
+        .replace(/[łŁøØıßæÆđĐ]/g, (c) => FOLDED[c] ?? FOLDED[c.toLowerCase()]);
+    const lists = new Map();
+    function list(name) {
+      if (!lists.has(name)) lists.set(name, mellowWords[name].join("|").split("|").map(fold));
+      return lists.get(name);
+    }
+    // "utm_*" stands for everything that starts with it.
+    const fits = (name, value) =>
+      list(name).some((item) =>
+        item.endsWith("*")
+          ? value.startsWith(item.slice(0, -1))
+          : item.startsWith("*")
+            ? value.endsWith(item.slice(1))
+            : value === item,
+      );
+    const simple = (text, limit = 200) => fold(String(text).slice(0, limit));
+    const plain = (text) => simple(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    // "txtPass", "user-pass" and "Pass 2" all hold the word "pass".
+    const wordsOf = (text, limit) =>
+      simple(text, limit)
+        .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+        .toLowerCase()
+        .split(/[^\p{L}]+/u)
+        .filter(Boolean);
+    // Any of these words or phrases is in the text. "=ok" has to be all of it.
+    function says(names, text) {
+      const line = wordsOf(text, 4000).join(" ");
+      return names.some((name) =>
+        list(name).some((item) =>
+          item[0] === "="
+            ? line === item.slice(1)
+            : /^[a-z ]+$/.test(item)
+              ? ` ${line} `.includes(` ${item} `)
+              : line.includes(item),
+        ),
+      );
+    }
+
     // Follow the tree as it is drawn, through open shadow roots and slots.
     const up = (el) =>
       part(el, "assignedSlot") ||
@@ -285,6 +330,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       if (title?.textContent?.trim()) return tidy(title.textContent);
       if (el.localName === "input" && /^(?:button|submit|reset)$/.test(el.type))
         return tidy(String(el.value || el.type));
+      if (el.localName === "input" && el.type === "image")
+        return tidy(el.getAttribute("alt") || el.getAttribute("title") || el.value || "");
       if (editable(el) || el.localName === "select" || el.localName === "input")
         return tidy(
           el.getAttribute("placeholder") ||
@@ -316,15 +363,13 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       el.getAttribute("data-test-id") ||
       el.getAttribute("data-qa") ||
       el.getAttribute("data-cy");
-    const DECORATION =
-      /^(?:utm_.*|gclid|fbclid|msclkid|dclid|gbraid|wbraid|_ga|_gl|mc_eid)$/;
     function address(raw) {
       try {
         const url = new URL(raw, doc.baseURI || doc.URL);
         const query = url.search
           .slice(1)
           .split("&")
-          .filter((item) => item && !DECORATION.test(item.split("=")[0]));
+          .filter((item) => item && !fits("tracking", item.split("=")[0]));
         return [url.origin, url.pathname, query.sort().join("&"), url.hash].join("|");
       } catch {
         return String(raw);
@@ -484,7 +529,6 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       "script,style,noscript,template,head,link,meta,option,datalist,[hidden]";
     const PRESSED = "button,summary,[role=button],input";
     const letters = (text) => (text.match(/[\p{L}\p{N}]/gu) ?? []).length;
-    const SIZES = /^(?:w|h|width|height|q|quality|dpr|fm|format|auto|fit|crop|v|ver)$/;
     function pictureOf(el) {
       const given = [
         "data-src",
@@ -500,7 +544,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         const [home, path, query] = address(given).split("|");
         const rest = (query ?? "")
           .split("&")
-          .filter((item) => item && !SIZES.test(item.split("=")[0]));
+          .filter((item) => item && !fits("sizes", item.split("=")[0]));
         return [home, path, rest.join("&")].join("|");
       }
       // A short one is a placeholder for a picture that comes later.
@@ -609,15 +653,18 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       return tidy(el.getAttribute("aria-label") || named?.textContent || "");
     };
     let headings;
-    function titleIn(block, el) {
+    function headingIn(block, el) {
       // Everything up to the control, in the order of the page.
       headings ??= everything((e) => part(e, "matches", HEADING));
       let last = null;
       for (const heading of headings)
         if (holds(block, heading) && !holds(heading, el) && before(heading, el))
           last = heading;
+      return last ? tidy(part(last, "textContent") || "") : "";
+    }
+    function titleIn(block, el) {
       const dialog = part(block, "matches", DIALOG) ? nameOf(block) : "";
-      const text = last ? tidy(part(last, "textContent") || "") : "";
+      const text = headingIn(block, el);
       return text || dialog ? hint(dialog + "|" + text) : NONE;
     }
     function before(a, b) {
@@ -667,6 +714,10 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       }
       return box && (presses(el) || typed(item)) ? content(box, el).values : NONE;
     }
+
+    // Around the page itself, or around all that is in it.
+    const wider = (box) =>
+      part(box, "matches", PAGE_WIDE) || !!part(box, "querySelector", PAGE_WIDE);
 
     // The leading page chooses how much around a control counts. That is the
     // whole item if the control repeats, and otherwise the closest block that
@@ -748,7 +799,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     function search(want, usable) {
       let found = alike(want.keys).filter(usable);
       if (want.context) {
-        const consent = !top && !!(want.flags & FLAG.consent);
+        const consent = !!(want.flags & FLAG.consent);
         found = found.filter((el) =>
           surrounded(el, want.context, consent && aboutConsent(el)),
         );
@@ -756,74 +807,49 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       return found.length === 1 ? found[0] : null;
     }
 
-    const CONSENT =
-      /onetrust|ot-sdk|cookie|didomi|usercentrics|uc-banner|sp_message|sp_choice|truste|trustarc|qc-cmp|fc-consent|consent|gdpr|privacy|datenschutz|\bcmp\b/i;
-    // Dialogs about cookies open at their own pace in each engine. The app
-    // may wait longer for one of these than for an ordinary button.
-    function aboutConsent(el) {
+    // The choice itself, such as "Accept all" or "Alleen noodzakelijke". Not
+    // one that also signs in, pays or takes a subscription.
+    const choice = (text) =>
+      says(["consent_choices"], text) && !says(["sign_in", "pay", "order"], text);
+    // It has to be in the window of a known consent platform, or in a dialog
+    // whose own title is about cookies. What a dialog says further on decides
+    // nothing, and neither does a name on something around the whole page.
+    function consentPlace(el) {
       if (guidePort !== undefined) return false;
-      if (!top && CONSENT.test(view.location.hostname + view.location.pathname))
-        return true;
-      for (let e = el, depth = 0; e && depth < 24; e = up(e), depth++) {
-        if (e === body) break;
-        const className = part(e, "getAttribute", "class") || "";
-        if (CONSENT.test(part(e, "id") + " " + className.slice(0, 200))) return true;
+      const { hostname, search } = new URL(doc.URL);
+      if (fits("consent_hosts", hostname)) return true;
+      const named = [...new URLSearchParams(search).keys()];
+      if (!top && named.some((name) => fits("consent_queries", name))) return true;
+      for (let e = el; e && !wider(e); e = up(e)) {
+        const marks = [part(e, "localName"), part(e, "id")].concat(
+          (part(e, "getAttribute", "class") || "").split(/\s+/),
+        );
+        if (marks.some((mark) => mark && fits("consent_marks", mark))) return true;
+        if (!part(e, "matches", DIALOG)) continue;
+        const heading = e.querySelector(HEADING);
         if (
-          part(e, "matches", "dialog,[role=dialog],[role=alertdialog]") &&
-          CONSENT.test(labelOf(e))
+          [nameOf(e), heading?.textContent ?? ""].some((name) =>
+            says(["consent_titles"], tidy(name)),
+          )
         )
           return true;
       }
       return false;
     }
+    // Dialogs about cookies open at their own pace in each engine. The app
+    // may wait longer for one of these than for an ordinary button.
+    const aboutConsent = (el) =>
+      presses(el) &&
+      choice(labelOf(el)) &&
+      (!shown(el) || choice(shown(el))) &&
+      consentPlace(el);
+    // What it says on the button, whatever its label says.
+    const shown = (el) => (typed(el) ? "" : part(el, "textContent")?.trim() || "");
 
-    // Passwords, one-time codes and card details stay where they are typed.
-    // These lists catch what people call them. They are not the safeguard: a
-    // field that nothing is known about counts as private too. The Ladybird
-    // helper reads the same lists from this file.
-    const PRIVATE_PARTS =
-      "password|passwd|passphrase|passcode|passwort|passwrd|wachtwoord|kennwort|losenord|motdepasse|contrasen|senha|adgangskode|kodeord|passord|salasana|heslo|jelszo|haslo|parola|sifre|парол|密码|密碼|パスワード|暗証番号|비밀번호|" +
-      "cardn|cardholder|ccnum|ccno|ccname|ccexp|cccsc|creditcard|debitcard|kaartnummer|creditkaart|kartennummer|kartenprufnummer|kreditkarte|numerodecarte|numerodelacarte|numerodetarjeta|numerodelatarjeta|numerocarta|numerodellacarta|numerodocartao|cartebancaire|tarjetade|cardcode|cardcvc|cardcvv|expiry|expirat|expires|expdate|vervaldatum|gultigbis|ablaufdatum|mmyy|mmjj|mmaa|prufziffer|cryptogramme|" +
-      "bankaccount|accountnumber|routingnumber|sortcode|rekeningnummer|kontonummer|burgerservicenummer|socialsecurity|nationalid|" +
-      "onetime|2fa|twofactor|authenticator|pincode|mnemonic|seedphrase";
-    const PRIVATE_WORDS =
-      "pass|pw|pwd|psw|pin|otp|totp|hotp|tan|puk|mfa|cc|ccv|cvc|cvv|csc|cvn|exp|iban|bic|swift|ssn|bsn|cpf|nif|token|secret|key|keys|card|kaart|karte|carte|tarjeta|cartao|kort|karta|creditcard";
-    const CODE_WORDS = "code|kode|kod|codigo|codice|код|コード|代码|代碼|驗證碼|验证码|코드";
-    const HARMLESS_CODES =
-      "post|postal|zip|plz|country|land|area|region|language|lang|currency|promo|promotion|promotional|discount|coupon|voucher|referral|korting|kortings|actie|rabatt|gutschein|aktions|reduction|descuento|sconto|product|item|article|artikel|sort|source|status|color|colour|qr|bar|hs|dial|dialling|airport|station|course|campaign|en|de|geo|uni";
-    // Words that come with any field, or that fit a card just as well.
-    const EMPTY_WORDS =
-      "field|input|text|textbox|textarea|textfield|value|val|data|box|item|element|form|txt|ctl|control|edit|editor|main|enter|your|the|please|type|here|optional|required|number|nummer|numero|num|digit|digits|month|year|maand|jaar|monat|jahr|mois|annee|mes|ano|mese|anno|yyyy|aria|label|name|react|select|dropdown|choose|choice|option";
-    const RISKY_WORDS =
-      "sign in|signin|log in|login|log on|logon|sign on|inloggen|aanmelden|anmelden|einloggen|se connecter|connexion|s identifier|iniciar sesion|acceder|ingresar|entrar|iniciar sessao|accedi|logga in|log ind|logg inn|logg pa|kirjaudu|zaloguj|prihlasit|bejelentkezes|giris yap|oturum ac|autentificare|войти|登录|登錄|登入|ログイン|サインイン|로그인|" +
-      "pay|payment|betaal|betalen|afrekenen|bezahlen|zahlen|zahlungspflichtig|zur kasse|payer|paiement|pagar|pago|paga|pagamento|betala|betal|maksa|zaplac|zaplatit|fizetes|odeme|plateste|donate|transfer|оплатить|оплата|支付|付款|結帳|支払|결제|" +
-      "place order|place your order|place my order|order now|submit order|complete order|complete your order|complete purchase|buy|purchase|checkout|check out|bestel|bestellen|bestelling plaatsen|kopen|koop|kaufen|commander|acheter|comprar|realizar pedido|finalizar compra|acquista|ordina|kjop|kob|bestall|osta|tilaa|kup|zamow|koupit|objednat|vasarlas|megrendeles|satin al|siparis ver|купить|заказать|购买|購買|下单|購入|注文|구매|주문|" +
-      "confirm|confirmation|bevestig|bevestigen|bestatigen|confirmer|valider|confirmar|conferma|bekrafta|bekraeft|bekreft|vahvista|potwierdz|potvrdit|megerosites|onayla|подтвердить|确认|確認|確定|확인";
-    const PAYING_PARTS =
-      "stripe|adyen|mollie|braintree|klarna|worldpay|buckaroo|checkoutcom|cryptogram|hostedfield|cardnumber|cardnr|ccnumber";
-    const FOLDED = { ł: "l", ø: "o", ı: "i", ß: "ss", æ: "ae", đ: "d" };
-    const fold = (text) =>
-      text
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .normalize("NFC")
-        .replace(/[łŁøØıßæÆđĐ]/g, (c) => FOLDED[c] ?? FOLDED[c.toLowerCase()]);
-    const list = (text) => new Set(fold(text).split("|"));
-    const parts = (text) => fold(text).split("|");
-    const simple = (text) => fold(String(text).slice(0, 200));
-    const plain = (text) => simple(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-    // "txtPass", "user-pass" and "Pass 2" all hold the word "pass".
-    const wordsOf = (text) =>
-      simple(text)
-        .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
-        .toLowerCase()
-        .split(/[^\p{L}]+/u)
-        .filter(Boolean);
     function namesOf(el) {
       const root = part(el, "getRootNode");
       const refs = (el.getAttribute("aria-labelledby") || "").split(/\s+/);
       return [
-        part(el, "id"),
         ...["name", "aria-label", "placeholder", "title"].map((name) =>
           el.getAttribute(name),
         ),
@@ -831,25 +857,27 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         ...refs.map((ref) => ref && root?.getElementById?.(ref)?.textContent),
       ].filter(Boolean);
     }
+    // Passwords, one-time codes and card details stay where they are typed.
+    // These lists catch what people call them. They are not the safeguard: a
+    // field that isn't known to be harmless counts as private too.
     function sensitive(name) {
       const squeezed = plain(name);
-      if (parts(PRIVATE_PARTS).some((part) => squeezed.includes(part))) return true;
+      if (list("private_parts").some((part) => squeezed.includes(part))) return true;
       const words = wordsOf(name);
-      const known = list(PRIVATE_WORDS);
-      if (words.some((word) => known.has(word))) return true;
+      if (words.some((word) => list("private_words").includes(word))) return true;
       // "userpass", but not "compass".
       if (words.some((word) => /pass$/.test(word) && !/^(?:com|by|tres|over|under|sur)pass$/.test(word)))
         return true;
       // A code is private unless it is known to be about something else.
-      const harmless = list(HARMLESS_CODES);
+      const harmless = list("harmless_codes");
       const code = words.map(
-        (word) => parts(CODE_WORDS).find((end) => word.endsWith(end) || word === end + "s"),
+        (word) => list("code_words").find((end) => word.endsWith(end) || word === end + "s"),
       );
       return words.some(
         (word, i) =>
           code[i] &&
-          !harmless.has(word.slice(0, word.lastIndexOf(code[i]))) &&
-          !words.some((other) => harmless.has(other)),
+          !harmless.includes(word.slice(0, word.lastIndexOf(code[i]))) &&
+          !words.some((other) => harmless.includes(other)),
       );
     }
     const completes = (el) =>
@@ -860,41 +888,41 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       if (memory.passwords.has(el)) return true;
       if (el.localName === "input" && /^(?:password|file)$/.test(el.type))
         return true;
-      if (
-        completes(el).some((word) =>
-          /^(?:cc-[a-z-]+|one-time-code|current-password|new-password)$/.test(word),
-        )
-      )
-        return true;
+      if (completes(el).some((word) => fits("private_completes", word))) return true;
       if (!typed(el)) return false;
       // One box per digit of a code.
       if (el.maxLength === 1) return true;
       const style = view.getComputedStyle(el);
       if (style.webkitTextSecurity && style.webkitTextSecurity !== "none")
         return true;
-      return namesOf(el).some(sensitive);
+      return sensitive(part(el, "id") || "") || namesOf(el).some(sensitive);
     }
-    // Something says what goes in here, and it isn't private. A field without
-    // such a word is unknown, and then it stays in the leading pane.
+    // Only a field that is known to be harmless is shared, by its type or by
+    // one of its names. An unknown word, a name made by a framework or an id
+    // says nothing. What can be chosen from a list is on the page already, so
+    // there any word will do, as long as it isn't just a month or a number.
     function ordinary(el) {
       if (!el || secret(el)) return false;
       if (!typed(el))
         return el.localName === "input" && !/^(?:image|submit|button|reset)$/.test(el.type);
-      if (el.type === "search" || el.getAttribute("role") === "searchbox") return true;
-      if (
-        completes(el).some((word) =>
-          /^(?:name|given-name|family-name|additional-name|nickname|email|username|tel.*|street-address|address-.*|postal-code|country.*|organization.*|language|bday.*|url)$/.test(word),
-        )
-      )
+      if (el.localName === "select")
+        return namesOf(el).some((name) =>
+          wordsOf(name).some((word) => word.length > 2 && !list("empty_words").includes(word)),
+        );
+      if (el.localName === "input" && /^(?:search|email|url|date|week|time|datetime-local)$/.test(el.type))
         return true;
-      const empty = list(EMPTY_WORDS);
-      return namesOf(el).some(
-        (name) =>
-          /^(?:q|s|k)$/i.test(name.trim()) ||
-          wordsOf(name).some(
-            (word) => !empty.has(word) && (word.length > 2 || /[^\p{Script=Latin}]/u.test(word)),
-          ),
-      );
+      if (el.getAttribute("role") === "searchbox") return true;
+      if (completes(el).some((word) => fits("known_completes", word))) return true;
+      if (/^[qsk]$/i.test(el.getAttribute("name") ?? "")) return true;
+      return namesOf(el).some((name) => {
+        const words = wordsOf(name);
+        const known = (word) => list("known_words").includes(word);
+        return (
+          words.some((word) => list("strong_words").includes(word)) ||
+          (words.some(known) &&
+            words.every((word) => known(word) || list("empty_words").includes(word)))
+        );
+      });
     }
     // A component that shows nothing of what it holds. There could be a
     // password in it.
@@ -919,6 +947,9 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       if (closest(item, BUTTON)) return true;
       const link = closest(item, "a,area,[role=link]");
       if (link) {
+        // A script of the page sends this one as a form.
+        if (["data-method", "data-turbo-method"].some((name) => link.hasAttribute(name)))
+          return true;
         const to = destination(link);
         const page = (url) => address(url).split("|").slice(0, 3).join("|");
         return !to || page(link.getAttribute("href") ?? "") === page(doc.URL);
@@ -936,15 +967,23 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     const BARS =
       "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
     const LANDMARK = PAGE_WIDE + "," + BARS;
-    function risky(text) {
-      const words = wordsOf(text);
-      if (!words.length || text.length > 120) return false;
-      if (words.join(" ") === "order") return true;
-      const line = " " + words.join(" ") + " ";
-      return parts(RISKY_WORDS).some((word) =>
-        /^[a-z ]+$/.test(word) ? line.includes(" " + word + " ") : line.includes(word),
-      );
+    const RISKS = ["sign_in", "pay", "order", "confirm"];
+    function risky(el, acts) {
+      const said = [labelOf(el), shown(el)];
+      // Nobody reads that much on a button, and not all of it was looked at.
+      return risks(...said) || (acts && said.some((text) => text.length > 120));
     }
+    const risks = (...texts) => texts.some((text) => says(RISKS, text));
+    // "/orders/1/pay" and "/checkout", but not a headline with such a word.
+    const buys = (link) =>
+      (address(link.getAttribute("href") ?? "").split("|")[1] ?? "")
+        .split("/")
+        .some((part) => {
+          const words = wordsOf(part).join(" ");
+          return ["pay", "order"].some((name) =>
+            list(name).some((item) => item.replace("=", "") === words),
+          );
+        });
     // What a page in a frame could ask for. Its own page can't tell.
     function frameRisk(el) {
       if (!visible(el)) return null;
@@ -955,17 +994,21 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       } catch {
         inner = null;
       }
-      const from = address(src).split("|")[0];
-      const foreign = inner === null || (/^https?:/.test(from) && from !== String(view.origin));
+      const [home, , query] = address(src).split("|");
+      const foreign = inner === null || (/^https?:/.test(home) && home !== String(view.origin));
       const names = [src.split(/[?#]/)[0], ...["title", "name", "id", "aria-label"].map((n) => el.getAttribute(n))]
         .filter(Boolean)
         .join(" ");
       const asks =
-        parts(PAYING_PARTS).some((part) => plain(names).includes(part)) ||
-        wordsOf(names).some((word) =>
-          /^pay|pay$|^(?:card|kaart|karte|carte|tarjeta|cvc|cvv|iban|checkout)s?$/.test(word),
+        list("paying_parts").some((part) => plain(names).includes(part)) ||
+        wordsOf(names).some(
+          (word) => /^pay|pay$/.test(word) || list("paying_words").includes(word.replace(/s$/, "")),
         );
-      if (asks && !CONSENT.test(names)) return "asks";
+      const consent =
+        fits("consent_hosts", home.replace(/^https?:\/\//, "")) ||
+        (query ?? "").split("&").some((item) => fits("consent_queries", item.split("=")[0])) ||
+        fits("consent_marks", part(el, "id"));
+      if (asks && !consent) return "asks";
       if (!foreign)
         return inner?.querySelector?.("input[type=password],[autocomplete^=cc-]")
           ? "asks"
@@ -980,7 +1023,18 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       const item = switched(el);
       const acts = presses(el);
       const consent = aboutConsent(item);
-      if (acts && !consent && risky(labelOf(item))) return true;
+      const link = acts ? null : closest(item, "a[href],area[href],[role=link]");
+      if (!consent && (acts || link) && risky(item, acts)) return true;
+      if (link && buys(link)) return true;
+      // A bare "Yes" or "Continue" does what the heading above it says, or the
+      // name of its dialog.
+      if (acts && !consent) {
+        const about = [headingIn(page("documentElement"), item)];
+        for (let e = item; e; e = up(e)) if (part(e, "matches", DIALOG)) about.push(nameOf(e));
+        if (risks(...about)) return true;
+      }
+      // A link that only loads a page sends nothing from the fields around it.
+      if (link && purpose === "Press") return false;
       const fields = [], framed = [], titles = [];
       const all = everything(
         (e) =>
@@ -1026,7 +1080,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       if (framed.some(([e]) => within(e))) return true;
       // A bar with a search field often has a link to sign in as well.
       const bar = group && part(group, "matches", BARS);
-      if (!consent && group && !bar && titles.some((e) => within(e) && risky(labelOf(e)))) return true;
+      if (!consent && group && !bar && titles.some((e) => within(e) && risks(labelOf(e), shown(e)))) return true;
       if (consent) return false;
       // Nothing smaller than the page. Anything private that shows counts.
       if (framed.some(([, risk]) => risk === "asks")) return true;
@@ -1283,7 +1337,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       else if (typed(item)) flags |= FLAG.unknown;
       const acts = presses(el);
       if (acts) flags |= FLAG.acts;
-      if ((press || keyboard) && (acts || keyboard) && guarded(el))
+      const leads = closest(item, "a[href],area[href],[role=link]");
+      if ((press || keyboard) && (acts || leads || keyboard) && guarded(el))
         flags |= FLAG.guard;
       if (press && aboutConsent(el)) flags |= FLAG.consent;
       if (switched(el).localName === "select") flags |= FLAG.select;

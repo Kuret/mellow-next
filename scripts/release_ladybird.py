@@ -53,9 +53,14 @@ def pinned_files():
 
 
 def helper_digest(source):
-    # CMake embeds target.js verbatim. Check the actual binary, including
-    # when packaging a snapshot compiled before the last script change.
-    target = (ROOT / "crates/compare/src/target.js").read_bytes()
+    # CMake embeds words.json and target.js verbatim. Check the actual
+    # binary, including when packaging a snapshot compiled before the last
+    # change to one of them.
+    compare = ROOT / "crates/compare/src"
+    target = b"%b;\n%b" % (
+        (compare / "words.json").read_bytes(),
+        (compare / "target.js").read_bytes(),
+    )
     digest = hashlib.sha256()
     found = False
     tail = b""

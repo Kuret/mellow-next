@@ -200,8 +200,11 @@ def modules():
     body = "\n".join((HERE / name).read_text() for name in SCRIPTS)
     host = '(() => { "use strict";\n' + body + "\n})();\n"
     actors = {a: (HERE / a).read_bytes() for a in ACTORS}
-    compare = HERE.parents[1] / "crates/compare/src/target.js"
-    actors["MellowChild.sys.mjs"] += b"\n" + compare.read_bytes()
+    compare = HERE.parents[1] / "crates/compare/src"
+    actors["MellowChild.sys.mjs"] += b"\nconst mellowWords = %b;\n%b" % (
+        (compare / "words.json").read_bytes(),
+        (compare / "target.js").read_bytes(),
+    )
     return {"mellow-host.js": host.encode(), **actors}
 
 

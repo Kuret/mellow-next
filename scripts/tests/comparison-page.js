@@ -1,17 +1,15 @@
 // A page for the matcher, small enough to read.
 const fs = require("node:fs");
 const path = require("node:path");
+const source = (name) =>
+  fs.readFileSync(path.resolve(__dirname, "../../crates/compare/src", name), "utf8");
 const evaluate = new Function(
   "document",
   "probe",
   "guide",
   "memory",
-  "return JSON.stringify((" +
-    fs.readFileSync(
-      path.resolve(__dirname, "../../crates/compare/src/target.js"),
-      "utf8",
-    ) +
-    ")(document,probe,guide,memory));",
+  `const mellowWords = ${source("words.json")};\n${source("target.js")}
+  return JSON.stringify(mellowTarget(document, probe, guide, memory));`,
 );
 
 // Enough of a document to lay out boxes, hit-test them and match the fixed
@@ -45,7 +43,7 @@ class Element {
     return this.closest("form");
   }
   get textContent() {
-    return this.childNodes.map((c) => c.data ?? c.textContent).join(" ");
+    return this.childNodes.map((c) => c.data ?? c.textContent).join("");
   }
   get isContentEditable() {
     return "contenteditable" in this.attrs;
@@ -88,9 +86,10 @@ class Element {
         if (part === ":disabled") return "disabled" in this.attrs;
         if (part.startsWith(":not(")) return !this.matches(part.slice(5, -1));
         if (!part.startsWith("[")) return this.localName === part;
-        const [, name, op, value] = part.match(/^\[([\w-]+)(?:(\^?=)(.*))?\]$/);
+        const [, name, op, value] = part.match(/^\[([\w-]+)(?:([*^]?=)(.*))?\]$/);
         const have = this.attrs[name], want = value?.replace(/['"]/g, "");
-        return !op ? name in this.attrs : op === "=" ? have === want : !!have?.startsWith(want);
+        if (!op) return name in this.attrs;
+        return op === "=" ? have === want : !!have?.[op === "*=" ? "includes" : "startsWith"](want);
       });
     });
   }

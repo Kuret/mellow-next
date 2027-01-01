@@ -84,9 +84,9 @@ inline bool inspect(WebView::HeadlessWebView& view, FILE* output, JsonObject con
     auto port = Core::Environment::get("MELLOW_GUIDE_PORT"sv).value_or(""sv).to_number<u16>();
     if (!port.value_or(0))
         return false;
-    auto script = String::formatted("JSON.stringify(({})(document, JSON.parse({}), {}))", target_script, data, *port);
+    auto script = String::formatted("(() => {{{}\nreturn JSON.stringify(mellowTarget(document, JSON.parse({}), {}));}})()", target_script, data, *port);
 #else
-    auto script = String::formatted("JSON.stringify(({})(document, JSON.parse({})))", target_script, data);
+    auto script = String::formatted("(() => {{{}\nreturn JSON.stringify(mellowTarget(document, JSON.parse({})));}})()", target_script, data);
 #endif
     if (script.is_error())
         return false;

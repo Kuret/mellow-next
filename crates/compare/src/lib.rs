@@ -330,18 +330,31 @@ impl Reply {
     }
 }
 
-/// The same fixed DOM routine runs in Chromium, Gecko and the mobile adapters.
-pub const TARGET_SCRIPT: &str = include_str!("target.js");
+/// What fields, buttons and cookie dialogs are called, and the names that the
+/// consent platforms use. target.js and the Ladybird helper both read it.
+pub const WORDS: &str = include_str!("words.json");
 
-/// The same without comments and indentation. Ladybird takes no more than
-/// 64 KB at a time.
+/// The same fixed DOM routine runs in Chromium, Gecko and the mobile adapters.
+pub const TARGET_SCRIPT: &str = concat!(
+    "const mellowWords = ",
+    include_str!("words.json"),
+    ";\n",
+    include_str!("target.js")
+);
+
+/// The same without comments, indentation and most of its lines. Ladybird
+/// takes no more than 64 KB at a time.
 fn compact() -> &'static str {
     static SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         TARGET_SCRIPT
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty() && !line.starts_with("//"))
-            .flat_map(|line| [line, "\n"])
+            .flat_map(|line| {
+                // A statement can't end here, so the next line can follow.
+                let goes_on = line.ends_with(['{', ';', ',', '(', '[']);
+                [line, if goes_on { "" } else { "\n" }]
+            })
             .collect()
     });
     &SCRIPT
@@ -367,7 +380,7 @@ impl Probe {
     /// has to remember stays with the document, in the world that it ran in.
     pub fn expression(&self) -> String {
         format!(
-            "JSON.stringify(({})(document,{},undefined,globalThis.mellowSeen??={{}}))",
+            "(()=>{{{}\nreturn JSON.stringify(mellowTarget(document,{},undefined,globalThis.mellowSeen??={{}}));}})()",
             compact(),
             self.json()
         )
@@ -392,10 +405,50 @@ mod tests {
 
     #[test]
     fn the_script_fits_in_one_message() {
-        assert!(compact().len() < 60_000, "{}", compact().len());
-        // Nothing but whole lines is left out.
-        assert!(!TARGET_SCRIPT.contains("/*") && compact().starts_with("function mellowTarget"));
-        assert!(compact().lines().all(|line| TARGET_SCRIPT.contains(line)));
+        // With the longest question there is.
+        let most = [u32::MAX; 2];
+        let context = Context {
+            up: u8::MAX,
+            text: most,
+            pictures: most,
+            values: most,
+            form: most,
+            scope: u8::MAX,
+            title: most,
+            place: most,
+        };
+        let end = Point::from_ratio(1., 1.).unwrap();
+        let probe = Probe {
+            id: NonZeroU32::MAX,
+            at: end,
+            purpose: Purpose::InsertSample,
+            frame: vec![FrameRef { id: u32::MAX }; MAX_FRAMES],
+            reveal: true,
+            expected: Some(Target {
+                origin: most,
+                keys: [most; 7],
+                spot: end,
+                within: end,
+                state: most,
+                flags: u16::MAX,
+                context: Some(context),
+                offset: i16::MIN,
+                anchor: Some(ScrollAnchor {
+                    key: most,
+                    item: u16::MAX,
+                    viewport: u16::MAX,
+                }),
+            }),
+        };
+        // It travels as a string in a message with a few words of its own.
+        let size = serde_json::to_string(&probe.expression()).unwrap().len();
+        assert!(size < 65_536 - 400, "{size}");
+        // Only whole lines are left out, and a comment never hides the next.
+        assert!(!TARGET_SCRIPT.contains("/*") && compact().starts_with("const mellowWords"));
+        for line in TARGET_SCRIPT.lines().map(str::trim) {
+            assert!(line.starts_with("//") || !line.contains(" // "), "{line}");
+            assert!(line.starts_with("//") || compact().contains(line), "{line}");
+        }
     }
 
     #[test]

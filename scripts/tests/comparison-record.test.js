@@ -77,7 +77,7 @@ for (const risk of [
     (r) => [["section", {}, ["div", {}, r], ["div", {}, input({ type: "checkbox" }), go()]]],
     (r) => [["div", {}, ["form", {}, r], go()]],
     (r) => [["header", {}, input({ type: "search" }), ["a", { href: "/in" }, "Sign in"]], ["main", {}, r, ["p", {}, go()]]],
-    (r) => [r, ["div", { id: "cookie-banner" }, "We use cookies", go()]],
+    (r) => [r, ["div", { id: "onetrust-banner-sdk" }, "We use cookies", go({}, "Accept all")]],
   ])
     add(...put(risk));
 for (const text of ["Pay € 12", "Place order", "Order", "Orders", "Bevestigen", "Zapłać", "Войти", "購入する", "Confirm", "Search", "Giriş yap"])
@@ -109,9 +109,50 @@ add(["a", { href: "/orders/1?b=2&a=1&gclid=9#x", "#target": 1 }, "Open"], ["a", 
 add(["button", { "#target": 1 }, ["svg", {}, ["path", { d: "M1 2h3" }]]], ["button", { "#target": 1 }, ["svg", {}, ["use", { href: "#bin" }]]]);
 add(["form", { action: "/save" }, ["button", { value: "3", name: "n", "data-testid": "t", "#target": 1 }, "Save"]]);
 add(["div", { "#shadow": [["p", {}, "In here"], go({ "aria-expanded": "true" })] }, ["h1", {}, "Outside"]]);
-for (const url of ["https://cookies.test/cmp?visit=1", "https://a.test/orders/1?page=2"])
+// Cookie choices, and what only looks like one.
+for (const text of ["Accept", "Alleen noodzakelijke cookies", "OK", "Ok then", "Place your order", "Log in", "Accept and pay", "同意する"])
+  for (const around of [
+    { id: "didomi-host" }, { class: "a cky-consent-container b" }, { id: "sp_message_container_12" }, { role: "dialog", "aria-label": "Cookie settings" },
+    { role: "dialog", "aria-label": "Privacy" }, { class: "has-consent privacy" },
+  ]) add(["div", around, ["p", {}, "You agree to our privacy notice and cookies."], go({}, text)]);
+add(["div", { role: "dialog" }, ["h2", {}, "We use cookies"], go({}, "Accept")], ["div", { id: "cmpbox" }, ["main", {}, "Page", go({}, "Accept")]]);
+add(["ytd-consent-bump-v2-lightbox", {}, go({ "aria-label": "Accept" }, "Accept and pay")], ["ytd-consent-bump-v2-lightbox", {}, go({}, "Reject all")]);
+
+// Everything on the page that is selected.
+const row = (name, attrs, ...more) => ["tr", attrs, ["td", {}, name], ...more];
+for (const pick of [
+  [row("Beta", { "aria-selected": "true" }), row("Gamma", { "aria-selected": "false" })],
+  [row("Beta", {}, input({ type: "checkbox", "#on": 1 })), row("Gamma", {}, input({ type: "checkbox" }))],
+  [row("Beta", {}, input({ type: "checkbox", "#on": 1, "#box": [0, 0, 0, 0] }))],
+  [["div", { role: "radio", "aria-checked": "mixed", "aria-label": "Two" }], ["div", { role: "option", "aria-selected": "true" }, "Three"]],
+  [["div", { class: "x carousel" }, ["i", { role: "tab", "aria-selected": "true" }, "Two"]], ["i", { role: "tab", "aria-selected": "true" }], ["i", { role: "tab", "aria-selected": "true" }, "Open"]],
+])
+  for (const attrs of [{}, { role: "combobox", "aria-controls": "x" }])
+    add(["table", {}, ...pick], ["p", {}, "Text. ".repeat(400)], ["div", {}, go(attrs, "Delete")]);
+
+// All of a small card or a dialog, and no more than that.
+for (const long of ["Undo is not possible after this.", "Words. ".repeat(300)])
+  for (const box of [{}, { role: "dialog", "aria-label": "Sure?" }])
+    add(["p", {}, "Text. ".repeat(400)], ["div", box, ["div", {}, ["b", {}, "Beta"]], ["div", {}, ["p", {}, long], go({}, "Delete project")]]);
+add(["ul", {}, ["li", {}, "One", ["a", { href: "/1", "#target": 1 }, "Open"]], ["li", {}, "Two", ["a", { href: "/2" }, "Open"]]]);
+add(["div", {}, ["div", { role: "listbox", tabindex: "0", "aria-label": "Projects", "#target": 1 }, ["div", { role: "option", "aria-selected": "true" }, "Beta"], ["div", { role: "option" }, "Alpha"]]]);
+add(["div", {}, go({ "aria-label": "Remove" }, "Beta x")], ["div", {}, ["button", { "aria-pressed": "true" }, "Bold"], go({}, "Apply")]);
+
+// Words on links and pictures, above a button and on its dialog.
+for (const attrs of [{ href: "/orders/1/pay", "data-method": "post" }, { href: "/pay?order=5" }, { href: "/news/pay-rise" }, { href: "/next" }, { href: "#", "data-turbo-method": "delete" }])
+  for (const text of ["Pay now", "Continue", "Read this long headline about something else. ".repeat(4)])
+    add(["form", {}, input({ type: "password" }), ["a", { ...attrs, "#target": 1 }, text]]);
+for (const head of ["Confirm your payment", "Confirm and pay", "Log in", "Settings"])
+  add(["main", {}, ["h2", {}, head], go({}, "Yes")], ["div", { role: "dialog", "aria-label": head }, go({}, "No")]);
+for (const attrs of [{ alt: "Pay now" }, { alt: "Search" }, { title: "Buy" }])
+  add(["div", {}, input({ type: "image", "#target": 1, ...attrs })]);
+add(["div", {}, go({}, "Word ".repeat(40))], ["div", {}, go({}, "Continue with Google")], ["div", {}, go({}, "Subscribe")]);
+for (const name of ["Recovery phrase", "Security answer", "Memorable word", "Passport number", "Clave", "Mother's maiden name", "Search for shoes", "Your message to Bob", "Phone number", "Number shown", "mat-input-3", "user_name"])
+  add(["div", {}, input({ "aria-label": name, "#target": 1 })], ["div", {}, input({ id: name, "#target": 1 })]);
+
+for (const url of ["https://cookies.test/cmp?visit=1", "https://consent.youtube.com/m?a=1", "https://sp.a.test/index.html?consentUUID=1", "https://a.test/orders/1?page=2"])
   for (const top of [true, false])
-    pages.push({ url, top, children: [["div", {}, "Everything for your next trip", go()]] });
+    pages.push({ url, top, children: [["div", {}, "Everything for your next trip", go({}, "Accept")]] });
 
 function described() {
   return pages.map(({ url = "https://site.test/", top = true, children }) => {
