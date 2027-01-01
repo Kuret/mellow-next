@@ -242,10 +242,11 @@ impl Comparison {
         self.capture_failed
     }
 
+    /// Every pane can take part. A click or scroll may still be on its way
+    /// to one of them.
     pub fn can_inspect(&self) -> bool {
         !self.inspecting()
             && self.pressed.is_none()
-            && self.replay.settled()
             && self
                 .panes
                 .iter()
@@ -253,6 +254,14 @@ impl Comparison {
     }
 
     pub(super) fn poll_capture(&mut self, now: std::time::Instant) -> bool {
+        if let Some((exact, since)) = self.inspect_soon
+            && (self.replay.settled()
+                || now.saturating_duration_since(since) > std::time::Duration::from_secs(4))
+        {
+            self.inspect_soon = None;
+            self.capture_failed = !self.replay.settled() || !self.inspect(exact);
+            return true;
+        }
         let Some(pending) = &mut self.gathering else {
             return false;
         };
@@ -269,12 +278,18 @@ impl Comparison {
         true
     }
 
+    /// Capture once every pane has caught up. Give up quietly if one of
+    /// them keeps looking for a control.
     pub fn inspect(&mut self, exact: bool) -> bool {
         if !self.can_inspect() {
             return false;
         }
         self.sample_armed = false;
         self.capture_failed = false;
+        if !self.replay.settled() {
+            self.inspect_soon = Some((exact, std::time::Instant::now()));
+            return true;
+        }
         if let Some(index) = self.panes.iter().position(|p| p.image.is_none()) {
             let pane = &self.panes[index];
             self.gathering = pane.snapshot_generation().and_then(|generation| {
