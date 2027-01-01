@@ -1,5 +1,7 @@
 //! Only selectors live in the ordinary directory. A separate Space resolves
 //! the IDs in its own policy against that directory while both are unlocked.
+mod mobile;
+pub use mobile::*;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +30,8 @@ pub(super) struct Device {
 struct Local {
     confirmed: BTreeMap<Id, Id>,
     suggest_saves: bool,
+    #[serde(default)]
+    offers_disabled: bool,
 }
 
 #[derive(Clone, Eq, PartialEq)]

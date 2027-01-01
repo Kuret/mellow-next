@@ -129,3 +129,55 @@ fn private_permissions_never_copy_selectors_or_site_exclusions_across_streams() 
     assert!(isolated.password_settings("").is_err());
     assert!(reopened.password_settings("").is_err());
 }
+
+#[test]
+fn mobile_password_offers_never_override_a_space_or_disclose_selectors() {
+    use PasswordReason::*;
+    use PasswordState::*;
+    let dir = tempdir().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let root = Arc::new(Session::managed(dir.path(), store.clone()).unwrap());
+    let phone = MobilePasswords::new(root.clone());
+    let expect = |state, reason| {
+        assert_eq!(
+            phone.policy(String::new()),
+            PasswordPolicy { state, reason }
+        )
+    };
+    expect(Eligible, Unconfigured);
+    assert_eq!(phone.policy(Id::new_v4().to_string()).reason, Unavailable);
+    let account = root
+        .add_password_account(Some("SyntheticMobileSelector".into()))
+        .unwrap();
+    expect(Eligible, All);
+    let before = root.client.snapshot().model.clone().unwrap();
+    phone.set_offers_enabled(false).unwrap();
+    expect(Off, Device);
+    phone.set_offers_enabled(true).unwrap();
+    assert_eq!(root.client.snapshot().model.as_ref(), Some(&before));
+    root.set_password_access("", HOME, PasswordAccess::Only([account].into()))
+        .unwrap();
+    expect(Restricted, Subset);
+    phone.set_offers_enabled(false).unwrap();
+    phone.set_offers_enabled(true).unwrap();
+    expect(Restricted, Subset);
+    let rev = root.password_settings("").unwrap().revision;
+    root.set_password_access("", rev, PasswordAccess::Off)
+        .unwrap();
+    expect(Off, Disabled);
+    let child = root.create_isolated("Separate".into()).unwrap();
+    let separate = MobilePasswords::new(child.clone());
+    assert_eq!(separate.policy(String::new()).reason, Private);
+    child
+        .set_password_access("", HOME, PasswordAccess::All)
+        .unwrap();
+    assert_eq!(separate.policy(String::new()).state, Restricted);
+    phone.set_offers_enabled(false).unwrap();
+    assert!(!separate.offers_enabled());
+    root.lock().unwrap();
+    expect(Off, Locked);
+    assert!(phone.set_offers_enabled(true).is_err());
+    drop((phone, root, child, separate));
+    let reopened = Arc::new(Session::managed(dir.path(), store).unwrap());
+    assert!(!MobilePasswords::new(reopened).offers_enabled());
+}
