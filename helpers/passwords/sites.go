@@ -67,7 +67,13 @@ func parseSite(raw string) (destination, bool) {
 		return d, false
 	}
 	host := u.Hostname()
-	if addr, err := netip.ParseAddr(host); err == nil {
+	addr, addrErr := netip.ParseAddr(host)
+	// Brackets delimit an IPv6 literal. net/url also accepts a bracketed
+	// domain or IPv4 address, which browsers do not treat as that origin.
+	if strings.HasPrefix(u.Host, "[") != addr.Is6() {
+		return d, false
+	}
+	if addrErr == nil {
 		host = addr.String()
 		if addr.Is6() {
 			host = "[" + host + "]"

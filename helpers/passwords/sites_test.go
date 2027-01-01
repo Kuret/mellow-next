@@ -3,7 +3,21 @@ package main
 import "testing"
 
 func TestDestinations(t *testing.T) {
-	for _, raw := range []string{"http://login.test", "https:///host", "https://user@host", "https://user:pass@host", "https://example..org", "https://example.org.", "https://[::1]:0", "https://example.org\\@evil.org", "https://127.1", "https://example.org:65536", "https://%61.example.org"} {
+	for _, raw := range []string{
+		"http://login.test",
+		"https:///host",
+		"https://user@host",
+		"https://user:pass@host",
+		"https://example..org",
+		"https://example.org.",
+		"https://[::1]:0",
+		"https://[127.0.0.1]",
+		"https://[example.org]",
+		"https://example.org\\@evil.org",
+		"https://127.1",
+		"https://example.org:65536",
+		"https://%61.example.org",
+	} {
 		if _, ok := parseSite(raw); ok {
 			t.Fatal("invalid origin")
 		}
