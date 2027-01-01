@@ -1500,6 +1500,10 @@ final class Browsing {
     #if os(iOS)
       _ = await filters.lists(side.spaceId)
     #endif
+    #if MELLOW_SITE_CHECK && targetEnvironment(simulator)
+      // The browser UI test can't answer a question it doesn't expect.
+      if BrowserCheck.directory != nil { return }
+    #endif
     guard !separate, acceptsShortcuts,
       filters.settings(side.spaceId)?.offerCookieLists == true
     else { return }

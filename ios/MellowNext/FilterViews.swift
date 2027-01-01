@@ -100,7 +100,9 @@ private struct FilterListRow: View {
   let list: FilterList
 
   private var detail: String {
-    if let error = list.error { return error }
+    if let error = list.error {
+      return list.errorLine.map { "\(error) Line \($0.formatted())." } ?? error
+    }
     if list.updating { return "Updating…" }
     let when =
       if let updated = list.updated {
