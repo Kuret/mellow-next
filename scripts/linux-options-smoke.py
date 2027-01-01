@@ -31,7 +31,7 @@ def run(root, desktop):
     shutil.copy2(desktop, bundle / "mellow-desktop")
     shutil.copy2(BIN / "Mellow-Next", bundle)
     has_webkit = (BIN / "webkit/mellow-webkit").is_file()
-    for name in ("cef", "gecko", *(["webkit"] if has_webkit else [])):
+    for name in ("cef", "gecko", "blocking", *(["webkit"] if has_webkit else [])):
         (bundle / name).symlink_to((BIN / name).resolve(strict=True))
 
     home = root / "browser"

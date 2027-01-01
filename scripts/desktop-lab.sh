@@ -42,6 +42,8 @@ if [[ $system == Linux ]]; then
     if [[ -z ${MELLOW_GECKO:-} && -x $gecko ]]; then
         export MELLOW_GECKO="$gecko"
     fi
+    # A release build reads the filter lists next to itself, like a package.
+    python3 scripts/blocker_files.py target/release
     exec scripts/linux-engines.sh "$@"
 fi
 helper="$bundle/mellowcef.app/Contents/MacOS/mellowcef"

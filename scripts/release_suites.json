@@ -104,7 +104,7 @@
   },
   "profiles": {
     "linux-host": {
-      "artifacts": {"tar": ["Mellow-Next/cef/*", "Mellow-Next/gecko/*"]},
+      "artifacts": {"tar": ["Mellow-Next/cef/*", "Mellow-Next/gecko/*", "Mellow-Next/blocking/*"]},
       "memory": 9,
       "env": {
         "MELLOW_BIN": "{linux}",
@@ -116,6 +116,7 @@
       "artifacts": {
         "tar": [
           "Mellow-Next/cef/*",
+          "Mellow-Next/blocking/*",
           "Mellow-Next/gecko/*",
           "Mellow-Next/mellow-desktop",
           "Mellow-Next/mellow-lab",
@@ -129,7 +130,7 @@
     },
     "wine-host": {
       "platform": "windows",
-      "artifacts": {"win": ["cef/*", "gecko/*", "mellow-desktop.exe"]},
+      "artifacts": {"win": ["cef/*", "gecko/*", "blocking/*", "mellow-desktop.exe"]},
       "groups": ["desktop", "windows"],
       "memory": 10
     }
@@ -269,6 +270,20 @@
       "tier": "release",
       "memory": 7,
       "report": "^Every earlier profile kept its site data[.]"
+    },
+    "linux-lists": {
+      "seconds": 40,
+      "command": "python3 scripts/package-blocking-smoke.py",
+      "inputs": ["window", "scripts/package-blocking-smoke.py", "scripts/browser-smoke.py"],
+      "profile": "linux-window",
+      "report": "^The package blocks with its own lists[.]"
+    },
+    "windows-lists": {
+      "seconds": 60,
+      "command": "python3 scripts/package-blocking-smoke.py --windows {win}",
+      "inputs": ["wine", "window", "scripts/package-blocking-smoke.py", "scripts/windows-ui.py"],
+      "profile": "wine-host",
+      "report": "^The package blocks with its own lists[.]"
     },
     "packages": {
       "seconds": 25,
@@ -487,6 +502,7 @@
       "artifacts": {
         "tar": [
           "Mellow-Next/cef/*",
+          "Mellow-Next/blocking/*",
           "Mellow-Next/gecko/*",
           "Mellow-Next/mellow-desktop",
           "Mellow-Next/mellow-lab",

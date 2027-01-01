@@ -103,7 +103,7 @@ def extract(archive, folder, compositor=False):
             if name in source.namelist()
         )
         packaging["verify_chromium"](source, desktop)
-        prefixes = ("cef/",) if compositor else ("cef/", "gecko/")
+        prefixes = ("cef/", "blocking/") if compositor else ("cef/", "blocking/", "gecko/")
         for entry in source.namelist():
             if not entry.startswith(prefixes):
                 continue
