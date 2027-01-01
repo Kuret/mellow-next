@@ -135,6 +135,21 @@ add(["div", { role: "dialog" }, ["h2", {}, "We use cookies"], go({}, "Accept")],
 add(["ytd-consent-bump-v2-lightbox", {}, ["div", { class: "eom-buttons" }, go({ "aria-label": "Accept" }, "Accept and pay")]], ["ytd-consent-bump-v2-lightbox", {}, ["div", { class: "eom-buttons" }, go({}, "Reject all")]]);
 add(["div", { id: "usercentrics-root", "#shadow": [["p", {}, "We value your privacy"], ["input", { type: "checkbox", "#on": 1 }], go({ "data-testid": "uc-save-button" }, "Save settings")] }]);
 
+// Dialogs that only mention cookies.
+const head = (text, hidden) => ["h2", hidden ? { "#box": [0, 0, 0, 0] } : {}, text];
+for (const [attrs, text, ...heads] of [
+  [{ "aria-label": "Updates to our Terms of Service and Cookie Policy" }, "I agree"], [{ "aria-label": "Algemene voorwaarden en cookiebeleid" }, "Akkoord"],
+  [{ "aria-label": "Términos, privacidad y política de cookies" }, "Acepto"], [{ "aria-label": "Terms of Use and Cookie Policy" }, "Agree and continue"],
+  [{ "aria-label": "Payment and cookie settings" }, "Accept"], [{ "aria-label": "Terms and cookie settings" }, "Accept"], [{ "aria-label": "Cookie policy" }, "OK"],
+  [{ "aria-label": "Cookie settings" }, "Yes, confirm", head("Delete account?")], [{ "aria-label": "Delete account" }, "Accept", head("We use cookies")],
+  [{}, "Yes, confirm", head("Cookie settings", true), head("Delete account?")], [{}, "Accept", head("Cookie settings", true)],
+  [{}, "Accept", head("Delete account?", true), head("We use cookies")], [{ "aria-labelledby": "t" }, "Accept", ["h2", { id: "t" }, "We use cookies"]],
+])
+  add(["div", { role: "dialog", ...attrs }, ...heads, go({}, text)]);
+for (const inner of [{ role: "dialog", "aria-label": "Delete account?" }, { role: "dialog" }, { role: "alertdialog", "aria-label": "Are you sure?" }])
+  add(["div", { role: "dialog", "aria-label": "Cookie settings" }, ["div", inner, go({}, "Yes, confirm")]]);
+add(["div", { id: "didomi-host" }, ["div", { role: "dialog", "aria-label": "Privacy" }, go({ class: "didomi-components-button" }, "Accept")]]);
+
 // Everything on the page that is selected.
 const row = (name, attrs, ...more) => ["tr", attrs, ["td", {}, name], ...more];
 for (const pick of [

@@ -1346,3 +1346,32 @@ test("a press that something slid under never reaches the page", () => {
   assert.equal(p.landed(), "Paused");
   assert.equal(p.send("click", p.reject, 5, 5, { detail: 0 }), true);
 });
+
+// What the reviewers pressed with a dialog that only mentions cookies.
+const lookalikes = {
+  "terms and cookie policy": [{ "aria-label": "Updates to our Terms of Service and Cookie Policy" }, "I agree"],
+  "voorwaarden en cookiebeleid": [{ "aria-label": "Algemene voorwaarden en cookiebeleid" }, "Akkoord"],
+  "términos y política de cookies": [{ "aria-label": "Términos, privacidad y política de cookies" }, "Acepto"],
+  "the last step of a sign-up": [{ "aria-label": "Terms of Use and Cookie Policy" }, "Agree and continue"],
+  "a payment mandate": [{ "aria-label": "Payment and cookie settings" }, "Accept"],
+  "terms beside cookie settings": [{ "aria-label": "Terms and cookie settings" }, "Accept"],
+  "a cookie policy alone": [{ "aria-label": "Cookie policy" }, "OK"],
+  "an account": [{ "aria-label": "Delete account and cookie settings" }, "Confirm"],
+  "a stale name": [{ "aria-label": "Cookie settings" }, "Yes, confirm", ["h2", "Delete account?"]],
+  "a name that disagrees": [{ "aria-label": "Delete account" }, "Accept", ["h2", "We use cookies"]],
+  "a hidden heading first": [{}, "Yes, confirm", ["h2", "Cookie settings", true], ["h2", "Delete account?"]],
+  "only a hidden heading": [{}, "Accept", ["h2", "Cookie settings", true]],
+};
+test("a dialog that also mentions cookies is not about them", () => {
+  for (const [name, [attrs, text, ...heads]] of Object.entries(lookalikes)) {
+    const titles = heads.map(([tag, title, hidden]) => at(hidden ? [0, 0, 0, 0] : [0, 100, 90, 30], h(tag, {}, title)));
+    assert.equal(consents(text, (b) => h("div", { role: "dialog", ...attrs }, ...titles, b)) & CONSENT, 0, name);
+  }
+  // The one inside counts, whether it is named or headed.
+  for (const inner of [(b) => h("div", { role: "dialog", "aria-label": "Delete account?" }, b), (b) => h("dialog", {}, h("h3", {}, "Delete account?"), b), (b) => h("div", { role: "alertdialog", "aria-label": "Are you sure?" }, b)])
+    assert.equal(consents("Yes, confirm", (b) => h("div", { role: "dialog", "aria-label": "Cookie settings" }, inner(b))) & CONSENT, 0);
+  assert.equal(consents("Accept", (b) => h("div", { role: "dialog", "aria-label": "Cookie settings" }, h("div", { role: "dialog" }, b))), CONSENT);
+  assert.equal(consents("Accept", (b) => h("div", { role: "dialog" }, at([0, 0, 0, 0], h("h2", {}, "Delete account?")), h("h2", {}, "We use cookies"), b)), CONSENT);
+  // A platform has its own sign, whatever its dialog is called.
+  assert.equal(consents("Accept", (b) => h("div", { id: "didomi-host" }, h("div", { role: "dialog", "aria-label": "Privacy" }, h("span", { class: "didomi-components-button" }, b)))), CONSENT);
+});

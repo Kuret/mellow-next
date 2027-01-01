@@ -1210,6 +1210,12 @@ impl Tree {
         let boxes = around
             .into_iter()
             .map(|i| (self.nodes[i].shared.clone(), Wanted::Size));
+        // A dialog is called what its first heading says, if that shows.
+        let titles = (0..self.nodes.len())
+            .filter(|&i| {
+                self.element(i) && self.heading(i) && self.chain(i).any(|at| self.dialog(at))
+            })
+            .map(|i| (self.nodes[i].shared.clone(), Wanted::Size));
         (0..self.nodes.len())
             .filter_map(|i| {
                 let wanted = if self.is_frame(i)
@@ -1230,6 +1236,7 @@ impl Tree {
                 Some((self.nodes[i].shared.clone(), wanted))
             })
             .chain(boxes)
+            .chain(titles)
             .collect()
     }
 
@@ -1352,7 +1359,7 @@ impl Tree {
         const PLENTY: usize = 24;
         // Two lines of text or a small card. Anything longer is a page.
         const CARD: usize = 1000;
-        let consent = self.consents(page, top, i);
+        let consent = self.consents(page, top, live, i);
         let beside = |other: &usize| !self.within(*other, i) && !self.within(i, *other);
         let mut others = self.alike(page, keys, false);
         others.retain(beside);
@@ -1469,7 +1476,7 @@ impl Tree {
             found.retain(|&i| {
                 let consent = want
                     .is(Target::CONSENT)
-                    .then(|| self.consents(page, top, i))
+                    .then(|| self.consents(page, top, live, i))
                     .flatten();
                 self.surrounded(page, top, live, i, context, consent)
             });
@@ -1654,8 +1661,9 @@ impl Tree {
 
     /// The box around a cookie choice: a page that a consent platform serves,
     /// its window with one of its own buttons, or a dialog whose title is
-    /// about the cookies of this site.
-    fn consents(&self, page: &Url, top: bool, i: usize) -> Option<usize> {
+    /// about the cookies of this site and nothing else. Only the innermost
+    /// dialog with a title counts.
+    fn consents(&self, page: &Url, top: bool, live: &Live, i: usize) -> Option<usize> {
         let shown = self.face(i);
         if !self.presses(page, i) || !choice(&self.label(i)) || !shown.is_empty() && !choice(&shown)
         {
@@ -1670,26 +1678,47 @@ impl Tree {
                 .query_pairs()
                 .any(|(name, _)| fits("consent_queries", &name));
         let messages = if message { &MESSAGES[..] } else { &[] };
+        // The first one that shows. Without an answer about it, nobody can say
+        // what this dialog is called.
         let first_heading = |at: usize| {
             let mut below = self.below(at);
             below.sort_unstable();
-            below
-                .into_iter()
-                .find(|&at| self.heading(at))
-                .map_or_else(String::new, |at| tidy(&self.text(at)))
+            for at in below.into_iter().filter(|&at| self.heading(at)) {
+                let (width, height) = live.sizes.get(&self.nodes[at].shared)?;
+                if *width > 0. && *height > 0. {
+                    return Some(tidy(&self.text(at)));
+                }
+            }
+            Some(String::new())
         };
-        self.chain(i).take_while(|&at| !self.wider(at)).find(|&at| {
-            PLATFORMS.iter().chain(messages).any(|window| {
+        let mut titled = false;
+        for at in self.chain(i).take_while(|&at| !self.wider(at)) {
+            let platform = PLATFORMS.iter().chain(messages).any(|window| {
                 self.fits(at, &window.boxes)
                     && self
                         .chain(i)
                         .find(|&own| self.fits(own, &window.buttons))
                         .is_some_and(|own| own != at && self.within(at, own))
-            }) || self.dialog(at)
-                && [self.name(at), first_heading(at)]
-                    .iter()
-                    .any(|name| says(&["consent_titles"], name))
-        })
+            });
+            if platform {
+                return Some(at);
+            }
+            if titled || !self.dialog(at) {
+                continue;
+            }
+            let Some(heading) = first_heading(at) else {
+                titled = true;
+                continue;
+            };
+            let mut names = vec![self.name(at), heading];
+            names.retain(|name| !name.is_empty());
+            titled = !names.is_empty();
+            let other = |name: &String| says(RISKS, name) || says(&["consent_refusals"], name);
+            if titled && says(&["consent_titles"], &names[0]) && !names.iter().any(other) {
+                return Some(at);
+            }
+        }
+        None
     }
 
     /// "Save my choices" stands for the switches above it, and some of those
@@ -1875,7 +1904,7 @@ impl Tree {
 
     fn guarded(&self, page: &Url, top: bool, live: &Live, i: usize) -> bool {
         let item = self.switched(i);
-        let consent = self.consents(page, top, item).is_some();
+        let consent = self.consents(page, top, live, item).is_some();
         let acts = self.presses(page, i);
         let link = self.leads(item).filter(|_| !acts);
         let risks = |text: &str| says(RISKS, text);
@@ -2024,7 +2053,7 @@ impl Tree {
                 Target::GUARD,
                 (acts || self.leads(item).is_some()) && self.guarded(page, top, live, i),
             ),
-            (Target::CONSENT, self.consents(page, top, i).is_some()),
+            (Target::CONSENT, self.consents(page, top, live, i).is_some()),
             (Target::SELECT, self.nodes[item].local == "select"),
             (
                 Target::LABELLED,

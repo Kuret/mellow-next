@@ -957,8 +957,9 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     }
     // Where such a choice counts, as the box around it: a page or a frame that
     // a consent platform serves, its window with one of its own buttons, or a
-    // dialog whose title is about the cookies of this site. What a dialog says
-    // further on decides nothing. Neither does a name on something around the
+    // dialog whose title is about the cookies of this site, and nothing else.
+    // Only the innermost dialog with a title counts. What a dialog says further
+    // on decides nothing. Neither does a name on something around the
     // whole page, or a name that anyone could give to anything.
     function consentBox(el) {
       if (guidePort !== undefined) return null;
@@ -969,18 +970,21 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       const windows = mellowWords.consent_platforms
         .concat(message ? mellowWords.consent_messages : [])
         .map((line) => line.split(" => "));
+      let titled = false;
       for (let e = el; e && !wider(e); e = up(e)) {
         for (const [box, button] of windows) {
           if (!part(e, "matches", box)) continue;
           const own = closest(el, button);
           if (own && own !== e && holds(e, own)) return e;
         }
-        if (!part(e, "matches", DIALOG)) continue;
-        const heading = e.querySelector(HEADING);
+        if (titled || !part(e, "matches", DIALOG)) continue;
+        const heading = [...e.querySelectorAll(HEADING)].find(visible);
+        const names = [nameOf(e), tidy(heading?.textContent ?? "")].filter(Boolean);
+        titled = names.length > 0;
         if (
-          [nameOf(e), heading?.textContent ?? ""].some((name) =>
-            says(["consent_titles"], tidy(name)),
-          )
+          titled &&
+          says(["consent_titles"], names[0]) &&
+          !names.some((name) => says([...RISKS, "consent_refusals"], name))
         )
           return e;
       }
