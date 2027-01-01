@@ -5,7 +5,7 @@ use crate::{
     rules::{self, Key, Rules, Space, Unusable},
 };
 use anyhow::{Context, Result, ensure};
-use mellow_surface::{ColorScheme, ProfileReply, RulesUpdate, unsafe_text, web_url};
+use mellow_surface::{ColorScheme, ProfileReply, RulesUpdate, forms::Reason, unsafe_text, web_url};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -319,6 +319,9 @@ pub struct Browser {
     /// A hidden window with Ladybird's settings, while it has switches to keep.
     settings: Option<String>,
     settle: Instant,
+    /// Whether this runtime recognizes a sign-in form and binds a write to
+    /// it. A stock runtime never says so.
+    fills: bool,
 }
 
 pub struct Window<'a> {
@@ -351,6 +354,7 @@ impl Browser {
             off,
             settings: None,
             settle: Instant::now() + Duration::from_secs(2),
+            fills: false,
         };
         let events = [
             "browsingContext.navigationStarted",
@@ -369,10 +373,20 @@ impl Browser {
         }
         data.extend_from_slice(&0u32.to_le_bytes()); // no per-context filters
         browser.channel.send(ipc::SUBSCRIBE, 0, &data)?;
+        // Every runtime answers this. Only a patched one adds its version,
+        // beside the part that the page has a say in.
+        let mut request = Vec::new();
+        string(&mut request, &anchor)?;
+        let history = browser.call(ipc::HISTORY, &request)?;
+        browser.fills = history["mellow"].as_u64() == Some(crate::forms::VERSION);
         if blocking {
             browser.verify(&anchor)?;
         }
         Ok(browser)
+    }
+
+    pub fn fills(&self) -> bool {
+        self.fills
     }
 
     pub fn first(&self) -> String {
@@ -959,6 +973,41 @@ impl Window<'_> {
     pub fn command(&mut self, method: &str, mut params: Value) -> Result<Value> {
         params["context"] = Value::String(self.id.to_owned());
         self.browser.command(method, params)
+    }
+
+    /// The sign-in form that has focus, as the browser itself sees it.
+    pub fn sign_in(&mut self) -> Result<Option<crate::forms::Seen>> {
+        ensure!(self.browser.fills);
+        let mut request = Vec::new();
+        string(&mut request, self.id)?;
+        match self.browser.call(ipc::FORMS, &request) {
+            Ok(data) => Ok(crate::forms::Seen::parse(&data)),
+            Err(error) if error.is::<Rejected>() => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// One write, which the browser binds to the form it reported. The
+    /// values go nowhere else, and no answer repeats one.
+    pub fn fill(
+        &mut self,
+        seen: &crate::forms::Seen,
+        values: &[&[u8]],
+    ) -> Result<Result<(), Reason>> {
+        ensure!(self.browser.fills);
+        let wanted = values.iter().filter(|value| !value.is_empty()).count() as u64;
+        let request = seen.request(self.id, values)?;
+        if request.len() > 60_000 {
+            return Ok(Err(Reason::Unsupported));
+        }
+        match self.browser.call(ipc::FILL, &request) {
+            Ok(data) => Ok(crate::forms::outcome(&data, wanted)),
+            // The window is gone, so nothing was written.
+            Err(error) if error.is::<Rejected>() => Ok(Err(Reason::Stale)),
+            // No answer in time. The write may still happen.
+            Err(error) if error.is::<Frozen>() => Ok(Err(Reason::Partial)),
+            Err(error) => Err(error),
+        }
     }
 
     /// Send this without waiting for its end. See [`Browser::finish`].

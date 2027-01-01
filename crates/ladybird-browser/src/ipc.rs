@@ -30,6 +30,10 @@ pub const LOAD: u32 = 14;
 pub const CONTENT: u32 = 16;
 pub const COMMAND: u32 = 28;
 pub const SUBSCRIBE: u32 = 34;
+// Only a runtime with helpers/ladybird/fill-target.patch has these two. A
+// stock one ends the connection on a message it doesn't know.
+pub const FORMS: u32 = 35;
+pub const FILL: u32 = 37;
 const ENDPOINT: &str = "mellow-view.sock";
 pub const TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -374,7 +378,9 @@ impl Channel {
         let header = [0, size, 0];
         #[cfg(not(target_os = "linux"))]
         let header = [size, 0, 0];
-        let mut bytes = Vec::with_capacity(12 + size as usize);
+        // A request can hold a value to fill in. The capacity is exact, so
+        // no earlier copy is left behind in a reallocation.
+        let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(12 + size as usize));
         for value in header.into_iter().chain([CLIENT, kind]) {
             bytes.extend_from_slice(&value.to_le_bytes());
         }

@@ -5,6 +5,7 @@
 mod browser;
 mod compare;
 mod find;
+mod forms;
 mod input;
 mod ipc;
 mod native;
@@ -16,8 +17,8 @@ mod view;
 use anyhow::{Result, ensure};
 use browser::{Browser, Frozen, Rejected};
 use mellow_surface::{
-    Control, Input, Packet, ProfileCommand as Command, RULES_UNUSABLE, RulesUpdate, ViewId,
-    WebAction, WebEvent,
+    Control, Incoming, Input, Packet, ProfileCommand as Command, RULES_UNUSABLE, RulesUpdate,
+    ViewId, WebAction, WebEvent,
 };
 use rules::{Key, Rules, Space, Unusable};
 use std::{
@@ -33,6 +34,9 @@ use view::View;
 #[allow(clippy::large_enum_variant)]
 enum Turn {
     Host(Command),
+    /// A private sign-in command for one regular tab. It has no conversion
+    /// to a host command, so it can't become input or wait with input.
+    Private(ViewId, mellow_surface::forms::Command),
     /// Ladybird has something to say.
     Browser,
 }
@@ -47,8 +51,17 @@ fn ordinary<R: io::BufRead, T>(pipe: &mut R, parse: impl FnOnce(&mut R) -> Resul
 fn read(profile: bool, writer: &mpsc::SyncSender<Turn>, mut pipe: impl io::BufRead) {
     let single = ViewId::MIN;
     if profile {
-        while let Ok(command) = ordinary(&mut pipe, Command::read) {
-            if matches!(command, Command::Shutdown) || writer.send(Turn::Host(command)).is_err() {
+        // A private frame goes to its own reader, which takes exactly its
+        // length. A stock runtime hears of it too, only to refuse it.
+        while let Ok(incoming) = Incoming::read(&mut pipe, Command::read) {
+            let turn = match incoming {
+                Incoming::Ordinary(Command::Shutdown) => break,
+                Incoming::Ordinary(command) => Turn::Host(command),
+                Incoming::Forms(Some(id), command) => Turn::Private(id, command),
+                // Route zero is a standalone view, which a profile has none of.
+                Incoming::Forms(None, _) => break,
+            };
+            if writer.send(turn).is_err() {
                 break;
             }
         }
@@ -207,6 +220,13 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -
             {
                 ensure!(profile && error.is::<Frozen>(), error);
                 frozen.push(*id);
+                continue;
+            }
+            if let Err(error) = view.watch(browser)
+                && !error.is::<Rejected>()
+            {
+                ensure!(profile && error.is::<Frozen>(), error);
+                frozen.push(*id);
             }
             next = next.min(view.next);
         }
@@ -231,6 +251,16 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -
         loop {
             let command = match commands.recv_timeout(wait) {
                 Ok(Turn::Host(command)) => command,
+                Ok(Turn::Private(id, command)) => {
+                    // A closed tab has no route left to answer on.
+                    if let Some(view) = views.get_mut(&id)
+                        && let Err(error) = view.private(browser, command)
+                    {
+                        ensure!(profile && error.is::<Frozen>(), error);
+                        give_up(browser, &mut views, id)?;
+                    }
+                    break;
+                }
                 Ok(Turn::Browser) => {
                     browser.catch_up()?;
                     break;
@@ -364,16 +394,40 @@ mod tests {
                 let (writer, commands) = mpsc::sync_channel(4);
                 let mut pipe = io::Cursor::new(&bytes[..end]);
                 read(profile, &writer, &mut pipe);
-                assert_eq!(pipe.position(), start as u64);
                 if opened {
                     assert!(matches!(
                         commands.try_recv(),
                         Ok(Turn::Host(Command::Open { .. }))
                     ));
                 }
+                // A regular tab takes a whole frame, on its own path. A
+                // comparison pane takes none of it.
+                if profile && end == bytes.len() {
+                    assert_eq!(pipe.position(), end as u64);
+                    assert!(matches!(
+                        commands.try_recv(),
+                        Ok(Turn::Private(
+                            ViewId::MIN,
+                            forms::Command::Watch { generation: 1, .. }
+                        ))
+                    ));
+                } else if !profile {
+                    assert_eq!(pipe.position(), start as u64);
+                }
                 assert!(commands.try_recv().is_err());
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_profile_reads_no_private_frame_without_a_route() -> Result<()> {
+        let mut bytes = vec![];
+        write_forms(&mut bytes, None, forms::Command::Drop { ticket: 1 })?;
+        Command::Prepare(ViewId::MIN).write(&mut bytes)?;
+        let (writer, commands) = mpsc::sync_channel(4);
+        read(true, &writer, &mut io::Cursor::new(bytes));
+        assert!(commands.try_recv().is_err());
         Ok(())
     }
 }

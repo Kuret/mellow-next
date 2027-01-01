@@ -1,12 +1,14 @@
 use crate::{
-    browser::{Browser, Frozen, Rejected, State},
-    compare, input, ipc, pixels, point,
+    browser::{Browser, Frozen, Rejected, State, Window},
+    compare, forms, input, ipc, pixels, point,
     rules::{Key, Space},
 };
 use anyhow::{Context, Result, ensure};
 use mellow_surface::{
     Control, Edit, Frame, Input, MAX_TEXT, Packet, ProfileReply, Size, ViewId, WebAction as W,
-    WebEvent as E, web_url,
+    WebEvent as E,
+    forms::{Capabilities, Command, Event, Reason},
+    web_url,
 };
 use serde_json::json;
 use std::{
@@ -33,6 +35,58 @@ fn write(out: &mut impl io::Write, id: Option<ViewId>, packet: Packet) -> Result
         }
         .write(out),
         None => packet.write(out),
+    }
+}
+
+/// The private replies of one regular tab. A page script or a comparison
+/// snapshot attests nothing, so a form, a prepared target or a finished
+/// write leaves only for a runtime that vouches for it itself (`native`),
+/// and only for the top document. Nothing that holds a field value leaves,
+/// and no offer to save one.
+fn private(out: &mut impl io::Write, id: ViewId, event: Event, native: bool) -> Result<()> {
+    ensure!(event.valid());
+    let allowed = match &event {
+        Event::Capabilities(caps) => {
+            *caps
+                == Capabilities {
+                    fill: native,
+                    ..Capabilities::default()
+                }
+        }
+        Event::Refused { .. } => true,
+        Event::Forms {
+            document, overflow, ..
+        } => native && !overflow && document.top_level(),
+        Event::Prepared { target, .. } => native && target.document.top_level(),
+        Event::Filled { .. } => native,
+        Event::Submitted { .. } | Event::Values { .. } => false,
+    };
+    ensure!(allowed);
+    ProfileReply {
+        id,
+        packet: Some(Packet::Forms(event)),
+    }
+    .write(out)
+}
+
+/// What a sign-in request sees of the browser: one window, and whether
+/// this view may use the bound write at all.
+struct Pane<'a> {
+    window: Window<'a>,
+    native: bool,
+}
+
+impl forms::Runtime for Pane<'_> {
+    fn native(&self) -> bool {
+        self.native
+    }
+
+    fn sign_in(&mut self) -> Result<Option<forms::Seen>> {
+        self.window.sign_in()
+    }
+
+    fn fill(&mut self, seen: &forms::Seen, values: &[&[u8]]) -> Result<Result<(), Reason>> {
+        self.window.fill(seen, values)
     }
 }
 
@@ -70,6 +124,10 @@ pub struct View {
     pressed: Option<point::Press>,
     destination: String,
     frozen: bool,
+    /// Whether the shell last said that its window shows and focuses this
+    /// view. Ladybird itself hears only of the gain.
+    focused: bool,
+    sign_in: forms::SignIn,
     last: Option<Vec<u8>>,
     /// A frame that the page is still working on.
     capture: Option<pixels::Capture>,
@@ -112,6 +170,8 @@ impl View {
             pressed: None,
             destination: url.clone(),
             frozen: false,
+            focused: false,
+            sign_in: forms::SignIn::default(),
             last: None,
             capture: None,
             waiting: VecDeque::new(),
@@ -120,6 +180,15 @@ impl View {
             active: Instant::now() + Duration::from_secs(2),
         };
         view.event(E::Version("2026.53.0".into()))?;
+        // The shell sends a sign-in command only to a view that said this
+        // first. A stock runtime and a linked pane stay silent.
+        if view.pane(browser).native {
+            let fill = Capabilities {
+                fill: true,
+                ..Capabilities::default()
+            };
+            view.reply(browser, [Event::Capabilities(fill)])?;
+        }
         view.event(E::RulesApplied(generation))?;
         view.resize(browser, size, 100)?;
         view.navigate(browser, W::Load(url))?;
@@ -243,6 +312,7 @@ impl View {
                 same_document,
             })?;
             self.destination.clone_from(&state.url);
+            self.sign_in.interrupt();
             self.selection.clear();
             self.pressed = None;
             self.hover.clear();
@@ -387,6 +457,18 @@ impl View {
         // Never queue a guarded action or turn it into ordinary typing.
         if matches!(ctl, Control::SignIn { .. }) {
             return self.event(E::InputInterrupted);
+        }
+        // Before anything waits for a page that doesn't answer: a prepared
+        // sign-in ends when the owner looks away.
+        match &ctl {
+            Control::Web(W::Focus(focused)) => {
+                self.focused = *focused;
+                if !focused {
+                    self.sign_in.interrupt();
+                }
+            }
+            Control::Freeze(true) => self.sign_in.interrupt(),
+            _ => {}
         }
         if self.stuck() {
             if self.waiting.len() < WAITING {
@@ -587,6 +669,53 @@ impl View {
         Ok(())
     }
 
+    /// Whether a sign-in request may reach the page now. An unfocused,
+    /// hidden, loading, failed or silent page gets none, and none waits
+    /// for it.
+    fn usable(&self) -> bool {
+        self.focused && !self.frozen && !self.stuck() && !self.state.failed && !self.state.loading
+    }
+
+    fn pane<'a>(&'a self, browser: &'a mut Browser) -> Pane<'a> {
+        // A pane of a linked comparison never takes a value: the same steps
+        // reach the other panes. Neither does a view without its own route.
+        let native = browser.fills() && self.id.is_some() && !self.linked;
+        Pane {
+            window: browser.window(&self.context),
+            native,
+        }
+    }
+
+    fn reply(&self, browser: &Browser, events: impl IntoIterator<Item = Event>) -> Result<()> {
+        let Some(id) = self.id else {
+            return Ok(());
+        };
+        let native = browser.fills() && !self.linked;
+        for event in events {
+            private(&mut io::stdout().lock(), id, event, native)?;
+        }
+        Ok(())
+    }
+
+    /// One command of the private channel. It is answered now or refused
+    /// now. It never waits in a queue, and it never becomes input.
+    pub fn private(&mut self, browser: &mut Browser, command: Command) -> Result<()> {
+        let usable = self.usable();
+        let mut sign_in = std::mem::take(&mut self.sign_in);
+        let events = sign_in.command(&mut self.pane(browser), command, usable);
+        self.sign_in = sign_in;
+        self.reply(browser, events?)
+    }
+
+    /// Tell the shell which sign-in form has focus, if that changed.
+    pub fn watch(&mut self, browser: &mut Browser) -> Result<()> {
+        let usable = self.usable();
+        let mut sign_in = std::mem::take(&mut self.sign_in);
+        let event = sign_in.poll(&mut self.pane(browser), usable);
+        self.sign_in = sign_in;
+        self.reply(browser, event?)
+    }
+
     pub fn interrupted(&mut self, browser: &mut Browser) -> Result<()> {
         let mut window = browser.window(&self.context);
         self.input = input::Input::default();
@@ -600,7 +729,7 @@ mod tests {
     use super::*;
     use mellow_surface::{
         ProfileCommand,
-        forms::{Command, Document, Event, Field, Form, Purpose, Role, Secret, Target},
+        forms::{Document, Field, Form, Purpose, Role, Secret, Target},
         write_forms,
     };
 
@@ -643,29 +772,145 @@ mod tests {
         let mut bytes = vec![];
         let typing = send(W::Text("x".into()));
         let blur = send(W::Focus(false));
+        let focus = send(W::Focus(true));
         typing.write(&mut bytes)?;
         blur.write(&mut bytes)?;
-        let boundary = bytes.len();
 
-        // Even a value containing a complete command line stays off the queue.
+        // Even a value containing a complete command line stays one value.
         let mut value = b"fixture\n".to_vec();
         send(W::Text("y".into())).write(&mut value)?;
         let fill = Command::Fill {
             ticket: 1,
             target: target(0),
-            values: vec![(Role::CurrentPassword, Secret::new(value)?)],
+            values: vec![(Role::CurrentPassword, Secret::new(value.clone())?)],
         };
         write_forms(&mut bytes, Some(id), fill)?;
-        send(W::Focus(true)).write(&mut bytes)?;
+        focus.write(&mut bytes)?;
 
         let (writer, commands) = std::sync::mpsc::sync_channel(8);
-        let mut input = io::Cursor::new(bytes);
+        let mut input = io::Cursor::new(&bytes);
         crate::read(true, &writer, &mut input);
-        assert_eq!(input.position(), boundary as u64);
+        assert_eq!(input.position(), bytes.len() as u64);
         for expected in [typing, blur] {
             assert!(matches!(commands.try_recv(), Ok(crate::Turn::Host(got)) if got == expected));
         }
+        // The fill has its own kind of turn. Nothing can type it later.
+        let Ok(crate::Turn::Private(route, Command::Fill { values, .. })) = commands.try_recv()
+        else {
+            panic!("no private turn")
+        };
+        assert_eq!(route, id);
+        assert_eq!(values[0].1.expose(), value);
+        assert!(matches!(commands.try_recv(), Ok(crate::Turn::Host(got)) if got == focus));
         assert!(commands.try_recv().is_err());
+
+        // A comparison pane stops at the frame and takes nothing after it.
+        let mut pane = vec![];
+        Control::Input(Input::Resize(Size::new(640, 480))).write(&mut pane)?;
+        Control::Web(W::Load("https://site.test/".into())).write(&mut pane)?;
+        let boundary = pane.len();
+        let fill = Command::Fill {
+            ticket: 1,
+            target: target(0),
+            values: vec![(Role::CurrentPassword, Secret::new(value)?)],
+        };
+        write_forms(&mut pane, None, fill)?;
+        Control::Web(W::Text("y".into())).write(&mut pane)?;
+        let (writer, commands) = std::sync::mpsc::sync_channel(8);
+        let mut input = io::Cursor::new(&pane);
+        crate::read(false, &writer, &mut input);
+        assert_eq!(input.position(), boundary as u64);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(crate::Turn::Host(ProfileCommand::Open { .. }))
+        ));
+        assert!(commands.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_vouching_runtime_reports_a_form_and_none_returns_a_value() -> Result<()> {
+        let id = ViewId::MIN;
+        let sent = |event: Event, native| private(&mut Vec::new(), id, event, native).is_ok();
+        let form = |source: &Target| Event::Forms {
+            document: source.document.clone(),
+            revision: source.revision,
+            forms: vec![Form {
+                id: source.id,
+                purpose: source.purpose,
+                fields: source.fields.clone(),
+                focused: Some(2),
+            }],
+            overflow: false,
+        };
+        let caps = |fill| {
+            Event::Capabilities(Capabilities {
+                fill,
+                ..Capabilities::default()
+            })
+        };
+        let top = target(0);
+        for native in [false, true] {
+            // A stock runtime says that it can't, and refuses.
+            assert!(sent(caps(native), native));
+            assert!(!sent(caps(!native), native));
+            let refused = Event::Refused {
+                ticket: 1,
+                reason: Reason::Unsupported,
+            };
+            assert!(sent(refused, native));
+            assert_eq!(sent(form(&top), native), native);
+            let prepared = Event::Prepared {
+                ticket: 1,
+                target: top.clone(),
+            };
+            assert_eq!(sent(prepared, native), native);
+            let filled = Event::Filled {
+                ticket: 1,
+                roles: top.roles(),
+            };
+            assert_eq!(sent(filled, native), native);
+
+            // Never a frame, a save offer, a field value or more than a fill.
+            assert!(!sent(form(&target(7)), native));
+            let framed = Event::Prepared {
+                ticket: 1,
+                target: target(7),
+            };
+            assert!(!sent(framed, native));
+            let offer = Event::Submitted {
+                ticket: 1,
+                source: top.clone(),
+            };
+            assert!(!sent(offer, native));
+            let values = Event::Values {
+                ticket: 1,
+                values: vec![
+                    (Role::Username, Secret::new(b"fixture".to_vec())?),
+                    (Role::CurrentPassword, Secret::new(b"fixture".to_vec())?),
+                ],
+            };
+            assert!(!sent(values, native));
+            for more in [
+                Capabilities {
+                    fill: native,
+                    capture: true,
+                    ..Capabilities::default()
+                },
+                Capabilities {
+                    fill: native,
+                    submits: true,
+                    ..Capabilities::default()
+                },
+                Capabilities {
+                    fill: native,
+                    frames: true,
+                    ..Capabilities::default()
+                },
+            ] {
+                assert!(!sent(Event::Capabilities(more), native));
+            }
+        }
         Ok(())
     }
 
