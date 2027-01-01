@@ -78,3 +78,6 @@ user_pref("toolkit.telemetry.enabled", false);
 user_pref("layout.css.devPixelsPerPx", "1.0");
 // The shell already applies the system's wheel speed to every distance.
 user_pref("mousewheel.system_scroll_override.enabled", false);
+// The same as LINE in input.js. A page keeps what it found at its first paint,
+// which can come before the window sets this for its own scale.
+user_pref("mousewheel.min_line_scroll_amount", 40);
