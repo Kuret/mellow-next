@@ -34,13 +34,13 @@ pub fn limits(engine: &str) -> String {
     let can = capabilities(engine);
     let missing: Vec<_> = [
         (can.websockets, "block WebSocket connections"),
-        (can.redirects, "replace blocked files"),
+        (can.redirects, "replace blocked files with harmless ones"),
         (can.removeparam, "remove tracking from addresses"),
         (
             can.procedural && can.scriptlets,
             "run a list’s advanced page rules",
         ),
-        (can.csp, "apply a list’s security policies"),
+        (can.csp, "apply a list’s page security rules"),
         (can.counts, "count what it blocks"),
     ]
     .into_iter()
@@ -54,7 +54,7 @@ pub fn limits(engine: &str) -> String {
     // WebKitGTK reports an address that a script changed only afterwards.
     if engine == "WebKit" && cfg!(target_os = "linux") {
         line.push_str(
-            " On Linux, a script can still make WebKit send one request to a dangerous page. The page itself never opens.",
+            " On Linux, a script can still send one request to a dangerous page. The page itself never opens.",
         );
     }
     if can.site_scope == SiteScope::ExactHost {
@@ -272,14 +272,14 @@ mod tests {
         let line = |engine| limits(engine);
         assert_eq!(
             line("Chromium"),
-            "Chromium can’t block WebSocket connections or apply a list’s security policies."
+            "Chromium can’t block WebSocket connections or apply a list’s page security rules."
         );
         assert_eq!(
             line("Gecko"),
             "Gecko supports every rule type that Mellow Next uses."
         );
         assert!(line("WebKit").starts_with(
-            "WebKit can’t replace blocked files, remove tracking from addresses, apply a list’s security policies or count what it blocks."
+            "WebKit can’t replace blocked files with harmless ones, remove tracking from addresses, apply a list’s page security rules or count what it blocks."
         ));
         assert_eq!(
             line("WebKit").contains("one request"),

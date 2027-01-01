@@ -990,7 +990,7 @@ fn a_page_says_why_it_waits_for_rules_and_never_looks_hung() {
     lab.settle();
     let waiting = |lab: &mut Lab| {
         let mut nodes = lab.nodes().into_iter();
-        nodes.any(|n| n.label.starts_with("Preparing blocking for WebKit"))
+        nodes.any(|n| n.label.starts_with("Getting blocking ready for WebKit"))
     };
     assert!(!waiting(&mut lab), "a fast start shows no flash");
     std::thread::sleep(Duration::from_millis(1100));

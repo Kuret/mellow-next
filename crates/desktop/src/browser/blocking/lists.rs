@@ -112,7 +112,9 @@ fn age(updated: i64, now: i64) -> String {
 fn reason(error: FetchError) -> String {
     let text = match error {
         FetchError::Directive { line } => {
-            return format!("Line {line} has a !# directive that Mellow Next can’t read");
+            return format!(
+                "Line {line} of this list has a condition or include that Mellow Next can’t read"
+            );
         }
         FetchError::Offline => "Couldn’t reach the server",
         FetchError::Address => "The address must start with https:// and must be public",
@@ -661,7 +663,7 @@ mod words {
         let failed = Checking::Failed("https://lists.test/a.txt".into(), error);
         let (title, detail) = failed.header();
         assert_eq!(title, "Couldn’t add this list");
-        assert!(detail.starts_with("Line 214 has a !# directive"));
+        assert!(detail.starts_with("Line 214 of this list has a condition or include"));
         assert!(
             failed
                 .items()

@@ -178,9 +178,8 @@ impl Browser {
     /// Nothing loads before the rules are ready, so the wait needs a reason.
     fn preparing_view(&self, engine: &str) -> Div {
         let p = self.theme;
-        let title = format!("Preparing blocking for {engine}…");
-        const WHY: &str =
-            "The first time on this device can take a while. The page opens by itself.";
+        let title = format!("Getting blocking ready for {engine}…");
+        const WHY: &str = "This can take a while, especially the first time on this device. The page opens by itself.";
         let turning = icon("loader-circle", 26.)
             .text_color(p.accent)
             .with_animation(
