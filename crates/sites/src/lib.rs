@@ -275,15 +275,16 @@ fn chromium_profile(base: &Path) -> Result<&'static str> {
         return Ok(name);
     }
     // Without a record, this is the first page since the engines merged or
-    // the chosen folder is gone. Take the one used last.
+    // the chosen folder is gone. The profile that a site has used comes
+    // first, then the newest.
     let mut best = None;
     for name in CHROMIUM_PROFILES {
         let path = base.join(name);
         if let Some(last) = last_used(&path)? {
-            best = best.max(Some((last, name)));
+            best = best.max(Some((holds_site_data(&path), last, name)));
         }
     }
-    Ok(best.map_or(CHROMIUM_PROFILES[0], |(_, name)| name))
+    Ok(best.map_or(CHROMIUM_PROFILES[0], |(_, _, name)| name))
 }
 
 fn recorded_choice(record: &Path) -> Result<Option<&'static str>> {
@@ -298,6 +299,41 @@ fn recorded_choice(record: &Path) -> Result<Option<&'static str>> {
     Ok(CHROMIUM_PROFILES
         .into_iter()
         .find(|known| *known == name.trim_end()))
+}
+
+/// Whether any site left something in this profile. Chromium creates its
+/// databases before the first page, and the start-up check with uBlock Origin
+/// comes in between, so the files alone prove nothing. Both tables are also
+/// empty after visits that stored nothing. Then there is nothing to lose.
+fn holds_site_data(profile: &Path) -> bool {
+    let found = |file: &str, query: &str| -> Option<bool> {
+        let path = profile.join("Default").join(file);
+        if !path.try_exists().ok()? {
+            return Some(false);
+        }
+        // Look without writing, not even a journal. This can be the folder
+        // that stays unused. The writer lock keeps Chromium out meanwhile.
+        let path = path
+            .to_str()?
+            .replace('\\', "/")
+            .replace('%', "%25")
+            .replace('?', "%3f")
+            .replace('#', "%23");
+        let path = format!("file:///{}?immutable=1", path.trim_start_matches('/'));
+        use rusqlite::OpenFlags;
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
+        rusqlite::Connection::open_with_flags(path, flags)
+            .ok()?
+            .query_row(query, [], |row| row.get(0))
+            .ok()
+    };
+    // A database we can't read was still written by someone.
+    found("Cookies", "SELECT EXISTS (SELECT 1 FROM cookies)").unwrap_or(true)
+        || found(
+            "WebStorage/QuotaManager",
+            "SELECT EXISTS (SELECT 1 FROM buckets WHERE storage_key LIKE 'http%')",
+        )
+        .unwrap_or(true)
 }
 
 /// Chromium replaces these files on every run, at the latest when it quits.
@@ -666,6 +702,29 @@ mod tests {
                 lease.opened_page()?;
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_start_that_never_opened_a_page_loses_to_the_profile_in_use() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for (used, failed) in [("chromium", FORMER_CHROMIUM), (FORMER_CHROMIUM, "chromium")] {
+            let store = Store::reserve(dir.path(), Uuid::new_v4())?;
+            let path = previous(&store, used, 3600)?;
+            attempted(&store, failed, 0)?;
+            assert_eq!(store.claim(Engine::Chromium)?.path(), path);
+            // A cookie isn't the only thing that a site can leave.
+            rusqlite::Connection::open(path.join("Default/Cookies"))?
+                .execute("DELETE FROM cookies", [])?;
+            rusqlite::Connection::open(path.join("Default/WebStorage/QuotaManager"))?
+                .execute("INSERT INTO buckets VALUES ('https://site.example/')", [])?;
+            assert_eq!(store.claim(Engine::Chromium)?.path(), path);
+        }
+        // Without site data in either, nothing is at stake. Take the newest.
+        let store = Store::reserve(dir.path(), Uuid::new_v4())?;
+        attempted(&store, "chromium", 3600)?;
+        let newest = attempted(&store, FORMER_CHROMIUM, 60)?;
+        assert_eq!(store.claim(Engine::Chromium)?.path(), newest);
         Ok(())
     }
 
