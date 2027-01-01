@@ -99,6 +99,8 @@ SCOPE = (
             "scripts/windows-",
             "scripts/sign-",
             "scripts/release_",
+            "scripts/engine_updates.",
+            ".github/workflows/engine-updates.yml",
             "artwork/Info.plist",
         ),
         (),

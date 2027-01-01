@@ -71,6 +71,9 @@ class CheckSelection(unittest.TestCase):
             "helpers/cef/src/main.rs",
             "scripts/linux-package.sh",
             "scripts/test-swift.sh",
+            "scripts/engine_updates.py",
+            "scripts/engine_updates.json",
+            ".github/workflows/engine-updates.yml",
         ]:
             with self.subTest(path=path):
                 self.assertEqual(ci.checks([path]), set())
