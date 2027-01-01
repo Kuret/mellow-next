@@ -7,6 +7,7 @@ use mellow_compare::{
     Action, Command, Course, Follow, Gesture, Instruction, Key, Link, Place, Point, Reason, Replay,
     Reply, Typed,
 };
+use std::num::NonZeroU32;
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -91,6 +92,10 @@ pub struct ComparisonStep {
     pub question: Option<String>,
     #[uniffi(default = 0)]
     pub ticket: u32,
+    /// The answer this input follows from. Zero in the leading pane. Give it
+    /// back to [`ComparisonInput::dropped`] if its page is gone by then.
+    #[uniffi(default = 0)]
+    pub answer: u32,
 }
 
 impl From<Instruction> for ComparisonStep {
@@ -105,6 +110,7 @@ impl From<Instruction> for ComparisonStep {
             dy: 0,
             question: None,
             ticket: 0,
+            answer: item.answer.map_or(0, |answer| answer.get()),
         };
         match item.command {
             Command::Inspect(q) => {
@@ -220,6 +226,7 @@ impl ComparisonInput {
             let place = Place {
                 origin: pair.follow.origin(pane),
                 address: pair.follow.place(pane),
+                document: pair.follow.document(pane),
                 ready: pair.ready[pane],
             };
             pair.replay.place(pane, place);
@@ -335,6 +342,20 @@ impl ComparisonInput {
         })
     }
 
+    /// Input for another pane was held back. Its page is no longer there.
+    pub fn dropped(&self, pane: i32, answer: u32) -> ComparisonBatch {
+        self.update(|pair, now| match NonZeroU32::new(answer) {
+            Some(answer) => pair.replay.dropped(now, index(pane), answer),
+            None => Vec::new(),
+        })
+    }
+
+    /// True once after the user pressed a link in this pane. Only then may a
+    /// page open the address that it wants in a new window.
+    pub fn followed_link(&self, pane: i32) -> bool {
+        self.pair.lock().unwrap().replay.followed_link(index(pane))
+    }
+
     /// Where a replacement can join. Never the result of a form.
     pub fn joining(&self) -> Option<String> {
         let pair = self.pair.lock().unwrap();
@@ -354,6 +375,7 @@ impl ComparisonInput {
         submits: bool,
         presses: bool,
         down: bool,
+        text: bool,
     ) -> ComparisonBatch {
         self.update(|pair, now| {
             pair.follow.acted(now);
@@ -364,6 +386,7 @@ impl ComparisonInput {
                     submits,
                     presses,
                     down,
+                    text,
                     local: false,
                 }),
             };
@@ -477,6 +500,11 @@ mod tests {
     use super::*;
     use mellow_compare::{Area, Probe, Sample, Target};
     fn answer(s: &ComparisonStep) -> String {
+        heard(s, 0)
+    }
+
+    /// `beat` counts the keys the page has handled by then.
+    fn heard(s: &ComparisonStep, beat: u32) -> String {
         let q = Probe::parse(s.question.as_deref().unwrap()).unwrap();
         let point = Point::from_ratio(0.8, 0.3).unwrap();
         let at = if q.expected.is_some() { point } else { q.at };
@@ -492,6 +520,8 @@ mod tests {
                     flags: Target::LABELLED,
                     ..Target::default()
                 },
+                page: [1, s.pane as u32],
+                beat,
             }),
         }
         .json()
@@ -545,15 +575,21 @@ mod tests {
     #[test]
     fn a_key_waits_for_the_leading_field_and_a_password_keeps_it() {
         let input = pair();
-        let asked = input.typed(1, 7, false, false, true);
+        let asked = input.typed(1, 7, false, false, true, true);
         let sent = input.answer(1, answer(&asked.steps[0]));
         assert_eq!(
             (sent.steps[0].action, sent.steps[0].ticket),
             (ComparisonAction::Type, 7)
         );
-        let other = input.answer(0, answer(&sent.steps[1]));
-        assert_eq!((other.steps[0].pane, other.steps[0].ticket), (0, 7));
-        let asked = input.typed(1, 8, false, false, true);
+        // The leading page is asked again, now that it had the key.
+        let shared = input.answer(1, heard(&sent.steps[1], 1));
+        let other = input.answer(0, answer(&shared.steps[0]));
+        let step = &other.steps[0];
+        assert_eq!((step.pane, step.ticket), (0, 7));
+        assert_ne!(step.answer, 0);
+        assert!(input.dropped(0, step.answer).steps.is_empty());
+        assert_eq!(input.tick().standings[0], ComparisonStanding::Missed);
+        let asked = input.typed(1, 8, false, false, true, true);
         let secret = answer(&asked.steps[0]).replace("\"flags\":16", "\"flags\":17");
         let kept = input.answer(1, secret);
         assert_eq!(kept.steps.len(), 1);
