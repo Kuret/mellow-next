@@ -73,6 +73,10 @@ this.mellow = class extends ExtensionAPI {
             ? "MELLOW_BLOCKING_LIBRARY"
             : "MELLOW_BLOCKING_DIR";
           let path = Services.env.get(name);
+          // nsLocalFileWin rejects a single forward slash, including in
+          // PathUtils.isAbsolute. Rust paths may contain both separators.
+          if (Services.appinfo.OS === "WINNT")
+            path = path.replaceAll("/", "\\");
           try {
             if (!PathUtils.isAbsolute(path)) throw Error("path");
             if (!library) path = PathUtils.join(path, base + ".rules");

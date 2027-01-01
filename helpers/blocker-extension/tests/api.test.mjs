@@ -77,6 +77,21 @@ function files(OS, library, dir) {
   return { api: new Experiment().getAPI({ extension }).mellow, seen };
 }
 
+test("Windows package paths are native before either Gecko file API sees them", async () => {
+  const { api, seen } = files(
+    "WINNT",
+    "C:\\Mellow\\blocking\\ublock/library.json",
+    "C:/Data\\lists",
+  );
+  const base = "d".repeat(64);
+  await api.read("library");
+  await api.read(base);
+  assert.ok(seen.includes("C:\\Mellow\\blocking\\ublock\\library.json"));
+  assert.ok(seen.includes("C:\\Data\\lists\\" + base + ".rules"));
+  assert.ok(seen.every((path) => !path.includes("/")));
+  await assert.rejects(api.read("../" + base), /digest/);
+});
+
 test("POSIX separators are preserved and relative paths stay forbidden", async () => {
   const { api, seen } = files(
     "Linux",
