@@ -6,6 +6,10 @@ use super::*;
 pub(super) struct Panel {
     destination: Option<Destination>,
     offered: HashMap<ItemRef, Option<String>>,
+    // Matching rows of the opened page, and whether each may be used on the
+    // whole domain. Only these can teach a username.
+    matched: HashMap<ItemRef, bool>,
+    learned: hints::Learned,
     vaults: Vec<String>,
 }
 
@@ -19,7 +23,8 @@ fn refresh(
     let session = binding.current()?;
     let key = session
         .password_hint_key(&binding.space, binding.account)
-        .ok();
+        .ok()
+        .filter(|_| binding.settings.cache != PasswordCache::Off);
     drop(session);
     let mut index = hints::Index::default();
     control.check()?;
@@ -39,7 +44,12 @@ fn refresh(
     // A partial read must not evict still-valid hints. A failure to persist
     // this optional optimization must not discard live matches either.
     if !load.partial && key.is_some() {
-        let bytes = index.encode();
+        let bytes = if binding.settings.cache == PasswordCache::Usernames {
+            let prior = session.password_hints(&binding.space, binding.account);
+            index.encode_named(prior.ok().flatten().as_deref())
+        } else {
+            index.encode()
+        };
         control.check()?;
         let _ = session.save_password_hints_if_current(
             &binding.space,
@@ -62,10 +72,16 @@ impl Panel {
     fn remember(&mut self, page: &Page, cursor: u64, manual: bool) -> Result<(), Error> {
         let dest = self.destination.as_ref().ok_or(Error::Stale)?;
         if cursor == 0 {
-            self.offered.clear()
+            self.offered.clear();
+            self.matched.clear();
         }
         for entry in &page.items {
-            let once = if entry.sites.iter().any(|s| policy::matches(s, dest)) {
+            let mut wide = None;
+            for site in entry.sites.iter().filter(|s| policy::matches(s, dest)) {
+                let anywhere = site.behavior == Behavior::Anywhere && dest.domain.is_some();
+                wide = Some(wide == Some(true) || anywhere);
+            }
+            let once = if wide.is_some() {
                 None
             } else if manual && let Some(origin) = policy::manual_origin(&entry.sites, dest) {
                 Some(origin)
@@ -76,8 +92,25 @@ impl Panel {
                 break;
             }
             self.offered.insert(entry.reference.clone(), once);
+            if let Some(wide) = wide.filter(|_| !manual) {
+                self.matched.insert(entry.reference.clone(), wide);
+            }
         }
         Ok(())
+    }
+
+    /// Keep the usernames shown for this page, in place of older ones. This
+    /// never reads anything itself.
+    fn keep(&self, binding: &Binding, control: &Control) {
+        if binding.settings.cache != PasswordCache::Usernames {
+            return;
+        }
+        let Some(dest) = &self.destination else {
+            return;
+        };
+        rewrite(binding, control, |prior, key| {
+            hints::learn(&prior?, key, dest, &self.learned)
+        });
     }
 
     pub(super) fn run(
@@ -98,6 +131,10 @@ impl Panel {
                 let page = c.matches(&dest, 0)?;
                 self.destination = Some(dest);
                 self.remember(&page, 0, false)?;
+                if self.matched.is_empty() {
+                    // No login is left here, so no name can be shown again.
+                    self.keep(binding, control);
+                }
                 Ok(Reply::Opened { load, page })
             }
             Request::Matches { url, cursor } => {
@@ -115,7 +152,14 @@ impl Panel {
                 if !items.iter().all(|i| self.offered.contains_key(i)) {
                     return Err(Error::Stale);
                 }
-                Ok(Reply::Names(c.names(&items)?))
+                let names = c.names(&items)?;
+                for (item, name) in items.iter().zip(&names) {
+                    if let (Some(&wide), Some(name)) = (self.matched.get(item), name) {
+                        self.learned.add(wide, name);
+                    }
+                }
+                self.keep(binding, control);
+                Ok(Reply::Names(names))
             }
             Request::Get {
                 item,

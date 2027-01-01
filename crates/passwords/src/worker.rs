@@ -2,7 +2,7 @@
 //! an explicit Open. The UI never reads a pipe, even on cancellation.
 use crate::{connector::*, hints, policy};
 use mellow_host::PasswordProcess;
-use mellow_session::{PasswordSettings, Session};
+use mellow_session::{PasswordCache, PasswordSettings, Session};
 use std::{
     collections::HashMap,
     sync::{
@@ -232,7 +232,15 @@ impl Slot {
     }
 }
 
-fn remember_created(binding: &Binding, control: &Control, site: &Destination) {
+/// Hints are an optional optimization. A failed edit changes nothing else.
+fn rewrite(
+    binding: &Binding,
+    control: &Control,
+    edit: impl FnOnce(Option<Vec<u8>>, &[u8; 32]) -> Option<Vec<u8>>,
+) {
+    if binding.settings.cache == PasswordCache::Off {
+        return;
+    }
     let Ok(session) = binding.current() else {
         return;
     };
@@ -242,10 +250,9 @@ fn remember_created(binding: &Binding, control: &Control, site: &Destination) {
     let Ok(prior) = session.password_hints(&binding.space, binding.account) else {
         return;
     };
-    let Some(bytes) = hints::add_exact(prior, &key, site) else {
-        return;
-    };
-    if control.check().is_ok() {
+    if let Some(bytes) = edit(prior, &key)
+        && control.check().is_ok()
+    {
         let _ = session.save_password_hints_if_current(
             &binding.space,
             binding.account,
@@ -253,6 +260,12 @@ fn remember_created(binding: &Binding, control: &Control, site: &Destination) {
             &binding.settings,
         );
     }
+}
+
+fn remember_created(binding: &Binding, control: &Control, site: &Destination) {
+    rewrite(binding, control, |prior, key| {
+        hints::add_exact(prior, key, site)
+    });
 }
 
 fn serve(binding: &Binding, control: &Control, rx: mpsc::Receiver<Task>) {
