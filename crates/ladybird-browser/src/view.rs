@@ -59,7 +59,7 @@ fn private(out: &mut impl io::Write, id: ViewId, event: Event, native: bool) -> 
         } => native && !overflow && document.top_level(),
         Event::Prepared { target, .. } => native && target.document.top_level(),
         Event::Filled { .. } => native,
-        Event::Submitted { .. } | Event::Values { .. } => false,
+        Event::Field(_) | Event::Submitted { .. } | Event::Values { .. } => false,
     };
     ensure!(allowed);
     ProfileReply {

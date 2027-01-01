@@ -43,6 +43,7 @@ enum Request {
 #[serde(deny_unknown_fields)]
 enum Reply {
     Capabilities(Capabilities),
+    Field(FieldBox),
     Forms {
         document: Document,
         revision: u64,
@@ -220,6 +221,7 @@ impl Event {
         ensure!(self.valid(), "Invalid form event.");
         let message = match self {
             Self::Capabilities(c) => Reply::Capabilities(*c),
+            Self::Field(found) => Reply::Field(found.clone()),
             Self::Forms {
                 document,
                 revision,
@@ -264,6 +266,7 @@ impl Event {
     pub fn read(input: &mut impl Read) -> Result<Self> {
         let event = match read(input)? {
             Reply::Capabilities(c) => Self::Capabilities(c),
+            Reply::Field(found) => Self::Field(found),
             Reply::Forms {
                 document,
                 revision,

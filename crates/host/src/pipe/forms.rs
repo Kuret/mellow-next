@@ -260,7 +260,8 @@ impl Route {
                 overflow,
             } if document.generation == generation && document.top_level() => {
                 self.latest = (!overflow).then(|| (document.clone(), *revision, forms.clone()));
-                self.events.retain(|e| !matches!(e, Event::Forms { .. }));
+                self.events
+                    .retain(|e| !matches!(e, Event::Forms { .. } | Event::Field(_)));
                 if self
                     .request
                     .as_ref()
@@ -269,6 +270,17 @@ impl Route {
                     self.request = None;
                     self.events.retain(|e| !matches!(e, Event::Prepared { .. }));
                 }
+            }
+            Event::Field(found)
+                if self.watch_forms
+                    && self.latest.as_ref().is_some_and(|(doc, revision, forms)| {
+                        found.document == *doc
+                            && found.document.generation == generation
+                            && found.revision == *revision
+                            && forms.iter().any(|f| f.focused == Some(found.field))
+                    }) =>
+            {
+                self.events.retain(|e| !matches!(e, Event::Field(_)));
             }
             Event::Submitted { ticket, source }
                 if source.document.generation == generation && source.save_source() =>
@@ -398,8 +410,22 @@ impl State {
                 // to the live document in the adapter. A real commit below
                 // always revokes it, even on a reload of the same URL.
                 let mut route = self.forms.lock().unwrap();
-                if route.watch_forms || !route.watch_submits {
+                if !route.watch_submits {
                     route.invalidate();
+                } else if route.watch_forms {
+                    // A combined background watch can keep a submission,
+                    // but no old form may serve a fill during a navigation.
+                    route.latest = None;
+                    route.request = None;
+                    route.events.retain(|event| {
+                        matches!(
+                            event,
+                            Event::Capabilities(_)
+                                | Event::Submitted { .. }
+                                | Event::Values { .. }
+                                | Event::Refused { .. }
+                        )
+                    });
                 }
             }
             WebEvent::Address {
@@ -590,6 +616,41 @@ mod tests {
             overflow: false,
         });
         target
+    }
+
+    #[test]
+    fn only_a_current_focused_field_can_position_the_button() {
+        let mut route = Route::default();
+        let target = reported(&mut route);
+        route.events.clear();
+        let mut found = mellow_surface::forms::FieldBox {
+            document: target.document,
+            revision: target.revision,
+            field: 1,
+            x: 4,
+            y: 8,
+            width: 120,
+            height: 24,
+            view_width: 800,
+            view_height: 600,
+        };
+        let mut bytes = Vec::new();
+        Event::Field(found.clone()).write(&mut bytes).unwrap();
+        route.receive(Event::read(&mut bytes.as_slice()).unwrap());
+        assert_eq!(route.events.len(), 1);
+        found.x = 7;
+        route.receive(Event::Field(found.clone()));
+        found.field = 2;
+        route.receive(Event::Field(found.clone()));
+        found.field = 1;
+        found.revision += 1;
+        route.receive(Event::Field(found.clone()));
+        found.revision -= 1;
+        found.document.top += 1;
+        route.receive(Event::Field(found));
+        assert!(
+            matches!(route.events.as_slice(), [Event::Field(b)] if b.x == 7 && b.field == 1 && b.revision == target.revision && b.document.top == 4)
+        );
     }
 
     fn fill(target: &Target) -> Command {

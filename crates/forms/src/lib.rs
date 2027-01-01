@@ -200,6 +200,7 @@ pub enum Command {
 
 pub enum Event {
     Capabilities(Capabilities),
+    Field(FieldBox),
     Forms {
         document: Document,
         revision: u64,
@@ -232,6 +233,7 @@ impl Event {
     pub fn valid(&self) -> bool {
         match self {
             Self::Capabilities(_) => true,
+            Self::Field(found) => found.valid(),
             Self::Forms {
                 document,
                 revision,
