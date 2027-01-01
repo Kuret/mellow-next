@@ -271,24 +271,30 @@ def run(
         exact = lane and lane.exact
         if exact:
             filters = exact
-        tests = run_tests(
-            [
-                "wine",
-                r"C:\Mellow\test.exe",
-                *filters,
-                *(["--exact"] if stock_ubo or ubo or exact else []),
-                "--ignored",
-                *([] if exact else ["--nocapture"]),
-                "--test-threads=1",
-                *(part for name in skipped for part in ("--skip", name)),
-            ],
-            cwd=folder,
-            env=env,
-            report=lane.report if lane else None,
-            # 158 of the 172 general tests took 24 minutes on a busy host.
-            timeout=2400 if starts is None else 60 + starts * 45,
-        )
-        check_results(tests, filters if stock_ubo or ubo or exact else [])
+        if lane and lane.wheel_lines:
+            sp.run(["wine", "reg", "add", r"HKCU\Control Panel\Desktop", "/v",
+                    "WheelScrollLines", "/d", str(lane.wheel_lines), "/f"],
+                   env=env, check=True, timeout=60)
+            sp.run(["wineserver", "-w"], env=env, timeout=60, check=True)
+        for _ in range(lane.repeat if lane else 1):
+            tests = run_tests(
+                [
+                    "wine",
+                    r"C:\Mellow\test.exe",
+                    *filters,
+                    *(["--exact"] if stock_ubo or ubo or exact else []),
+                    "--ignored",
+                    *([] if exact else ["--nocapture"]),
+                    "--test-threads=1",
+                    *(part for name in skipped for part in ("--skip", name)),
+                ],
+                cwd=folder,
+                env=env,
+                report=lane.report if lane else None,
+                # 158 of the 172 general tests took 24 minutes on a busy host.
+                timeout=2400 if starts is None else 60 + starts * 45,
+            )
+            check_results(tests, filters if stock_ubo or ubo or exact else [])
     finally:
         if prefix.is_dir():
             sp.run(["wineserver", "-k"], env=env, timeout=10, check=False)
@@ -347,6 +353,8 @@ if __name__ == "__main__":
         help="Replace the ZIP’s Gecko runtime with the local WebRender build.",
     )
     tests.add_argument("--lanes", type=int, choices=[1, 2, 3])
+    parser.add_argument("--wheel-lines", type=int, choices=[1, 3, 6])
+    parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--state", type=Path, default=disk() / f"mellow-wine-{os.getuid()}")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--binary", type=Path)
@@ -355,6 +363,8 @@ if __name__ == "__main__":
     parser.add_argument("--exact", nargs="+", help=argparse.SUPPRESS)
     parser.add_argument("--list-tests", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.repeat < 1 or ((args.repeat > 1 or args.wheel_lines) and not args.filter):
+        parser.error("Use a positive repeat count and select a test with --filter.")
     if args.stock_profile and not args.ubo:
         parser.error("Use --stock-profile with --ubo.")
     starts = args.gecko_starts if args.gecko_starts is not None else args.starts

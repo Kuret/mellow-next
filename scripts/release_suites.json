@@ -326,7 +326,8 @@
       "seconds": 600
     },
     "linux-pace": {
-      "command": "python3 scripts/pace.py --linked",
+      "command": "python3 scripts/pace.py --linked --binary {binary}",
+      "binary": {"test": "web", "features": "windows-ladybird", "release": true},
       "inputs": ["host", "scripts/pace.py", "window"],
       "tier": "nightly",
       "report": "^.+ fps [|] gap p95 ",
@@ -549,12 +550,53 @@
       "profile": "wine-host"
     },
     "windows-sign-in": {
-      "command": "python3 scripts/windows-smoke.py {win} --binary {binary} --filter sign_in::",
+      "command": "python3 scripts/windows-smoke.py {win} --binary {binary} --repeat 20 --filter",
       "inputs": ["wine", "host"],
       "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web"},
       "tier": "nightly",
-      "minimum": 6,
+      "minimum": 20,
+      "profile": "wine-host",
+      "variants": {
+        "windows-sign-in": "browser_queued_sign_in_waits_for_focus",
+        "windows-ambiguous-button": "a_button_that_could_sign_in_or_pay_waits_in_every_engine",
+        "windows-password": "a_password_stays_private_while_it_is_shown_or_hidden_in_a_component"
+      }
+    },
+    "windows-wheel-lines": {
+      "command": "python3 scripts/windows-smoke.py {win} --binary {binary} --x11",
+      "inputs": ["wine", "host", "scripts/x11_test.py"],
+      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web"},
+      "tier": "nightly",
+      "profile": "wine-host",
+      "variants": {
+        "windows-distance-1": "--wheel-lines 1 --filter a_pane_of_a_comparison_moves_the_distance_it_is_told",
+        "windows-distance-3": "--wheel-lines 3 --filter a_pane_of_a_comparison_moves_the_distance_it_is_told",
+        "windows-distance-6": "--wheel-lines 6 --filter a_pane_of_a_comparison_moves_the_distance_it_is_told",
+        "windows-glide-1": "--wheel-lines 1 --filter a_wheel_glides_in_every_pane_and_ends_at_the_same_place",
+        "windows-glide-3": "--wheel-lines 3 --filter a_wheel_glides_in_every_pane_and_ends_at_the_same_place",
+        "windows-glide-6": "--wheel-lines 6 --filter a_wheel_glides_in_every_pane_and_ends_at_the_same_place"
+      }
+    },
+    "windows-pace": {
+      "command": "python3 scripts/pace.py --linked --only text --windows {win} --binary {binary}",
+      "inputs": ["wine", "host", "scripts/pace.py"],
+      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web", "features": "windows-ladybird", "release": true},
+      "tier": "nightly",
+      "report": "^.+ fps [|] gap p95 ",
+      "minimum": 2,
       "profile": "wine-host"
+    },
+    "windows-starts": {
+      "command": "python3 scripts/windows-smoke.py {win} --binary {binary}",
+      "inputs": ["wine", "host"],
+      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "startup"},
+      "tier": "nightly",
+      "profile": "wine-host",
+      "variants": {
+        "windows-chromium-starts": "--starts 20",
+        "windows-gecko-starts": "--gecko-starts 20",
+        "windows-pair-starts": {"args": "--repeat 150 --filter pair_starts", "minimum": 150, "timeout": 7200}
+      }
     },
     "android-unit": {
       "command": "python3 scripts/release_evidence.py android",

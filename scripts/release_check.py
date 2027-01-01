@@ -218,6 +218,8 @@ def build_binary(options, log, gib):
     target = options.get("target")
     cmd = ["cargo", "test", "--locked", "--no-run", "--message-format=json",
            "-p", "mellow-host", "--test", options["test"]]
+    if options.get("release"):
+        cmd += ["--release"]
     if options.get("features"):
         cmd += ["--features", options["features"]]
     env = {}
