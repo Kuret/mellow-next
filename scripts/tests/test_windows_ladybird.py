@@ -12,6 +12,15 @@ from unittest.mock import patch
 alpha = runpy.run_path(str(Path(__file__).resolve().parents[1] / "windows-ladybird.py"))
 
 
+def blocker_result(report, code=0):
+    def run(command, **kwargs):
+        if "blocking" in command:
+            kwargs["stdout"].write(report)
+            kwargs["stderr"].write(b"fixture log")
+        return subprocess.CompletedProcess(command, code)
+    return run
+
+
 class WindowsLadybird(unittest.TestCase):
     def test_window_discovers_the_packaged_helper_without_path_overrides(self):
         data = b"fixture"
@@ -72,6 +81,7 @@ class WindowsLadybird(unittest.TestCase):
             patch.dict(os.environ, MELLOW_LADYBIRD_RUNTIME="untrusted", MELLOW_LADYBIRD_BROWSER="untrusted"),
             patch("sys.argv", ["windows-ladybird.py", "--github-runner"]),
             patch("sys.stdout"),
+            patch("sys.stderr"),
             patch("subprocess.run") as run,
         ):
             root = Path(work)
@@ -80,7 +90,7 @@ class WindowsLadybird(unittest.TestCase):
             browser.write_bytes(data)
             debug = root / "target/windows-ladybird/debug"
             debug.mkdir(parents=True)
-            run.return_value = subprocess.CompletedProcess([], 0, stdout=b"test result: ok. 13 passed; 0 failed")
+            run.side_effect = blocker_result(b"test result: ok. 13 passed; 0 failed")
             with patch.dict(alpha["main"].__globals__, ROOT=root, install=lambda: browser):
                 alpha["main"]()
             (blocking,) = [call for call in run.call_args_list if "blocking" in call.args[0]]
@@ -95,15 +105,18 @@ class WindowsLadybird(unittest.TestCase):
                 self.assertNotIn("MELLOW_LADYBIRD_RUNTIME", call.kwargs["env"])
 
     def test_blocking_rejects_an_incomplete_or_failed_run(self):
-        with patch("sys.stdout"), patch("subprocess.run") as run:
+        with patch("sys.stdout") as output, patch("sys.stderr") as errors, patch("subprocess.run") as run:
             browser = Path("local/bin/ladybird.exe")
-            run.return_value = subprocess.CompletedProcess([], 0, stdout=b"test result: ok. 12 passed; 0 failed")
+            run.side_effect = blocker_result(b"test result: ok. 12 passed; 0 failed")
             with self.assertRaisesRegex(RuntimeError, "13 Ladybird"):
                 alpha["check_blocking"]({}, browser, [])
             self.assertEqual(run.call_args.kwargs["env"]["MELLOW_LADYBIRD_RUNTIME"], str(browser))
-            run.return_value = subprocess.CompletedProcess([], 1, stdout=b"test result: FAILED. 13 passed; 1 failed")
+            failure = b"test result: FAILED. 13 passed; 1 failed"
+            run.side_effect = blocker_result(failure, 1)
             with self.assertRaises(subprocess.CalledProcessError):
                 alpha["check_blocking"]({}, browser, [])
+            output.buffer.write.assert_called_with(failure)
+            errors.buffer.write.assert_called_with(b"fixture log")
 
     def test_stage_only_the_files_used_by_the_packaged_browser(self):
         files = alpha["RUNTIME"]
