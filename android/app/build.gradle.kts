@@ -24,11 +24,24 @@ require(deviceTestKind == null || deviceTests) { "Set mellowDeviceTests to true 
 require(!deviceTests || (!configured && trial == null))
 require(!configured || trial == null) { "Trial builds cannot use the personal release channel." }
 require(!configured || releaseConfig.size == releaseKeys.size) { "Set all four MELLOW_RELEASE variables." }
+// Android refuses an update that doesn't have a higher number. A build for an
+// update channel names its own. Any other build counts the commits before it.
+fun commits(): Int {
+    fun git(vararg arguments: String) = providers.exec {
+        workingDir = repository
+        commandLine("git", *arguments)
+    }.standardOutput.asText.get().trim()
+    if (!repository.resolve(".git").exists() || git("rev-parse", "--is-shallow-repository") == "true") {
+        logger.warn("Without the full Git history this APK has version code 1 and can't update another build.")
+        return 1
+    }
+    return git("rev-list", "--count", "HEAD").toInt()
+}
 val releaseCode = if (configured) {
     val code = releaseConfig.getValue("MELLOW_RELEASE_BUILD").toInt()
     require(code in 1..2_100_000_000) { "Invalid Android version code." }
     code
-} else 1
+} else commits()
 val variant = when {
     trial != null -> "pair"
     configured -> "channel"
