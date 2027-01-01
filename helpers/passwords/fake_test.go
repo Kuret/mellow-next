@@ -248,3 +248,88 @@ func BenchmarkMatch5000(b *testing.B) {
 		c.find(&g.Destination, "", 0)
 	}
 }
+
+type blocked struct {
+	fixture
+	started, release chan struct{}
+}
+
+func (b *blocked) connect(context.Context, string, string) fault {
+	close(b.started)
+	<-b.release // Model an SDK call which ignores its context.
+	return unavailable
+}
+
+func TestEOFDoesNotWaitForSDK(t *testing.T) {
+	b := &blocked{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(b.release)
+	in, writer := io.Pipe()
+	defer writer.Close()
+	reader, out := io.Pipe()
+	defer reader.Close()
+	done := make(chan struct{})
+	go func() { serve(in, out, b); close(done) }()
+	hello := `{"id":1,"op":"hello","data":{"protocol":"MellowNext-Passwords-v1","selector":"fixture","app_version":"1"}}`
+	if _, err := writer.Write(packet(control, hello)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFrame(reader, control); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(packet(control, `{"id":2,"op":"connect","data":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-b.started:
+	case <-time.After(time.Second):
+		t.Fatal("connect did not start")
+	}
+	writer.Close()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("EOF waited for connect")
+	}
+}
+
+func TestRequestIDsAndRoleValidation(t *testing.T) {
+	c, b, g := setup(t)
+	s := session{backend: b, connected: true, lastID: 4, hello: hello{Protocol: protocol}, catalog: *c}
+	for _, op := range []string{"load", "forget", "match", "connect"} {
+		if err := s.handle(t.Context(), command{request: request{ID: 4, Op: op, Data: []byte("{}")}}, io.Discard); err != errWire {
+			t.Fatal("ID replay accepted")
+		}
+	}
+	for _, roles := range [][]string{{}, {"password", "password"}, {"unknown"}, {"otp", "seed"}} {
+		g.Roles = roles
+		if g.valid() {
+			t.Fatal("bad request roles")
+		}
+	}
+	if b.reads != 0 || b.vaultChecks != 1 {
+		t.Fatal("unexpected SDK access")
+	}
+}
+
+func TestSnapshotFeedIsBounded(t *testing.T) {
+	c, b, _ := setup(t)
+	for i := 1; i < 257; i++ {
+		l := b.items[0]
+		l.id = fmt.Sprintf("i%d", i)
+		b.items = append(b.items, l)
+	}
+	var chunks []int
+	err := c.load(t.Context(), b, func(op string, data any) error {
+		if op == "vault" {
+			chunk := data.(vaultChunk)
+			if chunk.More != (len(chunks) == 0) || chunk.Vault.ID != "vault" {
+				t.Fatal("wrong continuation")
+			}
+			chunks = append(chunks, len(chunk.Sites))
+		}
+		return nil
+	})
+	if err != nil || len(chunks) != 2 || chunks[0] != 256 || chunks[1] != 1 {
+		t.Fatal("wrong site feed")
+	}
+}
