@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"strconv"
 	"time"
 )
@@ -71,7 +72,14 @@ func (f *fixture) create(_ context.Context, s saveRequest, password []byte) (str
 		overview: overview{s.Vault, id, s.Title, time.Unix(2, 0), []website{{s.Origin, exact}}, true},
 		version:  1, fields: []field{{"username", "", "Text", s.Username}, {"password", "", "Concealed", string(password)}},
 	})
-	if f.mode == "write-failure" {
+	// Fail only after creation, when retrying could duplicate a login.
+	switch f.mode {
+	case "exit-after-save":
+		os.Exit(42)
+	case "broken-receipt":
+		_ = writeFrame(os.Stdout, control, []byte("{"))
+		os.Exit(43)
+	case "write-failure":
 		return "", unknown
 	}
 	return id, ""

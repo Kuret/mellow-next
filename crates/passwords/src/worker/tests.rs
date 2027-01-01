@@ -164,8 +164,8 @@ fn isolated_worker() {
     let save = Request::Save {
         vault: "vault".into(),
         url: OTHER.into(),
-        title: "New".into(),
-        username: "example".into(),
+        title: "saved-title-canary".into(),
+        username: "saved-user-canary".into(),
         password: policy::generate(None, None).unwrap(),
     };
     assert!(matches!(
@@ -214,4 +214,87 @@ fn isolated_worker() {
     assert!(matches!(worker.try_recv(),Some((s,Err(Error::Stale))) if s==seq));
     assert!(worker.slots.is_empty());
     assert!(!Worker::hint(&session, "", slow, SITE));
+    drop(session);
+    assert!(check_profile(dir.path()) > 0);
+}
+
+fn check_profile(dir: &std::path::Path) -> usize {
+    let mut files = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            files += check_profile(&entry.path());
+        } else if kind.is_file() {
+            let bytes = std::fs::read(entry.path()).unwrap();
+            for marker in [
+                SITE,
+                OTHER,
+                "fixture-user",
+                "fixture-password",
+                "fixture-seed",
+                "saved-user-canary",
+                "saved-secret-canary",
+                "saved-title-canary",
+            ] {
+                let wide: Vec<_> = marker.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                for pattern in [marker.as_bytes(), wide.as_slice()] {
+                    assert!(!bytes.windows(pattern.len()).any(|part| part == pattern));
+                }
+            }
+            files += 1;
+        }
+    }
+    files
+}
+
+#[test]
+#[ignore = "scripts/test-signin.py connector only"]
+fn isolated_worker_save_failures() {
+    fixture().unwrap();
+    for mode in [
+        "write-failure",
+        "exit-after-save",
+        "broken-receipt",
+        "expired",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let session = Arc::new(Session::managed(dir.path(), Arc::new(Memory::default())).unwrap());
+        let id = account(&session, mode);
+        let mut worker = Worker::default();
+        perform(&mut worker, &session, id, open(OTHER)).unwrap();
+        assert!(!Worker::hint(&session, "", id, OTHER));
+        let auth = worker.slots[&id].control.clone();
+        let save = Request::Save {
+            vault: "vault".into(),
+            url: OTHER.into(),
+            title: "saved-title-canary".into(),
+            username: "saved-user-canary".into(),
+            password: Secret::new(b"saved-secret-canary".to_vec()).unwrap(),
+        };
+        let result = if mode == "expired" {
+            let seq = worker.send(session.clone(), "", id, save).unwrap();
+            // The child has answered, but the UI has not yet taken the reply.
+            let limit = Instant::now() + Duration::from_secs(8);
+            while BUSY.load(Ordering::Acquire) {
+                assert!(Instant::now() < limit);
+                thread::sleep(Duration::from_millis(2));
+            }
+            worker.pending.as_mut().unwrap().deadline = Instant::now();
+            let (token, outcome) = worker.try_recv().unwrap();
+            assert_eq!(token, seq);
+            outcome
+        } else {
+            perform(&mut worker, &session, id, save)
+        };
+        assert!(matches!(result, Err(Error::UnknownOutcome)), "{mode}");
+        assert!(worker.try_recv().is_none() && worker.slots.is_empty());
+        assert!(auth.check().is_err());
+        if mode != "expired" {
+            assert!(!Worker::hint(&session, "", id, OTHER));
+        }
+        session.lock().unwrap();
+        drop(session);
+        assert!(check_profile(dir.path()) > 0);
+    }
 }

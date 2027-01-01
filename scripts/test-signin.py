@@ -165,8 +165,10 @@ def sandbox(root, mode, engine, case):
         args.append(case)
     result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=540)
     # Only emit test names and counts. Keep raw helper logs private even on failure.
-    for canary in (b"fixture-user", b"fixture-password", b"fixture-seed"):
-        if canary in result.stdout + result.stderr:
+    for canary in ("fixture-user", "fixture-password", "fixture-seed",
+                   "saved-user-canary", "saved-secret-canary", "saved-title-canary"):
+        if any(canary.encode(encoding) in stream
+               for encoding in ("utf-8", "utf-16le") for stream in (result.stdout, result.stderr)):
             raise SystemExit("Synthetic value in output")
     output = result.stdout.decode(errors="replace")
     for line in output.splitlines():
