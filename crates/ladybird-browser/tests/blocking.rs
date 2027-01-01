@@ -89,7 +89,20 @@ fn answer(mut stream: std::net::TcpStream, port: u16, seen: &Mutex<Vec<String>>)
         // About the time that a nearby server takes to answer.
         thread::sleep(Duration::from_millis(60));
     }
-    let (kind, body) = if path.ends_with(".js") {
+    let (kind, body) = if path == "/worker.js" {
+        let ask = format!("fetch('http://ads.localhost:{port}/data', {{mode:'no-cors'}})");
+        (
+            "text/javascript",
+            format!("{ask}.then(() => postMessage('loaded'), () => postMessage('blocked'))"),
+        )
+    } else if path == "/worker" {
+        (
+            "text/html",
+            "<!doctype html><title>Loading</title><script>new Worker('/worker.js').onmessage = \
+             e => document.title = `worker ${e.data}`</script>"
+                .to_owned(),
+        )
+    } else if path.ends_with(".js") {
         (
             "text/javascript",
             "ran[document.currentScript.id] = true".to_owned(),
@@ -334,6 +347,8 @@ fn the_first_page_is_blocked() -> Result<()> {
     helper.applied(1, 7)?;
     helper.title(1, BLOCKED)?;
     assert_eq!((site.count("ads/ad.js"), site.count("news/own.js")), (0, 1));
+    helper.web(1, W::Load(site.url("news", "/worker")))?;
+    helper.title(1, "worker blocked")?;
     // A rule for a whole host never refuses a page the owner opens there.
     helper.web(1, W::Load(site.url("ads", "/")))?;
     helper.title(1, "ad false, own false, banner none")?;
@@ -400,6 +415,10 @@ fn the_site_switch_works_live_and_covers_new_subdomains() -> Result<()> {
     }
     helper.web(1, W::Reload { fresh: false })?;
     helper.title(1, OPEN)?;
+    // Ladybird does not pass the switch on to workers. The day it does, take
+    // this out of the limits that the shield shows.
+    helper.web(1, W::Load(site.url("news", "/worker")))?;
+    helper.title(1, "worker blocked")?;
     // A subdomain that Ladybird has not seen before, without any reload.
     helper.web(1, W::Load(site.url("shop.news", "/")))?;
     helper.title(1, OPEN)?;
@@ -455,6 +474,8 @@ fn rules_and_switches_change_while_pages_are_open() -> Result<()> {
     helper.applied(1, 3)?;
     helper.web(1, W::Reload { fresh: false })?;
     helper.title(1, OPEN)?;
+    helper.web(1, W::Load(site.url("news", "/worker")))?;
+    helper.title(1, "worker loaded")?;
     helper.open(2, site.url("space", "/"), Some(true))?;
     helper.title(2, BLOCKED)?;
     helper.web(1, W::Load(site.url("plain", "/")))?;

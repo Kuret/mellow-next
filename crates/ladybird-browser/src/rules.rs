@@ -18,6 +18,7 @@ use std::{
 // starts. They are relative to the home that it shares with this helper.
 pub const LISTS: &str = "mellow-lists.txt";
 pub const OVERLAY: &str = "mellow-rules.txt";
+const NOTHING: &[u8] = b"! Nothing is blocked.\n";
 
 /// The browser cannot run with the rules it was given.
 #[derive(Debug)]
@@ -33,6 +34,8 @@ impl std::error::Error for Unusable {}
 
 pub struct Rules {
     update: RulesUpdate,
+    /// The lists and owner rules in the two files now, or none at all.
+    written: Option<(String, String)>,
     /// Changes with every set of files. A page can't guess it.
     pub mark: String,
 }
@@ -84,34 +87,61 @@ fn overlay(rules: &str, mark: &str) -> String {
 impl Rules {
     pub fn new(update: RulesUpdate) -> Result<Self> {
         let mut rules = Self {
-            update,
+            written: None,
             mark: String::new(),
+            update,
         };
-        rules.write(true).map_err(|_| Unusable)?;
+        ensure!(rules.update.valid(), Unusable);
+        // Lists that nobody uses yet must be good as well.
+        let lists = load(&rules.update.base).map_err(|_| Unusable)?;
+        replace(LISTS, NOTHING).map_err(|_| Unusable)?;
+        replace(OVERLAY, NOTHING).map_err(|_| Unusable)?;
+        if rules.enabled() {
+            rules.write(Some(lists)).map_err(|_| Unusable)?;
+        }
         Ok(rules)
     }
 
-    /// Returns whether Ladybird has to read its files again.
-    pub fn replace(&mut self, update: RulesUpdate) -> Result<bool> {
-        let lists = update.base != self.update.base;
-        let changed = lists || update.overlay.rules != self.update.overlay.rules;
-        self.update = update;
-        if changed {
-            self.write(lists).map_err(|_| Unusable)?;
+    pub fn update(&mut self, update: RulesUpdate) -> Result<()> {
+        ensure!(update.valid(), Unusable);
+        if update.base != self.update.base {
+            load(&update.base).map_err(|_| Unusable)?;
         }
-        Ok(changed)
+        self.update = update;
+        Ok(())
     }
 
-    fn write(&mut self, lists: bool) -> Result<()> {
-        ensure!(self.update.valid());
-        if lists {
-            replace(LISTS, &load(&self.update.base)?)?;
+    /// Returns whether Ladybird has to read its files again. It tells only
+    /// its pages that the blocker is off, and not their workers, so without
+    /// a use for rules there must be none.
+    pub fn prepare(&mut self, enabled: bool) -> Result<bool> {
+        let wanted = (&self.update.base, &self.update.overlay.rules);
+        if !enabled {
+            if self.written.take().is_none() {
+                return Ok(false);
+            }
+            replace(LISTS, NOTHING)?;
+            replace(OVERLAY, NOTHING)?;
+            return Ok(true);
+        }
+        let lists = match &self.written {
+            Some((base, rules)) if (base, rules) == wanted => return Ok(false),
+            Some((base, _)) if base == wanted.0 => None,
+            _ => Some(load(wanted.0)?),
+        };
+        self.write(lists)?;
+        Ok(true)
+    }
+
+    fn write(&mut self, lists: Option<Vec<u8>>) -> Result<()> {
+        if let Some(lists) = lists {
+            replace(LISTS, &lists)?;
         }
         self.mark = format!("mellow-{:016x}", RandomState::new().build_hasher().finish());
-        replace(
-            OVERLAY,
-            overlay(&self.update.overlay.rules, &self.mark).as_bytes(),
-        )
+        let rules = self.update.overlay.rules.clone();
+        replace(OVERLAY, overlay(&rules, &self.mark).as_bytes())?;
+        self.written = Some((self.update.base.clone(), rules));
+        Ok(())
     }
 
     pub fn generation(&self) -> u64 {
@@ -207,6 +237,7 @@ mod tests {
                     ..Default::default()
                 },
             },
+            written: None,
             mark: String::new(),
         }
     }

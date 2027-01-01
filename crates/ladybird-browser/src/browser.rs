@@ -595,8 +595,8 @@ impl Browser {
         if update.generation <= self.generation() {
             return Ok(());
         }
-        let reload = self.rules.replace(update)?;
-        self.sync(reload).map_err(|_| Unusable.into())
+        self.rules.update(update)?;
+        self.sync().map_err(|_| Unusable.into())
     }
 
     /// Call before the page is asked for, so that its site is known.
@@ -604,7 +604,7 @@ impl Browser {
         let window = self.windows.get_mut(id).context("closed view")?;
         window.going = rules::host(url);
         window.allowed = window.going.clone().filter(|_| allow);
-        self.sync(false).map_err(|_| Unusable.into())
+        self.sync().map_err(|_| Unusable.into())
     }
 
     pub fn join(&mut self, id: &str, space: Option<bool>) {
@@ -682,8 +682,9 @@ impl Browser {
         Ok(())
     }
 
-    fn sync(&mut self, reload: bool) -> Result<()> {
+    fn sync(&mut self) -> Result<()> {
         let enabled = self.enabled();
+        let reload = self.rules.prepare(enabled)?;
         if !reload && enabled == self.blocking && (!enabled || self.targets(&self.off) == self.off)
         {
             return self.tidy();
@@ -704,7 +705,10 @@ impl Browser {
         let custom_filters = if reload {
             // Ladybird reads the files again for any changed setting, but
             // compiles them only if the whole text is different.
-            let comment = format!("! {}", self.rules.mark);
+            let comment = match enabled {
+                true => format!("! {}", self.rules.mark),
+                false => String::new(),
+            };
             messages.push(format!(
                 "ladybird.sendMessage('setCustomContentBlockerFilters',{})",
                 json!(comment)
