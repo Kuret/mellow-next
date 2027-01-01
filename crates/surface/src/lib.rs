@@ -215,9 +215,13 @@ pub enum Control {
     Close,
 }
 
+/// Host-to-helper JSON line, including routing metadata and the newline.
+/// The smaller MAX_PACKET limit still applies to helper events.
+pub const MAX_COMMAND: usize = MAX_RULES_UPDATE + 1024;
+
 fn write_command(value: &impl Serialize, out: &mut impl Write) -> Result<()> {
     let bytes = serde_json::to_vec(value)?;
-    ensure!(bytes.len() < MAX_PACKET, "Oversized host command.");
+    ensure!(bytes.len() < MAX_COMMAND, "Oversized host command.");
     out.write_all(&bytes)?;
     out.write_all(b"\n")?;
     out.flush()?;
@@ -227,10 +231,10 @@ fn write_command(value: &impl Serialize, out: &mut impl Write) -> Result<()> {
 fn read_command<T: serde::de::DeserializeOwned>(input: &mut impl BufRead) -> Result<T> {
     let mut line = Vec::new();
     (&mut *input)
-        .take(MAX_PACKET as u64 + 1)
+        .take(MAX_COMMAND as u64 + 1)
         .read_until(b'\n', &mut line)?;
     ensure!(
-        line.len() <= MAX_PACKET && line.last() == Some(&b'\n'),
+        line.len() <= MAX_COMMAND && line.last() == Some(&b'\n'),
         "Missing or oversized host command."
     );
     Ok(serde_json::from_slice(&line)?)

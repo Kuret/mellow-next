@@ -10,8 +10,8 @@ pub const RULES_UNUSABLE: i32 = 226;
 pub const RULES_DIR: &str = "MELLOW_BLOCKING_DIR";
 /// Absolute path of library.json. Its checksum is part of the helper.
 pub const LIBRARY: &str = "MELLOW_BLOCKING_LIBRARY";
-/// Leaves room for the envelope within MAX_PACKET.
-pub const MAX_RULES_UPDATE: usize = 90 * 1024;
+/// Maximum serialized update. The command frame has room for its envelope.
+pub const MAX_RULES_UPDATE: usize = 256 * 1024;
 
 /// An immutable base digest and a private in-memory overlay for new documents.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

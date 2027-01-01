@@ -59,7 +59,7 @@ fn rules_use_the_same_validation_on_both_routes() {
     let mut rules = update();
     rules.overlay.rules = "a".repeat(4097);
     assert!(!rules.valid());
-    rules.overlay.rules = ("\"".repeat(4000) + "\n").repeat(12);
+    rules.overlay.rules = ("\u{1}".repeat(4000) + "\n").repeat(12);
     assert!(rules.overlay.rules.len() < 48 * 1024);
     assert!(!rules.valid());
 }
@@ -158,4 +158,36 @@ fn webkit_lists_are_ordered_bounded_unique_digests() {
         rules.lists[0] = invalid;
         assert!(!rules.valid());
     }
+}
+
+#[test]
+fn full_overlay_fits_both_command_routes() {
+    let mut rules = update();
+    rules.lists = (0..32).map(|n| format!("{n:064x}")).collect();
+    rules.overlay.sites = (0..2000)
+        .map(|i| SiteRule {
+            host: format!("news-{i}.regional.example.test"),
+            exact: false,
+            on: true,
+        })
+        .collect();
+    rules.overlay.rules = ("a".repeat(4095) + "\n").repeat(12);
+    let len = serde_json::to_vec(&rules).unwrap().len();
+    assert!(len > MAX_PACKET && len <= MAX_RULES_UPDATE);
+    let standalone = Control::Rules(rules.clone());
+    let mut bytes = Vec::new();
+    standalone.write(&mut bytes).unwrap();
+    assert_eq!(Control::read(&mut bytes.as_slice()).unwrap(), standalone);
+    let profile = ProfileCommand::Rules(rules.clone());
+    bytes.clear();
+    profile.write(&mut bytes).unwrap();
+    assert_eq!(
+        ProfileCommand::read(&mut bytes.as_slice()).unwrap(),
+        profile
+    );
+    for site in &mut rules.overlay.sites {
+        site.host = format!("{}.{}", "s".repeat(63), site.host);
+    }
+    assert!(!rules.valid());
+    assert!(Control::Rules(rules).write(&mut Vec::new()).is_err());
 }
