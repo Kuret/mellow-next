@@ -89,6 +89,12 @@ fn move_folders<'a>(rows: &'a [Row], source: &'a str) -> impl Iterator<Item = &'
     })
 }
 
+/// Only a saved tab that shows its own address can be compared. Preview has
+/// no tab, and a form result or a recovered page has no address to open.
+fn comparable(document: &mellow_desktop::document::Document, address: &str, preview: bool) -> bool {
+    !preview && !document.private_result && !document.detached() && document.url == address
+}
+
 impl Browser {
     fn sound_item(&self, id: &str) -> Entry {
         let muted = self.muted.contains(id);
@@ -147,9 +153,7 @@ impl Browser {
     pub(super) fn comparison_source(&self, id: &str) -> Option<(&Row, &'static str)> {
         let row = self.sidebar.rows.iter().find(|r| r.id == id)?;
         let p = self.pages.get(id)?;
-        if p.document.private_result
-            || p.document.detached()
-            || p.document.url != row.url
+        if !comparable(&p.document, &row.url, self.preview.is_some())
             || p.crashed()
             || p.switching().is_some()
         {
@@ -1912,7 +1916,33 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::choice::Choice;
-    use super::{DropTarget, Entry, Op, Session, Sheet, move_folders, relative_moves, split_items};
+    use super::{
+        DropTarget, Entry, Op, Session, Sheet, comparable, move_folders, relative_moves,
+        split_items,
+    };
+
+    #[test]
+    fn preview_and_pages_without_an_address_of_their_own_never_open_a_comparison() {
+        let address = "https://example.test/";
+        let visit = mellow_session::Visit {
+            id: "tab".into(),
+            url: address.into(),
+            navigation_id: "visit".into(),
+        };
+        use mellow_desktop::document::Document;
+        let tab = || Document::new(visit.clone(), "Example".into());
+        assert!(comparable(&tab(), address, false));
+        // A tab behind an open Preview waits until that is gone.
+        assert!(!comparable(&tab(), address, true));
+        assert!(!comparable(&tab(), "https://example.test/next", false));
+        let mut receipt = tab();
+        receipt.private_result = true;
+        assert!(!comparable(&receipt, address, false));
+        for preview in [true, false] {
+            let page = mellow_address::page(address).unwrap();
+            assert!(!comparable(&Document::preview(page), address, preview));
+        }
+    }
 
     #[test]
     fn enter_never_runs_the_row_that_took_the_place_of_the_highlighted_one() {

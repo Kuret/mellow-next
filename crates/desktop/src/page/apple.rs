@@ -46,6 +46,11 @@ impl Storage {
         }
     }
 
+    /// See [`SiteData::for_comparison`].
+    pub fn for_comparison(&mut self, protected: bool) -> Option<&mut Self> {
+        (!protected && !self.helpers.is_restricted()).then_some(self)
+    }
+
     pub fn in_use(&self) -> bool {
         self.native.is_some() || self.helpers.in_use()
     }
