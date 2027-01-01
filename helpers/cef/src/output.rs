@@ -24,6 +24,7 @@ enum Ready {
     Data(Arc<Output>),
     Prepared(ViewId),
     Closed(ViewId),
+    Refused(ViewId, String),
     Heartbeat,
 }
 
@@ -50,6 +51,13 @@ impl Writer {
                     Ready::Prepared(id) => ProfileReply {
                         id,
                         packet: Some(Packet::Prepared),
+                    },
+                    Ready::Refused(id, url) => ProfileReply {
+                        id,
+                        packet: Some(Packet::Event(WebEvent::Failure {
+                            url,
+                            code: mellow_surface::RULES_UNUSABLE,
+                        })),
                     },
                     Ready::Closed(id) => ProfileReply { id, packet: None },
                     Ready::Data(output) => {
@@ -106,6 +114,12 @@ impl Writer {
 
     pub fn prepared(&self, id: ViewId) {
         let _ = self.send.send(Ready::Prepared(id));
+    }
+
+    // Closing a browser discards its pending paints and events. Queue
+    // this terminal result independently so it survives until Closed.
+    pub fn refused(&self, id: ViewId, url: String) {
+        let _ = self.send.send(Ready::Refused(id, url));
     }
 
     pub fn closed(&self, id: ViewId) {

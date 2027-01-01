@@ -6,6 +6,7 @@ use mellow_surface::Step;
 pub(super) struct View {
     pub state: Arc<State>,
     pub space: Option<std::num::NonZeroU32>,
+    initial_url: String,
     browser: Browser,
     host: BrowserHost,
     seat: input::Seat,
@@ -123,6 +124,7 @@ impl View {
             web && linked.is_none() && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
         Ok(Self {
             space: None,
+            initial_url: page,
             state,
             browser,
             host,
@@ -140,14 +142,12 @@ impl View {
         })
     }
 
-    pub fn refuse_policy(&mut self) {
-        if let Some(frame) = self.browser.main_frame() {
-            self.state.emit(WebEvent::Failure {
-                url: CefString::from(&frame.url()).to_string(),
-                code: mellow_surface::RULES_UNUSABLE,
-            });
-        }
-        self.close();
+    pub fn policy_failure_url(&self) -> String {
+        self.browser
+            .main_frame()
+            .map(|frame| CefString::from(&frame.url()).to_string())
+            .filter(|url| web_url(url))
+            .unwrap_or_else(|| self.initial_url.clone())
     }
 
     pub fn recolor(&mut self) {

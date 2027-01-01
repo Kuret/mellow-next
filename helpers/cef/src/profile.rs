@@ -178,10 +178,13 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
             }
             Ok(ProfileCommand::RulesFor { space, update }) => {
                 let snapshot = gate.update_space(space, update);
-                for view in views.values_mut().filter(|v| v.space == Some(space)) {
+                for (&id, view) in views.iter_mut().filter(|(_, v)| v.space == Some(space)) {
                     match &snapshot {
                         Ok(policy) => view.state.install(policy.clone()),
-                        Err(_) => view.refuse_policy(),
+                        Err(_) => {
+                            writer.refused(id, view.policy_failure_url());
+                            view.close();
+                        }
                     }
                 }
             }
@@ -214,10 +217,7 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
                 }
                 let output = writer.open(Some(id));
                 let Some(policy) = gate.for_view(space) else {
-                    output.event(WebEvent::Failure {
-                        url,
-                        code: mellow_surface::RULES_UNUSABLE,
-                    });
+                    writer.refused(id, url);
                     writer.closed(id);
                     continue;
                 };

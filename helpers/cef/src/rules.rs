@@ -2,7 +2,11 @@
 use super::*;
 use mellow_blocking::{Base, Library, Policy};
 use mellow_surface::{LIBRARY, RULES_DIR, RulesUpdate};
-use std::{collections::BTreeMap, num::NonZeroU32, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU32,
+    path::PathBuf,
+};
 
 #[derive(Debug)]
 pub(super) struct Unusable;
@@ -25,6 +29,7 @@ pub(super) struct Gate {
     library: Option<Arc<Library>>,
     current: Option<Snapshot>,
     spaces: BTreeMap<NonZeroU32, Snapshot>,
+    retired: BTreeSet<NonZeroU32>,
 }
 
 fn location(key: &str) -> Result<PathBuf> {
@@ -60,11 +65,13 @@ impl Gate {
     }
 
     pub fn forget(&mut self, space: NonZeroU32) {
+        self.retired.insert(space);
         self.spaces.remove(&space);
     }
 
     pub fn update_space(&mut self, space: NonZeroU32, update: RulesUpdate) -> Result<Snapshot> {
         self.ready()?;
+        ensure!(!self.retired.contains(&space), Unusable);
         ensure!(
             self.spaces.contains_key(&space) || self.spaces.len() < mellow_surface::MAX_SPACE_KEYS,
             Unusable
@@ -75,7 +82,7 @@ impl Gate {
             return Ok(old.clone());
         }
         // An unsuccessful install must not leave the previous key usable.
-        self.forget(space);
+        self.spaces.remove(&space);
         let snapshot = self.install(update)?;
         self.spaces.insert(space, snapshot.clone());
         Ok(snapshot)

@@ -448,3 +448,72 @@ Promise.allSettled([req('anonymous','omit'),req('credentialed','include'),xhr(fa
     assert!(other.poll()?.is_none());
     Ok(())
 }
+
+fn rejected_key(before_commit: bool) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut site = test_origin::Origin::new()?;
+    let mut browser = Browser::start(
+        Path::new(&env::var("MELLOW_CEF_OSR")?),
+        mellow_surface::WEB_PROTOCOL,
+        dir.path(),
+        "/ads.js$script",
+        "",
+    )?;
+    let file = fs::read_dir(browser._home.path())?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|s| s == "rules"))
+        .unwrap();
+    let space = 53.try_into()?;
+    let mut update = RulesUpdate {
+        generation: 1,
+        base: file.file_stem().unwrap().to_str().unwrap().into(),
+        overlay: Default::default(),
+        lists: vec![],
+    };
+    let url = format!("http://127.0.0.1:{}/pending", site.port()?);
+    browser.send(P::RulesFor {
+        space,
+        update: update.clone(),
+    })?;
+    update.generation += 1;
+    if !before_commit {
+        browser.send(P::DropSpace(space))?;
+        browser.send(P::RulesFor {
+            space,
+            update: update.clone(),
+        })?;
+    }
+    browser.send(P::Open {
+        id: 1.try_into()?,
+        space: Some(space),
+        size: Size::new(480, 360),
+        url: url.clone(),
+        shield: true,
+        filtering: None,
+        linked: false,
+    })?;
+    let _hold = if before_commit {
+        let request = request(&mut site, "/pending")?;
+        update.base = "f".repeat(64);
+        browser.send(P::RulesFor { space, update })?;
+        Some(request)
+    } else {
+        None
+    };
+    browser.wait(|event| matches!(event, E::Failure {url: failed, code: mellow_surface::RULES_UNUSABLE} if *failed == url))?;
+    assert!(site.poll()?.is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires stock CEF"]
+fn a_failed_install_reports_the_uncommitted_address() -> Result<()> {
+    rejected_key(true)
+}
+
+#[test]
+#[ignore = "requires stock CEF"]
+fn a_late_rules_update_cannot_reopen_a_retired_key() -> Result<()> {
+    rejected_key(false)
+}
