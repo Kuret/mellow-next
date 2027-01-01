@@ -67,7 +67,7 @@ struct State {
 }
 
 pub struct Gate {
-    lists: Lists,
+    lists: Rc<Lists>,
     folder: PathBuf,
     library: PathBuf,
     home: PathBuf,

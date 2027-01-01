@@ -361,6 +361,53 @@ impl Helper {
         }
     }
 
+    /// The proportional and private memory of the helper and its children.
+    pub fn memory(&self) -> String {
+        let (mut waiting, mut shared, mut private, mut own) = (vec![self.child.id()], 0, 0, 0);
+        while let Some(pid) = waiting.pop() {
+            let path = format!("/proc/{pid}/task/{pid}/children");
+            let children = fs::read_to_string(path).unwrap_or_default();
+            waiting.extend(
+                children
+                    .split_whitespace()
+                    .filter_map(|p| p.parse::<u32>().ok()),
+            );
+            let usage = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).unwrap_or_default();
+            for line in usage.lines() {
+                let mut words = line.split_whitespace();
+                let (name, size) = (words.next().unwrap_or_default(), words.next());
+                let size: u64 = size.and_then(|n| n.parse().ok()).unwrap_or_default();
+                match name {
+                    "Pss:" => shared += size,
+                    "Private_Clean:" | "Private_Dirty:" => private += size,
+                    _ => continue,
+                }
+                if name == "Private_Dirty:" && pid == self.child.id() {
+                    own = size;
+                }
+            }
+        }
+        let status = fs::read_to_string(format!("/proc/{}/status", self.child.id()));
+        let peak = status
+            .unwrap_or_default()
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("VmHWM:")?
+                    .split_whitespace()
+                    .next()?
+                    .parse()
+                    .ok()
+            })
+            .unwrap_or(0u64);
+        format!(
+            "{} MB proportional, {} MB private, {} MB dirty in the helper itself, {} MB at its peak",
+            shared / 1024,
+            private / 1024,
+            own / 1024,
+            peak / 1024
+        )
+    }
+
     pub fn shutdown(&mut self) -> Result<ExitStatus> {
         self.send(ProfileCommand::Shutdown)?;
         self.input.take();

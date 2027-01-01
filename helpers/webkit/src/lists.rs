@@ -54,7 +54,7 @@ fn remember(mut sets: Vec<Names>, new: &[String]) -> (Vec<Names>, Names) {
 impl Lists {
     /// `source` is the folder the list manager publishes to. The compiled
     /// copies go next to it, in a folder for this exact WebKit version.
-    pub fn open(source: &Path, version: &str) -> Result<Self> {
+    pub fn open(source: &Path, version: &str) -> Result<Rc<Self>> {
         let source = source.canonicalize()?;
         let all = source
             .parent()
@@ -75,11 +75,11 @@ impl Lists {
                 let _ = fs::remove_dir_all(entry.path());
             }
         }
-        Ok(Self {
+        Ok(Rc::new(Self {
             source,
             native: store(&root)?,
             root,
-        })
+        }))
     }
 
     fn complete(&self) -> Vec<Names> {
@@ -113,9 +113,35 @@ impl Lists {
         None
     }
 
-    /// WebKit compiles on its own thread. One helper at a time does this
+    async fn build(self: Rc<Self>, name: String) -> Result<()> {
+        ensure!(digest(&name), "Invalid list name.");
+        if self.native.load_future(&name).await.is_ok() {
+            return Ok(());
+        }
+        let path = self.source.join(format!("{name}.json"));
+        let expected = name.clone();
+        let data = gio::spawn_blocking(move || -> Result<Vec<u8>> {
+            ensure!(path.symlink_metadata()?.is_file(), "Invalid list file.");
+            let data = fs::read(path)?;
+            ensure!(
+                format!("{:x}", Sha256::digest(&data)) == expected,
+                "A list does not match its checksum."
+            );
+            Ok(data)
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("The list reader stopped."))??;
+        // A store compiles one list at a time. A separate one for each list
+        // halves the wait of a first start and writes to the same folder.
+        store(&self.root)?
+            .save_future(&name, &glib::Bytes::from_owned(data))
+            .await?;
+        Ok(())
+    }
+
+    /// WebKit compiles away from the main thread. One helper at a time does this
     /// work, and the others then find the result.
-    pub async fn compile(&self, names: &[String]) -> Result<Set> {
+    pub async fn compile(self: &Rc<Self>, names: &[String]) -> Result<Set> {
         let path = self.root.join("lock");
         let _lock = gio::spawn_blocking(move || {
             let file = File::create(path)?;
@@ -123,27 +149,13 @@ impl Lists {
         })
         .await
         .map_err(|_| anyhow::anyhow!("The list lock stopped."))??;
-        for name in names {
-            ensure!(digest(name), "Invalid list name.");
-            if self.native.load_future(name).await.is_ok() {
-                continue;
-            }
-            let path = self.source.join(format!("{name}.json"));
-            let expected = name.clone();
-            let data = gio::spawn_blocking(move || -> Result<Vec<u8>> {
-                ensure!(path.symlink_metadata()?.is_file(), "Invalid list file.");
-                let data = fs::read(path)?;
-                ensure!(
-                    format!("{:x}", Sha256::digest(&data)) == expected,
-                    "A list does not match its checksum."
-                );
-                Ok(data)
-            })
-            .await
-            .map_err(|_| anyhow::anyhow!("The list reader stopped."))??;
-            self.native
-                .save_future(name, &glib::Bytes::from_owned(data))
-                .await?;
+        let jobs: Vec<_> = names
+            .iter()
+            .map(|name| glib::spawn_future_local(self.clone().build(name.clone())))
+            .collect();
+        for job in jobs {
+            job.await
+                .map_err(|_| anyhow::anyhow!("A list compile stopped."))??;
         }
         let set = self.load(names).await.context("A list is missing.")?;
         let (sets, unused) = remember(self.complete(), names);

@@ -427,41 +427,53 @@ fn the_largest_update_arrives_whole() -> Result<()> {
 
 /// Every list of the real conversion must pass WebKit's own compiler. The
 /// printed time is what a first start without compiled lists would wait.
+/// Set MELLOW_TEST_LISTS to a folder of .txt files to measure another choice.
 #[test]
 #[ignore = "Requires the WebKitGTK runtime"]
 fn webkit_accepts_all_of_the_real_lists() -> Result<()> {
     use std::io::Read;
-    let read = |name: &str| -> Result<String> {
-        let mut text = String::new();
-        let path = format!("../../crates/blocking/data/{name}.txt.gz");
-        flate2::read::GzDecoder::new(fs::File::open(path)?).read_to_string(&mut text)?;
-        Ok(text)
-    };
-    let (ads, privacy) = (read("easylist")?, read("easyprivacy")?);
+    let mut lists = Vec::new();
+    if let Some(folder) = std::env::var_os("MELLOW_TEST_LISTS") {
+        for entry in fs::read_dir(folder)? {
+            lists.push(fs::read_to_string(entry?.path())?);
+        }
+    } else {
+        for name in ["easylist", "easyprivacy"] {
+            let path = format!("../../crates/blocking/data/{name}.txt.gz");
+            let mut text = String::new();
+            flate2::read::GzDecoder::new(fs::File::open(path)?).read_to_string(&mut text)?;
+            lists.push(text);
+        }
+    }
+    lists.extend([ADS.into(), UNBREAK.into()]);
+    let sources: Vec<_> = lists.iter().map(|text| source("list", text)).collect();
     let site = Site::new(SITE)?;
     let published = Published::new()?;
-    let update = published.add(
-        1,
-        &[
-            source("easylist", &ads),
-            source("easyprivacy", &privacy),
-            source("test", ADS),
-            source("unbreak", UNBREAK),
-        ],
-    )?;
+    let small = published.add(1, &[source("ads", ADS), source("unbreak", UNBREAK)])?;
+    let update = published.add(1, &sources)?;
     ensure!(update.lists.len() > 1, "These lists should be split.");
-    for (name, page) in [("first", "page/"), ("second", "page/two")] {
+    for (name, rules, page) in [
+        ("first", &update, "page/"),
+        ("later", &update, "page/two"),
+        ("small", &small, "page/three"),
+    ] {
+        // No older set may hide the wait.
+        if name == "first" {
+            assert!(!published.rules().with_file_name("webkit").exists());
+        }
         let start = Instant::now();
         let mut helper = Helper::start(&published)?;
-        helper.rules(&update)?;
+        helper.rules(rules)?;
         helper.open(1, site.url(page), None)?;
         helper.applied(1, 1)?;
-        eprintln!(
-            "{} lists, {name} start: {:?}",
-            update.lists.len(),
-            start.elapsed()
-        );
+        let ready = start.elapsed();
         helper.title(1, "ran fnn")?;
+        helper.pump(Duration::from_secs(1))?;
+        eprintln!(
+            "{name} start: {} lists, ready after {ready:?}, {}",
+            rules.lists.len(),
+            helper.memory()
+        );
     }
     Ok(())
 }
