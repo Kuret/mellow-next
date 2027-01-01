@@ -7032,6 +7032,8 @@ def exercise_tools(root, mixed, *, webkit=False):
                 root / f"db-{i}",
                 "--profile",
                 db / f"peer-{i}.mellow.json",
+                # This suite targets the optional native DevTools window.
+                env=dict(os.environ, MELLOW_CHROMIUM_TOOLS="window"),
             )
 
         def ready():

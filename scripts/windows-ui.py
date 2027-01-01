@@ -380,6 +380,9 @@ def check_window(options, start, env, root):
     scale = options.scale
     profile = [] if options.registration else ["--data", DATA]
     log = root / "peer-1"
+    if options.tools:
+        # The window focus and Alt+F4 checks require a separate window.
+        env["MELLOW_CHROMIUM_TOOLS"] = "window"
     if options.sound:
         env["PULSE_SERVER"] = "unix:/run/sound/pulse/native"
     if options.saved_setting or options.graphics:
