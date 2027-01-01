@@ -1,3 +1,5 @@
+mod hints;
+pub use hints::PasswordHintKeys;
 mod protection;
 
 use anyhow::{Result, anyhow, ensure};
@@ -85,20 +87,24 @@ impl Key {
     }
 
     pub(crate) fn seal(&self, context: impl Serialize, value: &impl Serialize) -> Result<String> {
+        let plaintext = Zeroizing::new(serde_json::to_vec(value)?);
+        Ok(URL_SAFE_NO_PAD.encode(self.seal_bytes(context, &plaintext)?))
+    }
+
+    fn seal_bytes(&self, context: impl Serialize, plaintext: &[u8]) -> Result<Vec<u8>> {
         let cipher = XChaCha20Poly1305::new((&self.0).into());
         let mut nonce = [0u8; 24];
         OsRng.fill_bytes(&mut nonce);
-        let plaintext = Zeroizing::new(serde_json::to_vec(value)?);
         let encrypted = cipher
             .encrypt(
                 XNonce::from_slice(&nonce),
                 Payload {
-                    msg: &plaintext,
+                    msg: plaintext,
                     aad: &serde_json::to_vec(&context)?,
                 },
             )
             .map_err(|_| anyhow!("Could not seal record."))?;
-        Ok(URL_SAFE_NO_PAD.encode([nonce.as_slice(), &encrypted].concat()))
+        Ok([nonce.as_slice(), &encrypted].concat())
     }
 
     pub(crate) fn open<T: DeserializeOwned>(
@@ -116,20 +122,22 @@ impl Key {
         read: impl FnOnce(&[u8]) -> Result<T>,
     ) -> Result<T> {
         let bytes = URL_SAFE_NO_PAD.decode(raw)?;
+        let plaintext = Zeroizing::new(self.open_bytes(context, &bytes)?);
+        read(&plaintext)
+    }
+
+    fn open_bytes(&self, context: impl Serialize, bytes: &[u8]) -> Result<Vec<u8>> {
         ensure!(bytes.len() >= 40, "Truncated record.");
         let (nonce, ciphertext) = bytes.split_at(24);
-        let plaintext = Zeroizing::new(
-            XChaCha20Poly1305::new((&self.0).into())
-                .decrypt(
-                    XNonce::from_slice(nonce),
-                    Payload {
-                        msg: ciphertext,
-                        aad: &serde_json::to_vec(&context)?,
-                    },
-                )
-                .map_err(|_| anyhow!("Record authentication failed."))?,
-        );
-        read(&plaintext)
+        XChaCha20Poly1305::new((&self.0).into())
+            .decrypt(
+                XNonce::from_slice(nonce),
+                Payload {
+                    msg: ciphertext,
+                    aad: &serde_json::to_vec(&context)?,
+                },
+            )
+            .map_err(|_| anyhow!("Record authentication failed."))
     }
 }
 #[cfg(test)]

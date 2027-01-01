@@ -51,6 +51,27 @@ struct Unlocked {
     visits: visits::Index,
 }
 
+impl crate::Client {
+    pub fn password_hint_keys(
+        &self,
+        device: &Key,
+        space: Id,
+        account: Id,
+        selector: Id,
+        access: Id,
+    ) -> Result<crate::PasswordHintKeys> {
+        let db = self
+            .shared
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Storage unavailable."))?;
+        let records = db.records()?;
+        records
+            .key
+            .password_hint_keys(device, records.binding, space, account, selector, access)
+    }
+}
+
 impl Base {
     fn seal(&self, key: &Key, binding: Binding, seq: Seq) -> Result<String> {
         let context = ("base", VERSION, binding, seq);

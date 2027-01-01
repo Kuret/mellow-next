@@ -8,7 +8,7 @@ pub mod recovery;
 mod replica;
 #[cfg(all(feature = "restore", target_os = "linux"))]
 pub mod restore;
-pub use crypto::Key;
+pub use crypto::{Key, PasswordHintKeys};
 pub use needs::NeedsUpdate;
 pub use replica::{Binding, LostEdit, Replica};
 mod client;
