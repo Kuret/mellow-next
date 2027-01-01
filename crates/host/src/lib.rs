@@ -552,8 +552,7 @@ pub fn capabilities(engine: Engine) -> mellow_surface::Capabilities {
     use mellow_surface::{Capabilities, SiteScope};
     Capabilities {
         network: true,
-        websockets: matches!(engine, Gecko | Ladybird)
-            || (engine == WebKit && cfg!(target_os = "linux")),
+        websockets: matches!(engine, Gecko) || (engine == WebKit && cfg!(target_os = "linux")),
         redirects: engine != WebKit,
         removeparam: engine != WebKit,
         cosmetic: true,
