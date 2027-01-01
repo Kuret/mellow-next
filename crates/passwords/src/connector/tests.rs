@@ -131,3 +131,95 @@ fn unknown_write_outcome_is_never_retried() {
         );
     }
 }
+
+#[test]
+fn go_transcript() {
+    use std::{
+        io::Write,
+        sync::{Arc, Mutex},
+    };
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+    impl Write for Capture {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let lines = include_str!("../../../../helpers/passwords/testdata/contracts.jsonl");
+    let mut replies = Vec::new();
+    let mut requests = Vec::new();
+    let mut id = 0;
+    let mut sending = false;
+    for line in lines.lines() {
+        let json: serde_json::Value = serde_json::from_str(line).unwrap();
+        let data = if let Some(value) = json.as_str() {
+            frame(1, value.as_bytes())
+        } else {
+            let next = json["id"].as_u64().unwrap();
+            sending = next != id;
+            id = next;
+            frame(0, line.as_bytes())
+        };
+        if sending {
+            requests.push(json)
+        } else {
+            replies.extend(data)
+        }
+    }
+
+    let sent = Capture::default();
+    let mut c = Client::new(Cursor::new(replies), sent.clone());
+    c.hello("fixture", "1").unwrap();
+    c.connect().unwrap();
+    let mut count = 0;
+    c.load(|_, sites| count += sites.len()).unwrap();
+    assert_eq!(count, 1);
+    let p = c.matches(&dest(), 0).unwrap();
+    assert_eq!(p, c.search("fixture", 0).unwrap());
+    let r = &p.items[0].reference;
+    assert!(c.names(std::slice::from_ref(r)).unwrap()[0].is_some());
+    let values = c
+        .get(
+            r,
+            &dest(),
+            &[Role::Username, Role::Password, Role::Otp],
+            None,
+        )
+        .unwrap();
+    assert_eq!(values.len(), 3);
+    c.save(
+        "vault",
+        &dest().origin,
+        "Saved",
+        "fixture-user",
+        &values[1].1,
+    )
+    .unwrap();
+    c.dismiss().unwrap();
+    assert!(matches!(
+        c.get(r, &dest(), &[Role::Password], None),
+        Err(Error::Stale)
+    ));
+    c.forget().unwrap();
+
+    let bytes = sent.0.lock().unwrap();
+    let mut input = &bytes[..];
+    for expected in requests {
+        let n = u32::from_le_bytes(input[..4].try_into().unwrap()) as usize;
+        let (body, rest) = input[4..].split_at(n);
+        if body[0] == 1 {
+            assert!(body[1..] == *expected.as_str().unwrap().as_bytes());
+        } else {
+            assert_eq!(body[0], 0);
+            let actual: serde_json::Value = serde_json::from_slice(&body[1..]).unwrap();
+            assert!(actual == expected);
+        }
+        input = rest;
+    }
+    assert!(input.is_empty());
+}
