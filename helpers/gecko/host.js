@@ -60,6 +60,7 @@ const web = (value) => {
   }
 };
 let closed = false;
+let discardCommands;
 function logFailure(error) {
   if (
     error &&
@@ -75,6 +76,7 @@ function quit(error) {
   if (closed) return;
   logFailure(error);
   closed = true;
+  discardCommands?.();
   if (attached) {
     attached.quit();
     return;
@@ -756,24 +758,36 @@ function startView(blocker, owners) {
 
 function listenForCommands(control) {
   const maxCommand = 257 * 1024; // mellow_surface::MAX_COMMAND, including newline
-  let pending = "";
+  let pending = "", length = 0, frame;
   function receive(data) {
-    pending += decode.decode(data, { stream: true });
-    let end;
-    while ((end = pending.indexOf("\n")) !== -1) {
-      if (end >= maxCommand || encode.encode(pending.slice(0, end)).length >= maxCommand)
-        throw new Error("Command too large.");
-      const message = pending.slice(0, end);
-      pending = pending.slice(end + 1);
-      const data = JSON.parse(message);
-      // Applies to the whole process, whether it has one view or many.
-      if (data.ColorScheme !== undefined) applyColorScheme(data.ColorScheme);
-      else control(data);
-      if (closed) return;
+    const bytes = new Uint8Array(data);
+    try {
+      let start = 0;
+      while (!closed && start < bytes.length) {
+        if (frame || (!length && bytes[start] === 0x4d)) {
+          frame ??= formPacket(control);
+          start += frame.read(bytes.subarray(start));
+          if (frame.done) frame = null;
+          continue;
+        }
+        const end = bytes.indexOf(10, start);
+        const segment = bytes.subarray(start, end < 0 ? bytes.length : end);
+        length += segment.length;
+        if (length >= maxCommand) throw new Error("Command too large.");
+        pending += decode.decode(segment, { stream: end < 0 });
+        if (end < 0) return;
+        length = 0;
+        const message = JSON.parse(pending);
+        pending = "";
+        start = end + 1;
+        if (message.ColorScheme !== undefined) applyColorScheme(message.ColorScheme);
+        else control(message);
+      }
+    } finally {
+      bytes.fill(0);
     }
-    if (pending.length >= maxCommand)
-      throw new Error("Missing command boundary.");
   }
+  discardCommands = () => frame?.clear();
   socket.ondata = (event) => {
     try {
       receive(event.data);
@@ -781,16 +795,23 @@ function listenForCommands(control) {
       quit(error);
     }
   };
-  for (const data of deferred.splice(0)) receive(data);
+  try {
+    for (const data of deferred) receive(data);
+  } finally {
+    for (const data of deferred.splice(0)) new Uint8Array(data).fill(0);
+  }
 }
 
 // Wait for both the extension and its network filters before issuing the
 // first web request. The host can terminate an unresponsive startup.
 const deferred = [];
 let queuedBytes = 0;
+discardCommands = () => {
+  for (const data of deferred.splice(0)) new Uint8Array(data).fill(0);
+};
 socket.ondata = (event) => {
   queuedBytes += event.data.byteLength;
+  deferred.push(event.data);
   if (queuedBytes > (manager ? 1024 * 1024 : 512 * 1024))
     return quit(new Error("Browser startup queue is full."));
-  deferred.push(event.data);
 };

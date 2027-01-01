@@ -61,6 +61,7 @@ SCRIPTS = (
     "scheme.js",
     "tools.js",
     "profile.js",
+    "forms.js",
     "host.js",
 )
 POLICIES = {
