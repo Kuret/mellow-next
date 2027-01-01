@@ -170,12 +170,24 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
             }
         });
         match pump.wait(&commands, turn) {
-            Ok(ProfileCommand::RulesFor { .. } | ProfileCommand::DropSpace(_)) => {
-                return Err(rules::Unusable.into());
+            Ok(ProfileCommand::DropSpace(space)) => {
+                gate.forget(space);
+                for view in views.values_mut().filter(|v| v.space == Some(space)) {
+                    view.close();
+                }
+            }
+            Ok(ProfileCommand::RulesFor { space, update }) => {
+                let snapshot = gate.update_space(space, update);
+                for view in views.values_mut().filter(|v| v.space == Some(space)) {
+                    match &snapshot {
+                        Ok(policy) => view.state.install(policy.clone()),
+                        Err(_) => view.refuse_policy(),
+                    }
+                }
             }
             Ok(ProfileCommand::Rules(update)) => {
                 let snapshot = gate.update(update)?;
-                for view in views.values() {
+                for view in views.values().filter(|v| v.space.is_none()) {
                     view.state.install(snapshot.clone());
                 }
             }
@@ -183,9 +195,8 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
                 gate.ready()?;
                 writer.prepared(id)
             }
-            Ok(ProfileCommand::Open { space: Some(_), .. }) => return Err(rules::Unusable.into()),
             Ok(ProfileCommand::Open {
-                space: None,
+                space,
                 id,
                 size,
                 url,
@@ -202,6 +213,14 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
                     continue;
                 }
                 let output = writer.open(Some(id));
+                let Some(policy) = gate.for_view(space) else {
+                    output.event(WebEvent::Failure {
+                        url,
+                        code: mellow_surface::RULES_UNUSABLE,
+                    });
+                    writer.closed(id);
+                    continue;
+                };
                 match view::View::new(
                     size,
                     url,
@@ -210,9 +229,10 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
                     filtering.unwrap_or(true),
                     Some(&mut profile),
                     linked,
-                    Some(gate.ready()?),
+                    Some(policy),
                 ) {
-                    Ok(view) => {
+                    Ok(mut view) => {
+                        view.space = space;
                         views.insert(id, view);
                     }
                     Err(_) => {

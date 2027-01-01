@@ -2,7 +2,7 @@
 use super::*;
 use mellow_blocking::{Base, Library, Policy};
 use mellow_surface::{LIBRARY, RULES_DIR, RulesUpdate};
-use std::path::PathBuf;
+use std::{collections::BTreeMap, num::NonZeroU32, path::PathBuf};
 
 #[derive(Debug)]
 pub(super) struct Unusable;
@@ -24,6 +24,7 @@ pub(super) struct Gate {
     base: Option<(String, Arc<Base>)>,
     library: Option<Arc<Library>>,
     current: Option<Snapshot>,
+    spaces: BTreeMap<NonZeroU32, Snapshot>,
 }
 
 fn location(key: &str) -> Result<PathBuf> {
@@ -51,12 +52,46 @@ impl Gate {
         self.current.clone().context(Unusable)
     }
 
+    pub fn for_view(&self, space: Option<NonZeroU32>) -> Option<Snapshot> {
+        match space {
+            None => self.current.clone(),
+            Some(key) => self.spaces.get(&key).cloned(),
+        }
+    }
+
+    pub fn forget(&mut self, space: NonZeroU32) {
+        self.spaces.remove(&space);
+    }
+
+    pub fn update_space(&mut self, space: NonZeroU32, update: RulesUpdate) -> Result<Snapshot> {
+        self.ready()?;
+        ensure!(
+            self.spaces.contains_key(&space) || self.spaces.len() < mellow_surface::MAX_SPACE_KEYS,
+            Unusable
+        );
+        if let Some(old) = self.spaces.get(&space)
+            && update.generation <= old.generation
+        {
+            return Ok(old.clone());
+        }
+        // An unsuccessful install must not leave the previous key usable.
+        self.forget(space);
+        let snapshot = self.install(update)?;
+        self.spaces.insert(space, snapshot.clone());
+        Ok(snapshot)
+    }
+
     pub fn update(&mut self, update: RulesUpdate) -> Result<Snapshot> {
+        if let Some(old) = &self.current
+            && update.generation <= old.generation
+        {
+            return Ok(old.clone());
+        }
         let metrics = env::var_os("MELLOW_RULES_TIMING").is_some();
         #[cfg(target_os = "linux")]
         let before = metrics.then(private_kib);
         let start = Instant::now();
-        let result = self.install(update).map_err(|_| Unusable.into());
+        let result = self.install(update);
         if metrics {
             eprintln!("rules gate {} us", start.elapsed().as_micros());
             #[cfg(target_os = "linux")]
@@ -64,16 +99,13 @@ impl Gate {
                 eprintln!("rules private {} KiB", private_kib() - before);
             }
         }
-        result
+        let snapshot = result.map_err(|_| Unusable)?;
+        self.current = Some(snapshot.clone());
+        Ok(snapshot)
     }
 
     fn install(&mut self, update: RulesUpdate) -> Result<Snapshot> {
         ensure!(update.valid(), Unusable);
-        if let Some(old) = &self.current
-            && update.generation <= old.generation
-        {
-            return Ok(old.clone());
-        }
         let base = match &self.base {
             Some((hash, base)) if hash == &update.base => base.clone(),
             _ => load(&update.base)?,
@@ -83,14 +115,19 @@ impl Gate {
             None => Library::open(&std::fs::read(location(LIBRARY)?)?)?,
         };
         let policy = Policy::new(base.clone(), library.clone(), &update.overlay)?;
-        ensure!(policy.self_check(), Unusable);
+        if !self
+            .base
+            .as_ref()
+            .is_some_and(|(_, old)| Arc::ptr_eq(old, &base))
+        {
+            ensure!(policy.self_check(), Unusable);
+        }
         let snapshot = Snapshot {
             generation: update.generation,
             policy,
         };
         self.base = Some((update.base, base));
         self.library = Some(library);
-        self.current = Some(snapshot.clone());
         Ok(snapshot)
     }
 }
