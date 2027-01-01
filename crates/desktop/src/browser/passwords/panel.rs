@@ -228,7 +228,11 @@ impl Browser {
                             op(Action::Matches),
                         ));
                     }
-                    rows.push(Entry::new("search", "Choose a login…", op(Action::Search)).gap());
+                }
+                // Searching never waits for an account. It keeps its place in
+                // the highlight while rows and other actions arrive around it.
+                rows.push(Entry::new("search", "Choose a login…", op(Action::Search)).gap());
+                if !list.busy() {
                     if view.mode == Mode::Login && view.target(Mode::Code).is_some() {
                         rows.push(Entry::new(
                             "key-round",

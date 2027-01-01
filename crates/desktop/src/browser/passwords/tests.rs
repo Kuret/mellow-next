@@ -1207,6 +1207,35 @@ fn a_busy_helper_saves_nothing_and_says_why() {
 }
 
 #[test]
+fn a_search_started_while_an_account_connects_reads_only_the_search() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.confirm();
+    app.edit(|this, _, _| {
+        // The account has a login for this site that the search doesn’t ask for.
+        this.passwords.worker.matched = true;
+        this.passwords.worker.hold = true;
+    });
+    app.keys("ctrl-shift-p");
+    app.act(Action::Search);
+    app.view().simulate_input("Example");
+    app.keys("enter");
+    app.edit(|this, _, _| {
+        let list = &this.passwords.panel.as_ref().unwrap().list;
+        assert!(list.busy() && list.rows.is_empty() && list.query.is_some());
+        assert_eq!(this.passwords.worker.calls, ["open"]);
+        this.passwords.worker.hold = false;
+    });
+    app.settle();
+    app.edit(|this, _, _| {
+        assert_eq!(this.passwords.worker.calls, ["open", "search", "name"]);
+        let list = &this.passwords.panel.as_ref().unwrap().list;
+        assert!(list.complete() && list.rows.len() == 1);
+        assert_eq!(list.rows[0].once.as_deref(), Some(OTHER));
+    });
+}
+
+#[test]
 fn a_search_drops_the_page_in_flight_and_keeps_waiting_accounts_in_line() {
     let (first, second) = (Id::from_u128(1), Id::from_u128(2));
     let dest = policy::destination(ORIGIN).unwrap();
