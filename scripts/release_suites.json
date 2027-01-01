@@ -683,6 +683,38 @@
       "command": "python3 scripts/linux-options-smoke.py",
       "inputs": ["window", "scripts/linux-options-smoke.py", "scripts/browser-smoke.py"],
       "report": "^Restoring the runtime kept the original sign-in[.]"
+    },
+    "blocker-core-replay": {
+      "command": "cargo test --locked --release -p mellow-probe --test core_replay -- --include-ignored",
+      "inputs": ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "vendor/rustc-hash/*", "crates/address/*", "crates/blocking/*", "crates/probe/*", "crates/host/tests/corpus/*", "resources/lists/*", "resources/ublock/*"],
+      "tier": "change",
+      "parallel": true,
+      "memory": 5,
+      "minimum": 4,
+      "seconds": 45
+    },
+    "blocker-fixtures": {
+      "command": "{binary} --ignored --test-threads 1 --skip recorded_pages --skip budget",
+      "inputs": ["host", "crates/address/*", "crates/blocking/*", "resources/lists/*", "resources/ublock/*"],
+      "binary": {"test": "corpus"},
+      "profile": "linux-host",
+      "minimum": 4,
+      "timeout": 600,
+      "variants": {
+        "blocker-fixtures-chromium": {"args": "chromium::", "groups": ["desktop", "chromium"], "seconds": 60}
+      }
+    },
+    "blocker-corpus": {
+      "command": "crates/host/tests/corpus/tools/replay.sh {binary} --ignored",
+      "inputs": ["host", "crates/address/*", "crates/blocking/*", "resources/lists/*", "resources/ublock/*"],
+      "binary": {"test": "corpus"},
+      "profile": "linux-host",
+      "tier": "release",
+      "minimum": 1,
+      "timeout": 1200,
+      "variants": {
+        "blocker-corpus-chromium": {"args": "chromium::recorded_pages", "groups": ["desktop", "chromium"], "seconds": 300}
+      }
     }
   },
   "planned": {
@@ -694,7 +726,7 @@
     },
     "blocker-tier-1": {
       "tier": "candidate",
-      "groups": ["chromium", "gecko", "webkit", "ladybird", "android", "ios"],
+      "groups": ["gecko", "webkit", "ladybird", "android", "ios"],
       "inputs": ["crates/probe/*", "crates/host/tests/corpus/*"],
       "coverage": ["loopback-site", "redirect", "worker", "service-worker", "frame", "about:blank", "popup", "removeparam", "scriptlet", "site-switch", "update-during-navigation"],
       "timeout": 600
