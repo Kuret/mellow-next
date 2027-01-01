@@ -2,8 +2,12 @@
 """Open Chromium profiles of an earlier Linux package in the one in MELLOW_BIN.
 
 Sign-ins and other site data have to stay, without a renamed folder, and
-uBlock Origin from an earlier package must not start. The earlier package stays in place, as it
-does when somebody extracts an update next to it.
+uBlock Origin from an earlier package must not start. The earlier package stays
+in place, as it does when somebody extracts an update next to it.
+
+Out of scope: a profile that the unpublished build b701bbdd started and that a
+published build opened afterwards. The published build drops its local storage
+and IndexedDB, so a loss there is not a regression. See docs/UPDATES.md.
 """
 
 import argparse

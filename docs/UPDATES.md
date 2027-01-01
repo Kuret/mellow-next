@@ -193,6 +193,8 @@ python3 scripts/profile-upgrade-smoke.py /path/to/earlier/Mellow-Next
 
 The earlier browser saves a cookie, local storage, IndexedDB, a cache entry and a service worker in a temporary data folder. The new one has to find all of them after two launches. The check also goes back to the earlier browser and updates again. It confirms that no profile folder is renamed and that uBlock Origin from an earlier build doesn’t start. If the earlier package has both `cef` and `cef-ubo`, it repeats this for a Space that used either engine or both.
 
+One history is out of scope. The development build `b701bbdd` of 1 January 2027, which was never published, stored new site data as SQLite. If such a profile goes back to a published build, that build drops local storage and IndexedDB. A later version can’t recover them, and newer local storage in that profile stays hidden behind the old file. This is not a regression. Published builds never put both formats of local storage in one profile.
+
 Run it before every release and after every [move to a new CEF](BUILD.md#move-to-a-new-cef). Chromium can change how it stores site data and drop the old files when it opens a profile.
 
 ### Check the offline Ladybird lab
