@@ -16,7 +16,7 @@ On 1 January 2027, the two Chromium engines became [one Chromium engine](CHROMIU
 
 **Pages that stay in memory** · On Linux, the same page ran in an ordinary temporary session, a protected Space without saved site data and Preview. Within a few seconds its address appeared in the ordinary session’s files. A search found the address for neither of the other two.
 
-**Engine tests** · On Linux, 146 tests passed with stock Chromium and Gecko, and 63 passed with Chromium and uBlock Origin, including [linked comparisons](BROWSER.md#compare-with-linked-input) in both. Another 33 passed in the patched Chromium runtime with the extension off. All 23 [uBlock Origin tests](../scripts/windows-smoke.py) passed with the Windows ZIP under Wine.
+**Engine tests** · On Linux, 146 tests passed with stock Chromium and Gecko, and 63 passed with Chromium and uBlock Origin. Both runs included [linked comparisons](BROWSER.md#compare-with-linked-input). Another 33 passed in the patched Chromium runtime with the extension off. All 23 [uBlock Origin tests](../scripts/windows-smoke.py) passed with the Windows ZIP under Wine.
 
 **Start time** · On one Linux host, the median time to a loaded page with the new helper was 2.1 seconds over 20 starts, against 2.0 seconds for the previous helper. Under Wine, the new helper and the previous helper took between 4 and 15 seconds. We haven’t timed native Windows.
 

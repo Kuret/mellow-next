@@ -46,9 +46,9 @@
           "run": ["MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh"]
         },
         {
-          "what": "Patched Chromium runtime for macOS, which nobody has built yet",
+          "what": "Patched Chromium runtime for macOS (not built yet)",
           "where": "mac",
-          "time": "3 to 8 hours, an estimate",
+          "time": "an estimated 3 to 8 hours",
           "run": [
             "python3 helpers/cef/experimental/macos.py",
             "MELLOW_MACOS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/desktop-lab.sh helpers/cef/experimental/check-macos.sh"
