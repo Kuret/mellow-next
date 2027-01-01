@@ -199,7 +199,7 @@ pub(super) fn serve(path: &str, remote: &str) -> (String, Vec<u8>) {
               root.innerHTML = '<input type=password style="width:200px;height:40px;box-sizing:border-box">';
               root.firstChild.oninput = (e) => document.title = 'Hidden ' + e.target.value.length;
             </script>"#.into(),
-        "shortcut" => r#"<title>Shortcut</title><p style="margin:0">Inbox</p><script>addEventListener('keydown', e => document.title = 'Key ' + e.key)</script>"#.into(),
+        "shortcut" => r#"<title>Shortcut</title><p style="margin:0">Inbox</p><script>addEventListener('keydown', e => document.title = 'Key ' + e.key); requestAnimationFrame(() => document.title = 'Shortcut ready')</script>"#.into(),
         "stolen" => format!(
             r#"<title>Stolen</title>{relay}<input id=note aria-label=Note style="top:40px" oninput="document.title='Note '+this.value"><iframe id=f src="{remote}/guard/card" style="left:40px;top:140px;width:300px;height:60px"></iframe>
             <script>addEventListener('message', e => {{ if (e.data === 'take') f.focus() }})</script>"#
@@ -1010,6 +1010,7 @@ fn a_shortcut_of_the_page_stays_in_front() -> Result<()> {
     let (_other, site) = sites()?;
     for leader in 0..2 {
         let mut pair = Group::pair(&format!("{}/guard/shortcut", site.origin))?;
+        pair.title("Shortcut ready")?;
         pair.change_leader(leader);
         pair.key(34, "")?;
         pair.title("Key PageDown")?;

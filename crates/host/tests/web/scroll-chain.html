@@ -36,4 +36,5 @@
     const page = document.scrollingElement;
     page.scrollTop = (page.scrollHeight - page.clientHeight) * (gecko ? .31 : .20);
   }, { passive: false });
+  if (edge) requestAnimationFrame(() => document.title = "Chain ready");
 </script>

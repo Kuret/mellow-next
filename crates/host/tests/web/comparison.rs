@@ -1096,6 +1096,7 @@ fn comparison_tracks_a_wheel_chained_past_the_end_of_a_list() -> Result<()> {
     let site = Site::new(String::new())?;
     for leader in [0, 1] {
         let mut pair = Group::pair(&format!("{}/scroll-chain#edge", site.origin))?;
+        pair.title("Chain ready")?;
         pair.change_leader(leader);
         ensure!(pair.offsets(0.5, 0.65, Purpose::ScrollY)? == [32767, 32767]);
         pair.scroll(120)?;
@@ -1112,6 +1113,7 @@ fn comparison_tracks_a_wheel_chained_past_the_end_of_a_row() -> Result<()> {
     let site = Site::new(String::new())?;
     for leader in [0, 1] {
         let mut pair = Group::pair(&format!("{}/scroll-chain#across", site.origin))?;
+        pair.title("Chain ready")?;
         pair.change_leader(leader);
         ensure!(pair.offsets(0.5, 0.65, Purpose::ScrollX)? == [32767, 32767]);
         pair.wheel(120, 0)?;
