@@ -135,6 +135,7 @@ fn controls(web: &WebView, out: Output, scale: Rc<Cell<f64>>) {
 
 pub struct Page {
     out: Output,
+    forms: Rc<crate::forms::Forms>,
     find: Option<crate::find::Find>,
     dropdown: crate::dropdown::Dropdown,
     ime: crate::input::Input,
@@ -225,6 +226,7 @@ impl Page {
             web.network_session().as_ref() == Some(session),
             "WebKit did not attach the assigned session."
         );
+        let forms = crate::forms::Forms::install(&web, &manager, out);
         let navigation = policy::install(&web, &manager, out, filtering.clone(), files)?;
         let edits = navigation.clone();
         manager.connect_script_message_received(Some("edited"), move |_, _| {
@@ -265,6 +267,7 @@ impl Page {
         web.grab_focus();
         Ok(Self {
             out,
+            forms,
             find: crate::find::Find::install(&web, out),
             dropdown,
             ime,
@@ -284,11 +287,20 @@ impl Page {
         })
     }
 
+    pub fn forms(&self, command: mellow_surface::forms::Command) {
+        self.forms.command(
+            &self.web,
+            command,
+            self.frozen || self.tools_focused() || self.dropdown.visible(),
+        );
+    }
+
     pub fn space(&self) -> Key {
         self.filtering.key()
     }
 
     pub fn load(&self, uri: &str) {
+        self.forms.stop(&self.web);
         self.filtering.expect(uri);
         self.web.load_uri(uri);
     }
@@ -386,6 +398,7 @@ impl Page {
             ),
             Control::Pulse { id, .. } => out.send(Event::Pulse(id)),
             Control::Inspector(id, command) => {
+                self.forms.stop(web);
                 if let Some(tools) = &self.inspector
                     && !self.frozen
                 {
@@ -405,6 +418,7 @@ impl Page {
                 self.picker.hide(hidden);
                 self.apply_sound();
                 if hidden {
+                    self.forms.stop(web);
                     self.reader.request(0);
                     self.close_tools();
                     self.ime.end(None, true);
@@ -418,6 +432,17 @@ impl Page {
                 self.apply_scale();
             }
             Control::Web(command) => {
+                if matches!(
+                    command,
+                    Action::Focus(false)
+                        | Action::Back
+                        | Action::Forward
+                        | Action::Reload { .. }
+                        | Action::Stop
+                        | Action::Shield(_)
+                ) {
+                    self.forms.stop(web);
+                }
                 let edit = command.edits_selection();
                 let ready = !edit
                     || matches!(command, Action::Focus(false))
@@ -582,6 +607,7 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
+        self.forms.stop(&self.web);
         self.close_tools();
         self.navigation.borrow_mut().disconnect();
         self.transfers.close();

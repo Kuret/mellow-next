@@ -4,6 +4,7 @@ mod download;
 mod dropdown;
 mod filtering;
 mod find;
+mod forms;
 mod input;
 mod input_order;
 mod inspector;
@@ -17,7 +18,8 @@ mod upload;
 
 use anyhow::{Context, Result, ensure};
 use mellow_surface::{
-    ColorScheme, Control, Packet, ProfileCommand, ProfileReply, RULES_UNUSABLE, ViewId, WebEvent,
+    ColorScheme, Control, Incoming, Packet, ProfileCommand, ProfileReply, RULES_UNUSABLE, ViewId,
+    WebEvent,
 };
 use page::Page;
 use std::{cell::RefCell, rc::Rc};
@@ -164,9 +166,9 @@ fn main() -> Result<()> {
     thread::Builder::new()
         .name("webkit-reader".into())
         .spawn(move || {
-            let mut input = io::stdin().lock();
-            while let Ok(command) = ProfileCommand::read(&mut input) {
-                let done = command == ProfileCommand::Shutdown;
+            let mut input = mellow_surface::forms::Reader::new(io::stdin().lock());
+            while let Ok(command) = Incoming::read(&mut input, ProfileCommand::read) {
+                let done = matches!(command, Incoming::Ordinary(ProfileCommand::Shutdown));
                 if send.send_blocking(command).is_err() || done {
                     break;
                 }
@@ -213,6 +215,17 @@ fn main() -> Result<()> {
         });
         let mut last_id = None;
         while let Ok(command) = receive.recv().await {
+            let command = match command {
+                Incoming::Forms(Some(id), command) => {
+                    if !shut.contains(&id) {
+                        let page: &Page = pages.get(&id).context("Unknown WebKit window.")?;
+                        page.forms(command);
+                    }
+                    continue;
+                }
+                Incoming::Forms(None, _) => break,
+                Incoming::Ordinary(command) => command,
+            };
             match command {
                 ProfileCommand::Rules(update) => {
                     if let Err(error) = gate.update(None, update).await {
