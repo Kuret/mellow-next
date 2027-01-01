@@ -31,15 +31,17 @@ fn audit(host: &mut dyn Host, expected: &str) -> Result<()> {
 fn wait(host: &dyn Host, mut accept: impl FnMut(Event) -> Result<bool>) -> Result<()> {
     let start = Instant::now();
     loop {
+        let mut found = false;
         for event in host.form_events() {
             ensure!(event.valid());
             ensure!(!matches!(
                 event,
                 Event::Submitted { .. } | Event::Values { .. }
             ));
-            if accept(event)? {
-                return Ok(());
-            }
+            found |= accept(event)?;
+        }
+        if found {
+            return Ok(());
         }
         ensure!(host.error().is_none());
         ensure!(start.elapsed() < Duration::from_secs(5), "form timeout");

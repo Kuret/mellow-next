@@ -41,13 +41,24 @@ fn launch(url: &str) -> Result<Box<dyn Host>> {
 fn wait_title(host: &dyn Host, expected: &str) -> Result<()> {
     let start = Instant::now();
     loop {
+        let mut found = false;
         for event in host.events() {
+            let ordinary = serde_json::to_string(&event)?;
+            ensure!(
+                ["fixture-user", "fixture-password", "fixture-seed"]
+                    .iter()
+                    .all(|canary| !ordinary.contains(canary)),
+                "private value in ordinary event"
+            );
             if let WebEvent::Failure { code, .. } = event {
                 anyhow::bail!("fixture navigation failed ({code})");
             }
             if matches!(event, WebEvent::Title { ref title, .. } if title == expected) {
-                return Ok(());
+                found = true;
             }
+        }
+        if found {
+            return Ok(());
         }
         ensure!(host.error().is_none(), "engine stopped");
         ensure!(start.elapsed() < Duration::from_secs(45), "fixture timeout");
