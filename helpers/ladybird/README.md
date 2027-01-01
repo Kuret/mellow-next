@@ -11,10 +11,11 @@ Try the included trail guide, then replace `./example` with the directory contai
 ```sh
 ./Mellow-Ladybird --site ./example --save ./engines.png
 ./Mellow-Ladybird --site ./example --engines Gecko Ladybird --zoom 125 --save ./pair.png
-./Mellow-Ladybird --site ./example --step click 280 340 --step scroll 145 595 720 --save ./ridge.png
+./Mellow-Ladybird --site ./example --engines WebKit Chromium Gecko Ladybird \
+  --step click 280 340 --step scroll 145 595 720 --save ./ridge.png
 ```
 
-The last command selects **Ridge** and scrolls the list. Count CSS pixels from the top left of the page in the leading pane. Repeat `--step` for up to 32 actions. Run `./Mellow-Ladybird --help` for the list. If linked input pauses, the launcher saves the paused view, reports the step and engine and exits with status 1.
+The last command selects **Ridge** and scrolls the list. Count CSS pixels from the top left of the page in the leading pane. Repeat `--step` for up to 32 actions. Run `./Mellow-Ladybird --help` for the list. If a pane is left out, the launcher stops, saves the paused view, reports the step and engine and exits with status 1. Other panes may already have received the action. Check the saved image before continuing.
 
 Add `--step differences` as the last step to highlight pixels that differ from the leader. The terminal shows how many pixels differ in each pane from the leader. Use `--step differences exact` to count every pixel difference, including alpha. In a live comparison, press **Ctrl+D** to capture the frames, **Space** to toggle highlights and **Escape** to return to the pages.
 
@@ -53,10 +54,12 @@ The default status is 200. You can also use 201, 202, 204 or a status from 400 t
 
 ## Try linked input
 
-In a Wayland session, run `./Mellow-Ladybird --site ./example`. Hover over **Ridge**, select it and scroll the list of stops. Watch for differences between the four panes. Ladybird leads by default. To choose another combination, list Ladybird and at least one other engine after `--engines`. The first engine leads. Use the sidebar to switch leaders. Press Escape to close.
+In a Wayland session, run `./Mellow-Ladybird --site ./example --engines WebKit Chromium Gecko Ladybird`. Choose **Mirror clicks and typing**, then confirm. Select **Ridge** and scroll the list of stops. Watch for differences between the four panes. Use the sidebar to switch leaders. Press Escape to close.
 
-To try the same text in all panes, choose **Insert “Café 42”**, then click an empty text field outside a form in the leading pane. Press **Escape** to cancel. Over SSH, use `--step sample X Y` with the field’s coordinates. Each engine inserts the same sample text. The page can reject the edit. If input pauses, check which panes accepted it before resuming.
+Ladybird leads by default. To choose another combination, list Ladybird and at least one other engine after `--engines`. The first engine leads. To click in all four panes, put WebKit first. When another engine leads, WebKit can scroll and show pointer movement, but it can’t verify the page in time to accept a click.
 
-Choose **Pause linked input**, click a field and type made-up text. Only that pane gets the text. If Mellow paused when you clicked a field, choose **Use separately**, then click the field again. Ladybird ignores typing in password fields and has no paste command. The page can read what you type.
+To try the same text in all panes, choose **Mirror clicks and typing**, then **Insert “Café 42”**. Click in an empty text field outside a form in the leading pane. Press **Escape** to cancel. Over SSH, use `--step sample X Y` with the field’s coordinates. Each engine inserts the same sample text. The page can reject the edit. If input pauses, check which panes accepted it before resuming.
+
+Choose **Use separately**, click a field and type made-up text. Only that pane gets the text. Ladybird ignores typing in password fields and has no paste command. The page can read what you type.
 
 The `credits` folder contains the pinned versions, the Ladybird patches for text input, file selection and download approval, and license notices.

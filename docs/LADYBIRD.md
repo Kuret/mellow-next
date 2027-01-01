@@ -153,7 +153,7 @@ scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 -
 scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 --height 768 --zoom 125 --save ./zoom.png
 ```
 
-By default Ladybird leads Chromium, Gecko and WebKit. To choose another combination, list Ladybird and one or more other installed engines after `--engines`. The first engine leads. Use the sidebar to switch leaders, change what the other panes do or restart the comparison. Press **Escape** to close.
+By default Ladybird leads Chromium, Gecko and WebKit. To choose another combination, list Ladybird and one or more other installed engines after `--engines`. The first engine leads. Use the sidebar to switch leaders, change what the other panes do or restart the comparison. Press **Escape** to close. To click in all four panes on Linux, put WebKit first. When another engine leads, WebKit can scroll and show pointer movement, but it can’t verify the page in time to accept a click.
 
 To try the same text in every engine, choose **Mirror clicks and typing**, then [**Insert “Café 42”**](BROWSER.md#try-the-same-sample-text) and click an empty text field outside a form in the leading pane. Each engine supplies the sample text locally. Press **Escape** to cancel.
 
@@ -169,7 +169,7 @@ The site opens at `/case/compare`. Use relative or root-relative asset URLs. You
 
 For a single-page app, add `--spa`. The lab starts at `/` and serves `index.html` for page requests to paths such as `/walks/ridge` when there is no matching file. Missing assets such as `/scripts/map.js` still return 404.
 
-The browser runs on a private Sway display. The app and its loopback server share a private network namespace. The launcher uses temporary profiles and starts no relay. The [window check](../scripts/ladybird-site-smoke.py) runs with `python3 scripts/ladybird-site-smoke.py`. It also needs Pillow and wtype. It checks the two saved images, then tests linked input across pages and app routes in all four engines on a second private display. The window check then separates the panes and types a [sample word](../crates/wayland/examples/smoke-keys.rs). The Ladybird field receives it once. The password field and the three other engines receive no text.
+The browser runs on a private Sway display. The app and its loopback server share a private network namespace. The launcher uses temporary profiles and starts no relay. The [window check](../scripts/ladybird-site-smoke.py) runs with `python3 scripts/ladybird-site-smoke.py`. It also needs Pillow and wtype. It checks the two saved images, then tests linked input across pages and app routes in all four engines on a second private display. The window check then types a [sample word](../crates/wayland/examples/smoke-keys.rs) in Mirror mode, with Ladybird leading. The Ladybird field receives it once. The password field and the three other engines receive no text.
 
 ### Test an app that calls an API
 
@@ -196,8 +196,8 @@ The default status is 200. You can also use 201, 202, 204 or a status from 400 t
 Add one `--step` per action before `--save`. In the [standalone lab](#build-the-standalone-linux-lab), this example selects **Ridge** in all four panes and scrolls the list of stops.
 
 ```sh
-./Mellow-Ladybird --site ./example --step hover 280 340 --step click 280 340 \
-  --step scroll 145 595 720 --save ./ridge.png
+./Mellow-Ladybird --site ./example --engines WebKit Chromium Gecko Ladybird \
+  --step hover 280 340 --step click 280 340 --step scroll 145 595 720 --save ./ridge.png
 ```
 
 Count CSS pixels from the top left of the page in the leading pane. Leave out the sidebar and the window frame. Save a first screenshot and check the viewport sizes. Keep the same window size and zoom for the next run.
@@ -212,22 +212,22 @@ Count CSS pixels from the top left of the page in the leading pane. Leave out th
 | `viewport 390 844` | Give every engine a fixed page size. Put this first to set the size before the page loads. |
 | `viewport fit` | Fit pages to their panes again. |
 | `zoom 125` | Change page zoom in all panes. Use 50% to 200%. |
-| `key Tab` | Send a navigation key. Other choices are `BackTab`, `Left`, `Right`, `Up`, `Down`, `Home` and `End`. |
+| `key Tab` | Send a navigation key to the leading pane. Other choices are `BackTab`, `Left`, `Right`, `Up`, `Down`, `Home` and `End`. |
 | `wait 400` | Wait at least this many milliseconds. Use 1 to 5000 per step and up to 15 seconds in total. |
 | `differences` | Capture the frames and highlight differences from the leader. Use this as the final step. |
 | `differences exact` | Count every pixel difference, including alpha. |
 
 Use widths from 160 to 1920 and heights from 120 to 1920, up to 2,304,000 pixels per page. A fixed size changes the page layout. `--width` and `--height` still set the window size, including for the saved PNG. The [live comparison](BROWSER.md#compare-page-sizes) also offers five presets.
 
-Each run accepts up to 32 steps. Mellow waits for linked input to settle between steps. The run stops if a pane misses a control, a point falls outside the page or a form needs independent input. The launcher saves that view, reports the step and engine and exits with status 1. A successful run only means the sequence finished. Check the image for differences in layout or behavior.
+Each run accepts up to 32 steps. Mellow waits for linked input to settle between steps. The run stops if a pane is left out, a point falls outside the page or a form needs independent input. Other panes may already have received the action. The launcher saves that view, reports the step and engine and exits with status 1. A successful run only means the sequence finished. Check the image for differences in layout or behavior.
 
 ### Highlight differences
 
 To see where engines drew different pixels, add `--step differences` at the end of the sequence.
 
 ```sh
-./Mellow-Ladybird --site ./example --step click 280 340 \
-  --step scroll 145 595 720 --step differences --save ./changes.png
+./Mellow-Ladybird --site ./example --engines WebKit Chromium Gecko Ladybird \
+  --step click 280 340 --step scroll 145 595 720 --step differences --save ./changes.png
 ```
 
 The PNG shows the leading pane in color as the reference. The other panes highlight differences in orange. The terminal prints the pixel counts for each comparison. By default, Mellow counts a pixel if any color or alpha channel differs by 16 or more on a scale of 0 to 255. Use `--step differences exact` to include them. In a live comparison, [**Compare pixels**](BROWSER.md#compare-pixels) lets you change the reference and switch between the original frames and the highlights.
@@ -246,7 +246,7 @@ tar --zstd -C "$out" -xf target/dist/ladybird/Mellow-Ladybird-Linux-x64.tar.zst
 python3 scripts/ladybird-site-smoke.py --kit "$out/Mellow-Ladybird"
 ```
 
-The last command checks the extracted folder. On x86-64 Linux, the check saved Gecko and Ladybird comparisons at 100% and 125% zoom. With Ladybird leading, all four engines followed the hover and click. In the trail guide they switched walks and scrolled to the final stop and back.
+The last command checks the extracted folder. It compares Gecko and Ladybird at 100% and 125% zoom. With WebKit leading, it checks that all four engines switch walks and scroll to the final stop and back.
 
 To try the extracted lab over SSH, open its `Mellow-Ladybird` folder and run `./Mellow-Ladybird --site ./example --save ./engines.png`. Replace `./example` with the directory containing your own static site. This launcher needs no Rust toolchain or source checkout. Its desktop executable refuses to start as a browser, open saved profiles or run engine checks. It only starts a comparison on a private loopback network.
 
