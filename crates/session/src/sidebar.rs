@@ -212,6 +212,7 @@ fn project(
             Connection::Connecting => "Connecting",
             Connection::Paused(mellow_wire::Stop::Access) => "Access revoked",
             Connection::Paused(mellow_wire::Stop::Rollback) => "Server rollback",
+            Connection::Paused(mellow_wire::Stop::Unsupported) => "Update needed",
             Connection::Paused(_) => "Sync paused",
         }
     };

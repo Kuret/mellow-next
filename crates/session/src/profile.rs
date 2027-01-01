@@ -41,6 +41,15 @@ pub(super) fn read_profile(path: &Path) -> Result<Profile> {
     storage::parse(&storage::incoming(path)?)
 }
 
+/// Why a profile did not open, for the person who has to act on it.
+pub fn opening(error: anyhow::Error) -> LabError {
+    if error.is::<mellow_sync::NeedsUpdate>() {
+        LabError::NeedsUpdate
+    } else {
+        LabError::Profile
+    }
+}
+
 pub(super) fn private_directory(dir: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -250,7 +259,7 @@ impl Session {
     pub fn open(directory: String, profile: Option<String>) -> Result<Arc<Self>, LabError> {
         Self::from_path(Path::new(&directory), profile.map(PathBuf::from))
             .map(Arc::new)
-            .map_err(|_| LabError::Profile)
+            .map_err(opening)
     }
 
     #[uniffi::constructor]
@@ -264,7 +273,7 @@ impl Session {
             None => Self::system_browser(dir),
         }
         .map(Arc::new)
-        .map_err(|_| LabError::Profile)
+        .map_err(opening)
     }
 
     /// The standalone lab retains its original plain test-file format.
@@ -332,6 +341,6 @@ impl Session {
         }
         let profile = self.device_profile().map_err(|_| LabError::Profile)?;
         let key = Key::decode(&profile.key).map_err(|_| LabError::Profile)?;
-        self.client.unlock(key).map_err(|_| LabError::Profile)
+        self.client.unlock(key).map_err(opening)
     }
 }

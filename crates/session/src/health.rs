@@ -47,7 +47,9 @@ fn describe(connection: Connection, health: Health) -> String {
             Stop::Access => "The server denied access to this device.",
             Stop::WrongStream => "The server or sync profile has changed.",
             Stop::Rollback => "The server’s history no longer matches this device.",
-            Stop::Unsupported => "This version can’t read the server’s response.",
+            Stop::Unsupported => {
+                "Another device uses a newer version. Update Mellow Next on this device to continue syncing."
+            }
             Stop::Invalid => "Mellow Next couldn’t verify or save a change.",
             Stop::Expired => "The server is missing part of the sync history.",
             Stop::Rekey => "This device needs new sync keys.",

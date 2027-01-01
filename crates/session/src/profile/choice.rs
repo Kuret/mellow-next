@@ -75,7 +75,7 @@ impl Session {
         let dir = &self.files.directory;
         let storage = self.files.storage.clone();
         let other = (!self.paired).then(|| dir.join(PAIRED));
-        let next = Self::load(dir, other, storage).map_err(|_| LabError::Profile)?;
+        let next = Self::load(dir, other, storage).map_err(super::opening)?;
         if self.client.snapshot().model.is_none() {
             return Err(LabError::Locked);
         }

@@ -31,6 +31,7 @@ mod sites;
 pub use sites::{MobileSiteStorage, SiteStorage};
 mod storage;
 mod upload;
+pub use profile::opening;
 use profile::private_directory;
 #[cfg(test)]
 use profile::read_profile;
@@ -92,6 +93,10 @@ pub fn build_label() -> String {
 pub enum LabError {
     #[error("Could not open this test profile.")]
     Profile,
+    #[error(
+        "A newer version of Mellow Next saved this data. Update Mellow Next on this device to open it."
+    )]
+    NeedsUpdate,
     #[error("Select a tab or folder.")]
     Select,
     #[error("Select a tab.")]
@@ -451,6 +456,15 @@ impl Session {
         } else {
             Ok(vec![selected])
         }
+    }
+
+    /// Sync waits because another device uses a newer version. Everything
+    /// saved here stays available, and nothing is lost by waiting.
+    pub fn needs_update(&self) -> bool {
+        use mellow_sync::Connection::Paused;
+        let snapshot = self.client.snapshot();
+        snapshot.held == Some(mellow_wire::Stop::Unsupported)
+            || snapshot.connection == Paused(mellow_wire::Stop::Unsupported)
     }
 
     pub fn set_online(&self, online: bool) {

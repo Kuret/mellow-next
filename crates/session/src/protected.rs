@@ -245,8 +245,10 @@ impl Session {
                 return Err(LabError::Space);
             }
             if parked.client.snapshot().model.is_none() {
-                parked.client.unlock(key).map_err(|_| {
-                    if parked.is_protected() {
+                parked.client.unlock(key).map_err(|error| {
+                    if error.is::<mellow_sync::NeedsUpdate>() {
+                        LabError::NeedsUpdate
+                    } else if parked.is_protected() {
                         LabError::SpacePassword
                     } else {
                         LabError::Save
@@ -265,7 +267,10 @@ impl Session {
                     Some(key),
                     &entry,
                 )
-                .map_err(|_| LabError::Save)?,
+                .map_err(|error| match crate::profile::opening(error) {
+                    LabError::NeedsUpdate => LabError::NeedsUpdate,
+                    _ => LabError::Save,
+                })?,
             );
             if let Some(name) = name {
                 // Commit the local child while it is offline. Publish its
