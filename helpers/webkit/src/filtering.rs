@@ -36,6 +36,14 @@ struct State {
     expected: Option<String>,
 }
 
+/// Where a new view gets its rules.
+pub struct Blocking {
+    pub gate: Rc<Gate>,
+    pub key: Key,
+    /// The choice for this view alone, if the host made one.
+    pub choice: Option<bool>,
+}
+
 pub struct Filtering {
     gate: Rc<Gate>,
     /// The Space of this view, for its whole life.
@@ -82,11 +90,9 @@ impl State {
 
 impl Filtering {
     pub fn install(
-        gate: Rc<Gate>,
-        key: Key,
+        Blocking { gate, key, choice }: Blocking,
         manager: &UserContentManager,
         out: Output,
-        choice: Option<bool>,
     ) -> Result<Rc<Self>> {
         let this = Rc::new(Self {
             gate,

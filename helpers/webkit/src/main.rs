@@ -268,9 +268,14 @@ fn main() -> Result<()> {
                         shut.insert(id);
                         continue;
                     }
-                    let view = Page::new(
-                        &namespace, out, &network, &gate, space, size, filtering, files,
-                    )?;
+                    let view = {
+                        let blocking = filtering::Blocking {
+                            gate: gate.clone(),
+                            key: space,
+                            choice: filtering,
+                        };
+                        Page::new(&namespace, out, &network, blocking, size, files)?
+                    };
                     out.send(WebEvent::Version(format!("{a}.{b}.{c}")));
                     targets.borrow_mut().insert(id, view.transfers.clone());
                     view.load(&url);

@@ -1,8 +1,8 @@
 use crate::{
     Output,
-    filtering::Filtering,
+    filtering::{Blocking, Filtering},
     policy,
-    rules::{Gate, Key},
+    rules::Key,
 };
 use anyhow::{Result, ensure};
 use mellow_surface::{
@@ -158,10 +158,8 @@ impl Page {
         namespace: &str,
         out: Output,
         session: &NetworkSession,
-        gate: &Rc<Gate>,
-        key: Key,
+        blocking: Blocking,
         size: Size,
-        choice: Option<bool>,
         files: bool,
     ) -> Result<Self> {
         let settings = Settings::builder()
@@ -180,7 +178,7 @@ impl Page {
             .media_playback_requires_user_gesture(true)
             .build();
         let manager = UserContentManager::new();
-        let filtering = Filtering::install(gate.clone(), key, &manager, out, choice)?;
+        let filtering = Filtering::install(blocking, &manager, out)?;
         manager.connect_script_message_received(Some("selection"), move |_, value| {
             if !value.is_string() {
                 return;
