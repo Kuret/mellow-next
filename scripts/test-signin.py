@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Build a synthetic connector offline and run only in a disposable Linux namespace."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+GO = ROOT / "helpers/passwords"
+FIXTURES = ROOT / "crates/probe/src/signin"
+TOOLS = ROOT / "crates/host/tests/corpus/tools"
+NAMES = "login.example.test sibling.example.test unrelated.test"
+
+
+def fake_only(info):
+    lines = info.splitlines()
+    return (
+        "\tpath\tmellow/passwords" in lines
+        and any(s.startswith("\tmod\tmellow/passwords\t") for s in lines)
+        and [s for s in lines if s.startswith("\tbuild\t-tags=")] == ["\tbuild\t-tags=fake"]
+        and "\tbuild\tCGO_ENABLED=0" in lines
+        and "1password" not in info.lower()
+    )
+
+
+def reject_unsafe_builds():
+    fake = ("\tpath\tmellow/passwords\n\tmod\tmellow/passwords\t(devel)\n"
+            "\tbuild\t-tags=fake\n\tbuild\tCGO_ENABLED=0\n")
+    for invalid in ("", fake.replace("fake", "desktop"), fake.replace("fake", "fake,desktop"),
+                    fake.replace("=0", "=1"), fake.replace("mellow/", "another/"),
+                    fake + "\tdep\tgithub.com/1password/onepassword-sdk-go\tv0\n"):
+        if fake_only(invalid):
+            raise SystemExit("Unsafe connector accepted")
+    if not fake_only(fake):
+        raise SystemExit("Synthetic connector rejected")
+
+
+def connector(root):
+    # No path override, installed helper lookup, Go workspace, SDK or network fallback.
+    goroot, modules = subprocess.check_output(
+        ["go", "env", "GOROOT", "GOMODCACHE"], cwd=GO, text=True,
+        env={**os.environ, "GOTOOLCHAIN": "local", "GOTELEMETRY": "off"}
+    ).splitlines()
+    env = dict(HOME=str(root), TMPDIR=str(root), PATH="/usr/bin:/bin", GOMODCACHE=modules,
+               CGO_ENABLED="0", GOTOOLCHAIN="local", GOENV="off", GOWORK="off",
+               GOPROXY="off", GOTELEMETRY="off", GOFLAGS="-mod=readonly -p=4 -tags=fake -trimpath")
+
+    def go(*args):
+        return subprocess.check_output([Path(goroot) / "bin/go", *args], env=env, cwd=GO, text=True)
+
+    if "1password" in go("list", "-deps", "-test", "./...").lower():
+        raise SystemExit("SDK in synthetic build")
+    for name, args in (("fake", ["build"]), ("go-tests", ["test", "-c"])):
+        binary = root / name
+        go(*args, "-o", binary, ".")
+        if not fake_only(go("version", "-m", binary)):
+            raise SystemExit("Rejected synthetic build metadata")
+        (root / (name + ".sha")).write_text(hashlib.sha256(binary.read_bytes()).hexdigest())
+
+
+def host_test():
+    output = subprocess.check_output([
+        "cargo", "test", "--offline", "--locked", "-j4", "-p", "mellow-host",
+        "--test", "signin", "--no-run", "--message-format=json",
+    ], cwd=ROOT, env={**os.environ, "TMPDIR": "/var/tmp"}, text=True)
+    (test,) = [row["executable"] for row in map(json.loads, output.splitlines())
+               if row.get("executable") and row["target"]["name"] == "signin"]
+    return Path(test)
+
+
+def sandbox(root, mode):
+    if not os.getuid():
+        raise SystemExit("Unprivileged Linux user required")
+    # Change the privileged-port cutoff only in a new network namespace.
+    args = ["unshare", "--user", "--map-root-user", "--net", "sh", "-ec",
+            'ip link set lo up; echo 0 >/proc/sys/net/ipv4/ip_unprivileged_port_start; exec "$@"',
+            "signin", "bwrap", "--unshare-all", "--share-net", "--uid", str(os.getuid()),
+            "--gid", str(os.getgid()), "--clearenv", "--die-with-parent", "--new-session",
+            "--hostname", "signin", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+            "--tmpfs", "/run", "--dir", "/tmp/home", "--chdir", "/tmp",
+            "--setenv", "HOME", "/tmp/home", "--setenv", "LANG", "C.UTF-8",
+            "--setenv", "PATH", "/usr/bin:/bin"]
+
+    def mount(path, dest):
+        args.extend(["--ro-bind", path, dest])
+
+    for path in ("/usr/lib", "/usr/share", "/etc/fonts", "/etc/ssl/openssl.cnf"):
+        mount(path, path)
+    for path in map(Path, ("/bin", "/lib", "/lib64")):
+        if path.is_symlink():
+            args.extend(["--symlink", path.readlink(), path])
+        elif path.exists() and path.name != "bin":
+            mount(path, path)
+    for tool in ("python3", "openssl", "certutil", "bash", "env", "cp", "mkdir", "dirname"):
+        mount("/usr/bin/" + tool, "/usr/bin/" + tool)
+    for name, data in {"hosts": f"127.0.0.1 localhost {NAMES}\n",
+                       "nsswitch.conf": "hosts: files\n"}.items():
+        (root / name).write_text(data)
+        mount(root / name, "/etc/" + name)
+    mount(FIXTURES, "/fixtures")
+    if mode in ("connector", "cef"):
+        connector(root)
+        for name in ("fake", "go-tests", "fake.sha", "go-tests.sha"):
+            mount(root / name, "/" + name)
+        if (GO / "testdata").exists():
+            mount(GO / "testdata", "/tmp/testdata")
+    if mode in ("tls", "cef"):
+        cef = Path(os.environ["MELLOW_CEF_OSR"]).resolve(strict=True)
+        if cef.name != "mellowcef":
+            raise SystemExit("Expected mellowcef")
+        for file in ("mellowcef", "chrome-sandbox", "libcef.so", "chrome_100_percent.pak",
+                     "chrome_200_percent.pak", "resources.pak", "locales", "icudtl.dat",
+                     "v8_context_snapshot.bin", "libvk_swiftshader.so", "libvulkan.so.1",
+                     "vk_swiftshader_icd.json"):
+            if (cef.parent / file).exists():
+                mount((cef.parent / file).resolve(), "/kit/cef/" + file)
+        wrapper = root / "trusted"
+        wrapper.write_text((TOOLS / "trusting-helper.sh").read_text().replace(
+            "@nss", "/tmp/nss").replace("@helper", "/kit/cef/mellowcef"))
+        wrapper.chmod(0o700)
+        mount(wrapper, "/cef/mellowcef")
+        mount(ROOT / "resources", "/resources")
+        mount(host_test(), "/signin")
+    args.extend(["/usr/bin/python3", "-I", "-B", "/fixtures/run.py", mode])
+    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=240)
+    # Only emit test names and counts. Keep raw helper logs private even on failure.
+    for canary in (b"fixture-user", b"fixture-password"):
+        if canary in result.stdout + result.stderr:
+            raise SystemExit("Synthetic value in output")
+    output = result.stdout.decode(errors="replace")
+    for line in output.splitlines():
+        if re.fullmatch(r"test [a-z0-9_:]+ \.\.\. (ok|FAILED)|test result: ok\. [0-9]+ passed;.*"
+                        r"|signin (guard|connector) passed", line):
+            print(line)
+    if result.returncode:
+        raise SystemExit("Sign-in isolation or test failed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("guard", "connector", "tls", "cef"))
+    options = parser.parse_args()
+    reject_unsafe_builds()
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="signin-") as work:
+        sandbox(Path(work), options.mode)
