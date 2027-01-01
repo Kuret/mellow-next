@@ -70,7 +70,11 @@ internal class FilterPort(
         var opening: String? = null
     }
 
+    /** A session that may load one page without rules. It has no policy and no binding. */
+    private class Single(val answer: (Boolean) -> Unit, val ended: () -> Unit)
+
     private val policies = LinkedHashMap<String, Policy>()
+    private val singles = LinkedHashMap<String, Single>()
     private val sessions = LinkedHashMap<String, Binding>()
     private var connection: FilterLink? = null
     // Do not send anything until this connection has spoken our protocol.
@@ -240,6 +244,38 @@ internal class FilterPort(
         return true
     }
 
+    /** Only for a new private session with a context of its own. */
+    fun openUnfiltered(
+        session: String,
+        url: String,
+        ended: () -> Unit,
+        answer: (Boolean) -> Unit,
+    ) {
+        val port = link
+        if (port == null || session in sessions || session in singles) {
+            answer(false)
+            return
+        }
+        singles[session] = Single(answer, ended)
+        port.send(message("openUnfiltered", "session" to session, "url" to url))
+    }
+
+    fun closeUnfiltered(session: String) {
+        if (singles.remove(session) != null) link?.send(message("closed", "session" to session))
+    }
+
+    private fun single(session: String, message: JSONObject) {
+        val page = singles[session] ?: return
+        when (message.optString("type")) {
+            "allowed" -> page.answer(true)
+            "error" -> {
+                singles.remove(session)
+                page.answer(false)
+            }
+            "ended" -> page.ended()
+        }
+    }
+
     fun connect(port: FilterLink) {
         transfer?.cancel()
         connection = port
@@ -259,6 +295,10 @@ internal class FilterPort(
 
     private fun forgetAnswers() {
         active = clock()
+        // The exception was known only to the process that went away.
+        val open = singles.values.toList()
+        singles.clear()
+        open.forEach { it.ended() }
         for (policy in policies.values) {
             policy.ready = 0
             policy.failed = false
@@ -283,6 +323,10 @@ internal class FilterPort(
             return
         }
         if (link !== port) return
+        if (message.optBoolean("unfiltered")) {
+            (message.opt("session") as? String)?.let { single(it, message) }
+            return
+        }
         val context = message.opt("context") as? String
         val binding = (message.opt("session") as? String)?.let(sessions::get)
         when (message.optString("type")) {

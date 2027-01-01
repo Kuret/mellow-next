@@ -4,6 +4,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import org.mozilla.geckoview.*
 
@@ -135,6 +136,25 @@ internal class Blocker(
     /** Ordinary Spaces share sign-ins, and so a Gecko context, but not their blocking switch. */
     fun guardShared(session: GeckoSession, context: String, filter: PageFilter, sink: FilterSink) =
         Guard(checkNotNull(SessionName.of(session)), { "$context/${filter.space}" }, filter, sink)
+
+    /** Null if the extension refused, or never answered. Close it with the session. */
+    suspend fun unfiltered(
+        session: GeckoSession,
+        url: String,
+        ended: () -> Unit,
+    ): AutoCloseable? {
+        val name = SessionName.of(session) ?: return null
+        revive()
+        if (!awaitGeckoProtection(phase) { phase.value }) return null
+        withTimeoutOrNull(10_000) { port.changes.first { port.connected } } ?: return null
+        val answer = CompletableDeferred<Boolean>()
+        port.openUnfiltered(name, url, ended, answer::complete)
+        if (withTimeoutOrNull(10_000) { answer.await() } != true) {
+            port.closeUnfiltered(name)
+            return null
+        }
+        return AutoCloseable { port.closeUnfiltered(name) }
+    }
 
     inner class Guard(
         private val session: String,

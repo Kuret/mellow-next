@@ -412,6 +412,39 @@ class FilterPortTest {
     }
 
     @Test
+    fun aPageWithoutRulesIsNeverBoundAndEndsWithItsExtension() = exercise { port, extension ->
+        val log = mutableListOf<Any>()
+        fun open(session: String) =
+            port.openUnfiltered(session, "https://lake.test/", { log.add("ended $session") }) {
+                log.add("$session $it")
+            }
+        open("early")
+        assertEquals(listOf<Any>("early false"), log)
+        extension.start()
+        port.rules("space", rules)
+        port.bind("one", "space", NoSink)
+        // A page of a Space can't give up its rules.
+        open("one")
+        assertEquals("one false", log.last())
+        assertFalse("openUnfiltered" in extension.types())
+        open("two")
+        assertEquals("two", extension.last("openUnfiltered").getString("session"))
+        assertEquals(1, extension.types().count { it == "tab" })
+        extension.say("allowed", "session" to "two", "unfiltered" to true)
+        assertEquals("two true", log.last())
+        extension.say("ended", "session" to "two", "unfiltered" to true)
+        assertEquals("ended two", log.last())
+        port.closeUnfiltered("two")
+        assertEquals("two", extension.last("closed").getString("session"))
+        open("three")
+        extension.say("error", "session" to "three", "unfiltered" to true)
+        assertEquals("three false", log.last())
+        open("four")
+        port.disconnect(extension)
+        assertEquals("ended four", log.last())
+    }
+
+    @Test
     fun theOverlayNeverAppearsInText() {
         assertFalse(rules.toString().contains("marker"))
     }

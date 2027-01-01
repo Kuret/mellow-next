@@ -405,6 +405,7 @@ internal class MobileTab(
         // engine switch. It can't play audio or ask for user input yet.
         val wasFocused = focused
         visible = show && !candidate
+        if (!show) closeUnfiltered()
         focused = visible && select
         forms.update()
         syncSound()
@@ -420,8 +421,31 @@ internal class MobileTab(
         driver?.present(show, focused)
     }
 
+    /** Replaces the error page while the rules can't load. */
+    var unfiltered by mutableStateOf<UnfilteredPage?>(null)
+        private set
+
+    /** Protected Spaces never open a page without rules. */
+    val canOpenUnfiltered
+        get() =
+            alive &&
+                !recovered &&
+                comparison == null &&
+                failure == BLOCKER_FAILED &&
+                partition?.protectedSpace != true
+
+    fun openUnfiltered() {
+        if (canOpenUnfiltered) unfiltered = UnfilteredPage(url)
+    }
+
+    fun closeUnfiltered() {
+        unfiltered?.close()
+        unfiltered = null
+    }
+
     fun refresh() {
         if (!alive) return
+        closeUnfiltered()
         localAction()
         if (failure != null) {
             val old = driver
@@ -435,6 +459,7 @@ internal class MobileTab(
 
     fun destroy() {
         if (!alive) return
+        closeUnfiltered()
         exitFullscreen()
         access.invalidate()
         alive = false

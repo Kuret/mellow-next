@@ -153,7 +153,9 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
     val rounded = state.docked || split
     val shape = RoundedCornerShape(if (rounded) 13.dp else 0.dp)
     Box(modifier.splitRegion(state, id).clip(shape).background(p.panel)) {
-        if (page == null || page.failure != null) {
+        val open = page?.unfiltered
+        if (open != null) UnfilteredView(open) { page.closeUnfiltered() }
+        else if (page == null || page.failure != null) {
             if (state.replacement?.id == id) LaunchedEffect(id) { state.cancelSwitch() }
             Column(
                 Modifier.align(Alignment.Center).padding(18.dp),
@@ -187,6 +189,26 @@ private fun Pane(state: BrowserState, id: String, actions: MobileActions, modifi
                 }
                 TextButton(onClick = { state.reload(id) }) {
                     Text(if (page == null) "Open page" else "Try again")
+                }
+                if (page?.canOpenUnfiltered == true) {
+                    var confirming by remember(page) { mutableStateOf(false) }
+                    if (confirming)
+                        Text(
+                            "The page opens as a temporary page without ad, tracker or malware blocking. You aren’t signed in there and nothing is kept. Links, downloads, uploads and permission requests don’t work.",
+                            Modifier.widthIn(max = 420.dp),
+                            color = p.sub,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                    TextButton(
+                        onClick = { if (confirming) page.openUnfiltered() else confirming = true }
+                    ) {
+                        Text(
+                            if (confirming) "Open without blocking" else "Open without blocking…",
+                            color = if (confirming) p.error else p.accent,
+                        )
+                    }
                 }
                 if (previous != null)
                     TextButton(onClick = { state.select(previous) }) {
