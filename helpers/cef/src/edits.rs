@@ -183,12 +183,43 @@ wrap_render_process_handler! {
     }
 }
 
+// The previous patched Chromium used SQLite for both stores. Stock CEF
+// otherwise drops that data, signing people out. These rollout stages keep
+// existing SQLite databases and create new ones in LevelDB. Recheck both
+// formats and the default feature parameters at every Chromium upgrade.
+fn storage_features(existing: &str) -> String {
+    let mut features: Vec<_> = existing.split(',').filter(|s| !s.is_empty()).collect();
+    for name in ["DomStorageSqliteNewDatabases", "IdbSqliteOnDiskRollout"] {
+        if !features
+            .iter()
+            .any(|entry| entry.split(['<', ':']).next() == Some(name))
+        {
+            features.push(name);
+        }
+    }
+    features.join(",")
+}
+
+#[test]
+fn preserve_existing_browser_features_when_enabling_storage_compatibility() {
+    let once = storage_features("Existing<Trial,Other:option/value");
+    assert_eq!(
+        once,
+        "Existing<Trial,Other:option/value,DomStorageSqliteNewDatabases,IdbSqliteOnDiskRollout"
+    );
+    assert_eq!(storage_features(&once), once);
+}
+
 /// Fix the native theme before Chromium reads the system's own. This never
 /// turns on the separate feature that darkens pages without dark styles.
-fn start_scheme(kind: Option<&CefString>, line: Option<&mut CommandLine>) {
+fn configure_browser(kind: Option<&CefString>, line: Option<&mut CommandLine>) {
     if kind.is_none_or(|kind| kind.to_string().is_empty())
         && let Some(line) = line
     {
+        let key = CefString::from("enable-features");
+        let value = storage_features(&CefString::from(&line.switch_value(Some(&key))).to_string());
+        line.remove_switch(Some(&key));
+        line.append_switch_with_value(Some(&key), Some(&CefString::from(value.as_str())));
         let name = match mellow_surface::ColorScheme::from_env().unwrap_or_default() {
             mellow_surface::ColorScheme::Light => "force-light-mode",
             mellow_surface::ColorScheme::Dark => "force-dark-mode",
@@ -209,7 +240,7 @@ wrap_app! {
             kind: Option<&CefString>,
             line: Option<&mut CommandLine>,
         ) {
-            start_scheme(kind, line);
+            configure_browser(kind, line);
         }
         fn browser_process_handler(&self)->Option<BrowserProcessHandler>{Some(secondary::SinglePage::new(self.schedule.clone()))}
         fn render_process_handler(&self) -> Option<RenderProcessHandler> {
