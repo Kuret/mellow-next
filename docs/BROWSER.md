@@ -2,7 +2,9 @@
 
 ## Find your way around
 
-The desktop sidebar holds the navigation buttons, the current host, the rendering engine, Essentials, the tab tree and the Space switcher. On Windows the minimize, maximize and close buttons sit in the sidebar. Drag the empty part of that row to move the window. Try double-click, edge resize, the Windows snap menu and Alt+Space on a real PC. There is no separate title bar above the page.
+The desktop sidebar holds the navigation buttons, the current host, the rendering engine, Essentials, the tab tree and the Space switcher. On Windows, the minimize, maximize and close buttons sit in the sidebar. There is no separate title bar above the page.
+
+To move the window, drag an empty part of the top row or the empty space below **New tab**. In Chromium, Gecko and Linux WebKit, you can also drag empty space near the top of the page. Links, buttons and text fields keep their usual behavior.
 
 On a narrow sidebar, long addresses show the end of the host and any port number. **Cr** and **Ge** stand for Chromium and Gecko. On Android, tap the engine badge in the navigation row to change engines. In a protected Space, open the menu and choose **Rendering engine**. To see the full origin and protocol, choose the shield. On Android, the HTTP warning replaces the shield on unencrypted pages.
 
@@ -114,6 +116,8 @@ On Android, **Reopen closed tab** undoes the most recent close in this Space whe
 
 Drag a tab onto a page. The highlight shows where the new pane will go. Release near the left, right, top or bottom edge. If the page is already in a split, aim at the pane you want to divide. On a phone, drag past the inner edge of the sidebar to reveal the page.
 
+On desktop, tabs in the same folder appear together in a mini-map of the split. Select a pane in the map to focus it. If the tabs sit in different folders, they stay listed in those folders and the sidebar shows no mini-map.
+
 To start a split with several tabs, select them and choose **Split side by side** or **Split top and bottom**. Move any Essentials into the current Space’s main list before you add them to a split.
 
 Drag a tab onto another pane in the same split to rearrange it. On a Fold or iPad, drop a third tab below the right pane to stack the two tabs. Drag the divider between them to resize them. On the desktop, the left pane keeps its width. To see a hidden pane, tap the pane count on Android, tap the split icon on iPad or select a tab in the sidebar.
@@ -152,7 +156,7 @@ If the page opens but Mellow Next can’t save its new address, the sidebar keep
 
 If another device closes the selected tab in a split, a pane that was already visible takes its place. If you had unsaved edits, the draft stays selected under **Recovered on this device**.
 
-On a Fold or iPad, resizing a split on another device keeps the same two panes in view.
+On an unfolded Android phone or a tablet with enough room, you see the whole split with the same proportions as on desktop. A narrow phone shows one pane. Turn it sideways to see two panes if there’s room. On iPad, when another device resizes a split, the two panes already on screen stay in view.
 
 **Forms on desktop** · When a site redirects you after a POST, the form result address stays on this device. Following an ordinary link shares the new address. Gecko also keeps a redirected form local when it can’t verify the original method.
 
