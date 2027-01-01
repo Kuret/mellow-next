@@ -53,6 +53,7 @@ def test_binary(suite="web", *, extension=False):
 
 
 SAVED_PROFILE_TESTS = [
+    "chromium_protected_tabs",
     "downloads::browser_protected_downloads",
     "partitions::browser_ordinary_and_two_isolated_profiles",
     "partitions::browser_refuses_a_damaged_profile_version_before_loading",
@@ -187,7 +188,7 @@ def run(
             skipped += SAVED_PROFILE_TESTS
         shutil.copyfile(executable, folder / "test.exe")
         filters = [pattern]
-        if stock_ubo or ubo or starts is not None and chromium == "cef-ubo":
+        if stock_ubo or chromium == "cef-ubo":
             env["MELLOW_CEF_UBO"] = r"C:\Mellow\cef-ubo\mellowcef.exe"
         if stock_ubo:
             stage_blocker_test(folder, *stock_ubo)
