@@ -22,7 +22,8 @@ namespace {
 // takes the same JSON change that the native preferences page uses.
 bool install_test_rules(auto& settings)
 {
-    auto rules = "/ads/*$script,xmlhttprequest,domain=127.0.0.1\n127.0.0.1##.ad-banner\n"_string;
+    auto rules = "/ads/*$script,xmlhttprequest,domain=127.0.0.1\n127.0.0.1##.ad-banner\n"
+                 "/lighting-sample.js|$script,domain=127.0.0.1\n127.0.0.1##.lighting-sample\n"_string;
     if constexpr (requires { settings.set_custom_content_blocker_filters(rules); }) {
         settings.set_custom_content_blocker_filters(rules);
     } else {

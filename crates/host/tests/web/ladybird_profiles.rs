@@ -278,13 +278,13 @@ fn ladybird_filter_rules_follow_only_the_profile_that_saved_them() -> Result<()>
     let mut regular = SiteData::saved(main.clone());
     let mut isolated = SiteData::restricted(Some(other.clone()));
     let mut seeded = open(&mut regular, "write-filter")?;
-    seeded.title("blocked hidden marked")?;
+    seeded.title("blocked hidden unmarked")?;
     let mut clean = open(&mut isolated, "read-filter")?;
     clean.title("loaded visible unmarked")?;
     drop(regular.retire());
     assert!(seeded.host.error().is_some());
     regular = SiteData::saved(main.clone());
-    open(&mut regular, "read-filter")?.title("blocked hidden marked")?;
+    open(&mut regular, "read-filter")?.title("blocked hidden unmarked")?;
     drop(regular.retire());
     main.erase()?;
     regular = SiteData::saved(mellow_sites::Store::reserve(dir.path(), owner)?);
