@@ -227,6 +227,20 @@ class Cooperation(unittest.TestCase):
             with jobs.HeavyJobs(other.name).hold():
                 self.assertTrue(jobs.STOP.is_set())
 
+    def test_webkit_uses_a_private_alias_for_var_tmp(self):
+        cmd = ["python3", "scripts/browser-smoke.py", "--webkit", "--tools"]
+        env = {"MELLOW_WEBKIT": "/package/webkit/mellow-webkit"}
+        work = "/var/tmp/job"
+        wrapped = jobs.job_command(cmd, work, env)
+        self.assertEqual(wrapped[0], "bwrap")
+        self.assertEqual(wrapped[wrapped.index("--bind"):wrapped.index("--")], [
+            "--bind", work, "/tmp", "--setenv", "TMPDIR", "/tmp",
+            "--setenv", "MELLOW_CHECK_TMP", "/tmp",
+        ])
+        self.assertEqual(wrapped[wrapped.index("--") + 1:], cmd)
+        self.assertEqual(jobs.job_command(cmd, work, None), cmd)
+        self.assertEqual(jobs.job_command(cmd, "/scratch/job", env), cmd)
+
     def test_explicit_helpers_take_precedence(self):
         with patch.dict(jobs.os.environ, {"MELLOW_GECKO": "dev", "PYTHONOPTIMIZE": "1"}):
             self.assertNotIn("MELLOW_GECKO", jobs.environment("here", {}))

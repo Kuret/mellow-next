@@ -89,12 +89,26 @@ def environment(work, overrides):
             "PYTHONDONTWRITEBYTECODE": "1", "CARGO_BUILD_JOBS": "4"}
 
 
+def job_command(command, work, overrides):
+    # WebKitGTK creates /var/tmp as a symlink inside its sandbox. If the
+    # helper's home is there, mounting it first makes that symlink fail.
+    # Give this job a private view of the same disk-backed scratch space.
+    if (overrides or {}).get("MELLOW_WEBKIT") and Path(work).is_relative_to("/var/tmp"):
+        command = [
+            "bwrap", "--die-with-parent", "--dev-bind", "/", "/", "--bind", work, "/tmp",
+            "--setenv", "TMPDIR", "/tmp", "--setenv", "MELLOW_CHECK_TMP", "/tmp",
+            "--", *command,
+        ]
+    return command
+
+
 def execute(command, log, gib, env=None, timeout=3600, coordinator=False):
     """Return status and the entire scope's high water mark, including grandchildren."""
     unit = "mellow-check-" + uuid.uuid4().hex + ".scope"
     # The coordinator waits for its own per-lane scopes and handles SIGTERM.
     limit = not coordinator and scopes()
     with tempfile.TemporaryDirectory(dir=disk(), prefix="") as work, log.open("w") as out:
+        command = job_command(command, work, env)
         peak = Path(work) / "peak"
         if limit:
             command = [
