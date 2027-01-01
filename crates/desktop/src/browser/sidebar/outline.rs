@@ -273,15 +273,15 @@ impl Browser {
             .py(px(2.))
             .child(
                 vbox()
-                    .flex_1()
+                    .h(px(self.tab_list.height))
                     .min_h_0()
                     .w_full()
-                    .max_h(px(self.tab_list.height))
                     .relative()
                     .child(list(state, render).flex_1().w_full())
                     .child(self.tab_list.scrollbar(self.theme, cx)),
             )
             .child(self.new_tab_row(cx))
+            .child(window_grip().flex_1().min_h_0().w_full())
     }
 }
 #[cfg(test)]

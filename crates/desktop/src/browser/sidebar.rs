@@ -13,6 +13,20 @@ fn engine_badge(engine: &str, compact: bool) -> &str {
     }
 }
 
+fn window_grip() -> Div {
+    div()
+        .window_control_area(WindowControlArea::Drag)
+        .on_mouse_down(MouseButton::Left, |e, w, _| {
+            if !cfg!(target_os = "windows") {
+                if e.click_count == 2 {
+                    w.zoom_window();
+                } else {
+                    w.start_window_move();
+                }
+            }
+        })
+}
+
 impl Browser {
     pub(super) fn tool(
         &self,
@@ -139,20 +153,7 @@ impl Browser {
             )
         };
         let loading = self.page().is_some_and(|p| p.loading);
-        let drag = div()
-            .flex_1()
-            .min_w(px(12.))
-            .h_full()
-            .window_control_area(WindowControlArea::Drag)
-            .on_mouse_down(MouseButton::Left, |e, w, _| {
-                if !cfg!(target_os = "windows") {
-                    if e.click_count == 2 {
-                        w.zoom_window();
-                    } else {
-                        w.start_window_move();
-                    }
-                }
-            });
+        let drag = window_grip().flex_1().min_w(px(12.)).h_full();
         let mut row = hbox().h(px(32.)).w_full().flex_none().mb(px(5.));
         if mac {
             row = row.child(div().w(px(70.)).flex_none());
@@ -994,7 +995,7 @@ impl Browser {
             .when(floating, |el| el.bg(p.bg()).shadow(vec![p.shadow()]))
             .child(self.top(w, cx));
         if self.sidebar.locked {
-            return rail;
+            return rail.child(window_grip().flex_1().w_full());
         }
         if self.docked()
             && let Some(indicator) = self.media_indicator(cx)
