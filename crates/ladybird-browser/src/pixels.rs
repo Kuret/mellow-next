@@ -1,32 +1,80 @@
 //! Ladybird returns a PNG of the viewport in CSS pixels. Mellow draws a
 //! premultiplied BGRA surface at the window's physical pixel dimensions.
-use crate::browser::Window;
+use crate::browser::{Browser, Window};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use mellow_surface::{Frame, Size};
 use serde_json::json;
-use std::io::Cursor;
+use std::{
+    io::Cursor,
+    time::{Duration, Instant},
+};
 
-pub fn capture(window: &mut Window<'_>, css: Size, view: Size) -> Result<Frame> {
+/// The pieces of one frame. Nobody waits for them, so that a page that takes
+/// long over them holds up no other page.
+pub struct Capture {
+    css: Size,
+    view: Size,
+    pieces: Vec<(u64, u32)>,
+    since: Instant,
+}
+
+impl Capture {
+    pub fn age(&self) -> Duration {
+        self.since.elapsed()
+    }
+
+    pub fn ready(&self, browser: &Browser) -> bool {
+        self.pieces.iter().all(|(piece, _)| browser.arrived(*piece))
+    }
+
+    pub fn forget(self, browser: &mut Browser) {
+        for (piece, _) in self.pieces {
+            browser.forget(piece);
+        }
+    }
+
+    pub fn finish(self, browser: &mut Browser) -> Result<Frame> {
+        let width = self.css.width();
+        let mut data = Vec::with_capacity((width * self.css.height() * 4) as usize);
+        // Take every result, also after a failure.
+        let images = self
+            .pieces
+            .iter()
+            .map(|(piece, n)| (browser.result(*piece), *n));
+        for (image, n) in images.collect::<Vec<_>>() {
+            let image = image.context("pixels")??;
+            data.extend(decode(image["data"].as_str().context("pixels")?, width, n)?);
+        }
+        Ok(scaled(self.css, self.view, data))
+    }
+}
+
+pub fn capture(window: &mut Window<'_>, css: Size, view: Size) -> Result<Capture> {
     let (width, height) = (css.width(), css.height());
     // Ladybird paints the page again for every piece of it. Windows LibIPC has
     // an inline limit of 1 MiB, so there even an incompressible RGBA strip in
     // base64 has to stay below that. Unix sends large replies as files.
     let most = if cfg!(unix) { u32::MAX } else { 185_000 };
     let rows = (most / width).min(height);
-    let mut data = Vec::with_capacity((width * height * 4) as usize);
+    let mut pieces = Vec::new();
     for y in (0..height).step_by(rows as usize) {
         let n = rows.min(height - y);
-        let image = window.command(
+        let piece = window.keep(
             "browsingContext.captureScreenshot",
             json!({
                 "origin":"viewport",
                 "clip":{"type":"box","x":0,"y":y,"width":width,"height":n}
             }),
         )?;
-        data.extend(decode(image["data"].as_str().context("pixels")?, width, n)?);
+        pieces.push((piece, n));
     }
-    Ok(scaled(css, view, data))
+    Ok(Capture {
+        css,
+        view,
+        pieces,
+        since: Instant::now(),
+    })
 }
 
 fn decode(encoded: &str, expected_width: u32, expected_height: u32) -> Result<Vec<u8>> {

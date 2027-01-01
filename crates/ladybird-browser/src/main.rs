@@ -14,10 +14,10 @@ mod rules;
 mod view;
 
 use anyhow::{Result, ensure};
-use browser::{Browser, Rejected};
+use browser::{Browser, Frozen, Rejected};
 use mellow_surface::{
-    Control, Input, Packet, ProfileCommand as Command, ProfileReply, RULES_UNUSABLE, RulesUpdate,
-    ViewId, WebAction, WebEvent,
+    Control, Input, Packet, ProfileCommand as Command, RULES_UNUSABLE, RulesUpdate, ViewId,
+    WebAction, WebEvent,
 };
 use rules::{Key, Rules, Space, Unusable};
 use std::{
@@ -148,6 +148,19 @@ fn apply(
     Ok(())
 }
 
+/// One page crashed or doesn't answer. The others go on without it.
+fn give_up(browser: &mut Browser, views: &mut BTreeMap<ViewId, View>, id: ViewId) -> Result<()> {
+    if let Some(mut view) = views.remove(&id) {
+        view.leave(browser);
+        if browser.has(&view.context) {
+            browser.abandon(&view.context)?;
+        }
+        view::gone(id)?;
+        browser.combine()?;
+    }
+    Ok(())
+}
+
 /// Close the pages of one Space, and then no longer count its settings.
 fn close(
     browser: &mut Browser,
@@ -157,7 +170,8 @@ fn close(
 ) -> Result<()> {
     let ids = views.iter().filter(|(_, view)| view.space == key);
     for id in ids.map(|(id, _)| *id).collect::<Vec<_>>() {
-        if let Some(view) = views.remove(&id) {
+        if let Some(mut view) = views.remove(&id) {
+            view.leave(browser);
             browser.close(&view.context)?;
             match failed {
                 true => view.refuse()?,
@@ -171,21 +185,27 @@ fn close(
 fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -> Result<()> {
     let single = ViewId::MIN;
     let mut views = BTreeMap::<ViewId, View>::new();
-    let mut heartbeat = Instant::now() + Duration::from_secs(1);
     'serving: loop {
-        if profile && Instant::now() >= heartbeat {
-            ProfileReply::heartbeat(&mut io::stdout().lock())?;
-            heartbeat = Instant::now() + Duration::from_secs(1);
-        }
+        browser.beat()?;
         let mut next = Instant::now() + Duration::from_millis(250);
-        for view in views.values_mut() {
-            if view.next <= Instant::now()
+        let mut frozen = Vec::new();
+        for (id, view) in &mut views {
+            if !browser.has(&view.context) {
+                ensure!(profile, "closed view");
+                frozen.push(*id);
+                continue;
+            }
+            if (view.next <= Instant::now() || view.ready(browser))
                 && let Err(error) = view.paint(browser)
                 && !error.is::<Rejected>()
             {
-                return Err(error);
+                ensure!(profile && error.is::<Frozen>(), error);
+                frozen.push(*id);
             }
             next = next.min(view.next);
+        }
+        for id in frozen {
+            give_up(browser, &mut views, id)?;
         }
         if let Err(error) = browser.tidy()
             && !error.is::<Rejected>()
@@ -261,8 +281,14 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -
                     id,
                     command: Control::Close,
                 } => {
-                    if let Some(view) = views.remove(&id) {
-                        browser.close(&view.context)?;
+                    if let Some(mut view) = views.remove(&id) {
+                        view.leave(browser);
+                        match browser.close(&view.context) {
+                            Err(error) if profile && error.is::<Frozen>() => {
+                                browser.abandon(&view.context)?
+                            }
+                            result => result?,
+                        }
                         browser.combine()?;
                     }
                 }
@@ -270,9 +296,11 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -
                     if let Some(view) = views.get_mut(&id)
                         && let Err(error) = view.control(browser, command)
                     {
-                        if !error.is::<Rejected>() {
-                            return Err(error);
+                        if profile && error.is::<Frozen>() {
+                            give_up(browser, &mut views, id)?;
+                            break;
                         }
+                        ensure!(error.is::<Rejected>(), error);
                         view.interrupted(browser)?;
                     }
                 }

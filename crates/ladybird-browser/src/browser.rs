@@ -5,7 +5,7 @@ use crate::{
     rules::{self, Key, Rules, Space, Unusable},
 };
 use anyhow::{Context, Result, ensure};
-use mellow_surface::{ColorScheme, RulesUpdate, unsafe_text, web_url};
+use mellow_surface::{ColorScheme, ProfileReply, RulesUpdate, unsafe_text, web_url};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -39,6 +39,18 @@ impl std::fmt::Display for Rejected {
 }
 
 impl std::error::Error for Rejected {}
+
+/// No answer within [`ipc::TIMEOUT`]. Nearly always that is one page.
+#[derive(Debug)]
+pub struct Frozen;
+
+impl std::fmt::Display for Frozen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("browser reply")
+    }
+}
+
+impl std::error::Error for Frozen {}
 
 // A GET at the end of a POST redirect is still a private form result.
 // Require the browser to account for every hop of the same request.
@@ -269,6 +281,10 @@ pub struct Browser {
     dismissals: BTreeMap<u64, String>,
     /// Commands that nobody waits for. Only one of them runs in each window.
     open: BTreeSet<u64>,
+    /// Commands whose result somebody asks for later.
+    kept: BTreeMap<u64, Option<Result<Value>>>,
+    profile: bool,
+    beat: Instant,
     windows: BTreeMap<String, Navigation>,
     anchor: String,
     extra: BTreeSet<String>,
@@ -300,6 +316,9 @@ impl Browser {
             sequence: 0,
             dismissals: BTreeMap::new(),
             open: BTreeSet::new(),
+            kept: BTreeMap::new(),
+            profile,
+            beat: Instant::now(),
             windows: [(anchor.clone(), Navigation::default())].into(),
             anchor: anchor.clone(),
             extra: BTreeSet::new(),
@@ -393,7 +412,12 @@ impl Browser {
         let mut check = Instant::now() + CHECK_DIALOG;
         loop {
             let now = Instant::now();
-            ensure!(now < deadline, "browser reply");
+            self.beat()?;
+            if now >= deadline {
+                // It can still come. Nobody waits for it then.
+                self.open.insert(sequence);
+                return Err(Frozen.into());
+            }
             // A synchronous alert can block the very click that opened
             // it, or even a paint in a sibling tab. Probe each window
             // once per interval, keeping at most one probe outstanding
@@ -411,6 +435,51 @@ impl Browser {
                 return Ok(value);
             }
         }
+    }
+
+    /// The host hears that this helper works, also while a page doesn't.
+    pub fn beat(&mut self) -> Result<()> {
+        if self.profile && Instant::now() >= self.beat {
+            ProfileReply::heartbeat(&mut std::io::stdout().lock())?;
+            self.beat = Instant::now() + Duration::from_secs(1);
+        }
+        Ok(())
+    }
+
+    /// None while there is no result yet.
+    pub fn result(&mut self, sequence: u64) -> Option<Result<Value>> {
+        self.kept.get(&sequence)?.as_ref()?;
+        self.kept.remove(&sequence)?
+    }
+
+    /// Ladybird closes a tab itself when its page crashed.
+    pub fn has(&self, id: &str) -> bool {
+        self.windows.contains_key(id)
+    }
+
+    pub fn arrived(&self, sequence: u64) -> bool {
+        self.kept.get(&sequence).is_some_and(Option::is_some)
+    }
+
+    pub fn forget(&mut self, sequence: u64) {
+        if self
+            .kept
+            .remove(&sequence)
+            .is_some_and(|result| result.is_none())
+        {
+            self.open.insert(sequence);
+        }
+    }
+
+    /// Close a page that doesn't answer, without waiting for it. An error
+    /// means that Ladybird itself is gone.
+    pub fn abandon(&mut self, id: &str) -> Result<()> {
+        self.window(id)
+            .begin("browsingContext.close", json!({"promptUnload":false}))?;
+        self.windows.remove(id);
+        let anchor = self.first();
+        self.window(&anchor).history()?;
+        Ok(())
     }
 
     /// Take what Ladybird reported while nobody waited for it.
@@ -440,19 +509,15 @@ impl Browser {
                 }
                 return Ok(None);
             }
-            if msg.kind == ipc::COMMAND + 1 && self.open.remove(&msg.sequence) {
+            if self.open.remove(&msg.sequence) {
+                return Ok(None);
+            }
+            if let Some(kept) = self.kept.get_mut(&msg.sequence) {
+                *kept = Some(outcome(payload));
                 return Ok(None);
             }
             ensure!(expected == Some((msg.kind - 1, msg.sequence)));
-            let Some((&status, rest)) = payload.split_first() else {
-                anyhow::bail!("IPC reply")
-            };
-            if status == 1 {
-                // Error data and stack traces can contain private text.
-                return Err(Rejected.into());
-            }
-            ensure!(status == 0);
-            return Ok(Some(serde_json::from_str(take(&mut &rest[..])?)?));
+            return outcome(payload).map(Some);
         }
         ensure!(msg.endpoint == ipc::SERVER && msg.sequence == 0);
         let name = take(&mut payload)?;
@@ -825,6 +890,18 @@ impl Browser {
     }
 }
 
+fn outcome(payload: &[u8]) -> Result<Value> {
+    let Some((&status, rest)) = payload.split_first() else {
+        anyhow::bail!("IPC reply")
+    };
+    if status == 1 {
+        // Error data and stack traces can contain private text.
+        return Err(Rejected.into());
+    }
+    ensure!(status == 0);
+    Ok(serde_json::from_str(take(&mut &rest[..])?)?)
+}
+
 impl Window<'_> {
     // The BiDi "none" wait still waits for a response to commit. Use
     // browser-UI navigation so Back, Stop and other tabs stay responsive.
@@ -869,6 +946,14 @@ impl Window<'_> {
         string(&mut data, &params.to_string())?;
         let sequence = self.browser.send(ipc::COMMAND, &data)?;
         self.browser.open.insert(sequence);
+        Ok(sequence)
+    }
+
+    /// Send this now and ask for its [`Browser::result`] later.
+    pub fn keep(&mut self, method: &str, params: Value) -> Result<u64> {
+        let sequence = self.begin(method, params)?;
+        self.browser.open.remove(&sequence);
+        self.browser.kept.insert(sequence, None);
         Ok(sequence)
     }
 

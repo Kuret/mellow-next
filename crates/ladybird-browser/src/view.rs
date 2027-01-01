@@ -1,15 +1,16 @@
 use crate::{
-    browser::{Browser, Rejected, State},
-    compare, input, pixels, point,
+    browser::{Browser, Frozen, Rejected, State},
+    compare, input, ipc, pixels, point,
     rules::{Key, Space},
 };
 use anyhow::{Context, Result, ensure};
 use mellow_surface::{
-    Control, Edit, Input, MAX_TEXT, Packet, ProfileReply, Size, ViewId, WebAction as W,
+    Control, Edit, Frame, Input, MAX_TEXT, Packet, ProfileReply, Size, ViewId, WebAction as W,
     WebEvent as E, web_url,
 };
 use serde_json::json;
 use std::{
+    collections::VecDeque,
     io,
     time::{Duration, Instant},
 };
@@ -37,6 +38,9 @@ pub fn gone(id: ViewId) -> Result<()> {
     ProfileReply { id, packet: None }.write(&mut io::stdout().lock())
 }
 
+const STUCK: Duration = Duration::from_millis(1500);
+const WAITING: usize = 512;
+
 pub struct View {
     pub context: String,
     pub space: Key,
@@ -58,6 +62,10 @@ pub struct View {
     destination: String,
     frozen: bool,
     last: Option<Vec<u8>>,
+    /// A frame that the page is still working on.
+    capture: Option<pixels::Capture>,
+    /// What came for the page while it didn't answer.
+    waiting: VecDeque<Control>,
     pub next: Instant,
     check_dialog: Instant,
     active: Instant,
@@ -96,6 +104,8 @@ impl View {
             destination: url.clone(),
             frozen: false,
             last: None,
+            capture: None,
+            waiting: VecDeque::new(),
             next: Instant::now(),
             check_dialog: Instant::now(),
             active: Instant::now() + Duration::from_secs(2),
@@ -243,8 +253,50 @@ impl View {
         Ok(())
     }
 
+    /// Whether there is something to do before [`View::next`].
+    pub fn ready(&self, browser: &Browser) -> bool {
+        self.capture.as_ref().is_some_and(|c| c.ready(browser))
+    }
+
+    /// Other pages don't wait for this one.
+    fn stuck(&self) -> bool {
+        self.capture.as_ref().is_some_and(|c| c.age() > STUCK)
+    }
+
+    pub fn leave(&mut self, browser: &mut Browser) {
+        if let Some(capture) = self.capture.take() {
+            capture.forget(browser);
+        }
+    }
+
     pub fn paint(&mut self, browser: &mut Browser) -> Result<()> {
         let now = Instant::now();
+        if let Some(capture) = self.capture.take() {
+            if !capture.ready(browser) {
+                let age = capture.age();
+                self.capture = Some(capture);
+                self.next = now + Duration::from_millis(50);
+                ensure!(age < ipc::TIMEOUT, Frozen);
+                // A script dialog can be what the page waits for.
+                if now >= self.check_dialog {
+                    self.check_dialog = now + crate::browser::CHECK_DIALOG;
+                    browser.dismiss_dialog(&self.context)?;
+                    // Ladybird never answers for a page that crashed.
+                    let state = browser.window(&self.context).history()?;
+                    if state.failed {
+                        self.leave(browser);
+                        self.update(state)?;
+                    }
+                }
+                return Ok(());
+            }
+            let frame = capture.finish(browser);
+            self.show(browser, frame)?;
+            while let Some(control) = self.waiting.pop_front() {
+                self.control(browser, control)?;
+            }
+            return Ok(());
+        }
         self.next = now + Duration::from_millis(if now < self.active { 35 } else { 220 });
         if self.frozen {
             return Ok(());
@@ -266,11 +318,17 @@ impl View {
             return Ok(());
         }
         let mut window = browser.window(&self.context);
-        let frame = pixels::capture(&mut window, self.css, self.size)?;
+        self.capture = Some(pixels::capture(&mut window, self.css, self.size)?);
+        Ok(())
+    }
+
+    fn show(&mut self, browser: &mut Browser, frame: Result<Frame>) -> Result<()> {
+        let frame = frame?;
+        let after = browser.window(&self.context).history()?;
         // A navigation between two strips must not display an old URL over
         // new content. Recheck the UI process, including same-URL reloads.
-        let after = window.history()?;
-        if after.failed
+        if self.frozen
+            || after.failed
             || after.document != self.state.document
             || after.url != self.state.url
             || after.stamp != self.state.stamp
@@ -312,6 +370,12 @@ impl View {
     }
 
     pub fn control(&mut self, browser: &mut Browser, ctl: Control) -> Result<()> {
+        if self.stuck() {
+            if self.waiting.len() < WAITING {
+                self.waiting.push_back(ctl);
+            }
+            return Ok(());
+        }
         if !matches!(ctl, Control::Pulse { .. }) {
             if self.active < Instant::now() {
                 self.next = Instant::now();

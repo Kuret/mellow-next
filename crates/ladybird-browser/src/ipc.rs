@@ -224,7 +224,7 @@ pub struct Channel {
 }
 
 impl Channel {
-    /// Calls `wake` for every event, so that an idle helper reads it in time.
+    /// Calls `wake` for every message, so that an idle helper reads it in time.
     pub fn start(
         profile: bool,
         enabled: bool,
@@ -297,6 +297,15 @@ impl Channel {
             unsafe {
                 command.pre_exec(move || {
                     process::set_parent_process_death_signal(Some(process::Signal::KILL))?;
+                    // One byte tells the kernel to write no memory of a
+                    // crashed page, also where a program collects those.
+                    // That takes long, and until then Ladybird doesn't
+                    // notice the crash.
+                    let none = process::Rlimit {
+                        current: Some(1),
+                        maximum: Some(1),
+                    };
+                    process::setrlimit(process::Resource::Core, none)?;
                     if process::getppid() != Some(parent) {
                         return Err(io::Error::from_raw_os_error(
                             rustix::io::Errno::SRCH.raw_os_error(),
@@ -341,13 +350,10 @@ impl Channel {
                 loop {
                     let reply = receive(&reader).and_then(Message::parse);
                     let failed = reply.is_err();
-                    let event = reply.as_ref().is_ok_and(|reply| reply.endpoint == SERVER);
                     if sender.send(reply).is_err() || failed {
                         break;
                     }
-                    if event {
-                        wake();
-                    }
+                    wake();
                 }
             })?;
         Ok(Self {

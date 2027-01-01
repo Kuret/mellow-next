@@ -70,21 +70,21 @@ fn answer(mut stream: std::net::TcpStream, port: u16, seen: &Mutex<Vec<String>>)
     else {
         return;
     };
-    let host = lines
-        .take_while(|l| !l.is_empty())
-        .filter_map(|l| {
-            l.to_ascii_lowercase()
-                .strip_prefix("host: ")
-                .map(str::to_owned)
-        })
-        .next()
-        .unwrap_or_default();
+    let (mut host, mut cookie) = (String::new(), String::new());
+    for line in lines.take_while(|l| !l.is_empty()) {
+        let line = line.to_ascii_lowercase();
+        if let Some(value) = line.strip_prefix("host: ") {
+            host = value.to_owned();
+        } else if let Some(value) = line.strip_prefix("cookie: ") {
+            cookie = format!(" {value}");
+        }
+    }
     let name = host
         .split(".localhost")
         .next()
         .unwrap_or_default()
         .to_owned();
-    seen.lock().unwrap().push(format!("{name}{path}"));
+    seen.lock().unwrap().push(format!("{name}{path}{cookie}"));
     if name == "deep.news" {
         // About the time that a nearby server takes to answer.
         thread::sleep(Duration::from_millis(60));
@@ -94,6 +94,12 @@ fn answer(mut stream: std::net::TcpStream, port: u16, seen: &Mutex<Vec<String>>)
         (
             "text/javascript",
             format!("{ask}.then(() => postMessage('loaded'), () => postMessage('blocked'))"),
+        )
+    } else if path == "/endless" {
+        (
+            "text/html",
+            "<!doctype html><title>Endless</title><script>setTimeout(() => { for (;;) {} }, 400)</script>"
+                .to_owned(),
         )
     } else if path == "/worker" {
         (
@@ -145,8 +151,12 @@ fn answer(mut stream: std::net::TcpStream, port: u16, seen: &Mutex<Vec<String>>)
     let _ = write!(
         stream,
         "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
-         Cache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
-        body.len()
+         Cache-Control: no-store\r\n{}Connection: close\r\n\r\n{body}",
+        body.len(),
+        match path == "/sign-in" {
+            true => "Set-Cookie: session=mine; Max-Age=3600; HttpOnly\r\n",
+            false => "",
+        }
     );
 }
 
@@ -322,6 +332,12 @@ impl Helper {
             |e| matches!(e, E::Failure { url: u, code } if u == url && *code == RULES_UNUSABLE),
         )?;
         let limit = Duration::from_secs(5);
+        while !matches!(self.events.recv_timeout(limit)?, (from, None) if from == view(id)) {}
+        Ok(())
+    }
+
+    fn gone(&mut self, id: u32) -> Result<()> {
+        let limit = Duration::from_secs(25);
         while !matches!(self.events.recv_timeout(limit)?, (from, None) if from == view(id)) {}
         Ok(())
     }
@@ -783,6 +799,115 @@ fn unusable_rules_open_no_page() -> Result<()> {
     helper.rules(2, &"b".repeat(64), Overlay::default())?;
     assert_eq!(helper.wait()?.code(), Some(RULES_UNUSABLE));
     Ok(())
+}
+
+/// A page that no longer answers ends its own view. The helper, and so every
+/// other tab of the profile, goes on.
+#[test]
+#[ignore = "requires a Ladybird runtime"]
+fn a_frozen_page_takes_no_other_tab_along() -> Result<()> {
+    let (site, folders) = (Site::start()?, Folders::new()?);
+    let base = folders.publish(LIST.as_bytes())?;
+    let mut helper = Helper::start(&folders, false)?;
+    helper.rules(1, &base, Overlay::default())?;
+    helper.open(1, site.url("news", "/"), None)?;
+    helper.title(1, BLOCKED)?;
+    helper.open(2, site.url("other", "/endless"), None)?;
+    helper.title(2, "Endless")?;
+    let start = Instant::now();
+    helper.gone(2)?;
+    println!(
+        "gave up on the frozen page after {} ms",
+        start.elapsed().as_millis()
+    );
+    helper.web(1, W::Load(site.url("shop", "/")))?;
+    helper.title(1, BLOCKED)?;
+    helper.quit()
+}
+
+/// Giving up on a page ends nothing of Ladybird itself. That would cost the
+/// cookies, which it writes only now and then and when it quits.
+#[test]
+#[ignore = "requires a Ladybird runtime"]
+fn a_frozen_page_costs_no_sign_in() -> Result<()> {
+    let (site, folders) = (Site::start()?, Folders::new()?);
+    let base = folders.publish(LIST.as_bytes())?;
+    for round in 0..3 {
+        site.clear();
+        let mut helper = Helper::start(&folders, true)?;
+        helper.rules(1, &base, Overlay::default())?;
+        let name = format!("bank{round}");
+        helper.open(1, site.url(&name, "/sign-in"), None)?;
+        helper.title(1, BLOCKED)?;
+        helper.open(2, site.url("other", "/endless"), None)?;
+        helper.gone(2)?;
+        helper.quit()?;
+        let mut helper = Helper::start(&folders, true)?;
+        helper.rules(1, &base, Overlay::default())?;
+        helper.open(1, site.url(&name, "/"), None)?;
+        helper.title(1, BLOCKED)?;
+        helper.quit()?;
+        assert_eq!(
+            site.count(&format!("{name}/ session=mine")),
+            1,
+            "round {round}"
+        );
+    }
+    Ok(())
+}
+
+/// A crash must be over at once. A process that is still writing its memory
+/// to disk looks alive to Ladybird, and that file would hold the page.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires a Ladybird runtime"]
+fn a_crashed_page_fails_alone_and_at_once() -> Result<()> {
+    fn renderers(pid: u32) -> Vec<u32> {
+        let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"));
+        let mut all = Vec::new();
+        for pid in children.unwrap_or_default().split_whitespace() {
+            let pid = pid.parse().unwrap();
+            let name = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+            let name = name.trim();
+            if name == "ladybird-render" {
+                all.push(pid);
+            }
+            all.extend(renderers(pid));
+        }
+        all
+    }
+    let (site, folders) = (Site::start()?, Folders::new()?);
+    let base = folders.publish(LIST.as_bytes())?;
+    let mut helper = Helper::start(&folders, false)?;
+    helper.rules(1, &base, Overlay::default())?;
+    helper.open(1, site.url("news", "/"), None)?;
+    helper.title(1, BLOCKED)?;
+    let before = renderers(helper.child.id());
+    helper.open(2, site.url("other", "/"), None)?;
+    helper.title(2, BLOCKED)?;
+    let new = renderers(helper.child.id())
+        .into_iter()
+        .filter(|pid| !before.contains(pid));
+    let start = Instant::now();
+    for pid in new {
+        let limits = fs::read_to_string(format!("/proc/{pid}/limits"))?;
+        let core = limits.lines().find(|l| l.starts_with("Max core file size"));
+        assert!(
+            core.is_some_and(|l| l.split_whitespace().nth(5) == Some("1")),
+            "{core:?}"
+        );
+        Command::new("kill")
+            .args(["-ILL", &pid.to_string()])
+            .status()?;
+    }
+    helper.gone(2)?;
+    println!("noticed the crash after {} ms", start.elapsed().as_millis());
+    assert!(start.elapsed() < Duration::from_secs(4));
+    helper.web(1, W::Load(site.url("shop", "/")))?;
+    helper.title(1, BLOCKED)?;
+    helper.open(3, site.url("other", "/"), None)?;
+    helper.title(3, BLOCKED)?;
+    helper.quit()
 }
 
 /// `^` stands for the end of an address, or for one character that can't be
