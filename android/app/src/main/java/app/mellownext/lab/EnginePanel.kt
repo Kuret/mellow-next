@@ -27,7 +27,16 @@ import app.mellownext.core.Action
 import app.mellownext.core.Page
 import app.mellownext.core.Row as TabRow
 import app.mellownext.core.Session
+import kotlinx.coroutines.launch
 import org.mozilla.geckoview.*
+
+private object NoReports : FilterSink {
+    override fun filtering(enabled: Boolean, blocked: Long, recent: List<FilterHit>) = Unit
+
+    override fun stopped(url: String) = Unit
+
+    override fun allowed(url: String) = Unit
+}
 
 private val comparison = listOf(LoadedPane("gecko", false), LoadedPane("chromium", true))
 
@@ -40,7 +49,9 @@ internal fun EnginePanel(
     perform: (Action, String, String) -> Unit,
 ) {
     val context = LocalContext.current
-    val blocker = remember { (context.applicationContext as LabApplication).blocker }
+    val app = remember { context.applicationContext as LabApplication }
+    val blocker = remember { app.blocker }
+    val filter = remember { app.looseFilter() }
     var isolated by remember { mutableStateOf(false) }
     var reversed by remember { mutableStateOf(false) }
     var generation by remember { mutableIntStateOf(0) }
@@ -57,7 +68,6 @@ internal fun EnginePanel(
             ) {
                 FilterChip(
                     selected = isolated,
-                    enabled = !blocker.busy,
                     onClick = { isolated = !isolated },
                     label = { Text(if (isolated) "Isolated" else "Ordinary") },
                 )
@@ -71,10 +81,7 @@ internal fun EnginePanel(
                         Text("Swap panes")
                     }
                 TextButton(onClick = { generation++ }) { Text("Reload") }
-                if (!isolated && panes.any { !it.chromium }) BlockerButtons(blocker)
             }
-            if (blocker.message.isNotEmpty())
-                Text(blocker.message, modifier = Modifier.padding(horizontal = 12.dp))
             if (narrow)
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 10.dp),
@@ -105,7 +112,6 @@ internal fun EnginePanel(
                         pane.chromium,
                         isolated,
                         generation,
-                        !pane.chromium && blocker.extension != null,
                     ) {
                         val tab =
                             if (pane.localCopy) null else rows.firstOrNull { it.id == pane.id }
@@ -174,11 +180,6 @@ internal fun EnginePanel(
                                             if (pane.chromium) "Gecko" else "Chromium",
                                         )
                                     TextButton(
-                                        enabled =
-                                            !blocker.busy &&
-                                                (!isolated ||
-                                                    blocker.extension == null ||
-                                                    !pane.chromium),
                                         onClick = {
                                             if ((session.evidence(page.id)?.keystrokes ?: 0u) > 0u)
                                                 confirm = true
@@ -222,18 +223,8 @@ internal fun EnginePanel(
                                         modifier = Modifier.padding(12.dp),
                                     )
                                 pane.chromium -> ChromiumPane(page, isolated) { failed = true }
-                                !blocker.inspected ->
-                                    Text("Checking extensions…", modifier = Modifier.padding(12.dp))
-                                isolated &&
-                                    (blocker.inspectionFailed || blocker.extension != null) ->
-                                    Text(
-                                        "Remove uBlock Origin from the ordinary Space before testing isolated Gecko pages.",
-                                        modifier = Modifier.padding(12.dp),
-                                    )
                                 else ->
-                                    GeckoPane(blocker, page, isolated, current == pane) {
-                                        failed = true
-                                    }
+                                    GeckoPane(blocker, filter, page, isolated) { failed = true }
                             }
                         }
                     }
@@ -343,11 +334,13 @@ private fun ChromiumPane(page: Page, isolated: Boolean, failed: () -> Unit) {
 @Composable
 private fun GeckoPane(
     blocker: Blocker,
+    filter: PageFilter,
     page: Page,
     isolated: Boolean,
-    focused: Boolean,
     failed: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    val guard = remember { arrayOfNulls<Blocker.Guard>(1) }
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -355,7 +348,7 @@ private fun GeckoPane(
                 GeckoSessionSettings.Builder()
                     .contextId(if (isolated) "probe-isolated" else "probe-ordinary")
                     .suspendMediaWhenInactive(true)
-                    .useTrackingProtection(blocker.extension == null)
+                    .useTrackingProtection(false)
                     .build()
             val native = GeckoSession(settings)
             native.permissionDelegate = WebMediaPolicy
@@ -377,19 +370,22 @@ private fun GeckoPane(
                     }
                 }
             native.open(blocker.runtime)
-            if (!isolated) blocker.attach(native)
             GeckoSurface(context).apply {
                 setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
                 setSession(native)
-                native.loadUri(page.url)
+                val rules =
+                    blocker.guard(native, checkNotNull(settings.contextId), filter, NoReports)
+                guard[0] = rules
+                scope.launch {
+                    if (rules.prepare()) {
+                        if (native.isOpen) native.loadUri(page.url)
+                    } else failed()
+                }
             }
-        },
-        update = { view ->
-            if (focused && !isolated) view.session?.let(blocker::activate)
         },
         onRelease = { view ->
             view.releaseSession()?.let { native ->
-                blocker.detach(native)
+                guard[0]?.close()
                 if (native.isOpen) native.close()
             }
         },

@@ -21,14 +21,14 @@ class FilterRunnerTest {
         val tabs = mutableListOf<MobileTab>()
         val ids = mutableSetOf<String>()
         Session.open(folder.newFolder().path, null).use { session ->
-            for (step in listOf(FilterStep.First, FilterStep.Private, FilterStep.Control)) {
+            for (step in listOf(CheckedSpace.Shared, CheckedSpace.Isolated, null)) {
                 val result =
-                    filterVisit(session, Engine.Gecko, step == FilterStep.Private, records) {
+                    filterVisit(session, Engine.Gecko, step == CheckedSpace.Isolated, records) {
                         tab,
                         id ->
                         tabs.add(tab)
                         assertTrue(ids.add(id))
-                        assertEquals(step == FilterStep.Private, tab.privateContext != null)
+                        assertEquals(step == CheckedSpace.Isolated, tab.privateContext != null)
                         assertEquals(FilterOutcome.WAITING, session.filterReport(id)?.scripts)
                         val source = URI(tab.url)
                         assertEquals("127.0.0.1", source.host)
@@ -50,7 +50,7 @@ class FilterRunnerTest {
                         get("/via/$id")
                         get("/worker-control/$id")
                         get("/worker-via/$id")
-                        if (step != FilterStep.First) {
+                        if (step == null) {
                             get("/assets/$id/ads/cbr.js")
                             get("/assets/$id/via/ads/cbr.js")
                             get("/ads/!rotator/$id/direct")
@@ -61,7 +61,9 @@ class FilterRunnerTest {
                         get("/audit/$id/worker-result")
                         checkNotNull(session.filterReport(id))
                     }
-                assertEquals(CheckStatus.Passed, FilterSample(step, result).status)
+                if (step != null)
+                    assertEquals(CheckStatus.Passed, result.status(Engine.Gecko, step))
+                else assertEquals(FilterOutcome.ALLOWED, result.scripts)
                 assertFalse(tabs.last().alive)
             }
             assertEquals(3, ids.size)

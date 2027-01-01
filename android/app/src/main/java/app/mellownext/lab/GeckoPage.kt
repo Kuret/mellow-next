@@ -6,7 +6,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import app.mellownext.core.webAddress
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.*
 import org.mozilla.geckoview.*
 
 /**
@@ -38,9 +38,8 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
                 .contextId(privateContext ?: requireNotNull(page.sites).gecko)
                 .usePrivateMode(privateContext != null)
                 .suspendMediaWhenInactive(true)
-                .useTrackingProtection(
-                    privateContext != null || !(blocker.running && blocker.ready)
-                )
+                // Our own rules decide, so that the switch for a site covers everything.
+                .useTrackingProtection(false)
                 .build()
         )
     // Gecko accepts mute changes before playback activates. Register the
@@ -59,7 +58,8 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     private var active = false
     private var focused = false
     private val navigation = GeckoLocation()
-    private var protection: Job? = null
+    private var guard: Blocker.Guard? = null
+    private val scope = MainScope()
     private val firstLoad =
         FirstLoad(page.url) { url ->
             if (session.valid() && session.isOpen) {
@@ -108,7 +108,16 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             }
             page.access.invalidate()
             page.comparison?.leave()
-            return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            val guard = guard ?: return GeckoResult.fromValue(AllowOrDeny.DENY)
+            if (guard.ready) return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            // The extension is starting again. Hold the address, not the app.
+            val answer = GeckoResult<AllowOrDeny>()
+            scope.launch {
+                val permitted = guard.prepare()
+                answer.complete(if (permitted) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+                if (!permitted && session.valid()) unprotected()
+            }
+            return answer
         }
 
         override fun onLocationChange(
@@ -120,6 +129,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             if (!session.valid() || url == null) return
             val next = webAddress(url)?.url ?: return
             val sameDocument = navigation.move(next)
+            if (!sameDocument) page.filter.restarted()
             page.committed(next, navigation.share, sameDocument)
             if (!page.loading && navigation.share && page.failure == null) page.finished(true)
         }
@@ -158,6 +168,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         override fun onPageStart(session: GeckoSession, url: String) {
             if (!session.valid()) return
             navigation.start()
+            page.filter.stopped = null
             name = null
             success = false
             page.started()
@@ -287,26 +298,51 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         // extension check. Preview and engine comparisons have no owner.
         page.partition?.keepGecko { keepPrivateContext(blocker.runtime, it) }
         session.open(blocker.runtime)
-        if (privateContext == null) blocker.attach(session, page)
         screen?.setSession(session)
         session.setActive(active)
         muteOutput(!page.visible || page.muted)
-        if (focused && privateContext == null) blocker.activate(session)
-        if (privateContext != null) {
-            firstLoad.allow()
-        } else {
-            protection = blocker.beforeFirstRequest { permitted ->
-                if (!session.valid()) return@beforeFirstRequest
-                if (permitted) firstLoad.allow()
-                else {
-                    page.failure =
-                        if (blocker.inspectionFailed || !blocker.inspected)
-                            "Couldn’t check installed extensions. Close and reopen Mellow Next."
-                        else "uBlock Origin didn’t start. Check Page protections, then reload."
-                    page.finished(false)
-                    close()
-                }
-            }
+        guard =
+            if (privateContext != null)
+                blocker.guard(session, privateContext, page.filter, Reports())
+            else
+                blocker.guardShared(
+                    session,
+                    requireNotNull(page.sites).gecko,
+                    page.filter,
+                    Reports(),
+                )
+        page.filter.renew = { guard?.renew() == true }
+        page.filter.openStopped = { guard?.openStopped() }
+        page.filter.moved = { scope.launch { guard?.renew() } }
+        scope.launch {
+            val permitted = guard?.prepare() == true
+            if (!session.valid()) return@launch
+            if (permitted) firstLoad.allow() else unprotected()
+        }
+    }
+
+    private fun unprotected() {
+        page.failure = BLOCKER_FAILED
+        page.finished(false)
+        close()
+    }
+
+    private inner class Reports : FilterSink {
+        override fun filtering(enabled: Boolean, blocked: Long, recent: List<FilterHit>) {
+            if (session.valid()) page.filter.report(enabled, blocked, recent)
+        }
+
+        override fun stopped(url: String) {
+            if (!session.valid()) return
+            page.filter.stopped = url
+            page.finished(false)
+        }
+
+        override fun allowed(url: String) {
+            if (!session.valid() || !session.isOpen) return
+            page.filter.stopped = null
+            navigation.typed = null
+            session.loadUri(url)
         }
     }
 
@@ -374,7 +410,6 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         if (active != visible && session.isOpen) session.setActive(visible)
         active = visible
         if (this.focused != focused && session.isOpen) {
-            if (focused && privateContext == null) blocker.activate(session)
             session.setFocused(focused)
         }
         this.focused = focused
@@ -428,8 +463,12 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         page.comparison?.close()
         closed = true
         navigation.close()
-        protection?.cancel()
-        protection = null
+        guard?.close()
+        guard = null
+        scope.cancel()
+        page.filter.renew = null
+        page.filter.openStopped = null
+        page.filter.moved = {}
         firstLoad.stop()
         page.links.reset()
         page.questions.cancel()
@@ -441,7 +480,6 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         screen?.let(page.access::detach)
         screen?.releaseSession()
         screen = null
-        if (privateContext == null) blocker.detach(session)
         if (session.isOpen) session.close()
         page.media?.closed(page)
         if (privateContext != null && page.partition == null)
@@ -459,7 +497,6 @@ private fun keepPrivateContext(runtime: GeckoRuntime, id: String): AutoCloseable
                 .contextId(id)
                 .usePrivateMode(true)
                 .suspendMediaWhenInactive(true)
-                .useTrackingProtection(true)
                 .build()
         )
     val owner = AutoCloseable {

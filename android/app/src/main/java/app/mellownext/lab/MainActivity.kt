@@ -58,7 +58,7 @@ open class LabApplication : Application() {
     internal fun looseFilter() = filters.loose(profiles::open)
 
     private val engine = lazy {
-        Blocker(org.mozilla.geckoview.GeckoRuntime.create(this, geckoSettings()), cacheDir)
+        Blocker(org.mozilla.geckoview.GeckoRuntime.create(this, geckoSettings()))
     }
     internal val blocker by engine
     internal val geckoStarted

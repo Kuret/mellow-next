@@ -7,33 +7,49 @@ import app.mellownext.core.FilterReport
 import java.io.File
 import kotlinx.coroutines.*
 
-internal enum class WebViewStore(val label: String) {
+internal enum class CheckedSpace(val label: String) {
     Shared("Ordinary Space"),
     Isolated("Isolated Space"),
 }
 
-internal val FilterReport.webViewStatus
-    get() =
+private fun FilterOutcome.label() =
+    when (this) {
+        FilterOutcome.ALLOWED -> "both reached the server"
+        FilterOutcome.BLOCKED -> "both blocked"
+        FilterOutcome.DIRECT_ALLOWED -> "only the direct request got through"
+        FilterOutcome.REDIRECT_ALLOWED -> "only the redirected request got through"
+        FilterOutcome.UNAVAILABLE -> "unavailable"
+        FilterOutcome.INVALID,
+        FilterOutcome.WAITING -> "incomplete"
+    }
+
+internal val FilterReport.requestSummary
+    get() = "Scripts · ${scripts.label()}\nService worker · ${worker.label()}"
+
+internal fun FilterReport.status(engine: Engine, space: CheckedSpace) =
         when {
             scripts != FilterOutcome.BLOCKED -> CheckStatus.Failed
-            worker == FilterOutcome.UNAVAILABLE -> CheckStatus.Unavailable
+            // Firefox can turn service workers off in private windows.
+            worker == FilterOutcome.UNAVAILABLE ->
+                if (engine == Engine.Gecko && space == CheckedSpace.Isolated) CheckStatus.Passed
+                else CheckStatus.Unavailable
             worker != FilterOutcome.BLOCKED -> CheckStatus.Failed
             else -> CheckStatus.Passed
         }
 
-internal class WebViewChecks {
+internal class BlockingChecks(val engine: Engine) {
     var status by mutableStateOf(CheckStatus.Idle)
         private set
 
     var issue by mutableStateOf<FilterIssue?>(null)
         private set
 
-    private var current by mutableStateOf<WebViewStore?>(null)
-    var samples by mutableStateOf(mapOf<WebViewStore, FilterReport>())
+    private var current by mutableStateOf<CheckedSpace?>(null)
+    var samples by mutableStateOf(mapOf<CheckedSpace, FilterReport>())
         private set
 
     val version
-        get() = Engine.Chromium.runtimeLabel(Engine.Chromium.runtimeVersion())
+        get() = engine.runtimeLabel(engine.runtimeVersion())
 
     val detail
         get() =
@@ -44,13 +60,13 @@ internal class WebViewChecks {
                 status == CheckStatus.Stopped -> "The check stopped before it finished."
                 issue != null -> requireNotNull(issue).explanation
                 status == CheckStatus.Unavailable && samples.isEmpty() ->
-                    "This WebView can’t keep separate profiles."
+                    "This engine can’t keep separate profiles."
                 status == CheckStatus.Unavailable -> "A service worker couldn’t run."
                 status == CheckStatus.Passed -> "Both Spaces blocked every test ad request."
                 else -> "At least one request got through or the test was incomplete."
             }
 
-    suspend fun measure(store: WebViewStore, visit: suspend () -> FilterReport) {
+    suspend fun measure(store: CheckedSpace, visit: suspend () -> FilterReport) {
         check(status == CheckStatus.Running && store.ordinal == samples.size)
         current = store
         val result = visit()
@@ -60,7 +76,7 @@ internal class WebViewChecks {
 
     suspend fun run(
         available: () -> Boolean,
-        exercise: suspend WebViewChecks.() -> Unit,
+        exercise: suspend BlockingChecks.() -> Unit,
     ) {
         if (status == CheckStatus.Running) return
         status = CheckStatus.Running
@@ -74,8 +90,8 @@ internal class WebViewChecks {
             }
             exercise()
             currentCoroutineContext().ensureActive()
-            check(samples.size == WebViewStore.entries.size)
-            val outcomes = samples.values.map { it.webViewStatus }
+            check(samples.size == CheckedSpace.entries.size)
+            val outcomes = samples.map { (space, found) -> found.status(engine, space) }
             status =
                 when {
                     CheckStatus.Failed in outcomes -> CheckStatus.Failed
@@ -99,11 +115,11 @@ internal class WebViewChecks {
     fun summary(): String {
         check(status != CheckStatus.Idle && status != CheckStatus.Running)
         return buildList {
-                add("$version · WebView blocking · ${status.label}")
+                add("$version · Blocking · ${status.label}")
                 add(detail)
                 for ((store, result) in samples) {
                     add("")
-                    add("${store.label} · ${result.webViewStatus.label}")
+                    add("${store.label} · ${result.status(engine, store).label}")
                     add(result.requestSummary)
                 }
             }
@@ -111,18 +127,21 @@ internal class WebViewChecks {
     }
 }
 
-// Use the same WebViewClient and service worker client as a browsing tab.
+// Use the same tabs, clients and built-in extension as the browser.
 // The engine lab's separate local HTTP transport follows redirects itself.
-internal suspend fun WebViewChecks.start(frame: FrameLayout) =
-    run({ canCheck(Engine.Chromium) }) {
+internal suspend fun BlockingChecks.start(frame: FrameLayout) =
+    run({ canCheck(engine) }) {
         withCheckSession(frame) { session, app ->
-            val records = StorageRecords(File(app.noBackupFilesDir, "webview-filter-profiles"))
+            val records = StorageRecords(File(app.noBackupFilesDir, "blocking-profiles"))
             records.use(app::eraseSites) {
-                for (store in WebViewStore.entries) {
+                for (store in CheckedSpace.entries) {
                     measure(store) {
-                        val isolated = store == WebViewStore.Isolated
-                        filterVisit(session, Engine.Chromium, isolated, records, app.filters) { tab, id ->
-                            renderFilterPage(frame, session, tab, id, ChromiumPage(tab))
+                        val isolated = store == CheckedSpace.Isolated
+                        filterVisit(session, engine, isolated, records, app.filters) { tab, id ->
+                            val page =
+                                if (engine == Engine.Gecko) GeckoPage(tab, app.blocker)
+                                else ChromiumPage(tab)
+                            renderFilterPage(frame, session, tab, id, page)
                         }
                     }
                 }

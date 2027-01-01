@@ -44,8 +44,7 @@ class SiteCheckActivity : ComponentActivity() {
         lifecycleScope.launch {
             val app = application as LabApplication
             val state = app.restartTests.state()
-            val filter = app.filterTrial.phase()
-            if (!isFinishing && !isDestroyed) showChecks(DeviceChecks(state, filter))
+            if (!isFinishing && !isDestroyed) showChecks(DeviceChecks(state))
         }
     }
 
@@ -199,27 +198,23 @@ internal fun CheckScreen(
             }
             if (checks.selected == CheckKind.Local) {
                 LocalCard(checks)
-            } else if (checks.selected == CheckKind.Filters) {
-                val run = checks.filters
-                CheckCard(
-                    run.version,
-                    run.status,
-                    run.detail,
-                    run.issue?.explanation,
-                    null,
-                )
-                for (sample in run.samples) {
-                    CheckCard(sample.step.label, sample.status, sample.summary, null, 0f)
-                }
             } else if (checks.selected == CheckKind.Forms) {
                 for (line in checks.forms.rows) {
                     CheckCard(line.title, line.status, line.detail, null, null)
                 }
-            } else if (checks.selected == CheckKind.WebView) {
-                val run = checks.webView
+            } else if (checks.selected == CheckKind.WebView || checks.selected == CheckKind.Gecko) {
+                val engine =
+                    if (checks.selected == CheckKind.Gecko) Engine.Gecko else Engine.Chromium
+                val run = if (engine == Engine.Gecko) checks.gecko else checks.webView
                 CheckCard(run.version, run.status, run.detail, null, null)
                 for ((store, sample) in run.samples) {
-                    CheckCard(store.label, sample.webViewStatus, sample.requestSummary, null, 0f)
+                    CheckCard(
+                        store.label,
+                        sample.status(engine, store),
+                        sample.requestSummary,
+                        null,
+                        0f,
+                    )
                 }
             } else if (checks.selected == CheckKind.Restart) {
                 val restart = checks.restart
@@ -282,20 +277,17 @@ internal fun CheckScreen(
                     page()
                 }
             } else {
-                if (checks.selected == CheckKind.Filters) {
-                    if (checks.filters.phase == FilterPhase.Install)
-                        Text(
-                            "Download uBlock Origin $UBO_VERSION from Mozilla. The extension can read and change ordinary test pages and update its filter lists. It runs only in Mellow Checks. The check removes the test copy before the final visit.",
-                            color = p.sub,
-                        )
-                } else if (!checks.hasReport && checks.selected != CheckKind.Restart)
+                if (!checks.hasReport && checks.selected != CheckKind.Restart)
                     Text(
                         if (checks.selected == CheckKind.Local)
-                            "Run four checks with temporary profiles on this device. Restart and uBlock Origin have separate checks."
+                            "Run five checks with temporary profiles on this device. Restart has a separate check."
                         else if (checks.selected == CheckKind.Forms)
                             "Each engine submits an empty form on this device. Only the next link should change the shared tab. The check uses no relay."
-                        else if (checks.selected == CheckKind.WebView)
-                            "Mellow checks Chromium’s built-in blocking in an ordinary Space and an isolated Space, each with its own test profile."
+                        else if (
+                            checks.selected == CheckKind.WebView ||
+                                checks.selected == CheckKind.Gecko
+                        )
+                            "Check that the blocker stops test ads in an ordinary Space and in an isolated Space, each with its own test profile."
                         else if (checks.selected == CheckKind.Sites)
                             "Each engine visits a local test page $visitCount times and reloads each page. Mellow Next keeps its own browser profile."
                         else
@@ -311,24 +303,13 @@ internal fun CheckScreen(
                 ) {
                     Text(
                         when {
-                            checks.selected == CheckKind.Filters -> checks.filters.button
                             checks.selected == CheckKind.Restart -> checks.restart.button
                             checks.hasReport -> "Run again"
-                            checks.selected == CheckKind.Local -> "Run four checks"
+                            checks.selected == CheckKind.Local -> "Run five checks"
                             else -> "Run checks"
                         }
                     )
                 }
-                if (checks.selected == CheckKind.Filters && checks.filters.canRemove)
-                    OutlinedButton(
-                        onClick = {
-                            checks.filters.requestRemoval()
-                            start()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Remove test extension")
-                    }
                 if (checks.hasReport) {
                     OutlinedButton(
                         onClick = {
@@ -359,6 +340,7 @@ private fun LocalCard(checks: DeviceChecks) {
                     .firstOrNull { it.status == CheckStatus.Running }
                     ?.let { "${it.title} · ${it.detail}" }
             CheckKind.WebView -> checks.webView.detail
+            CheckKind.Gecko -> checks.gecko.detail
             CheckKind.Input -> checks.gestures.detail
             else -> null
         }

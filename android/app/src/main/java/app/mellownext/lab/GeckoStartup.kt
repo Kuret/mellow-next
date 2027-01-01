@@ -1,7 +1,8 @@
 package app.mellownext.lab
 
-import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal enum class GeckoProtection {
@@ -10,26 +11,14 @@ internal enum class GeckoProtection {
     Ready,
 }
 
-internal fun geckoProtection(
-    inspected: Boolean,
-    failed: Boolean,
-    enabled: Boolean,
-    ready: Boolean,
-): GeckoProtection =
-    when {
-        failed -> GeckoProtection.Unavailable
-        !inspected || (enabled && !ready) -> GeckoProtection.Checking
-        else -> GeckoProtection.Ready
-    }
-
-// onReady means Gecko started the extension. uBlock Origin decides how
-// to suspend requests until its lists finish loading.
+/** A page waits here until Gecko confirmed the rules of its Space. */
 internal suspend fun awaitGeckoProtection(
+    changes: Flow<*>,
     timeout: Long = 15_000L,
     state: () -> GeckoProtection,
 ): Boolean =
     withTimeoutOrNull(timeout) {
-        snapshotFlow(state).first { it != GeckoProtection.Checking }
+        changes.map { state() }.first { it != GeckoProtection.Checking }
     } == GeckoProtection.Ready
 
 /** A session can have a display long before it may issue its first request. */
@@ -61,4 +50,35 @@ internal class FirstLoad(initial: String, private val submit: (String) -> Unit) 
     fun reload(url: String, refresh: () -> Unit) {
         if (sent) refresh() else go(pending ?: url)
     }
+}
+
+internal const val FORMER_BLOCKER = "uBlock0@raymondhill.net"
+
+internal interface GeckoAddons {
+    /** True while Gecko has this add-on and would run it. */
+    suspend fun runs(id: String): Boolean
+
+    suspend fun remove(id: String)
+
+    suspend fun disable(id: String)
+
+    /** Loads the blocker that is part of this app. It connects by itself. */
+    suspend fun start()
+}
+
+/**
+ * An earlier version could install uBlock Origin. Two blockers would hide each other's mistakes and
+ * the site switch would only reach one of them, so no page loads until the add-on is gone.
+ */
+internal suspend fun startBlocker(addons: GeckoAddons): Boolean {
+    suspend fun attempt(change: suspend (String) -> Unit) {
+        withTimeoutOrNull(10_000) { runCatching { change(FORMER_BLOCKER) } }
+    }
+    if (addons.runs(FORMER_BLOCKER)) {
+        attempt(addons::remove)
+        if (addons.runs(FORMER_BLOCKER)) attempt(addons::disable)
+        if (addons.runs(FORMER_BLOCKER)) return false
+    }
+    addons.start()
+    return true
 }

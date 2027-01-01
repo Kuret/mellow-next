@@ -27,7 +27,6 @@ class FormChecksTest {
         assertEquals(CheckStatus.Failed, checks.forms.rows.first().status)
         assertEquals(CheckStatus.Passed, checks.forms.rows.last().status)
         assertFalse(checks.report(35).contains("secret"))
-        assertFalse(DeviceChecks(filter = FilterPhase.Verify).canSelect(CheckKind.Forms))
     }
 
     @Test

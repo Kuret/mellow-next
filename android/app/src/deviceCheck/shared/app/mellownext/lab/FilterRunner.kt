@@ -8,20 +8,10 @@ import app.mellownext.core.FilterReport
 import app.mellownext.core.Page
 import app.mellownext.core.Session
 import app.mellownext.core.Visit
-import java.io.File
 import kotlinx.coroutines.*
 
-internal val LabApplication.filterTrial: FilterTrial
-    get() {
-        check(packageName == "app.mellownext.checks")
-        return FilterTrial(File(noBackupFilesDir, "filter-check"))
-    }
-
 internal enum class FilterIssue(val explanation: String) {
-    Download("Couldn’t install the signed copy of uBlock Origin."),
-    Startup("The installed extension didn’t start on the first page."),
-    Removal("Couldn’t confirm removal. Reopen Mellow Checks and try removing the test copy again."),
-    Warm("GeckoView had already started. Run the check again from the installation step."),
+    Startup("The blocker didn’t start, so the test page stayed closed."),
     Page("The local test page couldn’t load."),
     Timeout("The check timed out."),
     Setup("Couldn’t prepare the local check."),
@@ -83,67 +73,12 @@ internal suspend fun <T> checkVisit(
     }
 }
 
-private class FilterRunner(
-    private val app: LabApplication,
-    private val frame: FrameLayout,
-    private val session: Session,
-    private val records: StorageRecords,
-) : FilterDevice {
-    private val blocker
-        get() = app.blocker
-
-    private suspend fun settled() {
-        while (!blocker.inspected || blocker.busy) delay(50)
-        if (blocker.inspectionFailed) throw FilterFailure(FilterIssue.Setup)
-    }
-
-    private val installed
-        get() =
-            blocker.running && blocker.ready && blocker.extension?.metaData?.version == UBO_VERSION
-
-    override suspend fun install() {
-        withTimeoutOrNull(60_000) {
-            settled()
-            if (blocker.extension != null) throw FilterFailure(FilterIssue.Setup)
-            blocker.install()
-            settled()
-            if (blocker.extension == null) throw FilterFailure(FilterIssue.Download)
-            while (!installed) delay(50)
-        } ?: throw FilterFailure(FilterIssue.Timeout)
-    }
-
-    override suspend fun remove() {
-        withTimeoutOrNull(60_000) {
-            settled()
-            if (blocker.extension != null) {
-                blocker.remove()
-                settled()
-            }
-            if (blocker.extension != null) throw FilterFailure(FilterIssue.Removal)
-        } ?: throw FilterFailure(FilterIssue.Removal)
-    }
-
-    override suspend fun visit(step: FilterStep): FilterReport {
-        if (step == FilterStep.First && app.geckoStarted) throw FilterFailure(FilterIssue.Warm)
-        return filterVisit(session, Engine.Gecko, step == FilterStep.Private, records) { tab, id ->
-            val startupFailed = { step != FilterStep.Control && !installed }
-            val report =
-                renderFilterPage(frame, session, tab, id, GeckoPage(tab, blocker), startupFailed)
-            if (step == FilterStep.Control) {
-                if (blocker.extension != null) throw FilterFailure(FilterIssue.Removal)
-            } else if (!installed) throw FilterFailure(FilterIssue.Startup)
-            report
-        }
-    }
-}
-
 internal suspend fun renderFilterPage(
     frame: FrameLayout,
     session: Session,
     tab: MobileTab,
     id: String,
     driver: NativePage,
-    startupFailed: () -> Boolean = { false },
 ): FilterReport {
     tab.driver = driver
     val view = driver.attach(frame.context)
@@ -155,7 +90,7 @@ internal suspend fun renderFilterPage(
             do {
                 if (!tab.alive || tab.failure != null)
                     throw FilterFailure(
-                        if (startupFailed()) FilterIssue.Startup else FilterIssue.Page
+                        if (tab.failure == BLOCKER_FAILED) FilterIssue.Startup else FilterIssue.Page
                     )
                 found = session.filterReport(id) ?: throw FilterFailure(FilterIssue.Page)
                 if (found.scripts != FilterOutcome.WAITING) break
@@ -168,26 +103,3 @@ internal suspend fun renderFilterPage(
         driver.release(view)
     }
 }
-
-internal suspend fun checkFilters(
-    frame: FrameLayout,
-    phase: FilterPhase,
-    removeOnly: Boolean,
-    progress: (FilterStep) -> Unit,
-    receive: (FilterSample) -> Unit,
-) =
-    withCheckSession(frame) { session, app ->
-        val records = StorageRecords(File(app.noBackupFilesDir, "filter-profiles"))
-        try {
-            app.filterTrial.run(
-                phase,
-                removeOnly,
-                FilterRunner(app, frame, session, records),
-                progress,
-                receive,
-            )
-        } finally {
-            // Clearing an old context starts Gecko. Do it after the cold measurement.
-            withContext(NonCancellable) { records.clear(app::eraseSites) }
-        }
-    }

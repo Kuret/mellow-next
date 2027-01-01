@@ -127,6 +127,19 @@ val packFilters = tasks.register("packFilters") {
         root.resolve("index.txt").writeText(index.entries.joinToString("") { "${it.value}  ${it.key}\n" })
     }
 }
+val blockerExtension = generated.resolve("extension")
+val buildBlocker = tasks.register<Exec>("buildBlocker") {
+    workingDir = repository
+    val output = blockerExtension.resolve("blocker")
+    commandLine("python3", "helpers/blocker-extension/build.py", "--android", output.absolutePath)
+    inputs.files(fileTree(repository.resolve("helpers/blocker-extension")).apply { exclude("target/**", "tests/**") },
+        fileTree(repository.resolve("crates/blocking")), fileTree(repository.resolve("crates/address")),
+        fileTree(repository.resolve("vendor")), repository.resolve("resources/ublock/library.json"),
+        repository.resolve("rust-toolchain.toml"))
+    outputs.dir(blockerExtension)
+    // A file that the extension no longer has must not stay in the APK.
+    doFirst { output.deleteRecursively() }
+}
 fun Exec.configureCore(mode: String) {
     workingDir = repository
     commandLine("bash", "scripts/android-core.sh", mode)
@@ -206,13 +219,14 @@ android {
         assets.directories.add(art.resolve("assets").absolutePath)
         assets.directories.add(promptTemplates.absolutePath)
         assets.directories.add(shippedFilters.absolutePath)
+        assets.directories.add(blockerExtension.absolutePath)
         kotlin.directories.add(generated.resolve("kotlin").absolutePath)
         jniLibs.directories.add(generated.resolve("jniLibs").absolutePath)
     }
     packaging.jniLibs.keepDebugSymbols += "**/libjnidispatch.so"
     packaging.resources.excludes += listOf("META-INF/DEPENDENCIES", "META-INF/{AL2.0,LGPL2.1}")
 }
-tasks.named("preBuild").configure { dependsOn(buildBindings, buildArtwork, buildPromptTemplates, packFilters) }
+tasks.named("preBuild").configure { dependsOn(buildBindings, buildArtwork, buildPromptTemplates, packFilters, buildBlocker) }
 
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
     .configureEach { dependsOn(buildCore) }

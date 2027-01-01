@@ -4,7 +4,7 @@ import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 
 internal val localChecks =
-    listOf(CheckKind.Sites, CheckKind.Forms, CheckKind.WebView, CheckKind.Input)
+    listOf(CheckKind.Gecko, CheckKind.WebView, CheckKind.Sites, CheckKind.Forms, CheckKind.Input)
 
 internal data class CheckResult(val status: CheckStatus, val text: String)
 

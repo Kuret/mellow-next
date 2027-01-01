@@ -6,17 +6,17 @@ import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
 
-class WebViewChecksTest {
+class BlockingChecksTest {
     private val complete = FilterReport(BLOCKED, BLOCKED, false)
 
     @Test
     fun onlyAllEightBlockedRequestsPass() = runBlocking {
-        val checks = WebViewChecks()
+        val checks = BlockingChecks(Engine.Chromium)
         for (outcome in app.mellownext.core.FilterOutcome.entries) {
-            for (store in WebViewStore.entries) {
+            for (store in CheckedSpace.entries) {
                 for (worker in listOf(true, false)) {
                     checks.run({ true }) {
-                        for (current in WebViewStore.entries) {
+                        for (current in CheckedSpace.entries) {
                             measure(current) {
                                 when {
                                     current != store -> complete
@@ -48,8 +48,8 @@ class WebViewChecksTest {
         val job =
             launch(start = CoroutineStart.UNDISPATCHED) {
                 checks.webView.run({ true }) {
-                    measure(WebViewStore.Shared) { complete }
-                    measure(WebViewStore.Isolated) { awaitCancellation() }
+                    measure(CheckedSpace.Shared) { complete }
+                    measure(CheckedSpace.Isolated) { awaitCancellation() }
                 }
             }
         assertTrue(checks.running)
@@ -59,14 +59,26 @@ class WebViewChecksTest {
         job.cancelAndJoin()
         assertTrue(checks.hasReport)
         assertEquals(CheckStatus.Stopped, checks.webView.status)
-        checks.webView.run({ true }) { measure(WebViewStore.Shared) { complete } }
+        checks.webView.run({ true }) { measure(CheckedSpace.Shared) { complete } }
         assertEquals(CheckStatus.Failed, checks.webView.status)
         checks.webView.run({ true }) { error("https://example.test/unexpected") }
         val report = checks.report(35)
         assertFalse(report.contains("https"))
         assertFalse(report.contains("Passed"))
-        checks.select(CheckKind.Filters)
+        checks.select(CheckKind.Gecko)
         assertFalse(checks.hasReport)
-        assertFalse(DeviceChecks(filter = FilterPhase.Verify).canSelect(CheckKind.WebView))
+    }
+
+    @Test
+    fun aPrivateGeckoPageMayLackAServiceWorkerButNeverABlocker() {
+        val found = complete.copy(worker = UNAVAILABLE)
+        assertEquals(CheckStatus.Passed, found.status(Engine.Gecko, CheckedSpace.Isolated))
+        assertEquals(CheckStatus.Unavailable, found.status(Engine.Gecko, CheckedSpace.Shared))
+        assertEquals(CheckStatus.Unavailable, found.status(Engine.Chromium, CheckedSpace.Isolated))
+        for (space in CheckedSpace.entries)
+            assertEquals(
+                CheckStatus.Failed,
+                found.copy(scripts = ALLOWED).status(Engine.Gecko, space),
+            )
     }
 }

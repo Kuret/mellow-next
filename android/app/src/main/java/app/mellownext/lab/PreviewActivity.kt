@@ -142,9 +142,12 @@ private fun PreviewFrame(page: PreviewPage, dismiss: () -> Unit, keep: (Address)
                     progress = { page.progress / 100f },
                     modifier = Modifier.fillMaxWidth().height(2.dp),
                 )
-            if (page.failed) {
+            if (page.failed || page.stopped != null) {
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text("Couldn’t open this Preview.", color = p.sub)
+                    Text(
+                        if (page.stopped != null) STOPPED_TITLE else "Couldn’t open this Preview.",
+                        color = p.sub,
+                    )
                 }
             } else {
                 AndroidView(

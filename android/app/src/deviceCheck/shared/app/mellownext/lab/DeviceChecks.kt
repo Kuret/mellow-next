@@ -12,7 +12,7 @@ internal enum class CheckKind(val title: String) {
     WebView("WebView blocking"),
     Input("Linked input"),
     Restart("Restart"),
-    Filters("uBlock Origin"),
+    Gecko("Gecko blocking"),
 }
 
 internal class GestureChecks {
@@ -89,12 +89,13 @@ internal class GestureChecks {
 
 internal class DeviceChecks(
     phase: RestartPhase = RestartPhase.Empty,
-    filter: FilterPhase = FilterPhase.Install,
 ) {
     val restart = RestartChecks(phase)
-    val filters = FilterChecks(filter)
     val local = LocalChecks()
-    var webView by mutableStateOf(WebViewChecks())
+    var webView by mutableStateOf(BlockingChecks(Engine.Chromium))
+        private set
+
+    var gecko by mutableStateOf(BlockingChecks(Engine.Gecko))
         private set
 
     var forms by mutableStateOf(FormChecks())
@@ -109,7 +110,6 @@ internal class DeviceChecks(
     var selected by
         mutableStateOf(
             when {
-                filter != FilterPhase.Install -> CheckKind.Filters
                 phase != RestartPhase.Empty -> CheckKind.Restart
                 else -> CheckKind.Local
             }
@@ -122,14 +122,13 @@ internal class DeviceChecks(
                 sites.running ||
                 gestures.status == CheckStatus.Running ||
                 restart.running ||
-                filters.running ||
+                gecko.status == CheckStatus.Running ||
                 forms.running ||
                 webView.status == CheckStatus.Running
 
     val closingTest
         get() =
-            (selected == CheckKind.Restart && restart.phase == RestartPhase.Close) ||
-                (selected == CheckKind.Filters && filters.closing)
+            selected == CheckKind.Restart && restart.phase == RestartPhase.Close
 
     val hasReport
         get() =
@@ -138,7 +137,7 @@ internal class DeviceChecks(
                     CheckKind.Local -> local.hasReport
                     CheckKind.Forms -> forms.hasReport
                     CheckKind.WebView -> webView.status != CheckStatus.Idle
-                    CheckKind.Filters -> filters.hasReport
+                    CheckKind.Gecko -> gecko.status != CheckStatus.Idle
                     CheckKind.Restart -> restart.hasReport
                     CheckKind.Sites -> sites.hasReport
                     CheckKind.Input -> gestures.status != CheckStatus.Idle
@@ -146,7 +145,6 @@ internal class DeviceChecks(
 
     fun canSelect(kind: CheckKind) =
         !running &&
-            (filters.phase == FilterPhase.Install || kind == CheckKind.Filters) &&
             (kind != CheckKind.Local || restart.phase == RestartPhase.Empty)
 
     fun select(kind: CheckKind) {
@@ -165,7 +163,8 @@ internal class DeviceChecks(
         // A stopped rerun must not expose earlier outcomes in the individual tabs.
         sites = SiteChecks()
         forms = FormChecks()
-        webView = WebViewChecks()
+        webView = BlockingChecks(Engine.Chromium)
+        gecko = BlockingChecks(Engine.Gecko)
         gestures = GestureChecks()
         local.run { kind ->
             exercise(kind)
@@ -175,6 +174,7 @@ internal class DeviceChecks(
                 CheckKind.Forms ->
                     CheckResult(combinedStatus(forms.rows.map { it.status }), forms.summary())
                 CheckKind.WebView -> CheckResult(webView.status, webView.summary())
+                CheckKind.Gecko -> CheckResult(gecko.status, gecko.summary())
                 CheckKind.Input -> CheckResult(gestures.status, gestures.summary())
                 else -> error("Expected a local check")
             }
@@ -187,12 +187,7 @@ internal class DeviceChecks(
             CheckKind.Forms ->
                 forms.run(::canCheckForms) { engine, next -> checkFormPrivacy(host, engine, next) }
             CheckKind.WebView -> webView.start(host)
-            CheckKind.Filters -> {
-                val trial = (host.context.applicationContext as LabApplication).filterTrial
-                filters.run(trial::phase) { phase, remove, update, record ->
-                    checkFilters(host, phase, remove, update, record)
-                }
-            }
+            CheckKind.Gecko -> gecko.start(host)
             CheckKind.Restart -> {
                 val storage = (host.context.applicationContext as LabApplication).restartTests
                 restart.run(storage::state) { stage, update -> checkRestart(host, stage, update) }
@@ -211,7 +206,7 @@ internal class DeviceChecks(
                 CheckKind.Local -> local.report(sdk)
                 CheckKind.Forms -> forms.report(sdk)
                 CheckKind.WebView -> webView.report(sdk)
-                CheckKind.Filters -> filters.report(sdk)
+                CheckKind.Gecko -> gecko.report(sdk)
                 CheckKind.Restart -> restart.report(sdk)
                 CheckKind.Sites -> sites.report(sdk)
                 CheckKind.Input -> gestures.report(sdk)

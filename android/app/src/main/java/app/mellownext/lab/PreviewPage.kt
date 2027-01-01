@@ -6,6 +6,7 @@ import app.mellownext.core.Address
 import app.mellownext.core.siteOrigin
 import app.mellownext.core.webAddress
 import java.util.UUID
+import kotlinx.coroutines.*
 import org.mozilla.geckoview.*
 
 // Private GeckoView sessions have no navigation extension to attest the
@@ -74,6 +75,11 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
     private var surface: GeckoView? = null
     private var closed = false
     private var visible = false
+    private val scope = MainScope()
+    private var guard: Blocker.Guard? = null
+    var stopped by mutableStateOf<String?>(null)
+        private set
+
     private val navigation = PreviewNavigation(start)
     val location
         get() = navigation.location
@@ -110,7 +116,13 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
                     request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW
             )
                 return GeckoResult.fromValue(AllowOrDeny.DENY)
-            return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            val guard = guard ?: return GeckoResult.fromValue(AllowOrDeny.DENY)
+            if (guard.ready) return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            val answer = GeckoResult<AllowOrDeny>()
+            scope.launch {
+                answer.complete(if (guard.prepare()) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+            }
+            return answer
         }
 
         override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
@@ -131,9 +143,19 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
             url: String?,
             error: WebRequestError,
         ): GeckoResult<String>? {
-            fail()
+            if (stopped == null) fail()
             return null
         }
+    }
+
+    private inner class Reports : FilterSink {
+        override fun filtering(enabled: Boolean, blocked: Long, recent: List<FilterHit>) = Unit
+
+        override fun stopped(url: String) {
+            if (!closed) stopped = url
+        }
+
+        override fun allowed(url: String) = Unit
     }
 
     private inner class Content : GeckoSession.ContentDelegate {
@@ -174,7 +196,7 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
     fun createSurface(context: Context): android.view.View =
         try {
             val app = context.applicationContext as LabApplication
-            attach(context, app.blocker.runtime)
+            attach(context, app.blocker, app.looseFilter())
         } catch (_: Exception) {
             fail()
             android.view.View(context)
@@ -183,7 +205,8 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
             android.view.View(context)
         }
 
-    private fun attach(context: Context, engine: GeckoRuntime): GeckoView {
+    private fun attach(context: Context, blocker: Blocker, filter: PageFilter): GeckoView {
+        val engine = blocker.runtime
         check(!closed && browser == null)
         val view = GeckoSurface(context).also { it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW) }
         surface = view
@@ -198,7 +221,7 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
                                 GeckoSessionSettings.Builder()
                                     .usePrivateMode(true)
                                     .contextId(contextId)
-                                    .useTrackingProtection(true)
+                                    .useTrackingProtection(false)
                                     .suspendMediaWhenInactive(true)
                                     .build()
                             )
@@ -210,7 +233,13 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
                         session.open(engine)
                         view.setSession(session)
                         session.setActive(visible)
-                        session.loadUri(start.url)
+                        val next = blocker.guard(session, contextId, filter, Reports())
+                        guard = next
+                        scope.launch {
+                            val permitted = next.prepare()
+                            if (closed) return@launch
+                            if (permitted) session.loadUri(start.url) else fail()
+                        }
                     }
                         .onFailure { fail() }
             }
@@ -239,6 +268,9 @@ internal class PreviewPage(val start: Address) : AutoCloseable {
         if (closed) return
         closed = true
         navigation.begin()
+        guard?.close()
+        guard = null
+        scope.cancel()
         surface?.releaseSession()
         surface = null
         browser?.takeIf { it.isOpen }?.close()

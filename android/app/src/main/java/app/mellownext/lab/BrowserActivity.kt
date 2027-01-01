@@ -62,7 +62,6 @@ class BrowserActivity : ComponentActivity() {
     private val canvas
         get() = findViewById<android.view.View>(android.R.id.content)
 
-    private var addon: Blocker? by mutableStateOf(null)
     private var showingUi = false
 
     @Composable
@@ -229,30 +228,21 @@ class BrowserActivity : ComponentActivity() {
                                                 }
                                                 .getOrDefault(false)
                                         },
-                                        extension = {
-                                            runCatching { app.blocker }
-                                                .getOrNull()
-                                                ?.also { addon = it }
-                                        },
+                                        extension = { runCatching { app.blocker }.getOrNull() },
                                         join = { owner.welcome = true },
                                         link = {
-                                            addon?.dismiss()
                                             owner.openLink()
                                         },
                                         changeServer = {
-                                            addon?.dismiss()
                                             owner.openLink(changeServer = true)
                                         },
                                         recoveryCode = {
-                                            addon?.dismiss()
                                             owner.openLink(backup = true)
                                         },
                                         devices = {
-                                            addon?.dismiss()
                                             owner.manageDevices()
                                         },
                                         switchProfile = {
-                                            addon?.dismiss()
                                             owner.switchProfile()
                                         },
                                         profile = { choose.launch(arrayOf("*/*")) },
@@ -270,14 +260,12 @@ class BrowserActivity : ComponentActivity() {
                                         isolate = { id, title ->
                                             if (!owner.busy && !state.separate) {
                                                 state.dismiss()
-                                                addon?.dismiss()
                                                 owner.openIsolated(id, title)
                                             }
                                         },
                                         leave = { if (!owner.busy) partitions?.main() },
                                         otherEdits = { partitions?.hasParkedEdits() == true },
                                         lock = {
-                                            addon?.dismiss()
                                             if (state.separate) partitions?.lock(state)
                                             else {
                                                 partitions?.clearIsolated()
@@ -327,7 +315,6 @@ class BrowserActivity : ComponentActivity() {
                                     .onPreviewKeyEvent { shortcut(it.nativeKeyEvent) },
                             )
                             if (!state.separate) {
-                                addon?.let { BlockerPopup(it) }
                                 owner.devices?.let { devices ->
                                     LinkedDevicesDialog(
                                         devices,
@@ -431,12 +418,10 @@ class BrowserActivity : ComponentActivity() {
             owner.devices == null &&
             !access.asking &&
             !access.reviewing &&
-            app.offered.pending == null &&
-            addon?.popup == null
+            app.offered.pending == null
 
     internal fun secureDisplay() {
         privateState = true
-        addon?.dismiss()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 

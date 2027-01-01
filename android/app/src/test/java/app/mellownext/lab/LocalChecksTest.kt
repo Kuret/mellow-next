@@ -14,20 +14,21 @@ internal suspend fun DeviceChecks.completeLocalCheck(kind: CheckKind) {
                 next(StorageProgress(StorageStep.Last, 162u))
             }
         CheckKind.Forms -> forms.run({ true }) { _, next -> next(FormStatus.PASSED) }
-        CheckKind.WebView ->
-            webView.run({ true }) {
-                for (store in WebViewStore.entries) measure(store) {
+        CheckKind.WebView,
+        CheckKind.Gecko ->
+            (if (kind == CheckKind.Gecko) gecko else webView).run({ true }) {
+                for (space in CheckedSpace.entries) measure(space) {
                     FilterReport(BLOCKED, BLOCKED, false)
                 }
             }
         CheckKind.Input -> gestures.run({ true }) { each -> GestureStage.entries.forEach(each) }
-        else -> fail("Restart and extension installation need a separate action.")
+        else -> fail("Restart needs a separate action.")
     }
 }
 
 class LocalChecksTest {
     @Test
-    fun fourLocalGroupsProduceOneStableReport() = runBlocking {
+    fun localGroupsProduceOneStableReport() = runBlocking {
         val checks = DeviceChecks()
         assertEquals(CheckKind.Local, checks.selected)
         assertFalse(checks.hasReport)
@@ -43,7 +44,7 @@ class LocalChecksTest {
             checks.completeLocalCheck(kind)
         }
         assertEquals(
-            listOf(CheckKind.Sites, CheckKind.Forms, CheckKind.WebView, CheckKind.Input),
+            localChecks,
             seen,
         )
         assertTrue(checks.hasReport)
@@ -90,7 +91,7 @@ class LocalChecksTest {
         val started = CompletableDeferred<Unit>()
         val pending = launch {
             checks.runLocal { kind ->
-                check(kind == CheckKind.Sites)
+                check(kind == localChecks.first())
                 started.complete(Unit)
                 awaitCancellation()
             }
@@ -110,13 +111,11 @@ class LocalChecksTest {
     }
 
     @Test
-    fun aPendingRestartOrExtensionAlwaysTakesPriority() = runBlocking {
-        for (checks in
-            listOf(DeviceChecks(RestartPhase.Close), DeviceChecks(filter = FilterPhase.Verify))) {
-            assertFalse(checks.canSelect(CheckKind.Local))
-            checks.select(CheckKind.Local)
-            checks.runLocal { fail() }
-            assertEquals(CheckStatus.Idle, checks.local.status)
-        }
+    fun aPendingRestartAlwaysTakesPriority() = runBlocking {
+        val checks = DeviceChecks(RestartPhase.Close)
+        assertFalse(checks.canSelect(CheckKind.Local))
+        checks.select(CheckKind.Local)
+        checks.runLocal { fail() }
+        assertEquals(CheckStatus.Idle, checks.local.status)
     }
 }

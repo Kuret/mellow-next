@@ -51,7 +51,7 @@ class SiteCheckScreenTest {
                 }
             }
             compose.onRoot().saveScreen("checks-overview")
-            compose.onNodeWithText("Run four checks").assertIsDisplayed().performClick()
+            compose.onNodeWithText("Run five checks").assertIsDisplayed().performClick()
             compose.onNodeWithText("Form privacy · Checking", substring = true).assertExists()
             compose.onNodeWithText("Site data").assertIsNotEnabled()
             compose.onNodeWithText("Copy results").assertDoesNotExist()
@@ -69,7 +69,7 @@ class SiteCheckScreenTest {
 
     @Test
     @Config(qualifiers = "w320dp-h570dp-mdpi")
-    fun aLocalRunCollectsAllFourChecksOnASmallScreen() {
+    fun aLocalRunCollectsAllChecksOnASmallScreen() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val checks = DeviceChecks()
         var copied = ""
@@ -87,7 +87,7 @@ class SiteCheckScreenTest {
                 }
             }
             compose.onNodeWithText("Local checks").assertIsSelected()
-            compose.onNodeWithText("Run four checks").performScrollTo().performClick()
+            compose.onNodeWithText("Run five checks").performScrollTo().performClick()
             compose.onNodeWithText("Passed").assertExists()
             compose.onNodeWithText("Copy results").performScrollTo().performClick()
             compose.onNodeWithText("Results copied").assertExists()
@@ -257,82 +257,6 @@ class SiteCheckScreenTest {
     }
 
     @Test
-    @Config(qualifiers = "w320dp-h690dp-mdpi")
-    fun signedFilteringRequiresRestartAndACleanControl() {
-        val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
-        val open = androidx.compose.runtime.mutableStateOf(DeviceChecks())
-        var copied = ""
-        try {
-            screen.get().setContent {
-                val checks = open.value
-                MellowTheme("Mist") {
-                    CheckScreen(
-                        checks,
-                        start = {
-                            if (checks.closingTest)
-                                open.value = DeviceChecks(filter = FilterPhase.Verify)
-                            else
-                                runBlocking {
-                                    val first = checks.filters.phase == FilterPhase.Install
-                                    checks.filters.run({
-                                        if (first) FilterPhase.Close else FilterPhase.Install
-                                    }) { phase, remove, _, record ->
-                                        assertFalse(remove)
-                                        if (phase == FilterPhase.Verify) {
-                                            record(
-                                                FilterSample(
-                                                    FilterStep.First,
-                                                    FilterReport(BLOCKED, BLOCKED, false),
-                                                )
-                                            )
-                                            record(
-                                                FilterSample(
-                                                    FilterStep.Private,
-                                                    FilterReport(ALLOWED, UNAVAILABLE, false),
-                                                )
-                                            )
-                                            record(
-                                                FilterSample(
-                                                    FilterStep.Control,
-                                                    FilterReport(ALLOWED, ALLOWED, false),
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
-                        },
-                        stop = {},
-                        copy = { copied = checks.report(35) },
-                    )
-                }
-            }
-            compose.onNodeWithText("uBlock Origin").performClick().assertIsSelected()
-            compose.onRoot().saveScreen("checks-filter")
-            compose
-                .onNodeWithText("Install uBlock Origin for this test")
-                .performScrollTo()
-                .performClick()
-            compose.onNodeWithText("Site data").assertIsNotEnabled()
-            compose.onNodeWithText("Copy results").assertDoesNotExist()
-            compose.onNodeWithText("Remove test extension").assertExists()
-            compose.onNodeWithText("Close Mellow Checks").performScrollTo().performClick()
-            compose.onNodeWithText("uBlock Origin").assertIsSelected()
-            compose.onNodeWithText("Check first page").performScrollTo().performClick()
-            compose.onNodeWithText("After removal").assertExists()
-            compose.onRoot().saveScreen("checks-filter-report")
-            compose.onNodeWithText("Copy results").performScrollTo().performClick()
-            assertTrue(copied.contains("First page after restart · Passed"))
-            assertTrue(copied.contains("Service worker · unavailable"))
-            assertTrue(copied.contains("After removal · Passed"))
-            assertTrue(copied.contains(UBO_VERSION))
-            compose.onNodeWithText("Site data").performScrollTo().assertIsEnabled().performClick()
-            compose.onNodeWithText("Copy results").assertDoesNotExist()
-        } finally {
-            screen.pause().stop().destroy()
-        }
-    }
-
-    @Test
     @Config(qualifiers = "w320dp-h570dp-mdpi")
     fun aPreparedRestartHasNoPassingReportUntilTheNewProcessChecksAllVisits() {
         val screen = Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -402,10 +326,10 @@ class SiteCheckScreenTest {
                         start = {
                             runBlocking {
                                 checks.webView.run({ true }) {
-                                    measure(WebViewStore.Shared) {
+                                    measure(CheckedSpace.Shared) {
                                         FilterReport(REDIRECT_ALLOWED, BLOCKED, false)
                                     }
-                                    measure(WebViewStore.Isolated) {
+                                    measure(CheckedSpace.Isolated) {
                                         FilterReport(BLOCKED, DIRECT_ALLOWED, false)
                                     }
                                 }
