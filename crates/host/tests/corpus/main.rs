@@ -53,5 +53,6 @@ macro_rules! engine {
 
 engine!(chromium, engines::Chromium, "needs MELLOW_CEF_OSR");
 engine!(gecko, engines::Gecko, "needs MELLOW_GECKO");
+#[cfg(target_os = "linux")]
 engine!(webkit, engines::WebKit, "needs MELLOW_WEBKIT");
 engine!(ladybird, engines::Ladybird, "needs MELLOW_LADYBIRD_BROWSER");

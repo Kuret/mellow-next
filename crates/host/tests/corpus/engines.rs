@@ -3,11 +3,14 @@
 mod chromium;
 mod gecko;
 mod ladybird;
+// Mellow opens WebKitGTK on Linux only.
+#[cfg(target_os = "linux")]
 mod webkit;
 
 pub use chromium::Chromium;
 pub use gecko::Gecko;
 pub use ladybird::Ladybird;
+#[cfg(target_os = "linux")]
 pub use webkit::WebKit;
 
 use anyhow::{Context, Result, bail};
