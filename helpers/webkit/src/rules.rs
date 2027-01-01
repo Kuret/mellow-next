@@ -7,10 +7,12 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use mellow_blocking::{Base, Flavor, Library, Policy, Target};
-use mellow_surface::{LIBRARY, Overlay, RULES_DIR, RulesUpdate, WebEvent};
+use mellow_surface::{LIBRARY, MAX_SPACE_KEYS, Overlay, RULES_DIR, RulesUpdate, WebEvent};
 use std::{
     cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
     env,
+    num::NonZeroU32,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -52,18 +54,40 @@ impl Rules {
     }
 }
 
+/// Spaces can share a profile. Each has a key and its own context here. None
+/// is the only Space of its profile, and never stands in for a key.
+pub type Key = Option<NonZeroU32>;
+
 #[derive(Default)]
-struct State {
+struct Space {
     /// The newest update that passed its checks, and the lists it names.
     wanted: u64,
     names: Vec<String>,
     /// Older lists are still attached while WebKit compiles those.
     compiling: bool,
     applied: u64,
-    base: Option<(String, Arc<Base>)>,
-    library: Option<Arc<Library>>,
     rules: Option<Rules>,
     views: Vec<Output>,
+}
+
+impl Space {
+    fn applied(&mut self) {
+        if self.applied < self.wanted {
+            self.applied = self.wanted;
+            for view in &self.views {
+                view.send(WebEvent::RulesApplied(self.applied));
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct State {
+    /// Every context uses the same file and library.
+    base: Option<(String, Arc<Base>)>,
+    library: Option<Arc<Library>>,
+    jobs: BTreeSet<Vec<String>>,
+    contexts: BTreeMap<Key, Space>,
 }
 
 pub struct Gate {
@@ -108,20 +132,29 @@ impl Gate {
         }))
     }
 
-    pub fn current(&self) -> Option<Rules> {
-        self.state.borrow().rules.clone()
+    /// Nothing for an unknown, retired or failed key.
+    pub fn current(&self, key: Key) -> Option<Rules> {
+        self.state.borrow().contexts.get(&key)?.rules.clone()
     }
 
-    pub fn attach(&self, view: Output) {
-        let mut state = self.state.borrow_mut();
-        state.views.push(view);
-        if state.applied != 0 {
-            view.send(WebEvent::RulesApplied(state.applied));
+    pub fn attach(&self, key: Key, view: Output) {
+        if let Some(context) = self.state.borrow_mut().contexts.get_mut(&key) {
+            context.views.push(view);
+            if context.applied != 0 {
+                view.send(WebEvent::RulesApplied(context.applied));
+            }
         }
     }
 
-    pub fn detach(&self, view: Output) {
-        self.state.borrow_mut().views.retain(|v| v.0 != view.0);
+    pub fn detach(&self, key: Key, view: Output) {
+        if let Some(context) = self.state.borrow_mut().contexts.get_mut(&key) {
+            context.views.retain(|known| known.0 != view.0);
+        }
+    }
+
+    /// The Space is gone. Its rules go with it.
+    pub fn forget(&self, key: Key) {
+        self.state.borrow_mut().contexts.remove(&key);
     }
 
     fn verify(&self, update: &RulesUpdate) -> Result<(Arc<Base>, Arc<Library>, Arc<Policy>)> {
@@ -144,70 +177,90 @@ impl Gate {
         Ok((base, library, policy))
     }
 
-    /// Returns once pages may open. Only a first start without any compiled
-    /// lists waits for WebKit's compiler.
-    pub async fn update(self: &Rc<Self>, update: RulesUpdate) -> Result<()> {
-        if update.generation <= self.state.borrow().wanted {
-            return Ok(());
+    /// Returns once pages of this key may open. Only a first start without
+    /// any compiled lists waits for WebKit's compiler.
+    pub async fn update(self: &Rc<Self>, key: Key, update: RulesUpdate) -> Result<()> {
+        {
+            let state = self.state.borrow();
+            let known = state.contexts.get(&key);
+            if known.is_some_and(|context| update.generation <= context.wanted) {
+                return Ok(());
+            }
+            ensure!(
+                known.is_some() || state.contexts.len() <= MAX_SPACE_KEYS,
+                "Too many Spaces."
+            );
         }
         let checked = self.verify(&update)?;
         let own = lists::private(&self.home, &update.overlay.rules).await?;
-        let (attached, same, compiling) = {
+        let (complete, attached, pending) = {
             let state = self.state.borrow();
+            let all = || state.contexts.values();
+            let shared = |context: &Space| context.rules.as_ref().map(|r| r.shared.clone());
             (
-                state.rules.as_ref().map(|rules| rules.shared.clone()),
-                state.names == update.lists,
-                state.compiling,
+                // Another Space may have these lists in use already.
+                all()
+                    .find(|context| !context.compiling && context.names == update.lists)
+                    .and_then(shared),
+                state
+                    .contexts
+                    .get(&key)
+                    .and_then(shared)
+                    .or_else(|| all().find_map(shared)),
+                state
+                    .contexts
+                    .get(&key)
+                    .is_some_and(|context| context.compiling && context.names == update.lists),
             )
         };
-        let ready = match &attached {
-            Some(set) if same && !compiling => Some(set.clone()),
+        let ready = match complete {
+            Some(set) => Some(set),
+            None => self.lists.load(&update.lists).await,
+        };
+        if let Some(set) = ready {
+            self.install(key, &update, checked, set, own, false);
+            self.applied(key);
+            return Ok(());
+        }
+        let older = match attached {
+            Some(set) => Some(set),
+            None => self.lists.last().await,
+        };
+        let Some(set) = older else {
+            let set = self.lists.compile(&update.lists).await?;
+            self.install(key, &update, checked, set, own, false);
+            self.applied(key);
+            return Ok(());
+        };
+        self.install(key, &update, checked, set, own, true);
+        if pending {
             // A switch must not wait for lists that are already on their way.
-            Some(set) if same => {
-                self.install(&update, checked, set.clone(), own);
-                self.applied();
-                return Ok(());
-            }
-            _ => self.lists.load(&update.lists).await,
-        };
-        let older = match ready {
-            Some(set) => {
-                self.install(&update, checked, set, own);
-                self.state.borrow_mut().compiling = false;
-                self.applied();
-                return Ok(());
-            }
-            None => match attached {
-                Some(set) => Some(set),
-                None => self.lists.last().await,
-            },
-        };
-        if let Some(set) = older {
-            self.install(&update, checked, set, own);
-            self.state.borrow_mut().compiling = true;
+            self.applied(key);
+        }
+        if self.state.borrow_mut().jobs.insert(update.lists.clone()) {
             let gate = self.clone();
             glib::spawn_future_local(async move { gate.finish(update.lists).await });
-        } else {
-            let set = self.lists.compile(&update.lists).await?;
-            self.install(&update, checked, set, own);
-            self.applied();
         }
         Ok(())
     }
 
     fn install(
         &self,
+        key: Key,
         update: &RulesUpdate,
         (base, library, policy): (Arc<Base>, Arc<Library>, Arc<Policy>),
         shared: Set,
         own: Set,
+        compiling: bool,
     ) {
         let mut state = self.state.borrow_mut();
-        state.wanted = update.generation;
-        state.names = update.lists.clone();
         state.base = Some((update.base.clone(), base.clone()));
         state.library = Some(library.clone());
-        state.rules = Some(Rules {
+        let context = state.contexts.entry(key).or_default();
+        context.wanted = update.generation;
+        context.names = update.lists.clone();
+        context.compiling = compiling;
+        context.rules = Some(Rules {
             policy,
             source: Rc::new((base, library, update.overlay.clone())),
             shared,
@@ -215,40 +268,35 @@ impl Gate {
         });
     }
 
-    fn applied(&self) {
-        let mut state = self.state.borrow_mut();
-        if state.applied < state.wanted {
-            state.applied = state.wanted;
-            for view in &state.views {
-                view.send(WebEvent::RulesApplied(state.applied));
-            }
+    fn applied(&self, key: Key) {
+        if let Some(context) = self.state.borrow_mut().contexts.get_mut(&key) {
+            context.applied();
         }
     }
 
     async fn finish(&self, names: Vec<String>) {
         let result = self.lists.compile(&names).await;
-        {
-            let mut state = self.state.borrow_mut();
-            // A newer choice of lists has its own compile.
-            if state.names != names || !state.compiling {
-                return;
+        let mut state = self.state.borrow_mut();
+        state.jobs.remove(&names);
+        if result.is_err() {
+            eprintln!("WebKit couldn't compile the new lists. The old ones stay in use.");
+        }
+        // A context that chose other lists since then has its own compile.
+        for context in state.contexts.values_mut() {
+            if !context.compiling || context.names != names {
+                continue;
             }
-            match result {
+            context.compiling = false;
+            match &result {
                 Ok(set) => {
-                    state.compiling = false;
-                    if let Some(rules) = &mut state.rules {
-                        rules.shared = set;
+                    if let Some(rules) = &mut context.rules {
+                        rules.shared = set.clone();
                     }
+                    context.applied();
                 }
-                Err(_) => {
-                    eprintln!("WebKit couldn't compile the new lists. The old ones stay in use.");
-                    // Let the next update try again.
-                    state.names.clear();
-                    state.compiling = false;
-                    return;
-                }
+                // Let the next update try again.
+                Err(_) => context.names.clear(),
             }
         }
-        self.applied();
     }
 }

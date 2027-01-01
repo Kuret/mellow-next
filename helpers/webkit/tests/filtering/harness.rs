@@ -13,6 +13,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, BufWriter, Write},
     net::TcpListener,
+    num::NonZeroU32,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, ExitStatus, Stdio},
     sync::{
@@ -260,11 +261,32 @@ impl Helper {
         Ok(())
     }
 
+    pub fn rules_in(&mut self, space: u32, update: &RulesUpdate) -> Result<()> {
+        self.send(ProfileCommand::RulesFor {
+            space: NonZeroU32::new(space).unwrap(),
+            update: update.clone(),
+        })
+    }
+
     pub fn rules(&mut self, update: &RulesUpdate) -> Result<()> {
         self.send(ProfileCommand::Rules(update.clone()))
     }
 
     pub fn open(&mut self, id: u32, url: String, filtering: Option<bool>) -> Result<()> {
+        self.show(id, url, filtering, None)
+    }
+
+    pub fn open_in(&mut self, space: u32, id: u32, url: String) -> Result<()> {
+        self.show(id, url, None, NonZeroU32::new(space))
+    }
+
+    fn show(
+        &mut self,
+        id: u32,
+        url: String,
+        filtering: Option<bool>,
+        space: Option<NonZeroU32>,
+    ) -> Result<()> {
         let size = Size::new(480, 320);
         self.layout.insert(
             view(id),
@@ -282,7 +304,7 @@ impl Helper {
             url,
             shield: filtering != Some(false),
             filtering,
-            space: None,
+            space,
             linked: false,
         })
     }

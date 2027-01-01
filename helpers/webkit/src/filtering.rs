@@ -6,7 +6,7 @@ use crate::{
     Output,
     lists::Set,
     page::WORLD,
-    rules::{Gate, Rules},
+    rules::{Gate, Key, Rules},
 };
 use anyhow::{Result, ensure};
 use mellow_blocking::{Document, Kind, Policy, Query, Verdict, page_scripts};
@@ -38,6 +38,8 @@ struct State {
 
 pub struct Filtering {
     gate: Rc<Gate>,
+    /// The Space of this view, for its whole life.
+    key: Key,
     manager: UserContentManager,
     out: Output,
     state: RefCell<State>,
@@ -81,12 +83,14 @@ impl State {
 impl Filtering {
     pub fn install(
         gate: Rc<Gate>,
+        key: Key,
         manager: &UserContentManager,
         out: Output,
         choice: Option<bool>,
     ) -> Result<Rc<Self>> {
         let this = Rc::new(Self {
             gate,
+            key,
             manager: manager.clone(),
             out,
             state: RefCell::new(State {
@@ -117,10 +121,10 @@ impl Filtering {
         );
         manager.add_script(&script(&format!("{NAMES}({FRAME});"), Some(WORLD)));
         // The lists are there before any address is known.
-        if let Some(rules) = this.gate.current() {
+        if let Some(rules) = this.gate.current(key) {
             this.attach(Some(&rules));
         }
-        this.gate.attach(out);
+        this.gate.attach(key, out);
         Ok(this)
     }
 
@@ -164,6 +168,10 @@ impl Filtering {
         report.is_some()
     }
 
+    pub fn key(&self) -> Key {
+        self.key
+    }
+
     pub fn expect(&self, url: &str) {
         self.state.borrow_mut().expected = Some(url.to_owned());
     }
@@ -182,7 +190,7 @@ impl Filtering {
 
     fn policy(&self) -> Option<Arc<Policy>> {
         let choice = self.state.borrow().choice;
-        self.gate.current()?.policy(choice).ok()
+        self.gate.current(self.key)?.policy(choice).ok()
     }
 
     /// The main response. Prepare for the document that replaces this one.
@@ -191,7 +199,7 @@ impl Filtering {
         if self.starting(url, true) {
             return false;
         }
-        let (Some(rules), Some(policy)) = (self.gate.current(), self.policy()) else {
+        let (Some(rules), Some(policy)) = (self.gate.current(self.key), self.policy()) else {
             return false;
         };
         let active = policy.active(url);
@@ -240,7 +248,7 @@ impl Filtering {
             self.state.borrow().policy.is_some()
         } else {
             let policy = self.policy().filter(|policy| policy.active(url));
-            let rules = self.gate.current().filter(|_| policy.is_some());
+            let rules = self.gate.current(self.key).filter(|_| policy.is_some());
             self.attach(rules.as_ref());
             let mut state = self.state.borrow_mut();
             state.top = url.to_owned();
@@ -301,7 +309,7 @@ impl Filtering {
 
 impl Drop for Filtering {
     fn drop(&mut self) {
-        self.gate.detach(self.out);
+        self.gate.detach(self.key, self.out);
     }
 }
 

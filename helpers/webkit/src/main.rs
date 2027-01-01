@@ -21,7 +21,13 @@ use mellow_surface::{
 };
 use page::Page;
 use std::{cell::RefCell, rc::Rc};
-use std::{collections::BTreeMap, env, io, path::PathBuf, thread, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, io,
+    path::PathBuf,
+    thread,
+    time::Duration,
+};
 use webkit6::{functions, glib, gtk};
 
 fn version() -> (u32, u32, u32) {
@@ -77,7 +83,7 @@ fn refuse<T>(error: anyhow::Error) -> T {
 }
 
 fn ready(gate: &rules::Gate) {
-    if gate.current().is_none() {
+    if gate.current(None).is_none() {
         refuse(anyhow::anyhow!("They did not arrive."))
     }
 }
@@ -185,6 +191,8 @@ fn main() -> Result<()> {
         let gate = rules::Gate::open(&format!("{a}.{b}.{c}")).unwrap_or_else(refuse);
         ProfileReply::heartbeat(&mut io::stdout().lock())?;
         let mut pages = BTreeMap::new();
+        // Opened without usable rules for their Space. They have no page.
+        let mut shut = BTreeSet::new();
         // download-started belongs to the whole network session. WebKit
         // does not always emit a response decision for an HTML download.
         let views = targets.clone();
@@ -207,17 +215,29 @@ fn main() -> Result<()> {
         while let Ok(command) = receive.recv().await {
             match command {
                 ProfileCommand::Rules(update) => {
-                    if let Err(error) = gate.update(update).await {
-                        if gate.current().is_none() {
+                    if let Err(error) = gate.update(None, update).await {
+                        if gate.current(None).is_none() {
                             return refuse(error);
                         }
                         eprintln!("WebKit kept its blocking rules. {error:#}");
                     }
                 }
-                ProfileCommand::RulesFor { .. }
-                | ProfileCommand::DropSpace(_)
-                | ProfileCommand::Open { space: Some(_), .. } => {
-                    anyhow::bail!("Unsupported Space policy")
+                ProfileCommand::RulesFor { space, update } => {
+                    // Without rules, only the views of this Space stay shut.
+                    if let Err(error) = gate.update(Some(space), update).await {
+                        eprintln!("WebKit couldn't use the new rules of one Space. {error:#}");
+                    }
+                }
+                ProfileCommand::DropSpace(space) => {
+                    gate.forget(Some(space));
+                    let closed: Vec<_> = pages
+                        .extract_if(.., |_, page: &mut Page| page.space() == Some(space))
+                        .map(|(id, _)| id)
+                        .collect();
+                    for id in closed {
+                        targets.borrow_mut().remove(&id);
+                        Output(id).write(None);
+                    }
                 }
                 ProfileCommand::Prepare(id) => {
                     ready(&gate);
@@ -228,6 +248,7 @@ fn main() -> Result<()> {
                     size,
                     url,
                     filtering,
+                    space,
                     ..
                 } => {
                     ready(&gate);
@@ -237,7 +258,17 @@ fn main() -> Result<()> {
                     );
                     last_id = Some(id);
                     let out = Output(id);
-                    let view = Page::new(&namespace, out, &network, &gate, size, filtering, files)?;
+                    if gate.current(space).is_none() {
+                        out.send(WebEvent::Failure {
+                            url,
+                            code: RULES_UNUSABLE,
+                        });
+                        shut.insert(id);
+                        continue;
+                    }
+                    let view = Page::new(
+                        &namespace, out, &network, &gate, space, size, filtering, files,
+                    )?;
                     out.send(WebEvent::Version(format!("{a}.{b}.{c}")));
                     targets.borrow_mut().insert(id, view.transfers.clone());
                     view.load(&url);
@@ -249,9 +280,13 @@ fn main() -> Result<()> {
                     command: Control::Close,
                 } => {
                     targets.borrow_mut().remove(&id);
-                    pages.remove(&id).context("Unknown WebKit window.")?;
+                    if !shut.remove(&id) {
+                        pages.remove(&id).context("Unknown WebKit window.")?;
+                    }
                     Output(id).write(None);
                 }
+                ProfileCommand::Send { id, .. } | ProfileCommand::SettleInput(id)
+                    if shut.contains(&id) => {}
                 ProfileCommand::Send { id, command } => {
                     let pane = pages.get_mut(&id).context("Unknown WebKit window.")?;
                     pane.handle(command).await;

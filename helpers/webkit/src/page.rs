@@ -1,4 +1,9 @@
-use crate::{Output, filtering::Filtering, policy, rules::Gate};
+use crate::{
+    Output,
+    filtering::Filtering,
+    policy,
+    rules::{Gate, Key},
+};
 use anyhow::{Result, ensure};
 use mellow_surface::{
     Button, Control, Edit, Input, Pointer, Size, WebAction as Action, WebEvent as Event, compare,
@@ -154,6 +159,7 @@ impl Page {
         out: Output,
         session: &NetworkSession,
         gate: &Rc<Gate>,
+        key: Key,
         size: Size,
         choice: Option<bool>,
         files: bool,
@@ -174,7 +180,7 @@ impl Page {
             .media_playback_requires_user_gesture(true)
             .build();
         let manager = UserContentManager::new();
-        let filtering = Filtering::install(gate.clone(), &manager, out, choice)?;
+        let filtering = Filtering::install(gate.clone(), key, &manager, out, choice)?;
         manager.connect_script_message_received(Some("selection"), move |_, value| {
             if !value.is_string() {
                 return;
@@ -278,6 +284,10 @@ impl Page {
             muted: false,
             frozen: false,
         })
+    }
+
+    pub fn space(&self) -> Key {
+        self.filtering.key()
     }
 
     pub fn load(&self, uri: &str) {

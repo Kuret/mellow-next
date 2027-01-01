@@ -69,12 +69,16 @@ setInterval(() => document.title = ["run", early, inner, shown("named"), shown("
         r#"<!doctype html><script>const s=document.createElement("script");s.src="http://ads.localhost:PORT/frame.js";s.onload=()=>parent.postMessage("frame open","*");s.onerror=()=>parent.postMessage("frame blocked","*");document.documentElement.append(s)</script>"#,
     ),
     (
-        "page/socket",
-        r#"<!doctype html><script>const ws=new WebSocket("ws://ads.localhost:PORT/socket");ws.onerror=()=>document.title="socket ended"</script>"#,
-    ),
-    (
-        "page/control",
-        r#"<!doctype html><script>const ws=new WebSocket("ws://free.localhost:PORT/socket");ws.onerror=()=>document.title="socket ended"</script>"#,
+        "page/typed",
+        r#"<!doctype html><script>(async () => {
+for (const name of ["ads", "new", "free"]) {
+    const at = name + ".localhost:PORT/";
+    navigator.sendBeacon("http://" + at + "ping", "x");
+    await fetch("http://" + at + "fetch").catch(() => {});
+    await new Promise(done => { new WebSocket("ws://" + at + "socket").onerror = done; });
+}
+setTimeout(() => document.title = "typed done", 300);
+})()</script>"#,
     ),
     (
         "evil/",
@@ -147,19 +151,33 @@ fn the_first_page_is_blocked_and_an_exception_reaches_another_list() -> Result<(
     Ok(())
 }
 
+/// Rules for one type must reach that type and leave the others alone.
 #[test]
 #[ignore = "Requires the WebKitGTK runtime"]
-fn a_websocket_is_blocked() -> Result<()> {
+fn rules_for_sockets_and_pings_apply_to_just_those() -> Result<()> {
     let site = Site::new(SITE)?;
     let published = Published::new()?;
-    let update = published.add(1, &[source("ads", ADS)])?;
+    let rules =
+        "||ads.localhost^$websocket\n||new.localhost^$ping\n||free.localhost^$~websocket,~ping";
+    let update = published.add(1, &[source("typed", rules)])?;
     let mut helper = Helper::start(&published)?;
     helper.rules(&update)?;
-    helper.open(1, site.url("page/control"), None)?;
-    helper.title(1, "socket ended")?;
-    assert_eq!(site.count("free/socket"), 1);
-    helper.load(1, site.url("page/socket"), "socket ended")?;
-    assert_eq!(site.count("ads/socket"), 0);
+    helper.open(1, site.url("page/typed"), None)?;
+    helper.title(1, "typed done")?;
+    helper.pump(Duration::from_millis(300))?;
+    for (name, arrived) in [
+        ("ads/socket", false),
+        ("ads/ping", true),
+        ("ads/fetch", true),
+        ("new/socket", true),
+        ("new/ping", false),
+        ("new/fetch", true),
+        ("free/socket", true),
+        ("free/ping", true),
+        ("free/fetch", false),
+    ] {
+        assert_eq!(site.count(name) > 0, arrived, "{name}");
+    }
     Ok(())
 }
 
@@ -630,5 +648,101 @@ fn separators_keep_their_meaning() -> Result<()> {
         helper.open(1, site.url("page/"), None)?;
         helper.title(1, title)?;
     }
+    Ok(())
+}
+
+/// Ordinary Spaces share one profile. Whatever one of them chose must never
+/// reach a page of another, least of all a page in the background.
+#[test]
+#[ignore = "Requires the WebKitGTK runtime"]
+fn spaces_in_one_profile_keep_their_own_rules() -> Result<()> {
+    let site = Site::new(SITE)?;
+    let published = Published::new()?;
+    let start = published.add(1, &[source("ads", ADS)])?;
+    let mut blocking = start.clone();
+    blocking.overlay.rules = "||free.localhost^".into();
+    let mut off = start.clone();
+    off.generation = 9;
+    off.overlay.enabled = false;
+    let mut helper = Helper::start(&published)?;
+    helper.rules(&start)?;
+    helper.rules_in(7, &blocking)?;
+    helper.rules_in(8, &off)?;
+    helper.open_in(7, 1, site.url("page/"))?;
+    helper.applied(1, 1)?;
+    helper.title(1, "ran n")?;
+    helper.open_in(8, 2, site.url("page/"))?;
+    helper.applied(2, 9)?;
+    helper.title(2, "ran afnn")?;
+    // The Space in front has blocking off while the other one loads.
+    helper.load(1, site.url("page/two"), "ran n")?;
+    helper.load(2, site.url("page/two"), "ran afnn")?;
+
+    // One Space turns a site off. Only its own view hears of it.
+    blocking.generation = 2;
+    blocking.overlay.sites = self::off("page");
+    helper.seen.clear();
+    helper.rules_in(7, &blocking)?;
+    helper.applied(1, 2)?;
+    helper.pump(Duration::from_millis(200))?;
+    ensure!(
+        !helper
+            .seen
+            .iter()
+            .any(|(_, e)| matches!(e, WebEvent::RulesApplied(_)))
+    );
+    helper.load(1, site.url("page/three"), "ran afnn")?;
+
+    // A key without rules opens nothing, and the others go on.
+    let before = site.total();
+    helper.open_in(5, 3, site.url("page/"))?;
+    helper.until("no rules", |id, e| {
+        id == 3
+            && matches!(
+                e,
+                WebEvent::Failure {
+                    code: RULES_UNUSABLE,
+                    ..
+                }
+            )
+    })?;
+    let mut bad = start.clone();
+    bad.base = "0".repeat(64);
+    helper.rules_in(6, &bad)?;
+    helper.open_in(6, 4, site.url("page/"))?;
+    helper.until("bad rules", |id, e| {
+        id == 4
+            && matches!(
+                e,
+                WebEvent::Failure {
+                    code: RULES_UNUSABLE,
+                    ..
+                }
+            )
+    })?;
+    helper.web(4, WebAction::Load(site.url("page/")))?;
+    for id in [3, 4] {
+        helper.send(ProfileCommand::Send {
+            id: view(id),
+            command: mellow_surface::Control::Close,
+        })?;
+    }
+    helper.pump(Duration::from_millis(200))?;
+    assert_eq!(site.total(), before);
+
+    // A Space that closed takes its views and its rules with it.
+    helper.send(ProfileCommand::DropSpace(8.try_into()?))?;
+    helper.open_in(8, 5, site.url("page/"))?;
+    helper.until("a retired key", |id, e| {
+        id == 5
+            && matches!(
+                e,
+                WebEvent::Failure {
+                    code: RULES_UNUSABLE,
+                    ..
+                }
+            )
+    })?;
+    helper.load(1, site.url("page/"), "ran afnn")?;
     Ok(())
 }
