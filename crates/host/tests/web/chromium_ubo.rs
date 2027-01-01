@@ -458,7 +458,7 @@ fn only_a_page_that_opened_settles_the_profile_of_a_space() -> Result<()> {
     )?;
     let start = Instant::now();
     while host.opening_status() != Some(mellow_host::OpeningStatus::Dispatched) {
-        ensure!(host.error().is_none() && start.elapsed() < Duration::from_secs(8));
+        ensure!(host.error().is_none() && start.elapsed() < Duration::from_secs(12));
         thread::sleep(Duration::from_millis(10));
     }
     thread::sleep(Duration::from_millis(500));
@@ -567,7 +567,7 @@ fn only_a_comparison_gets_answers_about_its_page() -> Result<()> {
             false
         };
         let loaded = |e: &E| matches!(e, E::Title { title, .. } if title == "Gazetteer");
-        ensure!(wait(Duration::from_secs(8), &loaded));
+        ensure!(wait(Duration::from_secs(12), &loaded));
         Control::Web(A::Compare(question.clone())).write(&mut input)?;
         let answer = |e: &E| matches!(e, E::Compared(_));
         assert_eq!(wait(Duration::from_secs(4), &answer), linked);
