@@ -73,7 +73,9 @@ int run_commands(Core::EventLoop& loop, int input, auto dispatch)
                 if (loop.was_exit_requested())
                     return;
                 written = 0;
-            } else if (written == sizeof(line)) {
+            } else if (written == sizeof(line) || (written == 0 && buffer[i] == 'M')) {
+                // A private MLF1 frame has no line boundary. Stop before
+                // copying it into the static JSON buffer or dispatching it.
                 loop.quit(6);
                 return;
             } else {
