@@ -121,6 +121,17 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Command>
                 ensure!(!views.contains_key(&id));
                 views.insert(id, View::open(browser, profile.then_some(id), size, url)?);
             }
+            Ok(
+                Command::ColorScheme(scheme)
+                | Command::Send {
+                    command: Control::ColorScheme(scheme),
+                    ..
+                },
+            ) => match browser.recolor(scheme) {
+                Err(error) if !error.is::<Rejected>() => return Err(error),
+                // A page keeps the previous colors if Ladybird refuses.
+                _ => {}
+            },
             Ok(Command::Send {
                 id,
                 command: Control::Close,

@@ -56,11 +56,8 @@ impl View {
         url: String,
     ) -> Result<Self> {
         ensure!(web_url(&url));
-        let context = if id.is_some() {
-            browser.new_tab()?
-        } else {
-            browser.first()
-        };
+        // The first window stays blank. Ladybird opens others only from there.
+        let context = browser.new_tab()?;
         let mut view = Self {
             context,
             id,

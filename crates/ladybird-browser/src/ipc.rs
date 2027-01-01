@@ -2,11 +2,13 @@
 //! endpoints are used. Mellow is the sole local peer of the browser UI.
 //! There is no HTTP listener, WebSocket server or separate driver.
 use anyhow::{Context, Result, ensure};
+use mellow_surface::ColorScheme;
+use serde_json::{Value, json};
 use socket2::{Domain, SockAddr, Socket, Type};
 use std::{
     env, fs,
     io::{self, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, mpsc},
     thread,
@@ -157,6 +159,36 @@ fn program() -> Result<PathBuf> {
         .join(format!("ladybird{}", env::consts::EXE_SUFFIX)))
 }
 
+/// Nobody sees Ladybird's own interface. Its built-in pages follow along.
+pub fn appearance(scheme: ColorScheme) -> Value {
+    json!({"interfaceTheme":scheme.name(),"websiteColorScheme":scheme.name()})
+}
+
+// Ladybird owns the rest of this file in a saved profile.
+fn save_scheme(sites: &Path, scheme: ColorScheme) -> Result<()> {
+    let folder = sites.join("config");
+    fs::create_dir_all(&folder)?;
+    let path = folder.join("Settings.json");
+    let mut settings = match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Value::Null,
+        Err(error) => return Err(error.into()),
+    };
+    if !settings.is_object() {
+        settings = json!({});
+    }
+    if !settings["appearance"].is_object() {
+        settings["appearance"] = json!({});
+    }
+    for (name, value) in appearance(scheme).as_object().context("appearance")? {
+        settings["appearance"][name] = value.clone();
+    }
+    let part = folder.join("Settings.json.part");
+    fs::write(&part, settings.to_string())?;
+    fs::rename(part, path)?;
+    Ok(())
+}
+
 pub struct Channel {
     socket: Arc<Socket>,
     replies: mpsc::Receiver<Result<Message>>,
@@ -182,6 +214,7 @@ impl Channel {
             }
             None => home.join("sites"),
         };
+        save_scheme(&sites, ColorScheme::from_env().unwrap_or_default())?;
         let listener = Socket::new(Domain::UNIX, Type::STREAM, None)?;
         listener.bind(&SockAddr::unix(ENDPOINT)?)?;
         listener.listen(1)?;
@@ -313,6 +346,35 @@ impl Channel {
             ensure!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(10));
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starting_colors_keep_every_other_saved_setting() -> Result<()> {
+        let home = env::temp_dir().join(format!("mellow-scheme-{}", std::process::id()));
+        let path = home.join("config/Settings.json");
+        let read = || -> Result<Value> { Ok(serde_json::from_slice(&fs::read(&path)?)?) };
+        save_scheme(&home, ColorScheme::Dark)?;
+        assert_eq!(read()?, json!({"appearance":appearance(ColorScheme::Dark)}));
+        fs::write(
+            &path,
+            r#"{"languages":["nl"],"appearance":{"colorTheme":"blue","websiteColorScheme":"dark"}}"#,
+        )?;
+        save_scheme(&home, ColorScheme::Light)?;
+        let saved = read()?;
+        assert_eq!(saved["languages"], json!(["nl"]));
+        assert_eq!(saved["appearance"]["colorTheme"], "blue");
+        assert_eq!(saved["appearance"]["websiteColorScheme"], "light");
+        // Ladybird ignores a damaged file too.
+        fs::write(&path, "{")?;
+        save_scheme(&home, ColorScheme::Dark)?;
+        assert_eq!(read()?["appearance"]["interfaceTheme"], "dark");
+        fs::remove_dir_all(home)?;
         Ok(())
     }
 }

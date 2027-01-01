@@ -2,7 +2,7 @@
 //! Events can arrive while a different tab is waiting for its reply.
 use crate::ipc::{self, Channel, string, take};
 use anyhow::{Context, Result, ensure};
-use mellow_surface::{unsafe_text, web_url};
+use mellow_surface::{ColorScheme, unsafe_text, web_url};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -374,6 +374,39 @@ impl Browser {
         ensure!(self.extra.remove(&id) && !self.windows.contains_key(&id));
         self.windows.insert(id.clone(), Navigation::default());
         Ok(id)
+    }
+
+    /// Ladybird reads its settings file only once. Its own settings page is
+    /// the one way to change a running browser, and updates open documents.
+    pub fn recolor(&mut self, scheme: ColorScheme) -> Result<()> {
+        let id = self.new_tab()?;
+        let changed = self.recolor_from(&id, scheme);
+        self.close(&id)?;
+        changed
+    }
+
+    fn recolor_from(&mut self, id: &str, scheme: ColorScheme) -> Result<()> {
+        let mut page = self.window(id);
+        page.command(
+            "browsingContext.navigate",
+            json!({"url":"about:settings","wait":"complete"}),
+        )?;
+        page.evaluate(&format!(
+            "ladybird.sendMessage('setAppearance', {}), 0",
+            ipc::appearance(scheme)
+        ))?;
+        // The page reports to the UI process without a reply. Keep its
+        // window open until the new value has come back around.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while page.evaluate("matchMedia('(prefers-color-scheme: dark)').matches")?
+            != (scheme == ColorScheme::Dark)
+        {
+            if Instant::now() >= deadline {
+                return Err(Rejected.into());
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        Ok(())
     }
 
     pub fn close(&mut self, id: &str) -> Result<()> {
