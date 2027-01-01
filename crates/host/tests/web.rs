@@ -108,6 +108,55 @@ mod video;
 #[path = "web/webkit.rs"]
 mod webkit;
 
+/// Start a Chromium helper the way the host does and return why it refused.
+/// The host itself only learns that it stopped, which any crash would show.
+fn refusal(helper: &str, mode: &str, vars: &[(&str, &str)]) -> Result<String> {
+    use std::process::{Command, Stdio};
+    let helper = std::fs::canonicalize(helper)?;
+    // A copied helper still uses the libraries of the original on Linux.
+    let original = ["MELLOW_CEF_UBO", "MELLOW_CEF_OSR"].map(env::var_os);
+    let original = original.into_iter().flatten().find(|path| !path.is_empty());
+    let original = std::fs::canonicalize(original.unwrap_or_default())?;
+    let home = tempfile::tempdir()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let mut child = Command::new(&helper)
+        .env_clear()
+        .env("LD_LIBRARY_PATH", original.parent().unwrap())
+        .env("HOME", home.path())
+        .env("MELLOW_HOST_HOME", home.path())
+        .env(
+            "MELLOW_MODE",
+            format!("{}{mode}", mellow_surface::WEB_PROTOCOL),
+        )
+        .envs(vars.iter().copied())
+        .args([
+            "--ozone-platform=headless",
+            "--disable-gpu",
+            "--no-first-run",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let request = mellow_surface::ProfileCommand::Open {
+        id: std::num::NonZeroU32::new(1).unwrap(),
+        url: format!("http://{}/protection", listener.local_addr()?),
+        size: Size::new(720, 460),
+        shield: false,
+        linked: false,
+    };
+    let _ = request.write(&mut child.stdin.take().unwrap());
+    let out = child.wait_with_output()?;
+    let reason = String::from_utf8_lossy(&out.stderr).into_owned();
+    ensure!(!out.status.success() && out.stdout.is_empty(), "{reason}");
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    Ok(reason)
+}
+
 struct Site {
     origin: String,
     done: Arc<AtomicBool>,
