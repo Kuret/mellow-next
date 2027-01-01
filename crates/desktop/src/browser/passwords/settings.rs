@@ -1,6 +1,6 @@
 use super::*;
 use mellow_passwords::accounts::is_id;
-use mellow_session::{PasswordAccess, PasswordAccount, PasswordSettings};
+use mellow_session::{PasswordAccess, PasswordAccount, PasswordCache, PasswordSettings};
 
 #[derive(Clone, Debug)]
 pub(in crate::browser) enum Screen {
@@ -9,6 +9,7 @@ pub(in crate::browser) enum Screen {
     Account(Id, Id),
     Remove(Id, Id),
     Exclusions,
+    Cache,
     /// Accounts from 1Password CLI, and the one under review.
     Found,
     Review(u64, usize),
@@ -20,10 +21,19 @@ pub(in crate::browser) enum Setting {
     Remove(Id, Id),
     Access(String, Id, PasswordAccess),
     Suggestions(bool),
+    Cache(PasswordCache),
     Forget,
     Include(String, String),
     Find,
     AddFound(u64, usize),
+}
+
+fn cache_label(cache: PasswordCache) -> &'static str {
+    match cache {
+        PasswordCache::Off => "Don’t remember",
+        PasswordCache::Websites => "Websites only",
+        PasswordCache::Usernames => "Websites and usernames",
+    }
 }
 
 fn allowed_only(access: &PasswordAccess, id: Id) -> PasswordAccess {
@@ -88,9 +98,10 @@ impl Browser {
         };
         match *screen {
             Settings if !Worker::installed() => ("1Password".into(), "This version doesn’t include the 1Password helper. Use manual sign-in mode to fill a login.".into()),
-            Settings => ("1Password".into(), "Fill and save logins with the 1Password app on this device. Mellow Next stores website hints on this device for this Space. Closing the panel clears login titles and usernames.".into()),
+            Settings => ("1Password".into(), "Fill and save logins with the 1Password app on this device. Choose which accounts this Space can use.".into()),
             Space => ("1Password in this Space".into(), "Choose all accounts or select individual accounts below. Turn this setting off to disconnect this Space.".into()),
             Exclusions => ("Never ask to save".into(), "Choose a site to allow save suggestions for it again in this Space.".into()),
+            Cache => ("Remember hints on this device".into(), "Changing this setting clears hints in every Space on this device. Passwords and one-time codes are never cached.".into()),
             Found => self.found_header(),
             Review(ticket, index) => self.review_header(&current, ticket, index),
             Account(id, prior) | Remove(id, prior) => {
@@ -174,8 +185,17 @@ impl Browser {
                     );
                 }
                 rows.push(
+                    Entry::new(
+                        "key-round",
+                        "Remember hints on this device",
+                        settings(Cache),
+                    )
+                    .hint(cache_label(current.cache))
+                    .spoken(),
+                );
+                rows.push(
                     Entry::new("x", "Forget now", Op::ConfigurePasswords(Setting::Forget))
-                        .note("Disconnect and clear this Space’s website hints")
+                        .note("Disconnect and clear this Space’s hints")
                         .spoken()
                         .gap(),
                 );
@@ -184,6 +204,31 @@ impl Browser {
                     "Back to Settings",
                     Op::Menu(Panel::Settings),
                 ));
+            }
+            Cache => {
+                for (choice, note) in [
+                    (PasswordCache::Off, "Choose an account with no saved hints."),
+                    (
+                        PasswordCache::Websites,
+                        "See which accounts might match a site without showing usernames.",
+                    ),
+                    (
+                        PasswordCache::Usernames,
+                        "Choose an account by username before connecting it. Anyone using this unlocked profile can see those names.",
+                    ),
+                ] {
+                    rows.push(
+                        Entry::new(
+                            "key-round",
+                            cache_label(choice),
+                            Op::ConfigurePasswords(Setting::Cache(choice)),
+                        )
+                        .note(note)
+                        .radio(current.cache == choice)
+                        .spoken(),
+                    );
+                }
+                rows.push(back.gap());
             }
             Account(id, prior) | Remove(id, prior) if !self.core.is_isolated() => {
                 let Some(a) = account(&current, id, prior) else {
@@ -293,6 +338,12 @@ impl Browser {
             Setting::Access(expected, prior, access) if &expected == space => {
                 screen = Screen::Space;
                 self.core.set_password_access(space, prior, access)
+            }
+            Setting::Cache(mode) => {
+                screen = Screen::Cache;
+                self.stop_offers();
+                self.passwords.forget();
+                self.core.set_password_cache(mode)
             }
             Setting::Suggestions(on) => self.core.set_password_suggestions(on),
             Setting::Forget => {

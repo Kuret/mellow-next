@@ -1600,3 +1600,25 @@ fn two_confirmed_accounts_open_only_the_one_chosen_even_on_refresh() {
     });
     assert!(app.page.filled.lock().unwrap().is_empty());
 }
+
+#[test]
+fn the_cache_chooser_changes_the_device_preference_and_clears_the_worker() {
+    use mellow_session::PasswordCache::*;
+    let mut app = WindowTest::new();
+    app.setup();
+    app.confirm();
+    app.keys("ctrl-shift-p");
+    app.edit(|this, _, _| {
+        let read = |b: &Browser| b.core.password_settings(&b.sidebar.space_id).unwrap().cache;
+        assert_eq!(read(this), Websites);
+        assert!(this.passwords.worker.opened);
+        this.dismiss();
+        for choice in [Usernames, Off, Websites] {
+            let entries = this.password_settings_items(&super::Screen::Cache);
+            assert!(entries.iter().any(|e| matches!(e.op, super::Op::ConfigurePasswords(super::Setting::Cache(c)) if c == choice)));
+            this.configure_passwords(super::Setting::Cache(choice), Default::default());
+            assert_eq!(read(this), choice);
+            assert!(!this.passwords.worker.opened);
+        }
+    })
+}
