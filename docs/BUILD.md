@@ -581,7 +581,7 @@ Add `-Pandroid.testInstrumentationRunnerArguments.fasterGecko=false` to check th
 
 ### Apple builds
 
-The [iOS Simulator checks](../.github/workflows/ios-simulator.yml) use Apple Silicon by default. To test on an Intel Mac, open **Actions → iOS Simulator checks → Run workflow**, set **Mac processor** to **Intel** and start the run. Both choices use standard GitHub-hosted runners and test one iPhone Simulator. On a Mac, `scripts/test-ios-simulator.sh` selects the matching Rust target and Xcode architecture.
+The [iOS Simulator checks](../.github/workflows/ios-simulator.yml) use Apple Silicon by default. To test on an Intel Mac, open **Actions → iOS Simulator checks → Run workflow**, set **Mac processor** to **Intel** and start the run. Both choices use standard GitHub-hosted runners and test one iPhone Simulator. On a Mac, `scripts/test-ios-simulator.sh` selects the matching Rust target and Xcode architecture. The script restarts the Simulator before each of the two tests. If the site check fails, it runs once more, and the job summary shows the first failure. A second failure fails the job.
 
 If the restart check fails intermittently, open **Actions → iOS Simulator checks → Run workflow**, select **Repeat the WebKit test five times** and start the run. After both UI tests pass, Xcode runs the WebKit test up to five more times with fresh test stores and stops on the first failure. On a Mac, run `scripts/test-ios-simulator.sh build` followed by `scripts/test-ios-simulator.sh repeat-sites` to repeat just the WebKit test.
 

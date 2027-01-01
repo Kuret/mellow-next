@@ -27,7 +27,7 @@ jobs:
     if: github.event.repository.private == false
     # Keep both choices on standard hosted runners.
     runs-on: ${{ inputs.architecture == 'Intel' && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: 75
+    timeout-minutes: 110
     env:
       CARGO_BUILD_JOBS: "3"
     steps:
@@ -41,7 +41,8 @@ jobs:
         timeout-minutes: 35
         run: scripts/test-ios-simulator.sh build
       - name: Test
-        timeout-minutes: 40
+        # Enough for a slow site check and one retry.
+        timeout-minutes: 65
         run: scripts/test-ios-simulator.sh test
       - name: Repeat the WebKit test
         if: inputs.repeat_sites

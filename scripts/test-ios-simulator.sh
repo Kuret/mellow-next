@@ -81,12 +81,74 @@ build_apps() {
   xcode build-for-testing
 }
 
+# Start the Simulator again without erasing anything, and wait until it is
+# ready. A small hosted Mac is still busy long after a UI test.
+restart() {
+  xcrun simctl shutdown "$udid" 2>/dev/null || true
+  xcrun simctl bootstatus "$udid" -b
+}
+
+# Show a line in the log, and in the job summary on GitHub.
+report() {
+  echo "$*"
+  if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+    printf '%s\n\n' "$*" >>"$GITHUB_STEP_SUMMARY"
+  fi
+}
+
+# Print the first line of each failure. The rest describes the whole screen.
+failures() {
+  xcrun xcresulttool get test-results summary --path "$1" 2>/dev/null | python3 -c '
+import json, sys
+for failure in json.load(sys.stdin).get("testFailures", []):
+    lines = str(failure.get("failureText", "")).strip().splitlines()
+    print("- " + (lines[0][:300] if lines else "No message"))
+' 2>/dev/null || echo "- No details. See the log."
+}
+
+# The result of the last run. Each run keeps its own.
+bundle=""
+
+# The browser test and the site check, each on a Simulator that just started.
+# The site check gets a second chance, and the summary always says so.
+test_apps() {
+  local failed=0
+  restart
+  if run_tests -only-testing:MellowSimulatorTests/BrowserChecks; then
+    report "**Browser test** · Passed"
+  else
+    failed=1
+    report "**Browser test** · Failed"
+    report "$(failures "$bundle")"
+  fi
+  restart
+  if run_tests -only-testing:MellowSimulatorTests/SiteChecks; then
+    report "**Site check** · Passed"
+    return "$failed"
+  fi
+  report "**Site check** · Failed the first time"
+  report "$(failures "$bundle")"
+  restart
+  if run_tests -only-testing:MellowSimulatorTests/SiteChecks; then
+    report "**Site check** · Passed on a retry"
+    if [[ -n ${GITHUB_ACTIONS:-} ]]; then
+      echo "::warning title=Site check retried::The site check on the iPhone Simulator failed once and passed on a retry. The job summary has the failure."
+    fi
+  else
+    failed=1
+    report "**Site check** · Failed again"
+    report "$(failures "$bundle")"
+  fi
+  return "$failed"
+}
+
 run_tests() {
   # Let xcodebuild manage the Simulator for its test run.
   local results
   results=$(mktemp -d "$out/run.XXXXXXXX")
+  bundle="$results/Tests.xcresult"
   # SiteChecks alone may wait 27 minutes for its three reports.
-  xcode test-without-building "$@" -resultBundlePath "$results/Tests.xcresult" \
+  xcode test-without-building "$@" -resultBundlePath "$bundle" \
     -parallel-testing-enabled NO -test-timeouts-enabled YES \
     -default-test-execution-time-allowance 1800 -maximum-test-execution-time-allowance 1800
 }
@@ -113,14 +175,15 @@ mkdir -p "$out"
 case "$action" in
   prepare) prepare ;;
   build) build_apps ;;
-  test) run_tests ;;
+  test) test_apps ;;
   repeat-sites)
+    restart
     run_tests -only-testing:MellowSimulatorTests/SiteChecks \
       -run-tests-until-failure -test-iterations 5
     ;;
   all)
     prepare
     build_apps
-    run_tests
+    test_apps
     ;;
 esac
