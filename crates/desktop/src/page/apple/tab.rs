@@ -12,6 +12,7 @@ use block2::RcBlock;
 pub use check::check_webkit_tabs;
 use gpui::{App, Bounds, NativeView, Pixels, Window};
 use mellow_host::{Host, WebAction, WebEvent};
+use mellow_model::Id;
 use objc2::{MainThreadOnly, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::NSImage;
 use objc2_foundation::{MainThreadMarker, NSError, NSPoint, NSRect, NSSize, NSString};
@@ -57,6 +58,19 @@ impl Tab {
         bounds: Bounds<Pixels>,
         ordinary: bool,
     ) -> Result<(Self, Box<dyn Host>)> {
+        Self::open_in(storage, None, address, bounds, ordinary)
+    }
+
+    /// The tab keeps the rules of this Space for its whole life. A shared
+    /// storage needs one, and refuses a Space that it doesn't know.
+    pub(in crate::page) fn open_in(
+        storage: &mut Storage,
+        space: Option<Id>,
+        address: &str,
+        bounds: Bounds<Pixels>,
+        ordinary: bool,
+    ) -> Result<(Self, Box<dyn Host>)> {
+        let rules = storage.rules(space)?;
         let mtm = MainThreadMarker::new().context("WebKit requires the main window thread.")?;
         let partition = storage.webkit(mtm)?;
         let port = Endpoint::default();
@@ -66,11 +80,8 @@ impl Tab {
         let (network, view) = unsafe {
             let config = WKWebViewConfiguration::new(mtm);
             config.setWebsiteDataStore(&partition.data);
-            let network =
-                Network::prepare_tab(&config, address, mtm, port.clone(), storage.rules.clone())
-                    .context(
-                        "WebKit couldn’t open this address. Use HTTPS or a local test page.",
-                    )?;
+            let network = Network::prepare_tab(&config, address, mtm, port.clone(), rules)
+                .context("WebKit couldn’t open this address. Use HTTPS or a local test page.")?;
             // Use WebKit's own full-screen window. The shell's F11 state
             // and the independent comparison controller must not change.
             config

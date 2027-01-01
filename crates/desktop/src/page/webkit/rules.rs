@@ -447,6 +447,7 @@ struct State {
     applied: u64,
     began: Option<Instant>,
     broken: bool,
+    retired: bool,
 }
 
 #[derive(Default)]
@@ -471,10 +472,18 @@ impl SpaceRules {
         COMPARING.set(Some(self.clone()));
     }
 
-    /// A protected Space lends nothing. Its panes get the default settings.
+    /// The panes of a protected Space start with the default settings.
+    #[cfg(feature = "mac-webkit-tabs")]
+    pub(crate) fn lend_default() {
+        COMPARING.set(None);
+    }
+
+    /// Nobody named the Space yet. A pane must not open with other rules.
     #[cfg(feature = "mac-webkit-tabs")]
     pub(crate) fn lend_nothing() {
-        COMPARING.set(None);
+        let none = Rc::new(Self::default());
+        none.retire();
+        COMPARING.set(Some(none));
     }
 
     pub(super) fn for_comparison() -> Rc<Self> {
@@ -494,7 +503,18 @@ impl SpaceRules {
         self.0.borrow().broken
     }
 
-    pub(super) fn poll(&self, mtm: MainThreadMarker) {
+    /// The Space is gone. No new document may open with its rules.
+    #[cfg(feature = "mac-webkit-tabs")]
+    pub(crate) fn retire(&self) {
+        let mut state = self.0.borrow_mut();
+        *state = State {
+            retired: true,
+            broken: true,
+            ..State::default()
+        };
+    }
+
+    pub(crate) fn poll(&self, mtm: MainThreadMarker) {
         self.0.borrow_mut().poll(mtm);
     }
 }
@@ -506,6 +526,9 @@ impl State {
     }
 
     fn poll(&mut self, mtm: MainThreadMarker) {
+        if self.retired {
+            return;
+        }
         let published = mellow_host::rules_generation();
         if self.published != Some(published) {
             self.published = Some(published);
