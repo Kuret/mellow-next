@@ -763,6 +763,29 @@ fn a_space_follows_the_global_switch_or_has_its_own() {
     assert_eq!(lab.settings().space_enabled, None);
 }
 
+fn enter_protected(this: &mut Browser, cx: &mut Cx) -> Arc<Session> {
+    let ticket = this.core.begin_protected().unwrap();
+    let password = "a long test password".to_owned();
+    let space = this.core.create_protected(ticket, password).unwrap();
+    this.enter_kept_partition(&space, cx);
+    assert!(this.core.is_protected());
+    space
+}
+
+#[cfg(windows)]
+#[test]
+fn a_protected_space_locks_if_windows_cannot_exclude_the_window_from_capture() {
+    let mut lab = Lab::new();
+    let space = lab.edit(|this, _, cx| enter_protected(this, cx));
+    lab.settle();
+    assert!(space.is_locked());
+    assert!(lab.edit(|this, _, _| !this.core.is_isolated() && this.parked.is_empty()));
+    assert_eq!(
+        lab.message(),
+        "Windows couldn’t protect this window from screen capture."
+    );
+}
+
 #[test]
 fn a_space_with_its_own_rules_never_feeds_the_files_that_engines_share() {
     for protected in [false, true] {
@@ -774,10 +797,11 @@ fn own_rules(protected: bool) {
     let mut lab = Lab::new();
     lab.edit(|this, _, cx| {
         if protected {
-            let ticket = this.core.begin_protected().unwrap();
-            let password = "a long test password".to_owned();
-            let space = this.core.create_protected(ticket, password).unwrap();
-            this.enter_kept_partition(&space, cx);
+            #[cfg(windows)]
+            {
+                this.shield.simulate_affinity = true;
+            }
+            enter_protected(this, cx);
         } else {
             this.open_isolated(None, "Bank".into(), cx);
         }

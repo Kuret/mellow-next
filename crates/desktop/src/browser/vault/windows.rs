@@ -24,6 +24,8 @@ pub(in super::super) struct Shield {
     masked: bool,
     release: bool,
     seen: u64,
+    #[cfg(test)]
+    pub(in super::super) simulate_affinity: bool,
 }
 
 impl Shield {
@@ -31,8 +33,16 @@ impl Shield {
         if !active && !self.masked {
             return true;
         }
-        let Ok(handle) = HasWindowHandle::window_handle(w) else {
-            return false;
+        let handle = match HasWindowHandle::window_handle(w) {
+            Ok(handle) => handle,
+            // GPUI's test window has no HWND. Only simulate protection when
+            // the test asks for it, so the failure path stays testable too.
+            #[cfg(test)]
+            Err(raw_window_handle::HandleError::NotSupported) if self.simulate_affinity => {
+                self.masked = active;
+                return true;
+            }
+            Err(_) => return false,
         };
         let RawWindowHandle::Win32(win) = handle.as_raw() else {
             return false;
