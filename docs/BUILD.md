@@ -575,7 +575,7 @@ cargo fmt --all --check
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 CARGO_TARGET_DIR="$PWD/target/cef" CEF_PATH="$PWD/target/cef/sdk" cargo test --locked --manifest-path helpers/cef/Cargo.toml
-node --test scripts/tests/navigation.test.js scripts/tests/comparison.test.js
+node --test scripts/tests/navigation.test.js scripts/tests/comparison.test.js scripts/tests/comparison-record.test.js
 python3 -B -m unittest discover -s scripts/tests
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --lib chromium_temporary_components -- --ignored
 scripts/desktop-lab.sh cargo test --locked -p mellow-host --test engines -- --ignored --nocapture
@@ -674,7 +674,15 @@ The `--login` checks type made-up values into a [local practice page](../scripts
 
 The `--linked` checks use [a local page](../crates/host/tests/web/compare.html) with the same button in different positions and lists of different lengths. They compare how far each list has scrolled after going down and back up. They also check that a mismatched button leaves the panes linked and that typing reaches only one pane in independent mode.
 
-The [engine tests](../crates/host/tests/web/comparison.rs) cover cookies, storage, typing, private fields and recovery without a window. The [consent tests](../crates/host/tests/web/consent.rs) dismiss dialogs built like those of common consent platforms with one click. The [safety tests](../crates/host/tests/web/linked_safety.rs) open pages that try to send input to the wrong place. They forge what the page reports, swap or cover frames, replace the page just before a click and repeat the same button in every row. To try a page by hand on a machine without a display, use the [windowless driver](../crates/desktop/examples/linked_lab.rs). It reads commands from a file, prints what each pane shows and saves frames. Set the same helper variables as for the engine tests, such as `MELLOW_CEF_OSR` and `MELLOW_GECKO`:
+The [engine tests](../crates/host/tests/web/comparison.rs) cover cookies, storage, typing, private fields and recovery without a window. The [consent tests](../crates/host/tests/web/consent.rs) dismiss dialogs built like those of common consent platforms with one click. The [safety tests](../crates/host/tests/web/linked_safety.rs) open pages that try to send input to the wrong place. They forge what the page reports, swap or cover frames, replace the page just before a click and repeat the same button in every row. Run all three with one command:
+
+```sh
+scripts/desktop-lab.sh cargo test --locked -p mellow-host --features windows-ladybird --test web -- --ignored --test-threads 4 comparison:: consent:: linked_safety::
+```
+
+The rules for matching a control and for private fields are in [target.js](../crates/compare/src/target.js). Ladybird can’t run that script where the page’s own scripts can’t reach it, so [its helper](../crates/ladybird-browser/src/native.rs) follows the same rules in Rust. Both are tested against one [record of described controls](../crates/compare/tests/data/described.json). After a change to the rules, write the record again with `UPDATE=1 node --test scripts/tests/comparison-record.test.js` and read the difference.
+
+To try a page by hand on a machine without a display, use the [windowless driver](../crates/desktop/examples/linked_lab.rs). It reads commands from a file, prints what each pane shows and saves frames. Set the same helper variables as for the engine tests, such as `MELLOW_CEF_OSR` and `MELLOW_GECKO`:
 
 ```sh
 touch steps.txt
