@@ -263,6 +263,8 @@ fn main() -> Result<()> {
                             url,
                             code: RULES_UNUSABLE,
                         });
+                        // There is no page, so the view closes at once.
+                        out.write(None);
                         shut.insert(id);
                         continue;
                     }
@@ -280,10 +282,11 @@ fn main() -> Result<()> {
                     command: Control::Close,
                 } => {
                     targets.borrow_mut().remove(&id);
+                    // A view that never opened has reported its end already.
                     if !shut.remove(&id) {
                         pages.remove(&id).context("Unknown WebKit window.")?;
+                        Output(id).write(None);
                     }
-                    Output(id).write(None);
                 }
                 ProfileCommand::Send { id, .. } | ProfileCommand::SettleInput(id)
                     if shut.contains(&id) => {}
