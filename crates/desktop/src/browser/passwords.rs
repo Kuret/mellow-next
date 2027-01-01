@@ -732,6 +732,17 @@ impl Browser {
             self.perform(effect);
             changed = true;
         }
+        if let Some((request, account, vault)) = self.passwords.worker.matching_vault()
+            && self.still_allowed(Some(account))
+            && let Some(view) = self.passwords.panel.as_mut()
+            && view.offer.is_none()
+            && matches!(view.stage, Stage::Browse)
+            && view.list.query.is_none()
+            && matches!(view.list.reading, Some((token, id, Read::Open)) if token == request && id == account)
+        {
+            view.list.matching_vault = Some(vault);
+            changed = true;
+        }
         if let Some((id, reply)) = self.passwords.worker.try_recv() {
             if !self.still_allowed(None) {
                 self.forget_passwords();

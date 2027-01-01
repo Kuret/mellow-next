@@ -55,6 +55,7 @@ pub(super) struct List {
     pub accounts: Vec<Account>,
     pub rows: Vec<Login>,
     pub query: Option<String>,
+    pub matching_vault: Option<String>,
     pub queue: VecDeque<(Id, Read)>,
     pub reading: Option<(u64, Id, Read)>,
     sequence: u64,
@@ -110,6 +111,7 @@ impl List {
     /// first and the ones waiting to connect keep their turn.
     pub fn search(&mut self, query: Option<String>) {
         self.rows.clear();
+        self.matching_vault = None;
         self.query = query;
         let waiting: Vec<_> = self
             .queue
@@ -162,6 +164,7 @@ impl List {
         let Some(account) = self.accounts.iter_mut().find(|a| a.id == id) else {
             return;
         };
+        self.matching_vault = None;
         match (read, reply) {
             (Read::Open, Ok(Reply::Opened { load, page })) => {
                 account.opened = true;

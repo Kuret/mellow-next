@@ -9,7 +9,13 @@ impl Browser {
         let mut detail = vec![];
         let title = match &view.stage {
             Stage::Browse => {
-                if view.hint && list.rows.is_empty() && !list.complete() && list.query.is_none() {
+                if let Some(vault) = &list.matching_vault {
+                    detail.push(format!("Possible match · {}", label(vault)));
+                } else if view.hint
+                    && list.rows.is_empty()
+                    && !list.complete()
+                    && list.query.is_none()
+                {
                     detail.push("You may have saved logins for this site.".into());
                 }
                 if let Some((_, id, read)) = &list.reading {

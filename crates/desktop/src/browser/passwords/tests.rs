@@ -37,6 +37,7 @@ pub(super) struct Worker {
     pending: Option<(u64, Result<Reply, connector::Error>)>,
     opened: bool,
     hold: bool,
+    progress: Option<(u64, Id, String)>,
     matched: bool,
     /// Another window holds the place for a prompt.
     busy: bool,
@@ -60,6 +61,9 @@ impl Worker {
         self.dismiss()
     }
     pub fn tick(&mut self) {}
+    pub fn matching_vault(&mut self) -> Option<(u64, Id, String)> {
+        self.progress.take()
+    }
     pub fn try_recv(&mut self) -> Option<(u64, Result<Reply, connector::Error>)> {
         if self.hold { None } else { self.pending.take() }
     }
@@ -1372,4 +1376,32 @@ fn without_the_helper_no_page_is_watched_for_a_sign_in() {
     assert!(app.edit(|this, _, cx| this.save_question(cx).is_some()));
     assert_eq!(*app.page.submit_watches.lock().unwrap(), 1);
     assert!(app.calls().is_empty());
+}
+
+#[test]
+fn vault_progress_is_bound_to_the_open_and_never_selects_a_login() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.confirm();
+    app.edit(|this, _, _| this.passwords.worker.hold = true);
+    app.keys("ctrl-shift-p");
+    app.edit(|this, _, _| {
+        let list = &this.passwords.panel.as_ref().unwrap().list;
+        let (seq, account, _) = *list.reading.as_ref().unwrap();
+        for (request, source) in [(seq + 1, account), (seq, Id::new_v4())] {
+            this.passwords.worker.progress = Some((request, source, "Wrong vault".into()));
+            this.poll_passwords();
+            assert!(!this.login_header().1.contains("Wrong vault"));
+        }
+        this.passwords.worker.progress = Some((seq, account, "First vault".into()));
+        this.poll_passwords();
+        assert!(this.login_header().1.contains("First vault"));
+        assert!(this.passwords.panel.as_ref().unwrap().list.rows.is_empty());
+    });
+    assert_eq!(app.highlighted(), "Cancel");
+    assert_eq!(app.calls(), ["open"]);
+    app.edit(|this, _, _| this.passwords.worker.hold = false);
+    app.settle();
+    app.edit(|this, _, _| assert!(!this.login_header().1.contains("First vault")));
+    assert!(app.page.filled.lock().unwrap().is_empty());
 }
