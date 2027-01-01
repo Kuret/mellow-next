@@ -6,6 +6,8 @@ use cef::*;
 // every renderer gets them without importing the browser process's State.
 #[path = "edits/focus.rs"]
 pub(super) mod focus;
+#[path = "edits/private.rs"]
+pub(super) mod private;
 #[path = "secondary.rs"]
 mod secondary;
 
@@ -175,6 +177,7 @@ wrap_render_process_handler! {
             context: Option<&mut V8Context>,
         ) {
             let (Some(frame), Some(ctx)) = (frame, context) else {return};
+            private::install(frame, ctx);
             let url = CefString::from(&frame.url()).to_string();
             if !matches!(url.split(':').next(), Some("http" | "https" | "about")) {
                 return;
