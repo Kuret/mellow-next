@@ -4,6 +4,8 @@
 (() => {
     const channel = webkit.messageHandlers.page;
     let active = 0;
+    // What a linked comparison has seen of this document so far.
+    const seen = {};
     let sheet;
 
     async function run(ticket) {
@@ -29,7 +31,8 @@
             if (typeof cmd !== "string" || ticket !== active) return;
             result = "";
             if (cmd.startsWith("compare ")) {
-                try { result = JSON.stringify(mellowTarget(document, JSON.parse(cmd.slice(8)))); }
+                // Only this document is in reach here, so a frame has no answer.
+                try { result = JSON.stringify(mellowTarget(document, JSON.parse(cmd.slice(8)), undefined, seen)); }
                 catch { /* An empty reply pauses linked input. */ }
             }
             if (cmd.startsWith("choose ")) {
