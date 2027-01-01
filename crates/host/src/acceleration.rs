@@ -4,10 +4,30 @@
 
 use std::{env, ffi::OsStr, sync::OnceLock};
 
-static PROFILE: OnceLock<bool> = OnceLock::new();
+/// Whether the profile asks for the GPU, and whether this device has one.
+static PROFILE: OnceLock<(bool, bool)> = OnceLock::new();
 
 pub fn configure(enabled: bool) {
-    let _ = PROFILE.set(enabled);
+    let _ = PROFILE.set((enabled, enabled && device_present()));
+}
+
+/// The profile asks for the GPU and this device has none to offer.
+pub fn unsupported() -> bool {
+    !overridden() && PROFILE.get().is_some_and(|&(asked, found)| asked && !found)
+}
+
+// The driver checks stay where they are: Chromium's own blocklist, the
+// Direct3D texture probe on Windows and the compositor's GPU round trip
+// for Gecko. This only keeps a machine with no graphics device at all,
+// such as a container, from starting a GPU process that can't work.
+#[cfg(target_os = "linux")]
+fn device_present() -> bool {
+    render_nodes().next().is_some()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn device_present() -> bool {
+    true
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -30,7 +50,7 @@ fn select(value: Option<&OsStr>, saved: bool) -> Mode {
 fn current() -> Mode {
     select(
         env::var_os("MELLOW_ACCELERATED").as_deref(),
-        PROFILE.get().copied().unwrap_or(false),
+        PROFILE.get().is_some_and(|&(_, usable)| usable),
     )
 }
 
@@ -48,9 +68,6 @@ pub fn shared() -> bool {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn render_node() -> Option<std::path::PathBuf> {
-    use rustix::fs::{Access, access};
-    use std::{fs, os::unix::fs::FileTypeExt};
-
     let mode = current();
     if !matches!(mode, Mode::Shared | Mode::Automatic) {
         return None;
@@ -65,21 +82,32 @@ pub(crate) fn render_node() -> Option<std::path::PathBuf> {
     // Avoid guessing which card to use on hybrid systems. The private
     // compositor reopens with O_NOFOLLOW, validates the DRM node and tests
     // a complete GPU round trip before advertising DMA-BUF to Gecko.
-    let devices = fs::read_dir("/dev/dri").ok()?.filter_map(|entry| {
-        let entry = entry.ok()?;
-        let name = entry.file_name();
-        let minor = name.to_str()?.strip_prefix("renderD")?;
-        if minor.is_empty()
-            || !minor.bytes().all(|c| c.is_ascii_digit())
-            || !entry.file_type().ok()?.is_char_device()
-        {
-            return None;
-        }
-        let path = entry.path();
-        access(&path, Access::READ_OK | Access::WRITE_OK).ok()?;
-        Some(path)
-    });
-    only_device(devices)
+    only_device(render_nodes())
+}
+
+/// The DRM render nodes this user can open.
+#[cfg(target_os = "linux")]
+fn render_nodes() -> impl Iterator<Item = std::path::PathBuf> {
+    use rustix::fs::{Access, access};
+    use std::{fs, os::unix::fs::FileTypeExt};
+
+    fs::read_dir("/dev/dri")
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name();
+            let minor = name.to_str()?.strip_prefix("renderD")?;
+            if minor.is_empty()
+                || !minor.bytes().all(|c| c.is_ascii_digit())
+                || !entry.file_type().ok()?.is_char_device()
+            {
+                return None;
+            }
+            let path = entry.path();
+            access(&path, Access::READ_OK | Access::WRITE_OK).ok()?;
+            Some(path)
+        })
 }
 
 #[cfg(target_os = "linux")]
