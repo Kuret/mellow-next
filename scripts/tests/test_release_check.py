@@ -184,6 +184,49 @@ class Cooperation(unittest.TestCase):
                     fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+    def test_the_runner_keeps_its_place_in_the_queue(self):
+        import fcntl
+        import subprocess as sp
+        import threading
+        import time
+        with tempfile.NamedTemporaryFile() as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            turns = []
+
+            def queue():
+                with jobs.HeavyJobs(other.name).hold():
+                    turns.append("runner")
+
+            def waiting(count):
+                node = f":{Path(other.name).stat().st_ino} "
+                for _ in range(500):
+                    lines = Path("/proc/locks").read_text().splitlines()
+                    if sum("->" in line and node in line for line in lines) == count:
+                        return
+                    time.sleep(0.01)
+                self.fail("Nobody is waiting for the lock.")
+
+            runner = threading.Thread(target=queue)
+            runner.start()
+            waiting(1)
+            later = sp.Popen(["flock", other.name, "sleep", "1"])
+            waiting(2)
+            fcntl.flock(other, fcntl.LOCK_UN)
+            runner.join(timeout=0.9)
+            self.assertEqual(turns, ["runner"])
+            self.assertEqual(later.wait(timeout=10), 0)
+
+    def test_a_stop_ends_the_wait_for_the_lock(self):
+        import fcntl
+        import threading
+        with tempfile.NamedTemporaryFile() as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            stop = threading.Timer(0.2, jobs.STOP.set)
+            self.addCleanup(jobs.STOP.clear)
+            stop.start()
+            with jobs.HeavyJobs(other.name).hold():
+                self.assertTrue(jobs.STOP.is_set())
+
     def test_explicit_helpers_take_precedence(self):
         with patch.dict(jobs.os.environ, {"MELLOW_GECKO": "dev", "PYTHONOPTIMIZE": "1"}):
             self.assertNotIn("MELLOW_GECKO", jobs.environment("here", {}))

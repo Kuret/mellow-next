@@ -1,7 +1,6 @@
 """Disk-backed scratch space and per-job memory limits for Linux release checks."""
 
 import contextlib
-import fcntl
 import functools
 import os
 import signal
@@ -61,12 +60,17 @@ class HeavyJobs:
         with self.guard:
             if not self.users:
                 self.file = open(self.path, "a")
-                while not STOP.is_set():
-                    try:
-                        fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        break
-                    except BlockingIOError:
-                        STOP.wait(0.5)
+                # The kernel serves waiters in turn. Polling would lose every
+                # turn to them. The child locks our open file, and a stop can
+                # end its wait.
+                fd = self.file.fileno()
+                with sp.Popen(["flock", str(fd)], pass_fds=[fd]) as waiter:
+                    while waiter.poll() is None:
+                        if STOP.wait(0.1):
+                            waiter.kill()
+                            break
+                if waiter.returncode and not STOP.is_set():
+                    raise RuntimeError(f"Could not lock {self.path}")
             self.users += 1
         try:
             yield
