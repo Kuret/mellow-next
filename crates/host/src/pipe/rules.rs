@@ -66,7 +66,8 @@ const WEBKIT: Target = Target {
 /// Obtain the base and ordered content rule lists off the UI thread.
 /// Keep the returned value while a pane may still need any of its files.
 pub fn webkit_rules() -> Result<WebKitRules> {
-    managed(WEBKIT, INSTALLED.get().context(UNAVAILABLE)?)
+    // The Mac's own checks run without the shell, on the shipped lists.
+    managed(WEBKIT, installation()?)
 }
 
 /// A native pane rejected this base before opening a page.
