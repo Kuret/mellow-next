@@ -1190,6 +1190,23 @@ fn a_busy_helper_is_named_and_asked_again_only_on_request() {
 }
 
 #[test]
+fn a_busy_helper_saves_nothing_and_says_why() {
+    let mut app = WindowTest::new();
+    app.suggest();
+    app.edit(|this, _, _| this.passwords.worker.busy = true);
+    app.act(Action::Save);
+    app.edit(|this, _, _| {
+        assert_eq!(this.login_header().1, BUSY);
+        assert_eq!(this.passwords.worker.refused, 1);
+        this.passwords.worker.busy = false;
+    });
+    app.settle();
+    assert_eq!(app.calls(), ["open"]);
+    assert!(app.page.filled.lock().unwrap().is_empty());
+    assert!(BUSY != super::list::problem(connector::Error::Unavailable));
+}
+
+#[test]
 fn without_the_helper_no_page_is_watched_for_a_sign_in() {
     let mut app = WindowTest::new();
     app.setup();
