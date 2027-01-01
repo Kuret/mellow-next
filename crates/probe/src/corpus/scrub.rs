@@ -56,6 +56,8 @@ const PERSONAL: &[&str] = &[
     "auth",
     "birth",
     "city",
+    "cpu",
+    "memory",
     "client",
     "code",
     "consent",
@@ -117,7 +119,15 @@ fn harmless(value: &str) -> bool {
             && piece.len() <= 14
             && piece.bytes().all(|c| c.is_ascii_alphabetic())
             && !token(piece)
+            && humps(piece)
+                .iter()
+                .all(|hump| hump.len() < 5 || !hump.bytes().all(|c| c.is_ascii_uppercase()))
     };
+    // `DE-BY` is a province. `de-DE` is a language.
+    let upper = value.bytes().all(|c| c.is_ascii_uppercase() || c == b'-');
+    if upper && value.contains('-') {
+        return false;
+    }
     value.len() <= 24 && value.split(['-', '_', '.']).all(word)
 }
 
@@ -328,10 +338,15 @@ pub fn address(kind: Kind, text: &str) -> Option<String> {
     if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
         return None;
     }
-    // No user name, password or fragment from here on.
-    let host: Vec<_> = url
-        .host_str()?
-        .split('.')
+    // No user name, password or fragment from here on. A very long host has
+    // another host in front, such as the speed test server that is closest.
+    let labels: Vec<_> = url.host_str()?.split('.').collect();
+    let labels = match labels.len() {
+        0..=5 => labels,
+        n => [&[GONE], &labels[n - 4..]].concat(),
+    };
+    let host: Vec<_> = labels
+        .into_iter()
         .map(|label| {
             let piece = pieces(label, &['-', '_']);
             // A label of an IP address is a short number and stays.
@@ -368,9 +383,19 @@ pub fn address(kind: Kind, text: &str) -> Option<String> {
     Some(Url::parse(&out).ok()?.to_string())
 }
 
+/// `12.345` or `12.34,67.89`: a site can look up where the recorder is.
+fn position(segment: &str) -> bool {
+    let number = |c: u8| c.is_ascii_digit() || b".,-".contains(&c);
+    let decimals = segment.rsplit_once('.').map_or(0, |(_, end)| end.len());
+    !segment.is_empty() && segment.bytes().all(number) && (segment.contains(',') || decimals >= 3)
+}
+
 fn part(kind: Kind, segment: &str) -> String {
     // An encoded segment can hold anything, such as an address in an address.
     if segment.contains('%') {
+        return GONE.into();
+    }
+    if position(segment) {
         return GONE.into();
     }
     const JOINS: [char; 4] = ['-', '_', ',', '+'];
@@ -384,7 +409,9 @@ fn part(kind: Kind, segment: &str) -> String {
     if words > MAX_WORDS {
         return format!("{GONE}{rest}");
     }
-    if code(kind) || words < 2 {
+    // The name of a picture can be one first name.
+    let picture = matches!(kind, Kind::Image | Kind::Media) && segment.contains('.');
+    if code(kind) || words == 0 || words == 1 && !picture {
         return text;
     }
     let name: String = name
@@ -552,6 +579,20 @@ pub fn page(raw: &Raw) -> Result<(Page, String)> {
     Ok((page, html(&raw.tree)))
 }
 
+/// Apply stricter rules to a stored page, without recording it again.
+pub fn again(page: &mut Page) -> Result<()> {
+    let gone = || "an address that isn't one".to_owned();
+    page.top = address(Kind::Document, &page.top).with_context(gone)?;
+    for r in &mut page.requests {
+        r.url = address(r.kind, &r.url).with_context(gone)?;
+        if let Some(source) = &mut r.source {
+            *source = address(Kind::Frame, source).with_context(gone)?;
+        }
+    }
+    page.valid()?;
+    clean(page)
+}
+
 /// True for every page in the repository: scrubbing again changes nothing.
 pub fn clean(page: &Page) -> Result<()> {
     let same = |kind, url: &str| address(kind, url).as_deref() == Some(url);
@@ -617,7 +658,7 @@ mod tests {
             ),
             (
                 "https://t.example/profile/jan%40voorbeeld.nl/photo.jpg",
-                "https://t.example/profile/x/photo.jpg",
+                "https://t.example/profile/x/x.jpg",
             ),
             (
                 "https://t.example/activity;src=8;ord=6151412;u1=0031612345678;cat=home?",
@@ -641,6 +682,23 @@ mod tests {
                 "https://t.example/qWzTRkBvXp/Rk7mPvQ/4HnXKWLT/m6wzrf/a.gif?itok=hTkoUmz&so=iboXQQeR",
                 "https://t.example/x/x/x/x/a.gif?itok=x&so=x",
             ),
+            (
+                "https://t.example/foto/Zarabel.jpg",
+                "https://t.example/foto/x.jpg",
+            ),
+            // Where the recorder is, according to its IP address.
+            (
+                "https://t.example/v1/geocode/12.345/67.891/wwir.json",
+                "https://t.example/v1/geocode/x/x/x.json",
+            ),
+            (
+                "https://t.example/l/12.34,67.89?geocode=12.34,67.89&lat=12&region=DE&ur=DE-BY&hl=de-DE",
+                "https://t.example/l/x?geocode=x&lat=x&region=DE&ur=x&hl=de-DE",
+            ),
+            (
+                "wss://fra.test.provider.example.prod.hosts.server.example/ws",
+                "wss://x.prod.hosts.server.example/ws",
+            ),
             // Host names.
             (
                 "https://4a3b5c6d7e8f90.safeframe.example/container.html",
@@ -652,7 +710,11 @@ mod tests {
                 "wss://live.example/socket?token=x",
             ),
         ] {
-            let scrubbed = |url| address(Kind::Image, url);
+            let kind = match raw.ends_with(".js") {
+                true => Kind::Script,
+                false => Kind::Image,
+            };
+            let scrubbed = |url| address(kind, url);
             assert_eq!(scrubbed(raw).as_deref(), Some(stored));
             assert_eq!(scrubbed(stored).as_deref(), Some(stored), "twice");
         }
