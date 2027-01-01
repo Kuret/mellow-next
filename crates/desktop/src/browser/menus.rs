@@ -1263,7 +1263,7 @@ impl Browser {
                 v.push(
                     Item::new(
                         "trash-2",
-                        "Discard test data",
+                        "Discard edits",
                         Op::Linked(if *reset {
                             linked::Control::Reset(true)
                         } else {
@@ -1410,7 +1410,7 @@ impl Browser {
             }
             LinkedEngines(..) => (
                 "Choose engines",
-                "Compare the current address in temporary sessions on this device.",
+                "Compare the current address on this device. Each engine uses the same sign-ins and site data as your tabs in it.",
             ),
             LinkedSetup(_, _, engines) => {
                 let names = engines.available().collect::<Vec<_>>().join(" · ");
@@ -1420,17 +1420,21 @@ impl Browser {
                 }
                 #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
                 if engines.supports("WebKit") {
-                    return (names, "Use a test site. Clicks can make real changes in every pane. WebKit allows only same-origin GET navigation. Typing is disabled in WebKit.".into());
+                    return (names, "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. WebKit uses a temporary profile, allows only same-origin GET navigation and takes no typing.".into());
                 }
-                return (names, "Use a test site. A click can make a real change in every pane. Pause linked input to type in one pane.".into());
+                return (names, "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. One order or message becomes one per pane.".into());
             }
             LeaveTestPage(_) => (
-                "Leave the test page?",
-                "You may lose edits in this pane. The other pages will stay open.",
+                "Leave this page?",
+                if self.linked.as_ref().is_some_and(|scene| scene.linked()) {
+                    "You may lose edits in every pane."
+                } else {
+                    "You may lose edits in this pane. The other pages will stay open."
+                },
             ),
             ReturnToStart(_) => (
                 "Return to the starting page?",
-                "Each pane will reopen the starting address and keep its own cookies. You may lose unsaved edits. Input stays separate until you link it again.",
+                "Every pane will reopen the starting address. You may lose unsaved edits. Sign-ins and site data stay.",
             ),
             DiscardComparison(reset) => (
                 if *reset {
@@ -1438,7 +1442,7 @@ impl Browser {
                 } else {
                     "Close the comparison?"
                 },
-                "All test pages and any text you entered will be discarded. Your original tabs will stay open.",
+                "You will lose text you entered in these panes. Sign-ins and site data stay, and so do your tabs.",
             ),
             ComparisonUnavailable => (
                 "Two engines required",
