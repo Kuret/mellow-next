@@ -1,0 +1,3 @@
+# page kind address: core -> engine | reason
+# The outcomes are allowed, rewritten, blocked and replaced. Use * for any part.
+* websocket *: blocked -> allowed | Stock CEF never shows WebSocket connections to its client (CEF #4419).

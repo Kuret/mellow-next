@@ -2,12 +2,13 @@
 mod engines;
 mod fixtures;
 mod gate;
+mod replay;
 
 /// The same tests for every engine. A new engine needs one line here.
 macro_rules! engine {
     ($name:ident, $engine:expr, $needs:literal) => {
         mod $name {
-            use crate::{engines, fixtures, gate};
+            use crate::{engines, fixtures, gate, replay};
             use anyhow::Result;
 
             #[test]
@@ -32,6 +33,12 @@ macro_rules! engine {
             #[ignore = $needs]
             fn broken_rules() -> Result<()> {
                 gate::broken(&$engine)
+            }
+
+            #[test]
+            #[ignore = "needs tools/replay.sh as well"]
+            fn recorded_pages() -> Result<()> {
+                replay::recorded_pages(&$engine)
             }
         }
     };

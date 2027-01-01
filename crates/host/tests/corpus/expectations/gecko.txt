@@ -1,0 +1,2 @@
+# page kind address: core -> engine | reason
+# The outcomes are allowed, rewritten, blocked and replaced. Use * for any part.

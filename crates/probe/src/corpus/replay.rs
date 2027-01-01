@@ -2,9 +2,11 @@
 use super::{Page, kind_name};
 use crate::blocking::Decide;
 use anyhow::{Context, Result, ensure};
-use mellow_blocking::{Kind, Query, Source, Trust, Verdict};
+use mellow_blocking::{
+    Base, Flavor, Kind, Library, Overlay, Policy, Query, Source, Target, Trust, Verdict, compile,
+};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fmt::Write, fs, io::Read, path::Path};
+use std::{collections::BTreeSet, fmt::Write, fs, io::Read, path::Path, sync::Arc};
 
 /// One of the default lists.
 pub struct List {
@@ -60,6 +62,41 @@ pub fn sources(lists: &[List]) -> Vec<Source<'_>> {
             stop: matches!(list.id, "ubo-badware" | "urlhaus"),
         })
         .collect()
+}
+
+/// The core with the shipped lists, as one engine gets them. `root` is the
+/// repository.
+pub fn core(root: &Path, engine: &str) -> Result<Arc<Policy>> {
+    let flavor = match engine {
+        "chromium" | "webview" => Flavor::Chromium,
+        "gecko" => Flavor::Gecko,
+        "webkit" => Flavor::WebKit,
+        "ladybird" => Flavor::Ladybird,
+        _ => anyhow::bail!("no engine {engine}"),
+    };
+    let target = Target {
+        flavor,
+        mobile: engine == "webview",
+    };
+    let lists = default_lists(&root.join("resources/lists"))?;
+    let compiled = compile(target, &sources(&lists))?;
+    let base = Base::open(compiled.bytes, compiled.sha256)?;
+    let library = Library::open(&fs::read(root.join("resources/ublock/library.json"))?)?;
+    Ok(Policy::new(base, library, &Overlay::default())?)
+}
+
+/// The answer of the replay server for one page.
+pub fn observed(text: &str) -> Result<Vec<Option<Outcome>>> {
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        done: bool,
+        outcomes: Vec<Option<String>>,
+    }
+    let reply: Reply = serde_json::from_str(text)?;
+    ensure!(reply.done, "the page never finished");
+    let parse = |name: String| Outcome::parse(&name).with_context(|| name);
+    let outcomes = reply.outcomes.into_iter();
+    outcomes.map(|name| name.map(parse).transpose()).collect()
 }
 
 /// One line per list: its id and checksum. Stored answers belong to these.
@@ -132,6 +169,12 @@ impl Outcome {
             Verdict::Replace { .. } => Self::Replaced,
         }
     }
+}
+
+/// A page can't see whether a frame or a ping got an answer. An iframe loads an
+/// error page too. So for these, both outcomes count as the same.
+fn hidden(kind: Kind) -> bool {
+    matches!(kind, Kind::Frame | Kind::Ping)
 }
 
 /// The replay page can't repeat these. It has no click for a popup, no way to
@@ -275,7 +318,12 @@ pub fn compare(
         }
         let core = Outcome::expected(&policy.check(&query));
         let kind = kind_name(query.kind);
-        let Some(got) = observed[i] else {
+        let quiet = |outcome| match outcome {
+            Outcome::Replaced if hidden(query.kind) => Outcome::Blocked,
+            outcome => outcome,
+        };
+        let core = quiet(core);
+        let Some(got) = observed[i].map(quiet) else {
             problems.push(format!("{} {kind} {}: never made", page.id, query.url));
             continue;
         };
@@ -372,6 +420,12 @@ mod tests {
         assert_eq!(known.unused(), [2]);
         assert!(compare(&Ads, &page(), &leak, &mut known).is_empty());
         assert!(known.unused().is_empty());
+        // The page can't tell for a frame.
+        let mut frame = same;
+        frame[2] = Some(Replaced);
+        assert!(compare(&Ads, &page(), &frame, &mut none()).is_empty());
+        frame[2] = Some(Allowed);
+        assert_eq!(compare(&Ads, &page(), &frame, &mut none()).len(), 1);
         // The same line doesn't excuse another outcome or a missing request.
         leak[5] = Some(Replaced);
         assert_eq!(compare(&Ads, &page(), &leak, &mut known).len(), 1);
