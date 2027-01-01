@@ -1,6 +1,6 @@
 //! The site of a page is its registrable domain. The public suffix list is
 //! part of this program, so no name ever leaves the device to look it up.
-use std::net::Ipv4Addr;
+use std::{borrow::Cow, net::Ipv4Addr};
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Page {
@@ -48,5 +48,20 @@ impl Page {
         let key = self.key(exact);
         let host = key.strip_prefix('=');
         mellow_address::filtering::valid_host(host.unwrap_or(&key), host.is_some())
+    }
+
+    /// Entries that can cover this page, most specific first. An exact entry
+    /// for a host that also has a domain is the caller's to check.
+    pub fn keys(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        let exact = self
+            .domain
+            .is_none()
+            .then(|| Cow::Owned(format!("={}", self.host)));
+        let mut rest = self.domain.is_some().then_some(self.host.as_str());
+        exact.into_iter().chain(std::iter::from_fn(move || {
+            let current = rest?;
+            rest = current.split_once('.').map(|(_, parent)| parent);
+            Some(Cow::Borrowed(current))
+        }))
     }
 }

@@ -77,6 +77,36 @@ pub struct FilterSettings {
     pub offer_cookie_lists: bool,
 }
 
+/// What decided whether blocking is on for a page.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum FilterSource {
+    /// The switch for every Space.
+    Global,
+    /// This Space's own switch.
+    Space,
+    /// The entry that `set_site_filtering` changes with `exact` false.
+    Site,
+    /// The entry for one host, changed with `exact` true.
+    Host,
+}
+
+/// What the shield shows for a page.
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct PageFilter {
+    /// The registrable domain. For an IP address, `localhost` or a name
+    /// without a domain this is the host itself.
+    pub site: String,
+    /// The page's own host, when a separate choice for it makes sense.
+    pub host: Option<String>,
+    /// Whether blocking is on for this page.
+    pub on: bool,
+    pub decided_by: FilterSource,
+    /// The saved choice for the site, if any.
+    pub site_on: Option<bool>,
+    /// The saved choice for only this host, if any. It wins over the site.
+    pub host_on: Option<bool>,
+}
+
 /// One rejected line of custom rules, numbered from one.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct RuleError {
@@ -486,6 +516,38 @@ impl Session {
             sites,
             rules,
             rules_trusted: own.filters.rules_trusted.value,
+        })
+    }
+
+    /// The site of a page, and whether blocking is on for it in this Space.
+    /// None for an address without a site, such as about:blank, and while
+    /// this Space is locked.
+    pub fn filter_site(&self, space: String, url: String) -> Option<PageFilter> {
+        let page = site::Page::parse(&url)?;
+        let (own, shared) = self.filter_models().ok()?;
+        let space_on = switch(&own, self.filter_space(&space).ok()?).ok()?;
+        let base = shared.as_ref().unwrap_or(&own);
+        let entries = site_entries(&own.filters, shared.as_ref().map(|m| &m.filters));
+        let saved = |exact| entries.get(page.key(exact).as_str()).map(|entry| entry.0);
+        let narrow = page.domain.is_some();
+        let host_on = narrow.then(|| saved(true)).flatten();
+        let (on, decided_by) = if let Some(on) = host_on {
+            (on, FilterSource::Host)
+        } else if let Some(on) = page.keys().find_map(|key| entries.get(key.as_ref())) {
+            (on.0, FilterSource::Site)
+        } else if let Some(on) = space_on {
+            (on, FilterSource::Space)
+        } else {
+            (base.filters.enabled.value, FilterSource::Global)
+        };
+        Some(PageFilter {
+            on,
+            decided_by,
+            site_on: saved(false),
+            host_on,
+            host: (host_on.is_some() || page.domain.as_ref().is_some_and(|d| *d != page.host))
+                .then(|| page.host.clone()),
+            site: page.domain.unwrap_or(page.host),
         })
     }
 

@@ -1,6 +1,6 @@
 //! Filter settings through the same calls the screens make. A validator
 //! stands in for the core where a test needs a specific line to be refused.
-use super::RULES_LIMIT;
+use super::{FilterSource, RULES_LIMIT};
 use crate::{
     LabError, RuleError, Session,
     peers::{five, paired, wait_for},
@@ -129,6 +129,46 @@ fn a_site_covers_its_registrable_domain_unless_one_host_is_chosen() {
         let err = site(&s, bad, false, Some(false)).unwrap_err();
         assert!(matches!(err, LabError::Address), "{bad}");
     }
+}
+
+#[test]
+fn the_most_specific_entry_decides_for_the_page() {
+    let (_dir, s) = local();
+    site(&s, SHOP, false, Some(false)).unwrap();
+    site(&s, SHOP, true, Some(true)).unwrap();
+    assert_eq!(
+        sites(&s),
+        [
+            ("example.co.uk".into(), false, false),
+            ("www.shop.example.co.uk".into(), true, true),
+        ]
+    );
+    let check = |url: &str| s.filter_site(String::new(), url.into()).unwrap();
+    let shop = check(SHOP);
+    assert!(shop.on);
+    assert_eq!(shop.site, "example.co.uk");
+    assert_eq!(shop.host.as_deref(), Some("www.shop.example.co.uk"));
+    assert_eq!((shop.site_on, shop.host_on), (Some(false), Some(true)));
+    assert_eq!(shop.decided_by, FilterSource::Host);
+    let other = check("https://example.co.uk/");
+    assert!(!other.on && other.host.is_none());
+    assert_eq!(other.decided_by, FilterSource::Site);
+    let ip = check("http://10.0.0.7/");
+    assert!(ip.on && ip.site == "10.0.0.7" && ip.host.is_none());
+    assert_eq!(ip.decided_by, FilterSource::Global);
+    assert!(s.filter_site(String::new(), "about:blank".into()).is_none());
+    assert!(check("https://notexample.co.uk/").on);
+    assert!(!check("https://a.b.example.co.uk/").on);
+
+    // A switched-off browser can still have a site switched on.
+    s.set_filtering(false).unwrap();
+    assert!(check(SHOP).on && !check("https://else.test/").on);
+    s.set_space_filtering(String::new(), Some(true)).unwrap();
+    let other = check("https://else.test/");
+    assert!(other.on && other.decided_by == FilterSource::Space);
+    let view = s.filter_settings(String::new()).unwrap();
+    assert!(!view.enabled && view.space_enabled == Some(true));
+    assert!(view.sites.iter().all(|entry| !entry.own));
 }
 
 #[test]
