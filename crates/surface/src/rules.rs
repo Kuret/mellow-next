@@ -19,6 +19,11 @@ pub struct RulesUpdate {
     pub generation: u64,
     /// SHA-256 of the base file as 64 lowercase hex digits.
     pub base: String,
+    /// WebKit only, in attach order. Each lowercase SHA-256 names a
+    /// <digest>.json in the rules directory. Verify it before attaching.
+    /// Other engines ignore this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lists: Vec<String>,
     pub overlay: Overlay,
 }
 
@@ -34,11 +39,19 @@ pub struct Hit {
 impl RulesUpdate {
     /// Checks the hash format, the host names and the encoded size.
     pub fn valid(&self) -> bool {
-        self.base.len() == 64
+        fn digest(value: &str) -> bool {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        }
+        digest(&self.base)
+            && self.lists.len() <= 32
             && self
-                .base
-                .bytes()
-                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+                .lists
+                .iter()
+                .enumerate()
+                .all(|(i, id)| digest(id) && !self.lists[..i].contains(id))
             && self.overlay.sites.len() <= 2000
             && self
                 .overlay

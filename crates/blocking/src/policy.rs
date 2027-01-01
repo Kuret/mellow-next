@@ -114,7 +114,9 @@ pub struct WebKitList {
     pub json: String,
 }
 
-/// `rules` holds the owner's own rules. Their exceptions go into every list.
+/// Only ordinary stream rules may be combined with sources for disk storage.
+/// For isolated or protected Spaces pass empty sources and the Space's own
+/// overlay rules. Keep the result in memory. Exceptions go into every list.
 /// Limit each JSON list to 40,000 entries including repeated exceptions. Omit method
 /// and document-only rules that would broaden during conversion.
 pub fn webkit_lists(

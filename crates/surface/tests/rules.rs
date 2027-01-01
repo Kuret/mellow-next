@@ -2,6 +2,7 @@ use mellow_surface::*;
 
 fn update() -> RulesUpdate {
     RulesUpdate {
+        lists: Vec::new(),
         generation: u64::MAX,
         base: "ab".repeat(32),
         overlay: Overlay {
@@ -130,4 +131,31 @@ fn bad_rule_updates_do_not_reach_standalone_helpers() {
     let mut out = vec![];
     assert!(Control::Rules(bad).write(&mut out).is_err());
     assert!(out.is_empty());
+}
+
+#[test]
+fn webkit_lists_are_ordered_bounded_unique_digests() {
+    let mut rules = update();
+    let json = serde_json::to_value(&rules).unwrap();
+    assert!(json.get("lists").is_none());
+    assert_eq!(serde_json::from_value::<RulesUpdate>(json).unwrap(), rules);
+    rules.lists = (0..32).rev().map(|n| format!("{n:064x}")).collect();
+    rules.overlay.rules = ("a".repeat(4095) + "\n").repeat(12);
+    assert!(rules.valid());
+    let mut bytes = Vec::new();
+    ProfileCommand::Rules(rules.clone())
+        .write(&mut bytes)
+        .unwrap();
+    assert!(bytes.len() <= MAX_RULES_UPDATE);
+    assert_eq!(
+        ProfileCommand::read(&mut bytes.as_slice()).unwrap(),
+        ProfileCommand::Rules(rules.clone())
+    );
+    rules.lists.push("ab".repeat(32));
+    assert!(!rules.valid());
+    rules.lists.pop();
+    for invalid in [rules.lists[1].clone(), "../file".into(), "AB".repeat(32)] {
+        rules.lists[0] = invalid;
+        assert!(!rules.valid());
+    }
 }
