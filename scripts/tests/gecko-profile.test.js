@@ -72,6 +72,7 @@ test("a profile can report readiness without opening a page", () => {
 function spares() {
   const timers = [];
   const opened = [];
+  const focus = { activeWindow: null };
   let now = 10000;
   const spare = vm.runInNewContext(source + "\nspareWindow()", {
     ChromeUtils: {
@@ -94,6 +95,8 @@ function spares() {
               },
               listeners,
             };
+            child.focus = () => (focus.activeWindow = child);
+            child.focus();
             opened.push(child);
             return child;
           },
@@ -102,6 +105,7 @@ function spares() {
     },
     Cc: { "@mozilla.org/supports-string;1": { createInstance: () => ({}) } },
     Ci: {},
+    Services: { focus },
     window: {},
     closed: false,
     Date: { now: () => now },
@@ -114,6 +118,7 @@ function spares() {
   return {
     spare,
     opened,
+    focus,
     async tick(ms) {
       now += ms;
       timers.splice(0).forEach((fn) => fn());
@@ -135,6 +140,21 @@ test("one blank window waits for the next tab and serves only that tab", async (
   // The page's own guard replaces the one for the blank window.
   assert.equal(second.listeners.size, 0);
   assert.equal(opened.length, 2);
+});
+
+test("the blank window leaves the keyboard with the page in use", async () => {
+  const { spare, opened, focus, tick } = spares();
+  const page = await spare.take({});
+  assert.equal(focus.activeWindow, page);
+  await tick(1000);
+  assert.equal(opened.length, 2);
+  assert.equal(focus.activeWindow, page);
+  // A page that closed meanwhile can't take it back.
+  const next = await spare.take({});
+  next.focus();
+  next.closed = true;
+  await tick(1000);
+  assert.equal(focus.activeWindow, opened[2]);
 });
 
 test("no window is built while somebody is typing or scrolling", async () => {

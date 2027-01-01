@@ -36,8 +36,14 @@ function spareWindow() {
     return tabs.length === 1 && currentURI.spec === "about:blank";
   }
   function prepare(size) {
-    spare ??= open(size)
+    if (spare) return;
+    // Without a window manager, a new window takes the keyboard at once.
+    // Give it back to the page in use, or typing there goes nowhere.
+    const used = Services.focus.activeWindow;
+    spare = open(size)
       .then((child) => {
+        if (used && !used.closed && Services.focus.activeWindow === child)
+          used.focus();
         child.gBrowser.tabContainer.addEventListener("TabOpen", refuse);
         return child;
       })
