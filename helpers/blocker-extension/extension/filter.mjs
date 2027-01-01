@@ -187,6 +187,32 @@ export class Filter {
     }
     return result === "Block" ? cancel : result;
   }
+  // A service or shared worker belongs to the profile and its requests name no
+  // tab. Apply the policies of all Spaces with an open view, the strictest
+  // answer first. Each view keeps the snapshot of its current document.
+  detached(d, views) {
+    const policies = new Set();
+    for (const [id, context] of views) {
+      const policy = this.tabs.get(id)?.policy ?? this.current.get(context);
+      if (policy) policies.add(policy);
+    }
+    if (!policies.size) return cancel;
+    const source = d.documentUrl || d.originUrl || "";
+    let answer = {};
+    for (const policy of policies) {
+      const result = policy.check({
+        url: d.url,
+        kind: kinds[d.type] || "Other",
+        top: source,
+        source,
+        method: d.method,
+      });
+      if (result === "Block") return cancel;
+      if (result === "Allow" || result === "Stop") continue;
+      if (!answer.redirectUrl?.startsWith("data:")) answer = result;
+    }
+    return answer;
+  }
   committed({ tabId, frameId, documentId, url }) {
     const tab = this.tabs.get(tabId);
     if (frameId !== 0 || !tab?.top || address(tab.top) !== address(url)) return;

@@ -77,6 +77,45 @@ test("a navigation pins the old policy through its response and subrequests", as
   assert.equal(registered.length, 1);
 });
 
+test("a worker without a tab gets the strictest answer of the open views", () => {
+  const { filter } = fixture();
+  const worker = { ...script, tabId: -1, originUrl: "https://site.test/a" };
+  const rewrite = { redirectUrl: "https://ad.test/ad.js" };
+  const replace = { redirectUrl: "data:text/javascript;base64,AA==" };
+  const seen = [];
+  for (const [context, verdict] of [
+    [1, "Allow"],
+    [2, "Block"],
+    [3, rewrite],
+    [4, replace],
+  ])
+    filter.install(
+      { free() {}, check: (q) => (seen.push(q), verdict) },
+      1,
+      context,
+    );
+  const answer = (...contexts) =>
+    filter.detached(
+      worker,
+      contexts.map((context) => [context + 10, context]),
+    );
+  assert.deepEqual(answer(), { cancel: true });
+  assert.deepEqual(answer(99), { cancel: true });
+  assert.deepEqual(seen, []);
+  assert.deepEqual(answer(1), {});
+  assert.equal(seen[0].source, worker.originUrl);
+  assert.equal(seen[0].top, worker.originUrl);
+  assert.deepEqual(answer(1, 2, 4), { cancel: true });
+  assert.deepEqual(answer(4, 2, 1), { cancel: true });
+  assert.equal(answer(1, 3, 4), replace);
+  assert.equal(answer(4, 3, 1), replace);
+  // An open document keeps its own snapshot, also for its workers.
+  filter.tab(11).policy = { check: () => "Block" };
+  assert.deepEqual(answer(1), { cancel: true });
+  filter.forget(1);
+  assert.deepEqual(filter.detached(worker, [[31, 1]]), { cancel: true });
+});
+
 test("recent hits contain no paths and are bounded and throttled", async () => {
   const { filter, policy, events } = fixture();
   filter.install(policy(), 1);

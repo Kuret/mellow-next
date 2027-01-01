@@ -43,8 +43,13 @@ function report(tabId, event, context, documentId) {
 }
 const filter = new Filter(report, (d, doc) => documents.register(d, doc));
 
-async function identity(tabId) {
-  if (!mobile) return tabs.get(tabId)?.context ?? (keyed ? null : "");
+async function identity({ tabId, type }) {
+  // In a shared profile undefined means a worker. Null refuses the request,
+  // including for an unbound view or a frame without one.
+  if (!mobile) {
+    const worker = tabId < 0 && !frames.types.includes(type);
+    return tabs.get(tabId)?.context ?? (!keyed ? "" : worker ? undefined : null);
+  }
   if (tabId < 0)
     return filter.current.size === 1
       ? filter.current.keys().next().value
@@ -62,7 +67,7 @@ const frames = {
 function guard(fn) {
   return async (d) => {
     try {
-      const key = await identity(d.tabId);
+      const key = await identity(d);
       if (key !== null) return await fn(d, key);
     } catch {}
     return { cancel: true };
@@ -72,7 +77,13 @@ browser.webRequest.onBeforeRequest.addListener(
   guard(async (d, key) => {
     const decision = once.request(d);
     if (decision !== undefined) return decision ? {} : { cancel: true };
-    const result = await filter.before(d, key);
+    const result =
+      key === undefined
+        ? filter.detached(
+            d,
+            Array.from(tabs, ([id, tab]) => [id, tab.context]),
+          )
+        : await filter.before(d, key);
     if (
       result.redirectUrl?.startsWith("data:") &&
       (d.type === "xmlhttprequest" || d.type === "script")
