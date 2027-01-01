@@ -10,8 +10,6 @@
 #include "composition.h"
 #include "keyboard.h"
 #include "history.h"
-#include "ublock.h"
-#include "extension_guard.h"
 #include "graphics.h"
 #include "file_picker.h"
 #include "download.h"
@@ -54,7 +52,6 @@ public:
     {
     }
 
-    Gfx::IntSize bounds;
     bool form { false };
     bool muted { false };
     bool frozen { false };
@@ -72,7 +69,6 @@ public:
     Optional<PickerProbe> picker;
     Optional<DownloadProbe> download;
     Optional<AccessiblePage> reader;
-    Optional<ToolbarProbe> toolbar;
 };
 
 struct ProfileTest {
@@ -84,91 +80,12 @@ struct ProfileTest {
     u32 selected { 0 };
     bool focused { false };
 
-    // An unplaced headless view is normally the active tab of a separate
-    // window. Describe this profile to extensions as one ordered window.
-    bool report_tabs()
-    {
-        if (!WebView::Application::the().ui_places_tabs_in_windows())
-            return true;
-        auto ids = panes.keys();
-        quick_sort(ids);
-        if (!panes.contains(selected))
-            selected = ids.is_empty() ? 0 : ids.first();
-
-        ExtensionPage* popup = nullptr;
-        WebView::WindowReport window;
-        window.window_key = 1;
-        window.is_focused = focused && selected;
-        for (auto key : ids) {
-            auto& pane = *panes.get(key).value();
-            if (key == selected) {
-                window.current_index = window.view_ids.size();
-                window.bounds.set_size(pane.bounds);
-            }
-            if (pane.toolbar.has_value() && (key != selected || !focused) && !pane.toolbar->dismiss(false))
-                return false;
-            window.view_ids.append(pane.view->view_id());
-            if (pane.toolbar.has_value()) {
-                if (auto* tool = pane.toolbar->tool()) {
-                    if (tool->popup()) {
-                        popup = tool;
-                        window.is_focused = false;
-                    } else {
-                        window.current_index = window.view_ids.size();
-                        window.view_ids.append(tool->view().view_id());
-                    }
-                }
-            }
-        }
-        return WebView::ExtensionTabs::window_did_report(window) && (!popup || popup->report());
-    }
-
-    Optional<WebView::ViewImplementation&> open_tool(WebView::ViewImplementation const& source)
-    {
-        if (!focused || !selected)
-            return {};
-        auto found = panes.find(selected);
-        if (found == panes.end() || !found->value->toolbar.has_value())
-            return {};
-        auto& pane = *found->value;
-        if (&source != pane.view.ptr())
-            return {};
-        auto tab = pane.toolbar->from_popup(pane.bounds);
-        if (tab.has_value()) {
-            // Finish tabs.create before reporting the placement to the
-            // extension. Its continuation can immediately issue a query.
-            loop.deferred_invoke([this] {
-                if (!report_tabs())
-                    loop.quit(4);
-            });
-        }
-        return tab;
-    }
-
-    Optional<u64> open_popup(WebView::WindowRequest const& request)
-    {
-        if (request.kind != WebView::WindowRequest::Kind::OpenWindow || !request.is_popup
-            || request.urls.size() != 1 || request.is_private || request.view_id.has_value()
-            || !focused || !selected || !panes.contains(selected))
-            return {};
-        auto& pane = *panes.get(selected).value();
-        if (!pane.toolbar.has_value() || !pane.toolbar->from_popup(pane.bounds).has_value())
-            return {};
-        auto key = pane.toolbar->tool()->open_popup(request.urls.first(), pane.bounds);
-        if (!key.has_value() || !report_tabs()) {
-            if (!pane.toolbar->dismiss())
-                loop.quit(4);
-            return {};
-        }
-        return key;
-    }
-
     bool close(u32 id)
     {
         if (!panes.remove(id))
             return id && id <= last_id;
         u32 closed[] { 0, id };
-        return report_tabs() && fwrite(closed, sizeof(u32), 2, stream) == 2 && fflush(stream) == 0;
+        return fwrite(closed, sizeof(u32), 2, stream) == 2 && fflush(stream) == 0;
     }
 
     bool open(JsonObject const& message)
@@ -259,7 +176,6 @@ struct ProfileTest {
         };
         auto pane = make<ProfilePane>(move(view));
         pane->set_output();
-        pane->bounds = { *size->get_i32("width"sv), *size->get_i32("height"sv) };
         pane->form = url->serialize_path() == "/ime"sv || url->serialize_path() == "/preedit"sv;
         if (url->serialize_path() == "/reader"sv)
             pane->reader.emplace(page, stream, id);
@@ -275,22 +191,12 @@ struct ProfileTest {
         if (url->serialize_path() == "/reader"sv || url->serialize_path() == "/editor"sv || url->serialize_path() == "/corner"sv || url->serialize_path() == "/picker"sv
             || url->serialize_path() == "/write-filter"sv || url->serialize_path() == "/dynamic"sv || url->serialize_path() == "/lookout"sv)
             pane->history.emplace(page, loop, stream, id, *url);
-        if (Core::Environment::get("MELLOW_FILTER"sv).has_value()) {
-            pane->toolbar.emplace(page, loop, stream, id);
-            pane->controls.on_paint([this, &toolbar = *pane->toolbar] {
-                if (!toolbar.present())
-                    loop.quit(4);
-            });
-        } else {
-            pane->controls.on_paint([this, &page, id] {
-                if (!frames.present(page, stream, id))
-                    loop.quit(4);
-            });
-        }
+        pane->controls.on_paint([this, &page, id] {
+            if (!frames.present(page, stream, id))
+                loop.quit(4);
+        });
         panes.set(id, move(pane));
         last_id = id;
-        if (!report_tabs())
-            return false;
         page.load_from_browser_ui(*url);
         return true;
     }
@@ -330,35 +236,14 @@ struct ProfileTest {
                 pane.download->hide(*hidden);
             if (pane.reader.has_value())
                 pane.reader->hide(*hidden);
-            if (*hidden) {
+            if (*hidden)
                 pane.composition.cancel();
-                if (pane.toolbar.has_value()) {
-                    if (selected == id)
-                        focused = false;
-                    if (!pane.toolbar->dismiss(false) || !report_tabs())
-                        return false;
-                }
-            }
             using Visibility = Web::HTML::VisibilityState;
             page.set_system_visibility_state(*hidden ? Visibility::Hidden : Visibility::Visible);
             return true;
         }
-        if (pane.toolbar.has_value()) {
-            auto before = pane.toolbar->panel_id();
-            auto sent = pane.toolbar->intercept(*command);
-            if (pane.toolbar->panel_id() != before && !report_tabs())
-                return false;
-            if (sent.has_value())
-                return *sent;
-        }
         if (auto input = command->get_object("Input"sv); input.has_value()) {
-            if (!pane.controls.input(*command))
-                return false;
-            if (auto size = input->get_object("Resize"sv); size.has_value()) {
-                pane.bounds = { *size->get_i32("width"sv), *size->get_i32("height"sv) };
-                return report_tabs();
-            }
-            return true;
+            return pane.controls.input(*command);
         }
         if (auto simple = command->get_string("Web"sv); simple.has_value()) {
             if (pane.history.has_value() && pane.history->allows_browser_traversal()
@@ -391,11 +276,6 @@ struct ProfileTest {
                 if (focused && selected == id)
                     pane.reader->assist(*request);
                 return true;
-            }
-            if (auto panel = event->get_string("Blocker"sv); panel.has_value() && pane.toolbar.has_value()) {
-                if (*panel != "Closed"sv && (!focused || selected != id))
-                    return Comparison::emit(stream, "Refused"sv, JsonValue {}, id);
-                return pane.toolbar->command(*panel, panes, pane.bounds) && report_tabs();
             }
             if (auto load = event->get_string("Load"sv); pane.history.has_value() && load.has_value())
                 return pane.history->load(*load);
@@ -436,13 +316,12 @@ struct ProfileTest {
             if (auto focus = event->get_bool("Focus"sv); focus.has_value()) {
                 if (!*focus)
                     pane.composition.cancel();
-                page.set_has_system_focus(*focus && (!pane.toolbar.has_value() || !pane.toolbar->tool()));
+                page.set_has_system_focus(*focus);
                 if (*focus)
                     selected = id;
-                if (selected != id)
-                    return true;
-                focused = *focus;
-                return report_tabs();
+                if (selected == id)
+                    focused = *focus;
+                return true;
             }
             if (auto text = event->get_string("Text"sv); text.has_value() && text->bytes().size() <= 256) {
                 if (pane.history.has_value() && page.input_method_state().is_enabled
@@ -481,8 +360,7 @@ ErrorOr<int> run_profile_probe()
 {
     auto saved = Core::Environment::get("MELLOW_SITES"sv);
     auto home = Core::Environment::get("HOME"sv);
-    if (!loopback_only() || !home.has_value() || !home->starts_with("/tmp/"sv)
-        || access("/mellow-fixture/ublock.xpi", R_OK) != 0)
+    if (!loopback_only() || !home.has_value() || !home->starts_with("/tmp/"sv))
         return 2;
     if (Core::Environment::get("MELLOW_DMABUF"sv).has_value() && (saved.has_value() || Core::Environment::get("MELLOW_FILTER"sv).has_value()))
         return 2;
@@ -545,22 +423,14 @@ ErrorOr<int> run_profile_probe()
     if (settings.automatic_filter_list_updates_allowed() || app->tab_processes() != WebView::TabProcesses::PerTab
         || settings.tab_settings().discard_hidden_tabs_after_minutes != 0)
         return 7;
-    ExtensionGuard blocker;
+    // "install" saves the fixture rules in this profile, and "read" only
+    // uses what an earlier run saved there.
     if (auto filter = Core::Environment::get("MELLOW_FILTER"sv); filter.has_value()) {
         if (!saved.has_value() || (*filter != "install"sv && *filter != "read"sv))
             return 7;
-        settings.set_content_blocker_enabled(false);
-        if (app->content_blocking_enabled())
+        settings.set_content_blocker_enabled(true);
+        if (!app->content_blocking_enabled() || (*filter == "install"sv && !install_test_rules(settings)))
             return 7;
-        auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
-        auto action = *filter == "install"sv ? FixtureRules::Install : FixtureRules::ReadOnly;
-        TRY(configure_ublock(*app, loop, theme_path.string(), action));
-        if (!blocker.start())
-            return 7;
-        auto fd = ::open("extension-observer", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-        if (fd < 0 || dprintf(fd, "%d %d", getpid(), blocker.pid()) < 0 || ::close(fd) != 0)
-            return 7;
-        app->begin_extension_window();
     }
     FramePublisher frames(input);
     ProfileTest test { loop, stream, frames, {} };
@@ -572,14 +442,6 @@ ErrorOr<int> run_profile_probe()
         }
         (void)reply({});
     });
-    app->open_tool = [&test](auto const& source) { return test.open_tool(source); };
-    WebView::ExtensionTabs::set_ui_window_request_handler([&test](auto const& request, auto respond) {
-        if (auto key = test.open_popup(request); key.has_value())
-            respond({}, key);
-        else
-            respond("Unsupported window request"_string, {});
-    });
-    WebView::ExtensionTabs::ui_did_start();
     auto beat = [&] {
         for (auto& entry : test.panes) {
             if (entry.value->picker.has_value())
@@ -594,9 +456,7 @@ ErrorOr<int> run_profile_probe()
     heartbeat->start();
     auto status = run_commands(loop, input, [&](StringView command) { return test.handle(command); });
     heartbeat->stop();
-    WebView::ExtensionTabs::set_ui_window_request_handler(nullptr);
     WebView::MellowDownload::set_handler(nullptr);
-    app->open_tool = nullptr;
     test.panes.clear();
     if (saved.has_value()) {
         // The last session reference can belong to a pending callback

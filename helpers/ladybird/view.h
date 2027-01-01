@@ -81,23 +81,9 @@ class ProbeApp final : public WebView::Application {
         return {};
     }
 #    endif
-    bool m_place_tabs { false };
-    bool ui_places_tabs_in_windows() const override { return m_place_tabs; }
-
-    Optional<WebView::ViewImplementation&> open_blank_new_tab(Web::HTML::ActivateTab active, WebView::ViewImplementation const* source, MayBePrivate) const override
-    {
-        if (!m_place_tabs || !open_tool || active != Web::HTML::ActivateTab::Yes
-            || !source || source->is_private() != WebView::IsPrivate::No)
-            return {};
-        return open_tool(*source);
-    }
-
-public:
-    Function<Optional<WebView::ViewImplementation&>(WebView::ViewImplementation const&)> open_tool;
-    void begin_extension_window() { m_place_tabs = true; }
-#else
-public:
 #endif
+
+public:
     static bool audio_test()
     {
 #if defined(MELLOW_LADYBIRD_LINKED) && !defined(MELLOW_LADYBIRD_GUIDE)
@@ -140,7 +126,7 @@ struct Viewport {
 
 // The protocol always carries opaque BGRA rows, even when the compositor
 // supplies a larger backing allocation or a stride with padding.
-bool visit_frame(WebView::ViewImplementation const& view, auto visit, Gfx::IntSize minimum = { 160, 120 })
+bool visit_frame(WebView::ViewImplementation const& view, auto visit)
 {
     auto frame = view.backing_stores().displayed_frame();
     if (!frame.has_value() || !frame->shared_image_buffer)
@@ -151,7 +137,7 @@ bool visit_frame(WebView::ViewImplementation const& view, auto visit, Gfx::IntSi
     auto image = frame->shared_image_buffer->bitmap_if_present();
     int width = frame->size.width();
     int height = frame->size.height();
-    if (!image || image->format() != Gfx::BitmapFormat::BGRA8888 || width < minimum.width() || width > 4096 || height < minimum.height() || height > 2560 || width > image->width() || height > image->height())
+    if (!image || image->format() != Gfx::BitmapFormat::BGRA8888 || width < 160 || width > 4096 || height < 120 || height > 2560 || width > image->width() || height > image->height())
         return false;
     return visit(*image, width, height);
 }
@@ -182,7 +168,7 @@ struct Pointer {
         view.enqueue_input_event(Mouse { .type = Mouse::Type::MouseLeave, .position = position, .screen_position = position });
     }
 
-    bool input(WebView::ViewImplementation& view, JsonObject const& event, double scale, int left = 0)
+    bool input(WebView::ViewImplementation& view, JsonObject const& event, double scale)
     {
         using Mouse = Web::MouseEvent;
         Mouse mouse { .type = Mouse::Type::MouseMove, .position = position, .screen_position = position };
@@ -200,7 +186,7 @@ struct Pointer {
             if (!x.has_value() || !y.has_value() || !std::isfinite(*x) || !std::isfinite(*y) || std::abs(*x) > 32768 || std::abs(*y) > 32768)
                 return false;
             if (motion) {
-                position = { static_cast<int>(std::round(*x * scale)) - left, static_cast<int>(std::round(*y * scale)) };
+                position = { static_cast<int>(std::round(*x * scale)), static_cast<int>(std::round(*y * scale)) };
                 mouse.position = mouse.screen_position = position;
             } else {
                 mouse.type = Mouse::Type::MouseWheel;
