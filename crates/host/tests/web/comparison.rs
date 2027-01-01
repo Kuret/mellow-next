@@ -188,13 +188,15 @@ impl Group {
     #[track_caller]
     pub fn until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) -> Result<()> {
         let start = Instant::now();
+        // A Windows helper can need 12 seconds to start. See web.rs.
+        let starting = cfg!(windows) && self.loads.contains(&0);
         loop {
             self.pump()?;
             if done(self) {
                 return Ok(());
             }
             ensure!(
-                start.elapsed() < Duration::from_secs(9),
+                start.elapsed() < Duration::from_secs(if starting { 21 } else { 9 }),
                 "{what} at {}. {}",
                 std::panic::Location::caller(),
                 self.describe()
