@@ -369,6 +369,27 @@ fn pages_that_must_stay_in_memory_leave_no_site_data_on_disk() -> Result<()> {
     Ok(())
 }
 
+/// Chromium makes a whole profile before the first page. Only a page that
+/// opens may settle which profile a Space keeps.
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn only_a_page_that_opened_settles_the_profile_of_a_space() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
+    let site = Site::new(String::new())?;
+    let size = Size::new(720, 460);
+    let claim = || store.claim(mellow_sites::Engine::Chromium);
+    let folder = claim()?.path().to_owned();
+    let record = folder.with_file_name("chromium.choice");
+
+    let mut space = SiteData::saved(store.clone());
+    let mut page = tab(&mut space, &format!("{}/write-saved", site.origin), size)?;
+    page.title("Ready cookie local page index cache worker")?;
+    drop((page, space));
+    assert_eq!(std::fs::read_to_string(&record)?, "chromium\n");
+    Ok(())
+}
+
 /// The mode without the extension exists only for pages in memory. It must
 /// never open a Space's saved sign-ins without uBlock Origin.
 #[test]
@@ -381,6 +402,7 @@ fn a_saved_profile_never_opens_without_the_extension() -> Result<()> {
     })?;
     let lease = store.claim(mellow_sites::Engine::Chromium)?;
     assert!(lease.path().read_dir()?.next().is_none());
+    assert!(!lease.path().with_file_name("chromium.choice").exists());
     Ok(())
 }
 
