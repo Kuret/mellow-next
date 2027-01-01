@@ -128,7 +128,7 @@ def check_parts(desktop, helper, framework):
     """Refuse an app with a program of an earlier build or another CEF."""
     for name, stream, text in (
         ("The browser", desktop, LINUX["WEB"]),
-        ("The Chromium helper", helper, LINUX["HELPER_WEB"]),
+        ("The Chromium helper", helper, LINUX["WEB"]),
         ("The CEF framework", framework, LINUX["CEF"]),
     ):
         if LINUX["missing"](stream, [text]):

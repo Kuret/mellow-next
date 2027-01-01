@@ -34,7 +34,7 @@ class MacRelease(unittest.TestCase):
             )
             for bundle, name in [(mac.GECKO, "firefox"), (mac.CHROMIUM, "mellowcef")]:
                 archive.writestr(
-                    f"{prefix}{bundle}/Contents/MacOS/{name}", mac.CEF["LINUX"]["HELPER_WEB"]
+                    f"{prefix}{bundle}/Contents/MacOS/{name}", mac.CEF["LINUX"]["WEB"]
                 )
             name = mac.CEF["FRAMEWORK"]
             archive.writestr(

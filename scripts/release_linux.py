@@ -20,13 +20,10 @@ CEF = json.loads((ROOT / "helpers/cef/sdk.json").read_text())["version"].encode(
 APP = "Mellow-Next/"
 DESKTOP = APP + "mellow-desktop"
 CHROMIUM = APP + "cef/"
-# The helper only compares the protocol. The optimizer can keep the first 16
-# bytes of such a text and turn the rest, with the version, into instructions.
-HELPER_WEB = WEB[:16]
 # The texts that each program of this build contains.
 PARTS = {
     DESKTOP: (WEB,),
-    CHROMIUM + "mellowcef": (HELPER_WEB,),
+    CHROMIUM + "mellowcef": (WEB,),
     CHROMIUM + "libcef.so": (CEF,),
 }
 REQUIRED = {

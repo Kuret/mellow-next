@@ -145,7 +145,7 @@ class MacCef(unittest.TestCase):
     def test_programs_of_another_build_are_refused(self):
         linux = cef["LINUX"]
         whole = {
-            "browser": linux["WEB"], "helper": linux["HELPER_WEB"], "framework": linux["CEF"],
+            "browser": linux["WEB"], "helper": linux["WEB"], "framework": linux["CEF"],
         }
         cef["check_parts"](*map(io.BytesIO, whole.values()))
         for name in whole:
