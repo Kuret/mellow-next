@@ -23,7 +23,11 @@ private struct PageView: View {
           }
         } else {
           WebSurface(page: page, browser: browser).id(page.key)
-          if page.loading {
+            .accessibilityHidden(page.stopped != nil)
+          if let address = page.stopped {
+            StoppedPage(page: page, address: address) { browser.leaveStopped(page) }
+              .background(look.card)
+          } else if page.loading {
             ProgressView(value: max(0.03, min(page.progress, 1.0)))
               .tint(look.accent).progressViewStyle(.linear)
               .frame(maxHeight: .infinity, alignment: .top).allowsHitTesting(false)
@@ -214,7 +218,14 @@ private struct IncomingPreview: View {
       if let failure = page.failure {
         ContentUnavailableView(failure, systemImage: "exclamationmark.triangle")
       } else {
-        WebSurface(page: page, browser: browser).id(page.key)
+        ZStack {
+          WebSurface(page: page, browser: browser).id(page.key)
+            .accessibilityHidden(page.stopped != nil)
+          if let address = page.stopped {
+            StoppedPage(page: page, address: address) { browser.leaveStopped(page) }
+              .background(look.wash)
+          }
+        }
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity).background(look.wash)
   }
@@ -300,6 +311,17 @@ struct BrowserWindow: View {
           || browser.capture.prompt != nil
           || (browser.download != nil && browser.download?.phase != .receiving)
       )
+      // WebKit compiles the lists from here on, before a page needs them.
+      Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+        .task { await browser.startFilters() }
+        .alert("Hide cookie notices?", isPresented: $browser.askAboutCookies) {
+          Button("Hide notices") { browser.answerCookies(hide: true) }
+          Button("Not now", role: .cancel) { browser.answerCookies(hide: false) }
+        } message: {
+          Text(
+            "Mellow Next can hide the cookie notices that sites show. It doesn’t answer them, and a few sites stop working without an answer. You can change this in Lists and rules."
+          )
+        }
       if browser.capture.busy { CaptureView(browser: browser) }
       if let upload = browser.upload {
         UploadView(browser: browser, request: upload).id(upload.id)

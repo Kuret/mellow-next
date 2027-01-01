@@ -54,6 +54,7 @@ extension Panel {
     case .keep: "Keep in a Space"
     case .sync: "Sync"
     case .protections: "Page protections"
+    case .filters: "Lists and rules"
     case .copyLocal: "Copy local tabs"
     case .importZen: "Import from Zen"
     case .beforeImport: "Sidebar before import"
@@ -99,6 +100,7 @@ private struct Finder: View {
       if browser.active != nil { values.insert(.find, at: 1) }
     }
     if browser.active != nil { values.append(.protections) }
+    values.append(.filters)
     let query = input.dropFirst().trimmingCharacters(in: .whitespaces)
     return values.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
   }
@@ -301,8 +303,8 @@ private struct ProtectionsView: View {
             Text("Unencrypted HTTP").foregroundStyle(.orange)
           }
         }
+        PageFilterSection(browser: browser, page: page)
         Section {
-          Label("Ad and tracker blocking", systemImage: "shield")
           TabMediaControl(browser: browser, id: browser.selected)
           LabeledContent(
             "Site data",
@@ -353,7 +355,11 @@ private struct PreferencesView: View {
         EngineChoice(
           browser: browser, action: .globalEngine, target: "", value: browser.side.globalEngine)
         LabeledContent("On this device", value: WebKitRuntime.current)
-        Label("Ad and tracker blocking", systemImage: "shield")
+        NavigationLink {
+          FilterListsView(browser: browser)
+        } label: {
+          Label("Ad and tracker blocking", systemImage: "shield")
+        }
         Toggle("Remember visits", isOn: value(\.rememberHistory))
         Text(
           browser.separate
@@ -975,6 +981,7 @@ struct BrowserPanels: View {
     case .settings: PreferencesView(browser: browser, lab: lab)
     case .sync: sync
     case .protections: ProtectionsView(browser: browser)
+    case .filters: FilterListsView(browser: browser)
     case .copyLocal: LocalCopyPanel(browser: browser)
     case .importZen, .beforeImport: ZenPanel(browser: browser)
     case .move(let pickup): destinations(pickup)

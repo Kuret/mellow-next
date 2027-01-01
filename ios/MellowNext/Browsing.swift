@@ -1493,6 +1493,30 @@ final class Browsing {
     }
   }
 
+  /// Get the rules ready once the window is on screen, and ask the one
+  /// question about cookie notices when nothing else is in the way.
+  func startFilters() async {
+    guard await filters.prepare(side.spaceId), live, !side.locked else { return }
+    #if os(iOS)
+      _ = await filters.lists(side.spaceId)
+    #endif
+    guard !separate, acceptsShortcuts,
+      filters.settings(side.spaceId)?.offerCookieLists == true
+    else { return }
+    askAboutCookies = true
+  }
+
+  /// Back to the page that was on screen before the dangerous one.
+  func leaveStopped(_ page: BrowserPage) {
+    guard page.stopped != nil else { return }
+    page.stopped = nil
+    if preview === page {
+      if !page.committed { closePreview() }
+    } else if !page.committed, active === page {
+      home()
+    }
+  }
+
   func answerCookies(hide: Bool) {
     askAboutCookies = false
     changeFilters { try $0.answerCookieLists(hide: hide) }

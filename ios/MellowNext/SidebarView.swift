@@ -480,6 +480,7 @@ struct SidebarView: View {
         EngineChoice(
           browser: browser, action: .spaceEngine, target: browser.side.spaceId,
           value: browser.side.spaceEngine)
+        SpaceFilterChoice(browser: browser)
         Divider()
         ForEach(browser.visibleSpaces, id: \.id) { space in
           Button {
