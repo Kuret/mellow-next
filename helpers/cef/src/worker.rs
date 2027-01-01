@@ -367,9 +367,14 @@ wrap_resource_request_handler! {
             }
             match self.state.check(request,&url,&self.origin){
                 Verdict::Allow=>{},
-                // CANCEL is ERR_ABORTED. XHR would see an abort rather than
-                // a network error, so fail it locally with ERR_BLOCKED_BY_CLIENT.
-                Verdict::Block if request.resource_type()==ResourceType::XHR=>{
+                // CANCEL returns ERR_ABORTED. Blink retries an aborted preload
+                // when the parser reaches it, with a different request ID.
+                // A local ERR_BLOCKED_BY_CLIENT completes the preload and
+                // gives XHR a network error without merging distinct requests.
+                Verdict::Block if matches!(request.resource_type(),
+                    ResourceType::XHR | ResourceType::SCRIPT | ResourceType::IMAGE
+                    | ResourceType::STYLESHEET | ResourceType::FONT_RESOURCE
+                )=>{
                     *self.replacement.lock().unwrap()=Some((String::new(),Vec::new()));
                 }
                 Verdict::Block | Verdict::Stop=>return ReturnValue::CANCEL,

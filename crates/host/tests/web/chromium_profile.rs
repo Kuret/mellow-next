@@ -517,3 +517,55 @@ fn a_failed_install_reports_the_uncommitted_address() -> Result<()> {
 fn a_late_rules_update_cannot_reopen_a_retired_key() -> Result<()> {
     rejected_key(false)
 }
+
+#[test]
+#[ignore = "requires stock CEF"]
+fn parser_preloads_count_each_blocked_element_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut site = test_origin::Origin::new()?;
+    let mut browser = Browser::start(
+        Path::new(&env::var("MELLOW_CEF_OSR")?),
+        mellow_surface::WEB_PROTOCOL,
+        dir.path(),
+        "/blocked-$script,image,xhr",
+        "",
+    )?;
+    let html = r#"<link rel=icon href="data:,"><script src="/hold.js"></script>
+    <script src="/blocked-1.js"></script><script src="/blocked-2.js"></script>
+    <img src="/blocked-a.gif"><img src="/blocked-b.gif">
+    <script>
+      // Nine distinct requests for the same URL must still count nine times.
+      const all = Promise.allSettled(Array.from({length:9}, () => fetch('/blocked-fetch')));
+      onload=async()=>{await all;setTimeout(()=>document.title='settled ROUND',600)}
+    </script>"#;
+    browser.open(format!("http://127.0.0.1:{}/counts", site.port()?))?;
+    for round in 0..2 {
+        if round > 0 {
+            browser.action(A::Reload { fresh: true })?;
+        }
+        request(&mut site, "/counts")?
+            .serve("text/html", &html.replace("ROUND", &round.to_string()))?;
+        // Let the preload scanner get ahead of the blocked parser.
+        let hold = request(&mut site, "/hold.js")?;
+        thread::sleep(Duration::from_millis(100));
+        hold.serve("text/javascript", "")?;
+        let mut total = 0;
+        let mut images = 0;
+        browser.wait(|e| {
+            if let E::Filtering {
+                blocked, recent, ..
+            } = e
+            {
+                total = *blocked;
+                for hit in recent {
+                    if hit.kind == mellow_surface::Kind::Image {
+                        images = hit.count;
+                    }
+                }
+            }
+            matches!(e,E::Title {title,..} if title==&format!("settled {round}"))
+        })?;
+        assert_eq!((total, images), (13, 2), "round {round}");
+    }
+    Ok(())
+}
