@@ -458,7 +458,6 @@ impl Backend {
                         match filter {
                             crate::LadybirdFilter::Off => "off",
                             crate::LadybirdFilter::Native => "native",
-                            crate::LadybirdFilter::Ublock => "ublock",
                         },
                     );
                 Connection::piped(&mut child)

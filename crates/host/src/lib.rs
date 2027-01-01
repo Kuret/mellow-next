@@ -178,7 +178,6 @@ impl Host for mellow_wayland::Host {
 pub enum LadybirdFilter {
     Off,
     Native,
-    Ublock,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -250,7 +249,7 @@ pub fn compare_ladybird(url: String, size: Size) -> Result<Box<dyn Host>> {
         url,
         size,
         Backend::LadybirdProbe {
-            filter: LadybirdFilter::Ublock,
+            filter: LadybirdFilter::Native,
             linked: true,
         },
     )?))

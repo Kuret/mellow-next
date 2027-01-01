@@ -85,9 +85,7 @@ async fn ladybird_filter_trial(filter: mellow_host::LadybirdFilter) -> Result<()
     );
     ensure!((current.direct == 0) == filtered && (current.redirected == 0) == filtered);
     check_worker(current, 1, filtered)?;
-    // The test marker can be set only by the signed extension. A native
-    // filter match alone must never pass the extension check.
-    ensure!(current.scriptlet == u32::from(filter == LadybirdFilter::Ublock));
+    ensure!(current.scriptlet == 0);
     if filtered {
         wait_for(&*host, || counts().cosmetic > 0).await?;
     } else {
@@ -106,9 +104,4 @@ async fn ladybird_native() -> Result<()> {
 #[ignore = "Requires the Ladybird lab build in a private loopback namespace"]
 async fn ladybird_unfiltered() -> Result<()> {
     ladybird_filter_trial(mellow_host::LadybirdFilter::Off).await
-}
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "Requires the verified Firefox XPI in a private loopback namespace"]
-async fn ladybird_ublock() -> Result<()> {
-    ladybird_filter_trial(mellow_host::LadybirdFilter::Ublock).await
 }
