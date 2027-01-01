@@ -48,7 +48,8 @@ impl Default for Overlay {
 }
 
 /// Only canonical web hosts may cross the pipe. An IP address or localhost
-/// must never authorize a suffix match. Pass exact for a hit without a switch.
+/// must never authorize a suffix match. Underscores are allowed only on exact
+/// URL hosts. Pass exact for a hit without a switch.
 pub fn valid_host(host: &str, exact: bool) -> bool {
     if host.is_empty() || host.len() > 253 {
         return false;
@@ -68,13 +69,28 @@ pub fn valid_host(host: &str, exact: bool) -> bool {
             && !label.ends_with('-')
             && label
                 .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || (exact && c == b'_'))
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_site_keys_accept_underscores_in_canonical_url_hosts() {
+        for host in ["my_site.example.nl", "_service.example", "a_.example"] {
+            assert!(valid_host(host, true), "{host}");
+            assert!(!valid_host(host, false), "{host}");
+        }
+        for host in [
+            "MY_site.example.nl",
+            "my_site.example.nl/",
+            "my_site..example.nl",
+        ] {
+            assert!(!valid_host(host, true), "{host}");
+        }
+    }
+
     #[test]
     fn local_addresses_never_grant_a_suffix_exception() {
         for host in ["localhost", "127.0.0.1", "[::1]"] {
