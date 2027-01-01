@@ -13,7 +13,8 @@ const source = name => readFileSync(__dirname + "/" + name + ".js", "utf8");
 function fixture(answer = () => "OK") {
     const window = new EventTarget();
     const navigation = Object.assign(new EventTarget(), { currentEntry: {} });
-    let watches = 0, writes = 0, now = 0;
+    let watches = 0, writes = 0, now = 0, submits = 0, offer, guard;
+    const held = new Map(), dropped = [];
     class Document {
         documentElement = {};
         visibilityState = "visible";
@@ -22,7 +23,14 @@ function fixture(answer = () => "OK") {
     const document = new Document();
     const api = {
         watch(report) { watches++; report({revision: 1, forms: [], overflow: false}); },
-        stop() {},
+        stop() { held.clear(); offer = null; },
+        watchSubmits(onOffer, check) { submits++; offer = onOffer; guard = check; },
+        take(id, check) {
+            const login = held.get(id);
+            held.delete(id);
+            return login && check() === true ? login : null;
+        },
+        drop(id) { dropped.push(id); held.delete(id); },
         prepare() { return true; },
         fill(_target, values, guard) {
             if (!guard()) return "Refused";
@@ -47,7 +55,17 @@ function fixture(answer = () => "OK") {
     const send = (action, data = {}) => execute(JSON.stringify({ action, session, ticket, ...data }), "synthetic");
     return {
         navigation, document, window, world, send,
-        watch: (verifyFrame = true) => install(JSON.stringify({session, origin, verifyFrame})),
+        watch: (verifyFrame = true, mode = { forms: true, submits: false }) =>
+            install(JSON.stringify({session, origin, verifyFrame, ...mode})),
+        // Stand in for the shared script after a trusted submission.
+        submit(id = 1) {
+            if (!offer || guard() !== true) return;
+            held.clear();
+            held.set(id, { username: "fixture-user", password: "fixture-password" });
+            offer({ id, source: { revision: 4, id: 2 }, remaining: 90000.7 });
+        },
+        held, dropped,
+        watchers: () => submits,
         prepare: () => send("prepare", {target: {}, deadline: 60000}),
         fill: () => send("fill", {roles: ["Username"]}),
         expire: () => { now = 60000; },
@@ -117,4 +135,84 @@ test("GTK marks form selections private before dispatch and through dismissal", 
     assert.equal(f.fill(), "Filled");
     f.send("stop");
     assert.equal(f.world[marker].privateFields, true);
+});
+
+const questions = { forms: false, submits: true };
+
+test("save questions start only on request and never scan for a chooser", async () => {
+    const f = fixture();
+    await f.watch();
+    assert.equal(f.watchers(), 0);
+    const g = fixture(() => "Denied");
+    assert.equal(await g.watch(true, questions), "Unsafe");
+    assert.equal(g.watchers(), 0);
+    const h = fixture();
+    assert.equal(await h.watch(true, questions), "Watching");
+    assert.equal(h.watchers(), 1);
+    assert.deepEqual(h.counts(), [0, 0]);
+});
+
+test("an offer has no value and its login leaves once, after a matching take", async () => {
+    for (const early of [true, false]) {
+        const f = fixture();
+        await f.watch(true, questions);
+        if (early) f.submit();
+        const read = f.send("read");
+        if (!early) f.submit();
+        const raw = await read;
+        assert.deepEqual(JSON.parse(raw),
+            { offer: { id: 1, source: { revision: 4, id: 2 }, remaining: 90000 } });
+        assert.ok(!raw.includes("fixture"));
+        assert.equal(f.send("take", { session: "1", offer: 1 }), "Refused");
+        assert.equal(f.send("take", { offer: 2 }), "Refused");
+        assert.equal(f.send("take", { offer: 1 }), "fixture-user\nfixture-password");
+        assert.equal(f.send("take", { offer: 1 }), "Refused");
+    }
+});
+
+test("a submitted login ends with its document, its focus or its dismissal", async () => {
+    for (const change of [
+        f => f.window.dispatchEvent(new Event("pagehide")),
+        f => f.window.dispatchEvent(new Event("visibilitychange")),
+        f => { f.world.Document.prototype.hasFocus = () => false; },
+        f => { f.document.documentElement = {}; },
+        f => { f.world.location.origin = "https://login.test"; },
+        f => f.send("stop"),
+        f => f.send("drop", { offer: 1 }),
+        f => f.watch(true, questions),
+    ]) {
+        const f = fixture();
+        await f.watch(true, questions);
+        f.submit();
+        await change(f);
+        assert.equal(f.send("take", { offer: 1 }), "Refused");
+        assert.equal(f.held.size, 0);
+    }
+});
+
+test("dismissing an unread offer also removes its notice", async () => {
+    const f = fixture();
+    await f.watch(true, questions);
+    f.submit();
+    f.send("drop", { offer: 1 });
+    assert.deepEqual(f.dropped, [1]);
+    const read = f.send("read");
+    f.submit(2);
+    assert.equal(JSON.parse(await read).offer.id, 2);
+});
+
+test("an address change inside one document keeps the question but not a chooser", async () => {
+    const f = fixture();
+    await f.watch(true, questions);
+    f.submit();
+    f.navigation.currentEntry = {};
+    for (const type of ["navigate", "currententrychange"])
+        f.navigation.dispatchEvent(new Event(type));
+    assert.equal(f.send("take", { offer: 1 }), "fixture-user\nfixture-password");
+
+    const both = fixture();
+    await both.watch(true, { forms: true, submits: true });
+    both.submit();
+    both.navigation.dispatchEvent(new Event("navigate"));
+    assert.equal(both.send("take", { offer: 1 }), "Refused");
 });

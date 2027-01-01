@@ -3,8 +3,9 @@ const state = Object.getOwnPropertyDescriptor(globalThis, Symbol.for("app.mellow
 if (!state || state.session !== meta.session) return "Refused";
 switch (meta.action) {
     case "stop": state.stop(); return "Stopped";
-    case "drop": state.cancel(); return "Dropped";
+    case "drop": state.drop(meta.offer); return "Dropped";
     case "read": return state.read();
+    case "take": return state.take(meta.offer);
     case "prepare": return state.prepare(meta);
     case "fill": {
         const values = {};

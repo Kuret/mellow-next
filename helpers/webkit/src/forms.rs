@@ -1,6 +1,6 @@
 //! One isolated main-frame session per view. GTK does not identify a script
-//! message's sending frame, so form reports can only arrive as results of
-//! our own main-frame invocations.
+//! message's sending frame, so reports, offers and a confirmed login can only
+//! arrive as results of our own main-frame invocations.
 #[path = "../../../crates/desktop/src/page/webkit/sign_in.rs"]
 mod sign_in;
 use crate::Output;

@@ -1,6 +1,6 @@
 //! WKWebView keeps the main frame and its private content world together.
-//! The only script message is a one-time sender check. All reports and
-//! write results return through native completion blocks.
+//! The only script message is a one-time sender check. Reports, offers,
+//! write results and a confirmed login return through native completion blocks.
 use super::super::sign_in::{Call, MAX_REPORT, Proof, Session, WORLD};
 use super::{Delegate, Network, State, address};
 use block2::{DynBlock, RcBlock};
@@ -183,7 +183,12 @@ impl Network {
         let watch = matches!(command, Command::Watch { .. });
         let cancel = matches!(
             command,
-            Command::Drop { .. } | Command::Watch { forms: false, .. }
+            Command::Drop { .. }
+                | Command::Watch {
+                    forms: false,
+                    submits: false,
+                    ..
+                }
         );
         let proof = if visible { state.proof(view) } else { None };
         if !cancel && (proof.is_none() || (!watch && state.forms.frame.borrow().is_none())) {
@@ -251,10 +256,10 @@ impl Delegate {
                 .filter(|_| error.is_null())
                 .and_then(|v| v.downcast_ref::<NSString>())
                 .filter(|s| s.length() <= MAX_REPORT)
-                .map(|s| s.to_string());
+                .map(|s| zeroize::Zeroizing::new(s.to_string()));
             let next = state.forms.session.borrow_mut().complete(
                 reply,
-                text.as_deref(),
+                text.as_deref().map(String::as_str),
                 state.proof(&view),
             );
             if let Some(call) = next {

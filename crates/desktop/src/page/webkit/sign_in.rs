@@ -2,7 +2,8 @@
 //! complete an operation. Reports never provide a URL, generation or ticket.
 
 use mellow_surface::forms::{
-    self, Capabilities, Command, Document, Event, Form, Reason, Role, Target, Values,
+    self, Capabilities, Command, Document, Event, Form, Purpose, Reason, Role, Secret, Target,
+    Values,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const WORLD: &str = "app.mellownext.signin";
 const LIMIT: Duration = Duration::from_secs(60);
+const HOLD: Duration = Duration::from_secs(120);
 pub const MAX_REPORT: usize = 32768;
 
 // Two views of the same URL can have identical form and policy IDs.
@@ -70,6 +72,7 @@ enum Kind {
     Report,
     Prepare(u64),
     Fill(u64, Vec<Role>),
+    Take(u64, Role),
 }
 
 #[derive(Default)]
@@ -79,12 +82,18 @@ pub struct Session {
     watch: Option<Watch>,
     choice: Option<Choice>,
     sent: Option<u64>,
+    last_offer: u64,
+    offer: Option<Offer>,
+    taking: Option<u64>,
     events: Vec<Event>,
 }
 
 struct Watch {
     proof: Proof,
     document: Document,
+    reports: bool,
+    submits: bool,
+    ready: bool,
     revision: u64,
     forms: Vec<Form>,
 }
@@ -96,6 +105,15 @@ struct Choice {
     ready: bool,
 }
 
+/// A submitted login that is still inside its document. Only the script's
+/// own number refers to it. The shell knows it by a ticket of this session.
+struct Offer {
+    ticket: u64,
+    id: u64,
+    role: Role,
+    until: Instant,
+}
+
 impl Session {
     #[cfg(target_os = "macos")]
     pub fn expects_frame(&self, session: &str, proof: &Proof) -> bool {
@@ -103,7 +121,7 @@ impl Session {
             && self
                 .watch
                 .as_ref()
-                .is_some_and(|w| w.revision == 0 && &w.proof == proof)
+                .is_some_and(|w| !w.ready && &w.proof == proof)
     }
 
     pub fn drain(&mut self) -> Vec<Event> {
@@ -127,6 +145,8 @@ impl Session {
         self.events.clear();
         self.sent = None;
         self.choice = None;
+        self.offer = None;
+        self.taking = None;
         self.watch.take()?;
         Some(self.call(Kind::Ignore, json!({"action":"stop"})))
     }
@@ -155,11 +175,7 @@ impl Session {
                 submits,
             } => {
                 let stop = self.stop();
-                if !forms {
-                    if submits {
-                        self.events
-                            .push(Event::Capabilities(Capabilities::default()));
-                    }
+                if !forms && !submits {
                     return stop;
                 }
                 let Some(proof) = proof else {
@@ -180,12 +196,16 @@ impl Session {
                     Kind::Report,
                     json!({
                         "origin":proof.origin, "verifyFrame":cfg!(target_os="macos"),
+                        "forms":forms, "submits":submits,
                     }),
                 );
                 call.body = [forms::script(), include_str!("sign_in.js")].concat();
                 self.watch = Some(Watch {
                     proof,
                     document,
+                    reports: forms,
+                    submits,
+                    ready: false,
                     revision: 0,
                     forms: Vec::new(),
                 });
@@ -244,25 +264,94 @@ impl Session {
                 if self.sent == Some(ticket) {
                     self.sent = None;
                 }
+                if self.taking == Some(ticket) {
+                    self.taking = None;
+                }
                 self.events.retain(|event| match event {
                     Event::Prepared { ticket: id, .. }
+                    | Event::Submitted { ticket: id, .. }
+                    | Event::Values { ticket: id, .. }
                     | Event::Filled { ticket: id, .. }
                     | Event::Refused { ticket: id, .. } => *id != ticket,
                     _ => true,
                 });
+                if let Some(offer) = self.offer.take_if(|o| o.ticket == ticket) {
+                    return Some(self.forget(&offer));
+                }
                 if self.choice.as_ref().is_some_and(|c| c.ticket == ticket) {
                     self.choice = None;
                     return Some(self.call(Kind::Ignore, json!({"action":"drop"})));
                 }
                 None
             }
-            Command::Capture { ticket, .. }
-            | Command::InspectUsername { ticket }
-            | Command::Take { ticket } => {
+            Command::Take { ticket } => {
+                let Some(offer) = self.offer.take_if(|o| o.ticket == ticket) else {
+                    self.refuse(ticket, Reason::Stale);
+                    return None;
+                };
+                if Instant::now() >= offer.until
+                    || self.watch.as_ref().map(|w| &w.proof) != proof.as_ref()
+                {
+                    self.refuse(ticket, Reason::Stale);
+                    return Some(self.forget(&offer));
+                }
+                self.taking = Some(ticket);
+                Some(self.call(
+                    Kind::Take(ticket, offer.role),
+                    json!({"action":"take","offer":offer.id}),
+                ))
+            }
+            Command::Capture { ticket, .. } | Command::InspectUsername { ticket } => {
                 self.refuse(ticket, Reason::Unsupported);
                 None
             }
         }
+    }
+
+    fn forget(&self, offer: &Offer) -> Call {
+        self.call(Kind::Ignore, json!({"action":"drop","offer":offer.id}))
+    }
+
+    /// Any doubt about what the script sent ends the watch without a question.
+    fn submitted(&mut self, raw: &str) -> Option<()> {
+        let watch = self.watch.as_ref().filter(|w| w.ready && w.submits)?;
+        let (id, left, revision, form) = parse_offer(raw)?;
+        let source = Target {
+            document: watch.document.clone(),
+            revision,
+            id: form.id,
+            purpose: form.purpose,
+            fields: form.fields,
+        };
+        let role = match source.purpose {
+            Purpose::SignIn => Role::CurrentPassword,
+            Purpose::NewAccount | Purpose::Change => Role::NewPassword,
+            _ => return None,
+        };
+        if id == 0
+            || left.is_zero()
+            || left > HOLD
+            || !source.valid()
+            || !source
+                .fields
+                .iter()
+                .map(|f| f.role)
+                .eq([Role::Username, role])
+        {
+            return None;
+        }
+        self.last_offer = self.last_offer.checked_add(1)?;
+        let ticket = self.last_offer;
+        self.offer = Some(Offer {
+            ticket,
+            id,
+            role,
+            until: Instant::now() + left,
+        });
+        self.events
+            .retain(|e| !matches!(e, Event::Submitted { .. }));
+        self.events.push(Event::Submitted { ticket, source });
+        Some(())
     }
 
     pub fn complete(
@@ -276,11 +365,34 @@ impl Session {
         }
         let watch = self.watch.as_mut()?;
         if proof.as_ref() != Some(&watch.proof) {
-            return self.stop();
+            let stop = self.stop();
+            if let Kind::Take(ticket, _) = reply.kind {
+                self.refuse(ticket, Reason::Stale);
+            }
+            return stop;
         }
         match reply.kind {
+            Kind::Report if !watch.reports && !watch.ready && result == Some("Watching") => {
+                watch.ready = true;
+                self.events.push(Event::Capabilities(Capabilities {
+                    submits: true,
+                    ..Capabilities::default()
+                }));
+                return Some(self.call(Kind::Report, json!({"action":"read"})));
+            }
+            Kind::Report if result.is_some_and(|raw| raw.starts_with(r#"{"offer":"#)) => {
+                if result.and_then(|raw| self.submitted(raw)).is_none() {
+                    let stop = self.stop();
+                    self.events
+                        .push(Event::Capabilities(Capabilities::default()));
+                    return stop;
+                }
+                return Some(self.call(Kind::Report, json!({"action":"read"})));
+            }
             Kind::Report => {
-                let Some((revision, forms, overflow)) = result.and_then(parse_report) else {
+                let Some((revision, forms, overflow)) =
+                    result.filter(|_| watch.reports).and_then(parse_report)
+                else {
                     let stop = self.stop();
                     self.events
                         .push(Event::Capabilities(Capabilities::default()));
@@ -295,9 +407,11 @@ impl Session {
                 if !event.valid() || revision <= watch.revision {
                     return self.stop();
                 }
-                if watch.revision == 0 {
+                if !watch.ready {
+                    watch.ready = true;
                     self.events.push(Event::Capabilities(Capabilities {
                         fill: true,
+                        submits: watch.submits,
                         ..Capabilities::default()
                     }));
                 }
@@ -331,10 +445,43 @@ impl Session {
                     _ => self.refuse(ticket, Reason::Partial),
                 }
             }
+            Kind::Take(ticket, role) => {
+                // A cancelled request drops the login unread.
+                self.taking.take_if(|t| *t == ticket)?;
+                match result.and_then(|raw| login(raw, role)) {
+                    Some(values) => self.events.push(Event::Values { ticket, values }),
+                    None => self.refuse(ticket, Reason::Stale),
+                }
+            }
             Kind::Ignore => {}
         }
         None
     }
+}
+
+/// The script's number, the time left, and the submitted form it came from.
+fn parse_offer(raw: &str) -> Option<(u64, Duration, u64, Form)> {
+    let mut data: Value = serde_json::from_str(raw).ok()?;
+    let offer = data.get_mut("offer")?.as_object_mut()?;
+    let mut source = offer.remove("source")?;
+    let id = offer.remove("id")?.as_u64()?;
+    let left = Duration::from_millis(offer.remove("remaining")?.as_u64()?);
+    let revision = source.as_object_mut()?.remove("revision")?.as_u64()?;
+    // Form refuses an unknown key, such as a value.
+    let form = serde_json::from_value(source).ok()?;
+    offer.is_empty().then_some((id, left, revision, form))
+}
+
+fn login(raw: &str, role: Role) -> Option<Values> {
+    let (username, password) = raw.split_once('\n')?;
+    if username.is_empty() || password.is_empty() || password.contains('\n') {
+        return None;
+    }
+    let secret = |text: &str| Secret::new(text.as_bytes().to_vec()).ok();
+    Some(vec![
+        (Role::Username, secret(username)?),
+        (role, secret(password)?),
+    ])
 }
 
 fn parse_report(raw: &str) -> Option<(u64, Vec<Form>, bool)> {
@@ -545,5 +692,182 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    fn questions(forms: bool) -> Command {
+        Command::Watch {
+            forms,
+            submits: true,
+            generation: 7,
+        }
+    }
+
+    fn notice(id: u64) -> Value {
+        let field = |id, role| json!({"id":id,"role":role,"min":null,"max":null,"patterned":false});
+        json!({"offer":{"id":id,"remaining":90000,"source":{
+            "revision":4,"id":2,"purpose":"SignIn",
+            "fields":[field(1, "Username"), field(3, "CurrentPassword")]
+        }}})
+    }
+
+    /// Returns the outstanding read after one offer.
+    fn offered(s: &mut Session) -> (Call, u64) {
+        let watch = s.command(questions(false), Some(proof())).unwrap();
+        let read = s
+            .complete(watch.reply, Some("Watching"), Some(proof()))
+            .unwrap();
+        let events = s.drain();
+        assert!(matches!(
+            events.as_slice(),
+            [Event::Capabilities(Capabilities {
+                fill: false,
+                capture: false,
+                submits: true,
+                frames: false
+            })]
+        ));
+        let read = s
+            .complete(read.reply, Some(&notice(5).to_string()), Some(proof()))
+            .unwrap();
+        let events = s.drain();
+        let [Event::Submitted { ticket, source }] = events.as_slice() else {
+            panic!()
+        };
+        assert!(source.valid() && source.document.top_level());
+        assert_eq!(source.document.generation, 7);
+        assert_eq!(source.document.origin, "https://login.test:8443");
+        (read, *ticket)
+    }
+
+    fn refused(s: &mut Session, expected: u64) -> bool {
+        matches!(s.drain().as_slice(), [Event::Refused { ticket, reason: Reason::Stale }] if *ticket == expected)
+    }
+
+    #[test]
+    fn a_submitted_login_is_taken_once_with_its_own_ticket() {
+        let mut s = Session::default();
+        let (_, ticket) = offered(&mut s);
+        assert!(
+            s.command(Command::Take { ticket: ticket + 1 }, Some(proof()))
+                .is_none()
+        );
+        assert!(refused(&mut s, ticket + 1));
+        let take = s.command(Command::Take { ticket }, Some(proof())).unwrap();
+        s.complete(take.reply, Some("fixture-user\nfixture"), Some(proof()));
+        let events = s.drain();
+        let [Event::Values { ticket: id, values }] = events.as_slice() else {
+            panic!()
+        };
+        assert!(*id == ticket && events[0].valid());
+        assert!(values[1].0 == Role::CurrentPassword && values[1].1.expose() == b"fixture");
+        assert!(s.command(Command::Take { ticket }, Some(proof())).is_none());
+        assert!(refused(&mut s, ticket));
+    }
+
+    #[test]
+    fn a_submitted_login_stays_with_its_document_and_deadline() {
+        for changed in [None, Proof::new(2, "https://login.test:8443")] {
+            let mut s = Session::default();
+            let (_, ticket) = offered(&mut s);
+            let drop = s.command(Command::Take { ticket }, changed).unwrap();
+            assert!(drop.meta.contains(r#""action":"drop""#));
+            assert!(refused(&mut s, ticket));
+        }
+        let mut s = Session::default();
+        let (_, ticket) = offered(&mut s);
+        s.offer.as_mut().unwrap().until = Instant::now();
+        s.command(Command::Take { ticket }, Some(proof()));
+        assert!(refused(&mut s, ticket));
+        // The document changes while the script answers.
+        let (_, ticket) = offered(&mut s);
+        let take = s.command(Command::Take { ticket }, Some(proof())).unwrap();
+        s.complete(take.reply, Some("fixture\nfixture"), None);
+        assert!(refused(&mut s, ticket));
+    }
+
+    #[test]
+    fn a_cancelled_or_replaced_login_never_arrives() {
+        let mut s = Session::default();
+        let (read, first) = offered(&mut s);
+        s.complete(read.reply, Some(&notice(6).to_string()), Some(proof()));
+        let events = s.drain();
+        let [Event::Submitted { ticket, .. }] = events.as_slice() else {
+            panic!()
+        };
+        let ticket = *ticket;
+        assert!(ticket > first);
+        assert!(
+            s.command(Command::Take { ticket: first }, Some(proof()))
+                .is_none()
+        );
+        assert!(refused(&mut s, first));
+        let take = s.command(Command::Take { ticket }, Some(proof())).unwrap();
+        s.command(Command::Drop { ticket }, None);
+        s.complete(take.reply, Some("fixture\nfixture"), Some(proof()));
+        assert!(s.drain().is_empty());
+        // A new watch never reuses a ticket or accepts an old answer.
+        let (read, next) = offered(&mut s);
+        assert!(next > ticket);
+        let again = s.command(questions(false), Some(proof())).unwrap();
+        assert!(
+            s.complete(read.reply, Some(&notice(7).to_string()), Some(proof()))
+                .is_none()
+        );
+        assert!(s.drain().is_empty());
+        drop(again);
+        assert!(s.command(Command::Drop { ticket: next }, None).is_none());
+    }
+
+    #[test]
+    fn an_unexpected_offer_ends_the_watch_without_a_question() {
+        let mut wrong = vec![notice(0)];
+        for (key, value) in [
+            ("/offer/remaining", json!(0)),
+            ("/offer/remaining", json!(120001)),
+            ("/offer/source/purpose", json!("Code")),
+            ("/offer/source/purpose", json!("NewAccount")),
+            ("/offer/value", json!("fixture")),
+            ("/offer/source/revision", json!(0)),
+            ("/offer/source/fields/0/role", json!("Code")),
+            ("/offer/source/fields/0/value", json!("fixture")),
+        ] {
+            let mut data = notice(5);
+            let (parent, name) = key.rsplit_once('/').unwrap();
+            data.pointer_mut(parent).unwrap()[name] = value;
+            wrong.push(data);
+        }
+        for data in wrong {
+            let mut s = Session::default();
+            let (read, _) = offered(&mut s);
+            let stop = s.complete(read.reply, Some(&data.to_string()), Some(proof()));
+            assert!(stop.unwrap().meta.contains(r#""action":"stop""#));
+            assert!(matches!(
+                s.drain().as_slice(),
+                [Event::Capabilities(Capabilities { submits: false, .. })]
+            ));
+        }
+        // A chooser without the option never accepts an offer.
+        let (mut s, _) = watching();
+        let read = s.call(Kind::Report, json!({}));
+        s.complete(read.reply, Some(&notice(5).to_string()), Some(proof()));
+        assert!(
+            !s.drain()
+                .iter()
+                .any(|e| matches!(e, Event::Submitted { .. }))
+        );
+    }
+
+    #[test]
+    fn a_login_answer_must_have_exactly_two_values() {
+        for raw in [
+            "Refused",
+            "fixture",
+            "\nfixture",
+            "fixture\n",
+            "a\nb\nc",
+            "a\nb\0",
+        ] {
+            assert!(login(raw, Role::CurrentPassword).is_none());
+        }
     }
 }

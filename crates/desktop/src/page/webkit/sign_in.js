@@ -1,6 +1,6 @@
 // Executed only by a native call in a dedicated main-frame content world.
 // The symbol is an own property of this world's global, never a DOM name.
-const {session, origin, verifyFrame} = JSON.parse(mellowMeta);
+const {session, origin, verifyFrame, forms, submits} = JSON.parse(mellowMeta);
 const key = Symbol.for("app.mellownext.signin");
 const prior = Object.getOwnPropertyDescriptor(globalThis, key)?.value;
 prior?.stop();
@@ -14,12 +14,16 @@ const entry = navigation.currentEntry;
 const api = prior?.api ?? mellowForms(doc);
 const listeners = new AbortController();
 const options = {capture:true, signal:listeners.signal};
-let alive = true, pending, last, choice;
-function current() {
+// At most one report and one offer wait for the native reader. Neither has a value.
+const waiting = {report:null, offer:null};
+let alive = true, pending, choice;
+function live() {
     return alive && document === doc && doc.documentElement === root &&
         self === top && isSecureContext && self.origin === origin && location.origin === origin &&
-        navigation.currentEntry === entry && !navigation.transition &&
         Document.prototype.hasFocus.call(doc) && doc.visibilityState === "visible";
+}
+function current() {
+    return live() && navigation.currentEntry === entry && !navigation.transition;
 }
 function cancel() { choice = null; }
 function stop() {
@@ -28,14 +32,23 @@ function stop() {
     cancel();
     api.stop();
     pending?.("Stopped");
-    pending = last = null;
+    pending = waiting.report = waiting.offer = null;
+}
+function publish(kind, data) {
+    const text = JSON.stringify(data);
+    if (pending) {
+        pending(text);
+        pending = null;
+    } else waiting[kind] = text;
 }
 function read() {
     if (!alive || pending) return "Stopped";
-    if (last) {
-        const report = last;
-        last = null;
-        return report;
+    for (const kind of ["report", "offer"]) {
+        const data = waiting[kind];
+        if (data) {
+            waiting[kind] = null;
+            return data;
+        }
     }
     return new Promise(resolve => { pending = resolve; });
 }
@@ -56,13 +69,33 @@ function fill(ticket, values) {
     catch { return "Partial"; }
     finally { cancel(); }
 }
+// The one way out for a submitted login, and only after the owner confirmed
+// it. Values never contain a line break, so they need no encoding.
+function take(id) {
+    const login = api.take(id, live);
+    return login ? login.username + "\n" + login.password : "Refused";
+}
+function drop(id) {
+    cancel();
+    if (id) {
+        api.drop(id);
+        waiting.offer = null;
+    }
+}
 addEventListener("pagehide", stop, options);
 addEventListener("blur", cancel, options);
 addEventListener("visibilitychange", cancel, options);
-navigation.addEventListener("navigate", stop, options);
-navigation.addEventListener("currententrychange", stop, options);
+if (forms) {
+    navigation.addEventListener("navigate", stop, options);
+    navigation.addEventListener("currententrychange", stop, options);
+} else {
+    // A site often changes its address after a sign-in without replacing the
+    // document. That keeps the question. pagehide and the native load signals
+    // end it with the document, and so does hiding the page.
+    addEventListener("visibilitychange", stop, options);
+}
 Object.defineProperty(globalThis, key, {
-    configurable:true, value:{session, api, read, prepare, fill, stop, cancel}
+    configurable:true, value:{session, api, read, prepare, fill, take, drop, stop}
 });
 // Install the revocation hooks before suspending for the Mac frame check.
 // A later watch or cancellation must win even if this reply arrives last.
@@ -70,12 +103,9 @@ if (verifyFrame) {
     const verified = await webkit.messageHandlers.mellowSignIn.postMessage(session);
     if (!alive || verified !== "OK" || !current()) return "Unsafe";
 }
-api.watch(report => {
-    const data = JSON.stringify(report);
-    if (pending) {
-        pending(data);
-        pending = null;
-    } else last = data;
-});
+if (submits) api.watchSubmits(({id, source, remaining}) =>
+    publish("offer", {offer:{id, source, remaining:Math.floor(remaining)}}), live);
+if (!forms) return "Watching";
+api.watch(report => publish("report", report));
 // Watch publishes synchronously unless this document exhausted its budget.
-return last ? read() : "Stopped";
+return waiting.report ? read() : "Stopped";
