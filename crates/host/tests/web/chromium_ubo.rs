@@ -474,6 +474,152 @@ fn a_private_comparison_runs_without_the_extension() -> Result<()> {
     Tab { host, seen: vec![] }.title("Gazetteer")
 }
 
+/// Without the extension, Preview and a protected comparison run the same
+/// helper in the same way. Only the comparison may get answers about the
+/// controls of its page. The host holds back such a question from Preview, so
+/// this talks to the helper itself.
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn only_a_comparison_gets_answers_about_its_page() -> Result<()> {
+    use mellow_surface::{Control, Packet, compare::*};
+    use std::process::{Command, Stdio};
+    let site = Site::new(String::new())?;
+    let helper = std::fs::canonicalize(env::var("MELLOW_CEF_UBO")?)?;
+    let question = Probe {
+        id: std::num::NonZeroU32::new(7).unwrap(),
+        at: Point::from_ratio(0.5, 0.5).unwrap(),
+        purpose: Purpose::Press,
+        frame: vec![],
+        reveal: false,
+        expected: None,
+    };
+    for linked in [false, true] {
+        let home = tempfile::tempdir()?;
+        let mut child = Command::new(&helper)
+            .env_clear()
+            .env("LD_LIBRARY_PATH", helper.parent().unwrap())
+            .env("HOME", home.path())
+            .env("TMPDIR", home.path())
+            .env("MELLOW_HOST_HOME", home.path())
+            .env("MELLOW_MODE", mellow_surface::WEB_PROTOCOL)
+            .envs(linked.then_some(("MELLOW_LINKED", "1")))
+            .args([
+                "--ozone-platform=headless",
+                "--disable-gpu",
+                "--no-first-run",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        let (send, events) = std::sync::mpsc::channel();
+        let reader = thread::spawn(move || {
+            while let Ok(packet) = Packet::read(&mut output) {
+                if let Packet::Event(event) = packet
+                    && send.send(event).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Control::Input(Input::Resize(Size::new(720, 460))).write(&mut input)?;
+        let url = format!("{}/long-reader", site.origin);
+        Control::Web(A::Load(url)).write(&mut input)?;
+        let wait = |limit, wanted: &dyn Fn(&E) -> bool| {
+            let end = Instant::now() + limit;
+            while let Ok(event) = events.recv_timeout(end.saturating_duration_since(Instant::now()))
+            {
+                if wanted(&event) {
+                    return true;
+                }
+            }
+            false
+        };
+        let loaded = |e: &E| matches!(e, E::Title { title, .. } if title == "Gazetteer");
+        ensure!(wait(Duration::from_secs(20), &loaded));
+        Control::Web(A::Compare(question.clone())).write(&mut input)?;
+        let answer = |e: &E| matches!(e, E::Compared(_));
+        assert_eq!(wait(Duration::from_secs(4), &answer), linked);
+        Control::Close.write(&mut input)?;
+        drop((input, events));
+        child.wait()?;
+        let _ = reader.join();
+    }
+    Ok(())
+}
+
+/// The questions travel inside the process. Chromium can also serve the same
+/// protocol on a port, where any program could use it.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a separate CEF build with uBlock Origin"]
+fn no_page_opens_a_debugging_port() -> Result<()> {
+    use std::{collections::BTreeSet, fs, process};
+    /// The processes below this one.
+    fn family() -> BTreeSet<u32> {
+        let parents: Vec<(u32, u32)> = fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let pid = entry.file_name().to_str()?.parse().ok()?;
+                let stat = fs::read_to_string(entry.path().join("stat")).ok()?;
+                let parent = stat.rsplit_once(") ")?.1.split(' ').nth(1)?.parse().ok()?;
+                Some((pid, parent))
+            })
+            .collect();
+        let mut found = BTreeSet::from([process::id()]);
+        while parents
+            .iter()
+            .any(|(pid, parent)| found.contains(parent) && found.insert(*pid))
+        {}
+        found.remove(&process::id());
+        found
+    }
+    let site = Site::new(String::new())?;
+    let url = format!("{}/long-reader", site.origin);
+    let size = Size::new(720, 460);
+    let (mut ordinary, mut protected) = (SiteData::default(), SiteData::restricted(None));
+    let binary = std::path::PathBuf::from(env::var("MELLOW_CEF_UBO")?);
+    let hosts = [
+        launch(&mut ordinary, url.clone(), size)?,
+        ordinary.compare("Chromium", url.clone(), size)?,
+        launch(&mut protected, url.clone(), size)?,
+        mellow_host::compare_chromium(url.clone(), size, true)?,
+        browse(binary, url, size, true)?,
+    ];
+    let mut pages = hosts.map(|host| Tab { host, seen: vec![] });
+    for page in &mut pages {
+        page.title("Gazetteer")?;
+    }
+    let mut listening = BTreeSet::new();
+    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        for row in fs::read_to_string(table)?.lines().skip(1) {
+            let row: Vec<_> = row.split_whitespace().collect();
+            if row[3] == "0A" {
+                listening.insert(format!("socket:[{}]", row[9]));
+            }
+        }
+    }
+    // The port of the test page is one of them, and it is ours.
+    ensure!(!listening.is_empty());
+    let helpers = family();
+    ensure!(helpers.len() >= 8, "{helpers:?}");
+    for pid in helpers {
+        let Ok(files) = fs::read_dir(format!("/proc/{pid}/fd")) else {
+            continue;
+        };
+        for file in files.flatten() {
+            if let Ok(target) = fs::read_link(file.path()) {
+                let target = target.to_string_lossy();
+                ensure!(!listening.contains(&*target), "{pid} listens");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Same runtime, other blocker. An ad request still never leaves.
 #[test]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
