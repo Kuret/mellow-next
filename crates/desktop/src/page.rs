@@ -83,6 +83,8 @@ pub struct Page {
     pending_input: PendingInput,
     pub document: Document,
     context: Arc<()>,
+    // A history edit cancels a fill, but keeps the same isolated submit listener.
+    submission_document: Arc<()>,
     sign_in: login::Guard,
     text_focus: TextFocus,
     capture: Option<Capture>,
@@ -661,6 +663,7 @@ impl Page {
             size,
             started: Instant::now(),
             context: Arc::new(()),
+            submission_document: Arc::new(()),
             health: health::Health::default(),
             replacement: None,
             declined: Default::default(),
@@ -1191,6 +1194,7 @@ impl Page {
         self.document.loaded(core, false);
         self.leave_fullscreen();
         self.context = Arc::new(());
+        self.submission_document = Arc::new(());
         self.decline_capture();
         self.cancel_dialog();
         self.cancel_upload();
@@ -1247,6 +1251,7 @@ impl Page {
                             self.document.loaded(core, self.failure.is_none());
                         }
                     } else {
+                        self.submission_document = Arc::new(());
                         self.read_page(false);
                         self.leave_fullscreen();
                         self.pending_input = PendingInput::default();

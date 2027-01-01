@@ -6,6 +6,7 @@ pub(super) struct Observation {
     tab: String,
     generation: u64,
     anchor: LoginTarget,
+    document: std::sync::Weak<()>,
     supports_submits: bool,
     pending: Option<Offer>,
 }
@@ -32,7 +33,7 @@ impl Browser {
         }
     }
 
-    fn offer_target(&self) -> Option<LoginTarget> {
+    fn offer_page(&self) -> Option<&Page> {
         let settings = self.passwords.scope.as_ref()?.settings.as_ref()?;
         // Without the helper nothing can be saved, so no page is watched.
         if !Worker::installed()
@@ -49,21 +50,43 @@ impl Browser {
         }
         let page = self.native_page()?;
         page.text_focus()?;
-        let target = page.password_target()?;
+        Some(page)
+    }
+
+    fn offer_target(&self) -> Option<LoginTarget> {
+        let settings = self.passwords.scope.as_ref()?.settings.as_ref()?;
+        let target = self.offer_page()?.password_target()?;
         let key = mellow_session::password_site(&target.origin)?;
         (!settings.exclusions.contains(&key)).then_some(target)
     }
 
     pub(super) fn poll_offers(&mut self) -> bool {
+        // A single history update can span two UI ticks. Wait for the
+        // origin check before reading events or offering any action.
+        if let Some(page) = self.offer_page()
+            && page.loading
+            && self.passwords.observation.as_ref().is_some_and(|obs| {
+                obs.tab == self.active
+                    && obs.document.ptr_eq(&page.submission_document())
+                    && obs
+                        .pending
+                        .as_ref()
+                        .is_none_or(|offer| Instant::now() < offer.until)
+            })
+        {
+            return false;
+        }
         let Some(anchor) = self.offer_target() else {
             let changed = self.passwords.observation.is_some();
             self.stop_offers();
             return changed;
         };
         let page = self.page().unwrap();
+        let document = page.submission_document();
         if self.passwords.observation.as_ref().is_none_or(|obs| {
             obs.tab != self.active
-                || !page.accepts_passwords(&obs.anchor)
+                || !obs.document.ptr_eq(&document)
+                || obs.anchor.origin != anchor.origin
                 || obs
                     .pending
                     .as_ref()
@@ -83,6 +106,7 @@ impl Browser {
                 tab: self.active.clone(),
                 generation,
                 anchor,
+                document,
                 supports_submits: false,
                 pending: None,
             });
@@ -90,6 +114,7 @@ impl Browser {
         }
         let events = page.form_events();
         let obs = self.passwords.observation.as_mut().unwrap();
+        obs.anchor = anchor;
         let mut changed = false;
         for event in events {
             match event {

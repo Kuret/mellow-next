@@ -861,6 +861,48 @@ fn opt_in_question_never_reads_or_saves_without_an_explicit_destination() {
 }
 
 #[test]
+fn same_document_history_keeps_the_offer_but_a_reload_replaces_the_watch() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.confirm();
+    app.edit(|this, _, _| this.core.set_password_suggestions(true).unwrap());
+    app.settle();
+    let first = app.edit(|this, _, cx| {
+        assert!(this.save_question(cx).is_some());
+        this.passwords.serial
+    });
+    let loading = |running| WebEvent::Loading {
+        running,
+        back: true,
+        forward: false,
+    };
+    app.page.events.lock().unwrap().push(loading(true));
+    app.settle();
+    assert!(app.edit(|this, _, cx| this.save_question(cx).is_none()));
+    app.page.events.lock().unwrap().extend([
+        WebEvent::Address {
+            url: format!("{ORIGIN}/welcome"),
+            share: true,
+            same_document: true,
+        },
+        loading(false),
+    ]);
+    app.settle();
+    app.edit(|this, _, cx| {
+        assert!(this.save_question(cx).is_some());
+        assert_eq!(first, this.passwords.serial);
+        assert!(this.passwords.worker.calls.is_empty());
+    });
+    assert_eq!(*app.page.submit_watches.lock().unwrap(), 1);
+    app.reload();
+    app.edit(|this, _, cx| {
+        assert_ne!(first, this.passwords.serial);
+        assert!(this.save_question(cx).is_some());
+        assert!(this.passwords.worker.calls.is_empty());
+    });
+}
+
+#[test]
 fn focus_loss_discards_read_instead_of_filling_on_return() {
     let mut app = WindowTest::new();
     app.setup();

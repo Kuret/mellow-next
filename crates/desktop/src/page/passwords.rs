@@ -27,6 +27,10 @@ impl LoginTarget {
 }
 
 impl Page {
+    pub fn submission_document(&self) -> std::sync::Weak<()> {
+        std::sync::Arc::downgrade(&self.submission_document)
+    }
+
     pub fn password_target(&self) -> Option<LoginTarget> {
         if self.document.private_result
             || self.fullscreen.is_some()
