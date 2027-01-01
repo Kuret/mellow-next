@@ -1018,6 +1018,31 @@ test("a key in a list belongs to the item that is chosen there", () => {
   assert.ok(chat("Alice", { role: "combobox" }).hit("Keyboard", 0, 0, search).Ok);
 });
 
+test("what was read around a field is read again after anything but a key", () => {
+  const make = () => {
+    const name = { nodeType: 3, data: "Bob" };
+    const head = h("h2", {});
+    head.childNodes = [name];
+    const line = { nodeType: 3, data: "Writing to Bob" };
+    const field = at([0, 0, 90, 30], h("input", { "aria-label": "Message" }));
+    const about = h("p", {});
+    about.childNodes = [line];
+    const p = page([h("main", {}, h("div", {}, about, field), at([0, 100, 90, 30], h("button", {}, "Alice")))]);
+    p.doc.activeElement = field;
+    return { ...p, line };
+  };
+  for (const purpose of ["Press", "Hover", "ScrollY", "Viewport"]) {
+    const a = make(), b = make();
+    const bob = a.hit("Keyboard", 0, 0).Ok.target;
+    assert.ok(b.hit("Keyboard", 0, 0, bob).Ok);
+    a.ask(purpose, 5, 105);
+    a.line.data = "Writing to Alice";
+    const alice = a.hit("Keyboard", 0, 0).Ok.target;
+    assert.notDeepEqual(alice.context, bob.context, purpose);
+    // The other page missed that click. It still shows Bob.
+    assert.equal(b.hit("Keyboard", 0, 0, alice).Err, "Control", purpose);
+  }
+});
 
 
 test("more than can be read is never the same", () => {

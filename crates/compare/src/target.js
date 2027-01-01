@@ -85,6 +85,9 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     }
     for (const field of page("querySelectorAll", "input[type=password]"))
       memory.passwords.add(field);
+    // What was read around a field only holds for keys that follow directly.
+    // A click in between can have put another message or contact there.
+    if (purpose !== "Keyboard") memory.named = memory.field = undefined;
 
     // Report layout pixels, including any classic scrollbars. This is the
     // size a responsive layout sees, even when engine zoom is quantized.
