@@ -553,3 +553,65 @@ save_offers!(
     save_offer_ends_with_its_document,
     save_offer_belongs_to_one_pane,
 );
+
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn button_tracks_password_focus() -> Result<()> {
+    let mut host = launch(&Case::Basic.url(LOGIN))?;
+    wait_title(&*host, "ready")?;
+    ensure!(host.forms(Command::Watch {
+        generation: 15,
+        forms: true,
+        submits: true
+    }));
+    let mut focused = None;
+    for (role, y) in [(Role::Username, 0), (Role::CurrentPassword, 44)] {
+        if y != 0 {
+            click(&mut *host, 30., 64.);
+        }
+        let start = Instant::now();
+        let mut found = false;
+        while !found {
+            for event in host.form_events() {
+                ensure!(event.valid());
+                match event {
+                    Event::Capabilities(c) => ensure!(c.fill && c.submits),
+                    Event::Forms {
+                        document,
+                        revision,
+                        forms,
+                        overflow,
+                    } => {
+                        ensure!(
+                            !overflow
+                                && document.top_level()
+                                && document.origin == LOGIN
+                                && document.generation == 15
+                        );
+                        focused = forms
+                            .iter()
+                            .find_map(|f| f.fields.iter().find(|field| Some(field.id) == f.focused))
+                            .map(|field| (document, revision, field.id, field.role));
+                    }
+                    Event::Field(b) => {
+                        let (doc, rev, id, current) =
+                            focused.as_ref().context("box before focus")?;
+                        ensure!((&b.document, b.revision, b.field) == (doc, *rev, *id));
+                        if *current == role {
+                            ensure!((b.x, b.y, b.width, b.height) == (0, y, 220, 44));
+                            ensure!(b.view_width >= 220 && b.view_height >= 88);
+                            found = true;
+                        }
+                    }
+                    _ => bail!("unexpected event during observation"),
+                }
+            }
+            ensure!(
+                host.error().is_none() && start.elapsed() < Duration::from_secs(8),
+                "focus box timeout at {y}"
+            );
+            thread::sleep(Duration::from_millis(8));
+        }
+    }
+    Ok(())
+}

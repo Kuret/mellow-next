@@ -182,7 +182,7 @@ pub fn save_offer_releases_one_typed_login_after_consent() -> Result<()> {
 
 pub fn save_offer_survives_an_address_change() -> Result<()> {
     let mut host = open(Case::SaveSpa)?;
-    observe(&*host, 1, false, true)?;
+    observe(&*host, 1, true, true)?;
     still_offers(&mut *host, 1, LOGIN)?;
     Ok(())
 }
@@ -196,7 +196,7 @@ pub fn save_offer_works_in_a_shadow_root() -> Result<()> {
 
 pub fn save_offer_survives_a_later_address_change() -> Result<()> {
     let mut host = open(Case::SaveMoved)?;
-    observe(&*host, 1, false, true)?;
+    observe(&*host, 1, true, true)?;
     sign_in(&mut *host)?;
     let ticket = offer(&*host, 1, LOGIN)?;
     click(&mut *host, 410., 20.);
