@@ -572,6 +572,8 @@ mod checkpoint;
 mod join;
 #[path = "devices/large_history.rs"]
 mod large_history;
+#[path = "devices/previous.rs"]
+mod previous;
 #[cfg(all(feature = "restore", target_os = "linux"))]
 #[path = "devices/restore.rs"]
 mod restore_tests;
