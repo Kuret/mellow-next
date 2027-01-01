@@ -199,6 +199,10 @@ def run(
                 "logger", "picker", "picker_rules_stay_in_one_partition", "typed_rule",
                 "saved_filter", "saved_filter_after_update", "chromium_filter_list",
                 "chromium_dynamic_rule",
+                "only_a_page_that_opened_settles_the_profile_of_a_space",
+                "only_a_comparison_gets_answers_about_its_page",
+                "pages_that_must_stay_in_memory_leave_no_site_data_on_disk",
+                "a_crash_leaves_temporary_site_data_only_until_the_next_launch",
             )]
             if stock_profile:
                 # Its stock helper writes the profile the new one has to open.

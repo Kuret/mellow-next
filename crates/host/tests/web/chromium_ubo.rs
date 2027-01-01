@@ -429,13 +429,14 @@ fn only_a_page_that_opened_settles_the_profile_of_a_space() -> Result<()> {
     )?;
     let start = Instant::now();
     while host.opening_status() != Some(mellow_host::OpeningStatus::Dispatched) {
-        ensure!(host.error().is_none() && start.elapsed() < Duration::from_secs(20));
+        ensure!(host.error().is_none() && start.elapsed() < Duration::from_secs(8));
         thread::sleep(Duration::from_millis(10));
     }
     thread::sleep(Duration::from_millis(500));
     drop((host, space));
     assert!(!record.exists());
-    assert!(folder.join("Default/Cookies").is_file());
+    let cookies = ["Default/Cookies", "Default/Network/Cookies"];
+    assert!(cookies.iter().any(|file| folder.join(file).is_file()));
     std::fs::rename(&folder, folder.with_file_name("chromium-ubo"))?;
     std::fs::rename(&used, &folder)?;
     assert_eq!(claim()?.path(), folder);
@@ -537,7 +538,7 @@ fn only_a_comparison_gets_answers_about_its_page() -> Result<()> {
             false
         };
         let loaded = |e: &E| matches!(e, E::Title { title, .. } if title == "Gazetteer");
-        ensure!(wait(Duration::from_secs(20), &loaded));
+        ensure!(wait(Duration::from_secs(8), &loaded));
         Control::Web(A::Compare(question.clone())).write(&mut input)?;
         let answer = |e: &E| matches!(e, E::Compared(_));
         assert_eq!(wait(Duration::from_secs(4), &answer), linked);
