@@ -109,6 +109,7 @@ with zipfile.ZipFile(folder / "Mellow-Next-Personal-Windows.zip") as package:
             windows["verify_ladybird_archive"](package, desktop)
         except ValueError as error:
             sys.exit(str(error))
+    windows["password_package"].personal_connector(folder, "windows", desktop)
     del desktop
 
 for apk in folder.glob("*.apk"):
@@ -139,6 +140,7 @@ for app in ("Mellow-Next", "Mellow-Next-Relay"):
                     desktop = package.extractfile(item).read()
                     standalone(desktop)
                     chromium.read(item.name, io.BytesIO(desktop))
+                    windows["password_package"].personal_connector(folder, "linux", desktop)
                 elif app == "Mellow-Next":
                     chromium.read(item.name, package.extractfile(item))
         required = ["mellow-relay", "mellow-rescue", "mellow-sync", "PERSONAL-SYNC.md"]
@@ -183,7 +185,9 @@ if previous.is_dir():
     planned = {p.name for p in folder.iterdir()} | {"SHA256SUMS"}
     apple_kits = {"Mellow-Next-iOS.zip", "Mellow-Next-Apple-source.zip"}
     checks = {"Mellow-Next-Checks.apk"}
-    if current not in (planned, planned - apple_kits, planned - checks, planned - apple_kits - checks):
+    connectors = set(windows["password_package"].CONNECTORS.values())
+    if not any(current == planned - a - c - p
+               for a in (set(), apple_kits) for c in (set(), checks) for p in (set(), connectors)):
         sys.exit("The existing download folder contains a different set of files.")
 PY
 

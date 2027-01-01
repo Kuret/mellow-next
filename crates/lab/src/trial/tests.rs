@@ -461,7 +461,7 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
         StatusCode::NOT_FOUND
     );
     assert!(!std::str::from_utf8(&html)?.contains(CHECKS.0));
-    for (name, _) in APPLE.into_iter().chain([CHECKS]) {
+    for (name, _) in APPLE.into_iter().chain(CONNECTORS).chain([CHECKS]) {
         let path = format!("/personal/{name}");
         assert_eq!(
             previous
@@ -489,6 +489,16 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
     assert!(load().is_err());
     fs::remove_file(&source)?;
     fs::write(&source, "regular source")?;
+    let before = load()?.oneshot(request("/personal", true)).await?;
+    let html = to_bytes(before.into_body(), 65536).await?;
+    assert!(!std::str::from_utf8(&html)?.contains("/personal/1password"));
+    fs::write(personal.join(CONNECTORS[0].0), "regular zip")?;
+    assert!(load().is_err());
+    let connector = personal.join(CONNECTORS[1].0);
+    symlink(&link, &connector)?;
+    assert!(load().is_err());
+    fs::remove_file(&connector)?;
+    fs::write(&connector, "regular tar")?;
     let server = files.join("server");
     fs::DirBuilder::new().mode(0o700).create(&server)?;
     assert!(load().is_err());
@@ -510,7 +520,7 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
     let html = to_bytes(page.into_body(), 65536).await?;
     let personal_page = std::str::from_utf8(&html)?;
     assert!(personal_page.contains("Ctrl+E"));
-    assert!(personal_page.contains("Chromium and Gecko run full uBlock Origin"));
+    assert!(personal_page.contains("Chromium and Gecko use the same filter lists"));
     assert!(personal_page.contains(">Ladybird<"));
     assert!(!personal_page.contains("Try-Ladybird.cmd"));
     assert!(personal_page.contains("/personal/apple"));
@@ -571,6 +581,7 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
         "/personal/setup",
         "/personal/guide",
         "/personal/apple",
+        "/personal/1password",
         "/personal/server",
         "/personal/server/",
     ] {
@@ -588,7 +599,12 @@ async fn standalone_downloads_are_optional_private_and_explicit() -> Result<()> 
                 .contains("script-src 'none'")
         );
     }
-    for (name, mime) in REGULAR.into_iter().chain(APPLE).chain([CHECKS]) {
+    for (name, mime) in REGULAR
+        .into_iter()
+        .chain(APPLE)
+        .chain(CONNECTORS)
+        .chain([CHECKS])
+    {
         let path = format!("/personal/{name}");
         assert!(personal_page.contains(&path));
         assert_eq!(
