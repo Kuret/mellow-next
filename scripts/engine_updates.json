@@ -118,7 +118,7 @@
         {
           "what": "Windows and Mac desktop tests",
           "where": "github",
-          "time": "about 7 to 15 minutes each",
+          "time": "about 7 to 30 minutes each",
           "workflow": "checks.yml",
           "inputs": [{"checks": "windows"}, {"checks": "macos"}]
         }
@@ -156,7 +156,7 @@
         {
           "what": "Windows and Mac desktop tests",
           "where": "github",
-          "time": "about 7 to 15 minutes each",
+          "time": "about 7 to 30 minutes each",
           "workflow": "checks.yml",
           "inputs": [{"checks": "windows"}, {"checks": "macos"}]
         }
