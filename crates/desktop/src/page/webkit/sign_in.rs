@@ -2,8 +2,7 @@
 //! complete an operation. Reports never provide a URL, generation or ticket.
 
 use mellow_surface::forms::{
-    self, Capabilities, Command, Document, Event, Form, Purpose, Reason, Role, Secret, Target,
-    Values,
+    self, Capabilities, Command, Document, Event, Form, Reason, Role, Secret, Target, Values,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -103,6 +102,7 @@ struct Choice {
     target: Target,
     start: Instant,
     ready: bool,
+    capture: bool,
 }
 
 /// A submitted login that is still inside its document. Only the script's
@@ -211,39 +211,20 @@ impl Session {
                 });
                 Some(call)
             }
-            Command::Prepare { ticket, target } => {
-                if self.sent.is_some()
-                    || ticket <= self.last_ticket
-                    || !self.current(proof.as_ref(), &target)
-                {
-                    self.refuse(ticket, Reason::Stale);
-                    return None;
-                }
-                self.last_ticket = ticket;
-                let deadline =
-                    (SystemTime::now().duration_since(UNIX_EPOCH).ok()? + LIMIT).as_millis() as u64;
-                let call = self.call(
-                    Kind::Prepare(ticket),
-                    json!({
-                        "action": "prepare", "ticket": ticket.to_string(),
-                        "target": target, "deadline": deadline
-                    }),
-                );
-                self.choice = Some(Choice {
-                    ticket,
-                    target,
-                    start: Instant::now(),
-                    ready: false,
-                });
-                Some(call)
-            }
+            Command::Prepare { ticket, target } => self.prepare(ticket, target, proof, false),
+            // Only notes the chosen form. Nothing is read before Take.
+            Command::Capture { ticket, target } => self.prepare(ticket, target, proof, true),
             Command::Fill {
                 ticket,
                 target,
                 values,
             } => {
                 if !self.choice.take().is_some_and(|c| {
-                    c.ready && c.ticket == ticket && c.target == target && c.start.elapsed() < LIMIT
+                    c.ready
+                        && !c.capture
+                        && c.ticket == ticket
+                        && c.target == target
+                        && c.start.elapsed() < LIMIT
                 }) || !self.current(proof.as_ref(), &target)
                 {
                     self.refuse(ticket, Reason::Stale);
@@ -284,6 +265,27 @@ impl Session {
                 }
                 None
             }
+            Command::Take { ticket }
+                if self
+                    .choice
+                    .as_ref()
+                    .is_some_and(|c| c.capture && c.ticket == ticket) =>
+            {
+                let choice = self.choice.take()?;
+                let role = saved_role(&choice.target)?;
+                if !choice.ready
+                    || choice.start.elapsed() >= LIMIT
+                    || !self.current(proof.as_ref(), &choice.target)
+                {
+                    self.refuse(ticket, Reason::Stale);
+                    return Some(self.call(Kind::Ignore, json!({"action":"drop"})));
+                }
+                self.taking = Some(ticket);
+                Some(self.call(
+                    Kind::Take(ticket, role),
+                    json!({"action":"capture","ticket":ticket.to_string()}),
+                ))
+            }
             Command::Take { ticket } => {
                 let Some(offer) = self.offer.take_if(|o| o.ticket == ticket) else {
                     self.refuse(ticket, Reason::Stale);
@@ -301,11 +303,49 @@ impl Session {
                     json!({"action":"take","offer":offer.id}),
                 ))
             }
-            Command::Capture { ticket, .. } | Command::InspectUsername { ticket } => {
+            Command::InspectUsername { ticket } => {
                 self.refuse(ticket, Reason::Unsupported);
                 None
             }
         }
+    }
+
+    fn prepare(
+        &mut self,
+        ticket: u64,
+        target: Target,
+        proof: Option<Proof>,
+        capture: bool,
+    ) -> Option<Call> {
+        if self.sent.is_some()
+            || ticket <= self.last_ticket
+            || !self.current(proof.as_ref(), &target)
+            || (capture && saved_role(&target).is_none())
+        {
+            self.refuse(ticket, Reason::Stale);
+            return None;
+        }
+        self.last_ticket = ticket;
+        if capture {
+            self.offer = None;
+        }
+        let deadline =
+            (SystemTime::now().duration_since(UNIX_EPOCH).ok()? + LIMIT).as_millis() as u64;
+        let call = self.call(
+            Kind::Prepare(ticket),
+            json!({
+                "action": "prepare", "ticket": ticket.to_string(),
+                "target": target, "deadline": deadline
+            }),
+        );
+        self.choice = Some(Choice {
+            ticket,
+            target,
+            start: Instant::now(),
+            ready: false,
+            capture,
+        });
+        Some(call)
     }
 
     fn forget(&self, offer: &Offer) -> Call {
@@ -323,21 +363,10 @@ impl Session {
             purpose: form.purpose,
             fields: form.fields,
         };
-        let role = match source.purpose {
-            Purpose::SignIn => Role::CurrentPassword,
-            Purpose::NewAccount | Purpose::Change => Role::NewPassword,
-            _ => return None,
-        };
-        if id == 0
-            || left.is_zero()
-            || left > HOLD
-            || !source.valid()
-            || !source
-                .fields
-                .iter()
-                .map(|f| f.role)
-                .eq([Role::Username, role])
-        {
+        let role = saved_role(&source)?;
+        // The shell's own ticket for a manual save must stay unambiguous.
+        let saving = self.choice.as_ref().is_some_and(|c| c.capture);
+        if id == 0 || left.is_zero() || left > HOLD || saving {
             return None;
         }
         self.last_offer = self.last_offer.checked_add(1)?;
@@ -411,6 +440,7 @@ impl Session {
                     watch.ready = true;
                     self.events.push(Event::Capabilities(Capabilities {
                         fill: true,
+                        capture: true,
                         submits: watch.submits,
                         ..Capabilities::default()
                     }));
@@ -427,9 +457,14 @@ impl Session {
                 let choice = self.choice.as_mut().filter(|c| c.ticket == ticket)?;
                 if result == Some("Prepared") && choice.start.elapsed() < LIMIT {
                     choice.ready = true;
-                    self.events.push(Event::Prepared {
-                        ticket,
-                        target: choice.target.clone(),
+                    let target = choice.target.clone();
+                    self.events.push(if choice.capture {
+                        Event::Submitted {
+                            ticket,
+                            source: target,
+                        }
+                    } else {
+                        Event::Prepared { ticket, target }
                     });
                 } else {
                     self.choice = None;
@@ -457,6 +492,12 @@ impl Session {
         }
         None
     }
+}
+
+/// The password this form is about to set or use, if it can be saved.
+fn saved_role(source: &Target) -> Option<Role> {
+    let roles = source.save_source().then(|| source.roles())?;
+    roles.into_iter().find(|role| *role != Role::Username)
 }
 
 /// The script's number, the time left, and the submitted form it came from.
@@ -502,7 +543,7 @@ fn parse_report(raw: &str) -> Option<(u64, Vec<Form>, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mellow_surface::forms::{Field, Purpose, Secret};
+    use mellow_surface::forms::{Field, Purpose};
 
     fn proof() -> Proof {
         Proof::new(1, "https://login.test:8443/path").unwrap()
@@ -688,10 +729,132 @@ mod tests {
         assert!(matches!(
             s.drain().as_slice(),
             [Event::Refused {
-                reason: Reason::Unsupported,
+                reason: Reason::Stale,
                 ..
             }]
         ));
+    }
+
+    /// A chosen sign-in form, as the chooser reports it.
+    fn manual() -> (Session, Target) {
+        let mut s = Session::default();
+        let watch = Command::Watch {
+            forms: true,
+            submits: false,
+            generation: 7,
+        };
+        let watch = s.command(watch, Some(proof())).unwrap();
+        let mut form = notice(5)["offer"]["source"].take();
+        form.as_object_mut().unwrap().remove("revision");
+        form["focused"] = json!(3);
+        let report = json!({"revision":4,"forms":[form],"overflow":false}).to_string();
+        s.complete(watch.reply, Some(&report), Some(proof()));
+        let mut events = s.drain();
+        assert!(matches!(
+            events[0],
+            Event::Capabilities(Capabilities {
+                fill: true,
+                capture: true,
+                submits: false,
+                frames: false
+            })
+        ));
+        let Some(Event::Forms {
+            document,
+            revision,
+            mut forms,
+            ..
+        }) = events.pop()
+        else {
+            panic!()
+        };
+        let form = forms.pop().unwrap();
+        let target = Target {
+            document,
+            revision,
+            id: form.id,
+            purpose: form.purpose,
+            fields: form.fields,
+        };
+        (s, target)
+    }
+
+    #[test]
+    fn a_manual_save_reads_the_chosen_form_only_on_take() {
+        let (mut s, target) = manual();
+        let command = Command::Capture {
+            ticket: 8,
+            target: target.clone(),
+        };
+        let note = s.command(command, Some(proof())).unwrap();
+        assert!(note.meta.contains(r#""action":"prepare""#));
+        // Not before the script has confirmed the form.
+        s.complete(note.reply, Some("Prepared"), Some(proof()));
+        let events = s.drain();
+        assert!(
+            matches!(events.as_slice(), [Event::Submitted { ticket: 8, source }] if *source == target)
+        );
+        let take = s
+            .command(Command::Take { ticket: 8 }, Some(proof()))
+            .unwrap();
+        assert!(take.meta.contains(r#""action":"capture""#));
+        s.complete(take.reply, Some("fixture-user\nfixture"), Some(proof()));
+        assert!(matches!(
+            s.drain().as_slice(),
+            [Event::Values { ticket: 8, .. }]
+        ));
+        assert!(
+            s.command(Command::Take { ticket: 8 }, Some(proof()))
+                .is_none()
+        );
+        assert!(refused(&mut s, 8));
+    }
+
+    #[test]
+    fn a_manual_save_cannot_fill_outlive_its_page_or_take_another_role() {
+        let capture = |target: &Target| Command::Capture {
+            ticket: 8,
+            target: target.clone(),
+        };
+        for end in 0..4 {
+            let (mut s, target) = manual();
+            let note = s.command(capture(&target), Some(proof())).unwrap();
+            if end == 0 {
+                s.command(Command::Take { ticket: 8 }, Some(proof()));
+                assert!(refused(&mut s, 8));
+                continue;
+            }
+            s.complete(note.reply, Some("Prepared"), Some(proof()));
+            s.drain();
+            match end {
+                1 => s.choice.as_mut().unwrap().start -= LIMIT,
+                2 => {
+                    let values = target
+                        .roles()
+                        .into_iter()
+                        .map(|role| (role, Secret::new(b"fixture".to_vec()).unwrap()))
+                        .collect();
+                    let fill = Command::Fill {
+                        ticket: 8,
+                        target,
+                        values,
+                    };
+                    assert!(s.command(fill, Some(proof())).is_none());
+                    assert!(refused(&mut s, 8));
+                }
+                _ => {
+                    s.command(Command::Take { ticket: 8 }, None);
+                    assert!(refused(&mut s, 8));
+                }
+            }
+            s.command(Command::Take { ticket: 8 }, Some(proof()));
+            assert!(refused(&mut s, 8));
+        }
+        let (mut s, mut target) = manual();
+        target.fields.pop();
+        assert!(s.command(capture(&target), Some(proof())).is_none());
+        let (mut s, target) = watching();
+        assert!(s.command(capture(&target), Some(proof())).is_none());
     }
 
     fn questions(forms: bool) -> Command {

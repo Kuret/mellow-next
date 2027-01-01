@@ -58,22 +58,31 @@ function prepare({ticket, target, deadline}) {
     choice = {ticket, target, deadline, until:performance.now() + 60000};
     return "Prepared";
 }
+function valid(active) {
+    return choice === active && Date.now() < active.deadline &&
+        performance.now() < active.until && current();
+}
 function fill(ticket, values) {
     const active = choice;
     if (!active || active.ticket !== ticket) return "Refused";
-    const guard = () => choice === active && Date.now() < active.deadline &&
-        performance.now() < active.until && current();
+    const guard = () => valid(active);
     // A site may select a username or code from inside an input listener.
     if (!verifyFrame) marker.privateFields = true;
     try { return api.fill(active.target, values, guard); }
     catch { return "Partial"; }
     finally { cancel(); }
 }
-// The one way out for a submitted login, and only after the owner confirmed
-// it. Values never contain a line break, so they need no encoding.
-function take(id) {
-    const login = api.take(id, live);
+// The only ways out for a typed login, and only after the owner confirmed the
+// save. Values never contain a line break, so they need no encoding.
+function pack(login) {
     return login ? login.username + "\n" + login.password : "Refused";
+}
+function take(id) { return pack(api.take(id, live)); }
+function capture(ticket) {
+    const active = choice;
+    if (!active || active.ticket !== ticket) return "Refused";
+    try { return pack(api.capture(active.target, () => valid(active))); }
+    finally { cancel(); }
 }
 function drop(id) {
     cancel();
@@ -95,7 +104,7 @@ if (forms) {
     addEventListener("visibilitychange", stop, options);
 }
 Object.defineProperty(globalThis, key, {
-    configurable:true, value:{session, api, read, prepare, fill, take, drop, stop}
+    configurable:true, value:{session, api, read, prepare, fill, take, capture, drop, stop}
 });
 // Install the revocation hooks before suspending for the Mac frame check.
 // A later watch or cancellation must win even if this reply arrives last.

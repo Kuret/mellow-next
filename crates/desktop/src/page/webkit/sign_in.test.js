@@ -31,6 +31,9 @@ function fixture(answer = () => "OK") {
             return login && check() === true ? login : null;
         },
         drop(id) { dropped.push(id); held.delete(id); },
+        capture(_target, check) {
+            return check() === true ? { username: "fixture-user", password: "fixture-password" } : null;
+        },
         prepare() { return true; },
         fill(_target, values, guard) {
             if (!guard()) return "Refused";
@@ -135,6 +138,30 @@ test("GTK marks form selections private before dispatch and through dismissal", 
     assert.equal(f.fill(), "Filled");
     f.send("stop");
     assert.equal(f.world[marker].privateFields, true);
+});
+
+test("a manual save reads one prepared form once, under the same limits as a fill", async () => {
+    const f = fixture();
+    await f.watch();
+    assert.equal(f.send("capture"), "Refused");
+    assert.equal(f.prepare(), "Prepared");
+    assert.equal(f.send("capture", { ticket: "1" }), "Refused");
+    assert.equal(f.send("capture"), "fixture-user\nfixture-password");
+    assert.equal(f.send("capture"), "Refused");
+    for (const change of [
+        f => f.window.dispatchEvent(new Event("blur")),
+        f => f.navigation.dispatchEvent(new Event("navigate")),
+        f => { f.navigation.currentEntry = {}; },
+        f => f.send("drop"),
+        f => f.expire(),
+    ]) {
+        const f = fixture();
+        await f.watch();
+        assert.equal(f.prepare(), "Prepared");
+        change(f);
+        assert.equal(f.send("capture"), "Refused");
+    }
+    assert.deepEqual(f.counts(), [1, 0]);
 });
 
 const questions = { forms: false, submits: true };

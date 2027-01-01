@@ -6,6 +6,7 @@ switch (meta.action) {
     case "drop": state.drop(meta.offer); return "Dropped";
     case "read": return state.read();
     case "take": return state.take(meta.offer);
+    case "capture": return state.capture(meta.ticket);
     case "prepare": return state.prepare(meta);
     case "fill": {
         const values = {};
