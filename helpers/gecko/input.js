@@ -198,17 +198,13 @@ function makeInput(view, protection, tools, beforeDispatch) {
         modifiers: flags,
         inputSource: MouseEvent.MOZ_SOURCE_MOUSE,
       },
-      {
-        isDOMEventSynthesized: true,
-        isWidgetEventSynthesized: false,
-        isAsyncEnabled: view.composited,
-      },
+      { isDOMEventSynthesized: true, isWidgetEventSynthesized: false },
       done,
     );
   }
-  // Send input through Gecko's compositor, as a real mouse would. It can
-  // scroll while the page's own scripts are busy. A click takes the same
-  // route, so it lands on what the moving page shows.
+  // Scroll in Gecko's compositor, as a real mouse would. It can move while
+  // the page's own scripts are busy. Presses keep the direct route. Gecko can
+  // lose one that goes through the compositor right after a page has opened.
   const route = view.composited
     ? Ci.nsIDOMWindowUtils.WHEEL_EVENT_ASYNC_ENABLED
     : 0;

@@ -43,6 +43,7 @@ fn page(images: bool, query: &str, script: &str) -> Vec<u8> {
         img{{width:100%;height:300px;object-fit:cover;display:block}}</style>
         <div id=ruler>{ruler}</div><div id=mark></div><textarea id=field></textarea>{body}
         <script>let on=0;const flip=()=>{{mark.style.background=(on^=1)?'rgb(20,30,220)':'rgb({shade},200,40)'}};
+        ruler.onclick=e=>document.title='row '+[...ruler.children].indexOf(e.target);
         mark.onmousedown=flip;field.oninput=flip;onload=()=>document.title='Ready';{script}</script>"#
     )
     .into_bytes()
@@ -335,6 +336,43 @@ fn gecko_scrolls_while_a_script_runs() -> Result<()> {
         thread::sleep(Duration::from_millis(8));
     }
     ensure!(seen.len() >= 10, "The page stood still at {seen:?}");
+    Ok(())
+}
+
+/// The compositor moves ahead of a busy page. Once it rests, a click has to
+/// find the row that is in view.
+#[test]
+#[ignore = "requires a Gecko build with the Mellow chrome module"]
+fn gecko_clicks_what_it_shows_after_a_scroll() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut run = Run {
+        tab: Tab::gecko_at(&format!("{}/pace-busy", site.origin), Size::new(900, 600))?,
+        scale: 1.,
+    };
+    run.tab.title("Ready")?;
+    run.until(|frame| position(frame, 1.) == Some(0.))?;
+    for input in [Input::Scroll(0., 12.), Input::Wheel(0., 120.)] {
+        run.tab.host.send(Input::Motion(600., 300.));
+        for _ in 0..10 {
+            run.tab.host.send(input);
+            thread::sleep(Duration::from_millis(20));
+        }
+        let mut last = None;
+        let mut since = Instant::now();
+        while since.elapsed() < Duration::from_millis(400) {
+            if let Some(y) = run.frame()?.and_then(|frame| position(&frame, 1.))
+                && last != Some(y)
+            {
+                last = Some(y);
+                since = Instant::now();
+            }
+            thread::sleep(TICK);
+        }
+        let row = (last.unwrap() + 100.) as usize / ROW as usize;
+        ensure!(row > 10, "The page did not scroll.");
+        run.tab.click_at(12., 100., Button::Left);
+        run.tab.title(&format!("row {row}"))?;
+    }
     Ok(())
 }
 
