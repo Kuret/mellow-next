@@ -11,7 +11,7 @@ pub use pixels::*;
 pub use replay::*;
 
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, sync::LazyLock};
 
 /// Fractions of the visible viewport. The same representation describes a
 /// point within an element, even when the panes have different scale factors.
@@ -365,22 +365,43 @@ pub const TARGET_SCRIPT: &str = concat!(
     include_str!("target.js")
 );
 
-/// The same without comments, indentation and most of its lines. Ladybird
-/// takes no more than 64 KB at a time.
+/// The same without comments, indentation and most of its lines.
 fn compact() -> &'static str {
-    static SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        TARGET_SCRIPT
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with("//"))
-            .flat_map(|line| {
-                // A statement can't end here, so the next line can follow.
-                let goes_on = line.ends_with(['{', ';', ',', '(', '[']);
-                [line, if goes_on { "" } else { "\n" }]
-            })
-            .collect()
+    static SCRIPT: LazyLock<String> = LazyLock::new(|| shorten(TARGET_SCRIPT));
+    &SCRIPT
+}
+
+/// Ladybird takes no more than 64 KB at a time. Its helper decides about
+/// presses by itself, so its copy goes without what cookie dialogs are called.
+fn brief() -> &'static str {
+    static SCRIPT: LazyLock<String> = LazyLock::new(|| {
+        let mut words: std::collections::BTreeMap<String, Vec<String>> =
+            serde_json::from_str(WORDS).expect("lists of words");
+        for (name, list) in &mut words {
+            if name.starts_with("consent_") {
+                list.clear();
+            }
+        }
+        let words = serde_json::to_string(&words).expect("lists of words");
+        shorten(&format!(
+            "const mellowWords = {words};\n{}",
+            include_str!("target.js")
+        ))
     });
     &SCRIPT
+}
+
+fn shorten(script: &str) -> String {
+    script
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("//"))
+        .flat_map(|line| {
+            // A statement can't end here, so the next line can follow.
+            let goes_on = line.ends_with(['{', ';', ',', '(', '[']);
+            [line, if goes_on { "" } else { "\n" }]
+        })
+        .collect()
 }
 
 /// Prepares a world that the page's scripts can't reach. It keeps what it
@@ -402,9 +423,17 @@ impl Probe {
     /// selector or text from a caller is inserted into JavaScript. What it
     /// has to remember stays with the document, in the world that it ran in.
     pub fn expression(&self) -> String {
+        self.within(compact())
+    }
+
+    /// The same for Ladybird, which never presses anything by it.
+    pub fn brief_expression(&self) -> String {
+        self.within(brief())
+    }
+
+    fn within(&self, script: &str) -> String {
         format!(
-            "(()=>{{{}\nreturn JSON.stringify(mellowTarget(document,{},undefined,globalThis.mellowSeen??={{}}));}})()",
-            compact(),
+            "(()=>{{{script}\nreturn JSON.stringify(mellowTarget(document,{},undefined,globalThis.mellowSeen??={{}}));}})()",
             self.json()
         )
     }
@@ -465,7 +494,9 @@ mod tests {
             }),
         };
         // It travels as a string in a message with a few words of its own.
-        let size = serde_json::to_string(&probe.expression()).unwrap().len();
+        let size = serde_json::to_string(&probe.brief_expression())
+            .unwrap()
+            .len();
         assert!(size < 65_536 - 400, "{size}");
         // Only whole lines are left out, and a comment never hides the next.
         assert!(!TARGET_SCRIPT.contains("/*") && compact().starts_with("const mellowWords"));

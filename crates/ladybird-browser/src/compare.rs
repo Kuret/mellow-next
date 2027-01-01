@@ -295,7 +295,7 @@ impl Questions {
 
     /// An answer from the page's own world.
     fn page(&self, browser: &mut Browser, context: &str, probe: &Probe) -> Result<Reply> {
-        let value = allow(browser.window(context).evaluate(&probe.expression()))?;
+        let value = allow(browser.window(context).evaluate(&probe.brief_expression()))?;
         Ok(value
             .as_ref()
             .and_then(Value::as_str)
