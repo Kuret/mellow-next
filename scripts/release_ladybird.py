@@ -17,10 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # find . -mindepth 1 -type f -printf '%P\0' -o -type d -printf '%P/\0' | LC_ALL=C sort -z | sha256sum
 INVENTORIES = {
     # Mozilla artifacts.
-    "b79ba5f58b1e5ea943bbd64d6701fb1d704990d0a7ce87458b044048dc04ef27",
+    "0c147466a3c0764fc1c390f4c21c18f69c9598a7c6c385caf9967d8581878701",
     # Linux source build. This adds the Gecko audio patch, license and
     # stamp. There are no Mozilla binary signatures or crash reporters.
-    "611880319b89178e7301c08d4a775e0b88c7615186832390f159b3948b64a6bb",
+    "d83cbaf10c378d360fc9409c6cd524c936de7b0d846b52e00d23fa5dd56fef94",
 }
 LIMIT = 2 * 1024**3
 
