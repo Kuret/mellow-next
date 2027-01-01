@@ -222,6 +222,27 @@ async function deliverKey(actor, data, field = null) {
 // What a linked pane has seen of each document, out of reach of its scripts.
 const memories = new WeakMap();
 
+/**
+ * Hear from the compositor how far it has scrolled. Right after a page opens it
+ * can forget to tell the page, and only says it again after a new layer tree.
+ * That costs a paint, so do it only for a page that seems to be at the top.
+ */
+function scrolled(win) {
+  return new Promise((resolve) => {
+    const topic = "apz-repaints-flushed";
+    const done = () => {
+      win?.clearTimeout(timer);
+      Services.obs.removeObserver(done, topic);
+      resolve();
+    };
+    Services.obs.addObserver(done, topic);
+    const timer = win?.setTimeout(done, 120);
+    const utils = win?.windowUtils;
+    if (win && !win.scrollX && !win.scrollY) utils.updateLayerTree();
+    if (!utils?.flushApzRepaints()) done();
+  });
+}
+
 // Only answer for this exact document. A parent-process progress request
 // often lacks nsIHttpChannel, especially on cross-site navigations.
 export class MellowChild extends JSWindowActorChild {
@@ -413,11 +434,17 @@ export class MellowChild extends JSWindowActorChild {
       if (!doc) return null;
       let memory = memories.get(doc);
       if (!memory) memories.set(doc, (memory = { frames: true }));
-      const reply = mellowTarget(doc, data.probe, undefined, memory);
-      return {
-        reply,
-        frame: reply?.frame ? (memory.frame?.browsingContext?.id ?? null) : null,
+      const answer = () => {
+        if (!this.manager.isCurrentGlobal) return null;
+        const reply = mellowTarget(doc, data.probe, undefined, memory);
+        return {
+          reply,
+          frame: reply?.frame ? (memory.frame?.browsingContext?.id ?? null) : null,
+        };
       };
+      return /^(?:Scroll|Measure|Align)/.test(data.probe.purpose)
+        ? scrolled(doc.defaultView).then(answer)
+        : answer();
     }
     if (name === "InspectTarget") {
       const element = this.document.elementFromPoint(...data);
