@@ -218,6 +218,9 @@ impl Run {
     }
 
     fn report(name: &str, mut times: Vec<f64>) {
+        if times.is_empty() {
+            return;
+        }
         println!(
             "PACE {name:<16} p50 {:6.1} p95 {:6.1} max {:6.1} ms | {} samples",
             percentile(&mut times, 50),
@@ -319,16 +322,26 @@ fn pace(chromium: bool) -> Result<()> {
     println!("PACE cold start       {:6.0} ms", ms(start.elapsed()));
     text.tab.title("Ready")?;
 
+    let only = env::var("MELLOW_PACE_ONLY").unwrap_or_default();
+    let wants = |part: &str| only.is_empty() || only.split(',').any(|name| name == part);
+    let mut burst = Vec::new();
     let mut warm = Vec::new();
-    for shade in 40..46 {
+    for shade in (40..50).filter(|_| wants("open")) {
+        // People read between tabs. Scripts and restored windows do not.
+        let calm = shade >= 44;
+        if calm {
+            thread::sleep(Duration::from_millis(2500));
+        }
         let start = Instant::now();
         let mut other = open(&format!("/pace-text?{shade}"))?;
         other.until(Run::marker(scale, [40, 200, shade, 255]))?;
-        warm.push(ms(start.elapsed()));
+        let times = if calm { &mut warm } else { &mut burst };
+        times.push(ms(start.elapsed()));
     }
+    Run::report("new tab, burst", burst);
     Run::report("new tab", warm);
     let mut loads = Vec::new();
-    for shade in 50..60 {
+    for shade in (50..60).filter(|_| wants("open")) {
         let start = Instant::now();
         let url = format!("{}/pace-text?{shade}", site.origin);
         text.tab.host.web(A::Load(url));
@@ -346,7 +359,7 @@ fn pace(chromium: bool) -> Result<()> {
     photos.tab.title("Ready")?;
     text.tab.host.freeze(true);
     let mut switches = Vec::new();
-    for i in 0..20 {
+    for i in (0..20).filter(|_| wants("switch")) {
         thread::sleep(Duration::from_millis(210));
         let (from, to, shade) = if i % 2 == 0 {
             (&mut photos, &mut text, 10)
@@ -366,15 +379,21 @@ fn pace(chromium: bool) -> Result<()> {
     }
     Run::report("switch and click", switches);
 
-    photos.scroll("images glide", false, Duration::from_micros(8333), 12.)?;
-    photos.scroll("images wheel", true, Duration::from_millis(110), 120.)?;
+    if wants("scroll") {
+        photos.scroll("images glide", false, Duration::from_micros(8333), 12.)?;
+        photos.scroll("images wheel", true, Duration::from_millis(110), 120.)?;
+    }
     photos.tab.host.freeze(true);
     text.tab.host.freeze(false);
-    text.scroll("text glide", false, Duration::from_micros(8333), 12.)?;
-    text.scroll("text wheel", true, Duration::from_millis(110), 120.)?;
-    text.respond("click", |tab| tab.click_at(100., 60., Button::Left))?;
-    text.tab.click_at(100., 150., Button::Left);
-    text.respond("type", |tab| tab.type_key(65, 0, "a"))?;
+    if wants("scroll") {
+        text.scroll("text glide", false, Duration::from_micros(8333), 12.)?;
+        text.scroll("text wheel", true, Duration::from_millis(110), 120.)?;
+    }
+    if wants("answer") {
+        text.respond("click", |tab| tab.click_at(100., 60., Button::Left))?;
+        text.tab.click_at(100., 150., Button::Left);
+        text.respond("type", |tab| tab.type_key(65, 0, "a"))?;
+    }
     thread::sleep(Duration::from_millis(1500));
     let cpu = Cpu::start();
     thread::sleep(Duration::from_secs(3));

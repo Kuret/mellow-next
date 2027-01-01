@@ -11,6 +11,7 @@ import os
 import subprocess as sp
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from wayland_test import ROOT, headless_display
@@ -62,7 +63,31 @@ def wine(folder, home):
     sp.run(["cp", "-aL", "--reflink=auto", folder, target], check=True)
 
 
+def processors():
+    line = Path("/proc/stat").read_text().splitlines()[0].split()[1:9]
+    times = [int(value) for value in line]
+    return sum(times), times[3] + times[4]
+
+
+def load(before):
+    """The share of all processors in use since an earlier reading."""
+    total, idle = (b - a for a, b in zip(before, processors()))
+    return 1 - idle / max(total, 1)
+
+
+def settle(limit):
+    # Another build on this machine can halve every frame rate, even for a
+    # process that gets priority. The figure below says how busy it was.
+    until = time.monotonic() + limit
+    quiet = 0
+    while quiet < 3 and time.monotonic() < until:
+        before = processors()
+        time.sleep(1)
+        quiet = quiet + 1 if load(before) < 0.25 else 0
+
+
 def measure(engine, exe, windows):
+    settle(int(os.environ.get("MELLOW_PACE_WAIT", "45")))
     with tempfile.TemporaryDirectory(prefix="mellow-pace-") as work:
         home = Path(work).resolve()
         with headless_display(home, 1280, 800):
@@ -72,6 +97,7 @@ def measure(engine, exe, windows):
             counter = f"/sys/fs/cgroup{group}/cpu.stat"
             if windows:
                 counter = "Z:" + counter.replace("/", "\\")
+            before = processors()
             test = sp.run(
                 [
                     *(["wine"] if windows else []),
@@ -83,10 +109,12 @@ def measure(engine, exe, windows):
                 text=True,
                 timeout=300,
             )
+            busy = load(before)
             if windows:
                 sp.run(["wineserver", "-k"], check=False, timeout=20)
     lines = [x[5:] for x in test.stdout.splitlines() if x.startswith("PACE ")]
-    print("\n".join(lines), flush=True)
+    print("\n".join(lines))
+    print(f"all processors     {busy:6.1%} busy", flush=True)
     if test.returncode:
         print(test.stdout[-3000:], file=sys.stderr)
     return test.returncode
@@ -99,12 +127,18 @@ if __name__ == "__main__":
     parser.add_argument(
         "--windows", type=Path, help="a folder with the cef and gecko helpers for Windows"
     )
+    parser.add_argument(
+        "--only", help="run only these parts, such as open,switch,scroll,answer"
+    )
     parser.add_argument("--inside", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:
         raise SystemExit(measure(args.engines[0], args.inside, args.windows))
+    if args.only:
+        os.environ["MELLOW_PACE_ONLY"] = args.only
     exe = binary(args.windows)
-    scope = ["systemd-run", "--user", "--scope", "--quiet", sys.executable, __file__]
+    scope = ["systemd-run", "--user", "--scope", "--quiet"]
+    scope += ["-p", "CPUWeight=10000", sys.executable, __file__]
     if args.windows:
         scope += ["--windows", args.windows.resolve()]
     failed = 0
