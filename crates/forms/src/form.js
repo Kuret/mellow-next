@@ -110,6 +110,25 @@ function mellowForms(doc) {
     return words(parts.join(" "));
   }
 
+  // A field that is only called "code" says nothing about its purpose. Its
+  // form, the headings beside it or the page title have to.
+  function challenged(owner) {
+    const parts = [page("title").slice(0, 256)];
+    if (owner instanceof Element) {
+      for (const key of ["id", "name", "aria-label", "action"])
+        parts.push((attr(owner, key) ?? "").slice(0, 256));
+      const all = walker(parent.call(owner) ?? owner, 1);
+      for (let seen = 0, found = 0, el; seen < 256 && found < 4 && (el = all.nextNode()); seen++) {
+        if (!/^(?:h[1-3]|legend)$/.test(tag.call(el))) continue;
+        parts.push(textOf(el));
+        found++;
+      }
+    }
+    const tokens = words(parts.join(" "));
+    const key = tokens.join("");
+    return challenge(tokens, key) || /verificat|verifi[ck]ation|authenti[ck]ati|authentifi/.test(key);
+  }
+
   function classify(input) {
     const type = input.type;
     if (!["text", "email", "tel", "number", "password"].includes(type) || !editable(input))
@@ -152,12 +171,13 @@ function mellowForms(doc) {
     else if (type === "email" || hint === "email" || /email|mailadres|username|userid|gebruikersnaam|benutzername|nomdutilisateur|nombredeusuario|login/.test(key))
       role = "Username";
     else if (input.maxLength === 1 && /^(digit|code)?[0-9]*$/.test(key)) role = "Digit";
+    else if (named && type !== "email" && ["", "on", "off"].includes(hint)) role = "Bare";
     else if (type === "text" && !tokens.length) role = "Plain";
     else return null;
     const min = input.minLength < 0 ? null : input.minLength;
     const max = input.maxLength < 0 ? null : input.maxLength;
     const patterned = attr(input, "pattern") !== null || attr(input, "passwordrules") !== null;
-    return { input, type, role, min, max, patterned };
+    return { input, type, role, min, max, patterned, masked: named && type === "password" };
   }
 
   function describe(owner, group, focus, singles) {
@@ -246,13 +266,18 @@ function mellowForms(doc) {
       if (!groups.has(owner)) groups.set(owner, []);
       groups.get(owner).push(field);
     }
-    for (const [owner, group] of groups) {
+    for (let [owner, group] of groups) {
       if (blocked.has(owner) || (owner instanceof Element &&
           (!sameOriginAction(attr(owner, "action"), initialOrigin) ||
            attr(owner, "role") === "search" ||
            /newsletter|nieuwsbrief|subscribe|search/.test(fold(
              [attr(owner, "id"), attr(owner, "name"), attr(owner, "aria-label")].join(" ")
            ))))) continue;
+      const bare = group.filter(f => f.role === "Bare");
+      if (bare.length === 1 && group.length === 1 && challenged(owner)) bare[0].role = "Code";
+      else if (bare.length) group = group.filter(f => f.role !== "Bare");
+      // A masked code is no password, so nothing is offered for its form.
+      if (group.some(f => f.masked) && challenged(owner)) continue;
       const form = describe(owner, group, focus, singles.get(owner));
       if (!form) continue;
       if (forms.length === 8) return null;

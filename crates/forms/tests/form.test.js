@@ -96,6 +96,7 @@ class Document extends Root {
   get baseURI() { return this.base ?? this.url ?? "https://fixture.invalid/start"; }
   get defaultView() { return this.view; }
   get visibilityState() { return this.visible ?? "visible"; }
+  get title() { return this.heading ?? ""; }
   hasFocus() { return this.focus !== false; }
   createTreeWalker(root, mask) {
     const iter = descendants(root);
@@ -264,6 +265,45 @@ test("Dutch sentences and sign-in words name a one-time code", () => {
     { placeholder: "Vul de kortingscode in", ...code }, { name: "de actiecode" },
     { "aria-label": "Beveiligingscode" }, { "aria-label": "Verificatie" },
   ]) assert.deepEqual(roles(form(input(attrs))), [], JSON.stringify(attrs));
+});
+
+test("a field only called code needs its form, a heading or the title to explain it", () => {
+  const heading = text => {
+    const h = label(text);
+    h.tag = "h1";
+    return h;
+  };
+  const field = () => {
+    const bare = input({ name: "code", inputmode: "numeric" });
+    bare.labels.push(label("Voer de code in"));
+    return bare;
+  };
+  assert.deepEqual(roles(form(field())), []);
+  const named = form(field());
+  named.attrs.action = "/account/login/two-factor";
+  assert.deepEqual(roles(named), [["Code", "Code"]]);
+  assert.deepEqual(roles(new Element("main", {}, heading("Tweestapsverificatie"), form(field()))),
+    [["Code", "Code"]]);
+  assert.deepEqual(roles(new Element("main", {}, heading("Winkelwagen"), form(field()))), []);
+  const titled = page(form(field()));
+  titled.doc.heading = "Verificatie · Voorbeeld";
+  assert.deepEqual(titled.api.scan().forms.map(f => f.purpose), ["Code"]);
+  // The words around a field never turn a second field into a code.
+  const two = page(form(field(), field()));
+  two.doc.heading = "Two-factor authentication";
+  assert.deepEqual(two.api.scan().forms, []);
+  const login = page(form(username(), password(), field()));
+  login.doc.heading = "Two-factor authentication";
+  assert.deepEqual(login.api.scan().forms.map(f => f.fields.map(x => x.role)),
+    [["Username", "CurrentPassword"]]);
+  const promo = page(form(input({ name: "promo code" })));
+  promo.doc.heading = "Two-factor authentication";
+  assert.deepEqual(promo.api.scan().forms, []);
+  const masked = page(form(password({ name: "code" })));
+  masked.doc.heading = "Two-factor authentication";
+  assert.deepEqual(masked.api.scan().forms, []);
+  masked.doc.heading = "Sign in";
+  assert.deepEqual(masked.api.scan().forms.map(f => f.purpose), ["CurrentPassword"]);
 });
 
 test("ambiguous roles, decoys and contradictory constraints fail closed", () => {
