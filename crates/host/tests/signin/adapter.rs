@@ -8,6 +8,8 @@ use mellow_host::{
 };
 use mellow_passwords::{connector::Role as Stored, policy::destination};
 
+mod save;
+
 type Launch = fn(&str) -> Result<Box<dyn Host>>;
 
 fn click(host: &mut dyn Host, x: f64, y: f64) {
@@ -522,3 +524,29 @@ fn selected_input_stays_off_the_ordinary_channel() -> Result<()> {
         "pair",
     )
 }
+
+// Keep these here so that `test-signin.py --case` can run one of them.
+macro_rules! save_offers {
+    ($($name:ident),* $(,)?) => {$(
+        #[test]
+        #[ignore = "scripts/test-signin.py cef"]
+        fn $name() -> Result<()> {
+            save::$name()
+        }
+    )*};
+}
+
+save_offers!(
+    save_offer_releases_one_typed_login_after_consent,
+    save_offer_survives_an_address_change,
+    save_offer_works_in_a_shadow_root,
+    save_offer_survives_a_later_address_change,
+    save_offer_waits_until_the_form_disappears,
+    save_offer_stays_off_by_default,
+    save_offer_ignores_a_scripted_sign_in,
+    save_offer_ignores_a_login_we_filled,
+    save_offer_ends_when_dropped,
+    save_offer_ends_with_focus_or_a_lock,
+    save_offer_ends_with_its_document,
+    save_offer_belongs_to_one_pane,
+);
