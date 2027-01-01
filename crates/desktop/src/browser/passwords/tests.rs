@@ -354,6 +354,7 @@ struct FakePage {
     signup: Arc<Mutex<bool>>,
     fill: Arc<Mutex<Fill>>,
     submit_watches: Arc<Mutex<u32>>,
+    takes: Arc<Mutex<u32>>,
     bound_writes: Arc<Mutex<bool>>,
 }
 impl Host for FakePage {
@@ -423,6 +424,7 @@ impl Host for FakePage {
             }
             Command::Take { ticket } => {
                 assert_eq!(ticket, 77);
+                *self.takes.lock().unwrap() += 1;
                 events.push(Event::Values {
                     ticket,
                     values: vec![
@@ -859,9 +861,48 @@ fn opt_in_question_never_reads_or_saves_without_an_explicit_destination() {
         this.passwords.panel.as_ref().map(|p| &p.stage),
         Some(Stage::Review(..))
     ) && this.passwords.worker.calls == ["open"]));
+    assert_eq!(*app.page.takes.lock().unwrap(), 0);
     app.keys("down enter");
+    assert_eq!(*app.page.takes.lock().unwrap(), 1);
     assert!(app.edit(|this, _, _| this.passwords.worker.calls == ["open", "save"]));
     assert!(app.page.filled.lock().unwrap().is_empty());
+}
+
+#[test]
+fn declining_a_save_never_takes_the_login_or_opens_an_account() {
+    for answer in [super::Answer::Skip, super::Answer::Never] {
+        let mut app = WindowTest::new();
+        app.setup();
+        app.confirm();
+        app.edit(|this, _, _| this.core.set_password_suggestions(true).unwrap());
+        app.settle();
+        let original = app.edit(|this, w, cx| {
+            assert!(this.save_question(cx).is_some());
+            let generation = this.passwords.serial;
+            this.run(super::Op::SaveOffer(generation, 77, answer), w, cx);
+            generation
+        });
+        app.settle();
+        app.reload();
+        app.edit(|this, w, cx| {
+            // The test page emits a fresh offer on every new watch.
+            assert_eq!(
+                this.save_question(cx).is_some(),
+                answer == super::Answer::Skip
+            );
+            this.run(
+                super::Op::SaveOffer(original, 77, super::Answer::Save),
+                w,
+                cx,
+            );
+        });
+        app.settle();
+        app.edit(|this, _, _| {
+            assert!(this.passwords.worker.calls.is_empty());
+            assert!(this.passwords.panel.is_none());
+        });
+        assert_eq!(*app.page.takes.lock().unwrap(), 0);
+    }
 }
 
 #[test]
