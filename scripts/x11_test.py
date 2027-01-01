@@ -544,7 +544,25 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             wait_for(lambda: all(visits[f"/observe/{i}/click"] == 2 for i in [0, 1]))
             key("ctrl+w")
             choose(1)
-            wait_for(lambda: read_title() == title)
+            # Chromium keeps a zoom level per site in the profile, so the
+            # comparison at 125% zoomed the hidden tab along. It has to come
+            # back at 100%. The page then hears of its own size once.
+            full = (width / scale - 232 - 7, height / scale - 14)
+
+            def restored():
+                sizes = (
+                    tuple(map(int, path.split("/")[-2:]))
+                    for path in visits.copy()
+                    if path.startswith("/observe/0/viewport/")
+                )
+                return any(
+                    abs(a - b) <= 16 and abs(c - d) <= 16
+                    for a, c in sizes
+                    for b, d in [full]
+                )
+
+            wait_for(lambda: read_title() == b"Resized \xc2\xb7 Mellow Next" and restored())
+            title = read_title()
             previous = visits.copy()
             key("ctrl+e")
             choose(5)
