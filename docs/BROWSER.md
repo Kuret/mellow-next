@@ -80,7 +80,7 @@ On Android, close the current sheet, link choice, website message, file request 
 
 Right-click a link on desktop, or press and hold it on Android, iPhone or iPad. Choose **Open link in new tab** to load it now. Choose **Open in background** to save the tab without loading the page on any device. On desktop, middle-clicking a link does the same. Select the tab when you’re ready to load it.
 
-New tabs from links appear next to the original tab in the same folder. Links from Essentials go to the current Space’s main list. When available, **Open link in Chromium**, **Open link in Gecko** and **Open link in WebKit** set the engine for the new tab only. On iPhone and iPad, the link menu is available in ordinary Spaces only.
+New tabs from links appear next to the original tab in the same folder. Links from Essentials go to the current Space’s main list. A new tab from a link, or one a page opens, uses the original tab’s engine, even if that isn’t the default engine. A tab you open with **New tab** uses the default engine. When available, **Open link in Chromium**, **Open link in Gecko** and **Open link in WebKit** set the engine for the new tab only. On iPhone and iPad, the link menu is available in ordinary Spaces only.
 
 Press **Ctrl+Tab** to return to the last tab you used. Hold **Ctrl** and press **Tab** repeatedly to see the list. Release **Ctrl** to switch to the highlighted tab or press **Escape** to stay on the current tab. The list includes Essentials, tabs inside folders and recovered pages in the current Space. Highlighting a tab makes no requests. Only your final choice can load a page or its split. Each device keeps its own order.
 
