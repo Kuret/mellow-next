@@ -239,9 +239,19 @@ fn a_stock_profile_keeps_its_sign_ins_and_gains_ublock() -> Result<()> {
         .write(true)
         .open(&record)?
         .set_times(times)?;
+    let mut folder = std::fs::File::options();
     #[cfg(unix)]
-    std::fs::File::open(&former)?.set_times(times)?;
-    #[cfg(unix)]
+    folder.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x200_0000;
+        folder
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    folder.open(&former)?.set_times(times)?;
     for _ in 0..2 {
         profile = SiteData::saved(store.clone());
         let mut page = tab(&mut profile, &url("read-state"), size)?;
@@ -297,11 +307,7 @@ fn pages_that_must_stay_in_memory_leave_no_site_data_on_disk() -> Result<()> {
     let mut protected = SiteData::restricted(None);
     // Each site has its own port, so a file names exactly one of them.
     let mut pages = Vec::new();
-    for (name, ublock) in [
-        ("ordinary", true),
-        ("protected", false),
-        ("preview", false),
-    ] {
+    for (name, ublock) in [("ordinary", true), ("protected", false), ("preview", false)] {
         let site = Site::new(String::new())?;
         let url = format!("{}/write-state", site.origin);
         let host = match name {

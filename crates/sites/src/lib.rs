@@ -506,8 +506,19 @@ mod tests {
             write!(file, "{name}")?;
             file.set_modified(stamp)?;
         }
+        let mut folder = File::options();
         #[cfg(unix)]
-        File::open(&path)?.set_modified(stamp)?;
+        folder.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x200_0000;
+            folder
+                .access_mode(FILE_WRITE_ATTRIBUTES)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        }
+        folder.open(&path)?.set_modified(stamp)?;
         Ok(path)
     }
 
@@ -529,8 +540,6 @@ mod tests {
         Ok(())
     }
 
-    // Setting a folder's time needs a handle Windows does not give out here.
-    #[cfg(unix)]
     #[test]
     fn the_last_used_chromium_profile_wins_once_and_the_other_stays_untouched() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -553,7 +562,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn an_empty_or_damaged_choice_never_hides_the_used_profile() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -570,8 +578,14 @@ mod tests {
             assert_eq!(fs::read_to_string(&record)?, "chromium-ubo\n");
         }
         fs::remove_file(&record)?;
-        std::os::unix::fs::symlink(path.join("Cookies"), &record)?;
+        fs::create_dir(&record)?;
         assert!(store.claim(Engine::Chromium).is_err());
+        #[cfg(unix)]
+        {
+            fs::remove_dir(&record)?;
+            std::os::unix::fs::symlink(path.join("Cookies"), &record)?;
+            assert!(store.claim(Engine::Chromium).is_err());
+        }
         Ok(())
     }
 

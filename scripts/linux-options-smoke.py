@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check saved Linux engine choices in the extracted launcher with disposable site data."""
+"""Check the packaged Chromium and saved engine choices in the extracted Linux launcher."""
 
 import argparse
 import os
@@ -30,25 +30,28 @@ def run(root, desktop):
     bundle.mkdir()
     shutil.copy2(desktop, bundle / "mellow-desktop")
     shutil.copy2(BIN / "Mellow-Next", bundle)
-    for name in ("cef", "cef-ubo", "webkit", "gecko"):
+    assert not (BIN / "cef").exists()
+    has_webkit = (BIN / "webkit/mellow-webkit").is_file()
+    for name in ("cef-ubo", "gecko", *(["webkit"] if has_webkit else [])):
         (bundle / name).symlink_to((BIN / name).resolve(strict=True))
 
     home = root / "browser"
+    home.mkdir(mode=0o700)
     record = home / "linux-engines"
-    stock = (bundle / "cef/mellowcef").resolve(strict=True)
-    ubo = (bundle / "cef-ubo/mellowcef").resolve(strict=True)
-    webkit = (bundle / "webkit/mellow-webkit").resolve(strict=True)
-    assert stock != ubo
+    # A build with two Chromium engines wrote this.
+    record.write_text("chromium-ubo\n")
+    record.chmod(0o600)
+    chromium = (bundle / "cef-ubo/mellowcef").resolve(strict=True)
 
     def choose(row):
         steps = ["-k", "Down", "-s", "90"] * row
         checked("wtype", "-s", "130", *steps, "-k", "Return", "-s", "140")
 
-    def change(row, enabled, expected):
+    def set_webkit(enabled, expected):
         key("t", value="> optional engines")
-        choose(row)
+        choose(0)
         choose(0 if enabled else 1)
-        wait_for(lambda: record.exists() and record.read_text().strip() == expected)
+        wait_for(lambda: record.read_text().strip() == expected)
         checked("wtype", "-k", "Escape", "-s", "130")
 
     def launched(process, path):
@@ -64,7 +67,7 @@ def run(root, desktop):
         headless_display(root, lab["WIDTH"], keyring=True) as start,
     ):
         env = os.environ.copy()
-        for var in ("MELLOW_CEF_UBO", "MELLOW_WEBKIT", "MELLOW_GECKO"):
+        for var in ("MELLOW_CEF_UBO", "MELLOW_CEF_OSR", "MELLOW_WEBKIT", "MELLOW_GECKO"):
             env.pop(var, None)
 
         def open_browser(name, *flags):
@@ -76,68 +79,59 @@ def run(root, desktop):
             time.sleep(0.35)
             return peer, window
 
-        process, window = open_browser("stock")
-        assert not record.exists()
+        process, window = open_browser("first")
         key("t", value=base + "/field-check?save")
         window.pixel(lab["BLUE"])
-        assert launched(process, stock)
-        change(0, True, "chromium-ubo")
-        change(1, True, "webkit chromium-ubo")
-        key("t", value=base + "/field-check")
-        window.pixel(lab["GREEN"])
-        assert launched(process, stock) and not launched(process, ubo)
-        stop(process)
-        print("Saving both choices kept the running Chromium session intact.")
-
-        process, window = open_browser("both")
-        key("t", value=base + "/field-check")
-        window.pixel(lab["PLUM"])
-        assert launched(process, ubo) and not launched(process, stock)
+        assert launched(process, chromium)
         key("t", value="> logger")
         wait_for(lambda: window.logger_toolbar(245), 15)
         checked("wtype", "-k", "Escape")
-        window.pixel(lab["PLUM"])
-        default_engine(False, webkit=True)
-        key("t", value=wk + "/entry")
         window.pixel(lab["BLUE"])
-        assert launched(process, webkit) and wk_requests["/entry"] == 1
-        default_engine(False)
+        if has_webkit:
+            set_webkit(True, "webkit chromium-ubo")
         stop(process)
-        print("The next launch opened the uBlock Origin logger and a WebKit page.")
+        print("Chromium opened the uBlock Origin logger without any option.")
 
-        # A partial upgrade must not expose the standard helper's cookies.
+        process, window = open_browser("former-option", "--chromium-ubo")
+        key("t", value=base + "/field-check")
+        window.pixel(lab["GREEN"])
+        assert launched(process, chromium)
+        if has_webkit:
+            default_engine(False, webkit=True)
+            key("t", value=wk + "/entry")
+            window.pixel(lab["BLUE"])
+            assert wk_requests["/entry"] == 1
+            assert launched(process, (bundle / "webkit/mellow-webkit").resolve(strict=True))
+            default_engine(False)
+            set_webkit(False, "chromium-ubo")
+        stop(process)
+        assert record.read_text() == "chromium-ubo\n"
+        print("The former launch option kept the same sign-in and saved choices.")
+
+        # Simulate an update extracted over an older package with a stock
+        # helper. Without its runtime, the browser must report an error.
         (bundle / "cef-ubo").unlink()
+        stock = root / "stock"
+        stock.mkdir()
+        shutil.copy2(chromium, stock / "mellowcef")
+        (bundle / "cef").symlink_to(stock)
         before = requests.copy()
         process, window = open_browser("missing")
         key("t", value=base + "/article")
         window.title("127.0.0.1:" + base.rsplit(":", 1)[1] + " · Mellow Next")
-        change(0, False, "webkit")
-        change(1, False, "default")
-        assert not launched(process, stock) and not launched(process, ubo)
+        time.sleep(1)
+        assert not launched(process, stock / "mellowcef") and not launched(process, chromium)
         assert requests == before
         stop(process)
         (bundle / "cef-ubo").symlink_to((BIN / "cef-ubo").resolve(strict=True))
-        print("Removing the uBlock Origin helper blocked the request.")
-
-        process, window = open_browser("override", "--webkit", "--chromium-ubo")
-        key("t", value=base + "/field-check")
-        window.pixel(lab["PLUM"])
-        assert launched(process, ubo)
-        default_engine(False, webkit=True)
-        key("t", value=wk + "/entry")
-        # The entry page turns red when local storage survived the restart.
-        window.pixel("ff0000")
-        assert launched(process, webkit) and wk_requests["/entry"] == 2
-        default_engine(False)
-        assert record.read_text() == "default\n"
-        stop(process)
+        print("Removing the Chromium runtime blocked the request.")
 
         process, window = open_browser("restored")
         key("t", value=base + "/field-check")
         window.pixel(lab["GREEN"])
-        assert launched(process, stock) and not launched(process, ubo)
+        assert launched(process, chromium)
         stop(process)
-        print("The launch flags left the saved choices and the original Chromium sign-in intact.")
+        print("Restoring the runtime kept the original sign-in.")
 
 
 if __name__ == "__main__":
