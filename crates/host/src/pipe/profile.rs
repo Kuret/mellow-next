@@ -1231,6 +1231,12 @@ fn supervise(
     let label = backend.label();
     let saved_chromium = lease.is_some() && matches!(backend, Backend::Chromium { .. });
     let dir = TemporaryHome::new(label)?;
+    // Like the home, this goes after the whole helper has stopped.
+    let sites = match backend {
+        Backend::Chromium { ublock: true, .. } if lease.is_none() => TemporaryHome::sites()
+            .context("Couldn’t create a folder for the temporary site data.")?,
+        _ => None,
+    };
     let staging = dir.path().join("transfers");
     std::fs::create_dir(&staging)?;
     let _ = hub.staging.set(staging);
@@ -1285,6 +1291,11 @@ fn supervise(
                 #[cfg(windows)]
                 mellow_surface::check_windows_chromium_root(lease.path())?;
                 process.env("MELLOW_SITES", lease.path());
+            }
+            if let Some(sites) = &sites {
+                #[cfg(windows)]
+                mellow_surface::check_windows_chromium_root(sites.path())?;
+                process.env("MELLOW_TEMPORARY_SITES", sites.path());
             }
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             let connection = hub.chromium(&mut process)?;

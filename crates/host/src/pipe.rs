@@ -35,7 +35,7 @@ use std::{
     time::{Duration, Instant},
 };
 use temporary::TemporaryHome;
-pub use temporary::cleanup_temporary_profiles;
+pub use temporary::{cleanup_temporary_profiles, keep_temporary_sites_in};
 pub use upload::{FileSelection, PreparedUpload, UploadTarget};
 
 #[derive(Default)]

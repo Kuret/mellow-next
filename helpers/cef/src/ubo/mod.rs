@@ -115,7 +115,9 @@ pub(super) fn activate() -> Result<()> {
         if extension {
             (profile || comparison) && env::var_os("MELLOW_PROBE").is_none()
         } else {
-            env::var_os("MELLOW_SITES").is_none()
+            ["MELLOW_SITES", "MELLOW_TEMPORARY_SITES"]
+                .iter()
+                .all(|key| env::var_os(key).is_none())
         },
         "Start the Chromium helper from Mellow Next."
     );
@@ -145,7 +147,15 @@ pub(super) fn profile(home: &str, store: Option<String>) -> Result<String> {
         return Ok(store);
     }
     // Chromium does not load unpacked extensions in an off-the-record
-    // context. Use the host's private, disposable process directory instead.
+    // context. Use a folder that the host deletes along with this session.
+    if let Some(path) = env::var_os("MELLOW_TEMPORARY_SITES") {
+        let path = PathBuf::from(path);
+        ensure!(
+            path.is_absolute() && std::fs::read_dir(&path)?.next().is_none(),
+            "Expected an empty folder for the temporary site data."
+        );
+        return Ok(path.to_str().context("Expected a UTF-8 path.")?.to_owned());
+    }
     let path = Path::new(home).join("ephemeral");
     ensure!(
         path.is_absolute(),

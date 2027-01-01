@@ -231,6 +231,12 @@ fn run() -> Result<()> {
         }
         Err(error) => return Err(error),
     };
+    // Delete what a crash left behind before any page opens. Folders that
+    // another window uses are locked and stay.
+    let _ = mellow_host::cleanup_temporary_profiles();
+    if let Err(error) = mellow_host::keep_temporary_sites_in(&options.directory) {
+        eprintln!("Couldn’t check the temporary site data from the last session. {error}");
+    }
     let mut inbox = Inbox::default();
     if let Some(url) = &options.preview {
         inbox.sender().offer(url);
@@ -289,11 +295,6 @@ fn run() -> Result<()> {
                 })
                 .detach();
             }
-            cx.background_executor()
-                .spawn(async {
-                    let _ = mellow_host::cleanup_temporary_profiles();
-                })
-                .detach();
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     // GPUI allows only 200 ms for quit observers. Reap
