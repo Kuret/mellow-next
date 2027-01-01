@@ -92,7 +92,8 @@ fn follows(command: &Command, grant: Option<Grant>) -> bool {
             Action::Navigation(_) | Action::Typed(_) => false,
         },
         Command::Inspect(probe) => match probe.purpose {
-            // These only look, or put a list at the same place.
+            // These only look, or put a list at the same place. The last one
+            // asks if a press arrived.
             Purpose::Hover
             | Purpose::ScrollX
             | Purpose::ScrollY
@@ -100,7 +101,8 @@ fn follows(command: &Command, grant: Option<Grant>) -> bool {
             | Purpose::AlignY
             | Purpose::Viewport
             | Purpose::Frame
-            | Purpose::Cover => true,
+            | Purpose::Cover
+            | Purpose::Release => true,
             // This brings the button into view.
             Purpose::Press => probe.expected.as_ref().is_some_and(Grant::asks),
             // These move focus, change a field or start a gesture, or they
@@ -113,7 +115,6 @@ fn follows(command: &Command, grant: Option<Grant>) -> bool {
             | Purpose::PanX
             | Purpose::PanY
             | Purpose::Drag
-            | Purpose::Release
             | Purpose::MeasureX
             | Purpose::MeasureY => false,
         },
@@ -274,7 +275,15 @@ mod tests {
                 });
                 let looks = matches!(
                     purpose,
-                    Hover | ScrollX | ScrollY | AlignX | AlignY | Viewport | Frame | Cover
+                    Hover
+                        | ScrollX
+                        | ScrollY
+                        | AlignX
+                        | AlignY
+                        | Viewport
+                        | Frame
+                        | Cover
+                        | Release
                 );
                 let allowed = looks || purpose == Press && asks;
                 assert_eq!(out(Mode::Follow, 1, &command, None), allowed, "{purpose:?}");

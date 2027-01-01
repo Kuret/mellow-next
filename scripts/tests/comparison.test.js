@@ -1121,3 +1121,50 @@ test("a picture that sticks out of its link belongs to the link", () => {
   const { area } = page([h("main", {}, link)]).hit("Press", 150, 50).Ok;
   assert.deepEqual(area.map((v) => Math.round((v * 1000) / 65535)), [20, 40, 200, 140]);
 });
+
+test("a press that something slid under never reaches the page", () => {
+  const make = () => {
+    const accept = at([0, 0, 90, 30], h("button", {}, "Accept all")), reject = at([0, 50, 90, 30], h("button", {}, "Reject all"));
+    const p = page([h("div", { role: "dialog", "aria-label": "Cookie settings" }, accept, reject)]);
+    const heard = {};
+    p.view.addEventListener = (type, listener) => (heard[type] ??= []).push(listener);
+    let clock = 100;
+    p.view.performance = { now: () => clock };
+    const send = (type, target, x, y, more) => {
+      const event = { type, isTrusted: true, clientX: x, clientY: y, timeStamp: (clock += 5), cancelable: true, stopped: false,
+        composedPath: () => [target], preventDefault() {}, stopImmediatePropagation() { this.stopped = true; }, ...more };
+      for (const listener of heard[type] ?? []) listener(event);
+      return !event.stopped;
+    };
+    const click = (target, x, y) => ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].map((type) => send(type, target, x, y));
+    return { ...p, accept, reject, click, send, landed: () => p.hit("Release", 0, 0).Err };
+  };
+  const source = make().hit("Press", 5, 5).Ok.target;
+  const all = (value) => [value, value, value, value, value];
+  // It arrives where it was meant to go.
+  let p = make();
+  assert.ok(p.hit("Press", 1, 1, source).Ok);
+  assert.equal(p.landed(), "Interrupted");
+  assert.deepEqual(p.click(p.accept, 5, 5), all(true));
+  assert.equal(p.landed(), "Paused");
+  // The dialog moved, and another button is there now.
+  p = make();
+  assert.ok(p.hit("Press", 1, 1, source).Ok);
+  assert.deepEqual(p.click(p.reject, 5, 5), all(false));
+  assert.equal(p.landed(), "Layout");
+  // That was all. The next click is the user's own.
+  assert.deepEqual(p.click(p.reject, 5, 55), all(true));
+  // So is one at another place, and one after a question about this page.
+  p = make();
+  assert.ok(p.hit("Press", 1, 1, source).Ok);
+  assert.deepEqual(p.click(p.reject, 45, 65), all(true));
+  p = make();
+  assert.ok(p.hit("Press", 1, 1, source).Ok);
+  p.hit("Press", 5, 55);
+  assert.deepEqual(p.click(p.reject, 5, 5), all(true));
+  // A script of the page can't use it up.
+  p = make();
+  assert.ok(p.hit("Press", 1, 1, source).Ok);
+  p.send("pointerdown", p.accept, 5, 5, { isTrusted: false });
+  assert.deepEqual(p.click(p.reject, 5, 5), all(false));
+});

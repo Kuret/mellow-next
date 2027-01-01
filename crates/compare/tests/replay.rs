@@ -2115,3 +2115,53 @@ fn a_button_that_still_slides_in_gets_no_press_yet() {
         assert!(lab.replay.settled());
     }
 }
+
+#[test]
+fn a_press_that_something_slid_under_did_not_happen() {
+    use std::cell::Cell;
+    thread_local!(static ASKED: Cell<u32> = const { Cell::new(0) });
+    for (mode, consent, says, again, link) in [
+        // The page held it back, so a cookie choice is made once more.
+        (Mode::Follow, true, Reason::Layout, true, Link::Linked),
+        (
+            Mode::Mirror,
+            false,
+            Reason::Layout,
+            false,
+            Link::LeftOut(Reason::Layout),
+        ),
+        // It went on to the next page, or got there after a while.
+        (Mode::Mirror, false, Reason::Page, false, Link::Linked),
+        (
+            Mode::Mirror,
+            false,
+            Reason::Interrupted,
+            false,
+            Link::Linked,
+        ),
+    ] {
+        ASKED.set(0);
+        let mut lab = Lab::new(2, move |_, probe| {
+            if probe.purpose == Purpose::Release {
+                let first = ASKED.replace(ASKED.get() + 1) == 0;
+                let reason = if first { says } else { Reason::Paused };
+                return Some(Reply::stopped(probe.id, reason));
+            }
+            choice(probe, probe.at, consent, false)
+        });
+        lab.replay.set_mode(mode);
+        lab.act(Action::Press);
+        lab.act(Action::Release);
+        lab.wait(1000);
+        let count = if again { 4 } else { 2 };
+        assert_eq!(lab.got(1).len(), count, "{mode:?} {says:?}");
+        assert_eq!(lab.replay.link(1), link, "{mode:?} {says:?}");
+        // What comes next waits for that answer.
+        if mode == Mode::Mirror {
+            lab.act(typed(1));
+            lab.wait(100);
+            assert_eq!(lab.got(1).is_empty(), link != Link::Linked);
+        }
+        assert!(lab.replay.settled());
+    }
+}

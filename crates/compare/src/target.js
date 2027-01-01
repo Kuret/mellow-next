@@ -85,6 +85,49 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     }
     for (const field of page("querySelectorAll", "input[type=password]"))
       memory.passwords.add(field);
+    // The answer to a press names a point, and something can slide there before
+    // the press arrives. So look once more at the moment it does. A press that
+    // would land on something else never reaches the page.
+    if (!memory.guard) {
+      memory.guard = (event) => {
+        if (!event.isTrusted) return;
+        const begins = event.type === "pointerdown";
+        if (begins) memory.stopped = null;
+        const press = memory.armed;
+        if (press && (begins || event.type === "mousedown")) {
+          const near = (a, b) => Math.abs(a - b) <= 2;
+          const ours =
+            (near(event.clientX, press.p.x) &&
+              near(event.clientY, press.p.y) &&
+              event.timeStamp < press.until) ||
+            (!top && event.timeStamp - press.at < 1500);
+          memory.armed = null;
+          if (ours) {
+            memory.landed = press.takes(event);
+            if (!memory.landed) memory.stopped = Infinity;
+          }
+        }
+        // Nothing of that press counts, up to the click at its end.
+        if (!memory.stopped || event.timeStamp > memory.stopped) return;
+        if (/up$|end$/.test(event.type)) memory.stopped = event.timeStamp + 1000;
+        if (event.cancelable) event.preventDefault();
+        event.stopImmediatePropagation();
+      };
+      const passive = (type) => /^touch/.test(type);
+      for (const type of [
+        "pointerdown",
+        "touchstart",
+        "mousedown",
+        "pointerup",
+        "touchend",
+        "mouseup",
+        "click",
+      ])
+        view.addEventListener?.(type, memory.guard, { capture: true, passive: passive(type) });
+    }
+    // The app asks afterwards if its press got there.
+    if (purpose === "Release")
+      return fail(memory.armed ? "Interrupted" : memory.landed === false ? "Layout" : "Paused");
     // What was read around a field only holds for keys that follow directly.
     // A click in between can have put another message or contact there.
     if (purpose !== "Keyboard") memory.named = memory.field = undefined;
@@ -1467,6 +1510,12 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       },
     });
 
+    function takes(el, leaf) {
+      const mine = control(leaf);
+      return (
+        mine === el || mine === switched(el) || (holds(el, leaf) && still(el) && still(leaf))
+      );
+    }
     // Aim at the same part of a control. A link that wraps over two lines
     // has corners that belong to other text. Try its middle and its lines
     // before giving up, and bring it into view once if it is below the fold.
@@ -1475,14 +1524,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       // block of text. That one has a meaning of its own.
       const owns = (p) => {
         const leaf = leafAt(p);
-        if (!leaf) return false;
-        if (scrolling) return holds(el, leaf);
-        const mine = control(leaf);
-        return (
-          mine === el ||
-          mine === switched(el) ||
-          (holds(el, leaf) && still(el) && still(leaf))
-        );
+        return !!leaf && (scrolling ? holds(el, leaf) : takes(el, leaf));
       };
       for (let turn = 0; turn < (reveal ? 2 : 1); turn++) {
         const box = boxOf(el);
@@ -1517,12 +1559,29 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       return null;
     }
 
+    // From here on only this element takes the press that comes next. In the
+    // page around a frame that is the frame itself, which gets no event here.
+    function arm(p, owns, until = Infinity) {
+      const takes = (event) => {
+        const hit = event.composedPath?.()[0];
+        const leaf = !hit || shadow(hit) ? leafAt({ x: event.clientX, y: event.clientY }) : hit;
+        return !!leaf && owns(leaf);
+      };
+      memory.landed = undefined;
+      const now = view.performance?.now() ?? 0;
+      memory.armed = { p, takes, at: now, until: now + until };
+    }
     if (purpose === "Cover") {
       // Something else can lie over a frame, and would get its click.
       const p = point(at);
       const leaf = leafAt(p);
-      return frames(leaf) ? into(leaf, p) : fail("Layout");
+      if (!frames(leaf)) return fail("Layout");
+      arm(p, (other) => other === leaf, 1500);
+      return into(leaf, p);
     }
+    // A question about the leading page means that the next press is the
+    // user's own.
+    if (!expected) memory.armed = null;
     if (sampling) return sample();
     if (keyboard) return focusSame();
     if (choosing) return choose();
@@ -1595,6 +1654,7 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       const spot = aim(el, expected.within, press);
       if (!spot) return fail("Layout");
       if (press && disabled(el)) return fail("Control");
+      if (press) arm(spot.p, (leaf) => takes(el, leaf));
       return found(el, spot.p, spot.box);
     }
     function listLike(want) {

@@ -141,6 +141,7 @@ pub enum Purpose {
     Hover,
     Press,
     Drag,
+    // Did the last press reach the control that answered for it?
     Release,
     ScrollX,
     ScrollY,

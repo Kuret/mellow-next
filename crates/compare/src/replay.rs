@@ -26,6 +26,8 @@ const CLICK_MS: u64 = 5000;
 const CONSENT_MS: u64 = PAGE_MS;
 /// A button that slides in is somewhere else in the next frame.
 const LOOK_MS: u64 = 48;
+/// A press can wait in the queue of a busy page before it counts.
+const LAND_MS: u64 = 700;
 const SETTLE_MS: u64 = 240;
 const SWIPE_SETTLE_MS: u64 = 680;
 const VERIFY_SCROLL_MS: u64 = 180;
@@ -246,6 +248,8 @@ enum Job {
         horizontal: bool,
     },
     Choose(Arc<Found>),
+    /// See if the press that followed from this answer got to its control.
+    Landed(NonZeroU32, Vec<FrameRef>),
     Pan {
         from: Point,
         found: Arc<Found>,
@@ -261,7 +265,11 @@ impl Job {
     fn lasting(&self) -> bool {
         matches!(
             self,
-            Self::Press(_) | Self::Type { .. } | Self::Choose(_) | Self::Release(_)
+            Self::Press(_)
+                | Self::Type { .. }
+                | Self::Choose(_)
+                | Self::Release(_)
+                | Self::Landed(..)
         )
     }
 
@@ -296,7 +304,7 @@ impl Job {
                 found, horizontal, ..
             } => (found, axis(horizontal, Purpose::PanX, Purpose::PanY)),
             Self::Sample(found) => (found, Purpose::SampleField),
-            Self::Drag(_) | Self::Release(_) => return None,
+            Self::Drag(_) | Self::Release(_) | Self::Landed(..) => return None,
         })
     }
 }
@@ -365,6 +373,8 @@ struct Lane {
     queue: VecDeque<Work>,
     asking: Option<(Ask, Work)>,
     grip: Option<Grip>,
+    /// The frames around the control that was pressed last.
+    pressed: Vec<FrameRef>,
     owed: Vec<(Place, Press)>,
     wheel: Option<(Point, NonZeroU32)>,
     /// This pane got the last key that went down.
@@ -809,6 +819,8 @@ impl Replay {
             lane.typing = None;
             lane.beat = None;
             if reason == Reason::Page {
+                lane.queue
+                    .retain(|work| !matches!(work.job, Job::Landed(..)));
                 lane.grip = None;
                 lane.missed = None;
                 lane.owed.retain(|(_, press)| press.found.roams());
@@ -2148,7 +2160,7 @@ impl Replay {
                 _ => false,
             };
             // Letting go never waits. The helper knows if the page is gone.
-            let free = matches!(work.job, Job::Release(_) | Job::Drag(_));
+            let free = matches!(work.job, Job::Release(_) | Job::Drag(_) | Job::Landed(..));
             let reachable = free || allowed(work.page, exact);
             if !reachable && !work.job.lasting() {
                 lane.queue.pop_front();
@@ -2194,6 +2206,9 @@ impl Replay {
                             let at = grip.source.carry(at, grip.area);
                             self.click(pane, at, Action::Release, grip.answer, grip.grant)
                         });
+                        if !grip.touch {
+                            self.check(now, pane, grip.answer, work.page);
+                        }
                     }
                 }
                 Job::Wheel { dx, dy, .. } if lane.wheel.is_some() => {
@@ -2206,7 +2221,68 @@ impl Replay {
                     let answer = lane.typing.take().unwrap();
                     out.push(self.pass(pane, gesture.at, gesture.action, answer));
                 }
+                Job::Landed(_, ref frame) => {
+                    let ask = Ask {
+                        id: self.next_id(),
+                        since: now,
+                        purpose: Purpose::Release,
+                        hops: Vec::new(),
+                        cover: None,
+                    };
+                    let probe = Probe {
+                        id: ask.id,
+                        at: Point::default(),
+                        purpose: Purpose::Release,
+                        frame: frame.clone(),
+                        reveal: false,
+                        expected: None,
+                    };
+                    out.push(draft(pane, Command::Inspect(probe)));
+                    self.lanes[pane].asking = Some((ask, work));
+                }
                 _ => self.ask(now, pane, work, out),
+            }
+        }
+    }
+
+    /// Something can slide under a press on its way. The page then holds it
+    /// back, so ask, before anything that comes after it.
+    fn check(&mut self, now: u64, pane: usize, answer: NonZeroU32, page: Place) {
+        let lane = &mut self.lanes[pane];
+        let frame = lane.pressed.clone();
+        lane.queue.push_front(Work {
+            entered: now,
+            next: now,
+            page,
+            answer: None,
+            job: Job::Landed(answer, frame),
+        });
+    }
+
+    fn landed(&mut self, now: u64, pane: usize, mut work: Work, reply: Reply, out: &mut Out) {
+        let Job::Landed(answer, _) = work.job else {
+            return;
+        };
+        let lost = match reply.hit() {
+            Err(Reason::Layout) => true,
+            Err(Reason::Interrupted) if now.saturating_sub(work.entered) < LAND_MS => {
+                work.next = now.saturating_add(LOOK_MS / 2);
+                return self.lanes[pane].queue.push_front(work);
+            }
+            Err(Reason::Interrupted) => true,
+            _ => false,
+        };
+        let lane = &mut self.lanes[pane];
+        let sent = lane.sent.iter().position(|(id, ..)| *id == answer);
+        if let (true, Some(i)) = (lost, sent) {
+            let (_, own, mut work) = lane.sent.remove(i).unwrap();
+            if work.job.consents() {
+                if let Job::Press(press) = &mut work.job {
+                    press.clicked = true;
+                }
+                self.failed(now, pane, work, Reason::Layout, out);
+            } else {
+                lane.leave(work.page, own, Reason::Layout);
             }
         }
     }
@@ -2225,6 +2301,9 @@ impl Replay {
 
     fn matched(&mut self, now: u64, pane: usize, reply: Reply, out: &mut Out) {
         let (mut ask, mut work) = self.lanes[pane].asking.take().unwrap();
+        if matches!(work.job, Job::Landed(..)) {
+            return self.landed(now, pane, work, reply, out);
+        }
         let answer = ask.id;
         work.answer = Some(answer);
         let depth = ask.hops.len();
@@ -2399,6 +2478,7 @@ impl Replay {
                 // This pane may already show the result of the click.
                 let idle = want.state != [0; 2] && have.state != [0; 2] && want.state != have.state;
                 self.links[pane] = !idle && link(&found.sample.target);
+                self.lanes[pane].pressed = path(&found.hops);
                 let grant = Grant::new(want, have);
                 if !idle {
                     self.sent(pane, answer, &record);
@@ -2407,6 +2487,7 @@ impl Replay {
                 if press.clicked {
                     if !idle {
                         out.push(self.click(pane, at, Action::Release, answer, grant));
+                        self.check(record.entered, pane, answer, record.page);
                     }
                 } else {
                     // Map the point where the leader pressed onto the exact
@@ -2496,7 +2577,7 @@ impl Replay {
                 ));
                 self.joined(pane);
             }
-            Job::Drag(_) | Job::Release(_) => {}
+            Job::Drag(_) | Job::Release(_) | Job::Landed(..) => {}
         }
     }
 
@@ -2595,6 +2676,16 @@ impl Replay {
             | Job::Pan { .. }
             | Job::Drag(_)
             | Job::Release(_) => {}
+            // The page hangs. Nobody knows what it made of that press.
+            Job::Landed(answer, _) => {
+                let answer = *answer;
+                if let Some(i) = lane.sent.iter().position(|(id, ..)| *id == answer) {
+                    let (_, own, sent) = lane.sent.remove(i).unwrap();
+                    if !sent.job.consents() {
+                        lane.leave(sent.page, own, reason);
+                    }
+                }
+            }
         }
     }
 }
