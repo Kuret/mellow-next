@@ -185,6 +185,7 @@ pub(in crate::worker) fn check_ready(profile: &mut RequestContext) -> Result<()>
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut passed = false;
     let mut last_attempt = Instant::now();
+    let mut patience = Duration::from_millis(500);
     while Instant::now() < deadline {
         pump::run();
         let status = *state.lock().unwrap();
@@ -195,9 +196,13 @@ pub(in crate::worker) fn check_ready(profile: &mut RequestContext) -> Result<()>
                 break;
             }
             // On first install the extension reload can also interrupt a
-            // pending request. Never treat a missing title as success.
-            Status::Loading if last_attempt.elapsed() < Duration::from_secs(2) => {}
+            // pending request. Never treat a missing title as success. Look
+            // again soon, and give a slow machine more time after that.
+            Status::Loading if last_attempt.elapsed() < patience => {}
             _ => {
+                if status == Status::Loading {
+                    patience = (patience * 2).min(Duration::from_secs(2));
+                }
                 *state.lock().unwrap() = Status::Loading;
                 browser.reload_ignore_cache();
                 last_attempt = Instant::now();
