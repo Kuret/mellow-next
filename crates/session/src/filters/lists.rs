@@ -65,7 +65,9 @@ fn switch_list(
     }))
 }
 
-pub(super) fn fetch_error(error: FetchError) -> &'static str {
+/// The phones receive this text, never the variant. So a new kind of error
+/// cannot break an app, and one with a line number can say so here.
+pub(super) fn fetch_error(error: FetchError) -> String {
     match error {
         FetchError::Offline => "Couldn’t download the list. Check your connection and try again.",
         FetchError::Address => "This address can’t be used for a list.",
@@ -75,7 +77,13 @@ pub(super) fn fetch_error(error: FetchError) -> &'static str {
         FetchError::Shrunk => {
             "This list lost more than half its rules, so the previous copy stays in use."
         }
+        #[allow(
+            unreachable_patterns,
+            reason = "the list manager can gain an error first"
+        )]
+        _ => "This list couldn’t be updated, so the previous copy stays in use.",
     }
+    .into()
 }
 
 /// A list store and what it was last asked to hold. Two sessions of one
@@ -251,7 +259,7 @@ impl Session {
                 row.rules = status.rules;
                 row.updated = status.updated;
                 row.updating = status.updating;
-                row.error = status.error.map(|error| fetch_error(error).into());
+                row.error = status.error.map(fetch_error);
             }
         }
         rows

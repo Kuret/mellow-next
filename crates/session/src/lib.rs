@@ -218,7 +218,7 @@ pub enum LabError {
     #[error("This list is no longer available.")]
     FilterList,
     #[error("{0}")]
-    ListPreview(&'static str),
+    ListPreview(String),
 }
 
 #[derive(uniffi::Record)]
