@@ -46,7 +46,6 @@ fn query(url: &str, kind: Kind) -> Query<'_> {
 }
 
 #[test]
-#[ignore = "WP1 step B"]
 fn a_list_cannot_supply_code() {
     for trust in [Trust::Standard, Trust::Trusted] {
         let text = r#"||ad.test^
@@ -71,7 +70,6 @@ shop.example.test##.ad{background:url(javascript:LIST_CODE)}
 }
 
 #[test]
-#[ignore = "WP1 step B"]
 fn only_trusted_sources_get_privileged_scriptlets() {
     let text = "||ad.test^\nshop.example.test##+js(trusted-set-cookie, optin, yes)";
     assert_eq!(inspect(text, Trust::Standard).needs_trust, 1);
@@ -84,7 +82,7 @@ fn only_trusted_sources_get_privileged_scriptlets() {
             Overlay::default(),
         );
         assert_eq!(
-            p.document(TOP, TOP).scriptlets.is_empty(),
+            p.document(TOP, TOP).isolated_scriptlets.is_empty(),
             trust == Trust::Standard
         );
     }
@@ -186,7 +184,6 @@ fn site_then_stop_then_owner_then_removeparam_exceptions() {
 }
 
 #[test]
-#[ignore = "WP1 step B"]
 fn self_check_requires_working_network_and_cosmetic_engines() {
     let p = policy(
         &[list("||ad.test^\nshop.example.test##.ad")],
@@ -289,4 +286,74 @@ fn compiler_rejects_excessive_input_before_building_an_engine() {
         compile(GECKO, &[list(&too_many)]),
         Err(CompileError::TooManyRules(_))
     ));
+}
+
+#[test]
+fn the_two_script_worlds_run_safe_self_independently() {
+    let rules =
+        "shop.example.test##+js(set, fixture, true)\nshop.example.test##+js(set-cookie, ad, 1)";
+    let p = policy(&[list(rules)], Overlay::default());
+    let scripts = page_scripts(TOP, &p.document(TOP, TOP));
+    assert!(scripts.main.contains("function setConstant("));
+    assert!(!scripts.main.contains("function setCookie("));
+    assert!(scripts.isolated.contains("function setCookie("));
+    assert!(!scripts.isolated.contains("function setConstant("));
+    let code = format!(
+        r#"
+        const assert=require('node:assert/strict');
+        globalThis.self=globalThis;
+        globalThis.window=globalThis;
+        globalThis.XMLHttpRequest=class {{ open(){{}} send(){{}} }};
+        globalThis.document={{cookie:"",currentScript:null,readyState:"complete"}};
+        globalThis.location=new URL("https://else.test/");
+        {}
+        {}
+        assert.equal(document.cookie,"");
+        assert.equal(self.fixture,undefined);
+        globalThis.location=new URL("{TOP}#hash");
+        {}
+        {}
+        assert.equal(self.fixture,true);
+        assert.match(document.cookie,/^ad=1/);
+        assert.equal(self.scriptletGlobals,undefined);
+    "#,
+        scripts.main, scripts.isolated, scripts.main, scripts.isolated
+    );
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let mut child = Command::new("node").stdin(Stdio::piped()).spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(code.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn redirect_resources_must_be_named_public_replacements() {
+    for name in [
+        "noop.js",
+        "google-ima-dai.js",
+        "click2load.html",
+        "set-constant.js",
+    ] {
+        let rule = format!("||ad.test^$redirect={name}");
+        let p = policy(
+            &[Source {
+                trust: Trust::Trusted,
+                ..list(&rule)
+            }],
+            Overlay::default(),
+        );
+        let verdict = p.check(&query(AD, Kind::Script));
+        if name == "noop.js" {
+            assert!(matches!(verdict,Verdict::Replace{mime,..} if mime=="application/javascript"));
+        } else {
+            assert_eq!(verdict, Verdict::Block, "{name}");
+        }
+    }
 }

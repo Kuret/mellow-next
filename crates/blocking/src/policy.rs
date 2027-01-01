@@ -1,11 +1,13 @@
 //! The policy API never reads files or fetches URLs. Callers must keep the
 //! previous policy until its replacement opens and passes the self-check.
 mod conditions;
+mod document;
 mod files;
 mod input;
 mod library;
 mod network;
 pub use conditions::preprocess;
+pub use document::page_scripts;
 pub use files::{Base, compile};
 pub use input::inspect;
 pub use library::Library;
@@ -167,7 +169,10 @@ pub struct Document {
     pub css: String,
     /// JSON for the shipped procedural runner.
     pub procedural: Vec<String>,
+    /// Scriptlets for the main world only. Use page_scripts for injection.
     pub scriptlets: String,
+    /// Isolated-world scriptlets and their private dependencies.
+    pub isolated_scriptlets: String,
     /// Ask `selectors` about class names and ids.
     pub generic: bool,
     pub csp: Option<String>,
@@ -188,27 +193,4 @@ pub struct Policy {
     enabled: bool,
     exact: BTreeMap<String, bool>,
     domains: BTreeMap<String, bool>,
-}
-
-impl Policy {
-    /// Only emit safe cosmetic rules and pinned scriptlets allowed by source trust.
-    pub fn document(&self, url: &str, top: &str) -> Document {
-        let _ = (url, top);
-        Document::default()
-    }
-
-    /// Resolve generic selectors for observed names, respecting document exceptions.
-    pub fn selectors(&self, document: &Document, classes: &[&str], ids: &[&str]) -> Vec<String> {
-        let _ = (document, classes, ids);
-        Vec::new()
-    }
-}
-
-/// The scripts check the address again before they do anything.
-pub fn page_scripts(url: &str, document: &Document) -> PageScripts {
-    let _ = (url, document);
-    PageScripts {
-        main: String::new(),
-        isolated: String::new(),
-    }
 }
