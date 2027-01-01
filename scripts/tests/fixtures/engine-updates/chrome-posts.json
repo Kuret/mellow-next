@@ -1,0 +1,106 @@
+{
+ "feed": {
+  "entry": [
+   {
+    "published": {
+     "$t": "2026-12-17T11:38:19.438-08:00"
+    },
+    "title": {
+     "type": "text",
+     "$t": "Stable Channel Update for Desktop"
+    },
+    "link": [
+     {
+      "rel": "alternate",
+      "type": "text/html",
+      "href": "https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01147941507.html",
+      "title": "Stable Channel Update for Desktop"
+     }
+    ],
+    "content": {
+     "$t": "<p>The Stable channel has been updated to 159.0.8154.112/.113 for Windows and Mac and 159.0.8154.112 to Linux which will roll out over the coming </p>\n<p>This update includes 16 security fixes.</p>\n<p>Critical CVE-2026-155242</p>"
+    }
+   },
+   {
+    "published": {
+     "$t": "2026-12-15T13:49:52.454-08:00"
+    },
+    "title": {
+     "type": "text",
+     "$t": "Stable Channel Update for Desktop"
+    },
+    "link": [
+     {
+      "rel": "alternate",
+      "type": "text/html",
+      "href": "https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_0515809033.html",
+      "title": "Stable Channel Update for Desktop"
+     }
+    ],
+    "content": {
+     "$t": "<p>The Stable channel has been updated to 159.0.8154.107/.108 for Windows and Mac and 159.0.8154.107 to Linux which will roll out over the coming </p>\n<p>This update includes 236 security fixes.</p>\n<p>Critical CVE-2026-153134</p>\n<p>Critical CVE-2026-153207</p>\n<p>Critical CVE-2026-153241</p>\n<p>Critical CVE-2026-153227</p>\n<p>Critical CVE-2026-153324</p>\n<p>Critical CVE-2026-153226</p>\n<p>Critical CVE-2026-153268</p>\n<p>Critical CVE-2026-153270</p>\n<p>Critical CVE-2026-153124</p>\n<p>Critical CVE-2026-153315</p>\n<p>Critical CVE-2026-153260</p>\n<p>Critical CVE-2026-153100</p>\n<p>Critical CVE-2026-153102</p>\n<p>Critical CVE-2026-153115</p>\n<p>Critical CVE-2026-153117</p>\n<p>Critical CVE-2026-153119</p>\n<p>Critical CVE-2026-153280</p>\n<p>Critical CVE-2026-153281</p>\n<p>Critical CVE-2026-153284</p>\n<p>Critical CVE-2026-153285</p>\n<p>Critical CVE-2026-153299</p>\n<p>Critical CVE-2026-153172</p>"
+    }
+   },
+   {
+    "published": {
+     "$t": "2026-12-08T12:08:25.807-08:00"
+    },
+    "title": {
+     "type": "text",
+     "$t": "Stable Channel Update for Desktop"
+    },
+    "link": [
+     {
+      "rel": "alternate",
+      "type": "text/html",
+      "href": "https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop_01009249016.html",
+      "title": "Stable Channel Update for Desktop"
+     }
+    ],
+    "content": {
+     "$t": "<p>The Chrome team is delighted to announce the promotion of Chrome 159 to the stable channel for Windows, Mac and Linux. This will roll out over the coming days/weeks. Chrome 159.0.8154.58 (Linux) 159.0.8154.58/.59 Windows/Mac contains a number of fixes and improvements -- a li</p>\n<p>This update includes 273 security fixes.</p>\n<p>Critical CVE-2026-147933</p>\n<p>Critical CVE-2026-148045</p>\n<p>Critical CVE-2026-147989</p>\n<p>Critical CVE-2026-147913</p>\n<p>Critical CVE-2026-147937</p>\n<p>Critical CVE-2026-147970</p>"
+    }
+   },
+   {
+    "published": {
+     "$t": "2026-12-01T12:13:50.179-08:00"
+    },
+    "title": {
+     "type": "text",
+     "$t": "Stable Channel Update for Desktop"
+    },
+    "link": [
+     {
+      "rel": "alternate",
+      "type": "text/html",
+      "href": "https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop.html",
+      "title": "Stable Channel Update for Desktop"
+     }
+    ],
+    "content": {
+     "$t": "<p>The Stable channel has been updated to 158.0.8127.107/.108 for Windows and Mac and 158.0.8127.107 to Linux which will roll out over the coming </p>\n<p>This update includes 229 security fixes.</p>\n<p>Critical CVE-2026-141751</p>\n<p>Critical CVE-2026-141729</p>\n<p>Critical CVE-2026-141885</p>\n<p>Critical CVE-2026-141809</p>\n<p>Critical CVE-2026-141857</p>\n<p>Critical CVE-2026-141692</p>\n<p>Critical CVE-2026-141691</p>\n<p>Critical CVE-2026-141690</p>\n<p>Critical CVE-2026-141887</p>\n<p>Critical CVE-2026-141687</p>\n<p>Critical CVE-2026-141877</p>\n<p>Critical CVE-2026-141728</p>\n<p>Critical CVE-2026-141840</p>\n<p>Critical CVE-2026-141839</p>\n<p>Critical CVE-2026-141683</p>\n<p>Critical CVE-2026-141847</p>\n<p>Critical CVE-2026-141896</p>\n<p>Critical CVE-2026-141903</p>\n<p>Critical CVE-2026-141764</p>\n<p>Critical CVE-2026-141711</p>\n<p>Critical CVE-2026-141722</p>"
+    }
+   },
+   {
+    "published": {
+     "$t": "2026-11-09T12:52:57.820-08:00"
+    },
+    "title": {
+     "type": "text",
+     "$t": "Stable Channel Update for Desktop"
+    },
+    "link": [
+     {
+      "rel": "alternate",
+      "type": "text/html",
+      "href": "https://chromereleases.googleblog.com/2026/11/stable-channel-update-for-desktop_018223192.html",
+      "title": "Stable Channel Update for Desktop"
+     }
+    ],
+    "content": {
+     "$t": "<p>The Stable channel has been updated to 157.0.8103.50/.51 for Windows and Mac and 157.0.8103.50 to Linux which will roll out over the coming da</p>\n<p>This update includes 9 security fixes.</p>\n<p>Google is aware that an exploit for CVE-2026-125350 exists in the wild.</p>"
+    }
+   }
+  ]
+ }
+}

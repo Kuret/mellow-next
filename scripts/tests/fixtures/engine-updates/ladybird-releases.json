@@ -1,0 +1,175 @@
+{
+ "format": 1,
+ "releases": [
+  {
+   "version": "2026.53.1",
+   "downloads": [
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "macOS"
+    },
+    {
+     "platform": "source"
+    },
+    {
+     "platform": "Windows"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    }
+   ]
+  },
+  {
+   "version": "2026.53.0",
+   "downloads": [
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "macOS"
+    },
+    {
+     "platform": "source"
+    },
+    {
+     "platform": "Windows"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    }
+   ]
+  },
+  {
+   "version": "2026.52.1",
+   "downloads": [
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "macOS"
+    },
+    {
+     "platform": "source"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    }
+   ]
+  },
+  {
+   "version": "2026.52.0",
+   "downloads": [
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "macOS"
+    },
+    {
+     "platform": "source"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    },
+    {
+     "platform": "Linux"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,32 @@
+[
+ {
+  "ghsa_id": "GHSA-gq89-fr95-ggqc",
+  "severity": "medium",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "1.78.0"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-fmr5-x4fm-vhgp",
+  "severity": "high",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": ""
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-cmqw-9r2w-6wv2",
+  "severity": "high",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "1.75.4"
+   }
+  ]
+ }
+]

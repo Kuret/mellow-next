@@ -1,0 +1,28 @@
+{
+ "releases": [
+  {
+   "version": "159.0.8154.107",
+   "fraction": 0.995
+  },
+  {
+   "version": "159.0.8154.58",
+   "fraction": 0
+  },
+  {
+   "version": "159.0.8154.108",
+   "fraction": 0.0025
+  },
+  {
+   "version": "160.0.8195.60",
+   "fraction": 0.0025
+  },
+  {
+   "version": "159.0.8154.59",
+   "fraction": 0
+  },
+  {
+   "version": "160.0.8195.35",
+   "fraction": 0
+  }
+ ]
+}

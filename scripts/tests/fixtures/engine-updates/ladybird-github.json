@@ -1,0 +1,37 @@
+[
+ {
+  "tag_name": "2026.53.1",
+  "draft": false,
+  "prerelease": false,
+  "body": "## Security\n## Stability\n## Websites and downloads\n## User interface",
+  "assets": []
+ },
+ {
+  "tag_name": "2026.53.0",
+  "draft": false,
+  "prerelease": false,
+  "body": "## New features\n## Extensions\n## Web compatibility\n## Performance\n## User interface\n## Stability\n## Security",
+  "assets": []
+ },
+ {
+  "tag_name": "2026.52.1",
+  "draft": false,
+  "prerelease": false,
+  "body": "## Security and privacy\n## Stability\n## Web compatibility\n## User interface and performance",
+  "assets": []
+ },
+ {
+  "tag_name": "2026.52.0",
+  "draft": false,
+  "prerelease": false,
+  "body": "## Extensions\n## User interface\n## Web compatibility\n## Performance\n## Stability\n## Linux and macOS\n## Security and privacy",
+  "assets": []
+ },
+ {
+  "tag_name": "2026.51.2",
+  "draft": false,
+  "prerelease": false,
+  "body": "## Security\n## Extensions\n## Browsing",
+  "assets": []
+ }
+]

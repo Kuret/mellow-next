@@ -1,0 +1,138 @@
+[
+ {
+  "tag_name": "1.78.3b5",
+  "draft": false,
+  "prerelease": true,
+  "body": "#### How to Install the Developer Build:",
+  "assets": [
+   {
+    "name": "uBlock0_1.78.3b5.chromium.crx"
+   },
+   {
+    "name": "uBlock0_1.78.3b5.chromium.zip"
+   },
+   {
+    "name": "uBlock0_1.78.3b5.firefox.signed.xpi"
+   }
+  ]
+ },
+ {
+  "tag_name": "1.78.3b3",
+  "draft": false,
+  "prerelease": true,
+  "body": "#### How to Install the Developer Build:",
+  "assets": [
+   {
+    "name": "uBlock0_1.78.3b3.chromium.crx"
+   },
+   {
+    "name": "uBlock0_1.78.3b3.chromium.zip"
+   },
+   {
+    "name": "uBlock0_1.78.3b3.firefox.signed.xpi"
+   }
+  ]
+ },
+ {
+  "tag_name": "1.78.3b2",
+  "draft": false,
+  "prerelease": true,
+  "body": "#### How to Install the Developer Build:",
+  "assets": [
+   {
+    "name": "uBlock0_1.78.3b2.chromium.crx"
+   },
+   {
+    "name": "uBlock0_1.78.3b2.chromium.zip"
+   },
+   {
+    "name": "uBlock0_1.78.3b2.firefox.signed.xpi"
+   }
+  ]
+ },
+ {
+  "tag_name": "1.78.3b1",
+  "draft": false,
+  "prerelease": true,
+  "body": "#### How to Install the Developer Build:",
+  "assets": [
+   {
+    "name": "uBlock0_1.78.3b1.chromium.crx"
+   },
+   {
+    "name": "uBlock0_1.78.3b1.chromium.zip"
+   },
+   {
+    "name": "uBlock0_1.78.3b1.firefox.signed.xpi"
+   }
+  ]
+ },
+ {
+  "tag_name": "1.78.2",
+  "draft": false,
+  "prerelease": false,
+  "body": "",
+  "assets": [
+   {
+    "name": "uBlock0_1.78.2.chromium.crx"
+   },
+   {
+    "name": "uBlock0_1.78.2.chromium.zip"
+   },
+   {
+    "name": "uBlock0_1.78.2.firefox.signed.xpi"
+   }
+  ]
+ },
+ {
+  "tag_name": "1.78.0",
+  "draft": false,
+  "prerelease": false,
+  "body": "#### How to Install the Developer Build:",
+  "assets": [
+   {
+    "name": "uBlock0_1.78.0.chromium.crx"
+   },
+   {
+    "name": "uBlock0_1.78.0.chromium.zip"
+   },
+   {
+    "name": "uBlock0_1.78.0.firefox.signed.xpi"
+   }
+  ]
+ },
+ {
+  "tag_name": "1.77.4",
+  "draft": false,
+  "prerelease": false,
+  "body": "",
+  "assets": [
+   {
+    "name": "uBlock0_1.77.4.chromium.crx"
+   },
+   {
+    "name": "uBlock0_1.77.4.chromium.zip"
+   },
+   {
+    "name": "uBlock0_1.77.4.firefox.signed.xpi"
+   }
+  ]
+ },
+ {
+  "tag_name": "1.77.2",
+  "draft": false,
+  "prerelease": false,
+  "body": "",
+  "assets": [
+   {
+    "name": "uBlock0_1.77.2.chromium.crx"
+   },
+   {
+    "name": "uBlock0_1.77.2.chromium.zip"
+   },
+   {
+    "name": "uBlock0_1.77.2.firefox.signed.xpi"
+   }
+  ]
+ }
+]

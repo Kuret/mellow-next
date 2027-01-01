@@ -1,0 +1,122 @@
+[
+ {
+  "ghsa_id": "GHSA-xqmg-2vfm-qfxr",
+  "severity": "medium",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.52.1"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-6x2w-743m-36xr",
+  "severity": "medium",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.52.1"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-w6fq-2gf9-jp37",
+  "severity": "medium",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.52.1"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-rjx3-x487-9928",
+  "severity": "low",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.52.1"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-8q37-89x9-7q2v",
+  "severity": "medium",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.52.1"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-799w-3xrx-xg9p",
+  "severity": "medium",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.52.1"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-98qq-mvmh-f56c",
+  "severity": "high",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.52.0"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-m3w3-3cc2-6gg5",
+  "severity": "high",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.50.2"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-3cxg-fjc3-v7m4",
+  "severity": "high",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.51.2"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-82mv-mwp5-g4pv",
+  "severity": "high",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.50.1"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-x8hr-3c4v-mqpq",
+  "severity": "medium",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.50.2"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-q56x-hg9h-fw3q",
+  "severity": "medium",
+  "description": "",
+  "vulnerabilities": [
+   {
+    "patched_versions": "2026.50.1"
+   }
+  ]
+ }
+]
