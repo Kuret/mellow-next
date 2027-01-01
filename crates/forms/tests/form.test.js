@@ -1076,3 +1076,25 @@ test("the button follows the focused field without forwarding its value or consu
   time.api.stop();
   assert.equal(pass.reads, 0);
 });
+
+test("the field button follows focus after mutation observation has stopped", () => {
+  const pass = password(), { doc } = action(pass);
+  const time = clock(doc), reports = [], boxes = [];
+  const watch = () => time.api.watch(r => reports.push(r), b => boxes.push(b));
+  watch();
+  for (let i = 0; i < 10; i++) {
+    doc.active = i % 2 ? pass : null;
+    time.listeners.get(i % 2 ? "focusin" : "focusout")();
+    time.advance(300);
+  }
+  assert.equal(time.observed.size, 0);
+  assert.equal(reports.length, 11);
+  watch();
+  pass.rect.top = 60;
+  time.listeners.get("scroll")();
+  time.advance(300);
+  assert.equal(boxes.at(-1).y, 60);
+  assert.equal(time.observed.size, 0);
+  time.api.stop();
+  assert.equal(pass.reads + time.listeners.size + time.timers.size, 0);
+});

@@ -637,9 +637,11 @@ function mellowForms(doc) {
       lastBox = key;
       fieldCallback(box);
     }
-    // Past the budget a new watch answers once, like scan(), and observes
-    // nothing. Otherwise a long sign-in in one document ends without a field.
-    if (reports >= 8) {
+    // Stop scanning arbitrary page mutations at the budget. The focused
+    // button still needs bounded focus and viewport updates in a long-lived
+    // document. A plain chooser watch gets a single fresh scan.
+    const tracking = typeof fieldCallback === "function";
+    if (reports >= 8 && !tracking) {
       const current = snapshot();
       callback(current.report);
       position(current);
@@ -648,7 +650,7 @@ function mellowForms(doc) {
     let timer, sent, closed = false;
     const events = ["focusin", "focusout", "visibilitychange", "resize", "scroll"];
     const observer = new view.MutationObserver(schedule);
-    const resize = typeof fieldCallback === "function" && view.ResizeObserver
+    const resize = tracking && view.ResizeObserver
       ? new view.ResizeObserver(schedule) : null;
     let observed;
     function close() {
@@ -687,7 +689,7 @@ function mellowForms(doc) {
         }
       }
       observer.disconnect();
-      for (const root of roots) observer.observe(root, {
+      if (reports < 8) for (const root of roots) observer.observe(root, {
         subtree: true, childList: true, characterData: true,
         attributeFilter: [
           "action", "formaction", "form", "type", "autocomplete", "disabled", "readonly",
@@ -698,7 +700,10 @@ function mellowForms(doc) {
       });
       if (sent !== report.revision) {
         sent = report.revision;
-        if (++reports === 8) close();
+        if (reports < 8 && ++reports === 8) {
+          if (tracking) observer.disconnect();
+          else close();
+        }
         callback(report);
       }
       position(current);
