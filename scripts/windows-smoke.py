@@ -187,7 +187,7 @@ def run(
             skipped += SAVED_PROFILE_TESTS
         shutil.copyfile(executable, folder / "test.exe")
         filters = [pattern]
-        if stock_ubo or ubo:
+        if stock_ubo or ubo or starts is not None and chromium == "cef-ubo":
             env["MELLOW_CEF_UBO"] = r"C:\Mellow\cef-ubo\mellowcef.exe"
         if stock_ubo:
             stage_blocker_test(folder, *stock_ubo)

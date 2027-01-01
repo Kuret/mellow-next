@@ -1,6 +1,6 @@
 //! Record the last working stage on intermittent cold starts. Each sample
 //! gets a separate helper process, including any sample after a timeout.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use mellow_host::{Host, OpeningStatus, SiteData, Size, WebEvent};
 use mellow_probe::Probe;
 use std::{
@@ -141,10 +141,10 @@ async fn attempt(
 #[ignore = "requires a packaged Chromium helper"]
 async fn chromium_starts() -> Result<()> {
     starts("Chromium", |profile, url, size| {
-        let path = env::var("MELLOW_CEF_OSR")?.into();
+        let chromium = mellow_host::chromium().context("Chromium missing")?;
         match profile {
-            Some(data) => data.chromium(path, url, size, true),
-            None => mellow_host::browse(path, url, size, true),
+            Some(data) => data.open_chromium(&chromium, url, size),
+            None => mellow_host::compare_chromium(url, size, false),
         }
     })
     .await
