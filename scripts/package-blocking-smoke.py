@@ -7,6 +7,7 @@ Linux package, or pass --windows with a ZIP to run that one under Wine.
 """
 
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -75,6 +76,20 @@ def check(server, page, engine, color):
     print(f"{engine} blocked both trackers with the lists in the package.", flush=True)
 
 
+def gecko_log(package, destination):
+    # The release helper discards stdout. Only change the disposable copy.
+    (package / "gecko/defaults/pref/package-check.js").write_text(
+        'pref("browser.dom.window.dump.enabled", true);\n'
+        f'pref("browser.dom.window.dump.file", {json.dumps(str(destination))});\n'
+    )
+
+
+def diagnostics(server, log):
+    print("Requests:", dict(server.seen), flush=True)
+    text = log.read_text(errors="replace") if log.exists() else "No output."
+    print("Gecko's log:", text[-20000:], sep="\n", flush=True)
+
+
 def linux(root):
     import runpy
 
@@ -99,11 +114,24 @@ def linux(root):
 
             return browser, color
 
-        browser, color = launch(BIN, "package")
+        package = root / "with-lists"
+        package.mkdir()
+        for name in ("mellow-desktop", "Mellow-Next"):
+            shutil.copy2(BIN / name, package)
+        for name in ("cef", "blocking"):
+            (package / name).symlink_to(BIN / name)
+        shutil.copytree(BIN / "gecko", package / "gecko")
+        log = root / "gecko.log"
+        gecko_log(package, log)
+        browser, color = launch(package, "package")
         for number, engine in enumerate(("Chromium", "Gecko")):
             default_engine(bool(number))
             key("t", value=f"{base}/{engine}")
-            check(server, "/" + engine, engine, color)
+            try:
+                check(server, "/" + engine, engine, color)
+            except Exception:
+                diagnostics(server, log)
+                raise
         key("q")
         assert browser.wait(timeout=15) == 0
 
@@ -139,14 +167,9 @@ def windows(archive, root):
         start_x(root, start, None, 1440, 918)
         with ui["prepare"](None, archive, root, 1) as env:
             env.update(MELLOW_ACCELERATED="")
-            # The release helper discards Gecko's output. Let this unpacked
-            # copy write it to a file.
             drive = Path(env["WINEPREFIX"]) / "drive_c"
             log = drive / "gecko.log"
-            (drive / "Mellow/gecko/defaults/pref/package-check.js").write_text(
-                'pref("browser.dom.window.dump.enabled", true);\n'
-                'pref("browser.dom.window.dump.file", "C:\\\\gecko.log");\n'
-            )
+            gecko_log(drive / "Mellow", r"C:\gecko.log")
             browser, closed = ui["browser_process"](start, env, ["--data", r"C:\Check"], "package")
 
             def alive():
@@ -176,9 +199,8 @@ def windows(archive, root):
             try:
                 check(server, "/Chromium", "Gecko", color)
             except Exception:
-                print("Requests:", dict(server.seen), "Color:", color())
-                text = log.read_text(errors="replace") if log.exists() else "No output."
-                print("Gecko's log:", text[-20000:], sep="\n", flush=True)
+                diagnostics(server, log)
+                print("Color:", color())
                 raise
             press("alt+F4")
             closed(20)
