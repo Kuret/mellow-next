@@ -154,7 +154,9 @@ fn a_page_that_hangs_still_gets_its_own_input_once() {
     lab.act(Action::Release);
     lab.act(typed(4));
     assert!(lab.got(0).is_empty());
-    lab.wait(900);
+    lab.wait(1900);
+    assert!(lab.got(0).is_empty());
+    lab.wait(2400);
     assert_eq!(lab.got(0), [Action::Press, Action::Release, typed(4)]);
     lab.wait(900);
     assert!(lab.got(0).is_empty() && lab.got(1).is_empty());
@@ -655,4 +657,59 @@ fn late_and_foreign_answers_change_nothing() {
         },
     };
     assert_eq!(size.hit(), Err(Reason::Layout));
+}
+
+#[test]
+fn keys_still_waiting_when_a_pane_joins_the_next_page_are_dropped() {
+    use std::cell::Cell;
+    thread_local!(static SLOW: Cell<bool> = const { Cell::new(true) });
+    let mut lab = Lab::new(2, |pane, probe| {
+        if pane == 1 && SLOW.get() {
+            return None;
+        }
+        same(pane, probe)
+    });
+    for ticket in 1..=3 {
+        lab.act(typed(ticket));
+    }
+    // The leader submitted its search. The other pane was sent there.
+    lab.replay.invalidate(0, Reason::Page);
+    lab.replay.place(0, here(1, 2));
+    lab.replay.invalidate(1, Reason::Page);
+    lab.replay.place(1, here(1, 2));
+    SLOW.set(false);
+    lab.wait(3000);
+    assert!(lab.got(1).is_empty());
+    lab.act(typed(4));
+    assert_eq!(lab.got(1), [typed(4)]);
+}
+
+#[test]
+fn a_key_is_looked_up_once_and_comes_up_where_it_went_down() {
+    use std::cell::Cell;
+    thread_local!(static ASKED: Cell<u32> = const { Cell::new(0) });
+    let mut lab = Lab::new(2, |pane, probe| {
+        ASKED.set(ASKED.get() + 1);
+        same(pane, probe)
+    });
+    let up = |ticket| {
+        Action::Typed(Typed {
+            ticket,
+            submits: false,
+            presses: false,
+            down: false,
+            local: false,
+        })
+    };
+    lab.act(typed(1));
+    lab.act(up(2));
+    assert_eq!(ASKED.get(), 2);
+    assert_eq!(lab.got(0), [typed(1), up(2)]);
+    assert_eq!(lab.got(1), [typed(1), up(2)]);
+    // A key that went down before a click is asked about again.
+    lab.act(typed(3));
+    lab.act(Action::Press);
+    lab.act(Action::Release);
+    lab.act(up(4));
+    assert_eq!(lab.got(1).last(), Some(&up(4)));
 }

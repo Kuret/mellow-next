@@ -7,9 +7,10 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 const LIMIT: usize = 8;
-/// The leading page names a control before it gets the click. Past this
+/// The leading page names a control before it gets the click. A page that
+/// is too busy to answer couldn't handle the click any sooner. Past this
 /// point the click goes to the leader alone.
-const LEADER_MS: u64 = 350;
+const LEADER_MS: u64 = 2000;
 const FOLLOWER_MS: u64 = 2500;
 /// An action can wait for a follower that is still loading.
 const PAGE_MS: u64 = 8000;
@@ -308,6 +309,8 @@ struct Lane {
     owed: Vec<(Place, Press)>,
     wheel: Option<Point>,
     lost_field: bool,
+    /// This pane got the last key that went down.
+    typing: bool,
     missed: Option<Reason>,
 }
 
@@ -367,6 +370,8 @@ pub struct Replay {
     lanes: Vec<Lane>,
     mark: Option<(u32, Point)>,
     kept: Option<Reason>,
+    /// Where the last key went down, until the next question.
+    key: Option<Arc<Found>>,
     sampled: bool,
 }
 
@@ -400,6 +405,7 @@ impl Replay {
                 .collect(),
             mark: None,
             kept: None,
+            key: None,
             sampled: false,
         })
     }
@@ -503,6 +509,7 @@ impl Replay {
         self.choosing = None;
         self.mark = None;
         self.kept = None;
+        self.key = None;
         self.sampled = false;
     }
 
@@ -522,6 +529,7 @@ impl Replay {
             lane.queue.retain(|work| work.job.lasting());
             lane.wheel = None;
             lane.lost_field = false;
+            lane.typing = false;
             if reason == Reason::Page {
                 lane.grip = None;
                 lane.missed = None;
@@ -533,6 +541,7 @@ impl Replay {
         self.mark = None;
         self.hover = None;
         self.scroll = None;
+        self.key = None;
         let mut out = Vec::new();
         let pending = self
             .asking
@@ -940,7 +949,14 @@ impl Replay {
                     out.push(self.deliver(self.leader, *gesture));
                     return;
                 }
-                Action::Typed(_) | Action::Navigation(_) => (Purpose::Keyboard, gesture.at),
+                Action::Typed(_) | Action::Navigation(_) => {
+                    if released(gesture.action)
+                        && let Some(found) = self.key.take()
+                    {
+                        return self.typed(now, *gesture, found, out);
+                    }
+                    (Purpose::Keyboard, gesture.at)
+                }
             },
             Task::Pan { at, horizontal, .. } => (
                 if *horizontal {
@@ -1067,6 +1083,7 @@ impl Replay {
         self.presses = self.presses.wrapping_add(1);
         let number = self.presses;
         out.push(self.deliver(self.leader, gesture));
+        self.key = None;
         self.hover = None;
         self.scroll = None;
         self.held = Some(Held {
@@ -1349,6 +1366,7 @@ impl Replay {
             return;
         }
         out.push(self.deliver(self.leader, gesture));
+        self.key = down.then(|| found.clone());
         if target.is(Target::SECRET) {
             self.kept = Some(Reason::Sensitive);
             return;
@@ -1433,8 +1451,7 @@ impl Replay {
             if passed && !matches!(work.job, Job::Align { .. }) {
                 let consent = matches!(&work.job, Job::Press(press)
                     if press.found.sample.target.is(Target::CONSENT));
-                let typing = matches!(work.job, Job::Type { .. });
-                if !consent && !typing {
+                if !consent {
                     if matches!(work.job, Job::Release(_)) {
                         lane.grip = None;
                     }
@@ -1501,6 +1518,12 @@ impl Replay {
                             action: Action::Wheel { dx, dy },
                         },
                     ));
+                }
+                // The key is already down in the right field. Letting it go
+                // needs no second look.
+                Job::Type { gesture, .. } if lane.typing && released(gesture.action) => {
+                    lane.typing = false;
+                    out.push(self.deliver(pane, gesture));
                 }
                 _ => self.ask(now, pane, work, out),
             }
@@ -1639,9 +1662,11 @@ impl Replay {
             } => {
                 let (want, have) = (want.sample.target.state, found.sample.target.state);
                 let toggles = matches!(gesture.action, Action::Typed(typed) if typed.presses);
-                if !(toggles && want != [0; 2] && have != [0; 2] && want != have) {
+                let idle = toggles && want != [0; 2] && have != [0; 2] && want != have;
+                if !idle {
                     out.push(self.deliver(pane, Gesture { at, ..*gesture }));
                 }
+                self.lanes[pane].typing = !idle && !released(gesture.action);
                 self.lanes[pane].lost_field = false;
                 self.joined(pane);
             }
@@ -1727,6 +1752,7 @@ impl Replay {
                 }
             }
             Job::Type { .. } => {
+                lane.typing = false;
                 let wait = if lane.lost_field || reason == Reason::Sensitive {
                     0
                 } else {
@@ -1764,6 +1790,10 @@ impl Replay {
             | Job::Release(_) => {}
         }
     }
+}
+
+fn released(action: Action) -> bool {
+    matches!(action, Action::Typed(typed) if !typed.down)
 }
 
 fn path(hops: &[Hop]) -> Vec<FrameRef> {
