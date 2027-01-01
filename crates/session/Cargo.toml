@@ -25,6 +25,7 @@ mellow-version.workspace = true
 mellow-wire.workspace = true
 mellow-zen.workspace = true
 png = "0.18"
+psl = "2"
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true

@@ -13,7 +13,7 @@ pub(super) fn scan(dir: &Path) {
     scan_for(dir, &[PASSWORD, NAME, LINK, "private-window.test"]);
 }
 
-fn scan_for(dir: &Path, markers: &[&str]) {
+pub(crate) fn scan_for(dir: &Path, markers: &[&str]) {
     for entry in fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
         let path = entry.path();
@@ -125,12 +125,12 @@ fn protected_history_and_live_tabs_stay_sealed_in_a_managed_profile() {
     check(&unlock(&root, &id).unwrap());
 }
 
-pub(super) fn new_space(root: &Session) -> Arc<Session> {
+pub(crate) fn new_space(root: &Session) -> Arc<Session> {
     root.create_protected(root.begin_protected().unwrap(), PASSWORD.into())
         .unwrap()
 }
 
-pub(super) fn unlock(root: &Session, id: &str) -> Result<Arc<Session>, LabError> {
+pub(crate) fn unlock(root: &Session, id: &str) -> Result<Arc<Session>, LabError> {
     root.open_protected(root.begin_protected().unwrap(), id.into(), PASSWORD.into())
 }
 

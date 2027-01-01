@@ -226,7 +226,10 @@ impl Session {
         *copy = None;
         let mut index = self.sidebar_index.lock().unwrap_or_else(|e| e.into_inner());
         *index = Default::default();
-        self.client.lock().map_err(|_| LabError::Save)
+        let locked = self.client.lock();
+        // After the lock: whoever fills these again checks it first.
+        self.forget_filters();
+        locked.map_err(|_| LabError::Save)
     }
 
     // Opening a remote Space for the first time starts a replay. Capturing

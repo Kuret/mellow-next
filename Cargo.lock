@@ -4404,6 +4404,7 @@ dependencies = [
  "mellow-zen",
  "oo7",
  "png",
+ "psl",
  "qrcode",
  "rusqlite",
  "security-framework",

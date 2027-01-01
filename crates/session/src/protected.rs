@@ -7,7 +7,7 @@ mod transfer;
 pub use isolated::{SpaceChoice, SpaceKind};
 pub use transfer::AddressMove;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 use crate::{Binding, Client, Files, Key, LabError, Profile, Session, Stream, private_directory};
 use idle::Grant;
 use mellow_model::{Command, HOME, Id, ProtectedSpace};
@@ -41,6 +41,8 @@ pub(crate) struct Directory {
     // it. Never retain protected titles or outlive the main vault.
     isolated_labels: BTreeMap<Id, String>,
     pending: Option<Id>,
+    /// One list store per data folder, shared with the child Spaces.
+    pub(crate) lists: Option<Arc<mellow_filters::Manager>>,
 }
 
 impl Directory {

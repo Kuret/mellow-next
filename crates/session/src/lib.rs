@@ -194,8 +194,26 @@ pub enum LabError {
     RecoveryClosed,
     #[error("The name changed. Review the current name and try again.")]
     NameChanged,
-    #[error("Filter settings are not implemented yet.")]
-    FiltersNotImplemented,
+    #[error("The blocker couldn’t load its rules.")]
+    Filters,
+    #[error("Change this setting outside this Space. It applies to every Space.")]
+    FilterScope,
+    #[error("Your rules are longer than 48 KB. Remove some lines and save again.")]
+    RulesTooLong,
+    #[error("There are too many rules and site exceptions. Remove some of them first.")]
+    FiltersTooLarge,
+    #[error("You can set blocking for up to 2,000 sites. Remove one first.")]
+    TooManySites,
+    #[error("You can add up to 64 lists. Remove one first.")]
+    TooManyLists,
+    #[error("This list is already in your lists.")]
+    ListExists,
+    #[error("Enter the address of a list. It must start with https://.")]
+    ListAddress,
+    #[error("This list is no longer available.")]
+    FilterList,
+    #[error("{0}")]
+    ListPreview(&'static str),
 }
 
 #[derive(uniffi::Record)]
@@ -250,6 +268,11 @@ pub struct Session {
     sidebar_index: std::sync::Mutex<sidebar::patch::Index>,
     renames: organize::Renames,
     local_copy: std::sync::Mutex<Option<local_copy::Draft>>,
+    // The rules as a screen last received them, and the policies in use by
+    // a phone. Both hold private text, so locking this Space drops them.
+    rules_shown: std::sync::Mutex<Option<String>>,
+    page_rules: std::sync::Mutex<filters::PageRules>,
+    inherited_filters: std::sync::Mutex<Option<(Instant, u64)>>,
     paired: bool,
     probe: OnceLock<Option<Probe>>,
     started: Instant,
@@ -369,7 +392,7 @@ impl Session {
             Some(Engine::WebKit) => 3,
             Some(Engine::Ladybird) => 4,
         };
-        (change << 3) | engine
+        ((change << 3) | engine) ^ self.inherited_filters()
     }
 
     pub fn sidebar(&self) -> Sidebar {
