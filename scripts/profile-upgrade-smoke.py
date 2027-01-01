@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Open Chromium profiles of an earlier Linux package in the one in MELLOW_BIN.
 
-Sign-ins have to stay, without a renamed folder, and uBlock Origin from an
-earlier package must not start. The earlier package stays in place, as it
+Sign-ins and other site data have to stay, without a renamed folder, and
+uBlock Origin from an earlier package must not start. The earlier package stays in place, as it
 does when somebody extracts an update next to it.
 """
 
@@ -92,9 +92,15 @@ def run(root, earlier):
             assert extension_data(home) == before, "An extension of the earlier package started."
             return len(before), after, choice
 
+        def downgrade(home, *flags):
+            """Somebody goes back to the earlier package, then updates again."""
+            visit(earlier, home, READ, KNOWN, *flags)
+            visit(BIN, home, READ, KNOWN)
+
         home = root / "one"
         ran = visit(earlier, home, SAVE, NEW)
         files, folders, _ = upgrade(home)
+        downgrade(home)
         assert ran == {"cef"} or files, "The earlier package left no uBlock Origin settings."
         print(f"Signed in with {min(ran)}. The sign-in stayed in {folders}.")
 
@@ -102,6 +108,7 @@ def run(root, earlier):
             home = root / "ublock"
             assert visit(earlier, home, SAVE, NEW, UBLOCK) == {"cef-ubo"}
             files, folders, _ = upgrade(home)
+            downgrade(home, UBLOCK)
             assert files
             print(f"Signed in with uBlock Origin. The sign-in stayed in {folders}.")
 
