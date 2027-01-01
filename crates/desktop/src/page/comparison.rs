@@ -598,8 +598,7 @@ impl Comparison {
             .follow
             .joining()
             .filter(|_| index != self.leader() && !self.engines.guide())
-            .unwrap_or(&self.original)
-            .to_owned();
+            .unwrap_or_else(|| self.original.clone());
         let cell = self.page_size.cell(self.area, index, self.panes.len());
         let commands = self.replay.invalidate(index, Reason::Page);
         self.apply(commands);

@@ -123,15 +123,66 @@ fn choosing_another_leader_moves_nobody() {
 }
 
 #[test]
-fn a_token_that_differs_every_time_does_not_keep_two_panes_apart() {
+fn two_addresses_that_only_differ_in_their_query_are_left_alone() {
     let mut follow = group();
-    follow.address(0, 0, "https://news.test/play?session=1", true, false);
-    follow.address(0, 1, "https://news.test/play?session=2", true, false);
-    follow.address(0, 2, "https://news.test/play?session=1", true, false);
-    assert_eq!(visits(&mut follow, 2000).len(), 1);
-    follow.address(2500, 1, "https://news.test/play?session=3", true, false);
-    assert_eq!(follow.course(1), Course::Same);
+    follow.address(0, 0, "https://news.test/orders?id=1", true, false);
+    follow.address(0, 1, "https://news.test/orders?id=2", true, false);
+    follow.address(0, 2, "https://news.test/orders?id=1", true, false);
     assert!(visits(&mut follow, 20_000).is_empty());
+    assert_eq!(follow.course(1), Course::Elsewhere);
+    assert_ne!(follow.place(0), follow.place(1));
+}
+
+#[test]
+fn an_address_that_works_once_is_never_loaded_in_another_pane() {
+    for url in [
+        "https://app.test/callback?code=LEADER&state=a#access_token=T",
+        "https://app.test/home?ticket=ST-1",
+        "https://app.test/home#id_token=T",
+        "https://app.test/home#/?session_id=4",
+        "https://app.test/oauth/done",
+        "https://app.test/reset-password",
+        "https://app.test/logout",
+        "https://app.test/orders/4/delete",
+    ] {
+        let mut follow = group();
+        follow.address(100, 0, url, true, false);
+        assert!(visits(&mut follow, 20_000).is_empty(), "{url}");
+        assert_eq!(follow.joining(), None, "{url}");
+        assert_eq!(follow.course(1), Course::Elsewhere, "{url}");
+    }
+}
+
+#[test]
+fn only_a_route_survives_behind_the_hash() {
+    for (url, sent) in [
+        (
+            "https://app.test/a?q=cats#results",
+            "https://app.test/a?q=cats",
+        ),
+        ("https://app.test/a#/inbox/4", "https://app.test/a#/inbox/4"),
+        (
+            "https://app.test/news/how-to-cancel-a-subscription",
+            "https://app.test/news/how-to-cancel-a-subscription",
+        ),
+    ] {
+        let mut follow = group();
+        follow.address(100, 0, url, true, false);
+        let found = visits(&mut follow, 20_000);
+        assert_eq!(found.len(), 2, "{url}");
+        assert!(found.iter().all(|visit| visit.url == sent), "{found:?}");
+    }
+}
+
+#[test]
+fn every_new_document_counts_even_at_the_same_address() {
+    let mut follow = group();
+    let before = follow.document(1);
+    follow.address(100, 1, "https://news.test/#top", true, true);
+    assert_eq!(follow.document(1), before);
+    follow.address(200, 1, SITE, true, false);
+    follow.address(300, 1, SITE, true, false);
+    assert_eq!(follow.document(1), before + 2);
 }
 
 #[test]

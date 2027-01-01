@@ -29,6 +29,85 @@ fn decoration(name: &str) -> bool {
         )
 }
 
+/// Names of values that work once, or for one person. Loading them again in
+/// another engine would use up or mix up a sign-in.
+fn personal(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        "token",
+        "ticket",
+        "nonce",
+        "secret",
+        "saml",
+        "session",
+        "signature",
+        "jwt",
+        "otp",
+        "password",
+        "assertion",
+        "verifier",
+        "challenge",
+    ]
+    .iter()
+    .any(|part| name.contains(part))
+        || matches!(
+            name.as_str(),
+            "code" | "state" | "sig" | "sid" | "key" | "auth" | "hash" | "sso" | "invite" | "magic"
+        )
+}
+
+/// A page that acts as soon as it opens, or that a mail sent once. A long
+/// headline with such a word in it is only a headline.
+fn acting(path: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "callback",
+        "oauth",
+        "oauth2",
+        "sso",
+        "saml",
+        "logout",
+        "signout",
+        "logoff",
+        "verify",
+        "confirm",
+        "activate",
+        "reset",
+        "magic",
+        "invite",
+        "invitation",
+        "unsubscribe",
+        "delete",
+        "remove",
+        "cancel",
+    ];
+    path.to_ascii_lowercase().split(['/', '.']).any(|part| {
+        let words = part.split(['-', '_']).collect::<Vec<_>>();
+        words.len() <= 2 && words.iter().any(|word| WORDS.contains(word))
+    })
+}
+
+/// What another pane may load instead of this address, if anything.
+fn repeatable(url: &str) -> Option<String> {
+    let (rest, fragment) = url.split_once('#').unwrap_or((url, ""));
+    let (page, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let named = |list: &str| {
+        list.trim_start_matches(['/', '!', '?'])
+            .split(['&', ';', '?'])
+            .any(|part| part.contains('=') && personal(part.split('=').next().unwrap()))
+    };
+    let path = page.split_once("://").map_or(page, |(_, rest)| rest);
+    let path = path.split_once('/').map_or("", |(_, path)| path);
+    if named(query) || named(fragment) || acting(path) {
+        return None;
+    }
+    // Only a route is part of the page. Anything else stays here.
+    Some(if fragment.starts_with('/') || fragment.starts_with("!/") {
+        url.to_owned()
+    } else {
+        rest.to_owned()
+    })
+}
+
 /// The parts of an address that say which page it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct Address {
@@ -81,6 +160,8 @@ struct Page {
     get: bool,
     loading: bool,
     tried: bool,
+    /// Counts the documents this pane has shown.
+    document: u64,
 }
 
 /// Where a pane is, compared to the one that leads.
@@ -151,6 +232,9 @@ impl Follow {
         page.url = url.to_owned();
         page.address = address;
         page.get = get;
+        if !same_document {
+            page.document += 1;
+        }
         if pane != self.leader || first {
             return;
         }
@@ -199,17 +283,18 @@ impl Follow {
         if let Some(page) = self.pages.get_mut(pane) {
             *page = Page {
                 loading: true,
+                document: page.document + 1,
                 ..Page::default()
             };
         }
     }
 
     fn same(&self, pane: usize) -> bool {
-        let (lead, page) = (&self.pages[self.leader], &self.pages[pane]);
-        page.address == lead.address
-            // One more load didn't change the difference. A token in the
-            // query is more likely than another page.
-            || page.tried && page.address.document() == lead.address.document()
+        self.pages[pane].address == self.pages[self.leader].address
+    }
+
+    pub fn document(&self, pane: usize) -> u64 {
+        self.pages[pane].document
     }
 
     pub fn course(&self, pane: usize) -> Course {
@@ -234,14 +319,16 @@ impl Follow {
     }
 
     pub fn place(&self, pane: usize) -> u64 {
-        let pane = if self.same(pane) { self.leader } else { pane };
         number(&self.pages[pane].address)
     }
 
-    /// The address a pane can join at. Never a form result.
-    pub fn joining(&self) -> Option<&str> {
+    /// The address a pane can join at. Never a form result, nor one that only
+    /// works once.
+    pub fn joining(&self) -> Option<String> {
         let page = &self.pages[self.leader];
-        (page.get && !page.url.is_empty()).then_some(&page.url)
+        (page.get && !page.url.is_empty())
+            .then(|| repeatable(&page.url))
+            .flatten()
     }
 
     pub fn tick(&mut self, now: u64) -> Vec<Visit> {
@@ -265,11 +352,13 @@ impl Follow {
                 continue;
             }
             page.tried = true;
-            if lead.get {
-                visits.push(Visit {
-                    pane,
-                    url: lead.url.clone(),
-                });
+            // Two addresses that only differ in their query can belong to two
+            // visitors. Leave those to the pages themselves.
+            if lead.get
+                && page.address.document() != lead.address.document()
+                && let Some(url) = repeatable(&lead.url)
+            {
+                visits.push(Visit { pane, url });
             }
         }
         if !waiting {

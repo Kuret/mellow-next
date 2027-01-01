@@ -338,7 +338,7 @@ impl ComparisonInput {
     /// Where a replacement can join. Never the result of a form.
     pub fn joining(&self) -> Option<String> {
         let pair = self.pair.lock().unwrap();
-        pair.follow.joining().map(str::to_owned)
+        pair.follow.joining()
     }
 
     /// Put a pane that rejoined at the same place on the page.

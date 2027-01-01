@@ -208,7 +208,7 @@ impl Group {
     pub fn same_address(&mut self, url: &str) -> Result<()> {
         self.until("Different addresses", |group| {
             (0..group.tabs.len()).all(|i| group.follow.course(i) == Course::Same)
-                && group.follow.joining() == Some(url)
+                && group.follow.joining().as_deref() == url.split('#').next()
         })
     }
 
