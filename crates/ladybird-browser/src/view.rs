@@ -1,6 +1,7 @@
 use crate::{
     browser::{Browser, Rejected, State},
     compare, input, pixels, point,
+    rules::{Key, Space},
 };
 use anyhow::{Context, Result, ensure};
 use mellow_surface::{
@@ -27,6 +28,7 @@ pub fn send(id: Option<ViewId>, packet: Packet) -> Result<()> {
 
 pub struct View {
     pub context: String,
+    pub space: Key,
     id: Option<ViewId>,
     /// A pane of a linked comparison. Other tabs are never asked about
     /// their controls.
@@ -56,15 +58,17 @@ impl View {
         id: Option<ViewId>,
         size: Size,
         url: String,
-        filtering: Option<bool>,
+        space: Space,
         linked: bool,
     ) -> Result<Self> {
         ensure!(web_url(&url));
+        let generation = browser.generation(space.key).context("space")?;
         // The first window stays blank. Ladybird opens others only from there.
         let context = browser.new_tab()?;
-        browser.join(&context, filtering);
+        browser.join(&context, space);
         let mut view = Self {
             context,
+            space: space.key,
             id,
             linked,
             questions: compare::Questions::default(),
@@ -86,7 +90,7 @@ impl View {
             active: Instant::now() + Duration::from_secs(2),
         };
         view.event(E::Version("2026.53.0".into()))?;
-        view.event(E::RulesApplied(browser.generation()))?;
+        view.event(E::RulesApplied(generation))?;
         view.resize(browser, size, 100)?;
         view.navigate(browser, W::Load(url))?;
         Ok(view)

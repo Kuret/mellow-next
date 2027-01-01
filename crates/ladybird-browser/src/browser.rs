@@ -2,7 +2,7 @@
 //! Events can arrive while a different tab is waiting for its reply.
 use crate::{
     ipc::{self, Channel, string, take},
-    rules::{self, Rules, Unusable},
+    rules::{self, Key, Rules, Space, Unusable},
 };
 use anyhow::{Context, Result, ensure};
 use mellow_surface::{ColorScheme, RulesUpdate, unsafe_text, web_url};
@@ -90,8 +90,8 @@ struct Navigation {
     failed: bool,
     /// Started, and the old document is still there.
     leaving: bool,
-    /// A Space that made its own choice about blocking.
-    space: Option<bool>,
+    /// The Space of a page that the host opened.
+    space: Option<Space>,
     /// The owner opened this malicious host for one visit.
     allowed: Option<String>,
     going: Option<String>,
@@ -105,12 +105,6 @@ struct Navigation {
 }
 
 impl Navigation {
-    fn on(&self, host: &str) -> bool {
-        [&self.going, &self.at]
-            .iter()
-            .any(|h| h.as_deref() == Some(host))
-    }
-
     fn event(&mut self, name: &str, data: &Value) {
         let id = data["navigation"].as_str();
         let url = data["url"].as_str().unwrap_or_default();
@@ -294,7 +288,8 @@ pub struct Window<'a> {
 
 impl Browser {
     pub fn start(profile: bool, rules: Rules, wake: impl Fn() + Send + 'static) -> Result<Self> {
-        let (blocking, off) = (rules.enabled(), rules.seeds());
+        let none = BTreeSet::new();
+        let (blocking, off) = (rules.enabled(&none), rules.seeds(&none));
         let channel = Channel::start(profile, blocking, &off, wake)?;
         let msg = channel.read(ipc::TIMEOUT)?.context("browser startup")?;
         ensure!((msg.endpoint, msg.kind, msg.sequence) == (ipc::SERVER, ipc::NEW, 0));
@@ -549,10 +544,7 @@ impl Browser {
 
     /// Keep that page only as long as a new address may need a switch.
     pub fn tidy(&mut self) -> Result<()> {
-        let needed = self.enabled()
-            && (self.windows.values().any(|w| w.space.is_some())
-                || !self.rules.active("", None)
-                || !self.rules.seeds().is_empty());
+        let needed = self.blocking && self.rules.switched(&self.spaces());
         if needed && self.settings.is_none() && Instant::now() >= self.settle {
             self.settings()?;
         } else if !needed && let Some(id) = self.settings.take() {
@@ -588,50 +580,60 @@ impl Browser {
         Ok(())
     }
 
-    pub fn generation(&self) -> u64 {
-        self.rules.generation()
+    pub fn generation(&self, key: Key) -> Option<u64> {
+        self.rules.generation(key)
     }
 
     /// Returns once every later request meets the new rules.
-    pub fn set_rules(&mut self, update: RulesUpdate) -> Result<()> {
-        if update.generation <= self.generation() {
+    pub fn set_rules(&mut self, key: Key, update: RulesUpdate) -> Result<()> {
+        if Some(update.generation) <= self.generation(key) {
             return Ok(());
         }
-        self.rules.update(update)?;
+        self.rules.update(key, update)?;
+        self.combine()
+    }
+
+    /// Call when a Space got its first page or lost its last one.
+    pub fn combine(&mut self) -> Result<()> {
         self.sync().map_err(|_| Unusable.into())
     }
 
-    /// Call before the page is asked for, so that its site is known.
+    /// Call before the page is asked for. A stricter Space that just got its
+    /// first page has its way before this returns.
     pub fn visit(&mut self, id: &str, url: &str, allow: bool) -> Result<()> {
         let window = self.windows.get_mut(id).context("closed view")?;
         window.going = rules::host(url);
         window.allowed = window.going.clone().filter(|_| allow);
-        self.sync().map_err(|_| Unusable.into())
+        self.combine()
     }
 
-    pub fn join(&mut self, id: &str, space: Option<bool>) {
+    pub fn join(&mut self, id: &str, space: Space) {
         if let Some(window) = self.windows.get_mut(id) {
-            window.space = space;
+            window.space = Some(space);
         }
     }
 
-    fn enabled(&self) -> bool {
-        self.rules.enabled() || self.windows.values().any(|w| w.space == Some(true))
+    fn spaces(&self) -> BTreeSet<Space> {
+        self.windows.values().filter_map(|w| w.space).collect()
     }
 
-    fn unfiltered(&self, window: &Navigation, host: &str) -> bool {
-        window.allowed.as_deref() == Some(host) || !self.rules.active(host, window.space)
+    /// The owner can open a malicious page once. While another Space wants
+    /// filtering there, that would take it away from that Space too.
+    fn unfiltered(&self, window: &Navigation, host: &str, open: &BTreeSet<Space>) -> bool {
+        if !self.rules.active(host, open) {
+            return true;
+        }
+        let mut others = open.clone();
+        window.space.map(|space| others.remove(&space));
+        window.allowed.as_deref() == Some(host)
+            && (others.is_empty() || !self.rules.active(host, &others))
     }
 
-    /// Ladybird has one set of switches for all its windows, and compares
-    /// whole hosts. Where two Spaces disagree about a site they both have
-    /// open, it stays off for both.
-    fn targets(&self, now: &BTreeSet<String>) -> BTreeSet<String> {
+    /// Ladybird compares whole hosts.
+    fn targets(&self, now: &BTreeSet<String>, open: &BTreeSet<Space>) -> BTreeSet<String> {
         let mut targets = now
             .iter()
-            .filter(|host| {
-                !self.rules.active(host, None) && !self.windows.values().any(|w| w.on(host))
-            })
+            .filter(|host| !self.rules.active(host, open))
             .cloned()
             .collect::<BTreeSet<_>>();
         for window in self.windows.values() {
@@ -639,14 +641,14 @@ impl Browser {
                 [&window.going, &window.at]
                     .into_iter()
                     .flatten()
-                    .filter(|host| self.unfiltered(window, host))
+                    .filter(|host| self.unfiltered(window, host, open))
                     .cloned(),
             );
         }
         // Every change makes Ladybird read its lists again.
         let new = self
             .rules
-            .seeds()
+            .seeds(open)
             .into_iter()
             .filter(|host| !now.contains(host));
         targets.extend(new.take(NEW));
@@ -662,7 +664,10 @@ impl Browser {
         let Some(host) = window.going.as_ref().or(window.at.as_ref()) else {
             return Ok(());
         };
-        if !self.blocking || self.off.contains(host) || !self.unfiltered(window, host) {
+        if !self.blocking
+            || self.off.contains(host)
+            || !self.unfiltered(window, host, &self.spaces())
+        {
             return Ok(());
         }
         let host = host.clone();
@@ -683,15 +688,18 @@ impl Browser {
     }
 
     fn sync(&mut self) -> Result<()> {
-        let enabled = self.enabled();
-        let reload = self.rules.prepare(enabled)?;
-        if !reload && enabled == self.blocking && (!enabled || self.targets(&self.off) == self.off)
+        let open = self.spaces();
+        let enabled = self.rules.enabled(&open);
+        let reload = self.rules.prepare(&open)?;
+        if !reload
+            && enabled == self.blocking
+            && (!enabled || self.targets(&self.off, &open) == self.off)
         {
             return self.tidy();
         }
         let page = self.settings()?;
         let now = self.switches(&page)?;
-        let targets = self.targets(&now.disabled_sites);
+        let targets = self.targets(&now.disabled_sites, &open);
         let mut messages = now
             .disabled_sites
             .symmetric_difference(&targets)

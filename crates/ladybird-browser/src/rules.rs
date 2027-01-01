@@ -5,10 +5,11 @@ use anyhow::{Context, Result, ensure};
 use mellow_surface::{RULES_DIR, RulesUpdate};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     env, fs,
     hash::{BuildHasher, Hasher, RandomState},
     io,
+    num::NonZeroU32,
     path::PathBuf,
     thread,
     time::{Duration, Instant},
@@ -33,8 +34,28 @@ impl std::fmt::Display for Unusable {
 
 impl std::error::Error for Unusable {}
 
-pub struct Rules {
+/// Opaque and local to this process. None is a profile of one Space.
+pub type Key = Option<NonZeroU32>;
+
+/// A Space with an open page, and the choice it made about blocking.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Space {
+    pub key: Key,
+    pub choice: Option<bool>,
+}
+
+/// What one Space asks for.
+struct Policy {
     update: RulesUpdate,
+    exact: HashMap<String, bool>,
+    wide: HashMap<String, bool>,
+}
+
+/// Ladybird has one set of rules and switches for all its pages. Spaces that
+/// share a profile share those, and where they differ the stricter one wins.
+/// A Space can get more filtering than it asked for, and never less.
+pub struct Rules {
+    spaces: BTreeMap<Key, Policy>,
     /// The lists and owner rules in the two files now, or none at all.
     written: Option<(String, String)>,
     /// Changes with every set of files. A page can't guess it.
@@ -85,39 +106,119 @@ fn overlay(rules: &str, mark: &str) -> String {
     format!("@@*$document\n{rules}\n##.{mark}\n")
 }
 
+/// Whether a line takes filtering away.
+fn relaxes(line: &str) -> bool {
+    line.starts_with("@@")
+        || ["#@#", "#@?#", "#@$#", "#@$?#", "#@%#"]
+            .iter()
+            .any(|mark| line.contains(mark))
+        || line
+            .rsplit_once('$')
+            .is_some_and(|(_, options)| options.split(',').any(|option| option == "badfilter"))
+}
+
+impl Policy {
+    fn new(update: RulesUpdate) -> Self {
+        let sites = |exact| {
+            let sites = update.overlay.sites.iter().filter(|s| s.exact == exact);
+            sites.map(|site| (site.host.clone(), site.on)).collect()
+        };
+        Self {
+            exact: sites(true),
+            wide: sites(false),
+            update,
+        }
+    }
+
+    /// The most specific switch decides. A Space's own choice takes the
+    /// place of the global switch only.
+    fn active(&self, host: &str, choice: Option<bool>) -> bool {
+        let mut suffixes = std::iter::successors(Some(host), |host| {
+            host.split_once('.').map(|(_, rest)| rest)
+        });
+        self.exact
+            .get(host)
+            .or_else(|| suffixes.find_map(|suffix| self.wide.get(suffix)))
+            .copied()
+            .unwrap_or(choice.unwrap_or(self.update.overlay.enabled))
+    }
+
+    /// Whether any page here could need the blocker.
+    fn enabled(&self, choice: Option<bool>) -> bool {
+        choice.unwrap_or(self.update.overlay.enabled)
+            || self.update.overlay.sites.iter().any(|site| site.on)
+    }
+}
+
 impl Rules {
-    pub fn new(update: RulesUpdate) -> Result<Self> {
+    pub fn new(key: Key, update: RulesUpdate) -> Result<Self> {
         let mut rules = Self {
+            spaces: BTreeMap::new(),
             written: None,
             mark: String::new(),
-            update,
         };
-        ensure!(rules.update.valid(), Unusable);
-        // Lists that nobody uses yet must be good as well.
-        let lists = load(&rules.update.base).map_err(|_| Unusable)?;
+        rules.update(key, update)?;
         replace(LISTS, NOTHING).map_err(|_| Unusable)?;
         replace(OVERLAY, NOTHING).map_err(|_| Unusable)?;
-        if rules.enabled() {
-            rules.write(Some(lists)).map_err(|_| Unusable)?;
-        }
+        rules.prepare(&BTreeSet::new()).map_err(|_| Unusable)?;
         Ok(rules)
     }
 
-    pub fn update(&mut self, update: RulesUpdate) -> Result<()> {
+    /// Lists that nobody uses yet must be good as well.
+    pub fn update(&mut self, key: Key, update: RulesUpdate) -> Result<()> {
         ensure!(update.valid(), Unusable);
-        if update.base != self.update.base {
+        if !self.spaces.values().any(|p| p.update.base == update.base) {
             load(&update.base).map_err(|_| Unusable)?;
         }
-        self.update = update;
+        self.spaces.insert(key, Policy::new(update));
         Ok(())
+    }
+
+    /// Before the first page every known Space counts.
+    fn live<'a>(
+        &'a self,
+        open: &'a BTreeSet<Space>,
+    ) -> impl Iterator<Item = (&'a Policy, Option<bool>)> {
+        let all = self.spaces.values().filter(|_| open.is_empty());
+        open.iter()
+            .filter_map(|space| Some((self.spaces.get(&space.key)?, space.choice)))
+            .chain(all.map(|policy| (policy, None)))
+    }
+
+    /// Every blocking rule of any Space, and the exceptions they all have.
+    fn text(&self, open: &BTreeSet<Space>) -> String {
+        let spaces = self
+            .live(open)
+            .filter(|(policy, choice)| policy.enabled(*choice))
+            .map(|(policy, _)| policy.update.overlay.rules.as_str())
+            .collect::<BTreeSet<_>>();
+        if spaces.len() < 2 {
+            return spaces.first().copied().unwrap_or_default().to_owned();
+        }
+        let lines = spaces
+            .iter()
+            .map(|rules| rules.lines().map(str::trim).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        let sets = lines
+            .iter()
+            .map(|lines| lines.iter().copied().collect::<HashSet<_>>())
+            .collect::<Vec<_>>();
+        let mut seen = HashSet::new();
+        lines
+            .into_iter()
+            .flatten()
+            .filter(|line| !line.is_empty() && !line.starts_with('!'))
+            .filter(|line| !relaxes(line) || sets.iter().all(|set| set.contains(line)))
+            .filter(|line| seen.insert(*line))
+            .flat_map(|line| [line, "\n"])
+            .collect()
     }
 
     /// Returns whether Ladybird has to read its files again. It tells only
     /// its pages that the blocker is off, and not their workers, so without
     /// a use for rules there must be none.
-    pub fn prepare(&mut self, enabled: bool) -> Result<bool> {
-        let wanted = (&self.update.base, &self.update.overlay.rules);
-        if !enabled {
+    pub fn prepare(&mut self, open: &BTreeSet<Space>) -> Result<bool> {
+        if !self.enabled(open) {
             if self.written.take().is_none() {
                 return Ok(false);
             }
@@ -125,63 +226,62 @@ impl Rules {
             replace(OVERLAY, NOTHING)?;
             return Ok(true);
         }
-        let lists = match &self.written {
-            Some((base, rules)) if (base, rules) == wanted => return Ok(false),
-            Some((base, _)) if base == wanted.0 => None,
-            _ => Some(load(wanted.0)?),
-        };
-        self.write(lists)?;
+        // The same lists go to every Space. One can hear of them first.
+        let newest = self.spaces.values().max_by_key(|p| p.update.generation);
+        let base = newest.context("rules")?.update.base.clone();
+        let rules = self.text(open);
+        match &self.written {
+            Some((old, text)) if (old, text) == (&base, &rules) => return Ok(false),
+            Some((old, _)) if *old == base => {}
+            _ => replace(LISTS, &load(&base)?)?,
+        }
+        self.mark = format!("mellow-{:016x}", RandomState::new().build_hasher().finish());
+        replace(OVERLAY, overlay(&rules, &self.mark).as_bytes())?;
+        self.written = Some((base, rules));
         Ok(true)
     }
 
-    fn write(&mut self, lists: Option<Vec<u8>>) -> Result<()> {
-        if let Some(lists) = lists {
-            replace(LISTS, &lists)?;
-        }
-        self.mark = format!("mellow-{:016x}", RandomState::new().build_hasher().finish());
-        let rules = self.update.overlay.rules.clone();
-        replace(OVERLAY, overlay(&rules, &self.mark).as_bytes())?;
-        self.written = Some((self.update.base.clone(), rules));
-        Ok(())
+    pub fn generation(&self, key: Key) -> Option<u64> {
+        self.spaces.get(&key).map(|policy| policy.update.generation)
     }
 
-    pub fn generation(&self) -> u64 {
-        self.update.generation
-    }
-
-    /// The most specific switch decides. A Space that made its own choice
-    /// takes the place of the global switch only.
-    pub fn active(&self, host: &str, space: Option<bool>) -> bool {
-        self.update
-            .overlay
-            .sites
-            .iter()
-            .filter(|site| {
-                site.host == host
-                    || !site.exact
-                        && host
-                            .strip_suffix(site.host.as_str())
-                            .is_some_and(|rest| rest.ends_with('.'))
-            })
-            .max_by_key(|site| (site.host.len(), site.exact))
-            .map_or(space.unwrap_or(self.update.overlay.enabled), |site| site.on)
+    /// Whether any open Space wants filtering on this site.
+    pub fn active(&self, host: &str, open: &BTreeSet<Space>) -> bool {
+        self.live(open)
+            .any(|(policy, choice)| policy.active(host, choice))
     }
 
     /// Whether a page could need the blocker at all.
-    pub fn enabled(&self) -> bool {
-        self.update.overlay.enabled || self.update.overlay.sites.iter().any(|site| site.on)
+    pub fn enabled(&self, open: &BTreeSet<Space>) -> bool {
+        self.live(open)
+            .any(|(policy, choice)| policy.enabled(choice))
+    }
+
+    /// Whether any site could be switched off now.
+    pub fn switched(&self, open: &BTreeSet<Space>) -> bool {
+        self.live(open).all(|(policy, choice)| {
+            !choice.unwrap_or(policy.update.overlay.enabled)
+                || policy.update.overlay.sites.iter().any(|site| !site.on)
+        })
     }
 
     /// Ladybird compares whole hosts. These are known before any visit. Its
     /// settings page slows down with thousands of them, so a longer list
     /// leaves the rest to the first visit.
-    pub fn seeds(&self) -> BTreeSet<String> {
-        let sites = || self.update.overlay.sites.iter().filter(|site| !site.on);
+    pub fn seeds(&self, open: &BTreeSet<Space>) -> BTreeSet<String> {
+        // What is off for everyone is a switch of each Space that blocks.
+        let mut blocking = self
+            .live(open)
+            .filter(|(policy, choice)| choice.unwrap_or(policy.update.overlay.enabled));
+        let Some((policy, _)) = blocking.next() else {
+            return BTreeSet::new();
+        };
+        let sites = || policy.update.overlay.sites.iter().filter(|site| !site.on);
         let wide = sites().filter(|site| !site.exact);
         sites()
             .map(|site| site.host.clone())
             .chain(wide.map(|site| format!("www.{}", site.host)))
-            .filter(|host| !self.active(host, None))
+            .filter(|host| !self.active(host, open))
             .take(SEEDS)
             .collect()
     }
@@ -231,7 +331,7 @@ mod tests {
     use super::*;
     use mellow_surface::{Overlay, SiteRule};
 
-    fn rules(enabled: bool, sites: &[(&str, bool, bool)]) -> Rules {
+    fn policy(generation: u64, enabled: bool, sites: &[(&str, bool, bool)], rules: &str) -> Policy {
         let sites = sites
             .iter()
             .map(|&(host, exact, on)| SiteRule {
@@ -240,25 +340,40 @@ mod tests {
                 on,
             })
             .collect();
-        Rules {
-            update: RulesUpdate {
-                generation: 1,
-                base: "a".repeat(64),
-                lists: Vec::new(),
-                overlay: Overlay {
-                    enabled,
-                    sites,
-                    ..Default::default()
-                },
+        Policy::new(RulesUpdate {
+            generation,
+            base: "a".repeat(64),
+            lists: Vec::new(),
+            overlay: Overlay {
+                enabled,
+                sites,
+                rules: rules.into(),
+                ..Default::default()
             },
+        })
+    }
+
+    fn rules(policies: Vec<Policy>) -> Rules {
+        Rules {
+            spaces: (1..).map(NonZeroU32::new).zip(policies).collect(),
             written: None,
             mark: String::new(),
         }
     }
 
+    fn open(keys: &[u32]) -> BTreeSet<Space> {
+        keys.iter()
+            .map(|&key| Space {
+                key: NonZeroU32::new(key),
+                choice: None,
+            })
+            .collect()
+    }
+
     #[test]
     fn the_most_specific_switch_decides() {
-        let rules = rules(
+        let rules = rules(vec![policy(
+            1,
             true,
             &[
                 ("example.nl", false, false),
@@ -266,7 +381,8 @@ mod tests {
                 ("help.example.nl", false, true),
                 ("help.example.nl", true, false),
             ],
-        );
+            "",
+        )]);
         for (host, on) in [
             ("example.nl", false),
             ("www.example.nl", false),
@@ -277,26 +393,82 @@ mod tests {
             ("myexample.nl", true),
             ("example.nl.test", true),
         ] {
-            assert_eq!(rules.active(host, None), on, "{host}");
+            assert_eq!(rules.active(host, &open(&[1])), on, "{host}");
         }
         assert_eq!(
-            rules.seeds().into_iter().collect::<Vec<_>>(),
+            rules.seeds(&open(&[1])).into_iter().collect::<Vec<_>>(),
             ["example.nl", "help.example.nl", "www.example.nl"]
         );
     }
 
     #[test]
-    fn a_space_replaces_the_global_switch_only() {
-        let rules = rules(false, &[("on.nl", false, true), ("off.nl", false, false)]);
-        for (host, space, on) in [
+    fn a_choice_replaces_the_global_switch_only() {
+        let policy = policy(
+            1,
+            false,
+            &[("on.nl", false, true), ("off.nl", false, false)],
+            "",
+        );
+        for (host, choice, on) in [
             ("a.nl", None, false),
             ("a.nl", Some(true), true),
             ("on.nl", Some(false), true),
             ("off.nl", Some(true), false),
         ] {
-            assert_eq!(rules.active(host, space), on, "{host} {space:?}");
+            assert_eq!(policy.active(host, choice), on, "{host} {choice:?}");
         }
-        assert!(rules.enabled());
+        assert!(policy.enabled(None));
+    }
+
+    #[test]
+    fn a_space_that_wants_filtering_always_gets_it() {
+        let site = [("a.nl", false, false)];
+        let rules = rules(vec![
+            policy(1, true, &[], ""),
+            policy(2, false, &[], ""),
+            policy(3, true, &site, ""),
+        ]);
+        // Off alone, and on again as soon as another Space has a page.
+        assert!(!rules.enabled(&open(&[2])) && !rules.active("b.nl", &open(&[2])));
+        assert!(rules.enabled(&open(&[1, 2])) && rules.active("b.nl", &open(&[1, 2])));
+        assert!(!rules.active("a.nl", &open(&[3])) && rules.active("a.nl", &open(&[1, 3])));
+        assert!(!rules.active("a.nl", &open(&[2, 3])) && rules.active("b.nl", &open(&[2, 3])));
+        assert!(rules.seeds(&open(&[1, 3])).is_empty());
+        assert_eq!(rules.seeds(&open(&[2, 3])).len(), 2);
+        // Two pages of one Space can differ too, in a comparison.
+        let mixed = [Some(false), None].map(|choice| Space {
+            key: NonZeroU32::new(1),
+            choice,
+        });
+        assert!(rules.active("b.nl", &mixed.into()));
+    }
+
+    #[test]
+    fn rules_add_up_and_exceptions_need_everyone() {
+        let rules = rules(vec![
+            policy(
+                1,
+                true,
+                &[],
+                "! Mine\n||a.nl^\n@@||both.nl^\n@@||mine.nl^\nb.nl#@#.x\n",
+            ),
+            policy(
+                2,
+                true,
+                &[],
+                "@@||both.nl^\n##.y\n||c.nl^\n||a.nl^$badfilter\n",
+            ),
+            policy(3, false, &[], "||off.nl^\n"),
+        ]);
+        let lines = |keys: &[u32]| {
+            let text = rules.text(&open(keys));
+            text.lines().map(str::to_owned).collect::<BTreeSet<_>>()
+        };
+        let both = ["||a.nl^", "||c.nl^", "##.y", "@@||both.nl^"];
+        assert_eq!(lines(&[1, 2]), both.map(str::to_owned).into());
+        // A Space without blocking has no say in the exceptions of others.
+        assert_eq!(lines(&[1, 3]), lines(&[1]));
+        assert!(lines(&[1]).contains("@@||mine.nl^"));
     }
 
     #[test]

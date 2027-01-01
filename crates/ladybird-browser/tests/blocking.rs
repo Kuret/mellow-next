@@ -281,6 +281,13 @@ impl Helper {
         })
     }
 
+    fn close(&mut self, id: u32) -> Result<()> {
+        self.send(P::Send {
+            id: view(id),
+            command: Control::Close,
+        })
+    }
+
     fn until(&mut self, id: u32, mut found: impl FnMut(&E) -> bool) -> Result<()> {
         let end = Instant::now() + Duration::from_secs(20);
         let mut seen = Vec::new();
@@ -495,7 +502,11 @@ fn rules_and_switches_change_while_pages_are_open() -> Result<()> {
     helper.title(1, "worker loaded")?;
     helper.open(2, site.url("space", "/"), Some(true))?;
     helper.title(2, BLOCKED)?;
+    // Both share one blocker, so the stricter one wins while it is open.
     helper.web(1, W::Load(site.url("plain", "/")))?;
+    helper.title(1, BLOCKED)?;
+    helper.close(2)?;
+    helper.web(1, W::Reload { fresh: false })?;
     helper.title(1, OPEN)?;
     // Another set of lists.
     let next = folders.publish(LIST.as_bytes())?;
@@ -540,6 +551,43 @@ fn a_malicious_page_is_stopped_until_the_owner_opens_it() -> Result<()> {
         assert!(!matches!(e, E::Stopped { .. }), "{e:?}");
         matches!(e, E::Failure { .. })
     })?;
+    helper.quit()
+}
+
+#[test]
+#[ignore = "requires a Ladybird runtime"]
+fn a_space_that_blocks_is_never_unfiltered_by_another() -> Result<()> {
+    let (site, folders) = (Site::start()?, Folders::new()?);
+    let list = format!("{LIST}||evil.localhost^$document,important\n");
+    let base = folders.publish(list.as_bytes())?;
+    let mut helper = Helper::start(&folders, false)?;
+    helper.rules(1, &base, Overlay::default())?;
+    // The first Space has blocking off, and a page on two sites.
+    helper.open(1, site.url("news", "/"), Some(false))?;
+    helper.title(1, OPEN)?;
+    helper.open(2, site.url("shop", "/"), Some(false))?;
+    helper.title(2, OPEN)?;
+    // The second one blocks. Its very first request is on such a site.
+    site.clear();
+    helper.open(3, site.url("news", "/"), None)?;
+    helper.title(3, BLOCKED)?;
+    // So is a page that one of its own links opens.
+    helper.web(3, W::Load(site.url("other", "/go/shop")))?;
+    helper.title(3, "Going")?;
+    helper.title(3, BLOCKED)?;
+    assert_eq!(site.count("ads/ad.js"), 0);
+    helper.web(1, W::Reload { fresh: false })?;
+    helper.title(1, BLOCKED)?;
+    // Opening a malicious page once would open it for both.
+    let evil = site.url("evil", "/");
+    helper.web(1, W::OpenStopped(evil.clone()))?;
+    helper.until(1, |e| matches!(e, E::Stopped { .. }))?;
+    assert_eq!(site.count("evil/"), 0);
+    helper.close(3)?;
+    helper.web(1, W::OpenStopped(evil))?;
+    helper.title(1, OPEN)?;
+    helper.web(2, W::Reload { fresh: false })?;
+    helper.title(2, OPEN)?;
     helper.quit()
 }
 

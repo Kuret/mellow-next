@@ -19,7 +19,7 @@ use mellow_surface::{
     Control, Input, Packet, ProfileCommand as Command, ProfileReply, RULES_UNUSABLE, ViewId,
     WebAction, WebEvent,
 };
-use rules::{Rules, Unusable};
+use rules::{Rules, Space, Unusable};
 use std::{
     collections::BTreeMap,
     env, io,
@@ -109,7 +109,7 @@ fn run() -> Result<()> {
     });
     // No browser runs without rules, so that none can open a page too early.
     let rules = match commands.recv() {
-        Ok(Turn::Host(Command::Rules(update))) => Rules::new(update)?,
+        Ok(Turn::Host(Command::Rules(update))) => Rules::new(None, update)?,
         Ok(Turn::Host(Command::Shutdown)) | Err(_) => return Ok(()),
         Ok(_) => return Err(Unusable.into()),
     };
@@ -190,13 +190,20 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -
                 } => {
                     ensure!(!views.contains_key(&id));
                     let route = profile.then_some(id);
-                    let view = View::open(browser, route, size, url, filtering, linked)?;
+                    let space = Space {
+                        key: None,
+                        choice: filtering,
+                    };
+                    let view = View::open(browser, route, size, url, space, linked)?;
                     views.insert(id, view);
                 }
                 Command::Rules(update) => {
-                    browser.set_rules(update)?;
-                    for view in views.values() {
-                        view.event(WebEvent::RulesApplied(browser.generation()))?;
+                    let key = None;
+                    browser.set_rules(key, update)?;
+                    if let Some(generation) = browser.generation(key) {
+                        for view in views.values().filter(|view| view.space == key) {
+                            view.event(WebEvent::RulesApplied(generation))?;
+                        }
                     }
                 }
                 Command::ColorScheme(scheme)
@@ -214,6 +221,7 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -
                 } => {
                     if let Some(view) = views.remove(&id) {
                         browser.close(&view.context)?;
+                        browser.combine()?;
                     }
                 }
                 Command::Send { id, command } => {
