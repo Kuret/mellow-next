@@ -1,5 +1,6 @@
 //! The recorded pages in `crates/host/tests/corpus/pages`. This file defines
 //! the format. `README.md` beside the pages describes it for other languages.
+pub mod replay;
 pub mod scrub;
 
 use anyhow::{Context, Result, ensure};

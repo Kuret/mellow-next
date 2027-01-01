@@ -27,7 +27,7 @@
   {"kind":"image","url":"https://static.nieuws.example/foto/10.jpg"},
   {"kind":"image","url":"https://static.nieuws.example/foto/11.jpg"},
   {"kind":"image","url":"https://static.nieuws.example/foto/12.jpg"},
-  {"kind":"media","url":"https://static.nieuws.example/video/journaal.mp4"},
+  {"kind":"media","url":"https://static.nieuws.example/video/1.mp4"},
   {"kind":"fetch","url":"https://api.nieuws.example/v1/gerelateerd"},
   {"kind":"fetch","url":"https://api.nieuws.example/v1/zoek","method":"POST"},
   {"kind":"script","url":"https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"},
