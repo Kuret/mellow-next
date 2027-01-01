@@ -18,7 +18,7 @@ fn update() -> RulesUpdate {
 
 #[test]
 fn rules_use_the_same_validation_on_both_routes() {
-    assert_eq!(WEB_PROTOCOL, "MellowNext-Web-v33");
+    assert_eq!(WEB_PROTOCOL, "MellowNext-Web-v34");
     let mut rules = update();
     let mut bytes = vec![];
     let message = ProfileCommand::Rules(rules.clone());

@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v33";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v34";
 
 /// One view per comparison pane, or a multiplexed Space process.
 pub fn ladybird_protocol(profile: bool) -> String {
@@ -446,6 +446,7 @@ impl WebEvent {
 }
 
 pub enum Packet {
+    Forms(crate::forms::Event),
     /// Response to Prepare. No view exists yet.
     Prepared,
     Pixels(Frame),
@@ -469,6 +470,7 @@ impl Packet {
         reader.read_exact(&mut signature)?;
         match &signature {
             b"MLP1" => Ok(Self::Prepared),
+            b"MLF1" => Ok(Self::Forms(crate::forms::Event::read(reader)?)),
             #[cfg(target_os = "linux")]
             b"MLD1" => Ok(Self::Texture),
             #[cfg(target_os = "linux")]
@@ -505,6 +507,10 @@ impl Packet {
 
     pub fn write(&self, out: &mut impl Write) -> Result<()> {
         match self {
+            Self::Forms(event) => {
+                out.write_all(b"MLF1")?;
+                event.write(out)
+            }
             Self::Prepared => {
                 out.write_all(b"MLP1")?;
                 out.flush()?;

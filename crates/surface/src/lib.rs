@@ -22,6 +22,7 @@ pub use download::*;
 pub use inspector::*;
 pub use mellow_address::unsafe_text;
 pub use mellow_compare as compare;
+pub use mellow_forms as forms;
 pub use profile::*;
 pub use rules::*;
 pub use scheme::*;
@@ -470,5 +471,73 @@ mod tests {
         }
         assert!(Control::read(&mut lines).is_err());
         assert!(Control::read(&mut &[b'a'; 258][..]).is_err());
+    }
+}
+
+/// Only adapters implementing the private channel use this reader.
+/// Route zero is reserved for standalone views.
+pub enum Incoming<T> {
+    Ordinary(T),
+    Forms(Option<ViewId>, forms::Command),
+}
+
+impl<T> Incoming<T> {
+    pub fn read<R: BufRead>(
+        input: &mut R,
+        ordinary: impl FnOnce(&mut R) -> Result<T>,
+    ) -> Result<Self> {
+        if input.fill_buf()?.first() != Some(&b'M') {
+            return ordinary(input).map(Self::Ordinary);
+        }
+        let mut header = [0; 8];
+        input.read_exact(&mut header)?;
+        ensure!(&header[..4] == b"MLF1", "Invalid form protocol.");
+        let route = ViewId::new(u32::from_le_bytes(header[4..].try_into()?));
+        Ok(Self::Forms(route, forms::Command::read(input)?))
+    }
+}
+
+pub fn write_forms(
+    out: &mut impl Write,
+    route: Option<ViewId>,
+    command: forms::Command,
+) -> Result<()> {
+    ensure!(command.valid(), "Invalid form command.");
+    out.write_all(b"MLF1")?;
+    out.write_all(&route.map_or(0, ViewId::get).to_le_bytes())?;
+    command.write(out)
+}
+
+#[cfg(test)]
+mod private_tests {
+    use super::*;
+    #[test]
+    fn only_a_private_reader_can_consume_a_routed_transfer() -> Result<()> {
+        let mut bytes = vec![];
+        let route = ViewId::new(72);
+        write_forms(&mut bytes, route, forms::Command::Take { ticket: 5 })?;
+        ProfileCommand::Shutdown.write(&mut bytes)?;
+        assert!(ProfileCommand::read(&mut &bytes[..]).is_err());
+        let mut input = &bytes[..];
+        assert!(
+            matches!(Incoming::read(&mut input,ProfileCommand::read)?,Incoming::Forms(id,forms::Command::Take{ticket:5}) if id==route)
+        );
+        assert_eq!(ProfileCommand::read(&mut input)?, ProfileCommand::Shutdown);
+        let mut bytes = vec![];
+        ProfileReply {
+            id: route.unwrap(),
+            packet: Some(Packet::Forms(forms::Event::Values {
+                ticket: 5,
+                values: vec![(
+                    forms::Role::Username,
+                    forms::Secret::new(b"fixture".to_vec())?,
+                )],
+            })),
+        }
+        .write(&mut bytes)?;
+        assert!(
+            matches!(ProfileReply::read(&mut &bytes[..])?,Some(ProfileReply{id,packet:Some(Packet::Forms(forms::Event::Values{ticket:5,..}))}) if Some(id)==route)
+        );
+        Ok(())
     }
 }
