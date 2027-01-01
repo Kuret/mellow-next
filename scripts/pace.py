@@ -24,12 +24,13 @@ TOOLS = {
 }
 
 
-def binary(windows):
+def binary(windows, linked=False):
     result = sp.check_output(
         [
             *("cargo", "test", "--release", "--locked", "--no-run"),
             *("-p", "mellow-host", "--test", "web", "--message-format=json"),
             *(["--target", WINDOWS] if windows else []),
+            *(["--features", "windows-ladybird"] if linked else []),
         ],
         cwd=ROOT,
         env={**os.environ, **(TOOLS if windows else {})},
@@ -144,6 +145,13 @@ if __name__ == "__main__":
     parser.add_argument(
         "--caret", action="store_true", help="with --idle, leave a caret in a text field"
     )
+    parser.add_argument(
+        "--linked",
+        action="store_true",
+        help="measure every pane of a comparison instead, with each of these engines "
+        "leading. Ladybird takes part if MELLOW_LADYBIRD_BROWSER is set. "
+        "--only takes text,images,list",
+    )
     parser.add_argument("--inside", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:
@@ -154,9 +162,11 @@ if __name__ == "__main__":
             MELLOW_PACE_TABS=str(args.idle),
             MELLOW_PACE_CARET=str(int(args.caret)),
         )
+    if args.linked:
+        os.environ["MELLOW_PACE_TEST"] = "linked"
     if args.only:
         os.environ["MELLOW_PACE_ONLY"] = args.only
-    exe = binary(args.windows)
+    exe = binary(args.windows, args.linked)
     scope = ["systemd-run", "--user", "--scope", "--quiet"]
     scope += ["-p", "CPUWeight=10000", sys.executable, __file__]
     if args.windows:

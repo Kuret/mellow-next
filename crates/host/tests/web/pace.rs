@@ -8,6 +8,29 @@ const ROW: f64 = 16.;
 const LENGTH: usize = 60_000;
 const TICK: Duration = Duration::from_micros(400);
 
+/// No longer than its ruler in a narrow pane either. Otherwise the engines
+/// have pages of another length, and the same place has two numbers.
+fn short(images: bool) -> String {
+    let field = "<textarea id=field></textarea>";
+    let open = format!("{field}<div class=short style=height:{LENGTH}px>");
+    String::from_utf8(page(images, "", ""))
+        .unwrap()
+        .replace(field, &open)
+        .replace("<script>", "</div><script>")
+}
+
+/// The same text in a list of its own, on a page that doesn't scroll.
+fn list() -> String {
+    short(false)
+        .replace("<div id=ruler>", "<div id=list><div id=ruler>")
+        .replace("<script>", "</div><script>")
+        .replace(
+            "</style>",
+            "body{margin:0;height:100vh;overflow:hidden}\
+             #list{position:relative;height:100vh;overflow-y:auto;padding-left:320px;box-sizing:border-box}</style>",
+        )
+}
+
 fn page(images: bool, query: &str, script: &str) -> Vec<u8> {
     let mut ruler = String::new();
     for i in 0..LENGTH / ROW as usize {
@@ -35,6 +58,7 @@ fn page(images: bool, query: &str, script: &str) -> Vec<u8> {
     format!(
         r#"<!doctype html><meta charset=utf-8><title>Loading</title>
         <style>body{{margin:0 0 0 320px;font:16px/1.5 sans-serif;height:{LENGTH}px;overflow-x:hidden}}
+        .short{{overflow:clip}}
         p{{max-width:70em}} #ruler{{position:absolute;left:0;top:0;width:24px}}
         i{{display:block;height:{ROW}px}}
         #mark,#field{{position:fixed;left:40px;width:200px;height:80px;box-sizing:border-box}}
@@ -55,6 +79,19 @@ pub(super) fn respond(path: &str) -> Option<(&'static str, Vec<u8>)> {
     Some(match path {
         "/pace-text" => (html, page(false, query, "")),
         "/pace-images" => (html, page(true, query, "")),
+        "/pace-list" => (html, list().into_bytes()),
+        // A tenth longer in Gecko, with the same ruler.
+        "/pace-longer" => (
+            html,
+            short(false)
+                .replace(
+                    "</style>",
+                    "@supports (-moz-appearance:none){body::after{content:'';display:block;height:6000px}}</style>",
+                )
+                .into_bytes(),
+        ),
+        "/pace-short-text" => (html, short(false).into_bytes()),
+        "/pace-short-images" => (html, short(true).into_bytes()),
         // Scripts that keep the page's own thread busy, 45 of every 60 ms.
         "/pace-busy" => (
             html,
@@ -296,19 +333,8 @@ fn gecko_animates_one_wheel_notch() -> Result<()> {
         run.tab.title("Ready")?;
         run.until(|f| position(f, f64::from(scale)) == Some(0.))?;
         run.tab.host.send(Input::Motion(600., 300.));
-        // The leading pane of a comparison gets distances. Whole lines still
-        // come from a wheel.
-        for (start, step, linked) in [
-            (0., 120., false),
-            (120., 120., false),
-            (240., -120., false),
-            (120., 120., true),
-        ] {
-            run.tab.host.send(if linked {
-                Input::Scroll(0., step)
-            } else {
-                Input::Wheel(0., step)
-            });
+        for (start, step) in [(0., 120.), (120., 120.), (240., -120.), (120., 120.)] {
+            run.tab.host.send(Input::Wheel(0., step));
             let begin = Instant::now();
             let mut seen = Vec::new();
             while begin.elapsed() < Duration::from_millis(900) {
@@ -330,61 +356,117 @@ fn gecko_animates_one_wheel_notch() -> Result<()> {
     Ok(())
 }
 
-/// A wheel in a leading Gecko pane looks like a wheel anywhere else. A pane
-/// that follows is lined up with a jump, so an animation there would run on
-/// from that place and end somewhere else than the leading page.
-#[test]
-#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
-fn gecko_animates_the_wheel_in_a_leading_pane() -> Result<()> {
-    use mellow_host::compare::Action;
-    let site = Site::new(String::new())?;
-    for (follows, leader) in [(true, 1), (false, 1), (true, 0), (false, 0)] {
-        let mut pair = comparison::Group::pair(&format!("{}/pace-text", site.origin))?;
-        pair.title("Ready")?;
-        if follows {
-            pair = pair.following();
-        }
-        pair.change_leader(leader);
-        pair.step(0.5, 0.65, Action::Motion)?;
-        pair.rest(300)?;
-        let mut places = [0.; 2];
-        let mut seen = Vec::new();
-        for (notches, end) in [(1, 120.), (4, 600.)] {
-            seen.clear();
-            for notch in 0..notches {
-                pair.step(0.5, 0.65, Action::Wheel { dx: 0, dy: 120 })?;
-                let wait = if notch + 1 < notches { 110 } else { 1500 };
-                let begin = Instant::now();
-                while begin.elapsed() < Duration::from_millis(wait) {
-                    pair.pump()?;
-                    for (pane, tab) in pair.tabs.iter().enumerate() {
-                        if let Some(y) = tab.host.take_frame().and_then(|f| position(&f, 1.)) {
-                            places[pane] = y;
-                            if pane == 1 && seen.last() != Some(&y) {
-                                seen.push(y);
-                            }
-                        }
-                    }
-                    thread::sleep(TICK);
+/// Chromium moves 100 pixels for a notch on Windows and 120 elsewhere.
+fn notch_of(engine: &str) -> f64 {
+    if cfg!(windows) && engine == "Chromium" {
+        100.
+    } else {
+        120.
+    }
+}
+
+/// Scroll the leading page, and see what each pane shows until all is quiet.
+fn watch(
+    group: &mut comparison::Group,
+    steps: &[(u64, mellow_host::compare::Action)],
+) -> Result<Vec<Vec<f64>>> {
+    let mut seen = vec![Vec::new(); group.tabs.len()];
+    for &(wait, action) in steps {
+        group.step(0.5, 0.65, action)?;
+        let begin = Instant::now();
+        while begin.elapsed() < Duration::from_millis(wait) {
+            group.pump()?;
+            for (seen, tab) in seen.iter_mut().zip(&group.tabs) {
+                if let Some(y) = tab.host.take_frame().and_then(|f| position(&f, 1.))
+                    && seen.last() != Some(&y)
+                {
+                    seen.push(y);
                 }
             }
-            if leader == 1 {
-                ensure!(seen.last() == Some(&end), "Expected {end}, saw {seen:?}");
-                ensure!(seen.is_sorted(), "Moved back: {seen:?}");
-                ensure!(seen.len() >= 6 * notches, "No animation: {seen:?}");
+            thread::sleep(TICK);
+        }
+    }
+    Ok(seen)
+}
+
+/// A wheel looks like a wheel in every pane. Each engine animates it, and
+/// nothing moves a page while it is under way.
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn a_wheel_glides_in_every_pane_and_ends_at_the_same_place() -> Result<()> {
+    use mellow_host::compare::Action;
+    let site = Site::new(String::new())?;
+    let notch = Action::Wheel { dx: 0, dy: 120 };
+    let engines = comparison::engines();
+    for path in ["short-text", "list"] {
+        for leader in 0..engines.len() {
+            let url = format!("{}/pace-{path}", site.origin);
+            let mut group = comparison::Group::new(&url)?.following();
+            group.title("Ready")?;
+            group.ready()?;
+            group.change_leader(leader);
+            // The very first notch counts as well, right after the page opened.
+            group.step(0.5, 0.65, Action::Motion)?;
+            let mut before = 0.;
+            for (notches, end) in [(1, 120.), (4, 600.), (1, 720.)] {
+                let mut steps = vec![(110, notch); notches];
+                steps[notches - 1].0 = 2200;
+                let end = end * notch_of(engines[leader]) / 120.;
+                let all = watch(&mut group, &steps)?;
+                for (engine, seen) in engines.iter().zip(all) {
+                    let what = format!(
+                        "{engine}, {} leads, {path}: {before} to {end}, saw {seen:?}",
+                        engines[leader]
+                    );
+                    let last = seen.last().with_context(|| what.clone())?;
+                    ensure!((last - end).abs() <= 1., "Wrong place. {what}");
+                    // A pane with longer notches than the leading one goes back.
+                    let same = notch_of(engine) == notch_of(engines[leader]);
+                    ensure!(!same || seen.is_sorted(), "Moved back. {what}");
+                    // Ladybird shows about ten a second, and fewer on a busy machine.
+                    let frames = if *engine == "Ladybird" {
+                        1
+                    } else {
+                        5 * notches
+                    };
+                    ensure!(seen.len() >= frames, "No animation. {what}");
+                }
+                before = end;
             }
         }
-        // Chromium moves 100 pixels for a notch on Windows and 120 elsewhere.
-        // The pane that leads decides where both end.
-        let end = if leader == 0 && cfg!(windows) {
-            500.
-        } else {
-            600.
-        };
-        ensure!(
-            places.iter().all(|y| (y - end).abs() < 10.),
-            "Following {follows}, pane {leader} leads: {places:?} after {seen:?}"
-        );
+    }
+    Ok(())
+}
+
+/// The same text takes more room in one engine. The same distance then ends at
+/// another place, and the follower gets there in small steps.
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn a_page_with_another_length_is_lined_up_without_a_jump() -> Result<()> {
+    use mellow_host::compare::{Action, Purpose};
+    let site = Site::new(String::new())?;
+    for leader in 0..2 {
+        let url = format!("{}/pace-longer", site.origin);
+        let mut group = comparison::Group::pair(&url)?.following();
+        group.title("Ready")?;
+        group.change_leader(leader);
+        group.step(0.5, 0.65, Action::Motion)?;
+        let mut steps = vec![(60, Action::Wheel { dx: 0, dy: 120 }); 12];
+        steps[11].0 = 2500;
+        let all = watch(&mut group, &steps)?;
+        let offsets = group.offsets(0.5, 0.65, Purpose::ScrollY)?;
+        ensure!(offsets[0].abs_diff(offsets[1]) < 12, "{offsets:?}, {all:?}");
+        let other = &all[1 - leader];
+        let (lead, follow) = (all[leader].last().unwrap(), other.last().unwrap());
+        // It went past its place first, or did not get there by itself.
+        ensure!((lead - follow).abs() > 40., "Nothing to line up: {all:?}");
+        // Twelve notches took it this far. From there it only comes closer, in
+        // more than a few frames.
+        let far = 12. * notch_of(["Chromium", "Gecko"][1 - leader]);
+        let wheel = other.iter().position(|y| *y == far);
+        let rest = &other[wheel.with_context(|| format!("No wheel: {other:?}"))?..];
+        let steady = rest.is_sorted() || rest.is_sorted_by(|a, b| a >= b);
+        ensure!(steady && rest.len() > 6, "Jumped: {other:?}");
     }
     Ok(())
 }
@@ -742,4 +824,182 @@ fn chromium_pace() -> Result<()> {
 #[ignore = "a benchmark for scripts/pace.py"]
 fn gecko_pace() -> Result<()> {
     pace(false)
+}
+
+/// What one pane showed while the leading one was scrolled.
+#[derive(Default)]
+struct Track {
+    seen: Vec<(Instant, f64)>,
+}
+
+impl Track {
+    fn watch(&mut self, tab: &Tab) {
+        if let Some(y) = tab.host.take_frame().and_then(|frame| position(&frame, 1.))
+            && self
+                .seen
+                .last()
+                .is_none_or(|(_, last)| (y - last).abs() > 0.4)
+        {
+            self.seen.push((Instant::now(), y));
+        }
+    }
+
+    fn place(&self) -> f64 {
+        self.seen.last().map_or(f64::NAN, |(_, y)| *y)
+    }
+}
+
+/// How a user moves the leading page.
+#[derive(Clone, Copy)]
+enum Hand {
+    /// This many notches, one every 110 ms.
+    Wheel(usize),
+    /// A second of two fingers on a touchpad, and then the momentum.
+    Touchpad,
+    /// Page Down, a few times.
+    Keys,
+}
+
+impl Hand {
+    /// When to send what, in milliseconds and pixels.
+    fn plan(self) -> Vec<(f64, i16)> {
+        match self {
+            Self::Wheel(count) => (0..count).map(|i| (110. * i as f64, 120)).collect(),
+            Self::Keys => (0..4).map(|i| (450. * i as f64, 0)).collect(),
+            Self::Touchpad => {
+                let rest = (1..).map(|i| 12. * 0.96f64.powi(i));
+                let steps = std::iter::repeat_n(12., 120).chain(rest.take_while(|d| *d >= 1.));
+                let mut owed = 0.;
+                steps
+                    .enumerate()
+                    .filter_map(|(i, step)| {
+                        owed += step;
+                        let whole = f64::floor(owed);
+                        owed -= whole;
+                        (whole > 0.).then_some((i as f64 * 1000. / 120., whole as i16))
+                    })
+                    .collect()
+            }
+        }
+    }
+}
+
+fn glide(hand: Hand, dy: i16) -> mellow_host::compare::Action {
+    use mellow_host::compare::Action;
+    match hand {
+        Hand::Touchpad => Action::Glide { dx: 0, dy },
+        _ => Action::Wheel { dx: 0, dy },
+    }
+}
+
+/// Every engine follows the one that leads. The frames that count are those
+/// with another position in them, from the first movement to the last input.
+fn linked(leader: usize) -> Result<()> {
+    use mellow_host::compare::Action;
+    if env::var_os("MELLOW_PACE_CPU").is_none() {
+        eprintln!("Run scripts/pace.py --linked for this benchmark.");
+        return Ok(());
+    }
+    let engines = comparison::engines();
+    ensure!(leader < engines.len(), "This engine is missing.");
+    let site = Site::new(String::new())?;
+    let only = env::var("MELLOW_PACE_ONLY").unwrap_or_default();
+    for path in ["short-text", "short-images", "list"] {
+        let page = path.trim_start_matches("short-");
+        if !only.is_empty() && !only.split(',').any(|name| name == page) {
+            continue;
+        }
+        let mut group =
+            comparison::Group::new(&format!("{}/pace-{path}", site.origin))?.following();
+        group.title("Ready")?;
+        group.ready()?;
+        if leader > 0 {
+            group.change_leader(leader);
+        }
+        group.rest(1200)?;
+        for (way, hand) in [
+            ("first notch", Hand::Wheel(1)),
+            ("wheel", Hand::Wheel(30)),
+            ("touchpad", Hand::Touchpad),
+            ("keys", Hand::Keys),
+        ] {
+            group.step(0.5, 0.65, Action::Motion)?;
+            group.rest(600)?;
+            let mut tracks = engines.iter().map(|_| Track::default()).collect::<Vec<_>>();
+            let plan = hand.plan();
+            let start = Instant::now();
+            let mut next = 0;
+            let mut last = start;
+            while next < plan.len() || last.elapsed() < Duration::from_millis(2500) {
+                while let Some((at, dy)) = plan.get(next)
+                    && ms(start.elapsed()) >= *at
+                {
+                    if matches!(hand, Hand::Keys) {
+                        group.key(34, "")?;
+                    } else {
+                        group.step(0.5, 0.65, glide(hand, *dy))?;
+                    }
+                    last = Instant::now();
+                    next += 1;
+                }
+                group.pump()?;
+                for (track, tab) in tracks.iter_mut().zip(&group.tabs) {
+                    track.watch(tab);
+                }
+                thread::sleep(TICK);
+            }
+            let end = tracks[leader].place();
+            for (i, track) in tracks.iter().enumerate() {
+                let seen = &track.seen;
+                let role = if i == leader { "leads" } else { "follows" };
+                let pairs = || seen.windows(2);
+                let back = pairs().map(|p| p[0].1 - p[1].1).fold(0., f64::max);
+                let until = seen.partition_point(|(when, _)| *when <= last).max(2);
+                let moving = &seen[..until.min(seen.len())];
+                let span = moving
+                    .last()
+                    .map_or(f64::NAN, |(when, _)| (*when - moving[0].0).as_secs_f64());
+                let mut gaps = moving
+                    .windows(2)
+                    .map(|p| ms(p[1].0 - p[0].0))
+                    .collect::<Vec<_>>();
+                let mut steps = pairs().map(|p| p[1].1 - p[0].1).collect::<Vec<_>>();
+                let after = |at: Option<&(Instant, f64)>, from: Instant| {
+                    at.map_or(f64::NAN, |(when, _)| {
+                        when.saturating_duration_since(from).as_secs_f64() * 1000.
+                    })
+                };
+                println!(
+                    "PACE {page:<6} {way:<11} {:<8} {role:<7} {:5.1} fps | gap p95 {:5.0} ms | step p95 {:5.1} max {:6.1} px | back {back:5.1} px | starts {:4.0} ms | rests {:5.0} ms after | off {:6.1} px",
+                    engines[i],
+                    (moving.len().saturating_sub(1)) as f64 / span,
+                    percentile(&mut gaps, 95),
+                    percentile(&mut steps, 95),
+                    percentile(&mut steps, 100),
+                    after(seen.first(), start),
+                    after(seen.last(), last),
+                    track.place() - end,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "a benchmark for scripts/pace.py"]
+fn chromium_linked() -> Result<()> {
+    linked(0)
+}
+
+#[test]
+#[ignore = "a benchmark for scripts/pace.py"]
+fn gecko_linked() -> Result<()> {
+    linked(1)
+}
+
+#[test]
+#[ignore = "a benchmark for scripts/pace.py"]
+fn ladybird_linked() -> Result<()> {
+    linked(2)
 }

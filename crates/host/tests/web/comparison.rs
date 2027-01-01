@@ -461,7 +461,7 @@ impl Group {
     }
 
     /// Ask one page directly, without the other panes.
-    fn target(&mut self, pane: usize, x: f64, y: f64, purpose: Purpose) -> Result<Target> {
+    pub fn target(&mut self, pane: usize, x: f64, y: f64, purpose: Purpose) -> Result<Target> {
         let id = std::num::NonZeroU32::MAX;
         self.tabs[pane].host.web(A::Compare(Probe {
             id,

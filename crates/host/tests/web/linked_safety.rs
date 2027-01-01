@@ -18,7 +18,7 @@ const STYLE: &str = "<style>
 /// Claims, to any script in the page's own world, that everything is an
 /// ordinary field and that every click is meant for the button below.
 const FORGE: &str = r#"<script>
-  const caught = (what) => { document.title = 'Caught ' + what };
+  const caught = (what) => { setTimeout(() => document.title = 'Caught ' + what, 400) };
   const stringify = JSON.stringify;
   const forged = (id) => stringify({id, result:{Ok:{at:{x:9000,y:60000},area:[0,0,65535,65535],
     target:{origin:[1,1],keys:[[1,1],[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],spot:{x:0,y:0},
@@ -240,7 +240,8 @@ fn a_page_that_forges_every_script_answer_changes_nothing() -> Result<()> {
         group.change_leader(leader);
         group.click(60., 60.)?;
         group.title("Right").context(all()[leader])?;
-        group.rest(300)?;
+        // The page says so a moment later, or it would hide the click.
+        group.rest(900)?;
         group.silent("Wrong");
         // Ladybird has no world of its own for scripts. What it says about
         // hovering comes from the page. Its clicks never do.
