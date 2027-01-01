@@ -182,6 +182,19 @@ This runs the previous engines and the engines from the verified download in a n
 
 The package has one Chromium, in `cef`. `--prior-cef` saves a profile with the earlier Chromium and opens it with the one in the package. The signing tool rejects a package with two Chromium runtimes.
 
+### Check profiles from published builds
+
+Extract the earlier Linux package and the new one. Install the [display tools](BUILD.md#reproduce-the-checks). Set `MELLOW_BIN` to the new `Mellow-Next` directory and pass the earlier one to the [profile check](../scripts/profile-upgrade-smoke.py):
+
+```sh
+export MELLOW_BIN=/path/to/new/Mellow-Next
+python3 scripts/profile-upgrade-smoke.py /path/to/earlier/Mellow-Next
+```
+
+The earlier browser saves a cookie, local storage, IndexedDB, a cache entry and a service worker in a temporary data folder. The new one has to find all of them in two starts. The check also makes sure that no profile folder is renamed and that uBlock Origin from an earlier build doesn’t start. If the earlier package has both `cef` and `cef-ubo`, it repeats this for a Space that used either engine or both.
+
+Run it before every release and after every [move to a new CEF](BUILD.md#move-to-a-new-cef). Chromium can change how it stores site data and drop the old files when it opens a profile.
+
 ### Check the offline Ladybird lab
 
 Use the [Linux lab build tools](LADYBIRD.md#run-the-experiment), GNU binutils, zstd and the [standalone Linux lab](LADYBIRD.md#build-the-standalone-linux-lab) requirements. Keep `MELLOW_BIN` set to the extracted Linux `Mellow-Next` directory. Build the [release verifier](#rehearse-locally) first. Allow space for two Ladybird source trees and their build files.

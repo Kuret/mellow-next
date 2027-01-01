@@ -33,6 +33,12 @@
           ]
         },
         {
+          "what": "Profiles of every published package. Set MELLOW_BIN to the new Linux package. Site data must stay, or don't publish",
+          "where": "linux",
+          "time": "about 3 minutes",
+          "run": ["python3 scripts/profile-upgrade-smoke.py PUBLISHED_PACKAGE"]
+        },
+        {
           "what": "Mac app",
           "where": "mac",
           "time": "not measured",
