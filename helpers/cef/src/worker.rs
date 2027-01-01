@@ -135,10 +135,11 @@ impl State {
     }
 
     fn filtering(&self) -> bool {
-        !cfg!(all(
-            any(target_os = "linux", windows),
-            feature = "experimental-ubo"
-        )) && self.filtering.load(Ordering::Acquire)
+        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
+        if ubo::enabled() {
+            return false;
+        }
+        self.filtering.load(Ordering::Acquire)
     }
     fn emit(&self, event: WebEvent) {
         if self.tools.is_none() && self.web && !self.output.event(event) {
@@ -219,7 +220,7 @@ impl State {
     }
     fn allowed(&self, raw: &str, main: bool) -> bool {
         #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
-        if !ubo::live() {
+        if ubo::stopped() {
             return false;
         }
         if self.tools.is_some() {
@@ -839,12 +840,13 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
         url
     };
     let filtering = env::var("MELLOW_FILTER").as_deref() == Ok("1");
+    let mut profile: Option<RequestContext> = None;
     // The dedicated uBO process has a fresh root in its temporary home.
     // Finish the same first-load checks as the pooled path before opening it.
     #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
-    let mut profile = Some(profile::context(true)?);
-    #[cfg(not(all(any(target_os = "linux", windows), feature = "experimental-ubo")))]
-    let mut profile: Option<RequestContext> = None;
+    if ubo::enabled() {
+        profile = Some(profile::context(true)?);
+    }
     let linked = env::var_os("MELLOW_INSPECTABLE").is_none();
     let mut view = view::View::new(size, page, output, web, filtering, profile.as_mut(), linked)?;
     while !view.closed() {
@@ -876,18 +878,19 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         return Ok(code);
     }
     #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
-    let probe = {
-        ubo::activate()?;
-        None
-    };
+    ubo::activate()?;
+    #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
+    let extension = ubo::enabled();
     #[cfg(not(all(any(target_os = "linux", windows), feature = "experimental-ubo")))]
-    let probe = if env::var("MELLOW_MODE").as_deref() == Ok(mellow_surface::WEB_PROTOCOL) {
-        None
-    } else {
-        let page = env::var("MELLOW_PROBE")?;
-        mellow_surface::validate(&page)?;
-        Some(page)
-    };
+    let extension = false;
+    let probe =
+        if extension || env::var("MELLOW_MODE").as_deref() == Ok(mellow_surface::WEB_PROTOCOL) {
+            None
+        } else {
+            let page = env::var("MELLOW_PROBE")?;
+            mellow_surface::validate(&page)?;
+            Some(page)
+        };
     let dir = env::var("MELLOW_HOST_HOME")?;
     let profiled = probe.is_none() && env::var("MELLOW_PROFILE").as_deref() == Ok("1");
     let store = if profiled {
@@ -908,7 +911,11 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     };
     let transient = store.is_none();
     #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
-    let store = Some(ubo::profile(&dir, store)?);
+    let store = if extension {
+        Some(ubo::profile(&dir, store)?)
+    } else {
+        store
+    };
     let root = store.as_deref().unwrap_or(&dir);
     profile::check_path(root)?;
     if !transient {

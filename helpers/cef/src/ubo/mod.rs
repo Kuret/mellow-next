@@ -1,5 +1,7 @@
-//! A dedicated opt-in binary. It cannot run as the normal browser helper,
-//! a probe, an external link preview or an incognito profile.
+//! Full uBlock Origin for pages that have a profile folder. Chromium can't
+//! load it off the record, so Preview, protected Spaces that keep no site
+//! data and the lab run this binary with the extension off. Those modes use
+//! the built-in blocker and never open a saved profile.
 use super::*;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -19,6 +21,16 @@ static API: OnceLock<status::Api> = OnceLock::new();
 
 fn status(browser: &Browser) -> Option<Status> {
     API.get()?.status(browser)
+}
+
+/// Set once, before CEF starts, only for a mode that loads the extension.
+pub(super) fn enabled() -> bool {
+    PATH.get().is_some()
+}
+
+/// The verified background page is gone. Nothing may load without it.
+pub(super) fn stopped() -> bool {
+    enabled() && !live()
 }
 
 pub(super) fn live() -> bool {
@@ -77,6 +89,7 @@ impl Guard {
 pub(super) fn activate() -> Result<()> {
     let protocol = format!("{}-ubo", mellow_surface::WEB_PROTOCOL);
     let mode = env::var("MELLOW_MODE")?;
+    let extension = mode.starts_with(&protocol);
     let profile = mode == protocol && env::var("MELLOW_PROFILE").as_deref() == Ok("1");
     // A linked comparison has a single view, no external store and no
     // inspector. It cannot attach to or send input to an ordinary profile.
@@ -85,8 +98,12 @@ pub(super) fn activate() -> Result<()> {
             .iter()
             .all(|key| env::var_os(key).is_none());
     ensure!(
-        (profile || comparison) && env::var_os("MELLOW_PROBE").is_none(),
-        "Start the experimental Chromium helper from Mellow Next."
+        if extension {
+            (profile || comparison) && env::var_os("MELLOW_PROBE").is_none()
+        } else {
+            env::var_os("MELLOW_SITES").is_none()
+        },
+        "Start the Chromium helper from Mellow Next."
     );
     let root = env::current_exe()?.with_file_name("mellow-ublock");
     let path = root.to_str().context("Expected a UTF-8 extension path.")?;
@@ -97,6 +114,11 @@ pub(super) fn activate() -> Result<()> {
     package::check(&root)?;
     let api =
         status::Api::load().context("Use the patched CEF build with uBlock Origin support.")?;
+    // A damaged package stops every mode, so a page that should have had
+    // the extension can't be confused with one that never does.
+    if !extension {
+        return Ok(());
+    }
     API.set(api)
         .map_err(|_| anyhow::anyhow!("The Chromium tab API is already loaded."))?;
     PATH.set(path.to_owned())

@@ -8,7 +8,7 @@ pub(super) struct View {
     host: BrowserHost,
     seat: input::Seat,
     #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
-    blocker: ubo::Guard,
+    blocker: Option<ubo::Guard>,
     tools: inspector::Dock,
     scheme: scheme::Override,
     inspectable: bool,
@@ -103,7 +103,10 @@ impl View {
         // stay off, so nothing else can take the input meant for its page.
         let inspectable = web && !linked && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
         #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
-        let blocker = ubo::Guard::new(&browser, &state).inspect_err(|_| host.close_browser(1))?;
+        let blocker = ubo::enabled()
+            .then(|| ubo::Guard::new(&browser, &state))
+            .transpose()
+            .inspect_err(|_| host.close_browser(1))?;
         Ok(Self {
             #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
             blocker,
@@ -140,12 +143,13 @@ impl View {
             return;
         }
         #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
-        if !self.blocker.check(&self.browser, &self.state) {
-            self.close();
-            return;
+        if let Some(blocker) = &mut self.blocker {
+            if !blocker.check(&self.browser, &self.state) {
+                self.close();
+                return;
+            }
+            blocker.poll(&self.host, &self.state, self.hidden);
         }
-        #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
-        self.blocker.poll(&self.host, &self.state, self.hidden);
         self.flush_ime();
         self.state.expire_dialog();
         self.state.expire_download();
@@ -162,7 +166,9 @@ impl View {
         }
         self.closing = true;
         #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
-        self.blocker.close();
+        if let Some(blocker) = &mut self.blocker {
+            blocker.close();
+        }
         self.state.hide_dialogs(true);
         self.state.hide_files(true);
         self.state.hide_capture(true);
@@ -271,7 +277,9 @@ impl View {
             return;
         }
         #[cfg(all(any(target_os = "linux", windows), feature = "experimental-ubo"))]
-        if self.blocker.route(&command, host, state, self.hidden) {
+        if let Some(blocker) = &mut self.blocker
+            && blocker.route(&command, host, state, self.hidden)
+        {
             return;
         }
         let web = state.web;
