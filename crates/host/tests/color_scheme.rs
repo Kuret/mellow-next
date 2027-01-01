@@ -296,6 +296,18 @@ fn chromium_tabs() -> Result<()> {
 }
 
 #[test]
+#[ignore = "requires Chromium and Gecko"]
+fn linked_panes() -> Result<()> {
+    for engine in ["Chromium", "Gecko"] {
+        follow_tabs(
+            |space, url, size| space.compare(engine, url, size),
+            SiteData::default,
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "Set MELLOW_CEF_OSR to the built helper"]
 fn chromium_protected_tabs() -> Result<()> {
     let dir = tempfile::tempdir()?;
