@@ -8127,11 +8127,12 @@ def exercise_zen_pins(root):
 
 
 def exercise_zen_pair(root, mixed):
-    trial = root / "pin-choices"
+    # Each display needs room for Chromium's socket under the job's TMPDIR.
+    trial = root / "p"
     trial.mkdir(mode=0o700)
     exercise_zen_pins(trial)
-    for run in (exercise_zen, exercise_zen_private):
-        trial = root / run.__name__
+    for index, run in enumerate((exercise_zen, exercise_zen_private)):
+        trial = root / str(index)
         trial.mkdir(mode=0o700)
         run(trial, mixed, separate=True)
 
