@@ -17,12 +17,16 @@ fn list(text: &str) -> Source<'_> {
     }
 }
 
-fn library() -> Arc<Library> {
+fn library_bytes() -> Vec<u8> {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../resources/ublock/library.json"
     );
-    Library::open(&std::fs::read(path).expect("WP2 shipped library")).unwrap()
+    std::fs::read(path).expect("WP2 shipped library")
+}
+
+fn library() -> Arc<Library> {
+    Library::open(&library_bytes()).unwrap()
 }
 
 fn policy(sources: &[Source<'_>], overlay: Overlay) -> Arc<Policy> {
@@ -128,7 +132,7 @@ fn site_then_stop_then_owner_then_removeparam_exceptions() {
             Source {
                 id: "stop",
                 stop: true,
-                ..list("||bad.test^")
+                ..list("||bad.test^\n||other.example.test^")
             },
         ],
         Overlay {
@@ -153,6 +157,15 @@ fn site_then_stop_then_owner_then_removeparam_exceptions() {
         ..query("https://bad.test/", Kind::Document)
     };
     assert_eq!(p.check(&bad), Verdict::Stop);
+    let disabled = "https://other.example.test/";
+    assert_eq!(
+        p.check(&Query {
+            url: disabled,
+            top: disabled,
+            ..bad
+        }),
+        Verdict::Allow
+    );
     assert_eq!(p.check(&query(TOP, Kind::Document)), Verdict::Allow);
     assert_eq!(p.check(&query(AD, Kind::Script)), Verdict::Allow);
     let mine = query("https://mine.test/", Kind::Image);
@@ -212,7 +225,8 @@ fn a_changed_library_is_refused() {
 fn wasm_and_native_match_the_same_requests() {
     let sources = [list("||ad.test^$script")];
     let compiled = compile(GECKO, &sources).unwrap();
-    let p = policy(&sources, Overlay::default());
+    let base = Base::open(compiled.bytes.clone(), compiled.sha256).unwrap();
+    let p = Policy::new(base, library(), &Overlay::default()).unwrap();
     let requests: Vec<_> = (0..1000)
         .map(|i| {
             let host = if i % 2 == 0 { "ad" } else { "good" };
@@ -236,4 +250,49 @@ fn wasm_verdicts(_compiled: &Compiled, _requests: &[String]) -> Vec<Verdict> {
 #[test]
 fn an_unusable_base_cannot_start_a_helper() {
     assert!(Base::open(Vec::new(), [0; 32]).is_err());
+}
+
+#[test]
+#[ignore = "WP1 step B"]
+fn the_pinned_library_cannot_be_substituted_even_with_valid_json() {
+    let mut bytes = library_bytes();
+    assert!(Library::open(&bytes).is_ok());
+    bytes.push(b' ');
+    assert!(matches!(Library::open(&bytes), Err(OpenError::Library)));
+}
+
+#[test]
+#[ignore = "WP1 step B"]
+fn a_new_overlay_cannot_change_an_existing_document() {
+    let c = compile(GECKO, &[list("||ad.test^")]).unwrap();
+    let base = Base::open(c.bytes, c.sha256).unwrap();
+    let library = library();
+    let old = Policy::new(base.clone(), library.clone(), &Overlay::default()).unwrap();
+    let new = Policy::new(
+        base,
+        library,
+        &Overlay {
+            rules: "@@||ad.test^".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let script = query(AD, Kind::Script);
+    assert_eq!(new.check(&script), Verdict::Allow);
+    assert_eq!(old.check(&script), Verdict::Block);
+}
+
+#[test]
+#[ignore = "WP1 step B"]
+fn compiler_rejects_excessive_input_before_building_an_engine() {
+    let oversized = "x".repeat(16 * 1024 * 1024 + 1);
+    assert!(matches!(
+        compile(GECKO, &[list(&oversized)]),
+        Err(CompileError::TooLarge(_))
+    ));
+    let too_many = "||ad.test^\n".repeat(500_001);
+    assert!(matches!(
+        compile(GECKO, &[list(&too_many)]),
+        Err(CompileError::TooManyRules(_))
+    ));
 }
