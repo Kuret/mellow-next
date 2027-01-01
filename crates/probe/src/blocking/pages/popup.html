@@ -8,8 +8,11 @@
 let clicks = 0
 document.querySelector('button').onclick = () => {
   clicks++
+  note('clicked', clicks)
   if (clicks > 2) return
   window.open(ads + (clicks === 1 ? 'blocked' : 'allowed') + '.html', '_blank', 'noopener')
   if (clicks === 2) note('clicks', '2').then(finish)
 }
+// A click only counts once the page is on the screen.
+addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(() => note('ready', 'yes'))))
 </script>

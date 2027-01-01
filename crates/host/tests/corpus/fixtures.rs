@@ -36,15 +36,31 @@ fn click(host: &mut dyn Host) {
     }
 }
 
+/// Wait for a note that the page leaves for the test, apart from its parts.
+fn noted(site: &Site, visit: &Visit, host: &dyn Host, note: &str, value: &str) -> Result<()> {
+    let start = Instant::now();
+    while site.notes(visit).get(note).is_none_or(|v| v != value) {
+        if let Some(error) = drain(site, visit, host) {
+            bail!("{}: {error}", visit.fixture.name);
+        }
+        ensure!(
+            start.elapsed() < LIMIT,
+            "{}: no {note} {value}",
+            visit.fixture.name
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
 /// Click if the fixture needs it, and wait until the page has reported.
 pub fn finish(site: &Site, visit: &Visit, host: &mut dyn Host) -> Result<()> {
-    for _ in 0..visit.fixture.clicks {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(1) {
-            drain(site, visit, host);
-            thread::sleep(Duration::from_millis(20));
-        }
+    if visit.fixture.clicks > 0 {
+        noted(site, visit, host, "ready", "yes")?;
+    }
+    for click_number in 1..=visit.fixture.clicks {
         click(host);
+        noted(site, visit, host, "clicked", &click_number.to_string())?;
     }
     site.wait(visit, LIMIT, || drain(site, visit, host))?;
     // The page reports before the helper does. A click can open a tab after
