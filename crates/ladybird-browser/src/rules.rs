@@ -494,6 +494,24 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_holds_a_limited_number_of_spaces() {
+        let update = |number| policy(number, true, &[], "").update;
+        let limit = MAX_SPACE_KEYS as u64;
+        // They all have the same lists, so no file is read here.
+        let mut rules = rules((1..=limit).map(|n| policy(n, true, &[], "")).collect());
+        let key = |number: u64| NonZeroU32::new(number as u32);
+        assert!(rules.update(key(limit + 1), update(limit + 1)).is_err());
+        assert_eq!(rules.generation(key(limit + 1)), None);
+        // A known Space can still change, and so can a profile without keys.
+        assert!(rules.update(key(3), update(limit + 2)).is_ok());
+        assert!(rules.update(None, update(limit + 3)).is_ok());
+        // One that leaves makes room, but not for its own number.
+        rules.retire(key(3).unwrap());
+        assert!(rules.update(key(3), update(limit + 4)).is_err());
+        assert!(rules.update(key(limit + 1), update(limit + 5)).is_ok());
+    }
+
+    #[test]
     fn hosts_are_compared_the_way_ladybird_does() {
         assert_eq!(
             host("https://Shop.Example.nl.:8443/a").unwrap(),
