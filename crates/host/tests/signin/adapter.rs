@@ -169,10 +169,13 @@ fn exercise(
         target.fields.truncate(1);
     }
     ensure!(target.roles() == roles);
-    ensure!(!host.forms(Command::Capture {
-        ticket: 1,
-        target: target.clone()
-    }));
+    // Only WebKit can save a typed login on request so far.
+    if engine() != "WebKit" {
+        ensure!(!host.forms(Command::Capture {
+            ticket: 1,
+            target: target.clone()
+        }));
+    }
     ensure!(!host.forms(Command::Take { ticket: 1 }));
     ensure!(!host.forms(Command::InspectUsername { ticket: 1 }));
     let mut account = Account::open("fixture")?;
@@ -359,21 +362,24 @@ fn cancel_focus_loss_and_lock_discard_late_values() -> Result<()> {
     audit(&mut *host, "empty")
 }
 
-#[test]
-#[ignore = "scripts/test-signin.py cef"]
-fn linked_pane_cannot_consume_another_choice() -> Result<()> {
-    isolated()?;
-    let url = Case::Basic.url(LOGIN);
-    let engine = if Path::new("/gecko/firefox").exists() {
+fn engine() -> &'static str {
+    if Path::new("/gecko/firefox").exists() {
         "Gecko"
     } else if Path::new("/webkit/mellow-webkit").exists() {
         "WebKit"
     } else {
         "Chromium"
-    };
+    }
+}
+
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn linked_pane_cannot_consume_another_choice() -> Result<()> {
+    isolated()?;
+    let url = Case::Basic.url(LOGIN);
     let mut profile = mellow_host::SiteData::default();
-    let mut left = profile.compare(engine, url.clone(), Size::new(720, 460))?;
-    let mut right = profile.compare(engine, url, Size::new(720, 460))?;
+    let mut left = profile.compare(engine(), url.clone(), Size::new(720, 460))?;
+    let mut right = profile.compare(engine(), url, Size::new(720, 460))?;
     right.web(WebAction::Focus(true));
     wait_title(&*left, "ready")?;
     wait_title(&*right, "ready")?;
