@@ -198,3 +198,44 @@ fn a_link_from_a_tab_on_the_defaults_pins_no_engine() {
         ]
     );
 }
+
+#[test]
+#[cfg(debug_assertions)]
+fn each_cell_in_the_sidebar_split_selects_its_own_page() {
+    let mut app = WindowTest::new("Inherit");
+    let tabs = app.edit(|this, _, cx| {
+        let a = this.active.clone();
+        let mut add = |name: &str| {
+            let id = this
+                .core
+                .open_url(this.sidebar.space_id.clone(), format!("{HOME}{name}"))
+                .unwrap()
+                .id;
+            this.update_side(cx);
+            let attached = Page::attach(
+                this.row(&id).unwrap(),
+                "Chromium",
+                this.content,
+                1.,
+                Ok(Box::new(FakePage::default())),
+            );
+            this.pages.insert(id.clone(), attached);
+            id
+        };
+        let b = add("above");
+        let c = add("below");
+        this.core.split_tabs(a.clone(), b.clone(), false).unwrap();
+        this.core.split_tabs(b.clone(), c.clone(), true).unwrap();
+        this.update_side(cx);
+        cx.notify();
+        [b, c, a]
+    });
+    app.send([]);
+    let mut view = gpui::VisualTestContext::from_window(app.window.into(), &app.cx);
+    for id in tabs {
+        let p = app.edit(|this, _, _| this.tab_list.anchor(&this.sidebar, &id).unwrap());
+        view.simulate_click(p - gpui::point(px(0.), px(10.)), Default::default());
+        app.send([]);
+        app.edit(|this, _, _| assert_eq!(this.active, id));
+    }
+}
