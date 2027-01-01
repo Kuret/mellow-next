@@ -2165,3 +2165,75 @@ fn a_press_that_something_slid_under_did_not_happen() {
         assert!(lab.replay.settled());
     }
 }
+
+#[test]
+fn a_press_that_nobody_heard_of_yet_is_never_made_twice() {
+    use std::cell::Cell;
+    thread_local!(static QUIET: Cell<u32> = const { Cell::new(0) });
+    for (quiet, mode) in [
+        (70, Mode::Follow),
+        (70, Mode::Mirror),
+        (u32::MAX, Mode::Follow),
+    ] {
+        QUIET.set(quiet);
+        let mut lab = Lab::new(2, |_, probe| {
+            if probe.purpose == Purpose::Release {
+                let left = QUIET.replace(QUIET.get().saturating_sub(1));
+                let reason = if left > 0 {
+                    Reason::Interrupted
+                } else {
+                    Reason::Paused
+                };
+                return Some(Reply::stopped(probe.id, reason));
+            }
+            choice(probe, probe.at, true, false)
+        });
+        lab.replay.set_mode(mode);
+        lab.act(Action::Press);
+        lab.act(Action::Release);
+        // Far longer than a page needs, unless it is busy.
+        lab.wait(4000);
+        assert_eq!(lab.got(1), CLICK, "{mode:?}");
+        if quiet < u32::MAX {
+            assert_eq!(lab.replay.link(1), Link::Linked);
+            assert!(lab.replay.settled());
+            continue;
+        }
+        // It can still arrive, so this document gets no other press at all.
+        lab.wait(5000);
+        assert_eq!(lab.replay.link(1), Link::LeftOut(Reason::Timeout));
+        assert!(lab.got(1).is_empty() && lab.replay.settled());
+        lab.act(Action::Press);
+        lab.act(Action::Release);
+        lab.wait(3000);
+        assert!(lab.got(1).is_empty());
+    }
+}
+
+#[test]
+fn a_retry_looks_twice_again() {
+    use std::cell::Cell;
+    thread_local!(static ASKED: Cell<u32> = const { Cell::new(0) });
+    thread_local!(static LOOKS: Cell<u32> = const { Cell::new(0) });
+    ASKED.set(0);
+    LOOKS.set(0);
+    let mut lab = Lab::new(2, |pane, probe| {
+        if probe.purpose == Purpose::Release {
+            let first = ASKED.replace(ASKED.get() + 1) == 0;
+            let reason = if first {
+                Reason::Layout
+            } else {
+                Reason::Paused
+            };
+            return Some(Reply::stopped(probe.id, reason));
+        }
+        if pane == 1 && probe.purpose == Purpose::Press {
+            LOOKS.set(LOOKS.get() + 1);
+        }
+        choice(probe, probe.at, true, false)
+    });
+    lab.act(Action::Press);
+    lab.act(Action::Release);
+    lab.wait(1500);
+    assert_eq!((lab.got(1).len(), LOOKS.get(), ASKED.get()), (4, 4, 2));
+}

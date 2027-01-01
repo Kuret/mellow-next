@@ -389,6 +389,9 @@ struct Lane {
     sent: VecDeque<(NonZeroU32, u64, Work)>,
     missed: Option<Reason>,
     apart: Option<Apart>,
+    /// A press that this document never answered for. It can still arrive, so
+    /// nothing else may be pressed here.
+    unheard: Option<u64>,
 }
 
 /// This pane missed something that the user did on these two documents.
@@ -2125,7 +2128,14 @@ impl Replay {
             };
             let consents = work.job.consents();
             let lifts = lane.grip.is_some() && matches!(work.job, Job::Release(_));
-            if lane.apart.is_some() && !consents && !lifts && !work.job.drifts() {
+            let closed = lane.unheard == Some(here.document);
+            let looks = matches!(work.job, Job::Landed(..));
+            if lane.apart.is_some()
+                && (!consents || closed)
+                && !lifts
+                && !looks
+                && !work.job.drifts()
+            {
                 // Whatever this is for, it missed what came before it.
                 let (page, own) = (work.page, here.document);
                 let lasting = work.job.lasting();
@@ -2259,17 +2269,17 @@ impl Replay {
         });
     }
 
-    fn landed(&mut self, now: u64, pane: usize, mut work: Work, reply: Reply, out: &mut Out) {
+    /// Only a press that the page held back is made once more. One that it
+    /// has not heard of can still be on its way, and would then count twice.
+    fn landed(&mut self, now: u64, pane: usize, work: Work, reply: Reply, out: &mut Out) {
         let Job::Landed(answer, _) = work.job else {
             return;
         };
         let lost = match reply.hit() {
             Err(Reason::Layout) => true,
-            Err(Reason::Interrupted) if now.saturating_sub(work.entered) < LAND_MS => {
-                work.next = now.saturating_add(LOOK_MS / 2);
-                return self.lanes[pane].queue.push_front(work);
+            Err(Reason::Interrupted) => {
+                return self.failed(now, pane, work, Reason::Interrupted, out);
             }
-            Err(Reason::Interrupted) => true,
             _ => false,
         };
         let lane = &mut self.lanes[pane];
@@ -2332,7 +2342,7 @@ impl Replay {
                 ask.id = self.next_id();
                 return self.uncover(pane, ask, work, found, control, out);
             }
-            return self.act(pane, work, found, control, out);
+            return self.act(now, pane, work, found, control, out);
         }
         let wanted = work.job.goal().unwrap().0.hops.len();
         let sample = match reply {
@@ -2442,7 +2452,7 @@ impl Replay {
             };
             return self.uncover(pane, next, work, found, answer, out);
         }
-        self.act(pane, work, found, answer, out);
+        self.act(now, pane, work, found, answer, out);
     }
 
     /// Ask the next document on the way down what it shows at the point.
@@ -2463,6 +2473,7 @@ impl Replay {
 
     fn act(
         &mut self,
+        now: u64,
         pane: usize,
         mut work: Work,
         found: Found,
@@ -2487,7 +2498,7 @@ impl Replay {
                 if press.clicked {
                     if !idle {
                         out.push(self.click(pane, at, Action::Release, answer, grant));
-                        self.check(record.entered, pane, answer, record.page);
+                        self.check(now, pane, answer, record.page);
                     }
                 } else {
                     // Map the point where the leader pressed onto the exact
@@ -2676,15 +2687,26 @@ impl Replay {
             | Job::Pan { .. }
             | Job::Drag(_)
             | Job::Release(_) => {}
-            // The page hangs. Nobody knows what it made of that press.
+            // The page is busy, or hangs. Nobody knows what it makes of that
+            // press, so wait, and then leave this page alone.
             Job::Landed(answer, _) => {
                 let answer = *answer;
-                if let Some(i) = lane.sent.iter().position(|(id, ..)| *id == answer) {
-                    let (_, own, sent) = lane.sent.remove(i).unwrap();
-                    if !sent.job.consents() {
-                        lane.leave(sent.page, own, reason);
-                    }
+                let Some(i) = lane.sent.iter().position(|(id, ..)| *id == answer) else {
+                    return;
+                };
+                let wait = if lane.sent[i].2.job.consents() {
+                    CONSENT_MS
+                } else {
+                    LAND_MS
+                };
+                if now.saturating_sub(work.entered) < wait {
+                    work.next = now.saturating_add(LOOK_MS / 2);
+                    return lane.queue.push_front(work);
                 }
+                let (_, own, sent) = lane.sent.remove(i).unwrap();
+                lane.unheard = Some(own);
+                lane.owed.clear();
+                lane.leave(sent.page, own, Reason::Timeout);
             }
         }
     }
