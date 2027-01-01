@@ -6,7 +6,8 @@ import secrets
 import subprocess as sp
 import time
 from contextlib import ExitStack
-from threading import Event
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
 
 from PIL import ImageGrab
 from wayland_test import ROOT, checked, site_owners, wait_for
@@ -577,6 +578,147 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
         except Exception:
             print("Window size", width, height, "title", read_title(), "events", visits)
             raise
+
+
+FIELD = b"""<!doctype html><meta charset=utf-8><title>Loading</title>
+<style>body{margin:0;background:#274d3d}input,select{position:fixed;left:30%;width:40%;height:40px}
+select{top:60px}</style>
+<input id=field autofocus autocomplete=off><select id=list><option>fern<option>moss</select>
+<script>
+const name = location.pathname.slice(1);
+const tell = () => document.title = [name, field.value, list.value].join("|");
+tell();
+field.oninput = () => {
+  tell();
+  if (field.value.endsWith("!")) location = "/notes.txt";
+};
+// Forms often go on to the next field after a choice.
+list.onchange = () => { tell(); field.focus(); };
+</script>"""
+
+
+def check_typing(key, window, snapshot, compare):
+    """Open pages with a focused field and type without a single click.
+
+    Gecko builds a spare window about a second after a tab opens. Nothing that
+    appears in the meantime may take the keyboard from the page.
+    """
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            notes = self.path == "/notes.txt"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain" if notes else "text/html")
+            if notes:
+                self.send_header("Content-Disposition", "attachment")
+            self.end_headers()
+            self.wfile.write(b"Terns follow the ferry." if notes else FIELD)
+
+        def log_message(self, *args):
+            pass
+
+    def title():
+        return checked("xdotool", "getwindowname", window).decode().strip()
+
+    def write(text):
+        checked("xdotool", "type", "--delay", "24", text)
+
+    def enter(shortcut, value):
+        key(shortcut)
+        checked("xdotool", "type", "--delay", "19", value)
+        key("Return")
+
+    fields = {}
+    picked = {}
+
+    def shown(name):
+        expected = f"{name}|{fields[name]}|{picked.get(name, 'fern')} · Mellow Next"
+        try:
+            wait_for(lambda: title() == expected, 12)
+        except TimeoutError as error:
+            raise AssertionError(f"Expected {expected!r}, saw {title()!r}") from error
+
+    def typed(name, text):
+        write(text)
+        fields[name] += text
+        shown(name)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_port}/"
+
+        def open_page(name, pause):
+            fields[name] = ""
+            enter("ctrl+t", base + name)
+            wait_for(lambda: title() == f"{name}||fern · Mellow Next", 25)
+            time.sleep(pause)
+            typed(name, "reed")
+
+        try:
+            for engine in ("Chromium", "Gecko"):
+                if engine == "Gecko":
+                    enter("ctrl+shift+n", "Gecko")
+                    wait_for(lambda: title() == "Mellow Next")
+                    enter("ctrl+t", "> default engine")
+                    key("Down")
+                    key("Down")
+                    key("Return")
+                tabs = [f"{engine}{i}" for i in range(1, 7 if engine == "Gecko" else 3)]
+                # A spare window opens a second after each of these tabs. Type
+                # after that, and once more right after the tab has taken one.
+                for i, name in enumerate(tabs):
+                    open_page(name, 0.3 if i == 3 else 2.5)
+                    time.sleep(1.2)
+                    typed(name, "s")
+                last = tabs[-1]
+                # An older tab, and back to the one that took the last window.
+                for place, name in ((1, tabs[0]), (len(tabs), last), (2, tabs[1])):
+                    key(f"ctrl+{place}")
+                    time.sleep(1.5)
+                    typed(name, "a")
+                current = tabs[1]
+                # The list opens over the page and closes again.
+                key("Tab")
+                key("space")
+                time.sleep(0.5)
+                key("Down")
+                key("Return")
+                picked[current] = "moss"
+                shown(current)
+                key("End")
+                typed(current, "b")
+                # A download asks first. Cancel it.
+                before = snapshot().tobytes()
+                typed(current, "!")
+                wait_for(lambda: snapshot().tobytes() != before)
+                time.sleep(0.8)
+                key("Escape")
+                time.sleep(0.6)
+                typed(current, "c")
+                # Finder comes and goes above the page.
+                key("ctrl+t")
+                time.sleep(0.3)
+                key("Escape")
+                typed(current, "d")
+                if compare:
+                    key("ctrl+e")
+                    for _ in range(5):
+                        key("Down")
+                    key("Return")
+                    key("Down")
+                    key("Return")
+                    wait_for(lambda: title().startswith("Compare engines"), 12)
+                    time.sleep(3)
+                    key("ctrl+w")
+                    if title().startswith("Compare engines"):
+                        key("Down")
+                        key("Return")
+                    shown(current)
+                    time.sleep(1.5)
+                    typed(current, "e")
+                print(f"{engine} kept the keyboard in {len(tabs)} new tabs, older tabs and behind everything that opened.")
+        finally:
+            server.shutdown()
 
 
 def check_site_data(engine, key, title, pixel, restart, home):

@@ -16,6 +16,7 @@ from x11_test import (
     check_fullscreen,
     check_linked,
     check_site_data,
+    check_typing,
     check_wheel,
     client_rect,
     locate,
@@ -176,6 +177,14 @@ def test(root, start, options):
             lambda: wait_for(page_loaded, 25),
             title,
         )
+    elif options.typing:
+        check_typing(key, window, snapshot, compare=True)
+        key("alt+F4")
+        wait_for(lambda: title().startswith(b"Close this window?"))
+        key("Right")
+        key("Return")
+        assert child.wait(timeout=18) == 0
+        return
     else:
         check_wheel(key, left, top, width, height, window, snapshot, pixel)
     close()
@@ -189,7 +198,15 @@ def main():
     group.add_argument("--demo", action="store_true")
     group.add_argument("--linked", action="store_true")
     group.add_argument("--device-sites", choices=("Chromium", "Gecko"))
+    group.add_argument(
+        "--typing",
+        action="store_true",
+        help="type in new and older tabs without clicking the page, with Gecko on the headless path",
+    )
     args = parser.parse_args()
+    if args.typing:
+        # Windows and macOS never show Gecko's own windows. Take that path.
+        os.environ["MELLOW_GECKO_WAYLAND"] = "0"
     with tempfile.TemporaryDirectory(prefix="mellow-x11-") as work:
         root = Path(work).resolve()
         with window_session(root, keyring=True) as start:

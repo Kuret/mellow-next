@@ -21,6 +21,7 @@ from x11_test import (
     check_fullscreen,
     check_linked,
     check_menu,
+    check_typing,
     check_site_data,
     check_wheel,
     client_rect,
@@ -710,8 +711,11 @@ def check_window(options, start, env, root):
         wait_closed(12)
         return
 
+    if options.typing:
+        check_typing(key, window, snapshot, compare=True)
     if options.menu:
         check_menu(key, window, width, height, snapshot, pixel)
+    if options.menu or options.typing:
         key("alt+F4")
         wait_for(
             lambda: checked("xdotool", "getwindowname", window).startswith(
@@ -908,6 +912,11 @@ if __name__ == "__main__":
     mode.add_argument("--wheel", action="store_true")
     mode.add_argument("--tools", action="store_true", help="Navigate after closing Developer Tools.")
     mode.add_argument("--menu", action="store_true", help="Check tab and folder menus from the keyboard.")
+    mode.add_argument(
+        "--typing",
+        action="store_true",
+        help="Type in new and older tabs without clicking the page, also after a dropdown, Finder or a comparison closes.",
+    )
     mode.add_argument("--engine-checks", action="store_true")
     mode.add_argument("--login", action="store_true")
     parser.add_argument(
