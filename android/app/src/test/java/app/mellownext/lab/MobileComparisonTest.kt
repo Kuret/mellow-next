@@ -231,6 +231,8 @@ class MobileComparisonTest {
         pair.gesture(1, ComparisonAction.PRESS)
         pair.gesture(1, ComparisonAction.RELEASE)
         pair.reply(1)
+        pair.reply(0)
+        pair.look(0)
         // The other pane has answered, and starts to load something else.
         pair.pages[0].comparison!!.leave()
         pair.reply(0)
@@ -878,11 +880,34 @@ class MobileComparisonTest {
     }
 
     /** Answer every open question, the leading pane first. */
-    private fun MobileComparison.settle(flags: Int = 272) {
+    private fun MobileComparison.answer(flags: Int = 272): Boolean {
+        var any = false
         while (true) {
             val i = listOf(leader, 1 - leader).firstOrNull { receivers[it].queries.isNotEmpty() }
-            reply(i ?: return, flags = flags)
+            reply(i ?: return any, flags = flags)
+            any = true
         }
+    }
+
+    /** A press is looked at twice. Answer until no more questions follow. */
+    private fun MobileComparison.settle(flags: Int = 272) {
+        var quiet = 0
+        while (quiet < 7) {
+            quiet = if (answer(flags)) 0 else quiet + 1
+            pass()
+        }
+    }
+
+    /** Wait until the core asks this pane again. */
+    private fun MobileComparison.look(i: Int) {
+        repeat(20) { if (receivers[i].queries.isEmpty()) pass() }
+        assertTrue(receivers[i].queries.isNotEmpty())
+    }
+
+    private fun MobileComparison.pass() {
+        Thread.sleep(16)
+        now += 16
+        tick()
     }
 
     // The core has a monotonic clock of its own. Move the Kotlin clock along.
@@ -890,10 +915,8 @@ class MobileComparisonTest {
         val deadline = System.nanoTime() + 20_000_000_000L
         while (!done()) {
             assertTrue("No change in time", System.nanoTime() < deadline)
-            Thread.sleep(16)
-            now += 16
-            tick()
-            settle()
+            pass()
+            answer()
         }
     }
 

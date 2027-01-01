@@ -24,6 +24,8 @@ const CLICK_MS: u64 = 5000;
 /// is as long as a page gets to load. Later than that, the user is busy with
 /// something else, and nobody expects a click any more.
 const CONSENT_MS: u64 = PAGE_MS;
+/// A button that slides in is somewhere else in the next frame.
+const LOOK_MS: u64 = 48;
 const SETTLE_MS: u64 = 240;
 const SWIPE_SETTLE_MS: u64 = 680;
 const VERIFY_SCROLL_MS: u64 = 180;
@@ -32,8 +34,6 @@ const CHOICE_MS: u64 = 200;
 const HEARD_MS: u64 = 900;
 /// How often the others scroll along with a finger.
 const LIVE_MS: u64 = 120;
-/// Less than half a pixel between two looks at a frame is rounding.
-const STILL: u32 = 32;
 /// A hand moves a little during a click. A drag goes further.
 const SLACK: u16 = 500;
 
@@ -318,6 +318,8 @@ struct Press {
     until: u64,
     next: u64,
     tries: u32,
+    /// Where the control was at the first look.
+    seen: Option<Area>,
 }
 
 #[derive(Clone, Debug)]
@@ -1619,6 +1621,7 @@ impl Replay {
                 until: now.saturating_add(wait),
                 next: now,
                 tries: 0,
+                seen: None,
             })
         });
     }
@@ -2238,12 +2241,7 @@ impl Replay {
             };
             // It can also still be sliding into view.
             let hop = &found.hops[depth];
-            let moved = area
-                .0
-                .iter()
-                .zip(hop.area.0)
-                .any(|(a, b)| a.abs_diff(b) > STILL);
-            if frame != hop.frame || moved {
+            if frame != hop.frame || !area.rests(hop.area) {
                 return self.failed(now, pane, work, Reason::Layout, out);
             }
             ask.hops.push(Hop {
@@ -2335,6 +2333,16 @@ impl Replay {
                 self.failed(now, pane, work, Reason::Timeout, out);
             }
             return;
+        }
+        // Look twice. A dialog that still slides in would get the press where
+        // another of its buttons is by then.
+        if let Job::Press(press) = &mut work.job {
+            let area = found.area();
+            if !press.seen.is_some_and(|seen| area.rests(seen)) {
+                press.seen = Some(area);
+                work.next = now.saturating_add(LOOK_MS);
+                return self.lanes[pane].queue.push_front(work);
+            }
         }
         // Nothing outside the page or its frames may get a click that was
         // meant for a control inside one.
@@ -2522,6 +2530,7 @@ impl Replay {
                         return lane.miss(page, reason);
                     }
                 }
+                press.seen = None;
                 let target = &press.found.sample.target;
                 // Text and empty space have nothing that can still turn up.
                 let waits = target.is(Target::LABELLED)

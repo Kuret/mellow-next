@@ -1811,6 +1811,13 @@ mod tests {
     // Every page handles every key at once.
     static BEAT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
+    /// A control has to stay where it is before the other panes press it.
+    fn look_again(scene: &mut Comparison) {
+        std::thread::sleep(Duration::from_millis(60));
+        let commands = scene.replay.tick(scene.now());
+        scene.apply(commands);
+    }
+
     fn answer(scene: &mut Comparison, pane: usize, host: &RecordedHost) -> Vec<Web> {
         let field = mellow_host::compare::Target {
             flags: mellow_host::compare::Target::ORDINARY,
@@ -1972,6 +1979,7 @@ mod tests {
                 for pane in 0..2 {
                     sent[pane].extend(answer(scene, pane, &hosts[pane]));
                 }
+                look_again(scene);
             }
             sent
         };
@@ -2091,6 +2099,7 @@ mod tests {
             for (pane, host) in hosts.iter().enumerate() {
                 for _ in 0..3 {
                     answer_as(&mut scene, pane, host, target.clone());
+                    look_again(&mut scene);
                 }
                 scene.open(pane, address(pane), false);
                 let web = host.take_web();

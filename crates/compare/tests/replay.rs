@@ -27,6 +27,11 @@ fn hit(id: std::num::NonZeroU32, at: Point, target: Target) -> Reply {
     }
 }
 
+fn asks_for(probe: &Probe, name: u32) -> bool {
+    let expected = probe.expected.as_ref();
+    expected.is_some_and(|target| target.keys[1] == [name, 1])
+}
+
 fn act(action: Action) -> Gesture {
     Gesture { at: HERE, action }
 }
@@ -133,6 +138,10 @@ impl Lab {
     fn input(&mut self, gesture: Gesture) {
         let commands = self.replay.input(self.now, self.replay.leader(), gesture);
         self.run(commands);
+        // The others look twice before they press.
+        if matches!(gesture.action, Action::Press | Action::Release) {
+            self.wait(60);
+        }
     }
 
     fn act(&mut self, action: Action) {
@@ -209,7 +218,7 @@ fn a_page_that_hangs_still_gets_its_own_input_once() {
     lab.act(Action::Release);
     lab.act(typed(4));
     assert!(lab.got(0).is_empty());
-    lab.wait(1900);
+    lab.wait(1700);
     assert!(lab.got(0).is_empty());
     lab.wait(2400);
     assert_eq!(lab.got(0), [Action::Press, Action::Release, typed(4)]);
@@ -380,7 +389,7 @@ fn input_waits_for_a_page_that_is_still_loading() {
     lab.wait(3000);
     assert!(lab.got(1).is_empty());
     lab.replay.place(1, here(1, 1));
-    lab.wait(40);
+    lab.wait(100);
     assert_eq!(lab.got(1), [Action::Press, Action::Release, typed(3)]);
 }
 
@@ -851,7 +860,7 @@ fn a_key_is_looked_up_once_and_comes_up_where_it_went_down() {
 fn a_later_click_waits_for_the_one_before_it() {
     let mut lab = Lab::new(2, |pane, probe| {
         // The control at the top exists in one pane only.
-        if pane == 1 && probe.expected.as_ref().unwrap().keys[1] == [1, 1] {
+        if pane == 1 && asks_for(probe, 1) {
             return Some(Reply::stopped(probe.id, Reason::Control));
         }
         let name = if pane == 0 && probe.at == HERE { 1 } else { 2 };
@@ -873,7 +882,7 @@ fn a_later_click_waits_for_the_one_before_it() {
     use std::cell::Cell;
     thread_local!(static TRIES: Cell<u32> = const { Cell::new(0) });
     let mut lab = Lab::new(2, |pane, probe| {
-        let first = pane == 1 && probe.expected.as_ref().unwrap().keys[1] == [1, 1];
+        let first = pane == 1 && asks_for(probe, 1);
         if first && TRIES.replace(TRIES.get() + 1) < 5 {
             return Some(Reply::stopped(probe.id, Reason::Control));
         }
@@ -2069,4 +2078,40 @@ fn a_click_on_the_very_edge_is_still_a_click() {
         action: Action::Release,
     });
     assert_eq!(lab.got(1), CLICK);
+}
+
+#[test]
+fn a_button_that_still_slides_in_gets_no_press_yet() {
+    use std::cell::Cell;
+    thread_local!(static LEFT: Cell<i32> = const { Cell::new(0) });
+    for mode in [Mode::Follow, Mode::Mirror] {
+        LEFT.set(6);
+        let mut lab = Lab::new(2, |pane, probe| {
+            let reply = choice(probe, probe.at, true, false);
+            if pane == 0 || probe.purpose != Purpose::Press {
+                return reply;
+            }
+            // A little further in every frame, over the place of another one.
+            let left = LEFT.replace((LEFT.get() - 1).max(0));
+            let at = Point {
+                y: THERE.y + 400 * left as u16,
+                ..THERE
+            };
+            choice(probe, at, true, false)
+        });
+        lab.replay.set_mode(mode);
+        lab.act(Action::Press);
+        lab.act(Action::Release);
+        assert!(lab.got(1).is_empty());
+        lab.wait(1000);
+        let pressed = lab.sent.iter().find_map(|(pane, command)| match command {
+            Command::Deliver(gesture) if *pane == 1 && gesture.action == Action::Press => {
+                Some(gesture.at)
+            }
+            _ => None,
+        });
+        assert_eq!(pressed, Some(THERE), "{mode:?}");
+        assert_eq!(lab.got(1), CLICK);
+        assert!(lab.replay.settled());
+    }
 }

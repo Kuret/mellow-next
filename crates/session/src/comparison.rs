@@ -783,7 +783,12 @@ mod tests {
             (1, ComparisonAction::Press)
         );
         assert!((acted.steps[0].x - 0.4).abs() < 0.0001);
-        let followed = input.answer(0, answer(&acted.steps[1]));
+        // It has to stay where it is for a moment.
+        assert!(input.answer(0, answer(&acted.steps[1])).steps.is_empty());
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let again = input.tick();
+        assert_eq!(again.steps[0].action, ComparisonAction::Inspect);
+        let followed = input.answer(0, answer(&again.steps[0]));
         assert_eq!(followed.steps.len(), 1);
         assert!((followed.steps[0].x - 0.8).abs() < 0.0001);
         let stopped = input.pause();

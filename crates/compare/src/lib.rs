@@ -227,6 +227,13 @@ impl Area {
         })
     }
 
+    /// Less than half a pixel between two looks is rounding.
+    fn rests(self, before: Self) -> bool {
+        const STILL: u32 = 32;
+        let mut sides = self.0.iter().zip(before.0);
+        sides.all(|(a, b)| a.abs_diff(b) <= STILL)
+    }
+
     /// Less than a pixel beside it is rounding.
     fn contains(self, at: Point) -> bool {
         const EDGE: i32 = 64;
