@@ -91,7 +91,7 @@ browser.webNavigation.onCommitted.addListener((d) => {
   once.commit(d);
   filter.committed(d);
 });
-browser.webNavigation.onCreatedNavigationTarget.addListener((d) =>
+browser.webNavigation.onCreatedNavigationTarget?.addListener((d) =>
   once.end(d.sourceTabId),
 );
 for (const event of [
@@ -110,10 +110,37 @@ browser.tabs.onRemoved.addListener((id) => {
   filter.close(id);
 });
 
+async function inherited(tabId, frameId) {
+  const tab = filter.tabs.get(tabId);
+  if (!tab?.policy || !tab.policy.active(tab.top)) return;
+  const counts = tab.counts;
+  const frames = await browser.webNavigation.getAllFrames({ tabId });
+  if (filter.tabs.get(tabId)?.counts !== counts) return;
+  let frame = frames.find((f) => f.frameId === frameId);
+  if (!frame || !/^about:(blank|srcdoc)([?#]|$)/.test(frame.url)) return;
+  while (frame && /^about:(blank|srcdoc)([?#]|$)/.test(frame.url))
+    frame = frames.find((f) => f.frameId === frame.parentFrameId);
+  if (!frame || !/^https?:/.test(frame.url)) return;
+  const { css } = tab.policy.document(frame.url, tab.top);
+  if (css)
+    await browser.tabs.insertCSS(tabId, {
+      frameId,
+      matchAboutBlank: true,
+      cssOrigin: "user",
+      code: css,
+    });
+}
+
 browser.runtime.onMessage.addListener((message, sender) => {
   if (sender.id !== browser.runtime.id || !sender.tab) return;
   const tabId = sender.tab.id,
     frameId = sender.frameId;
+  if (
+    message.inherited &&
+    frameId &&
+    /^about:(blank|srcdoc)([?#]|$)/.test(sender.url)
+  )
+    return inherited(tabId, frameId).catch(() => {});
   if (message.started)
     return documents.finish({ requestId: message.started, tabId, frameId });
   const names = (value) =>

@@ -12,6 +12,15 @@
     "webNavigation",
     "tabs"
   ],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["blank.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ],
   "background": {
     "scripts": ["background.mjs"],
     "type": "module",
