@@ -62,7 +62,8 @@ if [[ -z ${MELLOW_CHECK_UBO:-} ]]; then
 fi
 
 [[ -x ${MELLOW_CEF_OSR:-} ]] || { echo "The stock helper is missing." >&2; exit 1; }
-copy=$(mktemp -d)
+# The helper refuses a path with links, such as /var on a Mac.
+copy=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$copy"' EXIT
 # A second location simulates the next release in a new directory.
 ditto "${MELLOW_CEF_UBO%/Contents/MacOS/mellowcef}" "$copy/mellowcef.app"
