@@ -235,11 +235,14 @@ export MELLOW_GECKO="$PWD/target/gecko-build/linux/dist/firefox/firefox"
 python3 scripts/pace.py
 python3 scripts/pace.py gecko --only scroll,answer --repeat 3
 MELLOW_GECKO_WAYLAND=0 python3 scripts/pace.py gecko
+python3 scripts/pace.py --linked chromium gecko ladybird
 # A folder with gecko and cef-ubo or cef from a Windows ZIP
 python3 scripts/pace.py --windows /path/to/helpers
 ```
 
-The parts for `--only` are `open`, `switch`, `scroll`, `busy`, `linked` and `answer`. The `linked` part scrolls an ordinary tab beside an open comparison pane. Each run waits up to 45 seconds for a quiet machine and reports how busy the processors were. Set `MELLOW_PACE_WAIT` to wait longer. Another build on the same machine can halve every frame rate, so alternate between two builds and repeat. Set `MELLOW_PACE_SCALE` for another display scale.
+With `--linked`, each engine you name leads a comparison once. Each line is one pane on one page with one kind of input: its frame rate, its largest step back, how soon it started and how far it ended from the leading pane. Ladybird takes part if `MELLOW_LADYBIRD_BROWSER` and `MELLOW_LADYBIRD_RUNTIME` are set.
+
+Without `--linked`, the parts for `--only` are `open`, `switch`, `scroll`, `busy`, `linked` and `answer`. The `linked` part scrolls an ordinary tab beside an open comparison pane. With `--linked`, they are `text`, `images` and `list`. Each run waits up to 45 seconds for a quiet machine and reports how busy the processors were. Set `MELLOW_PACE_WAIT` to wait longer. Another build on the same machine can halve every frame rate, so alternate between two builds and repeat. Set `MELLOW_PACE_SCALE` for another display scale.
 
 ### Measure an idle Linux window
 

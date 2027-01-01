@@ -372,7 +372,21 @@ Stock CEF used 9 / 9 / 2 ms with one tab on Linux. Mellow asks Gecko’s composi
 
 Cold starts did not change. About a second goes to uBlock Origin, which loads its filters before the first request. Reading its package only once and starting it earlier made no measurable difference.
 
-**Limits.** Wine on Linux is not Windows, so check the Windows numbers on a PC. Other builds were running on this host, and a busy host can halve every frame rate. When a page’s scripts are stuck after a scroll, Gecko can still give a click to the element that was there before the scroll. In a linked comparison, Gecko animates mouse wheel notches while its pane leads. A Gecko pane that follows still moves in steps, because Mellow lines it up with the leading page by jumping to the same place.
+**Limits.** Wine on Linux is not Windows, so check the Windows numbers on a PC. Other builds were running on this host, and a busy host can halve every frame rate. When a page’s scripts are stuck after a scroll, Gecko can still give a click to the element that was there before the scroll.
+
+**Linked comparisons.** A pane that follows now gets the same wheel notches and touchpad steps as the leading pane, so each engine uses its own animation. Mellow lines the panes up after they stop. Before, it lined them up on a timer, in the middle of an animation. Chromium, Gecko and Ladybird were open side by side on Linux, and each of them led once on a long text, a page of pictures and a list.
+
+| Pane that follows | Before | Now |
+|---|---:|---:|
+| Gecko, mouse wheel | 9 fps | 59–60 fps |
+| Gecko, touchpad, Chromium leads | 59–60 fps | 59–60 fps |
+| Gecko, touchpad, Ladybird leads | Started 4 s late | 59–60 fps |
+| Chromium, mouse wheel or touchpad, Gecko leads | 58–60 fps | 58–60 fps |
+| Ladybird, mouse wheel or touchpad | 2–4 fps | 8–14 fps |
+| Chromium or Gecko, Page Down, the other one leads | 5–15 fps | 41–54 fps |
+| Farthest from the leading pane, 2.5 s after the last wheel or touchpad step | 1,703 px | 1 px or less |
+
+None of the panes moved back. Ladybird reaches 10–15 fps when it leads, because Mellow takes a screenshot for each frame. After a key, the other panes start about 150 ms later than the leading pane, since they get a position and not the key. On a page that had just opened, Gecko often missed the first notch. Mellow took three seconds there to look up what was under the pointer, and the notch waited for that. In some runs Gecko also moved half as far, or its compositor scrolled without telling the page. Several notches that waited together could lose part of their distance as well, because Gecko moves at most one page for each wheel event. All of these bugs are fixed.
 
 **Android.** On an API 35 emulator with software graphics, six flings through a long page drew 45 to 122 frames in four runs with GeckoView in a `TextureView`. Two `SurfaceView` runs drew 128 and 162 frames, with about 15% less CPU time. Ordinary Gecko pages now use a `SurfaceView` on Android 12 or later. The [surface checks](BUILD.md#the-gecko-surface-on-android) passed with both surfaces on that emulator. Debug and release builds scrolled and started equally fast there. The emulator’s WebView was too old to compare Chromium, and no phone was tested.
 
