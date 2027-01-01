@@ -305,12 +305,14 @@ Use this to browse one site in several engines at the same time. You control one
 #### Follow
 
 - **Scrolling.** The other panes scroll along with your mouse wheel, finger, keys or scrollbar, including in a list inside the page. After scrolling stops, they line up with the same item or the same part of the page. They also show where your pointer is.
-- **Links and searches.** The other panes open the address that the leading pane went to. They never get your click or what you typed. Search results work the same way.
-- **Cookie choices.** If you choose **Accept**, **Reject**, **Save choices** or **Manage options** in a cookie dialog, the other panes get the same choice. Mellow only does this for a button whose label is such a choice, in a dialog of a known consent platform or one whose title is about cookies. Everything around the button also has to match. In other cookie dialogs, make the choice in each pane yourself.
+- **Links and searches.** The other panes open the address that the leading pane went to. They never get your click or what you typed. Search results work the same way. Following a link opens the same address in the other panes, so a link that does something by itself, such as liking a post, does it there too.
+- **Cookie choices.** If you choose **Accept**, **Reject**, **Save choices** or **Manage options** in a cookie dialog, the other panes get the same choice. Mellow only does this if the button is nothing but a cookie choice. **Accept and create account** stays in the leading pane. The button has to be in the dialog of a known consent platform, or in a dialog with a title such as **Cookie settings** or **We use cookies**. The whole dialog has to show the same text in every pane. For **Save choices**, its switches have to match too. In a dialog with more than 20,000 characters, Mellow compares only the title and the part around the button. A pane gets the choice if its dialog opens within eight seconds and the button has stopped moving. In other cases, make the choice in that pane yourself.
 
 Everything else stays in the leading pane: other clicks, typing, menus and dropdown choices. You can sign in, pay or send something there, and it happens once.
 
-**Different page** means that a pane is at another address. Mellow doesn’t open an address in the other panes after a submitted form, on a sign-out page, or if the address could work only once, only for one person or does something by itself, such as adding an item to a cart. Go to the same page in that pane yourself, or choose **Return to start**. The pane follows again from the next page on.
+**Different page** means that a pane is at another address. Mellow doesn’t open an address in the other panes after a submitted form, on a sign-out page, or if the address could work only once, only for one person or does something by itself, such as adding an item to a cart. That is a guess from the words in the address, so it can miss one. Go to the same page in that pane yourself, or choose **Return to start**. The pane follows again from the next page on.
+
+**Not opened** means that the comparison started at such an address. Only the leading pane opens it. **Restart comparison**, **Restart both** and **Return to start** do the same. The other panes follow from the next page on.
 
 #### Mirror clicks and typing
 
@@ -351,7 +353,7 @@ Mellow never sends input to a pane that shows a different site from the leading 
 - On Android, use the arrows in a pane header or the system Back gesture. With a physical keyboard, **Alt+Left**, **Alt+Right** and **Ctrl+R** also work.
 - If you have unsaved edits, Mellow asks before you go back or forward.
 
-**Start again.** **Restart comparison** on desktop or **Restart both** on Android opens the starting address again in every pane. **Return to start** does the same without restarting the engines. On Android it’s available while you use the panes separately. Cookies and sign-ins stay. If one engine stops, choose **Retry** in that pane. It continues at the page of the leading pane.
+**Start again.** **Restart comparison** on desktop or **Restart both** on Android opens the starting address again in every pane, unless Mellow holds it back as described under [Follow](#follow). **Return to start** does the same without restarting the engines. On Android it’s available while you use the panes separately. Cookies and sign-ins stay. If one engine stops, choose **Retry** in that pane. It continues at the page of the leading pane.
 
 **Zoom and size.** On desktop, the label under each pane shows the engine, its version and, if there’s room, the viewport size in CSS pixels. Use the zoom controls in the sidebar or **Ctrl++** and **Ctrl+−** to zoom all panes together. **Ctrl+0** resets zoom. At the same page zoom, two engines can report different viewport sizes. On Android, each pane header shows the viewport size below the host.
 
