@@ -157,6 +157,11 @@ class BrowserActivity : ComponentActivity() {
             LaunchedEffect(state, state?.sites, state?.side?.locked, former) {
                 if (!former) state?.removeRetiredSites { old, separate -> app.eraseSites(old, separate) }
             }
+            // Saving a blocker setting locks earlier versions out of this profile.
+            // So the note about uBlock Origin always comes first.
+            LaunchedEffect(state, former, welcome, awake, state?.side?.locked) {
+                if (!former && !welcome && awake) state?.offerCookieLists()
+            }
             LaunchedEffect(awake, sensitive, hiding) {
                 if (!awake) return@LaunchedEffect
                 // A stale private frame must not be capturable during a switch.

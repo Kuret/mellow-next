@@ -6,6 +6,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 
@@ -629,6 +630,23 @@ internal class BrowserState(
             if (renewed) page.refresh()
             else message = "Your choice is saved. Reload the page to use it."
         }
+    }
+
+    private var askedCookies = false
+
+    /** Once, on the first start. The answer stays on this device. */
+    suspend fun offerCookieLists() {
+        if (separate || askedCookies) return
+        val open = filters.first { it != FilterState.Opening } as? FilterState.Open ?: return
+        val space = side.spaceId
+        val offer =
+            withContext(io) {
+                runCatching { open.filters.settings(space).offerCookieLists }.getOrDefault(false)
+            }
+        if (!offer || !active || side.locked || sheet != null || reviewing || !foreground) return
+        askedCookies = true
+        revealing = false
+        show(Card.CookieLists)
     }
 
     /** The owner asked, so a metered connection and the usual interval don't matter. */
