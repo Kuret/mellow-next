@@ -215,30 +215,20 @@ fn a_changed_library_is_refused() {
 
 #[test]
 #[cfg(target_pointer_width = "64")]
-#[ignore = "WP1 step B: WP6 wasm runner must read the same native rules file"]
-fn wasm_and_native_match_the_same_requests() {
-    let sources = [list("||ad.test^$script")];
-    let compiled = compile(GECKO, &sources).unwrap();
-    let base = Base::open(compiled.bytes.clone(), compiled.sha256).unwrap();
-    let p = Policy::new(base, library(), &Overlay::default()).unwrap();
-    let requests: Vec<_> = (0..1000)
-        .map(|i| {
-            let host = if i % 2 == 0 { "ad" } else { "good" };
-            format!("https://{host}.test/{i}.js")
-        })
-        .collect();
-    let native: Vec<_> = requests
-        .iter()
-        .map(|url| p.check(&query(url, Kind::Script)))
-        .collect();
-    assert!(native.contains(&Verdict::Block) && native.contains(&Verdict::Allow));
-    assert_eq!(native, wasm_verdicts(&compiled, &requests));
-}
-
-#[cfg(target_pointer_width = "64")]
-fn wasm_verdicts(_compiled: &Compiled, _requests: &[String]) -> Vec<Verdict> {
-    // WP6 supplies the runner. No results must fail the parity assertion.
-    Vec::new()
+fn native_index_carries_the_portable_hash_fingerprint() {
+    // The full parity check is tests/parity.sh. It runs the WP6 extension
+    // against this crate's native output and the shared WP11 corpus.
+    let mut file = compile(GECKO, &[list("||ad.test^$script")]).unwrap();
+    assert!(file.bytes.starts_with(FORMAT.as_bytes()));
+    let offset = FORMAT.find("fx64-").unwrap();
+    file.bytes[offset + 2..offset + 4].copy_from_slice(b"32");
+    // A perfectly intact file made with the wrong hasher must still fail.
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(&file.bytes).into();
+    assert!(matches!(
+        Base::open(file.bytes, digest),
+        Err(OpenError::Version)
+    ));
 }
 
 #[test]
