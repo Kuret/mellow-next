@@ -9,6 +9,8 @@ mod store;
 #[cfg(test)]
 mod testing;
 mod text;
+#[cfg(feature = "tools")]
+pub mod tools;
 mod worker;
 
 pub use catalog::catalog;

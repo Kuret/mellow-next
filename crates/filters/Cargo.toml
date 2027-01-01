@@ -4,6 +4,19 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# For examples/lists.rs only.
+tools = []
+
+[[example]]
+name = "lists"
+required-features = ["tools"]
+
+# Starts itself again as the compiler process, so it has its own main.
+[[test]]
+name = "shipped"
+harness = false
+
 [dependencies]
 anyhow.workspace = true
 flate2 = "1"

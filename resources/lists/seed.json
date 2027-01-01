@@ -1,0 +1,96 @@
+{
+  "lists": {
+    "adguard-dutch": {
+      "url": "https://filters.adtidy.org/extension/ublock/filters/8.txt",
+      "fetched": 1798826279,
+      "sha256": "81b5603de93779e08d27bc8f40587c3c330f65e97b6543f1987a9d003fc2136a",
+      "bytes": 103497,
+      "rules": 1951,
+      "files": {
+        "https://filters.adtidy.org/extension/ublock/filters/8.txt": "658ce4be8fe22eb124729e5d2c844e7284b1c8fd48067a8cca46c2cdff2862ef"
+      }
+    },
+    "easylist": {
+      "url": "https://ublockorigin.github.io/uAssets/thirdparties/easylist.txt",
+      "fetched": 1798826278,
+      "sha256": "2f847cf6a2685f1a34b4b5141d58ad9acb58fd82bc2bcd1f1849dccac15c485a",
+      "bytes": 2295501,
+      "rules": 87743,
+      "files": {
+        "https://ublockorigin.github.io/uAssets/thirdparties/easylist.txt": "2f847cf6a2685f1a34b4b5141d58ad9acb58fd82bc2bcd1f1849dccac15c485a"
+      }
+    },
+    "easyprivacy": {
+      "url": "https://ublockorigin.github.io/uAssets/thirdparties/easyprivacy.txt",
+      "fetched": 1798826278,
+      "sha256": "f27b56ae2b215a6514a9f0e5fa7a97f1afd807b7f78e36fcc4cb9d7b435b5d0c",
+      "bytes": 1526885,
+      "rules": 57314,
+      "files": {
+        "https://ublockorigin.github.io/uAssets/thirdparties/easyprivacy.txt": "f27b56ae2b215a6514a9f0e5fa7a97f1afd807b7f78e36fcc4cb9d7b435b5d0c"
+      }
+    },
+    "ubo-ads": {
+      "url": "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+      "fetched": 1798826278,
+      "sha256": "046d8110b0fe817bd123a2e528b76990ce709a2be4cb98bcb09b57a1088b11f9",
+      "bytes": 2512961,
+      "rules": 23139,
+      "files": {
+        "https://ublockorigin.github.io/uAssets/filters/filters-2020.txt": "dd4fcfd8d1d1082dafbcc9287da6737008dc516facf9310df38127f9b6ad6ca9",
+        "https://ublockorigin.github.io/uAssets/filters/filters-2021.txt": "b9484214edb7e02ece31ce9da6eb4fb8b3779d8b538934aa921688eca1f3e669",
+        "https://ublockorigin.github.io/uAssets/filters/filters-2022.txt": "d181b37a8de641fd21af8e87aa3e2f2f0012e77cd1d823efc524a168d63889dc",
+        "https://ublockorigin.github.io/uAssets/filters/filters-2023.txt": "9765f56e6a77773148ffbfce13f83d4312017aade4812333405e3e6f6cc5cb37",
+        "https://ublockorigin.github.io/uAssets/filters/filters-2024.txt": "00bb07ed8dd4e4858e5e0f543b5d43ae3c4ddf155ea5dd8fe612eb036e6386cc",
+        "https://ublockorigin.github.io/uAssets/filters/filters-2025.txt": "0aaac2c162a1f554e295b9483ea4f0fd553fca00b1e8ba8bb351221275e24ba7",
+        "https://ublockorigin.github.io/uAssets/filters/filters-2026.txt": "3e3a54f01168df66d49642c131664b2a9f2d48a4eeec1cc1f09cd6765daf6669",
+        "https://ublockorigin.github.io/uAssets/filters/filters-2027.txt": "f4134ae21247bb801c216f7b3efaab3f8f435c1bdac987db63ac93e32d4024e8",
+        "https://ublockorigin.github.io/uAssets/filters/filters-general.txt": "f08629368e75999d361870276848a1f43ac6435d36300aed0a341b795ce91f43",
+        "https://ublockorigin.github.io/uAssets/filters/filters-mobile.txt": "e32cef40f31e9ab1d5e18823e310735ab0f494cd5f131e86fdcbe761186988f6",
+        "https://ublockorigin.github.io/uAssets/filters/filters.txt": "36cccdaa98a935ae0b4e777acc61a73cac18578e4dedff86e31db5424e26011c",
+        "https://ublockorigin.github.io/uAssets/filters/ubo-link-shorteners.txt": "a18c47720aed46c148528f64b3d18e00de016e6acec9e98bf9611d3a996b8ae8"
+      }
+    },
+    "ubo-badware": {
+      "url": "https://ublockorigin.github.io/uAssets/filters/badware.txt",
+      "fetched": 1798826278,
+      "sha256": "c65eef44b62be1892184e70a093252b84d6fa95411d5a4b770cde2dfe86b579b",
+      "bytes": 270869,
+      "rules": 4756,
+      "files": {
+        "https://ublockorigin.github.io/uAssets/filters/badware.txt": "c65eef44b62be1892184e70a093252b84d6fa95411d5a4b770cde2dfe86b579b"
+      }
+    },
+    "ubo-privacy": {
+      "url": "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
+      "fetched": 1798826278,
+      "sha256": "9ef13fb2c66e5a197096022d4c02e7849e8937abbc6fac8efcbb2b25791ba2ad",
+      "bytes": 196206,
+      "rules": 1610,
+      "files": {
+        "https://ublockorigin.github.io/uAssets/filters/privacy.txt": "b4e9dc16a06635e91a2cfbea1ac6772392400943df8d97839c5fb4c639e6e393",
+        "https://ublockorigin.github.io/uAssets/filters/resource-abuse.txt": "0e019a26fb36f94a617f2c6e30e671b5092face67ecc9f575beae4c6cb9cfcb1"
+      }
+    },
+    "ubo-quick": {
+      "url": "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
+      "fetched": 1798826278,
+      "sha256": "ad247cc692c5286dceea40f0caaeb1630d37bd6668f750d098d696c3119e2877",
+      "bytes": 97971,
+      "rules": 438,
+      "files": {
+        "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt": "ad247cc692c5286dceea40f0caaeb1630d37bd6668f750d098d696c3119e2877"
+      }
+    },
+    "ubo-unbreak": {
+      "url": "https://ublockorigin.github.io/uAssets/filters/unbreak.txt",
+      "fetched": 1798826278,
+      "sha256": "d0f328e597f518259455ca2ab8cd1066c0af03baa51a84f8c3dfad304adf6837",
+      "bytes": 282757,
+      "rules": 2478,
+      "files": {
+        "https://ublockorigin.github.io/uAssets/filters/unbreak.txt": "d0f328e597f518259455ca2ab8cd1066c0af03baa51a84f8c3dfad304adf6837"
+      }
+    }
+  }
+}
