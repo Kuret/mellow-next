@@ -182,6 +182,17 @@ with tempfile.TemporaryDirectory(dir=disk(), prefix="mw-") as work:
             signed_in(b, base, "BLUE")
             b.quit()
             say("Stock Chromium was used last and kept a separate sign-in.; profiles", stores("Two"))
+            d = App(start, env, r"C:\Three", "old4")
+            d.enter("ctrl+t", base + "/field-check")
+            d.color("PLUM")
+            d.engine(4)
+            time.sleep(1)
+            d.color("PLUM")
+            d.enter("ctrl+l", base + "/field-check?save")
+            d.color("BLUE")
+            time.sleep(1)
+            d.quit()
+            say("published ZIP, third folder: uBlock Origin was used last; profiles", stores("Three"))
             unpack(NEW, folder)
             before = ops()
             a = App(start, env, r"C:\One", "new1")
@@ -226,4 +237,26 @@ with tempfile.TemporaryDirectory(dir=disk(), prefix="mw-") as work:
                 stores("Two"),
             )
             b.quit()
+
+            def still_there(data, name, *, patched=False):
+                """Every kind of site data of an earlier build, not only the cookie."""
+                app = App(start, env, data, name)
+                app.enter("ctrl+t", base + "/field-check")
+                if patched:
+                    app.color("PLUM")
+                    app.engine(4)
+                app.color("GREEN")
+                app.quit()
+
+            for launch in (1, 2):
+                still_there(r"C:\Three", f"new4-{launch}")
+            say("candidate: all site data of the patched Chromium is there; profiles", stores("Three"))
+            unpack(OLD, folder)
+            still_there(r"C:\One", "back1")
+            still_there(r"C:\Three", "back3", patched=True)
+            say("published ZIP again: it still finds the site data of both engines")
+            unpack(NEW, folder)
+            still_there(r"C:\One", "again1")
+            still_there(r"C:\Three", "again3")
+            say("candidate again: the site data is still there")
 print("Upgrade passed.")
