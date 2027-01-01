@@ -26,3 +26,7 @@ serde_json.workspace = true
 adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 flate2 = "1"
 sha2 = "0.10"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+mellow-probe.workspace = true
+regex = "1"

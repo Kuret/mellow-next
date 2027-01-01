@@ -10,3 +10,8 @@ cd "$extension"
 cargo build --locked -j 4 --release --lib --target wasm32-unknown-unknown
 cargo build --locked -j 4 --release --bin fixture
 node parity.mjs "$pages" "$root"/crates/blocking/data/{easylist,easyprivacy}.txt.gz
+
+# Compare the shipped lists with the Gecko core on the same recorded requests.
+cd "$root"
+MELLOW_PARITY_PAGES="$pages" cargo test --locked -j 4 --release -p mellow-blocking \
+    --test webkit_replay -- --ignored --nocapture
