@@ -117,6 +117,7 @@ pub fn webkit_lists(
                     if let Rule::Network {
                         webkit: true,
                         redirect: replace,
+                        ..
                     } = rule
                     {
                         if replace {

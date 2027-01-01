@@ -4,19 +4,19 @@ mod conditions;
 mod document;
 mod exports;
 mod files;
-pub use exports::{ladybird_text, webkit_lists};
 mod input;
 mod library;
 mod network;
 pub use conditions::preprocess;
 pub use document::page_scripts;
+pub use exports::{ladybird_text, webkit_lists};
 pub use files::{Base, compile};
 pub use input::inspect;
 pub use library::Library;
 
 /// File layout, adblock version and the 64-bit FxHasher reference result.
 /// Invalidate the local cache when any of these change.
-pub const FORMAT: &str = "Mellow-1/adblock-0.14.0/fx64-df217d0c52c702ce";
+pub const FORMAT: &str = "Mellow-2/adblock-0.14.0/fx64-df217d0c52c702ce";
 const LIST_LIMIT: usize = 16 * 1024 * 1024;
 pub use mellow_address::filtering::{Kind, Overlay, SiteRule};
 use std::{collections::BTreeMap, sync::Arc};

@@ -399,3 +399,77 @@ fn isolated_procedures_observe_the_frame_under_the_top_site_switch() {
             .success()
     );
 }
+
+#[test]
+fn the_same_source_respects_each_adapters_limits() {
+    let rules = "||ad.test^$redirect=google-analytics_ga.js\n||track.test^$removeparam=tag\n||shop.example.test^$csp=script-src 'none'\nshop.example.test##+js(set, prop, false)\nshop.example.test##.ad\nshop.example.test##.notice:remove()";
+    for flavor in [
+        Flavor::Chromium,
+        Flavor::Gecko,
+        Flavor::Ladybird,
+        Flavor::WebKit,
+    ] {
+        for mobile in [false, true] {
+            let compiled = compile(
+                Target { flavor, mobile },
+                &[
+                    list(rules),
+                    Source {
+                        id: "malware",
+                        stop: true,
+                        ..list("||bad.test^")
+                    },
+                ],
+            )
+            .unwrap();
+            let base = Base::open(compiled.bytes, compiled.sha256).unwrap();
+            let p = Policy::new(base, library(), &Overlay::default()).unwrap();
+            assert!(p.self_check());
+            let frame = p.document(TOP, TOP);
+            assert!(frame.css.contains(".ad"));
+            assert_eq!(
+                frame.csp.is_some(),
+                matches!(flavor, Flavor::Ladybird | Flavor::Gecko)
+            );
+            assert_eq!(frame.scriptlets.is_empty(), flavor == Flavor::Ladybird);
+            assert_eq!(frame.procedural.is_empty(), flavor == Flavor::Ladybird);
+            assert_eq!(
+                p.check(&query("https://bad.test/", Kind::Document)),
+                Verdict::Stop
+            );
+            assert_eq!(
+                matches!(
+                    p.check(&query("https://track.test/?tag=1", Kind::Fetch)),
+                    Verdict::Rewrite(_)
+                ),
+                flavor != Flavor::WebKit && !(mobile && flavor == Flavor::Chromium)
+            );
+            assert_eq!(
+                matches!(p.check(&query(AD, Kind::Script)), Verdict::Replace { .. }),
+                matches!(flavor, Flavor::Chromium | Flavor::Gecko)
+            );
+        }
+    }
+}
+
+#[test]
+fn aliases_and_unprefixed_privileged_scriptlets_also_need_trust() {
+    for name in [
+        "trusted-prevent-xhr",
+        "prevent-clipboard-write",
+        "replace-node-text",
+        "rpnt",
+    ] {
+        let rule = format!("shop.example.test##+js({name}, arg)");
+        assert_eq!(inspect(&rule, Trust::Standard).needs_trust, 1, "{name}");
+        let p = policy(
+            &[list("||ad.test^")],
+            Overlay {
+                rules: rule,
+                ..Default::default()
+            },
+        );
+        let d = p.document(TOP, TOP);
+        assert!(d.scriptlets.is_empty() && d.isolated_scriptlets.is_empty());
+    }
+}

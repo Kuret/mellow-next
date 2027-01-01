@@ -26,7 +26,11 @@ pub(super) fn check_limits(sources: &[Source<'_>]) -> Result<(), CompileError> {
             return Err(CompileError::TooLarge(TOTAL));
         }
         for line in source.text.lines().map(str::trim) {
-            if !line.is_empty() && !line.starts_with(['!', '[']) && !line.starts_with("# ") {
+            if !line.is_empty()
+                && !line.starts_with('!')
+                && !line.starts_with("[Adblock")
+                && !line.starts_with("# ")
+            {
                 rules += 1;
                 if rules > MAX_RULES {
                     return Err(CompileError::TooManyRules(MAX_RULES));
@@ -69,8 +73,21 @@ impl Engines {
                 usable = true;
                 match rule {
                     Rule::KeepParameters => push(&mut exceptions, line),
-                    Rule::Network { .. } => {
-                        push(&mut rules, line);
+                    Rule::Network {
+                        redirect,
+                        generic_hide,
+                        ..
+                    } => {
+                        // WebKit enforces subresource filtering in the native
+                        // content lists. Only page policy and stop rules need
+                        // an index in the helper.
+                        match target.flavor {
+                            Flavor::WebKit if !generic_hide => {}
+                            Flavor::Ladybird if redirect => {
+                                exports::redirect(&mut rules, line, true)
+                            }
+                            _ => push(&mut rules, line),
+                        }
                         if source.stop {
                             push(&mut strict, line);
                         }

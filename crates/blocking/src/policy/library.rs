@@ -2,6 +2,7 @@ use super::*;
 use adblock::resources::{
     InMemoryResourceStorage, Resource, ResourceImpl, ResourceStorageBackend, ResourceType,
 };
+use base64::{Engine as _, prelude::BASE64_STANDARD};
 use sha2::{Digest, Sha256};
 use std::{cell::Cell, collections::HashSet, sync::OnceLock};
 
@@ -44,7 +45,9 @@ impl Library {
             // adblock also accepts JavaScript replacements as templates.
             // Permit only the pinned function declarations in +js filters.
             if resource.kind.supports_scriptlet_injection()
-                && resource.content.starts_with("ZnVuY3Rpb24g")
+                && resource
+                    .content
+                    .starts_with(&BASE64_STANDARD.encode(b"function "))
             {
                 scriptlets.insert(resource.name.clone());
                 scriptlets.extend(resource.aliases.iter().cloned());

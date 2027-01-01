@@ -17,9 +17,15 @@ pub(super) fn options(trust: Trust) -> ParseOptions {
 }
 
 pub(super) enum Rule {
-    Network { webkit: bool, redirect: bool },
+    Network {
+        webkit: bool,
+        redirect: bool,
+        generic_hide: bool,
+    },
     Scriptlet,
-    Cosmetic { plain: bool },
+    Cosmetic {
+        plain: bool,
+    },
     KeepParameters,
 }
 
@@ -156,7 +162,15 @@ fn classify(line: &str, trust: Trust) -> Result<(Cow<'_, str>, Rule), Rejection>
             {
                 return Err(Unsupported);
             }
-            if name.starts_with("trusted-") && trust != Trust::Trusted {
+            // These non-prefixed names and aliases also have permission
+            // bit 1 in the shipped library. The runtime verifies permissions
+            // independently, even if the preview metadata gets out of date.
+            let privileged = name.starts_with("trusted-")
+                || matches!(
+                    name.strip_suffix(".js").unwrap_or(name),
+                    "prevent-clipboard-write" | "replace-node-text" | "rpnt" | "google-ima-dai"
+                );
+            if privileged && trust != Trust::Trusted {
                 return Err(NeedsTrust);
             }
             Rule::Scriptlet
@@ -197,9 +211,7 @@ fn classify(line: &str, trust: Trust) -> Result<(Cow<'_, str>, Rule), Rejection>
             }
             let doc_only = rule.mask.contains(NetworkFilterMask::FROM_DOCUMENT)
                 && !rule.mask.intersects(NetworkFilterMask::FROM_NETWORK_TYPES);
-            let method = normal
-                .rsplit_once('$')
-                .is_some_and(|(_, opts)| opts.split(',').any(|part| part.starts_with("method=")));
+            let method = rule.mask.intersects(NetworkFilterMask::FROM_ANY_METHODS);
             Rule::Network {
                 webkit: !doc_only
                     && !method
@@ -207,6 +219,7 @@ fn classify(line: &str, trust: Trust) -> Result<(Cow<'_, str>, Rule), Rejection>
                     && !rule.is_removeparam()
                     && !rule.is_generic_hide(),
                 redirect: rule.is_redirect(),
+                generic_hide: rule.is_generic_hide(),
             }
         }
     };
@@ -229,7 +242,7 @@ pub(super) fn scan(text: &str, trust: Trust, mut accept: impl FnMut(&str, Rule))
             Err(Rejection::Skip) => continue,
             Err(Rejection::NeedsTrust) => {
                 summary.needs_trust += 1;
-                "This rule needs a trusted source."
+                "This rule needs trust."
             }
             Err(Rejection::Unsupported) => {
                 summary.unsupported += 1;
