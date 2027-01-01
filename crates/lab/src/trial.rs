@@ -303,6 +303,11 @@ const CHECKS: (&str, &str) = (
     "application/vnd.android.package-archive",
 );
 
+const CONNECTORS: [(&str, &str); 2] = [
+    ("Mellow-Next-1Password-Windows-x64.zip", "application/zip"),
+    ("Mellow-Next-1Password-Linux-x64.tar.gz", "application/gzip"),
+];
+
 const APPLE: [(&str, &str); 2] = [
     ("Mellow-Next-iOS.zip", "application/zip"),
     ("Mellow-Next-Apple-source.zip", "application/zip"),
@@ -498,6 +503,21 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
             Err(error) if error.kind() == ErrorKind::NotFound => "",
             Err(error) => return Err(error.into()),
         };
+        let passwords = if CONNECTORS
+            .iter()
+            .any(|(name, _)| personal.join(name).symlink_metadata().is_ok())
+        {
+            for (name, mime) in CONNECTORS {
+                app = download(app, "/personal", &personal, name, mime)?;
+            }
+            app = app.route(
+                "/personal/1password",
+                get(|| async { include_str!("../../../docs/1PASSWORD.md") }),
+            );
+            include_str!("trial/passwords.html")
+        } else {
+            ""
+        };
         let apple = APPLE
             .iter()
             .any(|(name, _)| personal.join(name).symlink_metadata().is_ok());
@@ -542,6 +562,7 @@ fn routes(trial: Arc<Trial>, db: Log, files: &Path) -> Result<Router> {
             Html(
                 include_str!("trial/personal.html")
                     .replace("<!-- checks -->", checks)
+                    .replace("<!-- passwords -->", passwords)
                     .replace("<!-- server -->", setup)
                     .replace("<!-- apple -->", cards)
                     .replace("<!-- apple instructions -->", instructions),
