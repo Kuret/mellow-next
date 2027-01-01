@@ -78,6 +78,22 @@ final class BrowserChecks: XCTestCase {
       XCTAssertFalse(row("Fixture one").isSelected)
       XCTAssertFalse(row("Fixture two").isSelected)
 
+      // This plain fixture cannot persist device settings or offer setup help.
+      app.buttons["Menu"].tap()
+      see(app.buttons["Settings"])
+      app.buttons["Settings"].tap()
+      see(app.navigationBars["Settings"])
+      let unavailable = app.staticTexts["AutoFill tips are unavailable."]
+      let system = app.staticTexts["passwords.system"]
+      for _ in 0..<4 where !system.exists { app.swipeUp() }
+      see(unavailable)
+      see(system)
+      XCTAssertTrue(system.label.contains("may still suggest passwords"))
+      XCTAssertFalse(app.switches["Show AutoFill tips on this device"].exists)
+      XCTAssertFalse(app.staticTexts["passwords.setup"].exists)
+      app.navigationBars["Settings"].buttons["Done"].tap()
+      expect("exists == false", app.navigationBars["Settings"])
+
       // The New tab editor takes text, clears it and closes without a change.
       let field = openEditor()
       XCTAssertTrue(isEmpty(field), app.debugDescription)

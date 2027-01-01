@@ -304,6 +304,9 @@ private struct ProtectionsView: View {
           }
         }
         PageFilterSection(browser: browser, page: page)
+        if browser.showsPasswordTip(on: page) {
+          Section("Password AutoFill") { PasswordSetupTip() }
+        }
         Section {
           TabMediaControl(browser: browser, id: browser.selected)
           LabeledContent(
@@ -320,6 +323,60 @@ private struct ProtectionsView: View {
     }
     .opacity(phase == .active ? 1 : 0)
     .accessibilityHidden(phase != .active)
+  }
+}
+
+private struct PasswordSetupTip: View {
+  var body: some View {
+    Group {
+      if #available(iOS 18, *) {
+        Text("To use 1Password, go to Settings > General > AutoFill & Passwords, then turn on AutoFill for 1Password.")
+      } else {
+        Text("To use 1Password, go to Settings > Passwords > Password Options, then turn on AutoFill for 1Password.")
+      }
+    }
+    .accessibilityIdentifier("passwords.setup")
+  }
+}
+
+private struct PasswordTipsSection: View {
+  let browser: Browsing
+  @State private var failed = false
+
+  var body: some View {
+    let policy = browser.passwordPolicy
+    Section {
+      if let access = browser.linkAccess, policy.reason != .unavailable, policy.reason != .locked {
+        Toggle(
+          "Show AutoFill tips on this device",
+          isOn: Binding(
+            get: { MobilePasswords(session: browser.session).offersEnabled() },
+            set: { on in
+              failed = false
+              Task {
+                do { try await access.setPasswordTips(on) }
+                catch { failed = true }
+              }
+            })
+        )
+        .disabled(access.savingPasswordTips)
+        if failed { Text("Couldn’t save this setting.").foregroundStyle(.red) }
+        if policy.allowsTips {
+          PasswordSetupTip()
+        } else if policy.reason != .device {
+          Text("AutoFill tips are off for this Space.")
+        }
+      } else {
+        Text("AutoFill tips are unavailable.")
+      }
+    } header: {
+      Text("Password AutoFill")
+    } footer: {
+      Text(
+        "Your device may still suggest passwords when AutoFill tips are off. Those suggestions aren’t limited to the accounts selected for this Space."
+      )
+      .accessibilityIdentifier("passwords.system")
+    }
   }
 }
 
@@ -348,6 +405,7 @@ private struct PreferencesView: View {
         Toggle("Sidebar on the right", isOn: value(\.rightSide))
         Toggle("Collapse sidebar on wide screens", isOn: value(\.compact))
       }
+      PasswordTipsSection(browser: browser)
       Section("Browsing") {
         Picker("Search engine", selection: value(\.search)) {
           ForEach(searchEngines(), id: \.self) { Text($0) }
