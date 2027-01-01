@@ -16,14 +16,23 @@ use std::{
 };
 
 pub fn send(id: Option<ViewId>, packet: Packet) -> Result<()> {
-    let mut out = io::stdout().lock();
+    write(&mut io::stdout().lock(), id, packet)
+}
+
+fn write(out: &mut impl io::Write, id: Option<ViewId>, packet: Packet) -> Result<()> {
+    // A comparison snapshot or a page script cannot attest a sign-in
+    // target. Reject even well-formed reports before writing a route ID.
+    ensure!(!matches!(
+        packet,
+        Packet::Forms(_) | Packet::Event(E::SignInField(_))
+    ));
     match id {
         Some(id) => ProfileReply {
             id,
             packet: Some(packet),
         }
-        .write(&mut out),
-        None => packet.write(&mut out),
+        .write(out),
+        None => packet.write(out),
     }
 }
 
@@ -373,6 +382,12 @@ impl View {
     }
 
     pub fn control(&mut self, browser: &mut Browser, ctl: Control) -> Result<()> {
+        // WebDriver sends keys to whatever has focus at dispatch. A node
+        // found earlier can lose focus between actions, even within a batch.
+        // Never queue a guarded action or turn it into ordinary typing.
+        if matches!(ctl, Control::SignIn { .. }) {
+            return self.event(E::InputInterrupted);
+        }
         if self.stuck() {
             if self.waiting.len() < WAITING {
                 self.waiting.push_back(ctl);
@@ -577,5 +592,113 @@ impl View {
         self.input = input::Input::default();
         window.release().context("release keys")?;
         self.event(E::InputInterrupted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mellow_surface::{
+        ProfileCommand,
+        forms::{Command, Document, Event, Field, Form, Purpose, Role, Secret, Target},
+        write_forms,
+    };
+
+    fn target(frame_id: u64) -> Target {
+        let top = "https://site.test";
+        let origin = if frame_id == 0 {
+            top
+        } else {
+            "https://other.test"
+        };
+        Target {
+            document: Document {
+                generation: 1,
+                top: 1,
+                frame: 1 + frame_id,
+                frame_id,
+                top_origin: top.into(),
+                origin: origin.into(),
+            },
+            revision: 1,
+            id: 1,
+            purpose: Purpose::SignIn,
+            fields: vec![Field {
+                id: 2,
+                role: Role::CurrentPassword,
+                min: None,
+                max: None,
+                patterned: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_private_fill_after_focus_loss_cannot_replay_as_input() -> Result<()> {
+        let id = ViewId::MIN;
+        let send = |action| ProfileCommand::Send {
+            id,
+            command: Control::Web(action),
+        };
+        let mut bytes = vec![];
+        let typing = send(W::Text("x".into()));
+        let blur = send(W::Focus(false));
+        typing.write(&mut bytes)?;
+        blur.write(&mut bytes)?;
+        let boundary = bytes.len();
+
+        // Even a value containing a complete command line stays off the queue.
+        let mut value = b"fixture\n".to_vec();
+        send(W::Text("y".into())).write(&mut value)?;
+        let fill = Command::Fill {
+            ticket: 1,
+            target: target(0),
+            values: vec![(Role::CurrentPassword, Secret::new(value)?)],
+        };
+        write_forms(&mut bytes, Some(id), fill)?;
+        send(W::Focus(true)).write(&mut bytes)?;
+
+        let (writer, commands) = std::sync::mpsc::sync_channel(8);
+        let mut input = io::Cursor::new(bytes);
+        crate::read(true, &writer, &mut input);
+        assert_eq!(input.position(), boundary as u64);
+        for expected in [typing, blur] {
+            assert!(matches!(commands.try_recv(), Ok(crate::Turn::Host(got)) if got == expected));
+        }
+        assert!(commands.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn even_valid_field_and_submission_reports_cannot_leave_ladybird() -> Result<()> {
+        for route in [None, Some(ViewId::MIN)] {
+            let mut out = Vec::new();
+            let field = Packet::Event(E::SignInField(Some(std::num::NonZeroU32::MIN)));
+            assert!(write(&mut out, route, field).is_err());
+            for source in [target(0), target(7)] {
+                for focused in [Some(2), None] {
+                    let report = Event::Forms {
+                        document: source.document.clone(),
+                        revision: source.revision,
+                        forms: vec![Form {
+                            id: source.id,
+                            purpose: source.purpose,
+                            fields: source.fields.clone(),
+                            focused,
+                        }],
+                        overflow: false,
+                    };
+                    assert!(report.valid());
+                    assert!(write(&mut out, route, Packet::Forms(report)).is_err());
+                }
+                let submission = Event::Submitted { ticket: 1, source };
+                assert!(submission.valid());
+                assert!(write(&mut out, route, Packet::Forms(submission)).is_err());
+            }
+            assert!(out.is_empty());
+            write(&mut out, route, Packet::Event(E::Edited))?;
+            assert!(!out.is_empty());
+        }
+        Ok(())
     }
 }
