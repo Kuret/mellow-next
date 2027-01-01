@@ -45,6 +45,9 @@ pub(super) enum Read {
     Open,
     More(u64),
     Names(Vec<ItemRef>),
+    /// Asked for a list that a search has since replaced. Only a failure
+    /// still counts.
+    Dropped,
 }
 
 #[derive(Default)]
@@ -103,15 +106,29 @@ impl List {
             .expect("account from this panel")
     }
 
+    /// Can run while accounts are still loading. Connected accounts answer
+    /// first and the ones waiting to connect keep their turn.
     pub fn search(&mut self, query: Option<String>) {
         self.rows.clear();
         self.query = query;
-        self.queue.clear();
+        let waiting: Vec<_> = self
+            .queue
+            .drain(..)
+            .filter(|(_, read)| matches!(read, Read::Open))
+            .collect();
         for account in &mut self.accounts {
             account.next = None;
             if account.opened {
                 self.queue.push_back((account.id, Read::More(0)));
             }
+        }
+        self.queue.extend(waiting);
+        // A page or names in flight belong to the list this replaces. An
+        // account that is connecting reads the new one when it opens.
+        if let Some((_, _, read)) = &mut self.reading
+            && !matches!(read, Read::Open)
+        {
+            *read = Read::Dropped;
         }
     }
 
@@ -130,6 +147,7 @@ impl List {
                 },
             },
             Read::Names(items) => Request::Names(items.clone()),
+            Read::Dropped => return None,
         };
         Some((id, read, request))
     }
@@ -172,9 +190,14 @@ impl List {
                 self.queue
                     .retain(|(who, read)| *who != id || !matches!(read, Read::Names(_)));
             }
+            (Read::Dropped, Ok(_)) => {}
             (_, error) => {
                 account.problem = Some(problem(error.err().unwrap_or(connector::Error::Protocol)));
                 account.next = None;
+                // Nothing more is read for this account until the owner asks.
+                // A second failure would only replace this reason.
+                self.queue
+                    .retain(|(who, read)| *who != id || matches!(read, Read::Open));
             }
         }
     }

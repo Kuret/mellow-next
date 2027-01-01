@@ -1207,6 +1207,58 @@ fn a_busy_helper_saves_nothing_and_says_why() {
 }
 
 #[test]
+fn a_search_drops_the_page_in_flight_and_keeps_waiting_accounts_in_line() {
+    let (first, second) = (Id::from_u128(1), Id::from_u128(2));
+    let dest = policy::destination(ORIGIN).unwrap();
+    let site_match = || {
+        Ok(Reply::Page(results(vec![candidate(
+            ORIGIN,
+            connector::Behavior::Exact,
+        )])))
+    };
+    for failed in [false, true] {
+        let mut list = List::default();
+        for (id, opened) in [(first, true), (second, false)] {
+            list.accounts.push(super::list::Account {
+                id,
+                name: "Fixture".into(),
+                opened,
+                partial: false,
+                next: None,
+                problem: None,
+                vaults: vec![],
+            });
+        }
+        list.reading = Some((7, first, Read::More(0)));
+        list.queue.push_back((second, Read::Open));
+        list.search(Some("Example".into()));
+        assert!(matches!(
+            list.queue.make_contiguous(),
+            [(a, Read::More(0)), (b, Read::Open)] if *a == first && *b == second
+        ));
+        let (_, account, read) = list.reading.take().unwrap();
+        assert!(matches!(read, Read::Dropped));
+        let reply = if failed {
+            Err(connector::Error::Timeout)
+        } else {
+            site_match()
+        };
+        list.receive(account, read, reply, &dest);
+        assert!(list.rows.is_empty() && list.account(first).next.is_none());
+        // After a failure nothing else is read for that account unasked.
+        assert_eq!(list.account(first).problem.is_some(), failed);
+        assert_eq!(list.queue.len(), if failed { 1 } else { 2 });
+        assert!(matches!(list.queue.back(), Some((id, Read::Open)) if *id == second));
+        // The same page is welcome when it answers the current list.
+        if !failed {
+            list.search(None);
+            list.receive(first, Read::More(0), site_match(), &dest);
+            assert_eq!(list.rows.len(), 1);
+        }
+    }
+}
+
+#[test]
 fn without_the_helper_no_page_is_watched_for_a_sign_in() {
     let mut app = WindowTest::new();
     app.setup();
