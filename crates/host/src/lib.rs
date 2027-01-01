@@ -7,6 +7,10 @@ pub mod guide;
 #[cfg(target_os = "linux")]
 pub mod optional;
 mod pipe;
+pub use pipe::rules::{
+    RulesFallback, WebKitRules, install_rules, refuse_webkit_rules, rules_generation, rules_paths,
+    set_ordinary_rules, webkit_rules,
+};
 mod scheme;
 pub use comparison::ComparisonPort;
 
@@ -50,6 +54,14 @@ pub enum OpeningStatus {
 }
 
 pub trait Host: Send {
+    /// True if the engine could not verify any usable rules before opening.
+    fn rules_unusable(&self) -> bool {
+        false
+    }
+    /// Most recent recovery attempt, including a successful fallback.
+    fn rules_fallback(&self) -> Option<RulesFallback> {
+        None
+    }
     /// Tell the owning window when frames or events arrive. Callers must
     /// drain pending output after subscribing and keep a fallback timer.
     fn wake_on_output(&self, _wake: &std::task::Waker) -> bool {
@@ -536,7 +548,8 @@ pub fn capabilities(engine: Engine) -> mellow_surface::Capabilities {
     use mellow_surface::{Capabilities, SiteScope};
     Capabilities {
         network: true,
-        websockets: matches!(engine, Gecko | WebKit | Ladybird),
+        websockets: matches!(engine, Gecko | Ladybird)
+            || (engine == WebKit && cfg!(target_os = "linux")),
         redirects: engine != WebKit,
         removeparam: engine != WebKit,
         cosmetic: true,

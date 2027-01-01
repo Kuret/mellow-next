@@ -1,0 +1,485 @@
+//! Browser-process rules delivery. Only the immutable lists and the pinned
+//! library have paths. Space overlays never enter the shared store.
+use super::*;
+use mellow_blocking::{Flavor, Target};
+use mellow_filters::{InUse, Manager, Ready};
+use mellow_surface::{Overlay, ProfileCommand, ProfileReply, RulesUpdate};
+use std::sync::{OnceLock, atomic::AtomicU64};
+
+struct Installed {
+    manager: Arc<Manager>,
+    library: PathBuf,
+}
+static INSTALLED: OnceLock<Installed> = OnceLock::new();
+static ORDINARY: Mutex<String> = Mutex::new(String::new());
+
+/// Install once at shell startup. A supervisor obtains files on demand, so
+/// this call never waits for a compile or a download.
+pub fn install_rules(manager: Arc<Manager>, library: PathBuf) {
+    let _ = INSTALLED.set(Installed { manager, library });
+}
+
+/// Only the ordinary stream may supply custom rules for WebKit's shared lists.
+/// Isolated and protected overlays are sent separately by SiteData::set_rules.
+pub fn set_ordinary_rules(rules: String) {
+    let mut current = ORDINARY.lock().unwrap();
+    if *current != rules {
+        *current = rules;
+        ORDINARY_GENERATION.store(generation(), Ordering::Release);
+    }
+}
+static ORDINARY_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Changes when the list manager publishes or ordinary custom rules change.
+/// Native panes can compare this value without opening files. Profile helpers
+/// follow the manager automatically and acknowledge changes per open view.
+pub fn rules_generation() -> u64 {
+    static PUBLISHED: Mutex<(u64, u64)> = Mutex::new((0, 0));
+    let mut seen = PUBLISHED.lock().unwrap();
+    if let Some(i) = INSTALLED.get() {
+        let latest = *i.manager.subscribe().borrow();
+        if latest != seen.0 {
+            *seen = (latest, generation());
+        }
+    }
+    seen.1.max(ORDINARY_GENERATION.load(Ordering::Acquire))
+}
+
+const WEBKIT: Target = Target {
+    flavor: Flavor::WebKit,
+    mobile: false,
+};
+
+/// Obtain the base and ordered content rule lists off the UI thread.
+/// Keep the returned value while a pane may still need any of its files.
+pub fn webkit_rules() -> Result<WebKitRules> {
+    managed(WEBKIT, INSTALLED.get().context(UNAVAILABLE)?)
+}
+
+/// A native pane rejected this base before opening a page.
+pub fn refuse_webkit_rules(base: &str) {
+    if let Some(i) = INSTALLED.get() {
+        i.manager.refuse(WEBKIT, base);
+    }
+}
+
+/// Return the shared directory and pinned library path for native WebKit.
+/// Call off the UI thread, as the first use of an engine can compile its lists.
+pub fn rules_paths(target: Target) -> Result<(PathBuf, PathBuf)> {
+    let installed = INSTALLED.get().context(UNAVAILABLE)?;
+    let ready = installed.manager.current(target)?;
+    Ok((
+        ready.path.parent().context(UNAVAILABLE)?.to_owned(),
+        installed.library.clone(),
+    ))
+}
+
+pub(super) const UNAVAILABLE: &str = "Rules unavailable";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RulesFallback {
+    LastGood,
+    Seed,
+}
+
+#[derive(Default)]
+pub(super) struct Status {
+    pub unusable: AtomicBool,
+    pub fallback: Mutex<Option<RulesFallback>>,
+    pub applied: AtomicU64,
+}
+
+pub(super) fn generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone)]
+pub(super) struct Settings {
+    pub generation: u64,
+    pub overlay: Overlay,
+    pub filtering: Option<bool>,
+    pub explicit: Option<(Ready, PathBuf)>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            generation: generation(),
+            overlay: Overlay::default(),
+            filtering: None,
+            explicit: None,
+        }
+    }
+}
+
+impl Settings {
+    pub fn packet(&self, files: &Files) -> Result<RulesUpdate> {
+        let mut overlay = self.overlay.clone();
+        if let Some(on) = self.filtering {
+            overlay.enabled = on;
+        }
+        let update = RulesUpdate {
+            generation: self.generation,
+            base: files.base.clone(),
+            overlay,
+            lists: files.lists.clone(),
+        };
+        ensure!(update.valid(), UNAVAILABLE);
+        Ok(update)
+    }
+}
+
+pub struct WebKitRules {
+    pub dir: PathBuf,
+    pub library: PathBuf,
+    pub base: String,
+    pub lists: Vec<String>,
+    _leases: Vec<InUse>,
+}
+
+pub(super) type Files = WebKitRules;
+impl Files {
+    pub(super) fn configure(&self, command: &mut Command) {
+        command
+            .env(mellow_surface::RULES_DIR, &self.dir)
+            .env(mellow_surface::LIBRARY, &self.library);
+    }
+
+    fn from_ready(ready: &Ready, library: &Path) -> Result<Self> {
+        let dir = ready.path.parent().context(UNAVAILABLE)?;
+        ensure!(dir.is_absolute() && library.is_absolute(), UNAVAILABLE);
+        ensure!(
+            ready.path == dir.join(format!("{}.rules", ready.sha256)),
+            UNAVAILABLE
+        );
+        Ok(Self {
+            dir: dir.to_owned(),
+            library: library.to_owned(),
+            base: ready.sha256.clone(),
+            lists: vec![],
+            _leases: vec![],
+        })
+    }
+}
+
+fn managed(target: Target, installed: &Installed) -> Result<Files> {
+    let manager = &installed.manager;
+    let (base, lease) = if target.flavor == Flavor::Ladybird {
+        manager.ladybird(target)?
+    } else {
+        manager.take(target)?
+    };
+    let mut files = Files {
+        dir: base.path.parent().context(UNAVAILABLE)?.to_owned(),
+        library: installed.library.clone(),
+        base: base.sha256,
+        lists: vec![],
+        _leases: vec![lease],
+    };
+    ensure!(
+        files.dir.is_absolute() && files.library.is_absolute(),
+        UNAVAILABLE
+    );
+    if target == WEBKIT {
+        let ordinary = ORDINARY.lock().unwrap().clone();
+        let (ready, lease) = manager.webkit(target, &ordinary)?;
+        ensure!(ready.dir == files.dir, UNAVAILABLE);
+        files.lists = ready.lists;
+        files._leases.push(lease);
+    }
+    Ok(files)
+}
+
+pub(super) fn obtain(target: Target, settings: &Settings) -> Result<Files> {
+    if let Some((ready, library)) = &settings.explicit {
+        return Files::from_ready(ready, library);
+    }
+    if let Some(installed) = INSTALLED.get() {
+        return managed(target, installed);
+    }
+    // A standalone engine test has no desktop session. Require all three
+    // values, with the same digest and library checks as a packaged helper.
+    #[cfg(debug_assertions)]
+    if let (Ok(sha256), Some(dir), Some(library)) = (
+        std::env::var("MELLOW_TEST_RULES"),
+        std::env::var_os(mellow_surface::RULES_DIR),
+        std::env::var_os(mellow_surface::LIBRARY),
+    ) {
+        let ready = Ready {
+            path: PathBuf::from(dir).join(format!("{sha256}.rules")),
+            sha256,
+            generation: 1,
+        };
+        return Files::from_ready(&ready, Path::new(&library));
+    }
+    bail!(UNAVAILABLE)
+}
+
+#[derive(Default)]
+pub(super) struct Delivery {
+    pub status: Arc<Status>,
+    inner: Mutex<Active>,
+}
+#[derive(Default)]
+struct Active {
+    settings: Settings,
+    files: Option<Files>,
+    pending: Option<RulesUpdate>,
+    published: u64,
+    // Any earlier document may still be using its mapping until helper exit.
+    previous: Vec<Files>,
+}
+
+impl Delivery {
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            inner: Mutex::new(Active {
+                settings,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+    pub fn filtering(&self) -> Option<bool> {
+        self.inner.lock().unwrap().settings.filtering
+    }
+    pub fn set(&self, settings: Settings) {
+        let mut active = self.inner.lock().unwrap();
+        if let Some((ready, library)) = &settings.explicit
+            && let Some(files) = &active.files
+        {
+            let Ok(new) = Files::from_ready(ready, library) else {
+                return;
+            };
+            if files.dir != new.dir || files.library != new.library {
+                return;
+            }
+            active.files = Some(new);
+        }
+        active.pending = active
+            .files
+            .as_ref()
+            .and_then(|files| settings.packet(files).ok());
+        active.settings = settings;
+    }
+    pub fn next(&self) -> Option<RulesUpdate> {
+        self.inner.lock().unwrap().pending.take()
+    }
+    pub fn applied(&self, generation: u64) {
+        self.status.applied.fetch_max(generation, Ordering::Release);
+    }
+    pub fn failed(&self) -> anyhow::Error {
+        self.status.unusable.store(true, Ordering::Release);
+        anyhow::anyhow!(UNAVAILABLE)
+    }
+    pub fn refresh(&self, backend: Backend) -> bool {
+        let Some(target) = target(backend) else {
+            return false;
+        };
+        let published = rules_generation();
+        {
+            let active = self.inner.lock().unwrap();
+            if active.settings.explicit.is_some() || active.published >= published {
+                return false;
+            }
+        }
+        let Some(installed) = INSTALLED.get() else {
+            return false;
+        };
+        let Ok(next) = managed(target, installed) else {
+            return false;
+        };
+        let mut active = self.inner.lock().unwrap();
+        active.published = published;
+        if active.settings.explicit.is_some()
+            || active
+                .files
+                .as_ref()
+                .is_some_and(|f| f.base == next.base && f.lists == next.lists)
+        {
+            return false;
+        }
+        active.settings.generation = generation();
+        let Ok(packet) = active.settings.packet(&next) else {
+            return false;
+        };
+        if let Some(files) = active.files.replace(next) {
+            active.previous.push(files);
+        }
+        active.pending = Some(packet);
+        true
+    }
+    pub fn start(
+        &self,
+        backend: Backend,
+        stop: &AtomicBool,
+        mut tick: impl FnMut() -> Result<()>,
+        mut launch: impl FnMut(Option<&Files>) -> Result<Connection>,
+    ) -> Result<Connection> {
+        let Some(target) = target(backend) else {
+            return launch(None);
+        };
+        let published = rules_generation();
+        for stage in [
+            None,
+            Some(RulesFallback::LastGood),
+            Some(RulesFallback::Seed),
+        ] {
+            *self.status.fallback.lock().unwrap() = stage;
+            let settings = self.inner.lock().unwrap().settings.clone();
+            let files = obtain(target, &settings).map_err(|_| self.failed())?;
+            let update = settings.packet(&files).map_err(|_| self.failed())?;
+            ensure!(!stop.load(Ordering::Acquire), "Session closed");
+            let connection = launch(Some(&files))?;
+            if let Some(connection) = prepare(connection, update, stop, &mut tick)? {
+                let mut active = self.inner.lock().unwrap();
+                active.published = published;
+                if active.settings.generation != settings.generation {
+                    active.pending =
+                        Some(active.settings.packet(&files).map_err(|_| self.failed())?);
+                }
+                active.files = Some(files);
+                return Ok(connection);
+            }
+            let Some(installed) = INSTALLED.get().filter(|_| settings.explicit.is_none()) else {
+                break;
+            };
+            installed.manager.refuse(target, &files.base);
+        }
+        Err(self.failed())
+    }
+}
+pub(super) fn target(backend: Backend) -> Option<Target> {
+    let flavor = match backend {
+        Backend::Chromium { .. } => Flavor::Chromium,
+        Backend::Gecko { .. } => Flavor::Gecko,
+        #[cfg(target_os = "linux")]
+        Backend::WebKit { .. } => Flavor::WebKit,
+        #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+        Backend::LadybirdBrowser => Flavor::Ladybird,
+        _ => return None,
+    };
+    Some(Target {
+        flavor,
+        mobile: false,
+    })
+}
+
+fn prepared(output: &mut impl Read, id: mellow_surface::ViewId) -> Result<()> {
+    loop {
+        let Some(reply) = ProfileReply::read(output)? else {
+            continue;
+        };
+        ensure!(
+            reply.id == id && matches!(reply.packet, Some(Packet::Prepared)),
+            UNAVAILABLE
+        );
+        return Ok(());
+    }
+}
+
+// Probe the gate without a page address. The regular per-view Prepare still
+// protects tab cancellation, including when a suspended process wakes up.
+fn prepare(
+    connection: Connection,
+    update: RulesUpdate,
+    stop: &AtomicBool,
+    tick: &mut impl FnMut() -> Result<()>,
+) -> Result<Option<Connection>> {
+    let Connection {
+        mut child,
+        mut input,
+        mut output,
+    } = connection;
+    let (send, recv) = mpsc::sync_channel(1);
+    thread::Builder::new()
+        .name("rules-prepare".into())
+        .spawn(move || {
+            let ready = (|| -> Result<()> {
+                ProfileCommand::Rules(update).write(&mut input)?;
+                let id = mellow_surface::ViewId::MAX;
+                ProfileCommand::Prepare(id).write(&mut input)?;
+                prepared(&mut output, id)
+            })();
+            let _ = send.send((ready, input, output));
+        })?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        ensure!(!stop.load(Ordering::Acquire), "Session closed");
+        ensure!(Instant::now() < deadline, UNAVAILABLE);
+        tick()?;
+        match recv.recv_timeout(Duration::from_millis(25)) {
+            Ok((Ok(()), input, output)) => {
+                return Ok(Some(Connection {
+                    child,
+                    input,
+                    output,
+                }));
+            }
+            Ok((Err(_), _input, _output)) => {
+                let end = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < end {
+                    if let Some(exit) = child.try_wait()? {
+                        return match exit.code() {
+                            Some(mellow_surface::RULES_UNUSABLE) => Ok(None),
+                            Some(mellow_surface::CHROMIUM_PROFILE_NEWER) => bail!(
+                                "This site data needs a newer Chromium version. Update Mellow Next or choose another engine."
+                            ),
+                            Some(mellow_surface::CHROMIUM_PROFILE_UNVERIFIED) => bail!(
+                                "Couldn’t check the Chromium version for this site data. Choose another engine or check the profile files."
+                            ),
+                            _ => bail!("The browser stopped ({exit})."),
+                        };
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                bail!("The browser session ended.")
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => bail!(UNAVAILABLE),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn profile_heartbeat_during_first_compile_is_not_a_refusal() -> Result<()> {
+        let id = mellow_surface::ViewId::MAX;
+        let mut bytes = Vec::new();
+        for _ in 0..4 {
+            ProfileReply::heartbeat(&mut bytes)?;
+        }
+        ProfileReply {
+            id,
+            packet: Some(Packet::Prepared),
+        }
+        .write(&mut bytes)?;
+        prepared(&mut bytes.as_slice(), id)
+    }
+    #[test]
+    fn protected_settings_only_enter_the_packet() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let marker = "private-only.example";
+        let mut settings = Settings::default();
+        settings.overlay.rules = format!("||{marker}^");
+        let files = Files {
+            dir: root.path().into(),
+            library: root.path().join("library.json"),
+            base: "a".repeat(64),
+            lists: vec![],
+            _leases: vec![],
+        };
+        let mut cmd = Command::new("helper");
+        files.configure(&mut cmd);
+        assert!(!format!("{cmd:?}").contains(marker));
+        assert!(fs_empty(root.path())?);
+        assert!(settings.packet(&files)?.overlay.rules.contains(marker));
+        Ok(())
+    }
+    fn fs_empty(path: &Path) -> Result<bool> {
+        Ok(std::fs::read_dir(path)?.next().is_none())
+    }
+}

@@ -7,6 +7,7 @@ pub use lifetime::wait_for_renderers;
 mod process;
 mod profile;
 mod renderer;
+pub(crate) mod rules;
 #[cfg(target_os = "linux")]
 pub use profile::browse_webkit;
 pub use renderer::RendererStatus;
@@ -40,6 +41,7 @@ pub use upload::{FileSelection, PreparedUpload, UploadTarget};
 
 #[derive(Default)]
 struct State {
+    rules: Arc<rules::Status>,
     window: std::sync::OnceLock<std::task::Waker>,
     frame: Mutex<Option<Surface>>,
     events: Mutex<Vec<WebEvent>>,
@@ -317,7 +319,10 @@ impl Backend {
             #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
             (Self::LadybirdBrowser, event) => matches!(
                 event,
-                WebEvent::Version(_)
+                WebEvent::RulesApplied(_)
+                    | WebEvent::Filtering { .. }
+                    | WebEvent::Stopped { .. }
+                    | WebEvent::Version(_)
                     | WebEvent::Pulse(_)
                     | WebEvent::Address { .. }
                     | WebEvent::Title { .. }
@@ -390,10 +395,15 @@ impl Backend {
         probe: Option<&str>,
         stop: &AtomicBool,
         native: bool,
+        files: Option<&rules::Files>,
     ) -> Result<Connection> {
         match self {
             #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
-            Self::LadybirdBrowser => Connection::piped(&mut ladybird_command(binary, home, false)),
+            Self::LadybirdBrowser => {
+                let mut child = ladybird_command(binary, home, false);
+                files.context(rules::UNAVAILABLE)?.configure(&mut child);
+                Connection::piped(&mut child)
+            }
             #[cfg(target_os = "linux")]
             Self::WebKit { .. } => bail!("WebKit requires a profile."),
             #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
@@ -451,6 +461,7 @@ impl Backend {
                 stop,
                 inspector,
                 gecko::Mode::Dedicated { native },
+                files,
             ),
             Self::Unfiltered => {
                 let mut child = command(binary, home, None, false, false);
@@ -460,6 +471,9 @@ impl Backend {
                 let mut child = command(binary, home, probe, filtering, self.inspectable());
                 let linked = matches!(self, Self::Chromium { linked: true, .. });
                 linked_pane(&mut child, linked);
+                if let Some(files) = files {
+                    files.configure(&mut child);
+                }
                 Connection::piped(&mut child)
             }
         }
@@ -626,6 +640,12 @@ impl PipeHost {
 }
 
 impl Host for PipeHost {
+    fn rules_unusable(&self) -> bool {
+        self.state.rules.unusable.load(Ordering::Acquire)
+    }
+    fn rules_fallback(&self) -> Option<crate::RulesFallback> {
+        *self.state.rules.fallback.lock().unwrap()
+    }
     fn engine(&self) -> Option<crate::Engine> {
         self.engine
     }
@@ -1120,11 +1140,36 @@ fn serve(
     let native = surface.is_some();
     #[cfg(not(target_os = "linux"))]
     let native = false;
+    let files = rules::target(backend)
+        .map(|flavor| -> Result<_> {
+            let mut settings = rules::Settings::default();
+            if let Backend::Chromium { filtering, .. } = backend {
+                settings.filtering = Some(filtering);
+            }
+            let files = rules::obtain(flavor, &settings)?;
+            let packet = settings.packet(&files)?;
+            let mut fifo = pending.fifo.lock().unwrap();
+            if fifo.len() >= 2 {
+                fifo.insert(1, Control::Rules(packet));
+            }
+            Ok(files)
+        })
+        .transpose()
+        .inspect_err(|_| {
+            target.rules.unusable.store(true, Ordering::Release);
+        })?;
     let Connection {
         mut child,
         input,
         output,
-    } = backend.connect(binary, dir.path(), probe, &target.stop, native)?;
+    } = backend.connect(
+        binary,
+        dir.path(),
+        probe,
+        &target.stop,
+        native,
+        files.as_ref(),
+    )?;
     let frame_target = target.clone();
     #[cfg(target_os = "linux")]
     let supervisor = thread::current();
@@ -1199,6 +1244,9 @@ fn serve(
     let mut resizes = 0;
     while !target.stop.load(Ordering::Acquire) {
         if let Some(status) = child.try_wait()? {
+            if status.code() == Some(mellow_surface::RULES_UNUSABLE) {
+                target.rules.unusable.store(true, Ordering::Release);
+            }
             bail!("{label} stopped ({status}).")
         }
         ensure!(

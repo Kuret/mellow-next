@@ -64,9 +64,9 @@ fn negotiate_textures(child: &Process, stream: &mut TcpStream, graphics: &Graphi
     stream.set_read_timeout(None)?;
     if let Some(broker) = child.texture_source(u32::from_le_bytes(pid)) {
         let source = mellow_surface::direct3d::Imports::from_process(broker);
-        graphics
-            .set(Mutex::new(source))
-            .map_err(|_| anyhow::anyhow!("Graphics channel already open."))?;
+        if let Err(new) = graphics.set(Mutex::new(source)) {
+            *graphics.get().unwrap().lock().unwrap() = new.into_inner().unwrap();
+        }
         stream.write_all(b"{\"SharedTextures\":true}\n")?;
     } else {
         stream.write_all(b"{\"SharedTextures\":false}\n")?;
@@ -100,6 +100,7 @@ pub(super) fn connect(
     stop: &AtomicBool,
     inspector: bool,
     mode: Mode<'_>,
+    files: Option<&super::rules::Files>,
 ) -> Result<Connection> {
     use std::io::Write;
     let profile = if let Mode::Profile {
@@ -109,7 +110,7 @@ pub(super) fn connect(
         saved.to_owned()
     } else {
         let path = home.join("profile");
-        fs::create_dir(&path)?;
+        fs::create_dir_all(&path)?;
         path
     };
     let prefs = profile.join("user.js");
@@ -131,6 +132,9 @@ pub(super) fn connect(
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     let mut command = isolated(binary, home);
+    if let Some(files) = files {
+        files.configure(&mut command);
+    }
     let (version, native) = match mode {
         Mode::Dedicated { native } => ("v1", native),
         Mode::Profile {

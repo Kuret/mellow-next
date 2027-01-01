@@ -11,6 +11,7 @@ const SAVE_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct SiteData {
+    settings: rules::Settings,
     restricted: bool,
     /// The next view is a pane of a linked comparison.
     linking: bool,
@@ -26,6 +27,58 @@ pub struct SiteData {
 }
 
 impl SiteData {
+    /// Apply the session's merged Space overlay to every engine in this Space,
+    /// including starting profiles and linked panes. No custom text is written
+    /// to disk. The default enables filtering with the installed lists.
+    ///
+    /// Each open view acknowledges the generation with RulesApplied. Initial
+    /// opens do too. Unchanged settings reuse the generation without sending.
+    pub fn set_rules(&mut self, overlay: mellow_surface::Overlay, filtering: Option<bool>) -> u64 {
+        if self.settings.overlay == overlay && self.settings.filtering == filtering {
+            return self.settings.generation;
+        }
+        self.settings.overlay = overlay;
+        self.settings.filtering = filtering;
+        self.publish()
+    }
+    fn publish(&mut self) -> u64 {
+        self.settings.generation = rules::generation();
+        for pool in self.pools() {
+            pool.hub.delivery.set(self.settings.clone());
+            let _ = pool.wake.try_send(());
+        }
+        self.settings.generation
+    }
+    /// Use a caller-owned immutable rules file for an engine fixture. Keep
+    /// the directory and library unchanged for the lifetime of the profile.
+    #[doc(hidden)]
+    pub fn set_compiled_rules(
+        &mut self,
+        ready: mellow_filters::Ready,
+        library: PathBuf,
+    ) -> Result<u64> {
+        if let Some((old, path)) = &self.settings.explicit {
+            ensure!(
+                old.path.parent() == ready.path.parent() && path == &library,
+                rules::UNAVAILABLE
+            );
+        }
+        self.settings.explicit = Some((ready, library));
+        Ok(self.publish())
+    }
+    /// At least one view in this engine has acknowledged this generation.
+    pub fn rules_applied(&self, engine: crate::Engine, generation: u64) -> bool {
+        self.pools().any(|p| {
+            p.hub.delivery.status.applied.load(Ordering::Acquire) >= generation
+                && matches!(
+                    (p.engine, engine),
+                    (Engine::Chromium, crate::Engine::Chromium)
+                        | (Engine::Gecko, crate::Engine::Gecko)
+                        | (Engine::WebKit, crate::Engine::WebKit)
+                        | (Engine::Ladybird, crate::Engine::Ladybird)
+                )
+        })
+    }
     /// A protected partition still owns a shared engine profile. Keep the
     /// developer tools and media-capture capability off even for the first tab.
     pub fn restricted(saved: Option<Store>) -> Self {
@@ -273,6 +326,7 @@ impl SiteData {
                 engine,
                 store,
                 self.restricted,
+                self.settings.clone(),
             )?);
         }
         let pool = slot.as_mut().unwrap();
@@ -312,6 +366,7 @@ enum SavedProfile {
 
 #[derive(Default)]
 pub(super) struct Hub {
+    delivery: rules::Delivery,
     pub(super) renderer: std::sync::OnceLock<renderer::Check>,
     pub(super) capture: capture::Watch,
     can_capture: bool,
@@ -324,7 +379,7 @@ pub(super) struct Hub {
     #[cfg(target_os = "linux")]
     seat: Option<Mutex<seat::Seat>>,
     #[cfg(target_os = "linux")]
-    graphics: std::sync::OnceLock<std::os::unix::net::UnixStream>,
+    graphics: Mutex<Option<std::os::unix::net::UnixStream>>,
     #[cfg(target_os = "windows")]
     graphics: std::sync::OnceLock<Mutex<mellow_surface::direct3d::Imports>>,
     #[cfg(target_os = "linux")]
@@ -425,9 +480,9 @@ impl Hub {
         }
         let connection = Connection::piped(process.env("MELLOW_D3D11", "1"))?;
         let source = mellow_surface::direct3d::Imports::new(&connection.child.child)?;
-        self.graphics
-            .set(Mutex::new(source))
-            .map_err(|_| anyhow::anyhow!("Graphics channel already open."))?;
+        if let Err(new) = self.graphics.set(Mutex::new(source)) {
+            *self.graphics.get().unwrap().lock().unwrap() = new.into_inner().unwrap();
+        }
         Ok(connection)
     }
 
@@ -455,9 +510,7 @@ impl Hub {
         process
             .stdin(Stdio::from(OwnedFd::from(helper)))
             .env("MELLOW_DMABUF", "2");
-        self.graphics
-            .set(controller.try_clone()?)
-            .map_err(|_| anyhow::anyhow!("Graphics channel already open."))?;
+        *self.graphics.lock().unwrap() = Some(controller.try_clone()?);
         let mut child = Process::spawn(process)?;
         let output = child
             .child
@@ -614,6 +667,9 @@ impl Hub {
     // over a pipe or socket write. Opening IDs must be sent in order.
     fn next(&self) -> Vec<ProfileCommand> {
         let mut batch = vec![];
+        if let Some(update) = self.delivery.next() {
+            batch.push(ProfileCommand::Rules(update));
+        }
         #[cfg(target_os = "windows")]
         if let Some(graphics) = self.graphics.get()
             && let Some(number) = graphics.lock().unwrap().take_receipt()
@@ -643,7 +699,7 @@ impl Hub {
                             id,
                             size: first.size,
                             shield: first.shield,
-                            filtering: None,
+                            filtering: self.delivery.filtering(),
                             linked: first.linked,
                             url: first.url,
                         });
@@ -756,6 +812,9 @@ impl Hub {
                 *self.last_heartbeat.lock().unwrap() = Some(Instant::now());
                 continue;
             };
+            if let Some(Packet::Event(WebEvent::RulesApplied(g))) = &packet {
+                self.delivery.applied(*g);
+            }
             if let Some(Packet::Event(WebEvent::RendererProcess(pid))) = packet {
                 if let Some(check) = self.renderer.get() {
                     check.received(id, pid);
@@ -801,7 +860,8 @@ impl Hub {
             // A late frame for a retired tab must not be handed to its sibling.
             #[cfg(target_os = "linux")]
             let texture = if matches!(packet, Some(Packet::Texture)) {
-                let socket = self.graphics.get().context("Unexpected graphics reply.")?;
+                let socket = self.graphics.lock().unwrap();
+                let socket = socket.as_ref().context("Unexpected graphics reply.")?;
                 Some(mellow_surface::graphics::DmaBuffer::receive(socket, id)?)
             } else {
                 None
@@ -953,6 +1013,7 @@ pub fn browse_webkit(binary: PathBuf, url: String, size: Size) -> Result<Box<dyn
         Engine::WebKit,
         None,
         true,
+        rules::Settings::default(),
     )?);
     let mut host = pool.open(url, size, true, false)?;
     host.owner = Some(pool);
@@ -975,6 +1036,7 @@ impl Pool {
         engine: Engine,
         store: Option<Store>,
         restricted: bool,
+        settings: rules::Settings,
     ) -> Result<Self> {
         #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
         let test_files = !restricted && store.is_none() && engine == Engine::LadybirdLab;
@@ -987,6 +1049,7 @@ impl Pool {
         ensure!(binary.is_file(), "Choose a browser host executable.");
         let (wake, reader) = mpsc::sync_channel(1);
         let hub = Arc::new(Hub {
+            delivery: rules::Delivery::new(settings),
             saved,
             native: backend.native(),
             #[cfg(target_os = "linux")]
@@ -1006,6 +1069,11 @@ impl Pool {
             .name(format!("{}-profile", backend.label()))
             .spawn(move || {
                 let _guard = registered;
+                while target.routes.lock().unwrap().is_empty()
+                    && !target.stop.load(Ordering::Acquire)
+                {
+                    thread::sleep(Duration::from_millis(1));
+                }
                 let result = supervise(&target, reader, done.clone(), backend, &binary, store);
                 target.finish(
                     result
@@ -1044,6 +1112,7 @@ impl Pool {
 
     fn open(&mut self, url: String, size: Size, shield: bool, linked: bool) -> Result<PipeHost> {
         let state = Arc::new(State {
+            rules: self.hub.delivery.status.clone(),
             #[cfg(target_os = "linux")]
             output: self
                 .hub
@@ -1206,126 +1275,145 @@ fn supervise(
         mut child,
         input,
         output,
-    } = match backend {
-        Backend::Gecko { inspector } => gecko::connect(
-            binary,
-            dir.path(),
-            &hub.stop,
-            inspector,
-            gecko::Mode::Profile {
-                namespace: namespace.as_deref(),
-                capture: hub.can_capture,
-                saved: lease.as_ref().map(|lease| lease.path()),
-                #[cfg(windows)]
-                graphics: (inspector && hub.can_capture).then_some(&hub.graphics),
-            },
-        )?,
-        Backend::Chromium { .. } => {
-            let mut process = command(binary, dir.path(), None, true, backend.inspectable());
+    } = hub.delivery.start(
+        backend,
+        &hub.stop,
+        || {
             #[cfg(target_os = "linux")]
-            super::audio::configure(&mut process, false);
-            process.env("MELLOW_PROFILE", "1");
-            if let Some(lease) = &lease {
-                #[cfg(windows)]
-                mellow_surface::check_windows_chromium_root(lease.path())?;
-                process.env("MELLOW_SITES", lease.path());
+            if let Some(display) = display.as_mut() {
+                hub.paint(display)?;
             }
-            #[cfg(any(target_os = "linux", target_os = "windows"))]
-            let connection = hub.chromium(&mut process)?;
-            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-            let connection = Connection::piped(&mut process)?;
-            connection
-        }
-        #[cfg(target_os = "linux")]
-        Backend::WebKit { dedicated, .. } => {
-            let suffix = if dedicated {
-                "-private"
-            } else if hub.can_transfer_files {
-                "-files"
-            } else {
-                ""
-            };
-            let mut process = isolated(binary, dir.path());
-            process
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .env(
-                    "MELLOW_MODE",
-                    format!("{}{suffix}", mellow_surface::webkit_protocol()),
-                )
-                .env(
-                    "MELLOW_WINDOWS",
-                    namespace.as_deref().context("Missing WebKit display.")?,
-                )
-                .env("GDK_BACKEND", "wayland")
-                .env("WAYLAND_DISPLAY", "wayland-0")
-                .env("GSK_RENDERER", "cairo")
-                // The private display accepts shared memory buffers. Turning
-                // compositing off entirely results in black fullscreen video.
-                .env("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1")
-                .env("GSETTINGS_BACKEND", "memory")
-                .env("GTK_A11Y", "none");
-            if !dedicated {
-                super::audio::configure(&mut process, false);
-            }
-            if let Some(lease) = &lease {
-                process.env("MELLOW_SITES", lease.path());
-            }
-            Connection::piped(&mut process)?
-        }
-        #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
-        Backend::LadybirdProfile { filter, textures } => {
-            let mut process = isolated(binary, dir.path());
-            process
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .env("MELLOW_MODE", "ladybird-profile-2");
-            #[cfg(feature = "audio-tests")]
-            if lease.is_none() && filter.is_none() && super::audio::private_lab() {
-                super::audio::configure(&mut process, false);
-                process.env("MELLOW_LADYBIRD_SOUND_TEST", "1");
-            }
-            if hub.test_files {
-                process.env("MELLOW_DOWNLOAD_FIXTURE", "1");
-            }
-            if let Some(action) = filter {
-                process.env("MELLOW_FILTER", action);
-            }
-            if let Some(lease) = &lease {
-                ensure!(
-                    lease.path().starts_with("/tmp") && lease.path().ends_with("ladybird-lab"),
-                    "Ladybird profile tests need a separate lab store."
-                );
-                process.env("MELLOW_SITES", lease.path());
-            }
-            if lease.is_none()
-                && filter.is_none()
-                && std::env::var("MELLOW_LADYBIRD_VALIDATE").as_deref() == Ok("1")
-            {
-                process
-                    .env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation")
-                    .env("VK_LOADER_DEBUG", "layer");
-            }
-            if textures && lease.is_none() && filter.is_none() {
-                hub.graphics_connection(&mut process)?
-            } else {
-                Connection::piped(&mut process)?
-            }
-        }
-        #[cfg(target_os = "linux")]
-        Backend::LadybirdProbe { .. } => unreachable!(),
-        #[cfg(feature = "ladybird-guide")]
-        Backend::LadybirdGuide => unreachable!(),
-        #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
-        Backend::LadybirdBrowser => {
-            let mut process = ladybird_command(binary, dir.path(), true);
-            if let Some(lease) = &lease {
-                process.env("MELLOW_SITES", lease.path());
-            }
-            Connection::piped(&mut process)?
-        }
-        Backend::Unfiltered | Backend::Probe { .. } => unreachable!(),
-    };
+            Ok(())
+        },
+        |files| {
+            Ok(match backend {
+                Backend::Gecko { inspector } => gecko::connect(
+                    binary,
+                    dir.path(),
+                    &hub.stop,
+                    inspector,
+                    gecko::Mode::Profile {
+                        namespace: namespace.as_deref(),
+                        capture: hub.can_capture,
+                        saved: lease.as_ref().map(|lease| lease.path()),
+                        #[cfg(windows)]
+                        graphics: (inspector && hub.can_capture).then_some(&hub.graphics),
+                    },
+                    files,
+                )?,
+                Backend::Chromium { .. } => {
+                    let mut process =
+                        command(binary, dir.path(), None, true, backend.inspectable());
+                    #[cfg(target_os = "linux")]
+                    super::audio::configure(&mut process, false);
+                    process.env("MELLOW_PROFILE", "1");
+                    files.context(rules::UNAVAILABLE)?.configure(&mut process);
+                    if let Some(lease) = &lease {
+                        #[cfg(windows)]
+                        mellow_surface::check_windows_chromium_root(lease.path())?;
+                        process.env("MELLOW_SITES", lease.path());
+                    }
+                    #[cfg(any(target_os = "linux", target_os = "windows"))]
+                    let connection = hub.chromium(&mut process)?;
+                    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+                    let connection = Connection::piped(&mut process)?;
+                    connection
+                }
+                #[cfg(target_os = "linux")]
+                Backend::WebKit { dedicated, .. } => {
+                    let suffix = if dedicated {
+                        "-private"
+                    } else if hub.can_transfer_files {
+                        "-files"
+                    } else {
+                        ""
+                    };
+                    let mut process = isolated(binary, dir.path());
+                    process
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .env(
+                            "MELLOW_MODE",
+                            format!("{}{suffix}", mellow_surface::webkit_protocol()),
+                        )
+                        .env(
+                            "MELLOW_WINDOWS",
+                            namespace.as_deref().context("Missing WebKit display.")?,
+                        )
+                        .env("GDK_BACKEND", "wayland")
+                        .env("WAYLAND_DISPLAY", "wayland-0")
+                        .env("GSK_RENDERER", "cairo")
+                        // The private display accepts shared memory buffers. Turning
+                        // compositing off entirely results in black fullscreen video.
+                        .env("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1")
+                        .env("GSETTINGS_BACKEND", "memory")
+                        .env("GTK_A11Y", "none");
+                    files.context(rules::UNAVAILABLE)?.configure(&mut process);
+                    if !dedicated {
+                        super::audio::configure(&mut process, false);
+                    }
+                    if let Some(lease) = &lease {
+                        process.env("MELLOW_SITES", lease.path());
+                    }
+                    Connection::piped(&mut process)?
+                }
+                #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
+                Backend::LadybirdProfile { filter, textures } => {
+                    let mut process = isolated(binary, dir.path());
+                    process
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .env("MELLOW_MODE", "ladybird-profile-2");
+                    #[cfg(feature = "audio-tests")]
+                    if lease.is_none() && filter.is_none() && super::audio::private_lab() {
+                        super::audio::configure(&mut process, false);
+                        process.env("MELLOW_LADYBIRD_SOUND_TEST", "1");
+                    }
+                    if hub.test_files {
+                        process.env("MELLOW_DOWNLOAD_FIXTURE", "1");
+                    }
+                    if let Some(action) = filter {
+                        process.env("MELLOW_FILTER", action);
+                    }
+                    if let Some(lease) = &lease {
+                        ensure!(
+                            lease.path().starts_with("/tmp")
+                                && lease.path().ends_with("ladybird-lab"),
+                            "Ladybird profile tests need a separate lab store."
+                        );
+                        process.env("MELLOW_SITES", lease.path());
+                    }
+                    if lease.is_none()
+                        && filter.is_none()
+                        && std::env::var("MELLOW_LADYBIRD_VALIDATE").as_deref() == Ok("1")
+                    {
+                        process
+                            .env("VK_INSTANCE_LAYERS", "VK_LAYER_KHRONOS_validation")
+                            .env("VK_LOADER_DEBUG", "layer");
+                    }
+                    if textures && lease.is_none() && filter.is_none() {
+                        hub.graphics_connection(&mut process)?
+                    } else {
+                        Connection::piped(&mut process)?
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                Backend::LadybirdProbe { .. } => unreachable!(),
+                #[cfg(feature = "ladybird-guide")]
+                Backend::LadybirdGuide => unreachable!(),
+                #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+                Backend::LadybirdBrowser => {
+                    let mut process = ladybird_command(binary, dir.path(), true);
+                    files.context(rules::UNAVAILABLE)?.configure(&mut process);
+                    if let Some(lease) = &lease {
+                        process.env("MELLOW_SITES", lease.path());
+                    }
+                    Connection::piped(&mut process)?
+                }
+                Backend::Unfiltered | Backend::Probe { .. } => unreachable!(),
+            })
+        },
+    )?;
     let target = hub.clone();
     let retire = wake.clone();
     let frames = thread::Builder::new()
@@ -1350,6 +1438,9 @@ fn supervise(
     };
     while !hub.stop.load(Ordering::Acquire) {
         record();
+        if hub.delivery.refresh(backend) {
+            let _ = retire.try_send(());
+        }
         // A stopped camera must never be left running behind a hung view.
         // Returning drops the supervised process tree even on a blocked pipe.
         ensure!(
@@ -1363,7 +1454,7 @@ fn supervise(
         }
         let disconnected = frames.is_finished() || commands.is_finished();
         let mut exit = child.try_wait()?;
-        if saved_chromium && disconnected && exit.is_none() {
+        if disconnected && exit.is_none() {
             // The profile check can close the pipes just before the OS
             // publishes the exit code. Only wait on a broken connection.
             let deadline = Instant::now() + Duration::from_millis(250);
@@ -1373,6 +1464,9 @@ fn supervise(
             }
         }
         if let Some(status) = exit {
+            if status.code() == Some(mellow_surface::RULES_UNUSABLE) {
+                return Err(hub.delivery.failed());
+            }
             if saved_chromium {
                 match status.code() {
                     Some(mellow_surface::CHROMIUM_PROFILE_NEWER) => bail!(
