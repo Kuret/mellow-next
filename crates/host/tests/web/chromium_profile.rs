@@ -320,3 +320,75 @@ fn first_page_redirect_update_and_stop() -> Result<()> {
     request(&mut site, "/malware")?.serve("text/html", "<title>confirmed</title>")?;
     b.wait(|e| matches!(e,E::Title{title,..} if title=="confirmed"))
 }
+
+#[test]
+#[ignore = "Requires stock Chromium with the pinned library"]
+fn maximum_rules_update_crosses_the_real_pipe() -> Result<()> {
+    use mellow_probe::blocking::Gate;
+    use mellow_surface::{Overlay, SiteRule};
+    let root = tempfile::tempdir()?;
+    let mut b = Browser::start(
+        Path::new(&env::var("MELLOW_CEF_OSR")?),
+        mellow_surface::WEB_PROTOCOL,
+        root.path(),
+        "/blocked.js$script",
+        "",
+    )?;
+    let server = Gate::start()?;
+    server.ready();
+    b.open(server.url())?;
+    b.wait(|event| matches!(event, E::RulesApplied(1)))?;
+    server.opened(Duration::from_secs(8))?;
+    let file = fs::read_dir(b._home.path())?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|s| s == "rules"))
+        .unwrap();
+    let mut rules = String::new();
+    for index in 0..1500 {
+        rules.push_str(&format!("||ads-{index:04}.example^$script\n"));
+    }
+    while rules.len() + 257 < 48 * 1024 {
+        rules.push_str(&format!("!{}\n", "x".repeat(255)));
+    }
+    rules.push('!');
+    rules.push_str(&"x".repeat(48 * 1024 - rules.len()));
+    let mut packet = RulesUpdate {
+        generation: 2,
+        base: file.file_stem().unwrap().to_str().unwrap().into(),
+        overlay: Overlay {
+            rules,
+            sites: (0..2000)
+                .map(|i| SiteRule {
+                    host: format!("customer-{i:04}.region-01.shop.distribution.example.net"),
+                    exact: false,
+                    on: false,
+                })
+                .collect(),
+            ..Default::default()
+        },
+        lists: (0..32).map(|i| format!("{i:064x}")).collect(),
+    };
+    let bytes = serde_json::to_vec(&packet)?.len();
+    let extra = mellow_surface::MAX_RULES_UPDATE.checked_sub(bytes).unwrap();
+    for (i, site) in packet.overlay.sites.iter_mut().enumerate() {
+        site.host = format!(
+            "{}{}",
+            "s".repeat(extra / 2000 + usize::from(i < extra % 2000)),
+            site.host
+        );
+    }
+    assert!(packet.valid());
+    assert_eq!(
+        serde_json::to_vec(&packet)?.len(),
+        mellow_surface::MAX_RULES_UPDATE
+    );
+    let at = Instant::now();
+    b.send(P::Rules(packet))?;
+    b.wait(|event| matches!(event, E::RulesApplied(2)))?;
+    eprintln!(
+        "256 KiB update including pipe and verification took {:?}",
+        at.elapsed()
+    );
+    Ok(())
+}
