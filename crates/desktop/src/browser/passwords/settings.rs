@@ -100,7 +100,7 @@ impl Browser {
                 if matches!(screen, Remove(..)) {
                     ("Remove account".into(), format!("Remove {} from Mellow Next on your synced devices? Your logins stay in 1Password.", name(a)))
                 } else if a.name.as_deref().is_some_and(is_id) {
-                    (name(a), "This is a 1Password account ID. To see which account it belongs to, go back and choose Find accounts…. Check the account before using it on this device.".into())
+                    (name(a), "This is a 1Password account ID. To see which account it is for, go back and choose Find accounts…. Check the email address and sign-in address before using it on this device.".into())
                 } else {
                     (name(a), "Check the account name against the 1Password sidebar before using it on this device.".into())
                 }

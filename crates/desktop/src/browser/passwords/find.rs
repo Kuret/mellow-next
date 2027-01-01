@@ -42,40 +42,40 @@ fn find(label: &str) -> Entry {
 /// The row in settings that starts a search.
 pub(super) fn row() -> Entry {
     find("Find accounts…")
-        .note("Get the list from 1Password CLI")
+        .note("Lists the 1Password accounts on this device")
         .spoken()
 }
 
 impl Browser {
     pub(super) fn found_header(&self) -> (String, String) {
         let text = match &self.passwords.finder {
-            Finder::Idle => "The list was cleared. Find accounts again to choose one.",
+            Finder::Idle => "The list was cleared. Choose Find again to see your accounts.",
             Finder::Waiting(_) => {
                 "Looking for accounts with 1Password CLI. If 1Password asks for approval, check the request before you approve it."
             }
             Finder::Failed(Problem::Missing) => {
-                "Mellow Next couldn’t find 1Password CLI in a supported location. Install it or enter the account name instead."
+                "Mellow Next couldn’t find 1Password CLI in its usual location. Install it there, or choose Add account by name… instead."
             }
             Finder::Failed(Problem::Busy) => BUSY,
             Finder::Failed(Problem::Timeout) => {
-                "1Password CLI took too long to respond. Unlock 1Password and try again, or enter the account name instead."
+                "1Password CLI took too long to respond. Unlock 1Password and try again, or choose Add account by name… instead."
             }
             Finder::Failed(Problem::Failed) => {
-                "1Password CLI couldn’t list your accounts. Try again or enter the account name instead."
+                "1Password CLI couldn’t list your accounts. Try again, or choose Add account by name… instead."
             }
             Finder::Ready(_, found) => match (found.list.is_empty(), found.skipped) {
                 (true, false) => {
-                    "1Password CLI has no accounts on this device. Enter the account name instead."
+                    "1Password CLI has no accounts on this device. Choose Add account by name… instead."
                 }
                 (true, true) => {
-                    "None of the accounts from 1Password CLI can be added from this list. Enter the account name instead."
+                    "None of your accounts can be added from this list. Choose Add account by name… instead."
                 }
                 (false, skipped) => {
                     let mut text = String::from(
                         "Choose an account to see what will be saved. Closing this panel clears the list.",
                     );
                     if skipped {
-                        text.push_str(" Some accounts can’t be added from this list. Enter their names instead.");
+                        text.push_str(" Some accounts can’t be added from this list. Choose Add account by name… for those.");
                     }
                     return ("Find accounts".into(), text);
                 }
@@ -133,14 +133,14 @@ impl Browser {
         };
         if current.accounts.len() >= MOST {
             return (
-                "Use this account?".into(),
+                "Use this account on this device?".into(),
                 format!("You can add up to {MOST} accounts. Remove one first."),
             );
         }
         (
-            "Use this account?".into(),
+            "Use this account on this device?".into(),
             format!(
-                "{}\n{}\nAccount ID: {}\n\nMellow Next saves only this account ID. If you use sync, the ID syncs to your other devices in encrypted form. The email address and sign-in address aren’t saved.",
+                "Email address: {}\nSign-in address: {}\nAccount ID: {}\n\nMellow Next saves only this account ID. If you use sync, the ID syncs to your other devices in encrypted form. The email address and sign-in address aren’t saved.",
                 label(&account.email),
                 label(&account.address),
                 account.id,
