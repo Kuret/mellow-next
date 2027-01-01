@@ -1,0 +1,838 @@
+//! Test builds have no route from the window to a password process. The
+//! fixture sends only synthetic events through an in-memory engine.
+use super::{
+    Action, Arc, Browser, Command, Cx, Duration, Effect, Event, Id, Inbox, Intent, List, Mode,
+    Operation, Page, Panel, Reply, Request, Session, Stage, UNKNOWN, connector, forms, policy,
+};
+use gpui::{TestAppContext, VisualTestContext, Window, WindowHandle, px, size};
+use mellow_host::{Host, Input, WebAction, WebEvent};
+use std::sync::Mutex;
+
+const ORIGIN: &str = "https://shop.test:8443";
+const OTHER: &str = "https://accounts.example:9443";
+
+#[derive(Default)]
+pub(super) struct Worker {
+    calls: Vec<&'static str>,
+    pending: Option<(u64, Result<Reply, connector::Error>)>,
+    opened: bool,
+    hold: bool,
+    matched: bool,
+}
+
+impl Worker {
+    pub fn hint(_: &Session, _: &str, _: Id, _: &str) -> bool {
+        false
+    }
+    pub fn dismiss(&mut self) {
+        self.pending = None;
+        self.opened = false
+    }
+    pub fn forget(&mut self) {
+        self.dismiss()
+    }
+    pub fn tick(&mut self) {}
+    pub fn try_recv(&mut self) -> Option<(u64, Result<Reply, connector::Error>)> {
+        if self.hold { None } else { self.pending.take() }
+    }
+    pub fn send(
+        &mut self,
+        _: Arc<Session>,
+        _: &str,
+        _: Id,
+        request: Request,
+    ) -> Result<u64, connector::Error> {
+        assert!(self.pending.is_none());
+        let reply = match request {
+            Request::Open { url } => {
+                assert_eq!(url, ORIGIN);
+                self.calls.push("open");
+                self.opened = true;
+                Reply::Opened {
+                    load: connector::Load {
+                        vaults: vec![vault()],
+                        partial: false,
+                    },
+                    page: results(if self.matched {
+                        vec![candidate(ORIGIN, connector::Behavior::Exact)]
+                    } else {
+                        vec![]
+                    }),
+                }
+            }
+            Request::Search { query, cursor } => {
+                assert!(self.opened && cursor == 0 && query == "Example");
+                self.calls.push("search");
+                Reply::Page(results(vec![candidate(
+                    OTHER,
+                    connector::Behavior::Anywhere,
+                )]))
+            }
+            Request::Names(items) => {
+                assert!(self.opened && items.len() == 1);
+                self.calls.push("name");
+                Reply::Names(vec![Some("synthetic user".into())])
+            }
+            Request::Get {
+                url,
+                roles,
+                fill_once,
+                ..
+            } => {
+                assert!(
+                    self.opened
+                        && url == ORIGIN
+                        && fill_once.as_deref() == (!self.matched).then_some(OTHER)
+                );
+                self.calls.push("get");
+                Reply::Values(
+                    roles
+                        .into_iter()
+                        .map(|r| (r, connector::Secret::new(b"synthetic".to_vec()).unwrap()))
+                        .collect(),
+                )
+            }
+            Request::Save {
+                vault,
+                url,
+                title,
+                username,
+                password,
+            } => {
+                assert!(
+                    self.opened && url == ORIGIN && vault == "fixture" && title == "shop.test:8443"
+                );
+                assert!(username == "fixture" && password.expose() == b"synthetic");
+                self.calls.push("save");
+                Reply::Saved(reference())
+            }
+            _ => panic!("unexpected connector action"),
+        };
+        let id = self.calls.len() as u64;
+        self.pending = Some((id, Ok(reply)));
+        Ok(id)
+    }
+}
+
+fn vault() -> connector::Vault {
+    connector::Vault {
+        id: "fixture".into(),
+        label: "Example vault".into(),
+    }
+}
+fn reference() -> connector::ItemRef {
+    connector::ItemRef {
+        vault: "fixture".into(),
+        item: "item".into(),
+        snapshot: 1,
+    }
+}
+fn candidate(origin: &str, behavior: connector::Behavior) -> connector::Candidate {
+    connector::Candidate {
+        reference: reference(),
+        title: "Example login".into(),
+        vault_label: vault().label,
+        sites: vec![connector::Site {
+            origin: origin.into(),
+            behavior,
+        }],
+    }
+}
+fn results(items: Vec<connector::Candidate>) -> connector::Page {
+    connector::Page { items, next: None }
+}
+fn target(generation: u64, signup: bool) -> forms::Target {
+    use forms::Role::*;
+    let roles = if signup {
+        [NewPassword, Confirmation]
+    } else {
+        [Username, CurrentPassword]
+    };
+    forms::Target {
+        document: forms::Document {
+            generation,
+            top: 2,
+            frame: 2,
+            frame_id: 0,
+            top_origin: ORIGIN.into(),
+            origin: ORIGIN.into(),
+        },
+        revision: 1,
+        id: 2,
+        purpose: if signup {
+            forms::Purpose::NewAccount
+        } else {
+            forms::Purpose::SignIn
+        },
+        fields: roles
+            .into_iter()
+            .enumerate()
+            .map(|(i, role)| forms::Field {
+                id: i as u64 + 1,
+                role,
+                min: None,
+                max: None,
+                patterned: false,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn confirmation_saves_before_filling_and_never_retries_an_unknown_write() {
+    for confirmed in [false, true] {
+        let target = target(3, true);
+        let mut op = Operation::new(
+            4,
+            target.clone(),
+            Mode::Suggest,
+            Intent::Save {
+                account: Id::from_u128(1),
+                vault: vault(),
+                username: Some("fixture".into()),
+            },
+        );
+        assert!(matches!(
+            op.start(),
+            Effect::Engine(Command::Prepare { .. })
+        ));
+        let prepared = || Event::Prepared {
+            ticket: 4,
+            target: target.clone(),
+        };
+        let Effect::Helper(_, Request::Save { password, url, .. }) =
+            op.engine(prepared(), &List::default())
+        else {
+            panic!("expected save")
+        };
+        assert_eq!(url, ORIGIN);
+        assert!(matches!(
+            op.engine(prepared(), &List::default()),
+            Effect::Wait
+        ));
+        if confirmed {
+            let Effect::Engine(Command::Fill {
+                ticket: 4, values, ..
+            }) = op.helper(Ok(Reply::Saved(reference())))
+            else {
+                panic!("expected fill")
+            };
+            assert!(
+                values.len() == 2 && values.iter().all(|(_, v)| v.expose() == password.expose())
+            );
+        } else {
+            assert!(matches!(
+                op.helper(Err(connector::Error::Timeout)),
+                Effect::Failed(UNKNOWN)
+            ));
+        }
+        assert!(matches!(
+            op.helper(Ok(Reply::Saved(reference()))),
+            Effect::Failed(_)
+        ));
+    }
+}
+
+#[test]
+fn capture_requires_the_same_ticket_and_uses_only_the_intended_password() {
+    let source = target(1, false);
+    let mut op = Operation::new(
+        3,
+        source.clone(),
+        Mode::Capture,
+        Intent::Save {
+            account: Id::from_u128(2),
+            vault: vault(),
+            username: None,
+        },
+    );
+    assert!(matches!(
+        op.start(),
+        Effect::Engine(Command::Capture { .. })
+    ));
+    let list = List::default();
+    let submitted = |ticket| Event::Submitted {
+        ticket,
+        source: source.clone(),
+    };
+    assert!(matches!(op.engine(submitted(4), &list), Effect::Wait));
+    assert!(matches!(
+        op.engine(submitted(3), &list),
+        Effect::Engine(Command::Take { ticket: 3 })
+    ));
+    assert!(matches!(op.engine(submitted(3), &list), Effect::Wait));
+    let typed = || Event::Values {
+        ticket: 3,
+        values: vec![
+            (
+                forms::Role::Username,
+                forms::Secret::new(b"fixture".to_vec()).unwrap(),
+            ),
+            (
+                forms::Role::CurrentPassword,
+                forms::Secret::new(b"synthetic".to_vec()).unwrap(),
+            ),
+        ],
+    };
+    assert!(matches!(
+        op.engine(typed(), &list),
+        Effect::Helper(_, Request::Save { .. })
+    ));
+    assert!(matches!(op.engine(typed(), &list), Effect::Wait));
+    assert!(matches!(
+        op.helper(Ok(Reply::Saved(reference()))),
+        Effect::Finished(_)
+    ));
+}
+
+struct Memory;
+impl mellow_session::DeviceStorage for Memory {
+    fn protect(&self, _: String, key: Vec<u8>) -> Option<Vec<u8>> {
+        Some(key)
+    }
+    fn recover(&self, _: String, key: Vec<u8>) -> Option<Vec<u8>> {
+        Some(key)
+    }
+}
+
+#[derive(Default, Clone)]
+struct FakePage {
+    events: Arc<Mutex<Vec<WebEvent>>>,
+    forms: Arc<Mutex<Vec<Event>>>,
+    filled: Arc<Mutex<Vec<Vec<forms::Role>>>>,
+}
+impl Host for FakePage {
+    fn frozen(&self) -> bool {
+        false
+    }
+    fn freeze(&self, _: bool) {}
+    fn stop(&self) {}
+    fn send(&mut self, _: Input) {}
+    fn web(&self, action: WebAction) {
+        assert!(!action.keyboard_input());
+    }
+    fn take_frame(&self) -> Option<mellow_host::Frame> {
+        None
+    }
+    fn error(&self) -> Option<String> {
+        None
+    }
+    fn events(&self) -> Vec<WebEvent> {
+        std::mem::take(&mut *self.events.lock().unwrap())
+    }
+    fn form_events(&self) -> Vec<Event> {
+        std::mem::take(&mut *self.forms.lock().unwrap())
+    }
+    fn forms(&self, command: Command) -> bool {
+        let mut events = self.forms.lock().unwrap();
+        match command {
+            Command::Watch {
+                generation,
+                forms: true,
+                ..
+            } => {
+                let t = target(generation, false);
+                events.push(Event::Capabilities(forms::Capabilities {
+                    fill: true,
+                    ..Default::default()
+                }));
+                events.push(Event::Forms {
+                    document: t.document,
+                    revision: t.revision,
+                    forms: vec![forms::Form {
+                        id: t.id,
+                        purpose: t.purpose,
+                        fields: t.fields,
+                        focused: Some(1),
+                    }],
+                    overflow: false,
+                });
+            }
+            Command::Watch {
+                generation,
+                submits: true,
+                ..
+            } => {
+                events.push(Event::Capabilities(forms::Capabilities {
+                    submits: true,
+                    ..Default::default()
+                }));
+                events.push(Event::Submitted {
+                    ticket: 77,
+                    source: target(generation, false),
+                });
+            }
+            Command::Take { ticket } => {
+                assert_eq!(ticket, 77);
+                events.push(Event::Values {
+                    ticket,
+                    values: vec![
+                        (
+                            forms::Role::Username,
+                            forms::Secret::new(b"fixture".to_vec()).unwrap(),
+                        ),
+                        (
+                            forms::Role::CurrentPassword,
+                            forms::Secret::new(b"synthetic".to_vec()).unwrap(),
+                        ),
+                    ],
+                });
+            }
+            Command::Prepare { ticket, target } => events.push(Event::Prepared { ticket, target }),
+            Command::Fill {
+                ticket,
+                target,
+                values,
+            } => {
+                assert!(values.len() == 2 && target.document.origin == ORIGIN);
+                self.filled.lock().unwrap().push(target.roles());
+                events.push(Event::Filled {
+                    ticket,
+                    roles: target.roles(),
+                });
+            }
+            Command::Drop { .. } | Command::Watch { .. } => events.clear(),
+            _ => panic!("unexpected adapter command"),
+        }
+        true
+    }
+}
+
+struct WindowTest {
+    cx: TestAppContext,
+    window: WindowHandle<Browser>,
+    page: FakePage,
+    _dir: tempfile::TempDir,
+}
+
+impl WindowTest {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_owned();
+        let session = Arc::new(Session::managed(dir.path(), Arc::new(Memory)).unwrap());
+        let mut cx = TestAppContext::single();
+        let window = cx.open_window(size(px(1170.), px(772.)), move |w, cx| {
+            Browser::new(session, Inbox::default(), None, data, w, cx)
+        });
+        let page = FakePage::default();
+        let mut app = Self {
+            cx,
+            window,
+            page: page.clone(),
+            _dir: dir,
+        };
+        app.edit(move |this, w, cx| {
+            w.activate_window();
+            let id = this
+                .core
+                .open_url(this.sidebar.space_id.clone(), format!("{ORIGIN}/"))
+                .unwrap()
+                .id;
+            this.update_side(cx);
+            let attached = Page::attach(
+                this.row(&id).unwrap(),
+                "Chromium",
+                this.content,
+                1.,
+                Ok(Box::new(page)),
+            );
+            this.pages.insert(id.clone(), attached);
+            this.select(id, cx);
+        });
+        app.reload();
+        app
+    }
+    fn edit<T>(&mut self, f: impl FnOnce(&mut Browser, &mut Window, &mut Cx) -> T) -> T {
+        let value = self.window.update(&mut self.cx, f).unwrap();
+        self.cx.run_until_parked();
+        value
+    }
+    fn reload(&mut self) {
+        self.page.events.lock().unwrap().extend([
+            WebEvent::Loading {
+                running: true,
+                back: false,
+                forward: false,
+            },
+            WebEvent::Address {
+                url: format!("{ORIGIN}/"),
+                share: true,
+                same_document: false,
+            },
+            WebEvent::Loading {
+                running: false,
+                back: false,
+                forward: false,
+            },
+        ]);
+        self.settle();
+    }
+    fn view(&self) -> VisualTestContext {
+        VisualTestContext::from_window(self.window.into(), &self.cx)
+    }
+    fn settle(&mut self) {
+        for _ in 0..5 {
+            self.cx.executor().advance_clock(Duration::from_millis(55));
+            self.cx.run_until_parked()
+        }
+    }
+    fn keys(&mut self, keys: &str) {
+        self.view().simulate_keystrokes(keys);
+        self.settle();
+    }
+    fn setup(&mut self) {
+        assert!(self.edit(|this, _, _| matches!(this.password_menu(), Some(Panel::Passwords(_)))));
+        self.edit(|this, _, _| {
+            this.core
+                .add_password_account(Some("Synthetic".into()))
+                .unwrap()
+        });
+        self.settle();
+        assert!(self.edit(
+            |this, _, _| this.native_menu().is_some() && this.passwords.worker.calls.is_empty()
+        ));
+    }
+    fn search(&mut self) {
+        self.keys("ctrl-shift-p");
+        self.keys("down enter");
+        self.keys("down enter");
+        self.view().simulate_input("Example");
+        self.keys("enter");
+        assert!(self.edit(|this, _, _| {
+            this.login_items()
+                .iter()
+                .any(|entry| entry.label.contains("Example login"))
+        }));
+        self.keys("down enter");
+        assert!(self.edit(|this, _, _| matches!(
+            this.passwords.panel.as_ref().unwrap().stage,
+            Stage::Once(_)
+        )));
+    }
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn key_button_opens_without_a_match_and_cancel_is_the_default() {
+    let mut app = WindowTest::new();
+    app.setup();
+    let mut view = app.view();
+    let button = view.debug_bounds("logins").expect("key button");
+    view.simulate_click(button.center(), Default::default());
+    app.settle();
+    assert!(app.edit(|this, _, _| {
+        this.login_items()
+            .iter()
+            .any(|entry| entry.label == "Choose a login…")
+    }));
+    app.keys("enter");
+    assert!(app.edit(
+        |this, _, _| this.passwords.panel.is_none() && this.passwords.worker.calls.is_empty()
+    ));
+}
+
+#[test]
+fn manual_search_needs_a_separate_confirmation_naming_both_origins() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.search();
+    app.edit(|this, _, _| {
+        let (_, detail) = this.login_header();
+        assert!(detail.contains(ORIGIN) && detail.contains(OTHER));
+        let items = this.login_items();
+        assert_eq!(this.pointer.find(&items), Some(0));
+        assert_eq!(items[0].label, "Cancel");
+        assert_eq!(items[1].label, "Fill once");
+        assert_eq!(this.passwords.worker.calls, ["open", "search", "name"]);
+    });
+    app.keys("down enter");
+    assert_eq!(
+        *app.page.filled.lock().unwrap(),
+        [vec![forms::Role::Username, forms::Role::CurrentPassword]]
+    );
+    app.keys("escape");
+    assert!(app.edit(|this, _, _| this.passwords.panel.is_none()));
+}
+
+#[test]
+fn same_url_replacement_or_lock_revokes_a_pending_read() {
+    for lock in [false, true] {
+        let mut app = WindowTest::new();
+        app.setup();
+        app.search();
+        app.edit(|this, _, _| this.passwords.worker.hold = true);
+        app.keys("down enter");
+        assert!(app.edit(|this, _, _| this.passwords.worker.pending.is_some()));
+        if lock {
+            app.edit(|this, _, cx| this.lock_session(cx));
+        } else {
+            app.reload()
+        }
+        app.edit(|this, _, _| {
+            assert!(this.passwords.panel.is_none() && this.passwords.worker.pending.is_none());
+            this.passwords.worker.hold = false;
+        });
+        app.settle();
+        assert!(app.page.filled.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn sites_require_a_positive_match_or_an_explicitly_permitted_exception() {
+    use connector::Behavior::*;
+    let id = Id::from_u128(1);
+    let dest = policy::destination(ORIGIN).unwrap();
+    for (search, origin, rule, count, once) in [
+        (false, OTHER, Anywhere, 0, false),
+        (true, OTHER, Never, 0, false),
+        (true, OTHER, Exact, 0, false),
+        (true, OTHER, Anywhere, 1, true),
+        (false, ORIGIN, Exact, 1, false),
+        (true, ORIGIN, Exact, 1, false),
+    ] {
+        let mut list = List::default();
+        list.accounts.push(super::list::Account {
+            id,
+            name: "Fixture".into(),
+            opened: true,
+            partial: false,
+            next: None,
+            problem: None,
+            vaults: vec![vault()],
+        });
+        if search {
+            list.query = Some("Example".into())
+        }
+        let page = results(vec![candidate(origin, rule), candidate(origin, rule)]);
+        list.receive(id, super::Read::More(0), Ok(Reply::Page(page)), &dest);
+        assert_eq!(list.rows.len(), count);
+        assert_eq!(list.rows.first().is_some_and(|r| r.once.is_some()), once);
+    }
+}
+
+#[test]
+fn late_rows_follow_the_highlighted_identity_without_a_cached_title() {
+    let entry = |id, label| {
+        super::Entry::new(
+            "key-round",
+            label,
+            super::Op::Password(2, Action::Select(id)),
+        )
+    };
+    let before = [entry(1, "Same"), entry(2, "Same")];
+    let mut choice = super::choice::Choice::default();
+    choice.pick(&before, 1);
+    let after = [entry(2, "Renamed"), entry(3, "Same"), entry(1, "Same")];
+    assert_eq!(choice.find(&after), Some(0));
+    assert!(matches!(
+        choice.op(&after),
+        super::Op::Password(2, Action::Select(2))
+    ));
+    assert!(choice.find(&after[1..]).is_none());
+    assert!(
+        choice
+            .find(&[super::Entry::new(
+                "key-round",
+                "Same",
+                super::Op::Password(3, Action::Select(2))
+            )])
+            .is_none()
+    );
+}
+
+#[test]
+fn a_new_invocation_refreshes_the_account_and_cannot_reuse_old_rows() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.search();
+    app.keys("enter");
+    assert!(app.edit(|this, _, _| this.passwords.panel.is_none() && !this.passwords.worker.opened));
+    app.keys("ctrl-shift-p");
+    app.edit(|this, _, _| {
+        assert_eq!(
+            this.passwords.worker.calls,
+            ["open", "search", "name", "open"]
+        );
+        assert!(this.passwords.panel.as_ref().unwrap().list.rows.is_empty());
+        assert!(this.login_header().1.contains("No logins"));
+        assert!(
+            !this
+                .login_items()
+                .iter()
+                .any(|e| e.name().contains("synthetic user"))
+        );
+    });
+}
+
+#[test]
+fn revoke_during_search_clears_the_panel_without_contacting_another_account() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.search();
+    app.edit(|this, _, _| {
+        let space = &this.sidebar.space_id;
+        let settings = this.core.password_settings(space).unwrap();
+        this.core
+            .set_password_access(
+                space,
+                settings.revision,
+                mellow_session::PasswordAccess::Off,
+            )
+            .unwrap();
+    });
+    app.settle();
+    app.edit(|this, _, _| {
+        assert!(this.passwords.panel.is_none() && this.native_menu().is_none());
+        assert!(matches!(this.password_menu(), Some(Panel::Passwords(_))));
+        assert_eq!(this.passwords.worker.calls, ["open", "search", "name"]);
+    });
+}
+
+#[test]
+fn opt_in_question_never_reads_or_saves_without_an_explicit_destination() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.edit(|this, _, _| {
+        assert!(this.passwords.observation.is_none());
+        let a = this
+            .core
+            .password_settings(&this.sidebar.space_id)
+            .unwrap()
+            .accounts
+            .remove(0);
+        this.core
+            .confirm_password_account(a.id, a.revision)
+            .unwrap();
+        this.core.set_password_suggestions(true).unwrap();
+    });
+    app.settle();
+    app.edit(|this, w, cx| {
+        assert!(this.save_question(cx).is_some());
+        assert!(this.passwords.worker.calls.is_empty());
+        this.run(
+            super::Op::SaveOffer(this.passwords.serial, 77, super::Answer::Save),
+            w,
+            cx,
+        );
+    });
+    app.settle();
+    app.keys("down enter");
+    assert!(app.edit(|this, _, _| matches!(
+        this.passwords.panel.as_ref().map(|p| &p.stage),
+        Some(Stage::Review(..))
+    ) && this.passwords.worker.calls == ["open"]));
+    app.keys("down enter");
+    assert!(app.edit(|this, _, _| this.passwords.worker.calls == ["open", "save"]));
+    assert!(app.page.filled.lock().unwrap().is_empty());
+}
+
+#[test]
+fn focus_loss_discards_read_instead_of_filling_on_return() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.search();
+    app.edit(|this, _, _| this.passwords.worker.hold = true);
+    app.keys("down enter");
+    app.edit(|this, _, _| {
+        assert!(this.passwords.worker.pending.is_some());
+        this.pause_passwords();
+        this.passwords.worker.hold = false;
+        assert!(this.passwords.panel.is_none() && this.passwords.worker.pending.is_none());
+    });
+    app.settle();
+    assert!(app.page.filled.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_new_form_cannot_inherit_the_confirmation() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.search();
+    let (generation, screen) = app.edit(|this, _, _| {
+        let view = this.passwords.panel.as_ref().unwrap();
+        (view.generation, view.screen)
+    });
+    app.page.forms.lock().unwrap().push(Event::Forms {
+        document: target(generation, false).document,
+        revision: 2,
+        forms: vec![],
+        overflow: false,
+    });
+    app.settle();
+    app.edit(|this, w, cx| {
+        this.run(super::Op::Password(screen, Action::Once(1)), w, cx);
+        assert!(matches!(
+            this.passwords.panel.as_ref().unwrap().stage,
+            Stage::Result(_)
+        ));
+        assert_eq!(this.passwords.worker.calls, ["open", "search", "name"]);
+    });
+    assert!(app.page.filled.lock().unwrap().is_empty());
+}
+
+#[test]
+fn opening_refreshes_confirmed_accounts_but_only_a_selection_requests_values() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.edit(|this, _, _| {
+        let a = this
+            .core
+            .password_settings(&this.sidebar.space_id)
+            .unwrap()
+            .accounts
+            .remove(0);
+        this.core
+            .confirm_password_account(a.id, a.revision)
+            .unwrap();
+        this.passwords.worker.matched = true;
+    });
+    app.settle();
+    assert!(app.edit(|this, _, _| this.passwords.worker.calls.is_empty()));
+    app.keys("ctrl-shift-p");
+    assert!(app.edit(|this, _, _| this.passwords.worker.calls == ["open", "name"]));
+    assert!(app.page.filled.lock().unwrap().is_empty());
+    app.keys("down enter");
+    assert!(app.edit(|this, _, _| this.passwords.worker.calls == ["open", "name", "get"]));
+    assert_eq!(app.page.filled.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn duplicate_names_are_scoped_to_their_account_even_if_another_vault_failed() {
+    let mut list = List::default();
+    let dest = policy::destination(ORIGIN).unwrap();
+    for n in 1..=2 {
+        let id = Id::from_u128(n);
+        list.accounts.push(super::list::Account {
+            id,
+            name: "Fixture".into(),
+            opened: false,
+            partial: false,
+            next: None,
+            problem: None,
+            vaults: vec![],
+        });
+        list.receive(
+            id,
+            super::Read::Open,
+            Ok(Reply::Opened {
+                load: connector::Load {
+                    vaults: vec![vault()],
+                    partial: n == 2,
+                },
+                page: results(vec![candidate(ORIGIN, connector::Behavior::Exact)]),
+            }),
+            &dest,
+        );
+    }
+    while let Some((id, read, _)) = list.next_read(ORIGIN) {
+        list.receive(
+            id,
+            read,
+            Ok(Reply::Names(vec![Some("fixture".into())])),
+            &dest,
+        );
+    }
+    assert_eq!(list.rows.len(), 2);
+    assert!(!list.complete());
+    assert!(list.rows[0].identity() != list.rows[1].identity());
+}
