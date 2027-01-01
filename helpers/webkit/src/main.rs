@@ -13,7 +13,7 @@ mod session;
 mod upload;
 
 use anyhow::{Context, Result, ensure};
-use mellow_surface::{Control, Packet, ProfileCommand, ProfileReply, ViewId, WebEvent};
+use mellow_surface::{ColorScheme, Control, Packet, ProfileCommand, ProfileReply, ViewId, WebEvent};
 use page::Page;
 use std::{cell::RefCell, rc::Rc};
 use std::{collections::BTreeMap, env, io, path::PathBuf, thread, time::Duration};
@@ -54,6 +54,14 @@ impl Output {
             // The profile supervisor and its display are gone.
             std::process::exit(1);
         }
+    }
+}
+
+// WebKit reads GTK's preference on this private display, and every open
+// view follows a change. It never darkens a page without dark styles.
+fn follow(scheme: ColorScheme) {
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_application_prefer_dark_theme(scheme == ColorScheme::Dark);
     }
 }
 
@@ -125,6 +133,7 @@ fn main() -> Result<()> {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_xft_dpi(96 * 1024);
     }
+    follow(ColorScheme::from_env().unwrap_or_default());
     let (send, receive) = async_channel::bounded(256);
     thread::Builder::new()
         .name("webkit-reader".into())
@@ -196,6 +205,7 @@ fn main() -> Result<()> {
                     view.load(&url);
                     pages.insert(id, view);
                 }
+                ProfileCommand::ColorScheme(scheme) => follow(scheme),
                 ProfileCommand::Send {
                     id,
                     command: Control::Close,
