@@ -414,8 +414,17 @@ impl Lane {
     /// From now on its page can show another selection, menu or contact than
     /// the one in front. Every next click that it can't get counts as well.
     fn leave(&mut self, page: Place, own: u64, reason: Reason) {
-        let _ = (page, own);
-        self.missed = Some(reason);
+        self.apart = Some(Apart {
+            reason: self.apart.map_or(reason, |apart| apart.reason),
+            lead: page.document,
+            own,
+        });
+        // A button that is down here still has to come up.
+        let down = self.grip.is_some();
+        self.queue
+            .retain(|work| work.job.drifts() || down && matches!(work.job, Job::Release(_)));
+        self.typing = None;
+        self.beat = None;
     }
 
     fn miss(&mut self, page: Place, reason: Reason) {
