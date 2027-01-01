@@ -320,6 +320,10 @@ class UblockBundle(unittest.TestCase):
         # The refusal test needs this app. No package can contain it.
         with self.assertRaisesRegex(ValueError, "mixes"):
             self.check(root)
+        shutil.rmtree(self.root / "output")
+        self.patched = True
+        with self.assertRaisesRegex(ValueError, "stock CEF"):
+            self.run_main("--ubo-fixture")
 
     def test_patched_app_has_its_notices(self):
         self.bins["mellowcef"].write_bytes(SYMBOLS)

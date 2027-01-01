@@ -273,6 +273,11 @@ def main():
     order = stage(args.directory, framework, bins, archive)
     if runtime is not None:
         add_notices(order[-1], args.ubo_work, runtime)
+    if args.ubo_fixture:
+        # The test only means something if this framework lacks the patches.
+        if patched_symbols(order[-1] / "Contents/Frameworks" / framework.name / FRAMEWORK) != {False}:
+            raise ValueError("Use the stock CEF framework for this test.")
+    else:
         check_app(order[-1])
     sign(order)
 
