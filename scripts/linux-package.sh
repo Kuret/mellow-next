@@ -3,6 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bin=target/release
+desktop=(-p mellow-desktop -p mellow-lab -p mellow-relay)
+if [[ -n ${MELLOW_CHROMIUM_UBO_WORK:-} ]]; then
+    desktop+=(--features mellow-desktop/bundled-ubo)
+fi
 gecko=(python3 helpers/gecko/build.py linux)
 if [[ ${MELLOW_GECKO_AUDIO:-0} == 1 ]]; then
     gecko=(python3 helpers/gecko/compositor.py linux --audio)
@@ -17,11 +21,13 @@ if [[ ${1:-} != --stage ]]; then
     if [[ -n ${MELLOW_LINUX_COMPAT_ROOT:-} ]]; then
         scripts/linux-baseline.sh "$MELLOW_LINUX_COMPAT_ROOT"
     else
-        cargo build --locked --release -p mellow-desktop -p mellow-lab -p mellow-relay
+        cargo build --locked --release "${desktop[@]}"
         cargo build --locked --release -p mellow-sync --features restore --bin mellow-rescue
     fi
-    CARGO_TARGET_DIR="$PWD/target/cef" CEF_PATH="${CEF_PATH:-$PWD/target/cef/sdk}" \
-        cargo build --manifest-path helpers/cef/Cargo.toml --locked --release --bin mellowcef
+    if [[ -z ${MELLOW_CHROMIUM_UBO_WORK:-} ]]; then
+        CARGO_TARGET_DIR="$PWD/target/cef" CEF_PATH="${CEF_PATH:-$PWD/target/cef/sdk}" \
+            cargo build --manifest-path helpers/cef/Cargo.toml --locked --release --bin mellowcef
+    fi
     if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
         "${gecko[@]}"
     fi
@@ -37,7 +43,7 @@ mkdir -p "$dist"
 stage=$(mktemp -d "$dist/stage.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 app="$stage/Mellow-Next"
-mkdir -p "$app/cef" "$app/credits"
+mkdir -p "$app/credits"
 if [[ ${MELLOW_WITH_GECKO:-1} == 1 ]]; then
     "${gecko[@]}" --copy-linux "$app"
 fi
@@ -58,24 +64,28 @@ cp artwork/dusk.svg "$app/mellow-next.svg"
 cp scripts/mellow-sync docs/PERSONAL-SYNC.md "$app/"
 cp scripts/firefox-policy.py "$app/"
 firefox=$(dirname "$MELLOW_FIREFOX")
-cef=$(dirname "$MELLOW_CEF")
 cp -a "$firefox" "$app/firefox"
 cp "$firefox/../ublock.xpi" "$app/"
-cp "$cef/../LICENSE.txt" "$cef/../CREDITS.html" "$app/cef/"
-cp -a "$cef"/{cefsimple,chrome-sandbox,*.pak,*.dat,*.bin,libvk_swiftshader.so,libvulkan.so.1,vk_swiftshader_icd.json,locales} "$app/cef/"
 if [[ -n ${MELLOW_CHROMIUM_UBO_WORK:-} ]]; then
     # Stage only the pinned runtime and extension, never a developer's
-    # working directory. Stock CEF still serves Preview and isolated Spaces.
+    # working directory. Every Chromium page uses this one runtime.
     opt=(--work "$MELLOW_CHROMIUM_UBO_WORK" --destination "$app/cef-ubo")
     if [[ -n ${MELLOW_CHROMIUM_UBO_ARCHIVE:-} ]]; then
         opt+=(--archive "$MELLOW_CHROMIUM_UBO_ARCHIVE")
     fi
     python3 -B helpers/cef/experimental/bundle.py "${opt[@]}"
     cp helpers/cef/experimental/{NOTICE.txt,ublock-origin.patch,sources.json,args.gn} "$app/cef-ubo/"
+else
+    # A development build without the patched runtime. Its one Chromium is
+    # stock CEF with the built-in blocker.
+    cef=$(dirname "$MELLOW_CEF")
+    mkdir "$app/cef"
+    cp "$cef/../LICENSE.txt" "$cef/../CREDITS.html" "$app/cef/"
+    cp -a "$cef"/{chrome-sandbox,*.pak,*.dat,*.bin,libvk_swiftshader.so,libvulkan.so.1,vk_swiftshader_icd.json,locales} "$app/cef/"
+    cp target/cef/release/mellowcef "$app/cef/"
+    cmp "$cef/libcef.so" target/cef/release/libcef.so
+    strip --strip-debug -o "$app/cef/libcef.so" "$cef/libcef.so"
 fi
-cp target/cef/release/mellowcef "$app/cef/"
-cmp "$cef/libcef.so" target/cef/release/libcef.so
-strip --strip-debug -o "$app/cef/libcef.so" "$cef/libcef.so"
 if [[ -n ${MELLOW_LINUX_COMPAT_ROOT:-} ]]; then
     python3 scripts/linux-runtime.py "$app"
 fi

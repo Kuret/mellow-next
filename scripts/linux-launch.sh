@@ -4,17 +4,11 @@ set -euo pipefail
 umask 077
 root=$(cd -P "$(dirname "$0")" && pwd)
 export MELLOW_FIREFOX="$root/firefox/firefox"
-export MELLOW_CEF="$root/cef/cefsimple"
-export MELLOW_CEF_OSR="$root/cef/mellowcef"
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --chromium-ubo)
-            export MELLOW_CEF_UBO="$root/cef-ubo/mellowcef"
-            if [[ ! -x $MELLOW_CEF_UBO || ! -f $root/cef-ubo/mellow-ublock/manifest.json ]]; then
-                echo 'This build is missing the experimental Chromium helper for uBlock Origin.' >&2
-                exit 1
-            fi
-            ;;
+        # Chromium always runs uBlock Origin. Shortcuts from earlier builds
+        # can still pass the option that used to turn it on.
+        --chromium-ubo) ;;
         --webkit)
             export MELLOW_WEBKIT="$root/webkit/mellow-webkit"
             if [[ ! -x $MELLOW_WEBKIT ]]; then
