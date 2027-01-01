@@ -1637,6 +1637,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
         const spot = aim(scroller, expected.within, false);
         if (!spot) return fail("Layout");
         if (pan && !canPan(leafAt(spot.p), scroller)) return fail("Control");
+        // A wheel over a field that has focus can change what is in it.
+        if (!align && turns(leafAt(spot.p))) return fail("Sensitive");
         return found(scroller, spot.p, spot.box, {
           offset: positionOf(scroller),
         });
@@ -1656,6 +1658,13 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
       if (press && disabled(el)) return fail("Control");
       if (press) arm(spot.p, (leaf) => takes(el, leaf));
       return found(el, spot.p, spot.box);
+    }
+    function turns(leaf) {
+      const active = activeField();
+      return (
+        part(active, "matches", "select,input[type=number],input[type=range],[role=spinbutton],[role=slider]") &&
+        holds(active, leaf)
+      );
     }
     function listLike(want) {
       const all = everything((el) => el !== root && scrolls(el))

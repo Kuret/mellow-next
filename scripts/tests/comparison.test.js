@@ -1122,6 +1122,25 @@ test("a picture that sticks out of its link belongs to the link", () => {
   assert.deepEqual(area.map((v) => Math.round((v * 1000) / 65535)), [20, 40, 200, 140]);
 });
 
+test("a wheel never turns a field that has focus", () => {
+  const make = (field) => {
+    const el = at([0, 0, 90, 90], field);
+    const p = page([h("main", {}, "Text", el)]);
+    return { ...p, el };
+  };
+  for (const field of [() => h("input", { type: "number" }), () => h("input", { type: "range" }), () => h("select", {}), () => h("div", { role: "spinbutton", tabindex: "0" })]) {
+    const source = make(field()).hit("ScrollY", 5, 5).Ok.target;
+    const other = make(field());
+    assert.ok(other.hit("ScrollY", 5, 5, source).Ok);
+    other.doc.activeElement = other.el;
+    assert.equal(other.hit("ScrollY", 5, 5, source).Err, "Sensitive");
+    // Lining up the page is not a wheel, and elsewhere a wheel is fine.
+    assert.ok(other.hit("AlignY", 5, 5, { ...source, offset: 0 }).Ok);
+    other.el.box = [0, 500, 90, 90];
+    assert.ok(other.hit("ScrollY", 5, 5, source).Ok);
+  }
+});
+
 test("a press that something slid under never reaches the page", () => {
   const make = () => {
     const accept = at([0, 0, 90, 30], h("button", {}, "Accept all")), reject = at([0, 50, 90, 30], h("button", {}, "Reject all"));
