@@ -20,6 +20,7 @@ pub(super) struct Partition {
     recents: mellow_desktop::switcher::Recents,
     pub(super) pages: HashMap<String, Page>,
     pub(super) storage: mellow_desktop::page::Storage,
+    filtered: Vec<String>,
     pub(super) site_days: u16,
     pub(super) files: downloads::Files,
     icons: HashMap<String, (String, Arc<RenderImage>)>,
@@ -50,6 +51,7 @@ impl Partition {
             recents: Default::default(),
             pages: Default::default(),
             storage: Default::default(),
+            filtered: vec![],
             site_days: 0,
             files: Default::default(),
             icons: Default::default(),
@@ -71,12 +73,13 @@ impl Partition {
     }
 
     pub(super) fn send_rules(&mut self) {
-        // The overlay already has the switch of this Space.
-        if self.storage.in_use()
-            && self.available()
-            && let Ok(overlay) = self.core.filter_overlay(&self.prefs.space_id)
-        {
-            self.storage.set_rules(overlay, None);
+        if self.storage.in_use() && self.available() {
+            blocking::send(
+                &self.core,
+                &mut self.storage,
+                &mut self.filtered,
+                &self.prefs.space_id,
+            );
         }
     }
 
@@ -238,6 +241,7 @@ impl Browser {
         swap(&mut self.prefs, &mut other.prefs);
         swap(&mut self.pages, &mut other.pages);
         swap(&mut self.storage, &mut other.storage);
+        swap(&mut self.filtered, &mut other.filtered);
         swap(&mut self.site_days, &mut other.site_days);
         swap(&mut self.files, &mut other.files);
         swap(&mut self.icons, &mut other.icons);

@@ -1002,6 +1002,40 @@ fn a_page_says_why_it_waits_for_rules_and_never_looks_hung() {
 }
 
 #[test]
+fn a_refused_view_offers_the_same_way_out_as_a_helper_without_rules() {
+    let mut lab = Lab::new();
+    let host = lab.page("Chromium", SHOP);
+    host.say(WebEvent::Failure {
+        url: SHOP.into(),
+        code: mellow_surface::RULES_UNUSABLE,
+    });
+    lab.settle();
+    assert!(lab.find("Open without blocking…").is_some());
+    // The next attempt is an ordinary one again.
+    lab.load(&host, SHOP);
+    assert!(lab.find("Open without blocking…").is_none());
+}
+
+#[test]
+fn preview_says_that_it_always_blocks_and_offers_no_switch() {
+    let mut lab = Lab::new();
+    lab.edit(|this, _, cx| {
+        this.inbox.sender().offer(SHOP);
+        this.receive_link(cx);
+    });
+    lab.settle();
+    assert!(lab.find("Blocking on in Preview").is_some());
+    lab.panel(Panel::Protection);
+    assert!(lab.header().1.starts_with("Preview always blocks"));
+    for row in ["Block on", "Only for", "Site not working?", "Lists and"] {
+        assert!(
+            !lab.rows().iter().any(|found| found.starts_with(row)),
+            "{row}"
+        );
+    }
+}
+
+#[test]
 fn finder_commands_reach_the_lists_the_rules_and_the_shield() {
     for (command, expected) in [
         ("> lists", "Lists and rules"),
@@ -1355,7 +1389,7 @@ impl Lab {
 /// `MELLOW_CEF_OSR=… cargo test -p mellow-desktop --bin mellow-desktop \
 /// a_page_keeps -- --ignored`
 #[test]
-#[ignore = "requires the Chromium helper; expected to fail until the Space keys of surface v33 (RulesFor, Open.space) reach SiteData"]
+#[ignore = "requires the Chromium helper"]
 fn a_page_keeps_the_switch_of_its_own_space_behind_another_one() {
     assert!(mellow_host::chromium().is_some(), "Set MELLOW_CEF_OSR.");
     let site = Site::start();

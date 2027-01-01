@@ -20,7 +20,7 @@ mod size;
 use measurement::Measurement;
 pub use size::PageSize;
 
-use super::{Adapters, Storage, TextFocus, cursor, health::Health, image, viewport};
+use super::{Adapters, Profile, TextFocus, cursor, health::Health, image, viewport};
 use crate::layout::{GAP, Pos, Rect, rect};
 use gpui::{App, CursorStyle, RenderImage};
 use mellow_host::{
@@ -195,15 +195,17 @@ impl Pane {
         scale: f32,
         _embedded: bool,
         page_size: PageSize,
-        storage: Option<&mut Storage>,
+        profile: Option<Profile<'_>>,
     ) -> Self {
         let (bounds, caption, size) = page_size.layout(cell, scale);
         // The fixed test pages never join a profile. Neither does a
         // protected Space, which still compares in temporary ones.
-        let shared = storage.filter(|_| !(_embedded && engine == "Ladybird"));
+        let shared = profile.filter(|_| !(_embedded && engine == "Ladybird"));
         // Without an address the engine starts at the first page it may open.
         let host = url.and_then(|url| match shared {
-            Some(storage) => storage.compare(engine, url.into(), size).ok(),
+            Some(profile) => profile
+                .open(|data| data.compare(engine, url.into(), size))
+                .ok(),
             None => Self::temporary(engine, url, size, _embedded),
         });
         #[cfg(all(target_os = "macos", feature = "native-webkit"))]
@@ -512,7 +514,7 @@ impl Comparison {
         leader: usize,
         bounds: Rect,
         scale: f32,
-        storage: Option<&mut Storage>,
+        profile: Option<Profile<'_>>,
     ) -> Option<Self> {
         Self::at_size(
             url,
@@ -521,7 +523,7 @@ impl Comparison {
             bounds,
             scale,
             PageSize::default(),
-            storage,
+            profile,
         )
     }
 
@@ -532,7 +534,7 @@ impl Comparison {
         bounds: Rect,
         scale: f32,
         page_size: PageSize,
-        mut storage: Option<&mut Storage>,
+        mut profile: Option<Profile<'_>>,
     ) -> Option<Self> {
         if page_size.dimensions().is_some() && !Self::resizable(engines) {
             return None;
@@ -561,7 +563,7 @@ impl Comparison {
                     scale,
                     engines.guide(),
                     page_size,
-                    storage.as_deref_mut(),
+                    profile.as_mut().map(Profile::reborrow),
                 )
             })
             .collect();
@@ -606,7 +608,7 @@ impl Comparison {
         &mut self,
         bounds: Rect,
         scale: f32,
-        storage: Option<&mut Storage>,
+        profile: Option<Profile<'_>>,
         cx: &mut App,
     ) {
         self.close(cx);
@@ -617,7 +619,7 @@ impl Comparison {
             bounds,
             scale,
             self.page_size,
-            storage,
+            profile,
         )
         .expect("preserve a valid engine selection");
     }
@@ -625,7 +627,7 @@ impl Comparison {
     /// Replace a dead page only. It joins the leading pane where that is a
     /// plain address, and the starting address otherwise. Never repeat a
     /// form. Keep the other pages, drafts, zoom and size.
-    pub fn retry_failed(&mut self, index: usize, storage: Option<&mut Storage>, cx: &mut App) {
+    pub fn retry_failed(&mut self, index: usize, profile: Option<Profile<'_>>, cx: &mut App) {
         if self.inspecting()
             || self.pressed.is_some()
             || !self.panes.get(index).is_some_and(|p| p.failed)
@@ -647,7 +649,7 @@ impl Comparison {
         let commands = self.replay.invalidate(index, Reason::Page);
         self.apply(commands);
         self.panes[index].close(cx);
-        self.replace(index, address.as_deref(), storage);
+        self.replace(index, address.as_deref(), profile);
         // Only this pane's failure held up the others.
         if self
             .stopped()
@@ -664,7 +666,7 @@ impl Comparison {
     }
 
     /// Open a new page in this pane, or none yet.
-    fn replace(&mut self, index: usize, url: Option<&str>, storage: Option<&mut Storage>) {
+    fn replace(&mut self, index: usize, url: Option<&str>, profile: Option<Profile<'_>>) {
         self.follow.reset(index);
         if url.is_none() {
             self.follow.hold(index);
@@ -678,7 +680,7 @@ impl Comparison {
             self.scale,
             self.engines.guide(),
             self.page_size,
-            storage,
+            profile,
         );
         if self.zoom != 100 {
             pane.zoom(self.zoom);
@@ -690,9 +692,9 @@ impl Comparison {
         !self.opening.is_empty()
     }
 
-    pub fn open_waiting(&mut self, mut storage: Option<&mut Storage>) {
+    pub fn open_waiting(&mut self, mut profile: Option<Profile<'_>>) {
         for (pane, url) in std::mem::take(&mut self.opening) {
-            self.replace(pane, Some(&url), storage.as_deref_mut());
+            self.replace(pane, Some(&url), profile.as_mut().map(Profile::reborrow));
         }
     }
 

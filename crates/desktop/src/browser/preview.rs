@@ -108,7 +108,6 @@ impl Browser {
             | Op::Keep(..)
             | Op::Sheet(Sheet::Go | Sheet::Find)
             | Op::Web(_)
-            | Op::Filter(blocking::Action::Site(..) | blocking::Action::Host(..))
             | Op::Copy(_)
             | Op::Paste
             | Op::FindNext(_)

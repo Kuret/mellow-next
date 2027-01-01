@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use gpui::{App, px, size};
 use mellow_desktop::{
     layout::{Rect, rect},
-    page::{Adapters, Storage, comparison::Comparison},
+    page::{Adapters, Profile, Storage, comparison::Comparison},
 };
 use mellow_host::{WebAction as Web, compare::Mode};
 use std::{
@@ -140,7 +140,12 @@ impl Lab {
                 }
             }
             ["lead", n] => scene.resume(n.parse()?),
-            ["restart"] => scene.restart(self.area, 1., Some(&mut self.storage), cx),
+            ["restart"] => scene.restart(
+                self.area,
+                1.,
+                Some(Profile::new(&mut self.storage, None)),
+                cx,
+            ),
             ["quit"] => return Ok(false),
             _ => anyhow::bail!("unknown command"),
         }
@@ -181,8 +186,15 @@ fn main() -> Result<()> {
         let count = engines.available().count() as f32;
         let area = rect(0., 0., 480. * count + 6. * (count - 1.), 746.);
         let mut storage = storage(&out);
-        let scene =
-            Comparison::new(url, engines, 0, area, 1., Some(&mut storage)).expect("comparison");
+        let scene = Comparison::new(
+            url,
+            engines,
+            0,
+            area,
+            1.,
+            Some(Profile::new(&mut storage, None)),
+        )
+        .expect("comparison");
         let mut lab = Lab {
             scene,
             storage,
@@ -201,7 +213,8 @@ fn main() -> Result<()> {
                 let next = cx.update(|cx| -> Result<bool> {
                     lab.scene.poll(cx);
                     if lab.scene.opening() {
-                        lab.scene.open_waiting(Some(&mut lab.storage));
+                        lab.scene
+                            .open_waiting(Some(Profile::new(&mut lab.storage, None)));
                     }
                     let now = state(&lab.scene);
                     if now != last {

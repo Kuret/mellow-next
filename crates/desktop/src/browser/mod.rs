@@ -66,7 +66,7 @@ use mellow_desktop::{
     engine_check::{Checks, State as CheckState},
     incoming::Inbox,
     layout::{self, Pos, Rect, rect},
-    page::{Adapters, Page, PageLink, Signal},
+    page::{Adapters, Page, PageLink, Profile, Signal},
 };
 use mellow_host::{Button as WebButton, Edit as WebEdit, Input, WebAction as Web};
 use mellow_session::{
@@ -130,6 +130,8 @@ pub struct Browser {
     muted: HashSet<String>,
     pages: HashMap<String, Page>,
     storage: mellow_desktop::page::Storage,
+    /// The ordinary Spaces that the shared profile has rules for.
+    filtered: Vec<String>,
     site_days: u16,
     files: downloads::Files,
     updates: updates::Updates,
@@ -286,6 +288,7 @@ impl Browser {
             muted: HashSet::new(),
             pages: HashMap::new(),
             storage: Default::default(),
+            filtered: vec![],
             site_days: 0,
             files: Default::default(),
             updates: updates::Updates::new(data.join("updates")),
@@ -893,11 +896,15 @@ impl Browser {
             change = true;
         }
         self.load_visits(cx);
+        let space = self.space_key();
         if let Some(linked) = &mut self.linked {
             change |= linked.poll(cx);
             if linked.opening() {
-                let storage = self.storage.for_comparison(self.core.is_protected());
-                linked.open_waiting(storage);
+                let profile = self
+                    .storage
+                    .for_comparison(self.core.is_protected())
+                    .map(|storage| Profile::new(storage, space));
+                linked.open_waiting(profile);
                 change = true;
             }
         } else {
@@ -951,7 +958,9 @@ impl Browser {
         {
             // A profile without its settings filters everything.
             self.send_rules();
-            let mut page = Page::open(&row, bounds, self.scale, &self.core, &mut self.storage);
+            let space = self.space_key();
+            let profile = Profile::new(&mut self.storage, space);
+            let mut page = Page::open(&row, bounds, self.scale, &self.core, profile);
             if follow {
                 page.document.follow_peer();
             }

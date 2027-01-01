@@ -163,13 +163,16 @@ impl Browser {
             row.host = dest.host;
             row.title.clone_from(&row.host);
         }
+        self.send_rules();
+        let space = self.space_key();
         if let Some(page) = self.pages.get_mut(&id) {
             if !page.visible {
                 if page.engine != engine && !page.needs_recovery() {
                     self.retire(&id, cx);
                 }
             } else if page.crashed() {
-                let new = Page::open(&row, page.bounds, self.scale, &self.core, &mut self.storage);
+                let profile = Profile::new(&mut self.storage, space);
+                let new = Page::open(&row, page.bounds, self.scale, &self.core, profile);
                 page.retire(cx);
                 *page = new;
                 page.document.viewed_in(&self.core, &self.sidebar.space_id);
@@ -179,7 +182,7 @@ impl Browser {
                     self.scale,
                     &self.core,
                     &self.sidebar.space_id,
-                    &mut self.storage,
+                    Profile::new(&mut self.storage, space),
                     cx,
                 );
             }

@@ -26,6 +26,8 @@ pub use download::{Download, Publication};
 mod inspector;
 mod login;
 pub use login::SignIn;
+mod profile;
+pub use profile::Profile;
 mod reader;
 mod switching;
 mod text;
@@ -413,7 +415,7 @@ impl Page {
         bounds: Bounds<Pixels>,
         scale: f32,
         core: &Session,
-        storage: &mut Storage,
+        profile: Profile<'_>,
     ) -> Self {
         let visit = Visit {
             id: row.id.clone(),
@@ -425,7 +427,7 @@ impl Page {
             &row.requested,
             bounds,
             scale,
-            (storage.is_restricted() == core.is_protected()).then_some(storage),
+            (profile.storage.is_restricted() == core.is_protected()).then_some(profile),
             #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
             !core.is_isolated(),
         )
@@ -462,16 +464,16 @@ impl Page {
         requested: &str,
         bounds: Bounds<Pixels>,
         scale: f32,
-        storage: Option<&mut Storage>,
+        profile: Option<Profile<'_>>,
         #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))] ordinary: bool,
     ) -> Self {
         let size = viewport(bounds).scaled(scale);
-        let restricted = storage.as_ref().is_none_or(|p| p.is_restricted());
+        let restricted = profile.as_ref().is_none_or(|p| p.storage.is_restricted());
         let engine = Adapters::installed()
             .for_tabs(restricted)
             .resolve(requested);
         #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
-        let engine = if storage.is_some() && ladybird_fixture(&document.url) {
+        let engine = if profile.is_some() && ladybird_fixture(&document.url) {
             "Ladybird"
         } else {
             engine
@@ -487,7 +489,7 @@ impl Page {
             "Ladybird" => mellow_host::ladybird_browser_helper(),
             _ => chromium.as_ref().map(|chromium| chromium.path.clone()),
         };
-        let launch = |storage: Option<&mut Storage>| {
+        let launch = |profile: Option<Profile<'_>>| {
             path
             .filter(|path| path.is_file())
             .ok_or_else(|| {
@@ -497,40 +499,48 @@ impl Page {
             })
             .and_then(|path| {
                 let url = document.url.clone();
-                match (engine, storage) {
-                    #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
-                    ("Ladybird", Some(profile)) if ladybird_fixture(&url) => profile.ladybird_probe(path, url, size),
-                    #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
-                    ("Ladybird", Some(profile)) => profile.ladybird(path, url, size),
-                    ("Gecko", Some(profile)) => profile.gecko(path, url, size),
-                    ("Gecko", None) => mellow_host::browse_gecko(path, url, size),
-                    #[cfg(target_os = "linux")]
-                    ("WebKit", Some(profile)) => profile.webkit(path, url, size, true),
-                    #[cfg(target_os = "linux")]
-                    ("WebKit", None) => mellow_host::browse_webkit(path, url, size),
-                    #[cfg(not(target_os = "linux"))]
-                    ("WebKit", _) => Err(anyhow::anyhow!("This build can’t open WebKit in a tab.")),
-                    ("Chromium", Some(profile)) if let Some(chromium) = &chromium => {
-                        profile.open_chromium(chromium, url, size)
-                    }
-                    ("Chromium", None) => mellow_host::browse(path, url, size, true),
-                    _ => Err(anyhow::anyhow!("This engine is unavailable on this device.")),
+                match profile {
+                    Some(profile) => profile.open(|data| match engine {
+                        #[cfg(all(target_os = "linux", feature = "ladybird-lab"))]
+                        "Ladybird" if ladybird_fixture(&url) => {
+                            data.ladybird_probe(path, url, size)
+                        }
+                        #[cfg(all(
+                            feature = "windows-ladybird",
+                            any(windows, target_os = "linux")
+                        ))]
+                        "Ladybird" => data.ladybird(path, url, size),
+                        "Gecko" => data.gecko(path, url, size),
+                        #[cfg(target_os = "linux")]
+                        "WebKit" => data.webkit(path, url, size, true),
+                        "Chromium" if let Some(chromium) = &chromium => {
+                            data.open_chromium(chromium, url, size)
+                        }
+                        _ => Err(anyhow::anyhow!("This engine is unavailable on this device.")),
+                    }),
+                    None => match engine {
+                        "Gecko" => mellow_host::browse_gecko(path, url, size),
+                        #[cfg(target_os = "linux")]
+                        "WebKit" => mellow_host::browse_webkit(path, url, size),
+                        "Chromium" => mellow_host::browse(path, url, size, true),
+                        _ => Err(anyhow::anyhow!("This engine is unavailable on this device.")),
+                    },
                 }
                 .map_err(|e| e.to_string())
             })
         };
         #[cfg(not(all(target_os = "macos", feature = "mac-webkit-tabs")))]
-        let result = launch(storage);
+        let result = launch(profile);
         #[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
         let (result, native) = if engine == "WebKit" {
             let mut temporary = Storage::default();
-            let owner = storage.unwrap_or(&mut temporary);
+            let owner = profile.map_or(&mut temporary, |profile| profile.storage);
             match apple::Tab::open(owner, &document.url, bounds, ordinary) {
                 Ok((tab, host)) => (Ok(host), Some(tab)),
                 Err(error) => (Err(error.to_string()), None),
             }
         } else {
-            (launch(storage), None)
+            (launch(profile), None)
         };
         #[allow(unused_mut)]
         let mut page = Self::assemble(document, engine, bounds, size, restricted, result);
@@ -1261,6 +1271,7 @@ impl Page {
                         self.context = Arc::new(());
                         self.failure = None;
                         self.blocking.stopped = None;
+                        self.blocking.unusable = false;
                     }
                     self.loading = running;
                     if !running {
@@ -1269,6 +1280,7 @@ impl Page {
                 }
                 WebEvent::Failure { code, .. } => {
                     self.fail(core, describe_failure(self.engine, code));
+                    self.blocking.unusable = code == mellow_surface::RULES_UNUSABLE;
                 }
                 // The tab keeps its address until the owner opens this one.
                 WebEvent::Stopped { url } => {

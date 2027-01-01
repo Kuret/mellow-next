@@ -271,8 +271,14 @@ impl Browser {
         }
         if self.core.is_protected() {
             self.storage = mellow_desktop::page::Storage::restricted(state.saved);
-        } else if let Some(store) = state.saved {
-            self.storage = mellow_desktop::page::Storage::saved(store);
+        } else if self.core.is_isolated() {
+            if let Some(store) = state.saved {
+                self.storage = mellow_desktop::page::Storage::saved(store);
+            }
+        } else {
+            // Ordinary Spaces share sign-ins, never their blocking rules.
+            self.storage = mellow_desktop::page::Storage::keyed(state.saved);
+            self.filtered.clear();
         }
         if state.needs_cleanup
             && let Some(cx) = retry

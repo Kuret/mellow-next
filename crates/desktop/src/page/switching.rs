@@ -203,7 +203,7 @@ impl Page {
         scale: f32,
         core: &Session,
         space: &str,
-        storage: &mut Storage,
+        profile: Profile<'_>,
         cx: &mut App,
     ) {
         self.cancel_switch(cx);
@@ -217,7 +217,7 @@ impl Page {
         }
         // Only an engine choice or a load for another target gets here.
         self.declined = Declined::default();
-        let mut next = Page::open(row, self.bounds, scale, core, storage);
+        let mut next = Page::open(row, self.bounds, scale, core, profile);
         // A candidate can paint off-screen but should never play over
         // the page that still owns this pane.
         next.mute(true);

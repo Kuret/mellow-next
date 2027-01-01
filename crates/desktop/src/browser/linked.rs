@@ -228,8 +228,13 @@ impl Browser {
             true,
             self.full,
         );
-        let storage = self.storage.for_comparison(self.core.is_protected());
-        let Some(scene) = Comparison::new(address, engines, pane, area, w.scale_factor(), storage)
+        self.send_rules();
+        let space = self.space_key();
+        let profile = self
+            .storage
+            .for_comparison(self.core.is_protected())
+            .map(|storage| Profile::new(storage, space));
+        let Some(scene) = Comparison::new(address, engines, pane, area, w.scale_factor(), profile)
         else {
             self.tell("This engine is unavailable on this device.");
             return;
@@ -275,6 +280,7 @@ impl Browser {
         w: &Window,
         cx: &mut Cx,
     ) {
+        let space = self.space_key();
         let Some(scene) = &mut self.linked else {
             return;
         };
@@ -336,8 +342,11 @@ impl Browser {
             Control::Lead { pane, was_linked } => scene.choose_leader(pane, was_linked),
             Control::Select(i) => scene.select_pane(i),
             Control::Retry(i) => {
-                let storage = self.storage.for_comparison(self.core.is_protected());
-                scene.retry_failed(i, storage, cx);
+                let profile = self
+                    .storage
+                    .for_comparison(self.core.is_protected())
+                    .map(|storage| Profile::new(storage, space));
+                scene.retry_failed(i, profile, cx);
             }
             Control::Reset(false) | Control::End(false) if scene.edited => {
                 self.popup(
@@ -346,8 +355,11 @@ impl Browser {
                 );
             }
             Control::Reset(_) => {
-                let storage = self.storage.for_comparison(self.core.is_protected());
-                scene.restart(self.content, w.scale_factor(), storage, cx);
+                let profile = self
+                    .storage
+                    .for_comparison(self.core.is_protected())
+                    .map(|storage| Profile::new(storage, space));
+                scene.restart(self.content, w.scale_factor(), profile, cx);
             }
             Control::End(_) => self.end_comparison(cx),
             Control::Scale(delta) => scene.change_zoom(delta),

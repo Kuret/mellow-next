@@ -269,6 +269,9 @@ impl Browser {
         if self.page().is_some_and(|page| page.blocking.unfiltered) {
             return ("shield-alert", "Opened without blocking".into());
         }
+        if self.preview.is_some() {
+            return ("shield-check", "Blocking on in Preview".into());
+        }
         match self.shield() {
             Some(shield) if shield.page.on => ("shield-check", shield.title()),
             Some(shield) => ("shield-off", shield.title()),
@@ -283,7 +286,26 @@ impl Browser {
         if page.is_some_and(|page| page.blocking.unfiltered) {
             return v;
         }
-        if let Some(shield) = self.shield() {
+        let counted = page
+            .filter(|page| {
+                !page.crashed() && page.failure.is_none() && capabilities(page.engine).counts
+            })
+            .map(|page| {
+                let entry = Entry::new(
+                    "list-filter",
+                    format!(
+                        "{} blocked on this page",
+                        lists::count(page.blocking.blocked)
+                    ),
+                    Op::Menu(Panel::Blocked),
+                );
+                let rows = !page.blocking.rows().is_empty();
+                if rows { entry.hint("›") } else { entry }
+            });
+        // Preview runs outside every Space, so a site setting can’t reach it.
+        if self.preview.is_some() {
+            v.extend(counted);
+        } else if let Some(shield) = self.shield() {
             v.push(
                 Entry::new(
                     "shield",
@@ -302,20 +324,7 @@ impl Browser {
                     .switch(shield.page.on),
                 );
             }
-            if let Some(page) = page.filter(|page| {
-                !page.crashed() && page.failure.is_none() && capabilities(page.engine).counts
-            }) {
-                let entry = Entry::new(
-                    "list-filter",
-                    format!(
-                        "{} blocked on this page",
-                        lists::count(page.blocking.blocked)
-                    ),
-                    Op::Menu(Panel::Blocked),
-                );
-                let rows = !page.blocking.rows().is_empty();
-                v.push(if rows { entry.hint("›") } else { entry });
-            }
+            v.extend(counted);
             v.push(if shield.page.on {
                 Entry::new(
                     "circle-alert",
@@ -371,6 +380,14 @@ impl Browser {
             return ("Opened without blocking".into(), UNFILTERED.into());
         }
         let limits = page.map(|page| limits(page.engine));
+        if self.preview.is_some() {
+            let mut detail = "Preview always blocks ads and trackers. Keep the page to change this for its site.".to_owned();
+            if let Some(line) = limits {
+                detail.push('\n');
+                detail.push_str(&line);
+            }
+            return ("Blocking on in Preview".into(), detail);
+        }
         let Some(shield) = self.shield() else {
             let detail = match page {
                 Some(_) => {
@@ -488,6 +505,13 @@ impl Browser {
         v
     }
 
+    /// The name of the Space in front within the shared profile.
+    pub(super) fn space_key(&self) -> Option<mellow_model::Id> {
+        (!self.core.is_isolated())
+            .then(|| self.sidebar.space_id.parse().ok())
+            .flatten()
+    }
+
     /// Hand the rules of the Space in front to its open helpers. Returns the
     /// generation that a page reports once it has them. Only the rules of the
     /// ordinary Spaces may reach files that engines share.
@@ -511,8 +535,12 @@ impl Browser {
         for space in self.parked.values_mut() {
             space.send_rules();
         }
-        let overlay = self.core.filter_overlay(&self.sidebar.space_id).ok()?;
-        Some(self.storage.set_rules(overlay, None))
+        send(
+            &self.core,
+            &mut self.storage,
+            &mut self.filtered,
+            &self.sidebar.space_id,
+        )
     }
 
     /// Open the page again once its helper has the rules that were sent.
@@ -732,6 +760,47 @@ pub(super) fn explains(panel: &Panel) -> bool {
             | Panel::ConfirmStopped(..)
             | Panel::ConfirmUnfiltered(_)
     )
+}
+
+/// Give a profile the rules of its Spaces. An isolated Space has one profile.
+/// The ordinary ones share theirs, and each page there keeps the rules of its
+/// own Space, also behind another one. Returns the generation for `front`.
+pub(super) fn send(
+    core: &Session,
+    storage: &mut mellow_desktop::page::Storage,
+    spaces: &mut Vec<String>,
+    front: &str,
+) -> Option<u64> {
+    // Every overlay already has the switch of its Space.
+    if core.is_isolated() {
+        let overlay = core.filter_overlay(front).ok()?;
+        return storage.set_rules(overlay, None).ok();
+    }
+    if !spaces.iter().any(|space| space == front) {
+        spaces.push(front.to_owned());
+    }
+    let mut current = None;
+    spaces.retain(|space| {
+        let Ok(id) = space.parse() else {
+            return false;
+        };
+        match core.filter_overlay(space) {
+            Ok(overlay) => {
+                let sent = storage.set_rules_for(id, overlay, None).ok();
+                if space == front {
+                    current = sent;
+                }
+                true
+            }
+            Err(LabError::Space) => {
+                storage.drop_space(id);
+                false
+            }
+            // A locked session keeps the rules that its pages have.
+            Err(_) => true,
+        }
+    });
+    current
 }
 
 pub(super) const UNFILTERED: &str = "This page runs in a temporary session without ad, tracker or malware blocking. You aren’t signed in and nothing is kept. Links, downloads, uploads and permission requests don’t work here. Reload the page to go back to normal.";
