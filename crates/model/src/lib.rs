@@ -3,10 +3,12 @@
 mod engine;
 mod filters;
 mod grid;
+mod passwords;
 
 pub use engine::*;
 pub use filters::*;
 pub use grid::*;
+pub use passwords::*;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -140,6 +142,8 @@ impl Node {
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Space {
+    #[serde(default, skip_serializing_if = "SpacePasswords::is_default")]
+    pub passwords: SpacePasswords,
     #[serde(
         default = "filters::inherit",
         skip_serializing_if = "filters::inherited"
@@ -160,6 +164,7 @@ fn home_name() -> Field<String> {
 impl Space {
     fn new(revision: Revision) -> Self {
         Self {
+            passwords: SpacePasswords::default(),
             filters: filters::inherit(),
             name: if revision.is_nil() {
                 home_name()
@@ -223,6 +228,7 @@ pub struct CloseGroup {
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Command {
     Filter(FilterEdit),
+    Password(PasswordEdit),
     Protect(ProtectedSpace),
     NewSpace {
         id: Id,
@@ -324,6 +330,8 @@ pub enum Conflict {
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Model {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub password_accounts: BTreeMap<Id, Field<Option<PasswordSelector>>>,
     #[serde(default, skip_serializing_if = "Filters::is_default")]
     pub filters: Filters,
     #[serde(with = "engine::wire::field")]
@@ -347,6 +355,7 @@ pub struct Model {
 impl Default for Model {
     fn default() -> Self {
         Self {
+            password_accounts: BTreeMap::new(),
             filters: Filters::default(),
             global: Field::new(None, HOME),
             essentials: vec![],
@@ -593,6 +602,7 @@ impl Model {
             return Err(Conflict::Invalid);
         }
         match *command {
+            Command::Password(ref edit) => self.edit_passwords(rev, edit)?,
             Command::Filter(ref edit) => {
                 if serde_json::to_vec(command)
                     .map_err(|_| Conflict::Invalid)?
@@ -774,7 +784,8 @@ impl Model {
 
     /// Check imported checkpoints before exposing their contents to a client.
     pub fn validate(&self) -> Result<(), Conflict> {
-        if !self.filters.valid()
+        if !self.valid_passwords()
+            || !self.filters.valid()
             || !self.spaces.contains_key(&HOME)
             || self.space_order.len() + 1 != self.spaces.len()
             || self
