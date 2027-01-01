@@ -33,6 +33,8 @@ pub(super) struct Forms {
     view: OnceCell<Weak<WKWebView>>,
     committed: RefCell<Option<Proof>>,
     frame: RefCell<Option<Retained<WKFrameInfo>>>,
+    /// The address the watched document had when the session last heard of it.
+    address: RefCell<Option<String>>,
     session: RefCell<Session>,
 }
 
@@ -197,6 +199,9 @@ impl Network {
         }
         if watch {
             state.forms.frame.take();
+            // SAFETY: Read the address of our own view on the main thread.
+            let url = unsafe { view.URL() }.as_deref().and_then(address);
+            state.forms.address.replace(url);
         }
         let call = state.forms.session.borrow_mut().command(command, proof);
         let accepted = cancel || call.is_some();
@@ -217,8 +222,23 @@ impl Network {
 
     pub(in crate::page) fn check_forms(&self, view: &WKWebView) {
         let state = self.delegate.ivars();
-        if state.forms.frame.borrow().is_some() && state.proof(view).is_none() {
-            self.stop_forms(view);
+        if state.forms.frame.borrow().is_none() {
+            return;
+        }
+        let Some(proof) = state.proof(view) else {
+            return self.stop_forms(view);
+        };
+        // A new address under the same commit is a change inside the watched
+        // document. Its forms are described again for the new address.
+        // SAFETY: Read the address of our own view on the main thread.
+        let url = unsafe { view.URL() }.as_deref().and_then(address);
+        if *state.forms.address.borrow() == url {
+            return;
+        }
+        state.forms.address.replace(url);
+        let call = state.forms.session.borrow_mut().moved(Some(proof));
+        if let Some(call) = call {
+            self.delegate.dispatch(view, call);
         }
     }
 
