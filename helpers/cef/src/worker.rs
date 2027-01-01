@@ -58,6 +58,8 @@ mod popup;
 mod profile;
 #[path = "pump.rs"]
 mod pump;
+#[path = "rules.rs"]
+mod rules;
 #[path = "saved.rs"]
 mod saved;
 #[path = "scheme.rs"]
@@ -79,6 +81,7 @@ struct State {
     failed: AtomicBool,
     origin: url::Origin,
     filtering: AtomicBool,
+    next_policy: Mutex<Option<rules::Snapshot>>,
     web: bool,
     ime: Mutex<composition::Ime>,
     field: Mutex<sign_in::Field>,
@@ -117,6 +120,7 @@ impl State {
             failed: AtomicBool::new(false),
             origin,
             filtering: AtomicBool::new(filtering),
+            next_policy: Mutex::default(),
         }
     }
 
@@ -127,6 +131,12 @@ impl State {
             host.notify_screen_info_changed();
         }
         host.was_resized();
+    }
+
+    fn install(&self, policy: rules::Snapshot) {
+        let generation = policy.generation;
+        *self.next_policy.lock().unwrap() = Some(policy);
+        self.emit(WebEvent::RulesApplied(generation));
     }
 
     fn filtering(&self) -> bool {
@@ -770,6 +780,15 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
         anyhow::bail!("The first command must set the viewport.")
     };
     let web = probe.is_none();
+    let mut gate = rules::Gate::default();
+    let policy = if web {
+        let Ok(Control::Rules(update)) = commands.recv_timeout(Duration::from_secs(8)) else {
+            return Err(rules::Unusable.into());
+        };
+        Some(gate.update(update)?)
+    } else {
+        None
+    };
     let page = if let Some(page) = probe {
         page
     } else {
@@ -782,7 +801,7 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
     };
     let filtering = env::var("MELLOW_FILTER").as_deref() == Ok("1");
     let linked = env::var("MELLOW_LINKED").as_deref() == Ok("1");
-    let mut view = view::View::new(size, page, output, web, filtering, None, linked)?;
+    let mut view = view::View::new(size, page, output, web, filtering, None, linked, policy)?;
     while !view.closed() {
         let turn = pump.begin();
         if !pump::run() {
@@ -791,6 +810,7 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
         view.tick();
         match pump.wait(&commands, turn) {
             Ok(Control::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(Control::Rules(update)) if web => view.state.install(gate.update(update)?),
             Ok(command) => view.dispatch(command),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -889,5 +909,8 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         }
     })();
     shutdown();
-    result.map(|_| 0)
+    match result {
+        Err(e) if e.is::<rules::Unusable>() => Ok(mellow_surface::RULES_UNUSABLE),
+        other => other.map(|_| 0),
+    }
 }

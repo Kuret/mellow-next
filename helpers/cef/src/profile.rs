@@ -153,6 +153,7 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
     let mut profile = context(saved)?;
     let mut views = BTreeMap::<ViewId, view::View>::new();
     let mut highest = 0;
+    let mut gate = rules::Gate::default();
     loop {
         let turn = pump.begin();
         if !pump::run() {
@@ -169,18 +170,22 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
             }
         });
         match pump.wait(&commands, turn) {
-            // WP4 installs the policy before acknowledging a generation.
-            Ok(ProfileCommand::Rules(_)) => {
-                #[cfg(debug_assertions)]
-                eprintln!("CEF filter updates are unavailable.");
+            Ok(ProfileCommand::Rules(update)) => {
+                let snapshot = gate.update(update)?;
+                for view in views.values() {
+                    view.state.install(snapshot.clone());
+                }
             }
-            Ok(ProfileCommand::Prepare(id)) => writer.prepared(id),
+            Ok(ProfileCommand::Prepare(id)) => {
+                gate.ready()?;
+                writer.prepared(id)
+            }
             Ok(ProfileCommand::Open {
                 id,
                 size,
                 url,
-                shield,
-                filtering: _, // WP4 applies the Space override.
+                shield: _,
+                filtering,
                 linked,
             }) => {
                 if id.get() <= highest {
@@ -197,9 +202,10 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
                     url,
                     output.clone(),
                     true,
-                    shield,
+                    filtering.unwrap_or(true),
                     Some(&mut profile),
                     linked,
+                    Some(gate.ready()?),
                 ) {
                     Ok(view) => {
                         views.insert(id, view);

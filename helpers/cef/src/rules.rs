@@ -1,0 +1,84 @@
+//! Only a verified list file crosses the startup gate. Space settings stay in memory.
+use super::*;
+use mellow_blocking::{Base, Library, Policy};
+use mellow_surface::{LIBRARY, RULES_DIR, RulesUpdate};
+use std::path::PathBuf;
+
+#[derive(Debug)]
+pub(super) struct Unusable;
+impl std::fmt::Display for Unusable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Rules unavailable")
+    }
+}
+impl std::error::Error for Unusable {}
+
+#[derive(Clone)]
+pub(super) struct Snapshot {
+    pub generation: u64,
+    pub policy: Arc<Policy>,
+}
+
+#[derive(Default)]
+pub(super) struct Gate {
+    base: Option<(String, Arc<Base>)>,
+    library: Option<Arc<Library>>,
+    current: Option<Snapshot>,
+}
+
+fn location(key: &str) -> Result<PathBuf> {
+    let path = PathBuf::from(env::var_os(key).ok_or(Unusable)?);
+    ensure!(path.is_absolute(), Unusable);
+    Ok(path)
+}
+
+fn load(hash: &str) -> Result<Arc<Base>> {
+    let path = location(RULES_DIR)?.join(format!("{hash}.rules"));
+    ensure!(path.symlink_metadata()?.is_file(), Unusable);
+    let mut digest = [0; 32];
+    for (i, byte) in digest.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hash[i * 2..i * 2 + 2], 16)?;
+    }
+    let file = std::fs::File::open(path)?;
+    // SAFETY: the manager publishes immutable files by digest and holds a lease
+    // while this helper is using them. Updates always publish a different file.
+    let bytes = unsafe { memmap2::Mmap::map(&file)? };
+    Ok(Base::open(bytes, digest)?)
+}
+
+impl Gate {
+    pub fn ready(&self) -> Result<Snapshot> {
+        self.current.clone().context(Unusable)
+    }
+
+    pub fn update(&mut self, update: RulesUpdate) -> Result<Snapshot> {
+        self.install(update).map_err(|_| Unusable.into())
+    }
+
+    fn install(&mut self, update: RulesUpdate) -> Result<Snapshot> {
+        ensure!(update.valid(), Unusable);
+        if let Some(old) = &self.current
+            && update.generation <= old.generation
+        {
+            return Ok(old.clone());
+        }
+        let base = match &self.base {
+            Some((hash, base)) if hash == &update.base => base.clone(),
+            _ => load(&update.base)?,
+        };
+        let library = match &self.library {
+            Some(library) => library.clone(),
+            None => Library::open(&std::fs::read(location(LIBRARY)?)?)?,
+        };
+        let policy = Policy::new(base.clone(), library.clone(), &update.overlay)?;
+        ensure!(policy.self_check(), Unusable);
+        let snapshot = Snapshot {
+            generation: update.generation,
+            policy,
+        };
+        self.base = Some((update.base, base));
+        self.library = Some(library);
+        self.current = Some(snapshot.clone());
+        Ok(snapshot)
+    }
+}

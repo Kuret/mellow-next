@@ -28,6 +28,7 @@ impl View {
         filtering: bool,
         profile: Option<&mut RequestContext>,
         linked: bool,
+        policy: Option<rules::Snapshot>,
     ) -> Result<Self> {
         let state = Arc::new(State::new(
             size,
@@ -36,6 +37,9 @@ impl View {
             web,
             filtering,
         ));
+        if let Some(policy) = policy {
+            state.install(policy);
+        }
         if web {
             state.emit(WebEvent::Version(chromium_version()));
         }
