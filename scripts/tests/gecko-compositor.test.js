@@ -68,7 +68,7 @@ function setup({ badSize, unavailable, textures, handle } = {}) {
       shown.data.set([0x45, 0x67, 0x89, 255]);
     },
   };
-  const frames = make(menu, canvas, ctx, textures);
+  const frames = make(menu, canvas, ctx, textures, true);
   return {
     calls,
     sizes,
@@ -209,12 +209,14 @@ const idle = () => new Promise(setImmediate);
 const small = { width: 320, height: 240, scale: 1024 };
 const large = { width: 480, height: 320, scale: 1024 };
 
-function surfaceSetup(direct = true) {
+function surfaceSetup(mode = "compositor") {
   const sent = [];
   const frame = { ...small, fresh: true, pixel: 0x12 };
   const style = { setProperty() {} };
   const viewport = [320, 240, 1];
   let timer, rect, held;
+  let painted = 0;
+  const pauses = [];
   let now = 1000;
   function size(width, height) {
     rect = { width, height };
@@ -236,6 +238,8 @@ function surfaceSetup(direct = true) {
   };
   const context = {
     Ci: {},
+    LINE: 40,
+    Services: { prefs: { getIntPref: () => 40 } },
     DOMRect: class {
       constructor(x, y, width, height) {
         this.width = width;
@@ -253,16 +257,35 @@ function surfaceSetup(direct = true) {
     nativeWayland: false,
     attached: null,
     closed: false,
-    env: { get: () => (direct ? "1" : "") },
+    env: {
+      get: (name) =>
+        (name === "MELLOW_HEADLESS_COMPOSITOR" && mode === "compositor") ||
+        (name === "MELLOW_HEADLESS_SNAPSHOT" && mode === "snapshot")
+          ? "1"
+          : "",
+    },
     document: {
       documentElement: { style },
       getElementById: () => null,
       createElementNS: () => ({
         getContext: () => ({
           drawImage() {},
-          getImageData: (x, y, w, h) => ({
-            data: new Uint8ClampedArray(w * h * 4),
-          }),
+          setTransform() {},
+          DRAWWINDOW_DRAW_CARET: 1,
+          DRAWWINDOW_DO_NOT_FLUSH: 2,
+          DRAWWINDOW_DRAW_VIEW: 4,
+          DRAWWINDOW_USE_WIDGET_LAYERS: 8,
+          drawWindow(...args) {
+            // Gecko silently leaves the page out if one of these is missing.
+            assert.equal(args[6], 15);
+            painted = frame.pixel;
+          },
+          getImageData: (x, y, w, h) => {
+            const data = new Uint8ClampedArray(w * h * 4);
+            // Red comes first here and blue comes first on the wire.
+            data[2] = painted;
+            return { data };
+          },
         }),
       }),
       synchronouslyUpdateRemoteBrowserDimensions() {},
@@ -294,6 +317,7 @@ function surfaceSetup(direct = true) {
       },
     },
     socket: { bufferedAmount: 0 },
+    pause: () => new Promise((resolve) => pauses.push(resolve)),
     web: () => true,
     dropdown: () => ({ hide() {}, paint() {} }),
     quit: assert.fail,
@@ -315,6 +339,10 @@ function surfaceSetup(direct = true) {
     page,
     sent,
     viewport,
+    async wait() {
+      pauses.splice(0).forEach((resolve) => resolve());
+      await idle();
+    },
     hold(name) {
       held = { name };
       return held;
@@ -330,12 +358,11 @@ function surfaceSetup(direct = true) {
   };
 }
 
-for (const direct of [true, false]) {
-  const mode = direct ? "compositor" : "snapshot";
+for (const mode of ["compositor", "readback", "snapshot"]) {
   test(
     mode + " repeats unchanged pixels once after a quick reversal",
     async () => {
-      const { surface, step } = surfaceSetup(direct);
+      const { surface, step } = surfaceSetup(mode);
       await step(1);
       await step(1);
       surface.resize(large);
@@ -361,6 +388,48 @@ test("a new document cannot repeat the previous compositor frame", async () => {
   frame.pixel = 0x23;
   await step(2);
   assert.deepEqual(sent[1], [320, 0x23]);
+});
+
+test("reading back never shows the previous page under a new address", async () => {
+  const { surface, frame, page, sent, hold, step } = surfaceSetup("readback");
+  await step(1);
+  // The same pixels need no second trip.
+  await step(1);
+  page.innerWindowId++;
+  const gate = hold("Painted");
+  surface.wake();
+  await step(1);
+  frame.pixel = 0x23;
+  gate.release();
+  await idle();
+  assert.deepEqual(sent[1], [320, 0x23]);
+});
+
+test("a page that leaves without an answer cannot stop the next one", async () => {
+  const { surface, frame, page, sent, hold, step, wait } =
+    surfaceSetup("readback");
+  await step(1);
+  page.innerWindowId++;
+  hold("Painted");
+  surface.wake();
+  await step(1);
+  surface.active.browsingContext.currentWindowGlobal = {
+    ...page,
+    innerWindowId: 20,
+  };
+  frame.pixel = 0x41;
+  await wait();
+  await step(2);
+  assert.deepEqual(sent[1], [320, 0x41]);
+});
+
+test("a page that comes back sends its image again", async () => {
+  const { surface, step } = surfaceSetup("readback");
+  await step(1);
+  surface.suspend(true);
+  surface.suspend(false);
+  await step(2);
+  await step(2);
 });
 
 test("a paint that finishes after navigation cannot resume the previous page", async () => {
@@ -403,7 +472,9 @@ test("compositor waits for matching content, backing size and zoom paint", async
 
 for (const name of ["Viewport", "Painted", "Snapshot"]) {
   test("a reversal cancels an outstanding " + name + " reply", async () => {
-    const { surface, hold, step, sent } = surfaceSetup(name !== "Snapshot");
+    const { surface, hold, step, sent } = surfaceSetup(
+      name === "Snapshot" ? "snapshot" : "compositor",
+    );
     await step(1);
     const gate = hold(name);
     if (name !== "Snapshot") surface.resize(small);

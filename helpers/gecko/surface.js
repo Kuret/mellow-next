@@ -148,6 +148,23 @@ function makeSurface() {
       source === active.browsingContext?.currentWindowGlobal
     );
   }
+  // A page that leaves while we ask it moves to the history cache with its
+  // timers stopped, and never answers. Notice that the page has changed.
+  async function repainted(source, revision) {
+    const reply = source
+      .getActor("Mellow")
+      .sendQuery("Painted")
+      .then(
+        (painted) => ({ painted }),
+        () => ({ painted: false }),
+      );
+    for (let i = 0; i < 40; ++i) {
+      const answer = await Promise.race([reply, pause(30)]);
+      if (answer) return answer.painted;
+      if (!current(source, revision)) break;
+    }
+    return false;
+  }
   // GTK resizes the window independently of the content process. A
   // correctly sized Wayland buffer can still contain the previous layout.
   // Never wait on the input channel, or trust a page to supply the ticket.
@@ -230,10 +247,12 @@ function makeSurface() {
       if (observedWindowId !== source.innerWindowId) {
         let matched = await ready(source);
         if (!current(source, before)) return;
-        if (matched && repeat && active === browser) {
+        // The compositor can still hold the previous page's last image. Ask
+        // the new page for a paint of its own before reading back.
+        if (matched && (repeat || readsBack) && active === browser) {
           // A zoom can keep the pixel dimensions. Wait for content to
           // finish painting unless a local debugger has paused the page.
-          const painted = await source.getActor("Mellow").sendQuery("Painted");
+          const painted = await repainted(source, before);
           if (!current(source, before)) return;
           matched = painted || !!toolbox;
         }
