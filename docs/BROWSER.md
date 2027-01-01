@@ -200,6 +200,8 @@ If you cancel a switch while the new engine starts, or the new engine fails to o
 
 Open **Rendering engine** on desktop or Android, or **Tab engine** on iPhone or iPad, to check which engine runs the page. If this device uses a different engine, the menu also shows the requested engine. On Android, **On reload** appears when the next reload will switch engines. **Page protections** shows the current engine and, when available, the GeckoView version, Android System WebView version or WebKit build.
 
+On Android 12 or later, **Settings** has **Faster Gecko drawing**, which is on by default. It makes ordinary Gecko pages scroll more smoothly and applies to new tabs. If a page stays blank or looks wrong, turn it off and open the page in a new tab. The setting stays on this device.
+
 | Build | Local engines and filtering |
 |---|---|
 | Windows | Chromium by default. Chromium and Gecko run full uBlock Origin. The personal Windows x64 build can also include [Ladybird](LADYBIRD.md#ladybird-on-windows). |

@@ -224,7 +224,7 @@ When testing Windows under Wine, add `--failure-frame "$out/failure.png"` to the
 
 ### Compare Gecko with Chromium
 
-The [pace benchmark](../scripts/pace.py) opens the same local pages in both engines at 1920 × 1080 and captures frames at the browser window, not the display. A colored ruler on the page encodes the scroll position, so a repeated or late image never counts as movement. It measures scrolling in touchpad steps and wheel notches, scrolling while a script keeps the page busy, clicks, typing, new tabs, page loads, a click right after a tab switch, and CPU time.
+The [pace benchmark](../scripts/pace.py) opens the same local pages in both engines at 1920 × 1080 and captures frames at the browser window, not the display. A colored ruler on the page encodes the scroll position, so a repeated or late image never counts as movement. It measures scrolling in touchpad steps and wheel notches, scrolling while a script keeps the page busy, clicks, typing, new tabs, page loads, a click right after a tab switch, and CPU time. `--idle 1` or `--idle 6` opens that many tabs, leaves them idle and measures the CPU time after 5, 30 and 120 seconds. Add `--caret` for a page with a blinking caret.
 
 Use the Sway tools from the [browser checks](#reproduce-the-checks), a systemd user session and release builds of both helpers. Each engine runs in its own systemd scope, so the CPU time includes every process it starts.
 
@@ -541,8 +541,6 @@ android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDe
 
 The debug APK is `android/app/build/outputs/apk/debug/app-debug.apk`. It uses `app.mellownext` and supports ARM64 and x86-64 on Android 8 or later. Some engine checks require a current System WebView. A trial APK is ARM64 only and uses a separate application ID for each test. The tests use Robolectric native graphics. Set `-PmellowScreens=/absolute/output/path` on the Gradle invocation to save the Compose test views. Run the unit tests on Java 21 or later.
 
-To try GeckoView with a surface of its own, add `-PmellowGeckoSurfaceView=true` to an assemble command. Ordinary Gecko pages then use a `SurfaceView`. Comparisons, private pages, protected Spaces and a page that loads behind the one it will replace keep the `TextureView`. See the [first measurements](RESULTS.md#gecko-and-chromium-side-by-side) and check it on a phone before you turn it on for a release.
-
 ### Android site data on a device
 
 The [Mellow Checks app](HARDWARE.md#check-android-site-data) and the [instrumented tests](../android/app/src/deviceCheck/kotlin/app/mellownext/lab/SiteDataInstrumentedTest.kt) use a separate application ID, `app.mellownext.checks`, and a local test site. Leave `MELLOW_TRIAL` and the `MELLOW_RELEASE_*` variables unset. The first command builds both APKs. Install just `android/app/build/checks/outputs/apk/debug/app-debug.apk` to run the checks on a phone without USB debugging. The second command runs the instrumented tests on connected test devices.
@@ -566,6 +564,19 @@ cargo test --locked -p mellow-host --features extension-tests --test web filter_
 ```
 
 The [linked input test](../android/app/src/deviceCheck/kotlin/app/mellownext/lab/LinkedInputInstrumentedTest.kt) runs the same [tap and swipe sequence](../android/app/src/deviceCheck/shared/app/mellownext/lab/GestureTrial.kt) as **Mellow Checks**. It needs a WebView with named profiles and [JavaScript injection in a separate world](https://developer.android.com/reference/androidx/webkit/WebViewFeature#JS_INJECTION_IN_FRAME_AND_WORLD). The [JVM test](../android/app/src/test/java/app/mellownext/lab/GestureTrialTest.kt) uses simulated page responses. The [desktop test](../crates/host/tests/web/comparison.rs) exercises the real page with mouse input in Chromium and Gecko.
+
+### The Gecko surface on Android
+
+Ordinary Gecko pages draw on a `SurfaceView`, which goes to the screen without an extra copy. Comparisons, Preview, isolated Spaces, protected Spaces and a page that loads behind the one it will replace keep a `TextureView`, because the app reads, hides or fades those as part of its own window. Android 11 and earlier always use a `TextureView`. With **Faster Gecko drawing** off in Settings, new tabs use a `TextureView` too. `FASTER_GECKO` in [BrowserProfiles.kt](../android/app/src/main/java/app/mellownext/lab/BrowserProfiles.kt) sets the default.
+
+The [surface checks](../android/app/src/deviceCheck/kotlin/app/mellownext/lab/GeckoSurfaceInstrumentedTest.kt) open the real browser with pages in plain colors and check screenshots. They cover the sidebar, Spaces, a split and its divider, folding and rotating, full-screen video, the keyboard, tab switches, Recents, a protected Space, Preview and **Compare pixels**. Run them on an emulator. They change its screen size and keyboard setting.
+
+```sh
+android/gradlew -p android -PmellowDeviceTests=true :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=app.mellownext.lab.GeckoSurfaceInstrumentedTest
+```
+
+Add `-Pandroid.testInstrumentationRunnerArguments.fasterGecko=false` to check the `TextureView`. The screenshots go to `android/app/build/checks/outputs/connected_android_test_additional_output`.
 
 ### Apple builds
 

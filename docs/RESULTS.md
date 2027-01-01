@@ -334,7 +334,6 @@ Gecko was slower than Chromium. On 1 January 2027, the [pace benchmark](BUILD.md
 | Click until the page shows it | 44 ms | 17–19 ms | 12–16 ms |
 | Key until the page shows it | 28 ms | 13–15 ms | 10–15 ms |
 | New tab after a pause | 260–360 ms | 158 ms | 71–134 ms |
-| CPU time per second, idle page with a caret | 70–90 ms | 20 ms | 38–51 ms |
 
 The Chromium column covers stock CEF and the patched runtime with uBlock Origin. Chromium animates touchpad steps too, so each step takes longer to arrive. In five cold starts before the changes and five after, the median Gecko start took 2.3 s and 2.0 s, which is within the noise. Two starts of the patched Chromium took 2.5 s and 3.4 s. Stock CEF took 0.7 s.
 
@@ -348,9 +347,20 @@ The Chromium column covers stock CEF and the patched runtime with uBlock Origin.
 | Touchpad, beside an open comparison pane | 24–37 fps | 26–46 fps | 62 fps | 49–60 fps |
 | Click until the page shows it | 20–30 ms | 22–32 ms | 19 ms | 14–22 ms |
 | New tab after a pause | 260–890 ms | 190–220 ms | 190 ms | 175 ms |
-| CPU time per second, idle page with a caret | 78–123 ms | 210–280 ms | 77 ms | 92–109 ms |
 
-Other builds kept this host 20–60% busy during most Wine runs. The [source build](BUILD.md#test-webrender-output-from-source) had one run, on a host that was 16% busy. Without Wine, the same headless path on Linux reached 57 to 63 fps in all four scroll tests, against 9 to 52 fps before. An idle page costs more CPU time than before on this path, because each check for a new frame copies the whole image.
+Other builds kept this host 20–60% busy during most Wine runs. The [source build](BUILD.md#test-webrender-output-from-source) had one run, on a host that was 16% busy. Without Wine, the same headless path on Linux reached 57 to 63 fps in all four scroll tests, against 9 to 52 fps before.
+
+An idle Gecko browser gets quieter for about two minutes, mostly because uBlock Origin finishes its startup work. The table shows the CPU time per second of all its processes together, 5, 30 and 120 seconds after the pages opened. “Gecko before” is the build from before the changes on this page.
+
+| Idle browser | Gecko before | Gecko now |
+|---|---:|---:|
+| Linux without Wayland, one tab | 154 / 78 / 26 ms | 147 / 24 / 4 ms |
+| Linux without Wayland, six tabs | 132 / 62 / 20 ms | 126 / 31 / 5 ms |
+| Linux without Wayland, blinking caret | 122 / 32 / 20 ms | 135 / 36 / 14 ms |
+| Windows build under Wine, one tab | 182 / 102 / 39 ms | 157 / 88 / 29 ms |
+| Windows build under Wine, six tabs | 278 / 71 / 54 ms | 217 / 87 / 36 ms |
+
+Stock CEF used 9 / 9 / 2 ms with one tab on Linux. Mellow asks Gecko’s compositor whether it drew anything before Mellow copies an image. At rest Mellow copies nothing, and it leaves hidden tabs alone. A [test](../scripts/tests/gecko-compositor.test.js) counts both over two minutes.
 
 **What made Gecko slow**
 
@@ -362,9 +372,9 @@ Other builds kept this host 20–60% busy during most Wine runs. The [source bui
 
 Cold starts did not change. About a second goes to uBlock Origin, which loads its filters before the first request. Reading its package only once and starting it earlier made no measurable difference.
 
-**Limits.** Wine on Linux is not Windows, so check the Windows numbers on a PC. Other builds were running on this host, and a busy host can halve every frame rate. When a page’s scripts are stuck after a scroll, Gecko can still give a click to the element that was there before the scroll. A linked comparison still scrolls Gecko in steps, because both panes get the same distances.
+**Limits.** Wine on Linux is not Windows, so check the Windows numbers on a PC. Other builds were running on this host, and a busy host can halve every frame rate. When a page’s scripts are stuck after a scroll, Gecko can still give a click to the element that was there before the scroll. In a linked comparison, Gecko animates mouse wheel notches while its pane leads. A Gecko pane that follows still moves in steps, because Mellow lines it up with the leading page by jumping to the same place.
 
-**Android.** On an API 35 emulator with software graphics, six flings through a long page drew 45 to 122 frames in four runs with GeckoView in a `TextureView`, which the app uses. Two `SurfaceView` runs drew 128 and 162 frames, with about 15% less CPU time. That is [a build option](BUILD.md#mobile) for now. Debug and release builds scrolled and started equally fast there. The emulator’s WebView was too old to compare Chromium, and no phone was tested.
+**Android.** On an API 35 emulator with software graphics, six flings through a long page drew 45 to 122 frames in four runs with GeckoView in a `TextureView`. Two `SurfaceView` runs drew 128 and 162 frames, with about 15% less CPU time. Ordinary Gecko pages now use a `SurfaceView` on Android 12 or later. The [surface checks](BUILD.md#the-gecko-surface-on-android) passed with both surfaces on that emulator. Debug and release builds scrolled and started equally fast there. The emulator’s WebView was too old to compare Chromium, and no phone was tested.
 
 ### Gecko compositor experiment
 
