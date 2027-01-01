@@ -33,7 +33,7 @@ internal suspend fun awaitGeckoProtection(
     } == GeckoProtection.Ready
 
 /** A session can have a display long before it may issue its first request. */
-internal class GeckoFirstLoad(initial: String, private val submit: (String) -> Unit) {
+internal class FirstLoad(initial: String, private val submit: (String) -> Unit) {
     private var allowed = false
     private var pending: String? = initial
     private var sent = false

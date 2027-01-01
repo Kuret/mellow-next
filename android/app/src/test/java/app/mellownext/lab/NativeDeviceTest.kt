@@ -9,6 +9,7 @@ import android.webkit.ServiceWorkerController
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import app.mellownext.core.Session
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -49,6 +50,7 @@ class NativeDeviceTest {
                         MobileSites(core.mobileSiteId()),
                         accessOwner = { true },
                         media = media,
+                        filter = openFilter(),
                     )
                 try {
                     run(page)
@@ -175,7 +177,7 @@ class NativeDeviceTest {
     @Test
     fun webViewCannotAddResourcesOrReuseACancelledRequest() =
         exercise(Engine.Chromium) { page ->
-            val engine = ChromiumPage(page) { _, _ -> ServiceWorkerController.getInstance() }
+            val engine = ChromiumPage(page, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
             page.driver = engine
             val native = engine.attach(context) as WebView
             context.setContentView(native)

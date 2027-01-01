@@ -20,6 +20,8 @@ import app.mellownext.core.*
 import java.lang.reflect.InvocationHandler
 import java.util.concurrent.Callable
 import java.util.concurrent.Executor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -61,8 +63,9 @@ class ChromiumPageTest {
                     { page, action -> page.document.action(core) },
                     { _, _ -> fail() },
                     sites = MobileSites(core.mobileSiteId()),
+                    filter = openFilter(),
                 )
-            val adapter = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+            val adapter = ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
             tab.driver = adapter
             val view = adapter.attach(screen.get()) as WebView
             val chrome = checkNotNull(view.webChromeClient)
@@ -111,8 +114,9 @@ class ChromiumPageTest {
                     { page, action -> page.document.action(core) },
                     { _, url -> opened.add(url) },
                     sites = MobileSites(core.mobileSiteId()),
+                    filter = openFilter(),
                 )
-            val adapter = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+            val adapter = ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
             tab.driver = adapter
             val view = adapter.attach(screen.get()) as WebView
             tab.lifecycle(true, true)
@@ -162,8 +166,9 @@ class ChromiumPageTest {
                     { page, action -> page.document.action(core) },
                     { _, _ -> fail() },
                     sites = MobileSites(core.mobileSiteId()),
+                    filter = openFilter(),
                 )
-            val adapter = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+            val adapter = ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
             tab.driver = adapter
             val view = adapter.attach(screen.get()) as WebView
             tab.lifecycle(true, true)
@@ -247,8 +252,9 @@ class ChromiumPageTest {
                     { page, action -> page.document.action(core) },
                     { _, _ -> fail() },
                     sites = MobileSites(core.mobileSiteId()),
+                    filter = openFilter(),
                 )
-            val adapter = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+            val adapter = ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
             tab.driver = adapter
             val view = adapter.attach(screen.get()) as WebView
             tab.lifecycle(true, true)
@@ -312,9 +318,16 @@ class ChromiumPageTest {
             val records = StorageRecords(folder.newFolder())
             Session.open(folder.newFolder().path, null).use { session ->
                 for (isolated in listOf(false, true)) {
-                    filterVisit(session, Engine.Chromium, isolated, records) { tab, id ->
+                    val filters =
+                        Filters(
+                            CoroutineScope(Dispatchers.Unconfined),
+                            { FilterFolders(folder.root, folder.root) },
+                            { _, _ -> TestFilters({ url, _ -> "/ads/" in url }) },
+                            Dispatchers.Unconfined,
+                        )
+                    filterVisit(session, Engine.Chromium, isolated, records, filters) { tab, id ->
                         val adapter =
-                            ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                            ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
                         tab.driver = adapter
                         val view = adapter.attach(screen.get()) as WebView
                         try {
@@ -368,10 +381,11 @@ class ChromiumPageTest {
                 val ref = core.openUrl("", "https://private.test/page")
                 core.perform(Action.TAB_ENGINE, ref.id, "Chromium")
                 val state = BrowserState(core, profiles = true)
+                state.filters = TestFilters().opened()
                 state.select(ref.id)
                 val page = requireNotNull(state.current)
                 val adapter =
-                    ChromiumPage(page) { _, profile ->
+                    ChromiumPage(page, Dispatchers.Unconfined) { _, profile ->
                         assertEquals(MobileSites(key).webView, profile)
                         assertNotEquals(ordinary.webView, profile)
                         ServiceWorkerController.getInstance()
@@ -418,9 +432,10 @@ class ChromiumPageTest {
                         { _, _ -> },
                         sites = profile,
                         partition = partition,
+                        filter = openFilter(),
                     )
                 val page =
-                    ChromiumPage(tab) { _, name ->
+                    ChromiumPage(tab, Dispatchers.Unconfined) { _, name ->
                         assertEquals(profile.webView, name)
                         ServiceWorkerController.getInstance()
                     }
@@ -466,11 +481,12 @@ class ChromiumPageTest {
                     { page, action -> page.document.action(core) },
                     { _, _ -> fail() },
                     sites = MobileSites(core.mobileSiteId()),
+                    filter = openFilter(),
                 )
             // The test WebView has no named profiles. Exercise the same
             // binding boundary without loading a real Chromium provider.
             val adapter =
-                ChromiumPage(tab) { _, name ->
+                ChromiumPage(tab, Dispatchers.Unconfined) { _, name ->
                     assertEquals(MobileSites(core.mobileSiteId()).webView, name)
                     ServiceWorkerController.getInstance()
                 }
@@ -491,10 +507,6 @@ class ChromiumPageTest {
                     Resource("https://example.test/ads/cbr.js", true),
                 )
             )
-            assertTrue(
-                cosmeticScript("https://developer.mozilla.org/")!!.contains(".page-layout__banner")
-            )
-            assertNull(cosmeticScript("file:///data/example"))
             assertFalse(view.settings.allowFileAccess)
             assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, view.settings.mixedContentMode)
             tab.lifecycle(true, true)
@@ -553,7 +565,7 @@ class ChromiumPageTest {
                     core.openUrl("", "https://lake.test/")
                     val tab = open(core.sidebar().rows.single(), MobileSites(core.mobileSiteId()))
                     val adapter =
-                        ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                        ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
                     tab.driver = adapter
                     val view = adapter.attach(screen.get()) as WebView
                     assertEquals(
@@ -582,6 +594,7 @@ class ChromiumPageTest {
             { _, _ -> },
             { _, _ -> },
             sites = sites,
+            filter = openFilter(),
             partition = partition,
             comparison = comparison,
         )
@@ -664,9 +677,10 @@ class ChromiumPageTest {
                             { page, action -> page.document.action(core) },
                             { _, _ -> fail() },
                             sites = MobileSites(core.mobileSiteId()),
+                            filter = openFilter(),
                         )
                     val adapter =
-                        ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                        ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
                     tab.driver = adapter
                     val view = adapter.attach(screen.get()) as WebView
                     val listener = requireNotNull(ShadowWebViewCompat.listeners[view])
@@ -733,9 +747,10 @@ class ChromiumPageTest {
                             { page, action -> page.document.action(core) },
                             { _, _ -> fail() },
                             sites = MobileSites(core.mobileSiteId()),
+                            filter = openFilter(),
                         )
                     val adapter =
-                        ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                        ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
                     tab.driver = adapter
                     val view = adapter.attach(screen.get()) as WebView
                     val listener = requireNotNull(ShadowWebViewCompat.listeners[view])
@@ -787,9 +802,10 @@ class ChromiumPageTest {
                             { page, action -> page.document.action(core) },
                             { _, _ -> fail() },
                             sites = MobileSites(core.mobileSiteId()),
+                            filter = openFilter(),
                         )
                     val adapter =
-                        ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                        ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
                     tab.driver = adapter
                     val view = adapter.attach(screen.get()) as WebView
                     val listener = requireNotNull(ShadowWebViewCompat.listeners[view])
@@ -850,9 +866,10 @@ class ChromiumPageTest {
                         { page, action -> page.document.action(core) },
                         { _, _ -> fail() },
                         sites = MobileSites(core.mobileSiteId()),
+                        filter = openFilter(),
                         accessOwner = { true },
                     )
-                val adapter = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                val adapter = ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
                 tab.driver = adapter
                 val view = adapter.attach(screen.get()) as WebView
                 val listener = requireNotNull(ShadowWebViewCompat.listeners[view])
@@ -923,9 +940,10 @@ class ChromiumPageTest {
                             { page, action -> page.document.action(core) },
                             { _, _ -> fail() },
                             sites = MobileSites(core.mobileSiteId()),
+                            filter = openFilter(),
                         )
                     val adapter =
-                        ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                        ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
                     tab.driver = adapter
                     val view = adapter.attach(screen.get()) as WebView
                     val listener = requireNotNull(ShadowWebViewCompat.listeners[view])

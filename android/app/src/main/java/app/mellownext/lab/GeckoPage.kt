@@ -61,7 +61,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
     private val navigation = GeckoLocation()
     private var protection: Job? = null
     private val firstLoad =
-        GeckoFirstLoad(page.url) { url ->
+        FirstLoad(page.url) { url ->
             if (session.valid() && session.isOpen) {
                 navigation.typed = url
                 session.loadUri(url)

@@ -378,7 +378,12 @@ class GeckoSurfaceInstrumentedTest {
             val row = requireNotNull(state.side.item(id))
             @Suppress("UNCHECKED_CAST")
             (comparing.get(state) as MutableState<MobileComparison?>).value =
-                MobileComparison(row, Engine.Gecko, requireNotNull(state.sites))
+                MobileComparison(
+                    row,
+                    Engine.Gecko,
+                    requireNotNull(state.sites),
+                    filter = { PageFilter(state.filters) },
+                )
         }
         until("the Gecko pane loads") { state.comparing?.pages?.last()?.activeOrigin != null }
         poll("The Gecko pane") { drawn(surfaces().single() as TextureView, GREEN) }

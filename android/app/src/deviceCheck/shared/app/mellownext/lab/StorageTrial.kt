@@ -64,12 +64,13 @@ internal class StorageTrial(
     private val erase: suspend (MobileSites, Boolean) -> Boolean,
     private val onVisit: (StorageStep) -> Unit = {},
     private val record: suspend (MobileSites, Engine) -> Unit = { _, _ -> },
+    private val filters: Filters? = null,
     private val stop: suspend (BrowserPartitions) -> Unit = {},
     private val sample: suspend (MobileTab, Page, Boolean) -> Unit,
 ) {
     private val profiles = engine == Engine.Chromium
     private val root = BrowserState(session, profiles = profiles)
-    private val spaces = BrowserPartitions(root)
+    private val spaces = BrowserPartitions(root, filters = filters)
     private var restartPort: UShort? = null
 
     private suspend fun visit(step: StorageStep, restored: Boolean) {

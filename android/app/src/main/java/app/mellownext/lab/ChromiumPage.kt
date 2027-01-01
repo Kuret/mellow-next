@@ -10,6 +10,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.KeyEvent
 import android.view.View
@@ -19,63 +21,37 @@ import androidx.webkit.NavigationListener
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import app.mellownext.core.blockedResource
-import app.mellownext.core.cosmeticScript
+import app.mellownext.core.MobileVerdict
 import app.mellownext.core.webAddress
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.StateFlow
 
-private fun WebResourceRequest.filtered(document: String = ""): WebResourceResponse? {
-    if (isForMainFrame) return null
-    fun header(name: String) =
-        requestHeaders?.entries?.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
-    val kind =
-        when (header("Sec-Fetch-Dest")) {
-            "script",
-            "worker",
-            "sharedworker",
-            "serviceworker" -> "script"
-            "image" -> "image"
-            "style" -> "stylesheet"
-            "font" -> "font"
-            "audio",
-            "video" -> "media"
-            "iframe",
-            "frame" -> "sub_frame"
-            "empty" -> "xhr"
-            else ->
-                when (url.lastPathSegment?.substringAfterLast('.', "")?.lowercase()) {
-                    "js",
-                    "mjs" -> "script"
-                    "css" -> "stylesheet"
-                    "jpg",
-                    "jpeg",
-                    "png",
-                    "webp",
-                    "avif",
-                    "gif",
-                    "svg" -> "image"
-                    "woff",
-                    "woff2",
-                    "ttf" -> "font"
-                    else -> "other"
-                }
+/**
+ * All tabs of a WebView profile share one service worker. It names no page, so its own site decides
+ * instead. This holds no tab and no session, only the way to ask whether that Space is still open.
+ */
+private class WorkerFilter(
+    private val access: WorkerNetwork?,
+    private val state: StateFlow<FilterState>,
+    private val space: String,
+) : ServiceWorkerClient() {
+    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+        val open = state.value as? FilterState.Open
+        if (access?.blocked == true || open == null) return blockedResponse()
+        val source = request.header("Referer") ?: request.header("Origin").orEmpty()
+        return runCatching {
+            open.filters.check(
+                space,
+                request.url.toString(),
+                source,
+                source,
+                request.kind(),
+                request.method,
+            )
         }
-    val source = header("Referer") ?: document
-    return if (blockedResource(url.toString(), source, kind, method)) blocked() else null
-}
-
-private fun blocked() =
-    WebResourceResponse(
-        "text/plain",
-        "utf-8",
-        403,
-        "Blocked",
-        emptyMap(),
-        byteArrayOf().inputStream(),
-    )
-
-private class WorkerFilter(private val access: WorkerNetwork?) : ServiceWorkerClient() {
-    override fun shouldInterceptRequest(request: WebResourceRequest) =
-        if (access?.blocked == true) blocked() else request.filtered()
+            .getOrElse { MobileVerdict.Block }
+            .response()
+    }
 }
 
 private fun attachProfile(
@@ -144,6 +120,7 @@ private fun enableHistoryCache(view: WebView) {
 @SuppressLint("SetJavaScriptEnabled")
 internal class ChromiumPage(
     private val page: MobileTab,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
     private val attach: (WebView, String) -> ServiceWorkerController = { view, name ->
         attachProfile(view, name, page.sites ?: page.partition?.store)
     },
@@ -162,7 +139,16 @@ internal class ChromiumPage(
         )
     }
 
-    @Volatile private var document = page.url
+    private val handler by lazy { Handler(Looper.getMainLooper()) }
+    private val work = SupervisorJob()
+    private val scope by lazy { CoroutineScope(work + Dispatchers.Main.immediate) }
+    private val filter =
+        ChromiumFilter(page.filter, io, { handler.postDelayed(it, 250) }) { url ->
+            handler.post { stopped(url) }
+        }
+    private val styles by lazy { ChromiumStyles(filter, scope) }
+    private var styled = false
+    private val firstLoad = FirstLoad(page.url, ::load)
     private var browser: WebView? = null
     private var window: MutableContextWrapper? = null
     private var application: Context? = null
@@ -199,7 +185,9 @@ internal class ChromiumPage(
         val access = page.partition?.workers
         val settings = workers.serviceWorkerWebSettings
         access?.bind { settings.blockNetworkLoads = true }
-        workers.setServiceWorkerClient(WorkerFilter(access))
+        workers.setServiceWorkerClient(
+            WorkerFilter(access, page.filter.state, page.filter.space)
+        )
         // Restore network access only under a new grant for an unlocked,
         // passwordless Space. Protected workers always stay offline.
         if (access != null) {
@@ -223,6 +211,7 @@ internal class ChromiumPage(
             configureWorkers(attach(view, profile))
             page.comparison?.install(view)
             edits.install(view)
+            styled = styles.install(view)
         } catch (e: Exception) {
             edits.close()
             view.destroy()
@@ -320,7 +309,7 @@ internal class ChromiumPage(
         val update = locations.visible(url, page.edited, page.failure != null) ?: return false
         if (update.restored && !page.loading) page.started()
         committed = url
-        document = url
+        if (update.restored) filter.started(url) else filter.moved(url)
         page.committed(url, update.share, update.sameDocument)
         history(view)
         // WebView omits onPageFinished on a cache hit. Mark the edit after
@@ -335,12 +324,35 @@ internal class ChromiumPage(
         return update.restored
     }
 
+    /** An older WebView has no world of its own for this. It still hides what it can. */
+    private fun hide(view: WebView, url: String?) {
+        if (styled || url == null) return
+        scope.launch {
+            val script = withContext(io) { filter.styles(url) }
+            if (script.isNotEmpty() && !closed && view.url == url)
+                view.evaluateJavascript(script, null)
+        }
+    }
+
+    private fun stopped(url: String) {
+        if (closed) return
+        page.filter.stopped = url
+        page.finished(false)
+    }
+
+    private fun openStopped() {
+        val url = page.filter.stopped ?: return
+        filter.permit(url)
+        page.filter.stopped = null
+        load(url)
+    }
+
     private inner class Navigation : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
             if (!request.isForMainFrame)
                 return request.url.scheme !in listOf("https", "http", "about", "data", "blob")
-            if (webAddress(url) == null) return true
+            if (webAddress(url) == null || filter.stops(url, request.method)) return true
             page.access.invalidate()
             requests.request(url, request.method == "GET", request.isRedirect)
             return false
@@ -357,19 +369,19 @@ internal class ChromiumPage(
                     request.isRedirect,
                 )
             }
-            return request.filtered(document)
+            return filter.intercept(request)
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (closed) return
             page.started()
-            document = url.orEmpty()
+            filter.started(url.orEmpty())
             locations.started(page.edited)
             committed = null
         }
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
-            commit(view, url)
+            if (!commit(view, url) && committed == url) hide(view, url)
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -396,7 +408,6 @@ internal class ChromiumPage(
             if (!locations.belongs(url, visible)) return
             if (page.failure == null && visible == committed) {
                 page.named(visible, view.title)
-                cosmeticScript(visible)?.let { view.evaluateJavascript(it, null) }
             }
             page.finished(page.failure == null && visible == committed)
             history(view)
@@ -629,7 +640,20 @@ internal class ChromiumPage(
         application = context.applicationContext.also { it.registerComponentCallbacks(colors) }
         connectForms(native)
         muteOutput(!visible || page.muted)
-        go(page.url)
+        page.filter.renew = filter::prepare
+        page.filter.openStopped = ::openStopped
+        page.filter.moved = { scope.launch { filter.prepare() } }
+        page.started()
+        scope.launch {
+            val permitted = filter.prepare()
+            if (closed) return@launch
+            if (permitted) firstLoad.allow()
+            else {
+                page.failure = BLOCKER_FAILED
+                page.finished(false)
+                close()
+            }
+        }
         return native
     }
 
@@ -648,19 +672,27 @@ internal class ChromiumPage(
 
     override fun go(url: String) {
         val dest = webAddress(url) ?: return
+        firstLoad.go(dest.url)
+    }
+
+    private fun load(url: String) {
+        val view = browser ?: return
         page.started()
-        requests.open(dest.url)
-        browser?.loadUrl(dest.url)
+        // Keep the current page and its address when the next one is stopped.
+        if (filter.stops(url)) return
+        requests.open(url)
+        view.loadUrl(url)
     }
 
     override fun stop() {
+        firstLoad.stop()
         browser?.stopLoading()
         page.loading = false
     }
 
     override fun reload() {
         page.access.invalidate()
-        browser?.reload()
+        firstLoad.reload(page.url) { browser?.reload() }
     }
 
     override fun back() {
@@ -687,6 +719,11 @@ internal class ChromiumPage(
         application?.unregisterComponentCallbacks(colors)
         application = null
         edits.close()
+        if (styled) styles.close()
+        work.cancel()
+        page.filter.renew = null
+        page.filter.openStopped = null
+        page.filter.moved = {}
         page.links.reset()
         page.questions.cancel()
         page.uploads.close()

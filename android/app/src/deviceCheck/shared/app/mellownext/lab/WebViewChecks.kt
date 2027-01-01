@@ -121,7 +121,7 @@ internal suspend fun WebViewChecks.start(frame: FrameLayout) =
                 for (store in WebViewStore.entries) {
                     measure(store) {
                         val isolated = store == WebViewStore.Isolated
-                        filterVisit(session, Engine.Chromium, isolated, records) { tab, id ->
+                        filterVisit(session, Engine.Chromium, isolated, records, app.filters) { tab, id ->
                             renderFilterPage(frame, session, tab, id, ChromiumPage(tab))
                         }
                     }

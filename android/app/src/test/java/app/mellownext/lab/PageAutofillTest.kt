@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.viewinterop.AndroidView
 import app.mellownext.core.Session
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +51,7 @@ class PageAutofillTest {
             { _, _ -> fail() },
             MobileSites(core.mobileSiteId()),
             accessOwner = owner,
+            filter = openFilter(),
         )
     }
 
@@ -59,7 +61,7 @@ class PageAutofillTest {
         try {
             Session.open(folder.newFolder().path, null).use { core ->
                 val tab = create(core)
-                val engine = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+                val engine = ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
                 tab.driver = engine
                 val activity = window.get()
                 val native = engine.attach(activity) as WebView

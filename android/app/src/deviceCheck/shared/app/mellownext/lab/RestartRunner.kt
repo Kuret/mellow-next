@@ -35,6 +35,7 @@ internal suspend fun checkRestart(
                                 origin,
                                 engine,
                                 app::eraseSites,
+                                filters = app.filters,
                                 onVisit = {
                                     check(it == restartVisits[next++])
                                     step = it

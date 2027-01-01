@@ -173,6 +173,7 @@ private suspend fun exercise(
                 engine,
                 app::eraseSites,
                 record = stores::record,
+                filters = app.filters,
                 onVisit = { step ->
                     check(step.ordinal == report.visit)
                     report = report.copy(step = step)

@@ -20,7 +20,7 @@ class GeckoStartupTest {
     @Test
     fun onlyAReadySessionCanStartTheLatestNavigation() = runBlocking {
         val sent = mutableListOf<String>()
-        val page = GeckoFirstLoad("first") { sent.add(it) }
+        val page = FirstLoad("first") { sent.add(it) }
         val state = mutableStateOf(GeckoProtection.Checking)
         val waiting =
             launch(start = CoroutineStart.UNDISPATCHED) {
@@ -41,7 +41,7 @@ class GeckoStartupTest {
     @Test
     fun stoppingWhileExtensionsStartDoesNotFetchTheStoppedAddress() {
         val sent = mutableListOf<String>()
-        val page = GeckoFirstLoad("first") { sent.add(it) }
+        val page = FirstLoad("first") { sent.add(it) }
         page.stop()
         page.allow()
         assertTrue(sent.isEmpty())

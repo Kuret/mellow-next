@@ -24,7 +24,13 @@ internal suspend fun checkGestures(frame: FrameLayout, progress: (GestureStage) 
         val sites = stores.open()
         val pair =
             try {
-                MobileComparison(row, Engine.Chromium, sites, { stores.retire(it) })
+                MobileComparison(
+                    row,
+                    Engine.Chromium,
+                    sites,
+                    { stores.retire(it) },
+                    filter = { PageFilter(app.filters.connect(origin)) },
+                )
             } catch (e: Throwable) {
                 stores.retire(sites)
                 throw e

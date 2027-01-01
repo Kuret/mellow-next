@@ -136,7 +136,7 @@ internal suspend fun checkFormPrivacy(
     withCheckSession(frame) { session, app ->
         val records = StorageRecords(File(app.noBackupFilesDir, "form-profiles"))
         records.use(app::eraseSites) {
-            checkVisit(session, engine, false, records, Session::formPage) { state, tab, id, initial
+            checkVisit(session, engine, false, records, Session::formPage, app.filters) { state, tab, id, initial
                 ->
                 val driver =
                     when (engine) {

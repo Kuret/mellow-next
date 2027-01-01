@@ -8,6 +8,7 @@ import android.webkit.ServiceWorkerController
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import app.mellownext.core.Session
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -77,8 +78,9 @@ class PageColorsTest {
                     { page, action -> page.document.action(core) },
                     { _, _ -> fail() },
                     sites = MobileSites(core.mobileSiteId()),
+                    filter = openFilter(),
                 )
-            val adapter = ChromiumPage(tab) { _, _ -> ServiceWorkerController.getInstance() }
+            val adapter = ChromiumPage(tab, Dispatchers.Unconfined) { _, _ -> ServiceWorkerController.getInstance() }
             tab.driver = adapter
             try {
                 block(screen, adapter, adapter.attach(screen.get()) as WebView)
