@@ -45,6 +45,15 @@ def key(command, shift=False, value=None):
     checked(*args)
 
 
+def continue_upgrade(home):
+    # The disposable profiles have no personal rules to copy. Choose Continue
+    # and check that the browser records the choice before testing the tabs.
+    answer = home / "ublock-origin-note"
+    assert not answer.exists()
+    checked("wtype", "-k", "Right", "-s", "100", "-k", "Return")
+    wait_for(answer.is_file, 10)
+
+
 def default_engine(gecko, *, webkit=False):
     key("t", value="> default engine")
     steps = ["-k", "Down", "-s", "75"] * (3 if webkit else 2 if gecko else 1)
