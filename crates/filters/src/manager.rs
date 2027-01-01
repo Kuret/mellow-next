@@ -39,6 +39,9 @@ const DOWNLOAD: Duration = Duration::from_secs(300);
 const STATE: &str = "state.json";
 const SETS: &str = "current.json";
 const REFUSED: usize = 16;
+const DAY: i64 = 24 * 3600;
+/// An engine that was not used for this long compiles again when it is.
+const UNUSED: i64 = 30 * DAY;
 
 /// What a test replaces.
 pub(crate) struct Setup {
@@ -192,7 +195,7 @@ impl Manager {
             }),
             store,
         });
-        inner.clean(&inner.lock());
+        inner.prune(&mut inner.lock());
         runtime.spawn(run(inner.clone(), receiver));
         Ok(Arc::new(Self {
             inner,
@@ -550,6 +553,26 @@ impl Inner {
         sets.into_iter().flatten().find(complete).cloned()
     }
 
+    /// One flavour takes 10 to 20 MB, twice. Give up those that no engine
+    /// uses any longer, and sets that this version cannot read.
+    fn prune(&self, shared: &mut Shared) {
+        let now = self.now();
+        let slots = &mut shared.sets.targets;
+        let before = slots.len();
+        slots.retain(|_, slot| now - slot.used < UNUSED);
+        let mut changed = slots.len() != before;
+        for slot in slots.values_mut() {
+            for set in [&mut slot.current, &mut slot.previous] {
+                let old = |set: &mut Set| set.format != mellow_blocking::FORMAT;
+                changed |= set.take_if(old).is_some();
+            }
+        }
+        if changed {
+            let _ = self.store.save(SETS, &shared.sets);
+        }
+        self.clean(shared);
+    }
+
     fn obtain(self: &Arc<Self>, wanted: Use) -> Result<(Set, InUse)> {
         let name = slot(wanted.output, wanted.target);
         let find = || {
@@ -562,6 +585,14 @@ impl Inner {
             };
             if stale {
                 self.send(Command::Compile);
+            }
+            let now = self.now();
+            let sets = &mut shared.sets;
+            if let Some(slot) = sets.targets.get_mut(&name)
+                && (now - slot.used).abs() >= DAY
+            {
+                slot.used = now;
+                let _ = self.store.save(SETS, sets);
             }
             let guard = self.guard(&mut shared, &set);
             Some((set, guard))
@@ -704,6 +735,7 @@ impl Inner {
                 files,
             };
             slot.previous = slot.current.replace(set);
+            slot.used = self.now();
         }
         // Written last. Until then a restart finds the earlier set.
         self.store.save(SETS, &shared.sets)?;

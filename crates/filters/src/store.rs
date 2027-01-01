@@ -274,6 +274,9 @@ pub(crate) struct Slot {
     pub previous: Option<Set>,
     /// Intact files that a helper could not use.
     pub refused: Vec<String>,
+    /// When an engine last asked for this. Unix seconds.
+    #[serde(default)]
+    pub used: i64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -1127,3 +1127,34 @@ async fn two_bad_directives_report_their_own_lines_in_one_update() {
     assert!(blocks(&after, "main9") && blocks(&after, "extra9") && blocks(&after, "fresh9"));
     assert!(!blocks(&after, "changed"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn old_formats_and_unused_engines_give_their_space_back() {
+    let rig = Rig::new().await;
+    let manager = rig.open();
+    let chromium = manager.current(CHROMIUM).unwrap();
+    manager.current(GECKO).unwrap();
+    manager.webkit(WEBKIT, "").unwrap();
+    // Both engines have the same rules here, so they share one file.
+    assert_eq!(rig.names("rules").len(), 3);
+    drop(manager);
+    // An update of the browser brought another compiler.
+    let sets = fs::read_to_string(rig.file("current.json")).unwrap();
+    let older = sets.replace(mellow_blocking::FORMAT, "Mellow-0");
+    assert_ne!(sets, older);
+    fs::write(rig.file("current.json"), older).unwrap();
+    let manager = rig.open();
+    assert_eq!(rig.names("rules"), [""; 0]);
+    let again = manager.current(CHROMIUM).unwrap();
+    assert!(again.path.is_file() && again.generation > chromium.generation);
+    manager.webkit(WEBKIT, "").unwrap();
+    // Chromium stays in use, WebKit does not.
+    for _ in 0..4 {
+        rig.later(10 * DAY);
+        manager.current(CHROMIUM).unwrap();
+    }
+    drop(manager);
+    let manager = rig.open();
+    assert_eq!(rig.names("rules"), [format!("{}.rules", again.sha256)]);
+    assert_eq!(manager.current(CHROMIUM).unwrap(), again);
+}
