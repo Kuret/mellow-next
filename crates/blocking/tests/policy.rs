@@ -123,7 +123,6 @@ fn cosmetic_rules_cannot_send_page_data() {
 }
 
 #[test]
-#[ignore = "WP1 step B"]
 fn site_then_stop_then_owner_then_removeparam_exceptions() {
     let p = policy(
         &[
@@ -259,7 +258,6 @@ fn the_pinned_library_cannot_be_substituted_even_with_valid_json() {
 }
 
 #[test]
-#[ignore = "WP1 step B"]
 fn a_new_overlay_cannot_change_an_existing_document() {
     let c = compile(GECKO, &[list("||ad.test^")]).unwrap();
     let base = Base::open(c.bytes, c.sha256).unwrap();

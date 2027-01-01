@@ -4,6 +4,7 @@ mod conditions;
 mod files;
 mod input;
 mod library;
+mod network;
 pub use conditions::preprocess;
 pub use files::{Base, compile};
 pub use input::inspect;
@@ -180,42 +181,14 @@ pub struct PageScripts {
 
 /// Immutable snapshot retained for the whole document, including redirects and frames.
 pub struct Policy {
-    _private: (),
+    base: Arc<Base>,
+    owner: files::Engines,
+    enabled: bool,
+    exact: BTreeMap<String, bool>,
+    domains: BTreeMap<String, bool>,
 }
 
 impl Policy {
-    /// Attach a bounded, in-memory overlay to the verified base and library.
-    pub fn new(
-        base: Arc<Base>,
-        library: Arc<Library>,
-        overlay: &Overlay,
-    ) -> Result<Arc<Self>, OpenError> {
-        let _ = (base, library, overlay);
-        Err(OpenError::NotImplemented)
-    }
-
-    /// Before Prepare, prove a block, an allow and a cosmetic match in memory.
-    pub fn self_check(&self) -> bool {
-        false
-    }
-
-    /// Use the most specific top-level site rule, falling back to the overlay switch.
-    pub fn active(&self, top: &str) -> bool {
-        let _ = top;
-        true
-    }
-
-    /// Allow disabled sites first. Only the stop engine can refuse a main document.
-    /// For subresources apply the base then owner overrides, then any rewrite
-    /// unless an exception to removeparam matches.
-    pub fn check(&self, query: &Query<'_>) -> Verdict {
-        if query.kind == Kind::Document {
-            Verdict::Stop
-        } else {
-            Verdict::Block
-        }
-    }
-
     /// Only emit safe cosmetic rules and pinned scriptlets allowed by source trust.
     pub fn document(&self, url: &str, top: &str) -> Document {
         let _ = (url, top);
