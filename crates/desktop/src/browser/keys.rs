@@ -735,8 +735,8 @@ impl Browser {
             && !self.importing
             && let Some(evt) = key(&e.keystroke, false)
         {
-            if let Some(scene) = self.linked.as_ref() {
-                scene.independent(evt);
+            if let Some(scene) = self.linked.as_mut() {
+                scene.keyboard(evt);
             } else {
                 self.web(evt);
             }

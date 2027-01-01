@@ -35,13 +35,13 @@ impl Measurement {
         Some(query)
     }
 
-    pub(super) fn accept(&mut self, reply: Reply) -> bool {
+    pub(super) fn accept(&mut self, reply: &Reply) -> bool {
         if self.id != Some(reply.id()) {
             return false;
         }
         self.id = None;
         if let Reply::Viewport { viewport, .. } = reply {
-            self.size = Some(viewport);
+            self.size = Some(*viewport);
         }
         true
     }
@@ -69,9 +69,9 @@ mod tests {
         };
         m = Measurement::new(start + SETTLE);
         let after = m.query(start + SETTLE * 2, &mut r).unwrap();
-        assert!(!m.accept(report(before)));
+        assert!(!m.accept(&report(before)));
         assert!(m.size.is_none());
-        assert!(m.accept(report(after)));
+        assert!(m.accept(&report(after)));
         assert_eq!(m.size, Some(size));
         assert!(m.query(start + RETRY * 3, &mut r).is_none());
     }
@@ -82,7 +82,7 @@ mod tests {
         let mut r = Replay::new(2, 1).unwrap();
         let mut m = Measurement::new(start);
         let first = m.query(start + SETTLE, &mut r).unwrap();
-        assert!(m.accept(Reply::stopped(first.id, Reason::Page)));
+        assert!(m.accept(&Reply::stopped(first.id, Reason::Page)));
         assert!(m.query(start + SETTLE * 2, &mut r).is_none());
         for attempt in 1..=2 {
             assert!(m.query(start + SETTLE + RETRY * attempt, &mut r).is_some());

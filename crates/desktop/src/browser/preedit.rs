@@ -178,7 +178,7 @@ impl Browser {
     pub(super) fn compose_page(&mut self, action: Web, w: &Window, cx: &mut Cx) {
         if let Some(scene) = self.linked.as_mut() {
             scene.char_key = None;
-            scene.independent(action);
+            scene.keyboard(action);
         } else if let Some(page) = self.page_mut() {
             page.char_key = None;
             page.action(action);

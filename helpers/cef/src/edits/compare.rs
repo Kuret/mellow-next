@@ -1,4 +1,4 @@
-//! One typed question from the browser process to the main-frame renderer.
+//! One typed question from the browser process to the renderer of a frame.
 //! No callbacks or properties are installed on the page's window.
 use cef::*;
 use mellow_surface::compare::{Probe, Reason, Reply};
@@ -33,7 +33,7 @@ pub(crate) fn read(message: &ProcessMessage) -> Option<String> {
 
 // The CEF renderer task executes outside on_context_created. Always exit
 // the context on this same thread, including after a JS exception.
-fn evaluate(ctx: &V8Context, query: Probe) -> Option<Reply> {
+fn evaluate(ctx: &V8Context, query: &Probe) -> Option<Reply> {
     if ctx.is_valid() != 1 || ctx.enter() != 1 {
         return None;
     }
@@ -63,11 +63,21 @@ pub(super) fn inspect(frame: &cef::Frame, message: &ProcessMessage) -> bool {
     let Some(query) = read(message).and_then(|json| Probe::parse(&json)) else {
         return false;
     };
-    let result = if web_url(&CefString::from(&frame.url()).to_string()) {
-        frame.v8_context().and_then(|ctx| evaluate(&ctx, query))
+    let url = CefString::from(&frame.url()).to_string();
+    let main = frame.is_main() == 1;
+    // A frame can also hold a document its parent wrote.
+    let result = if web_url(&url) || !main && (url.is_empty() || url.starts_with("about:")) {
+        frame.v8_context().and_then(|ctx| evaluate(&ctx, &query))
     } else {
         None
     };
-    let reply = result.unwrap_or_else(|| Reply::stopped(query.id, Reason::Page));
-    send(frame, ProcessId::BROWSER, &reply.json())
+    // Every frame gets the question. Only the page itself can say that
+    // nobody is there. Another frame that isn't meant says nothing.
+    let reply = match result {
+        Some(reply) => reply,
+        None if main => Reply::stopped(query.id, Reason::Page),
+        None => return true,
+    };
+    send(frame, ProcessId::BROWSER, &reply.json());
+    true
 }

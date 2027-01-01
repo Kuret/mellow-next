@@ -830,9 +830,11 @@ fn webkit_comparison_keeps_the_held_click() -> Result<()> {
             id,
             purpose: Purpose::Release,
             at: Point::from_ratio(30. / 720., 30. / 460.).unwrap(),
+            frame: vec![],
+            reveal: false,
             expected: None,
         }));
-        tab.wait(|e| matches!(e, E::Compared(r) if r.id() == id && r.hit().is_ok()))
+        tab.wait(|e| matches!(e, E::Compared(r) if r.id() == id && r.clone().hit().is_ok()))
     })
 }
 

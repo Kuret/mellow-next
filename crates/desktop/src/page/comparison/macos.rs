@@ -369,7 +369,7 @@ impl NativePane {
 
     pub(super) fn web(&self, action: &Web) {
         match action {
-            Web::Compare(q) => self.inspect(*q),
+            Web::Compare(q) => self.inspect(q.clone()),
             #[cfg(feature = "mac-webkit")]
             Web::Load(url) if !self.embedded() => {
                 if self

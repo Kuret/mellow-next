@@ -1,22 +1,412 @@
+//! Linked panes share the profile and the process of the tabs in a Space.
+//! One pane leads. The others look for the same control and follow.
 use super::*;
 use anyhow::Context;
-use mellow_host::{ComparisonPort, compare::*};
-use std::collections::VecDeque;
+use mellow_host::{ComparisonPort, SiteData, compare::*};
 
-fn chromium(url: &str) -> Result<Tab> {
-    let launch = mellow_host::compare_chromium;
-    // The full-extension check also installs stock CEF in the sandbox
-    // to check profile separation. Pick the requested engine explicitly.
-    #[cfg(all(feature = "extension-tests", any(target_os = "linux", windows)))]
-    let launch = if env::var_os("MELLOW_CEF_UBO").is_some() {
-        mellow_host::compare_chromium_ubo
-    } else {
-        launch
-    };
-    let host = launch(url.into(), Size::new(720, 460))?;
-    assert!(!host.can_inspect());
-    assert!(!host.can_request_capture());
-    Ok(Tab { host, seen: vec![] })
+const SIZE: (f64, f64) = (720., 460.);
+
+/// The panes of one comparison, driven the way the desktop shell does.
+pub(super) struct Group {
+    // Keeps the engines running.
+    _data: SiteData,
+    pub tabs: Vec<Tab>,
+    engines: Vec<&'static str>,
+    ports: Vec<ComparisonPort>,
+    places: Vec<Place>,
+    loads: Vec<usize>,
+    pub replay: Replay,
+    follow: Follow,
+    strokes: Vec<(A, A)>,
+    start: Instant,
+}
+
+fn engines() -> Vec<&'static str> {
+    let mut names = vec!["Chromium", "Gecko"];
+    if cfg!(all(
+        feature = "windows-ladybird",
+        any(windows, target_os = "linux")
+    )) && env::var_os("MELLOW_LADYBIRD_BROWSER").is_some()
+    {
+        names.push("Ladybird");
+    }
+    names
+}
+
+impl Group {
+    pub fn new(url: &str) -> Result<Self> {
+        Self::with(SiteData::default(), url, engines())
+    }
+
+    /// The two engines with fixtures that lay out differently in each.
+    fn pair(url: &str) -> Result<Self> {
+        let mut pair = Self::with(SiteData::default(), url, vec!["Chromium", "Gecko"])?;
+        pair.ready()?;
+        Ok(pair)
+    }
+
+    pub fn with(mut data: SiteData, url: &str, engines: Vec<&'static str>) -> Result<Self> {
+        let mut tabs = Vec::new();
+        for engine in &engines {
+            let host = data.compare(engine, url.into(), Size::new(720, 460))?;
+            assert!(!host.can_inspect() && !host.can_request_capture());
+            host.web(A::Focus(true));
+            tabs.push(Tab { host, seen: vec![] });
+        }
+        let count = tabs.len();
+        Ok(Self {
+            _data: data,
+            tabs,
+            engines,
+            ports: (0..count).map(|_| ComparisonPort::default()).collect(),
+            places: vec![Place::default(); count],
+            loads: vec![0; count],
+            replay: Replay::new(count, 0).unwrap(),
+            follow: Follow::new(count, 0),
+            strokes: Vec::new(),
+            start: Instant::now(),
+        })
+    }
+
+    fn now(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+
+    fn apply(&mut self, commands: Vec<Instruction>) {
+        for Instruction { pane, command } in commands {
+            if let Command::Deliver(Gesture {
+                action: Action::Typed(typed),
+                ..
+            }) = command
+            {
+                let (lead, other) = &self.strokes[typed.ticket as usize];
+                let action = if pane == self.replay.leader() {
+                    lead
+                } else {
+                    other
+                };
+                self.tabs[pane].host.web(action.clone());
+                continue;
+            }
+            self.ports[pane].send(&mut *self.tabs[pane].host, Size::new(720, 460), command);
+        }
+    }
+
+    pub fn pump(&mut self) -> Result<()> {
+        let now = self.now();
+        for i in 0..self.tabs.len() {
+            if let Some(reason) = self.tabs[i].host.error() {
+                bail!("{} stopped: {reason}", self.engines[i]);
+            }
+            for event in self.tabs[i].host.events() {
+                match &event {
+                    E::Compared(reply) => {
+                        if reply.id() == std::num::NonZeroU32::MAX {
+                            self.tabs[i].seen.push(event);
+                            continue;
+                        }
+                        let commands = self.replay.answer(now, i, reply.clone());
+                        self.apply(commands);
+                        continue;
+                    }
+                    E::Address {
+                        url,
+                        share,
+                        same_document,
+                    } => {
+                        self.follow.address(now, i, url, *share, *same_document);
+                        if !same_document {
+                            self.loads[i] += 1;
+                            self.ports[i].reset();
+                            let commands = self.replay.invalidate(i, Reason::Page);
+                            self.apply(commands);
+                        }
+                    }
+                    E::Loading { running, .. } => self.follow.loading(i, *running),
+                    _ => {}
+                }
+                self.tabs[i].seen.push(event);
+            }
+        }
+        for i in 0..self.tabs.len() {
+            self.places[i] = Place {
+                origin: self.follow.origin(i),
+                address: self.follow.place(i),
+                ready: true,
+            };
+            self.replay.place(i, self.places[i]);
+        }
+        for visit in self.follow.tick(now) {
+            self.tabs[visit.pane].host.web(A::Load(visit.url));
+        }
+        let commands = self.replay.tick(now);
+        self.apply(commands);
+        Ok(())
+    }
+
+    #[track_caller]
+    fn until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            self.pump()?;
+            if done(self) {
+                return Ok(());
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(9),
+                "{what} at {}. {}",
+                std::panic::Location::caller(),
+                self.describe()
+            );
+            thread::sleep(Duration::from_millis(4));
+        }
+    }
+
+    fn describe(&self) -> String {
+        let panes = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let titles = tab.seen.iter().filter_map(|e| match e {
+                    E::Title { title, .. } => Some(title.as_str()),
+                    E::Address { url, .. } => Some(url.as_str()),
+                    _ => None,
+                });
+                format!(
+                    "{} {:?}: {}",
+                    self.engines[i],
+                    self.replay.link(i),
+                    titles.collect::<Vec<_>>().join(" | ")
+                )
+            })
+            .collect::<Vec<_>>();
+        format!("{:?}. {}", self.replay.stopped(), panes.join("; "))
+    }
+
+    /// Every pane reports this title once more.
+    #[track_caller]
+    pub fn title(&mut self, value: &str) -> Result<()> {
+        for i in 0..self.tabs.len() {
+            self.title_in(i, value)?;
+        }
+        Ok(())
+    }
+
+    #[track_caller]
+    fn title_in(&mut self, pane: usize, value: &str) -> Result<()> {
+        self.until(&format!("No title {value} in pane {pane}"), |group| {
+            let seen = &mut group.tabs[pane].seen;
+            let found = seen
+                .iter()
+                .position(|e| matches!(e, E::Title { title, .. } if title == value));
+            found.map(|i| seen.drain(..=i)).is_some()
+        })
+    }
+
+    #[track_caller]
+    pub fn same_address(&mut self, url: &str) -> Result<()> {
+        self.until("Different addresses", |group| {
+            (0..group.tabs.len()).all(|i| group.follow.course(i) == Course::Same)
+                && group.follow.joining() == Some(url)
+        })
+    }
+
+    #[track_caller]
+    fn settle(&mut self) -> Result<()> {
+        self.until("Input did not settle", |group| {
+            group.replay.settled() || group.replay.stopped().is_some()
+        })
+    }
+
+    /// A first frame and an answer from every page.
+    #[track_caller]
+    fn ready(&mut self) -> Result<()> {
+        // Several engines start at once, and the machine may be busy.
+        for (i, tab) in self.tabs.iter().enumerate() {
+            let start = Instant::now();
+            while tab.host.take_frame().is_none() {
+                ensure!(
+                    start.elapsed() < Duration::from_secs(15),
+                    "{} shows nothing",
+                    self.engines[i]
+                );
+                thread::sleep(Duration::from_millis(8));
+            }
+        }
+        self.until("No page", |group| group.loads.iter().all(|n| *n > 0))
+    }
+
+    fn input(&mut self, x: f64, y: f64, action: Action) {
+        let at = Point::from_ratio(x, y).unwrap();
+        let commands = self
+            .replay
+            .input(self.now(), self.replay.leader(), Gesture { at, action });
+        self.apply(commands);
+    }
+
+    fn send(&mut self, x: f64, y: f64, action: Action) -> Result<()> {
+        self.input(x, y, action);
+        self.pump()
+    }
+
+    /// A click as a hand makes it, in page pixels.
+    pub fn click(&mut self, x: f64, y: f64) -> Result<()> {
+        self.ready()?;
+        self.tap(x / SIZE.0, y / SIZE.1)
+    }
+
+    fn tap(&mut self, x: f64, y: f64) -> Result<()> {
+        self.follow.acted(self.now());
+        self.send(x, y, Action::Motion)?;
+        self.send(x, y, Action::Press)?;
+        self.rest(40)?;
+        self.send(x, y, Action::Release)
+    }
+
+    fn rest(&mut self, ms: u64) -> Result<()> {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(ms) {
+            self.pump()?;
+            thread::sleep(Duration::from_millis(4));
+        }
+        Ok(())
+    }
+
+    pub fn reload(&mut self) {
+        for tab in &mut self.tabs {
+            tab.seen.clear();
+            tab.host.web(A::Reload { fresh: false });
+        }
+    }
+
+    fn stroke(&mut self, action: A) -> Result<()> {
+        let (code, down) = match &action {
+            A::Key { code, down, .. } => (*code, *down),
+            _ => (0, true),
+        };
+        let typed = Typed {
+            ticket: self.strokes.len() as u32,
+            submits: code == 13 && down,
+            presses: matches!(code, 13 | 32),
+            down,
+            local: false,
+        };
+        self.follow.acted(self.now());
+        self.strokes.push((action.clone(), action));
+        self.send(0., 0., Action::Typed(typed))
+    }
+
+    fn key(&mut self, code: u16, text: &str) -> Result<()> {
+        for down in [true, false] {
+            self.stroke(A::Key {
+                code,
+                modifiers: 0,
+                text: if down { text.into() } else { String::new() },
+                down,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, text: &str) -> Result<()> {
+        for c in text.chars() {
+            let code = if c == ' ' {
+                32
+            } else {
+                c.to_ascii_uppercase() as u16
+            };
+            self.key(code, &c.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn change_leader(&mut self, pane: usize) {
+        let commands = self.replay.stop(0, Reason::Paused);
+        self.apply(commands);
+        assert!(self.replay.resume(pane));
+        self.follow.lead(pane);
+    }
+
+    #[track_caller]
+    fn linked(&self) {
+        let out = (0..self.tabs.len())
+            .filter(|&i| self.replay.link(i) != Link::Linked)
+            .collect::<Vec<_>>();
+        assert!(
+            out.is_empty() && self.replay.stopped().is_none(),
+            "{out:?} {}",
+            self.describe()
+        );
+    }
+
+    fn silent(&self, title: &str) {
+        for (tab, engine) in self.tabs.iter().zip(&self.engines) {
+            assert!(
+                !tab.seen
+                    .iter()
+                    .any(|e| matches!(e, E::Title { title: t, .. } if t == title)),
+                "{engine} reported {title}"
+            );
+        }
+    }
+
+    /// Ask one page directly, without the other panes.
+    fn target(&mut self, pane: usize, x: f64, y: f64, purpose: Purpose) -> Result<Target> {
+        let id = std::num::NonZeroU32::MAX;
+        self.tabs[pane].host.web(A::Compare(Probe {
+            id,
+            at: Point::from_ratio(x, y).unwrap(),
+            purpose,
+            frame: vec![],
+            reveal: false,
+            expected: None,
+        }));
+        let mut found = None;
+        let start = Instant::now();
+        while found.is_none() {
+            self.pump()?;
+            let seen = &mut self.tabs[pane].seen;
+            if let Some(i) = seen
+                .iter()
+                .position(|e| matches!(e, E::Compared(r) if r.id() == id))
+                && let E::Compared(reply) = seen.remove(i)
+            {
+                found = Some(reply);
+            }
+            ensure!(start.elapsed() < Duration::from_secs(3), "No answer");
+            thread::sleep(Duration::from_millis(3));
+        }
+        found
+            .unwrap()
+            .hit()
+            .map(|hit| hit.target)
+            .map_err(|e| anyhow::anyhow!("{purpose:?} in pane {pane}: {e:?}"))
+    }
+
+    fn offsets(&mut self, x: f64, y: f64, purpose: Purpose) -> Result<Vec<i16>> {
+        (0..self.tabs.len())
+            .map(|i| Ok(self.target(i, x, y, purpose)?.offset))
+            .collect()
+    }
+
+    fn wheel(&mut self, dx: i16, dy: i16) -> Result<()> {
+        self.send(0.5, 0.65, Action::Motion)?;
+        self.rest(80)?;
+        self.send(0.5, 0.65, Action::Wheel { dx, dy })?;
+        self.settle()
+    }
+
+    fn scroll(&mut self, dy: i16) -> Result<Vec<i16>> {
+        self.wheel(0, dy)?;
+        self.offsets(0.5, 0.65, Purpose::ScrollY)
+    }
+}
+
+fn close(offsets: &[i16], within: u16) -> bool {
+    offsets
+        .iter()
+        .all(|a| offsets.iter().all(|b| a.abs_diff(*b) < within))
 }
 
 // A resize can be coalesced in the pipe. A quick reversal of zoom can
@@ -45,195 +435,137 @@ pub(super) fn check_viewport_return(open: impl FnOnce(&str) -> Result<Tab>) -> R
     Ok(())
 }
 
+fn linked_tab(engine: &str, url: &str) -> Result<(SiteData, Tab)> {
+    let mut data = SiteData::default();
+    let host = data.compare(engine, url.into(), Size::new(720, 460))?;
+    Ok((data, Tab { host, seen: vec![] }))
+}
+
 #[test]
 #[ignore = "Requires the Chromium helper"]
 fn chromium_viewport_return() -> Result<()> {
-    check_viewport_return(chromium)
+    let mut data = None;
+    check_viewport_return(|url| {
+        let (owner, tab) = linked_tab("Chromium", url)?;
+        data = Some(owner);
+        Ok(tab)
+    })
 }
 
 #[test]
 #[ignore = "Requires Gecko with the Mellow chrome module"]
 fn gecko_viewport_return() -> Result<()> {
-    check_viewport_return(Tab::gecko)
+    let mut data = None;
+    check_viewport_return(|url| {
+        let (owner, tab) = linked_tab("Gecko", url)?;
+        data = Some(owner);
+        Ok(tab)
+    })
 }
 
-struct Pair {
-    tabs: [Tab; 2],
-    ports: [ComparisonPort; 2],
-    replay: Replay,
-    start: Instant,
+/// Reports what it remembers, then remembers it for the next visit.
+pub(super) const REMEMBER: &str = r#"<!doctype html><title>-</title>
+  <style>body{background:#1470d0}</style><script>
+  const cookie = document.cookie.match(/visit=(\d+)/)?.[1] ?? 0;
+  const local = localStorage.visit ?? 0;
+  document.title = `Visit ${cookie} ${local}`;
+  document.cookie = `visit=${+cookie + 1}; Path=/; Max-Age=86400`;
+  localStorage.visit = +local + 1;
+</script>"#;
+
+fn open(data: &mut SiteData, engine: &str, url: &str) -> Result<Tab> {
+    let size = Size::new(720, 460);
+    let host = match engine {
+        "Chromium" => data.chromium(env::var("MELLOW_CEF_OSR")?.into(), url.into(), size, true)?,
+        #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+        "Ladybird" => data.ladybird(
+            env::var("MELLOW_LADYBIRD_BROWSER")?.into(),
+            url.into(),
+            size,
+        )?,
+        _ => data.gecko(env::var("MELLOW_GECKO")?.into(), url.into(), size)?,
+    };
+    Ok(Tab { host, seen: vec![] })
 }
 
-impl Pair {
-    fn new(url: &str) -> Result<Self> {
-        Self::with_samples(url, 0, [[0xd0, 0x70, 0x14, 0xff]; 2])
-    }
-
-    fn with_samples(url: &str, pixel: usize, colors: [[u8; 4]; 2]) -> Result<Self> {
-        let started = Instant::now();
-        let mut tabs = [chromium(url)?, Tab::gecko(url)?];
-        for ((tab, bgra), engine) in tabs.iter_mut().zip(colors).zip(["Chromium", "Gecko"]) {
-            tab.address(url, true).with_context(|| {
-                // Both helpers start before the first wait. Inspect the remaining
-                // surface only on failure, so the paint check still sees it.
-                format!(
-                    "{engine} initial address after {} ms, frame ready {}",
-                    started.elapsed().as_millis(),
-                    tab.host.take_surface().is_some()
-                )
-            })?;
-            tab.paint(|f| f.pixels.get(pixel * 4..pixel * 4 + 4) == Some(bgra.as_slice()))
-                .with_context(|| format!("{engine} initial paint"))?;
-            tab.host.web(A::Focus(true));
-        }
-        Ok(Self {
-            tabs,
-            ports: Default::default(),
-            replay: Replay::new(2, 0).unwrap(),
-            start: Instant::now(),
-        })
-    }
-    fn now(&self) -> u64 {
-        self.start.elapsed().as_millis() as u64
-    }
-
-    fn wait_reply(&mut self, lane: usize, probe: Probe) -> Result<Reply> {
-        let tab = &mut self.tabs[lane];
-        let start = Instant::now();
-        loop {
-            tab.seen.extend(tab.host.events());
-            if let Some(i) = tab
-                .seen
-                .iter()
-                .position(|v| matches!(v,E::Compared(r) if r.id()==probe.id))
-                && let E::Compared(r) = tab.seen.remove(i)
-            {
-                return Ok(r);
-            }
-            if let Some(reason) = tab.host.error() {
-                bail!("pane {lane} stopped: {reason}")
-            };
-            ensure!(
-                start.elapsed() < Duration::from_secs(3),
-                "No reply in pane {lane} for {probe:?}, events {:?}",
-                tab.seen
-            );
-            thread::sleep(Duration::from_millis(2));
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_linked_pane_keeps_cookies_and_storage_through_a_reload() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/remember", site.origin);
+    for engine in engines() {
+        let (_data, mut tab) = linked_tab(engine, &url)?;
+        for visit in 0..4 {
+            tab.title(&format!("Visit {visit} {visit}"))
+                .context(engine)?;
+            tab.host.web(A::Reload { fresh: visit == 2 });
         }
     }
+    Ok(())
+}
 
-    fn perform(&mut self, commands: Vec<Instruction>) -> Result<()> {
-        let mut queue = VecDeque::from(commands);
-        while let Some(Instruction { pane, command }) = queue.pop_front() {
-            self.ports[pane].send(&mut *self.tabs[pane].host, Size::new(720, 460), command);
-            if let Command::Inspect(p) = command {
-                let reply = self.wait_reply(pane, p)?;
-                queue.extend(self.replay.answer(self.now(), pane, reply));
-            }
-        }
-        Ok(())
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_linked_pane_uses_the_same_site_data_as_the_tabs_beside_it() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/remember", site.origin);
+    let home = tempfile::tempdir()?;
+    let store = mellow_sites::Store::reserve(home.path(), mellow_model::Id::new_v4())?;
+    for engine in engines() {
+        let mut data = SiteData::saved(store.clone());
+        let mut tab = open(&mut data, engine, &url)?;
+        tab.title("Visit 0 0")?;
+        let host = data.compare(engine, url.clone(), Size::new(720, 460))?;
+        let mut pane = Tab { host, seen: vec![] };
+        assert!(pane.host.uses_saved_site_data());
+        pane.title("Visit 1 1").context(engine)?;
+        // Closing the comparison leaves the profile and its tabs alone.
+        drop(pane);
+        tab.host.web(A::Reload { fresh: false });
+        tab.title("Visit 2 2").context(engine)?;
+        drop((tab, data));
+        // The next session starts with what the comparison left.
+        let mut data = SiteData::saved(store.clone());
+        let host = data.compare(engine, url.clone(), Size::new(720, 460))?;
+        let mut pane = Tab { host, seen: vec![] };
+        pane.title("Visit 3 3").context(engine)?;
     }
+    store.erase()?;
+    Ok(())
+}
 
-    fn send(&mut self, at: Point, action: Action) -> Result<()> {
-        let commands = self
-            .replay
-            .input(self.now(), self.replay.leader(), Gesture { at, action });
-        self.perform(commands)?;
-        // The shell keeps polling after a release while a pane finishes
-        // applying focus. Do not send another press to make it progress.
-        if action == Action::Release {
-            let start = Instant::now();
-            while !self.replay.settled() && self.replay.stopped().is_none() {
-                ensure!(
-                    start.elapsed() < Duration::from_secs(2),
-                    "Linked input did not settle after the pointer release."
-                );
-                thread::sleep(Duration::from_millis(8));
-                let commands = self.replay.tick(self.now());
-                self.perform(commands)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn apply(&mut self, x: f64, y: f64, action: Action) -> Result<()> {
-        self.send(Point::from_ratio(x, y).unwrap(), action)?;
-        ensure!(
-            self.replay.stopped().is_none(),
-            "Stopped {:?} on {action:?} at {x},{y}",
-            self.replay.stopped()
-        );
-        Ok(())
-    }
-
-    fn title(&mut self, value: &str) -> Result<()> {
-        for tab in &mut self.tabs {
-            tab.title(value)?;
-        }
-        Ok(())
-    }
-
-    fn offsets(&mut self) -> Result<[i16; 2]> {
-        self.offsets_at(0.5, 0.65)
-    }
-
-    fn offsets_at(&mut self, x: f64, y: f64) -> Result<[i16; 2]> {
-        self.positions(x, y, Purpose::ScrollY)
-    }
-
-    fn target(
-        &mut self,
-        pane: usize,
-        at: Point,
-        purpose: Purpose,
-        expected: Option<Target>,
-    ) -> Result<Target> {
-        let probe = Probe {
-            id: std::num::NonZeroU32::MAX,
-            at,
-            purpose,
-            expected,
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_tab_in_the_same_process_never_answers_for_its_controls() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/second", site.origin);
+    for engine in engines() {
+        let mut data = SiteData::default();
+        let mut pane = Tab {
+            host: data.compare(engine, url.clone(), Size::new(720, 460))?,
+            seen: vec![],
         };
-        self.tabs[pane].host.web(A::Compare(probe));
-        self.wait_reply(pane, probe)?
-            .hit()
-            .map(|hit| hit.target)
-            .map_err(|e| anyhow::anyhow!("{purpose:?} in pane {pane}: {e:?}"))
-    }
-
-    fn positions(&mut self, x: f64, y: f64, purpose: Purpose) -> Result<[i16; 2]> {
-        let at = Point::from_ratio(x, y).unwrap();
-        Ok([
-            self.target(0, at, purpose, None)?.offset,
-            self.target(1, at, purpose, None)?.offset,
-        ])
-    }
-
-    fn scroll(&mut self, dy: i16) -> Result<[i16; 2]> {
-        self.wheel(0, dy)?;
-        self.offsets()
-    }
-
-    fn wheel(&mut self, dx: i16, dy: i16) -> Result<()> {
-        self.apply(0.5, 0.65, Action::Motion)?;
-        thread::sleep(Duration::from_millis(80));
-        self.apply(0.5, 0.65, Action::Wheel { dx, dy })?;
-        thread::sleep(Duration::from_millis(420));
-        let actions = self.replay.tick(self.now());
-        ensure!(!actions.is_empty());
-        self.perform(actions)?;
-        ensure!(
-            self.replay.stopped().is_none(),
-            "{:?}",
-            self.replay.stopped()
+        let mut tab = open(&mut data, engine, &url)?;
+        pane.title("Cliffs")?;
+        tab.title("Cliffs")?;
+        let question = Replay::new(2, 0).unwrap().viewport().unwrap();
+        for tab in [&pane, &tab] {
+            tab.host.web(A::Compare(question.clone()));
+        }
+        pane.wait(|e| matches!(e, E::Compared(Reply::Viewport { .. })))?;
+        thread::sleep(Duration::from_millis(250));
+        assert!(
+            !tab.host
+                .events()
+                .iter()
+                .any(|e| matches!(e, E::Compared(_))),
+            "{engine}"
         );
-        Ok(())
+        // The pane gets no developer tools, files or camera, even though
+        // the tab beside it may.
+        assert!(!pane.host.can_inspect() && !pane.host.can_request_capture());
     }
-
-    fn change_leader(&mut self, pane: usize) {
-        assert!(self.replay.stop(0, Reason::Paused).is_empty());
-        assert!(self.replay.resume(pane));
-    }
+    Ok(())
 }
 
 // Use the same positions and page reports as Mellow Checks on Android.
@@ -242,70 +574,31 @@ impl Pair {
 async fn mobile_linked_input() -> Result<()> {
     let site = mellow_probe::Probe::start().await?;
     let (_, url) = site.linked();
-    let mut pair = Pair::with_samples(
-        &url,
-        46 * 720 + 180,
-        [[0x4d, 0x55, 0x23, 0xff], [0x8a, 0x46, 0x63, 0xff]],
-    )?;
+    let mut pair = Group::pair(&url)?;
     pair.title("Linked 0 top")?;
-    for (leader, taps, before, swipe_y, dy, after) in [
-        (0, 1, "top", 0.92, 600, "bottom"),
-        (1, 2, "bottom", 0.47, -600, "top"),
-    ] {
+    for (leader, taps, before, dy, after) in
+        [(0, 1, "top", 600, "bottom"), (1, 2, "bottom", -600, "top")]
+    {
         pair.change_leader(leader);
-        pair.apply(0.25, 0.2, Action::Press)?;
-        pair.apply(0.25, 0.2, Action::Release)?;
+        pair.tap(0.25, 0.2)?;
         pair.title(&format!("Linked {taps} {before}"))?;
-        let at = Point::from_ratio(0.5, swipe_y).unwrap();
-        ensure!(
-            pair.target(0, at, Purpose::Hover, None)?.node
-                != pair.target(1, at, Purpose::Hover, None)?.node,
-            "Expected the panes to hit different rows with the list at the {before} (y={swipe_y})"
-        );
-        // A genuine swipe compares lists. A tap still needs the exact row.
-        let start = pair.target(leader, at, Purpose::PanY, None)?;
-        let other = pair.target(1 - leader, at, Purpose::PanY, Some(start))?;
-        assert_eq!(start.matches(other), Ok(()));
-        assert_eq!(start.offset, other.offset);
-        assert_eq!(
-            start.node,
-            pair.target(leader, at, Purpose::ScrollY, None)?.node
-        );
         pair.scroll(dy)?;
         pair.title(&format!("Linked {taps} {after}"))?;
-        pair.send(Point::from_ratio(0.75, 0.2).unwrap(), Action::Press)?;
-        assert_eq!(
-            pair.replay.stopped(),
-            Some(Stopped {
-                pane: leader,
-                reason: Reason::Sensitive
-            })
-        );
+        pair.linked();
     }
-    for leader in 0..2 {
-        pair.change_leader(leader);
-        pair.send(Point::from_ratio(0.25, 0.2).unwrap(), Action::Press)?;
-        assert_eq!(
-            pair.replay.stopped(),
-            Some(Stopped {
-                pane: 1 - leader,
-                reason: Reason::Control
-            })
-        );
-    }
+    // The button is now pressed in one pane only. A click leads to the same
+    // state in both, so the pane that is there already gets none.
     pair.change_leader(0);
-    let at = Point::from_ratio(0.75, 0.2).unwrap();
-    let requests = pair.replay.sample_text(pair.now(), 0, at);
-    pair.perform(requests)?;
-    assert!(pair.replay.stopped().is_none());
-    pair.title("Sample inserted")?;
-    thread::sleep(Duration::from_millis(180));
-    for tab in &mut pair.tabs {
-        tab.seen.extend(tab.host.events());
-        assert!(!tab.seen.iter().any(|e| {
-            matches!(e, E::Title { title, .. } if title == "Field touched" || title == "Button touched" || title == "Wrong sample")
-        }));
-    }
+    pair.tap(0.25, 0.2)?;
+    pair.title_in(0, "Button touched")?;
+    pair.settle()?;
+    pair.linked();
+    assert!(
+        !pair.tabs[1]
+            .seen
+            .iter()
+            .any(|e| matches!(e, E::Title { title, .. } if title == "Button touched"))
+    );
     Ok(())
 }
 
@@ -314,7 +607,7 @@ async fn mobile_linked_input() -> Result<()> {
 fn mirrored_actions() -> Result<()> {
     let site = Site::new(String::new())?;
     let url = format!("{}/compare", site.origin);
-    let mut pair = Pair::new(&url)?;
+    let mut pair = Group::pair(&url)?;
     for (i, x) in [0.19, 0.63].into_iter().enumerate() {
         if i > 0 {
             pair.change_leader(i);
@@ -322,154 +615,229 @@ fn mirrored_actions() -> Result<()> {
                 tab.host.web(A::Zoom(125));
             }
             pair.title("Resized")?;
-            thread::sleep(Duration::from_millis(150));
+            pair.rest(150)?;
         }
-        pair.apply(x, 0.15, Action::Motion)?;
+        pair.send(x, 0.15, Action::Motion)?;
         pair.title("Hovered")?;
-        pair.apply(x, 0.15, Action::Press)?;
-        pair.apply(x, 0.15, Action::Release)?;
+        pair.tap(x, 0.15)?;
         pair.title(&format!("Clicked {}", i + 1))?;
-        for tab in &mut pair.tabs {
-            tab.address(&format!("{url}#ship{}", i + 1), true)?;
+        pair.same_address(&format!("{url}#ship{}", i + 1))?;
+        pair.send(0.2, 0.36, Action::Press)?;
+        pair.rest(60)?;
+        for step in 1..=5 {
+            pair.send(0.2 + 0.11 * f64::from(step), 0.36, Action::Motion)?;
+            pair.rest(20)?;
         }
-        pair.apply(0.2, 0.36, Action::Press)?;
-        pair.apply(0.75, 0.36, Action::Motion)?;
-        pair.apply(0.75, 0.36, Action::Release)?;
+        pair.send(0.75, 0.36, Action::Release)?;
         pair.title(&format!("Dragged {}", i + 1))?;
-        let [a, b] = pair.scroll(240)?;
-        ensure!(a > 0 && b > 0 && a.abs_diff(b) < 120, "Down {a} {b}");
+        let down = pair.scroll(240)?;
+        ensure!(down.iter().all(|v| *v > 0) && close(&down, 120), "{down:?}");
         pair.title("Nested")?;
-        let [c, d] = pair.scroll(-500)?;
-        ensure!(c < a && d < b && c.abs_diff(d) < 120, "Up {c} {d}");
+        let up = pair.scroll(-500)?;
+        ensure!(up[0] < down[0] && close(&up, 120), "{up:?}");
+        pair.linked();
     }
     Ok(())
 }
 
 #[test]
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
-fn comparison_checks_buttons_inside_a_privacy_dialog() -> Result<()> {
+fn a_button_with_another_meaning_never_gets_the_click() -> Result<()> {
     let site = Site::new(String::new())?;
     let url = format!("{}/privacy", site.origin);
-    let mut pair = Pair::new(&url)?;
+    let mut pair = Group::pair(&url)?;
     pair.title("Privacy")?;
-    // The projected point on the other page hits empty dialog space.
-    // Both the hovered and the pressed button have to be found again.
     for (leader, x) in [(0, 0.22), (1, 0.72)] {
         pair.change_leader(leader);
-        pair.apply(x, 0.7, Action::Motion)?;
+        pair.send(x, 0.7, Action::Motion)?;
         if leader == 0 {
             pair.title("Options")?;
         }
-        pair.apply(x, 0.7, Action::Press)?;
-        pair.apply(x, 0.7, Action::Release)?;
+        pair.tap(x, 0.7)?;
         pair.title(&format!("Choice {}", leader + 1))?;
     }
-    // The same id now has opposite meanings. No third click may run.
-    pair.send(Point::from_ratio(0.72, 0.7).unwrap(), Action::Press)?;
-    ensure!(
-        pair.replay
-            .stopped()
-            .is_some_and(|s| matches!(s.reason, Reason::Control | Reason::Focus))
-    );
-    for (pane, marker) in pair.tabs.iter_mut().zip(["two", "one"]) {
-        pane.host.web(A::Load(url.clone()));
-        pane.title(&format!("choice={marker} 2"))?;
-    }
+    // The same id now says Allow in one pane and Reject in the other.
+    pair.tap(0.72, 0.7)?;
+    pair.title_in(1, "Choice 3")?;
+    pair.rest(1200)?;
+    assert_ne!(pair.replay.link(0), Link::Linked);
+    assert!(pair.replay.mismatch_point().is_some());
+    pair.silent("Choice 3");
     Ok(())
 }
 
 #[test]
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
-fn comparison_hover_tracks_wrapped_content() -> Result<()> {
+fn comparison_hover_and_clicks_track_wrapped_content() -> Result<()> {
     let site = Site::new(String::new())?;
-    let mut pair = Pair::new(&format!("{}/wrapping", site.origin))?;
+    let mut pair = Group::pair(&format!("{}/wrapping", site.origin))?;
     // The opening paragraph is one line in Chromium and two in Gecko.
     // The same coordinates land on an adjacent paragraph in the other pane.
-    pair.apply(0.1, 70.0 / 460.0, Action::Motion)?;
+    pair.send(0.1, 70.0 / 460.0, Action::Motion)?;
     pair.title("East shore")?;
     // The link fits on one line in Chromium. The equivalent point in
     // Gecko's bounding box lands on the text to the left of the first line.
-    let link = Point::from_ratio(180.0 / 720.0, 219.0 / 460.0).unwrap();
-    pair.send(link, Action::Motion)?;
-    pair.tabs[0].title("Trail 1")?;
-    pair.tabs[1].title("Trail 2")?;
-    pair.change_leader(1);
-    pair.apply(0.1, 98.0 / 460.0, Action::Motion)?;
-    pair.title("East shore")?;
-    pair.change_leader(0);
-    pair.send(link, Action::Press)?;
-    assert_eq!(
-        pair.replay.stopped(),
-        Some(Stopped {
-            pane: 1,
-            reason: Reason::Layout
-        })
-    );
+    let link = (180.0 / 720.0, 219.0 / 460.0);
+    pair.send(link.0, link.1, Action::Motion)?;
+    pair.title_in(0, "Trail 1")?;
+    pair.title_in(1, "Trail 2")?;
+    pair.send(link.0, link.1, Action::Press)?;
+    pair.title("Pressed")?;
+    pair.send(link.0, link.1, Action::Release)?;
+    pair.settle()?;
+    pair.linked();
     Ok(())
 }
 
 #[test]
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
-fn unsafe_or_mismatched_target_stops_both_panes() -> Result<()> {
+fn a_private_control_stops_every_pane_before_the_click() -> Result<()> {
     let site = Site::new(String::new())?;
-    let mut pair = Pair::new(&format!("{}/compare", site.origin))?;
-    for p in 0..2 {
-        for (x, why) in [
-            (0.23, Reason::Sensitive),
-            (0.52, Reason::Control),
-            (0.84, Reason::Sensitive),
-        ] {
-            pair.change_leader(p);
-            pair.send(Point::from_ratio(x, 0.9).unwrap(), Action::Press)?;
-            let expected = Stopped {
-                pane: if why == Reason::Control { 1 - p } else { p },
-                reason: why,
-            };
-            assert_eq!(pair.replay.stopped(), Some(expected), "{x} {p}");
-            pair.send(Point::from_ratio(x, 0.9).unwrap(), Action::Release)?;
-        }
-    }
-    thread::sleep(Duration::from_millis(150));
-    for tab in &mut pair.tabs {
-        tab.seen.extend(tab.host.events());
-        assert!(!tab.seen.iter().any(|e|matches!(e,E::Title{title,..} if matches!(title.as_str(),"Wrong control"|"Submitted"))));
-    }
-    Ok(())
-}
-#[test]
-#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
-fn comparison_checks_live_toggle_state_before_dispatching_a_press() -> Result<()> {
-    let site = Site::new(String::new())?;
-    let mut pair = Pair::new(&format!("{}/compare#states", site.origin))?;
+    let mut pair = Group::pair(&format!("{}/login", site.origin))?;
     for leader in 0..2 {
-        // A checkbox, an expander and a button inside a disabled fieldset
-        // all have the same IDs and labels in the two panes.
-        for x in [0.23, 0.52, 0.84] {
+        // The password itself, then the button that would send it.
+        for y in [0.35, 0.55] {
             pair.change_leader(leader);
-            let at = Point::from_ratio(x, 0.9).unwrap();
-            pair.send(at, Action::Press)?;
+            pair.tap(0.2, y)?;
+            pair.until("Not stopped", |pair| pair.replay.stopped().is_some())?;
             assert_eq!(
                 pair.replay.stopped(),
                 Some(Stopped {
-                    pane: 1 - leader,
-                    reason: Reason::Control,
+                    pane: leader,
+                    reason: Reason::Sensitive
                 }),
-                "x={x} leader={leader}"
+                "{y}"
             );
-            pair.send(at, Action::Release)?;
         }
     }
-    pair.change_leader(0);
-    pair.apply(0.2, 0.15, Action::Press)?;
-    pair.apply(0.2, 0.15, Action::Release)?;
-    pair.title("Clicked 1")?;
-    for tab in &pair.tabs {
+    pair.rest(150)?;
+    pair.silent("Submitted");
+    pair.silent("Secret focused");
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
+fn what_is_typed_in_a_private_field_stays_in_one_pane() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut pair = Group::pair(&format!("{}/login", site.origin))?;
+    pair.tap(0.2, 0.15)?;
+    pair.write("rick")?;
+    pair.title("User rick")?;
+    // Tab reaches the password in the leading pane.
+    pair.key(9, "")?;
+    pair.write("hunter")?;
+    pair.title_in(0, "Secret 6")?;
+    assert!(pair.replay.kept_private());
+    // Enter would send the form.
+    pair.key(13, "\r")?;
+    pair.until("Not stopped", |pair| pair.replay.stopped().is_some())?;
+    pair.rest(200)?;
+    pair.silent("Submitted");
+    for length in 1..=6 {
         assert!(
-            !tab.seen
-                .iter()
-                .any(|e| { matches!(e, E::Title { title, .. } if title == "Wrong control") })
+            !pair.tabs[1].seen.iter().any(
+                |e| matches!(e, E::Title { title, .. } if *title == format!("Secret {length}"))
+            )
         );
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn typing_and_enter_search_in_every_pane() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut group = Group::new(&format!("{}/find", site.origin))?;
+    group.ready()?;
+    group.tap(0.25, 0.1)?;
+    group.write("lake trail")?;
+    group.title("Query lake trail")?;
+    // A paste is one piece of text.
+    group.stroke(A::Paste(" 42".into()))?;
+    group.title("Query lake trail 42")?;
+    group.key(13, "\r")?;
+    group.title("Results lake trail 42")?;
+    group.same_address(&format!("{}/find?q=lake+trail+42", site.origin))?;
+    group.linked();
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn other_fields_follow_too() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut group = Group::new(&format!("{}/find", site.origin))?;
+    group.ready()?;
+    // A text area, an editable element and a checkbox.
+    group.tap(0.25, 0.3)?;
+    group.write("note")?;
+    group.title("Note note")?;
+    group.tap(0.25, 0.5)?;
+    group.write("rich")?;
+    group.title("Rich rich")?;
+    group.tap(0.25, 0.65)?;
+    group.title("Checked true")?;
+    // Turned off by hand in one pane. The next click only changes the other.
+    group.change_leader(1);
+    group.tap(0.25, 0.65)?;
+    group.title("Checked false")?;
+    group.linked();
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_choice_in_a_list_follows_by_its_text() -> Result<()> {
+    let site = Site::new(String::new())?;
+    for leader in 0..2 {
+        let mut pair = Group::pair(&format!("{}/select", site.origin))?;
+        pair.change_leader(leader);
+        pair.tap(0.1, 0.05)?;
+        pair.rest(300)?;
+        pair.key(40, "")?;
+        pair.key(40, "")?;
+        pair.key(13, "\r")?;
+        pair.title("Chosen Razorbill")?;
+        // The list is closed again, so this click is an ordinary one.
+        pair.rest(250)?;
+        pair.tap(0.12, 0.62)?;
+        pair.write("x")?;
+        pair.title("Typed x")?;
+        pair.linked();
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_pane_that_missed_a_link_goes_to_the_same_page_and_rejoins() -> Result<()> {
+    let site = Site::new(String::new())?;
+    for leader in 0..2 {
+        let mut pair = Group::pair(&format!("{}/stray", site.origin))?;
+        pair.title("Start")?;
+        pair.change_leader(leader);
+        // Only the leading engine has this link.
+        pair.tap(0.2, 0.15)?;
+        pair.title("Cliffs")?;
+        pair.same_address(&format!("{}/second", site.origin))?;
+        assert_eq!(pair.replay.link(1 - leader), Link::Linked);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_form_result_is_never_requested_again_elsewhere() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut pair = Group::pair(&format!("{}/stray", site.origin))?;
+    pair.title("Start")?;
+    pair.tap(0.2, 0.45)?;
+    pair.title_in(0, "Private form")?;
+    pair.rest(2500)?;
+    assert_eq!(pair.follow.course(1), Course::Elsewhere);
+    assert_eq!(pair.loads, [2, 1]);
+    pair.silent("Not found");
     Ok(())
 }
 
@@ -477,28 +845,20 @@ fn comparison_checks_live_toggle_state_before_dispatching_a_press() -> Result<()
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
 fn comparison_follows_the_visible_row_across_different_list_layouts() -> Result<()> {
     let site = Site::new(String::new())?;
-    let mut pair = Pair::new(&format!("{}/compare#berths", site.origin))?;
+    let mut pair = Group::pair(&format!("{}/compare#berths", site.origin))?;
     for (leader, expected) in [(0, 16384_u16), (1, 49151)] {
         pair.change_leader(leader);
-        let [a, b] = pair.scroll(120)?;
+        let at = pair.scroll(120)?;
         ensure!(
-            a.abs_diff(b) > 4000,
-            "Unexpected proportional scroll {a} {b}"
+            at[0].abs_diff(at[1]) > 4000,
+            "Unexpected proportional scroll {at:?}"
         );
         pair.title(&format!("Wheel {}", leader + 1))?;
         for i in [0, 1] {
-            let probe = Probe {
-                id: std::num::NonZeroU32::MAX,
-                purpose: Purpose::AlignY,
-                at: Point::from_ratio(0.5, 0.65).unwrap(),
-                expected: None,
-            };
-            pair.tabs[i].host.web(A::Compare(probe));
-            let hit = pair
-                .wait_reply(i, probe)?
-                .hit()
-                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-            let anchor = hit.target.anchor.context("No visible row")?;
+            let anchor = pair
+                .target(i, 0.5, 0.65, Purpose::AlignY)?
+                .anchor
+                .context("No visible row")?;
             ensure!(anchor.item.abs_diff(expected) < 1100, "Pane {i} {anchor:?}");
         }
     }
@@ -509,8 +869,7 @@ fn comparison_follows_the_visible_row_across_different_list_layouts() -> Result<
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
 fn comparison_keeps_the_visible_row_when_the_lead_returns_at_another_zoom() -> Result<()> {
     let site = Site::new(String::new())?;
-    let mut pair = Pair::new(&format!("{}/compare#berths", site.origin))?;
-    let at = Point::from_ratio(0.5, 0.65).unwrap();
+    let mut pair = Group::pair(&format!("{}/compare#berths", site.origin))?;
     let mut zoom = 100;
     // Each engine scrolls to its own part of the row. Every handover must
     // replace the position left by the other leader, at both zoom levels.
@@ -520,16 +879,13 @@ fn comparison_keeps_the_visible_row_when_the_lead_returns_at_another_zoom() -> R
     {
         let step = format!("step {i}, pane {leader} leading at {percent}%");
         if percent != zoom {
-            // As in the shell, zooming drops the pending scroll recheck.
-            let lead = pair.replay.leader();
-            assert!(pair.replay.invalidate(lead, Reason::Layout).is_empty());
-            assert!(pair.replay.settled(), "{step}");
-            for (tab, port) in pair.tabs.iter_mut().zip(&mut pair.ports) {
-                port.reset();
-                tab.host.web(A::Zoom(percent));
+            for pane in 0..2 {
+                assert!(pair.replay.invalidate(pane, Reason::Layout).is_empty());
+                pair.ports[pane].reset();
+                pair.tabs[pane].host.web(A::Zoom(percent));
             }
             pair.title("Resized")?;
-            thread::sleep(Duration::from_millis(150));
+            pair.rest(150)?;
             zoom = percent;
         }
         pair.change_leader(leader);
@@ -538,22 +894,15 @@ fn comparison_keeps_the_visible_row_when_the_lead_returns_at_another_zoom() -> R
         let expected = [16384_u16, 49151][leader];
         for pane in [0, 1] {
             let anchor = pair
-                .target(pane, at, Purpose::AlignY, None)?
+                .target(pane, 0.5, 0.65, Purpose::AlignY)?
                 .anchor
                 .with_context(|| format!("No visible row in pane {pane}, {step}"))?;
             ensure!(
                 anchor.item.abs_diff(expected) < 1100,
                 "Pane {pane}, {step}: {anchor:?}"
             );
-            let extra = format!("Wheel {}", i + 2);
-            ensure!(
-                !pair.tabs[pane]
-                    .seen
-                    .iter()
-                    .any(|e| matches!(e, E::Title { title, .. } if *title == extra)),
-                "Pane {pane} got a second wheel, {step}"
-            );
         }
+        pair.silent(&format!("Wheel {}", i + 2));
     }
     Ok(())
 }
@@ -563,12 +912,12 @@ fn comparison_keeps_the_visible_row_when_the_lead_returns_at_another_zoom() -> R
 fn comparison_keeps_scrolling_the_page_when_a_list_moves_under_the_pointer() -> Result<()> {
     let site = Site::new(String::new())?;
     for (leader, expected) in [(0, 6553), (1, 10158)] {
-        let mut pair = Pair::new(&format!("{}/scroll-chain", site.origin))?;
+        let mut pair = Group::pair(&format!("{}/scroll-chain", site.origin))?;
         pair.change_leader(leader);
         let list = pair.scroll(120)?;
         pair.title("Page 1")?;
         ensure!(list == [0, 0], "Scrolled the list: {list:?}");
-        let page = pair.offsets_at(0.06, 0.65)?;
+        let page = pair.offsets(0.06, 0.65, Purpose::ScrollY)?;
         ensure!(
             page.iter().all(|v| v.abs_diff(expected) < 70),
             "Page positions {page:?}"
@@ -582,16 +931,13 @@ fn comparison_keeps_scrolling_the_page_when_a_list_moves_under_the_pointer() -> 
 fn comparison_tracks_a_wheel_chained_past_the_end_of_a_list() -> Result<()> {
     let site = Site::new(String::new())?;
     for leader in [0, 1] {
-        let mut pair = Pair::new(&format!("{}/scroll-chain#edge", site.origin))?;
+        let mut pair = Group::pair(&format!("{}/scroll-chain#edge", site.origin))?;
         pair.change_leader(leader);
-        ensure!(pair.offsets()? == [32767, 32767]);
+        ensure!(pair.offsets(0.5, 0.65, Purpose::ScrollY)? == [32767, 32767]);
         pair.scroll(120)?;
         pair.title("List 1")?;
-        let [a, b] = pair.offsets_at(0.06, 0.65)?;
-        ensure!(
-            a > 0 && b > 0 && a.abs_diff(b) < 70,
-            "Page positions {a} {b}"
-        );
+        let page = pair.offsets(0.06, 0.65, Purpose::ScrollY)?;
+        ensure!(page[0] > 0 && close(&page, 70), "Page positions {page:?}");
     }
     Ok(())
 }
@@ -601,16 +947,13 @@ fn comparison_tracks_a_wheel_chained_past_the_end_of_a_list() -> Result<()> {
 fn comparison_tracks_a_wheel_chained_past_the_end_of_a_row() -> Result<()> {
     let site = Site::new(String::new())?;
     for leader in [0, 1] {
-        let mut pair = Pair::new(&format!("{}/scroll-chain#across", site.origin))?;
+        let mut pair = Group::pair(&format!("{}/scroll-chain#across", site.origin))?;
         pair.change_leader(leader);
-        ensure!(pair.positions(0.5, 0.65, Purpose::ScrollX)? == [32767, 32767]);
+        ensure!(pair.offsets(0.5, 0.65, Purpose::ScrollX)? == [32767, 32767]);
         pair.wheel(120, 0)?;
         pair.title("List 1")?;
-        let [a, b] = pair.positions(0.5, 0.16, Purpose::ScrollX)?;
-        ensure!(
-            a > 0 && b > 0 && a.abs_diff(b) < 70,
-            "Page positions {a} {b}"
-        );
+        let page = pair.offsets(0.5, 0.16, Purpose::ScrollX)?;
+        ensure!(page[0] > 0 && close(&page, 70), "Page positions {page:?}");
     }
     Ok(())
 }
@@ -619,28 +962,35 @@ fn comparison_tracks_a_wheel_chained_past_the_end_of_a_row() -> Result<()> {
 #[ignore = "Requires Chromium and the Gecko build with the Mellow chrome module"]
 fn comparison_keeps_a_late_scroll_in_sync_without_a_second_wheel() -> Result<()> {
     let site = Site::new(String::new())?;
-    let mut pair = Pair::new(&format!("{}/compare#coast", site.origin))?;
+    let mut pair = Group::pair(&format!("{}/compare#coast", site.origin))?;
     pair.change_leader(1);
-    pair.apply(0.5, 0.65, Action::Motion)?;
-    thread::sleep(Duration::from_millis(80));
-    pair.apply(0.5, 0.65, Action::Wheel { dx: 0, dy: 80 })?;
-    let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(740) {
-        let actions = pair.replay.tick(pair.now());
-        pair.perform(actions)?;
-        thread::sleep(Duration::from_millis(8));
-    }
+    pair.wheel(0, 80)?;
+    let at = pair.offsets(0.5, 0.65, Purpose::ScrollY)?;
     ensure!(
-        pair.replay.stopped().is_none(),
-        "{:?}",
-        pair.replay.stopped()
-    );
-    let [a, b] = pair.offsets()?;
-    ensure!(
-        b.abs_diff(13107) < 70 && a.abs_diff(b) < 70,
-        "Final offsets {a} {b}"
+        at[1].abs_diff(13107) < 70 && close(&at, 70),
+        "Final offsets {at:?}"
     );
     pair.title("Wheel 1")?;
+    pair.silent("Wheel 2");
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Chromium and Gecko"]
+fn a_pane_that_rejoins_lines_up_with_the_page() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut pair = Group::pair(&format!("{}/scroll-chain", site.origin))?;
+    // Only the leading pane scrolled while the other was away.
+    pair.tabs[0].host.send(Input::Motion(40., 300.));
+    pair.tabs[0].host.send(Input::Scroll(0., 160.));
+    pair.rest(500)?;
+    let before = pair.offsets(0.06, 0.65, Purpose::ScrollY)?;
+    ensure!(!close(&before, 70), "{before:?}");
+    let commands = pair.replay.realign(pair.now(), 1);
+    pair.apply(commands);
+    pair.settle()?;
+    let after = pair.offsets(0.06, 0.65, Purpose::ScrollY)?;
+    ensure!(close(&after, 70), "{after:?}");
     Ok(())
 }
 
@@ -648,7 +998,7 @@ fn comparison_keeps_a_late_scroll_in_sync_without_a_second_wheel() -> Result<()>
 #[ignore = "Requires Chromium and Gecko"]
 fn comparison_checks_the_control_under_the_pointer_next_to_a_scrollbar() -> Result<()> {
     let site = Site::new(String::new())?;
-    let mut pair = Pair::new(&format!("{}/gutter", site.origin))?;
+    let mut pair = Group::pair(&format!("{}/gutter", site.origin))?;
     let mut clicks = 0;
     for percent in [100, 125] {
         if percent != 100 {
@@ -656,35 +1006,24 @@ fn comparison_checks_the_control_under_the_pointer_next_to_a_scrollbar() -> Resu
                 tab.host.web(A::Zoom(percent));
             }
             pair.title("Resized")?;
-            thread::sleep(Duration::from_millis(150));
+            pair.rest(150)?;
         }
         for lane in 0..2 {
-            for (x, y) in [(0.825, 0.32), (0.32, 0.825)] {
-                pair.change_leader(lane);
-                pair.send(Point::from_ratio(x, y).unwrap(), Action::Press)?;
-                assert_eq!(
-                    pair.replay.stopped(),
-                    Some(Stopped {
-                        pane: lane,
-                        reason: Reason::Sensitive
-                    }),
-                    "pane {lane} at {percent}% over {x},{y}"
-                );
-            }
             pair.change_leader(lane);
-            pair.apply(0.78, 0.32, Action::Press)?;
-            pair.apply(0.78, 0.32, Action::Release)?;
+            pair.tap(0.78, 0.32)?;
             clicks += 1;
             pair.title(&format!("Clicked {clicks}"))?;
         }
     }
+    pair.linked();
     Ok(())
 }
+
 #[test]
 #[ignore = "Requires Chromium and Gecko"]
 fn comparison_reads_each_css_viewport_at_the_active_zoom() -> Result<()> {
     let site = Site::new(String::new())?;
-    let mut pair = Pair::new(&format!("{}/gutter", site.origin))?;
+    let mut pair = Group::pair(&format!("{}/gutter", site.origin))?;
     for (percent, width, height) in [(100, 720, 460), (125, 576, 368), (100, 720, 460)] {
         for lane in 0..2 {
             let tab = &mut pair.tabs[lane];
@@ -692,24 +1031,30 @@ fn comparison_reads_each_css_viewport_at_the_active_zoom() -> Result<()> {
             let started = Instant::now();
             loop {
                 let question = pair.replay.viewport().unwrap();
-                pair.tabs[lane].host.web(A::Compare(question));
-                let reply = pair.wait_reply(lane, question)?;
-                if matches!(reply, Reply::Viewport { viewport, .. }
-                    if viewport.width.get() == width && viewport.height.get() == height)
-                {
+                let tab = &mut pair.tabs[lane];
+                tab.host.web(A::Compare(question.clone()));
+                let size = std::cell::Cell::new(None);
+                tab.wait(|e| {
+                    let E::Compared(Reply::Viewport { id, viewport }) = e else {
+                        return false;
+                    };
+                    size.set(Some((viewport.width.get(), viewport.height.get())));
+                    *id == question.id
+                })?;
+                if size.get() == Some((width, height)) {
                     break;
                 }
                 ensure!(
                     started.elapsed() < Duration::from_secs(2),
-                    "{lane} at {percent}% reported {reply:?}"
+                    "{lane} at {percent}% reported {size:?}"
                 );
                 thread::sleep(Duration::from_millis(20));
             }
         }
-        pair.apply(0.78, 0.32, Action::Motion)?;
     }
     Ok(())
 }
+
 #[test]
 #[ignore = "Requires Gecko"]
 fn gecko_reports_whole_css_pixels_for_a_fractional_pane() -> Result<()> {
@@ -722,52 +1067,43 @@ fn gecko_reports_whole_css_pixels_for_a_fractional_pane() -> Result<()> {
     tab.title("Resized")?;
     thread::sleep(Duration::from_millis(100));
     let query = Replay::new(2, 0).unwrap().viewport().unwrap();
-    tab.host.web(A::Compare(query));
+    tab.host.web(A::Compare(query.clone()));
     tab.wait(|e| {
         matches!(e, E::Compared(Reply::Viewport { id, viewport })
         if *id == query.id && viewport.width.get() == 278 && viewport.height.get() == 576)
     })
 }
+
 #[test]
 #[ignore = "Requires Chromium and Gecko"]
-fn comparison_checks_both_fields_before_inserting_a_sample() -> Result<()> {
+fn a_sample_only_goes_into_an_empty_ordinary_field() -> Result<()> {
     let a = Site::new(String::new())?;
-    let mut pair = Pair::new(&format!("{}/sample", a.origin))?;
-    let submit = |pair: &mut Pair, x, y| {
+    let mut pair = Group::pair(&format!("{}/sample", a.origin))?;
+    pair.title("Search")?;
+    let submit = |pair: &mut Group, x, y| -> Result<()> {
         let at = Point::from_ratio(x, y).unwrap();
-        let requests = pair
+        let commands = pair
             .replay
             .sample_text(pair.now(), pair.replay.leader(), at);
-        pair.perform(requests)
+        pair.apply(commands);
+        pair.settle()
     };
-    pair.title("Search")?;
-    // One populated field, then a password field. In both cases not
-    // even a beforeinput event should reach the first, empty control.
-    for (x, expected) in [(0.23, 1), (0.73, 0)] {
-        pair.change_leader(0);
-        submit(&mut pair, x, 0.78)?;
-        assert_eq!(
-            pair.replay.stopped(),
-            Some(Stopped {
-                pane: expected,
-                reason: Reason::Sensitive
-            })
-        );
-    }
     for (leader, x, y, title) in [(0, 0.23, 0.18, "Sample 1 1"), (1, 0.54, 0.48, "Sample 2 2")] {
         pair.change_leader(leader);
         submit(&mut pair, x, y)?;
-        assert_eq!(pair.replay.stopped(), None);
-        assert!(pair.replay.settled());
         pair.title(title)?;
+        pair.linked();
+        assert!(pair.replay.sampled());
+        // Not a second time, now that the field has text.
         submit(&mut pair, x, y)?;
-        assert_eq!(
-            pair.replay.stopped(),
-            Some(Stopped {
-                pane: leader,
-                reason: Reason::Sensitive
-            })
-        );
+        assert!(!pair.replay.sampled());
     }
+    // A password, then a field with a draft in one pane.
+    pair.change_leader(1);
+    for x in [0.73, 0.23] {
+        submit(&mut pair, x, 0.78)?;
+        assert!(!pair.replay.sampled());
+    }
+    pair.silent("Unexpected input");
     Ok(())
 }

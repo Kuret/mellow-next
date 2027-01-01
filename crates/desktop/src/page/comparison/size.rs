@@ -186,6 +186,7 @@ mod tests {
             2.,
             false,
             PageSize::fixed(390, 844).unwrap(),
+            None,
         );
         assert_eq!(pane.bounds, rect(316., 12., 195., 422.));
         assert!(pane.point(point(px(300.), px(90.))).is_none());

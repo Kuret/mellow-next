@@ -717,7 +717,6 @@ wrap_client! {
                 return 1;
             }
             if source == ProcessId::RENDERER && self.state.tools.is_none()
-                && _frame.as_deref().is_some_and(|frame|frame.is_main()==1)
                 && let Some(reply) = message.as_deref().and_then(compare::receive)
             {
                 self.state.emit(WebEvent::Compared(reply));

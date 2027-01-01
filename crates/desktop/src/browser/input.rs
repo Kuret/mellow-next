@@ -417,10 +417,8 @@ impl EntityInputHandler for Browser {
             return;
         }
         if let Some(scene) = &mut self.linked {
-            if !scene.linked() {
-                let action = keys::commit_char(&mut scene.char_key, s);
-                scene.independent(action);
-            }
+            let action = keys::commit_char(&mut scene.char_key, s);
+            scene.keyboard(action);
             return;
         }
         if let Some(page) = self.page_mut() {

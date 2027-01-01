@@ -672,7 +672,7 @@ fn two_tabs_in_one_space_can_paint_at_the_same_time() -> Result<()> {
 #[test]
 #[ignore = "Set MELLOW_LADYBIRD_BROWSER to the built helper"]
 fn comparison_can_prove_a_consent_button_in_a_shadow_root_after_zoom() -> Result<()> {
-    use mellow_host::compare::{Point, Probe, Purpose, Replay, Reply};
+    use mellow_host::compare::{Point, Probe, Purpose, Replay, Reply, Target};
     let site = serve(
         r#"<!doctype html><title>Ready</title><div></div><script>
         const root = document.querySelector('div').attachShadow({mode:'open'});
@@ -692,7 +692,7 @@ fn comparison_can_prove_a_consent_button_in_a_shadow_root_after_zoom() -> Result
     let mut host = open(&site.url)?;
     host.web(WebAction::Zoom(125));
     let viewport = Replay::new(2, 0).unwrap().viewport().unwrap();
-    host.web(WebAction::Compare(viewport));
+    host.web(WebAction::Compare(viewport.clone()));
     until(&*host, |event| {
         matches!(event,
             WebEvent::Compared(Reply::Viewport { id, viewport: size }) if *id == viewport.id
@@ -703,15 +703,18 @@ fn comparison_can_prove_a_consent_button_in_a_shadow_root_after_zoom() -> Result
         id: std::num::NonZeroU32::MAX,
         at: Point::from_ratio(60. / 640., 60. / 480.).unwrap(),
         purpose: Purpose::Press,
+        frame: vec![],
+        reveal: false,
         expected: None,
     };
     for _ in 0..2 {
-        host.web(WebAction::Compare(question));
+        host.web(WebAction::Compare(question.clone()));
         until(&*host, |event| {
             if let WebEvent::Compared(reply) = event
                 && reply.id() == question.id
             {
-                let hit = reply.hit().expect("a consent button");
+                let hit = reply.clone().hit().expect("a consent button");
+                assert!(hit.target.is(Target::CONSENT));
                 question.expected = Some(hit.target);
                 return true;
             }
@@ -719,14 +722,7 @@ fn comparison_can_prove_a_consent_button_in_a_shadow_root_after_zoom() -> Result
         })?;
     }
     click(&mut *host);
-    until(&*host, |event| titled(event, "Declined"))?;
-    // The label alone cannot authorize a second click.
-    question.expected = None;
-    host.web(WebAction::Compare(question));
-    until(&*host, |event| {
-        matches!(event, WebEvent::Compared(reply) if reply.id() == question.id
-            && reply.hit() == Err(mellow_host::compare::Reason::Sensitive))
-    })
+    until(&*host, |event| titled(event, "Declined"))
 }
 
 #[test]

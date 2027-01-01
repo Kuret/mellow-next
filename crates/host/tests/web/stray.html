@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>Start</title>
+<style>
+  body {margin:0; background:#1470d0}
+  a,button {position:absolute; left:5vw; top:8vh; width:60vw; height:14vh; background:#fff}
+  button {top:38vh}
+</style>
+<body></body>
+<script>
+  // Each engine only has the link that the other one misses.
+  const gecko = CSS.supports("-moz-appearance", "none");
+  document.body.innerHTML = gecko
+    ? `<a href="/second">A Gecko offer</a>`
+    : `<a href="/second">A Chromium offer</a><form method=post action="/save"><button>Order</button></form>`;
+</script>

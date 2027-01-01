@@ -162,6 +162,7 @@ fn modified_extension_cannot_load_a_tab() -> Result<()> {
         url: format!("http://{}/protection", listener.local_addr()?),
         size: Size::new(720, 460),
         shield: false,
+        linked: false,
     };
     let _ = request.write(&mut child.stdin.take().unwrap());
     let result = child.wait_with_output()?;
@@ -190,6 +191,13 @@ fn chromium_dynamic_rule() -> Result<()> {
 fn comparison_blocks_on_first_load() -> Result<()> {
     check_ubo_blocking(|url, size| {
         let host = mellow_host::compare_chromium_ubo(url.into(), size)?;
+        assert!(!host.can_request_capture());
+        assert!(!host.can_inspect());
+        Ok(Tab { host, seen: vec![] })
+    })?;
+    let mut space = SiteData::default();
+    check_ubo_blocking(|url, size| {
+        let host = space.compare("Chromium + uBO", url.into(), size)?;
         assert!(!host.can_request_capture());
         assert!(!host.can_inspect());
         Ok(Tab { host, seen: vec![] })
@@ -225,24 +233,21 @@ fn stock_and_extension_tabs_have_distinct_live_profiles() -> Result<()> {
 
 #[test]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
-fn comparison_discards_its_site_data() -> Result<()> {
+fn a_linked_pane_shares_the_extension_profile_of_its_space() -> Result<()> {
     let source = Site::new(String::new())?;
     let size = Size::new(720, 460);
     let load = |route: &str| format!("{}/{route}", source.origin);
     let mut profile = SiteData::default();
     let mut ordinary = tab(&mut profile, &load("write-state"), size)?;
     ordinary.title("Ready cookie local page index cache worker")?;
-    for _ in 0..2 {
-        let host = mellow_host::compare_chromium_ubo(load("read-state"), size)?;
-        let mut dedicated = Tab { host, seen: vec![] };
-        dedicated.title("Ready guest - - - - -")?;
-        dedicated.host.web(A::Load(load("write-state")));
-        dedicated.title("Ready cookie local page index cache worker")?;
-        dedicated.host.web(A::Load(load("long-reader")));
-        dedicated.title("Gazetteer")?;
-        dedicated.host.web(A::Load(load("read-state")));
-        dedicated.title("Ready cookie local page index cache worker")?;
-    }
+    let host = profile.compare("Chromium + uBO", load("read-state"), size)?;
+    let mut pane = Tab { host, seen: vec![] };
+    pane.title("Ready cookie local - index cache worker")?;
+    // A protected Space still compares in a profile that disappears.
+    let host = mellow_host::compare_chromium_ubo(load("read-state"), size)?;
+    let mut apart = Tab { host, seen: vec![] };
+    apart.title("Ready guest - - - - -")?;
+    drop((pane, apart));
     tab(&mut profile, &load("read-state"), size)?
         .title("Ready cookie local - index cache worker")?;
     Ok(())
@@ -250,7 +255,9 @@ fn comparison_discards_its_site_data() -> Result<()> {
 
 #[test]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
-fn comparison_refuses_an_existing_profile() -> Result<()> {
+fn a_helper_of_its_own_refuses_the_profile_that_tabs_use() -> Result<()> {
+    // Linked panes join the process that already owns a profile. A second
+    // writer would corrupt it, so the standalone mode still takes none.
     use std::process::Command;
     let helper = std::fs::canonicalize(env::var("MELLOW_CEF_UBO")?)?;
     let home = tempfile::tempdir()?;

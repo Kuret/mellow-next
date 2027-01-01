@@ -297,6 +297,8 @@ impl Browser {
     fn stop_site_pages(&mut self, cx: &mut Cx) -> mellow_host::SiteData {
         self.mouse_page = None;
         self.resize = None;
+        // Its panes are open pages of this same profile.
+        self.end_comparison(cx);
         for (id, mut page) in self.pages.drain() {
             if page.document.detached()
                 && let Some((_, icon)) = self.icons.remove(&id)

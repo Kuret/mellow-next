@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use mellow_surface::{
     Control, Edit, Input, MAX_TEXT, Packet, ProfileReply, Size, ViewId, WebAction as W,
     WebEvent as E,
-    compare::{Reason, Reply},
+    compare::{Probe, Reason, Reply},
     web_url,
 };
 use serde_json::json;
@@ -25,6 +25,36 @@ pub fn send(id: Option<ViewId>, packet: Packet) -> Result<()> {
         .write(&mut out),
         None => packet.write(&mut out),
     }
+}
+
+// Only the page that a question names answers it. A frame can disappear
+// while the others are asked.
+fn compare(window: &mut crate::browser::Window<'_>, probe: &Probe) -> Result<Option<Reply>> {
+    let source = probe.expression();
+    let places = if probe.frame.is_empty() {
+        vec![window.id.to_owned()]
+    } else {
+        match window.frames() {
+            Ok(frames) => frames,
+            Err(error) if error.is::<Rejected>() => return Ok(None),
+            Err(error) => return Err(error),
+        }
+    };
+    for place in places {
+        let value = match window.evaluate_in(&place, &source) {
+            Ok(value) => value,
+            Err(error) if error.is::<Rejected>() => continue,
+            Err(error) => return Err(error),
+        };
+        if let Some(reply) = value
+            .as_str()
+            .and_then(Reply::parse)
+            .filter(|reply| reply.id() == probe.id)
+        {
+            return Ok(Some(reply));
+        }
+    }
+    Ok(None)
 }
 
 pub struct View {
@@ -384,14 +414,7 @@ impl View {
                 self.select(browser)?;
             }
             Control::Web(W::Compare(probe)) if self.linked => {
-                let reply = match window.evaluate(&probe.expression()) {
-                    Ok(value) => value
-                        .as_str()
-                        .and_then(Reply::parse)
-                        .filter(|r| r.id() == probe.id),
-                    Err(error) if error.is::<Rejected>() => None,
-                    Err(error) => return Err(error),
-                };
+                let reply = compare(&mut window, &probe)?;
                 self.event(E::Compared(
                     reply.unwrap_or_else(|| Reply::stopped(probe.id, Reason::Interrupted)),
                 ))?;

@@ -56,7 +56,7 @@ impl Gathering {
         generation: u64,
         reply: std::sync::mpsc::Receiver<Option<mellow_host::Frame>>,
     ) -> Option<Self> {
-        let native = panes.get(lane).filter(|p| p.ready())?;
+        let native = panes.get(lane).filter(|p| p.comparable())?;
         let stills = panes
             .iter()
             .enumerate()
@@ -115,7 +115,7 @@ impl Gathering {
 
 impl Still {
     fn collect(pane: &Pane) -> Option<Self> {
-        if !pane.ready() {
+        if !pane.comparable() {
             return None;
         }
         Some(Self {
@@ -249,7 +249,7 @@ impl Comparison {
             && self
                 .panes
                 .iter()
-                .all(|p| p.ready() && (p.image.is_some() || p.snapshot_generation().is_some()))
+                .all(|p| p.comparable() && (p.image.is_some() || p.snapshot_generation().is_some()))
     }
 
     pub(super) fn poll_capture(&mut self, now: std::time::Instant) -> bool {
@@ -259,7 +259,7 @@ impl Comparison {
         let generation = self
             .panes
             .get(pending.lane)
-            .filter(|_| self.panes.iter().all(Pane::ready))
+            .filter(|_| self.panes.iter().all(Pane::comparable))
             .and_then(Pane::snapshot_generation);
         let std::task::Poll::Ready(snapshot) = pending.poll(generation, now) else {
             return false;
@@ -358,6 +358,7 @@ mod tests {
             1.,
             false,
             Default::default(),
+            None,
         );
         pane.shared = true;
         pane.loading = false;

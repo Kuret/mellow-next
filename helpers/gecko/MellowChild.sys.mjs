@@ -382,9 +382,22 @@ export class MellowChild extends JSWindowActorChild {
       return service.getAccessibleFor(target)?.uniqueID ?? null;
     }
     if (name === "ComparisonTarget") {
-      if (!this.manager.isCurrentGlobal || this.browsingContext.parent)
-        return null;
-      return mellowTarget(this.document, data);
+      if (!this.manager.isCurrentGlobal) return null;
+      const reply = mellowTarget(this.document, data);
+      if (reply || !data.frame?.length) return reply;
+      // A frame its parent wrote has no address, and no actor of its own.
+      const win = this.contentWindow;
+      for (let i = 0; i < Math.min(win.length, 256); i++) {
+        let inner = null;
+        try {
+          if (win[i].document.URL.startsWith("about:")) inner = win[i].document;
+        } catch {
+          // Another origin answers through its own actor.
+        }
+        const nested = inner && mellowTarget(inner, data);
+        if (nested) return nested;
+      }
+      return null;
     }
     if (name === "InspectTarget") {
       const element = this.document.elementFromPoint(...data);

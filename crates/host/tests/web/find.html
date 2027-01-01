@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>Find</title>
+<style>
+  body {margin:0; background:#1470d0; font:16px sans-serif}
+  body > *, form > * {position:absolute; left:5vw; width:60vw; height:12vh; box-sizing:border-box}
+  form {position:static} #note {top:24vh} #rich {top:44vh; background:#fff} #box {top:60vh}
+  @supports (-moz-appearance:none) { body > *, form > * {left:14vw} #note {top:27vh} }
+</style>
+<form action="/find"><input name=q type=search aria-label="Search the site" style="top:4vh"></form>
+<textarea id=note placeholder="Trail note"></textarea>
+<div id=rich contenteditable=true aria-label="Story"></div>
+<input id=box type=checkbox aria-label="Lakes only">
+<script>
+  const query = document.forms[0].q;
+  const asked = new URL(location).searchParams.get("q");
+  if (asked) document.title = "Results " + asked;
+  query.oninput = () => document.title = "Query " + query.value;
+  note.oninput = () => document.title = "Note " + note.value;
+  rich.oninput = () => document.title = "Rich " + rich.textContent;
+  box.onchange = () => document.title = "Checked " + box.checked;
+</script>

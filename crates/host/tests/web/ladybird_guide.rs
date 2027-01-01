@@ -44,10 +44,14 @@ fn compiled_page_needs_no_origin() -> Result<()> {
                 id,
                 at,
                 purpose: Purpose::Press,
+                frame: vec![],
+                reveal: false,
                 expected: None,
             }),
         );
-        tab.wait(|e| matches!(e, E::Compared(reply) if reply.id() == id && reply.hit().is_ok()))?;
+        tab.wait(
+            |e| matches!(e, E::Compared(reply) if reply.id() == id && reply.clone().hit().is_ok()),
+        )?;
         for action in [Action::Motion, Action::Press, Action::Release] {
             port.send(
                 &mut *tab.host,

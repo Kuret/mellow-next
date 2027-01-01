@@ -193,6 +193,7 @@ fn ladybird_losing_the_reply_pipe_flushes_the_saved_cookie() -> Result<()> {
         size,
         url: format!("{}/write-saved", site.origin),
         shield: true,
+        linked: false,
     }
     .write(&mut input)?;
     let deadline = Instant::now() + Duration::from_secs(8);

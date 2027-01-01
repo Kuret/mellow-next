@@ -174,6 +174,10 @@ impl Site {
                             <style>body{margin:0;background:#1470d0}input{display:block;width:200px;height:50px;box-sizing:border-box}</style>
                             <input id=one><input id=two>
                             <script>oninput=()=>document.title=one.value+'/'+two.value</script>"#.to_vec(),
+                        "/remember" => comparison::REMEMBER.as_bytes().to_vec(),
+                        "/login" => include_bytes!("web/login.html").to_vec(),
+                        path if path.split('?').next() == Some("/find") => include_bytes!("web/find.html").to_vec(),
+                        "/stray" => include_bytes!("web/stray.html").to_vec(),
                         "/gutter" => include_bytes!("web/gutter.html").to_vec(),
                         "/sample" => include_bytes!("web/sample.html").to_vec(),
                         "/compare" | "/case/compare" => include_bytes!("web/compare.html").to_vec(),

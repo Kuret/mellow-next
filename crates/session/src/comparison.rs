@@ -25,6 +25,8 @@ pub enum ComparisonAction {
     End,
     PanMove,
     PanEnd,
+    /// Send the keystroke or text that the ticket stands for.
+    Type,
 }
 
 impl ComparisonAction {
@@ -84,6 +86,7 @@ pub struct ComparisonStep {
     pub dx: i16,
     pub dy: i16,
     pub question: Option<String>,
+    pub ticket: u32,
 }
 
 impl From<Instruction> for ComparisonStep {
@@ -97,6 +100,7 @@ impl From<Instruction> for ComparisonStep {
             dx: 0,
             dy: 0,
             question: None,
+            ticket: 0,
         };
         match item.command {
             Command::Inspect(q) => {
@@ -120,6 +124,10 @@ impl From<Instruction> for ComparisonStep {
                         step.dx = dx;
                         step.dy = dy;
                         C::Wheel
+                    }
+                    Action::Typed(typed) => {
+                        step.ticket = typed.ticket;
+                        C::Type
                     }
                     Action::Navigation(key) => match key {
                         Key::Tab => C::Tab,
@@ -236,7 +244,8 @@ impl ComparisonInput {
     pub fn answer(&self, pane: i32, json: String) -> ComparisonBatch {
         self.update(|replay, now| match Reply::parse(&json) {
             Some(r) => replay.answer(now, pane as usize, r),
-            None => replay.stop(pane as usize, Reason::Interrupted),
+            // Not an answer to anything. The question runs out by itself.
+            None => Vec::new(),
         })
     }
     pub fn tick(&self) -> ComparisonBatch {
@@ -288,7 +297,7 @@ impl ComparisonInput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mellow_compare::{Probe, Sample, Target};
+    use mellow_compare::{Area, Probe, Sample, Target};
     fn answer(s: &ComparisonStep) -> String {
         let q = Probe::parse(s.question.as_deref().unwrap()).unwrap();
         let point = Point::from_ratio(0.8, 0.3).unwrap();
@@ -297,102 +306,70 @@ mod tests {
             id: q.id,
             result: Ok(Sample {
                 at,
+                area: Area::WHOLE,
                 target: Target {
-                    page: [1, 2],
-                    focus: [3, 4],
-                    node: [5, 6],
+                    origin: [1, 2],
+                    keys: [[5, 6]; 7],
                     within: point,
-                    offset: 0,
-                    anchor: None,
-                    outer: None,
+                    flags: Target::LABELLED,
+                    ..Target::default()
                 },
             }),
         }
         .json()
     }
+
     #[test]
-    fn mismatch_reports_the_source_point_until_the_view_changes() {
-        let input = ComparisonInput::new(true);
-        let source = input.gesture(1, ComparisonAction::Press, 0.4, 0.6, 0, 0);
-        let target = input.answer(1, answer(&source.steps[0]));
-        let q = Probe::parse(target.steps[0].question.as_ref().unwrap()).unwrap();
-        let blocked = input.answer(0, Reply::stopped(q.id, Reason::Control).json());
-        assert_eq!(blocked.reason, Some(ComparisonPause::Control));
-        assert_eq!(blocked.problem, Some(0));
-        assert_eq!(blocked.leader, 1);
-        assert!(blocked.steps.is_empty());
-        let mark = blocked.mismatch_point.unwrap();
-        assert!((mark.x - 0.4).abs() < 0.0001);
-        assert!((mark.y - 0.6).abs() < 0.0001);
-        let resized = input.invalidate(1, true);
-        assert_eq!(resized.reason, blocked.reason);
-        assert!(resized.mismatch_point.is_none());
-    }
-    #[test]
-    fn only_a_real_pair_of_answers_can_release_input() {
+    fn the_leading_pane_acts_first_and_the_other_at_its_own_point() {
         let input = ComparisonInput::new(true);
         let source = input.gesture(1, ComparisonAction::Press, 0.4, 0.6, 0, 0);
         assert_eq!(source.steps[0].pane, 1);
         let reply = answer(&source.steps[0]);
         assert!(input.answer(0, reply.clone()).steps.is_empty());
-        let target = input.answer(1, reply);
-        assert_eq!(target.steps[0].pane, 0);
-        let applied = input.answer(0, answer(&target.steps[0]));
-        assert_eq!(applied.steps.len(), 2);
-        assert!((applied.steps[0].x - 0.8).abs() < 0.0001);
-        assert!((applied.steps[1].x - 0.4).abs() < 0.0001);
-        let interrupted = input.invalidate(1, true);
-        assert_eq!(interrupted.reason, Some(ComparisonPause::Layout));
-        assert_eq!(interrupted.steps.len(), 2);
+        let acted = input.answer(1, reply);
+        assert_eq!(acted.steps.len(), 2);
+        assert_eq!(
+            (acted.steps[0].pane, acted.steps[0].action),
+            (1, ComparisonAction::Press)
+        );
+        assert!((acted.steps[0].x - 0.4).abs() < 0.0001);
+        let followed = input.answer(0, answer(&acted.steps[1]));
+        assert_eq!(followed.steps.len(), 1);
+        assert!((followed.steps[0].x - 0.8).abs() < 0.0001);
+        let stopped = input.pause();
+        assert_eq!(stopped.reason, Some(ComparisonPause::Paused));
         assert!(
-            interrupted
+            stopped
                 .steps
                 .iter()
                 .all(|s| s.action == ComparisonAction::Cancel)
         );
-        assert!(input.pause().steps.is_empty());
+        assert_eq!(stopped.steps.len(), 2);
         assert_eq!(input.resume(0).leader, 0);
     }
+
     #[test]
-    fn sample_requests_only_exchange_probes_in_two_rounds() {
+    fn a_miss_is_marked_where_the_user_acted_until_the_view_changes() {
         let input = ComparisonInput::new(true);
-        assert!(input.sample_text(0, 0.8, 0.3).steps.is_empty());
-        let first = input.sample_text(1, 0.8, 0.3);
-        assert_eq!(first.steps.len(), 1);
-        assert_eq!(first.steps[0].pane, 1);
-        let second = input.answer(1, answer(&first.steps[0]));
-        assert_eq!(second.steps.len(), 1);
-        assert_eq!(second.steps[0].pane, 0);
-        let insert = input.answer(0, answer(&second.steps[0]));
-        assert_eq!(insert.steps.len(), 2);
-        for step in first.steps.iter().chain(&second.steps).chain(&insert.steps) {
-            assert!(step.action == ComparisonAction::Inspect);
-            assert!(!step.question.as_ref().unwrap().contains("Café"));
-        }
-        for step in insert.steps.iter().rev() {
-            assert!(step.question.as_ref().unwrap().contains("InsertSample"));
-            assert!(input.answer(step.pane, answer(step)).steps.is_empty());
-        }
-        assert!(input.settled());
-        let invalid = input.sample_text(1, f64::NAN, 0.5);
-        assert_eq!(invalid.reason, Some(ComparisonPause::Layout));
-        assert!(invalid.steps.is_empty());
+        let source = input.gesture(1, ComparisonAction::Press, 0.4, 0.6, 0, 0);
+        let asked = input.answer(1, answer(&source.steps[0]));
+        let q = Probe::parse(asked.steps[1].question.as_ref().unwrap()).unwrap();
+        let missed = input.answer(0, Reply::stopped(q.id, Reason::Control).json());
+        // The pair stays linked. Only the other pane is behind.
+        assert_eq!(missed.reason, None);
+        let mark = missed.mismatch_point.unwrap();
+        assert!((mark.x - 0.4).abs() < 0.0001 && (mark.y - 0.6).abs() < 0.0001);
+        assert!(input.invalidate(1, true).mismatch_point.is_none());
     }
+
     #[test]
     fn native_messages_cannot_inject_commands() {
         let input = ComparisonInput::new(false);
         for invalid in ["{}", r#"{"id":2,"result":{"Ok":{"action":"Release"}}}"#] {
             let reply = input.answer(0, invalid.into());
-            assert!(reply.steps.is_empty());
-            assert_eq!(reply.reason, Some(ComparisonPause::Interrupted));
-            input.resume(0);
+            assert!(reply.steps.is_empty() && reply.reason.is_none());
         }
-        assert!(
-            input
-                .gesture(0, ComparisonAction::Inspect, 0.5, 0.5, 0, 0)
-                .steps
-                .is_empty()
-        );
-        assert!(input.tick().reason.is_some());
+        let wrong = input.gesture(0, ComparisonAction::Inspect, 0.5, 0.5, 0, 0);
+        assert!(wrong.steps.is_empty());
     }
 }

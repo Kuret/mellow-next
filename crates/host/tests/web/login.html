@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>Sign in</title>
+<style>
+  body {margin:0; background:#1470d0}
+  input,button {position:absolute; left:5vw; width:40vw; height:10vh; box-sizing:border-box}
+  #user {top:10vh} #pass {top:30vh} button {top:50vh}
+  @supports (-moz-appearance:none) { input,button {left:12vw} #pass {top:32vh} }
+</style>
+<form>
+  <input id=user name=user autocomplete=username aria-label="User name">
+  <input id=pass name=pass type=password aria-label="Password">
+  <button>Sign in</button>
+</form>
+<script>
+  user.oninput = () => document.title = "User " + user.value;
+  pass.oninput = () => document.title = "Secret " + pass.value.length;
+  pass.onfocus = () => document.title = "Secret focused";
+  document.forms[0].onsubmit = event => { event.preventDefault(); document.title = "Submitted"; };
+</script>

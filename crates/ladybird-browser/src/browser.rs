@@ -477,11 +477,36 @@ impl Window<'_> {
         Ok(())
     }
 
+    /// The frames below this page, in tree order.
+    pub fn frames(&mut self) -> Result<Vec<String>> {
+        let tree = self
+            .browser
+            .command("browsingContext.getTree", json!({"root":self.id}))?;
+        let mut found = Vec::new();
+        let mut queue = vec![&tree["contexts"][0]["children"]];
+        while let Some(children) = queue.pop() {
+            for child in children.as_array().into_iter().flatten() {
+                if let Some(id) = child["context"].as_str()
+                    && found.len() < 256
+                {
+                    found.push(id.to_owned());
+                    queue.push(&child["children"]);
+                }
+            }
+        }
+        Ok(found)
+    }
+
     pub fn evaluate(&mut self, source: &str) -> Result<Value> {
+        let id = self.id.to_owned();
+        self.evaluate_in(&id, source)
+    }
+
+    pub fn evaluate_in(&mut self, context: &str, source: &str) -> Result<Value> {
         let result = self.browser.command(
             "script.evaluate",
             json!({
-                "target":{"context":self.id},"expression":source,"awaitPromise":false
+                "target":{"context":context},"expression":source,"awaitPromise":false
             }),
         )?;
         if result["type"] != "success" {

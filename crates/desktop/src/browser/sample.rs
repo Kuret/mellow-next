@@ -193,9 +193,16 @@ fn show(
                         .unwrap_or_default();
                     #[cfg(not(all(target_os = "linux", feature = "ladybird-site")))]
                     let size = Default::default();
-                    browser.linked =
-                        Comparison::at_size(url, engines, leader, bounds, w.scale_factor(), size)
-                            .map(Box::new);
+                    browser.linked = Comparison::at_size(
+                        url,
+                        engines,
+                        leader,
+                        bounds,
+                        w.scale_factor(),
+                        size,
+                        None,
+                    )
+                    .map(Box::new);
                     cx.spawn(async move |entity, cx| {
                         #[cfg(any(feature = "ladybird-guide", feature = "mac-webkit"))]
                         let mut verify = verify;

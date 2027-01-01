@@ -49,22 +49,21 @@ fn linked_at_scale(site: &Site, size: Size) -> Result<()> {
                 id,
                 at: point,
                 purpose: Purpose::Press,
+                frame: vec![],
+                reveal: false,
                 expected: None,
             }),
         );
         tab.wait(|e| {
-            matches!(e,E::Compared(reply) if reply.id()==id && if sensitive {
-                reply.hit() == Err(Reason::Sensitive)
-            } else {
-                reply.hit().is_ok()
-            })
+            matches!(e, E::Compared(reply) if reply.id() == id
+                && reply.clone().hit().is_ok_and(|hit| hit.target.is(Target::SECRET) == sensitive))
         })
     };
     // This snapshot also supports -moz-appearance, so the button sits on the right.
     let next = at(0.63, 0.15);
     inspect(&mut tab, 3, next, false)?;
     inspect(&mut tab, 4, at(0.23, 0.9), true)?;
-    inspect(&mut tab, 5, at(0.84, 0.9), true)?;
+    inspect(&mut tab, 5, at(0.84, 0.9), false)?;
     let mut send = |tab: &mut Tab, point, action| {
         port.send(
             &mut *tab.host,

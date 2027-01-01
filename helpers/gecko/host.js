@@ -497,6 +497,26 @@ function startView({ extension, action }, owners) {
     }
   }
 
+  // Frames can run in other processes. Only the one that the question
+  // names gives an answer. The others say nothing.
+  function askFrames(page, probe) {
+    const asked = [];
+    for (const context of page.getAllBrowsingContextsInSubtree()) {
+      if (asked.length >= 512) break;
+      try {
+        asked.push(
+          context.currentWindowGlobal
+            .getActor("Mellow")
+            .sendQuery("ComparisonTarget", probe)
+            .then((reply) => reply ?? Promise.reject()),
+        );
+      } catch {
+        // No page there yet, or one without an address.
+      }
+    }
+    return Promise.any(asked).catch(() => null);
+  }
+
   async function compareTarget(probe) {
     const source = browser.browsingContext?.currentWindowGlobal;
     const valid = () =>
@@ -509,9 +529,11 @@ function startView({ extension, action }, owners) {
     let response;
     try {
       if (valid())
-        response = await source
-          .getActor("Mellow")
-          .sendQuery("ComparisonTarget", probe);
+        response = probe.frame?.length
+          ? await askFrames(source.browsingContext, probe)
+          : await source
+              .getActor("Mellow")
+              .sendQuery("ComparisonTarget", probe);
     } catch {
       // Navigation or a closed frame invalidates this exact question.
     }

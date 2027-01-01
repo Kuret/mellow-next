@@ -1,10 +1,11 @@
-//! An opt-in local testing surface. The normal window, tab selection, saved
-//! split and engine profiles remain intact until the comparison is closed.
+//! An opt-in local testing surface. The normal window, tab selection and
+//! saved split remain intact until the comparison is closed. Its panes use
+//! the site data of this Space, like the tabs next to them.
 use super::*;
 mod inspect;
-use mellow_desktop::page::comparison::{Comparison, PageSize, Pane};
+use mellow_desktop::page::comparison::{Comparison, PageSize, Pane, Standing};
 pub(super) use mellow_desktop::page::comparison::{HistoryStep, ReturnStep};
-use mellow_host::compare::{Key, Reason};
+use mellow_host::compare::Reason;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Control {
@@ -13,6 +14,7 @@ pub(super) enum Control {
     Select(usize),
     Resume,
     History(bool),
+    Reload(bool),
     Leave(HistoryStep),
     Return,
     ConfirmReturn(ReturnStep),
@@ -29,38 +31,6 @@ pub(super) enum Control {
     Live,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum LinkedKey {
-    Ignore,
-    Navigate(Key),
-    PauseSensitive,
-}
-
-fn linked_key(interactive: bool, k: &Keystroke, held: bool) -> LinkedKey {
-    if !interactive {
-        return LinkedKey::Ignore;
-    }
-    if !k.modifiers.alt
-        && let Some(key) = match k.key.as_str() {
-            "tab" if k.modifiers.shift => Some(Key::BackTab),
-            "tab" => Some(Key::Tab),
-            "left" => Some(Key::Left),
-            "right" => Some(Key::Right),
-            "up" => Some(Key::Up),
-            "down" => Some(Key::Down),
-            "home" => Some(Key::Home),
-            "end" => Some(Key::End),
-            _ => None,
-        }
-    {
-        LinkedKey::Navigate(key)
-    } else if !held {
-        LinkedKey::PauseSensitive
-    } else {
-        LinkedKey::Ignore
-    }
-}
-
 fn engine_version(pane: &Pane) -> &str {
     if pane.failed {
         "Stopped"
@@ -73,53 +43,78 @@ fn engine_version(pane: &Pane) -> &str {
     }
 }
 
+fn names(scene: &Comparison, state: impl Fn(Standing) -> bool) -> String {
+    let found = scene
+        .panes
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| state(scene.standing(i)))
+        .map(|(_, pane)| pane.engine)
+        .collect::<Vec<_>>();
+    match found.split_last() {
+        Some((last, [])) => (*last).into(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+fn standing_label(state: Standing) -> &'static str {
+    match state {
+        Standing::Leading => "Leading",
+        Standing::Following => "",
+        Standing::Waiting => "Catching up",
+        Standing::Elsewhere => "Different page",
+        Standing::Missed(_) => "Out of step",
+        Standing::Stopped => "Stopped",
+    }
+}
+
+fn standing_color(p: &Theme, linked: bool, state: Standing) -> gpui::Rgba {
+    match state {
+        Standing::Stopped => p.danger,
+        Standing::Missed(_) | Standing::Elsewhere if linked => rgb(0xffa242),
+        Standing::Waiting => p.sub,
+        _ => p.accent,
+    }
+}
+
 fn status(scene: &Comparison) -> String {
+    let leader = scene.panes[scene.leader()].engine;
     if let Some(stop) = scene.stopped() {
         let engine = scene.panes[stop.pane].engine;
-        match stop.reason {
-            Reason::Page | Reason::Paused if scene.panes.iter().any(|p| p.loading) => {
-                "Waiting for the pages to load…".into()
-            }
-            Reason::Page | Reason::Paused if !scene.can_link() && scene.return_step().is_some() => {
-                if scene.panes.iter().all(Pane::ready) {
-                    "The addresses differ. Choose Return to start to reopen the starting address in every pane.".into()
-                } else {
-                    "These pages can’t be linked. Choose Return to start. Each pane keeps its own cookies.".into()
-                }
-            }
-            Reason::Page if scene.can_link() => {
-                "The addresses match again. You can link input.".into()
-            }
-            Reason::Page => "The pages went to different addresses.".into(),
-            Reason::Focus => format!("{engine} focused a different control."),
-            Reason::Layout => format!("The control moved or is covered in {engine}."),
-            Reason::Control if scene.mismatch_point().is_some() => {
-                format!("No match in {engine} for the marked control.")
-            }
-            Reason::Control => format!("The controls in {engine} don’t match."),
-            Reason::Sensitive => "Forms and sensitive controls stay in one pane.".into(),
-            Reason::Prompt => format!("{engine} requested a dialog, file or new window."),
+        return match stop.reason {
+            Reason::Sensitive => "This form asks for a password or payment details. Choose Use separately and fill it in for each pane. Then link input again.".into(),
             Reason::Interrupted if scene.panes[stop.pane].failed => {
-                format!(
-                    "{engine} stopped. Retry opens the starting address in a fresh profile. Input stays separate."
-                )
+                format!("{engine} stopped. Choose Retry to open the page again.")
             }
-            Reason::Interrupted => format!("Input stopped in {engine}."),
-            Reason::Timeout => format!("{engine} took too long to respond."),
             Reason::Paused => "Each pane works independently.".into(),
-        }
-    } else if scene.choosing_field() {
+            _ => format!("Input stopped in {engine}."),
+        };
+    }
+    let missed = names(scene, |s| matches!(s, Standing::Missed(_)));
+    let elsewhere = names(scene, |s| s == Standing::Elsewhere);
+    let waiting = names(scene, |s| s == Standing::Waiting);
+    if scene.choosing_field() {
+        format!("Click an empty text field in the {leader} pane. Esc cancels.")
+    } else if !scene.interactive(scene.leader()) {
+        format!("Waiting for {leader} to load…")
+    } else if scene.kept_private() {
+        format!("This field is private. What you type stays in the {leader} pane.")
+    } else if let Some(pane) = scene.refused() {
         format!(
-            "Click an empty text field in the {} pane. Esc cancels.",
-            scene.panes[scene.leader()].engine
+            "{} asked for a file, permission or dialog. A comparison doesn’t offer those.",
+            scene.panes[pane].engine
         )
-    } else if scene.can_link() {
-        format!(
-            "Use {} to control all panes.",
-            scene.panes[scene.leader()].engine
-        )
+    } else if !missed.is_empty() && scene.mismatch_point().is_some() {
+        format!("No match in {missed} for the marked control. It rejoins at the next match.")
+    } else if !missed.is_empty() {
+        format!("{missed} missed the last action. It rejoins at the next match.")
+    } else if !elsewhere.is_empty() {
+        format!("{elsewhere} shows a different page. It follows from the next page on.")
+    } else if !waiting.is_empty() {
+        format!("{waiting} is catching up.")
     } else {
-        "Waiting for the pages to load…".into()
+        format!("Use {leader} to control all panes.")
     }
 }
 
@@ -148,6 +143,9 @@ impl Browser {
             return;
         };
         let address = row.url.clone();
+        if !self.prepare_storage(None) {
+            return;
+        }
         let area = layout::canvas(
             w.viewport_size(),
             self.prefs.sidebar_width,
@@ -155,7 +153,9 @@ impl Browser {
             true,
             self.full,
         );
-        let Some(scene) = Comparison::new(address, engines, pane, area, w.scale_factor()) else {
+        let storage = (!self.core.is_protected()).then_some(&mut self.storage);
+        let Some(scene) = Comparison::new(address, engines, pane, area, w.scale_factor(), storage)
+        else {
             self.tell("This engine is unavailable on this device.");
             return;
         };
@@ -228,7 +228,6 @@ impl Browser {
             Control::History(forward) => {
                 if let Some(step) = scene.history(forward) {
                     if step.edited {
-                        scene.separate();
                         self.popup(Panel::LeaveTestPage(step), at);
                     } else {
                         scene.travel(step);
@@ -236,9 +235,14 @@ impl Browser {
                 }
             }
             Control::Leave(step) => scene.travel(step),
+            Control::Reload(fresh) => scene.reload(fresh),
             Control::Return => {
                 if let Some(step) = scene.return_step() {
-                    self.popup(Panel::ReturnToStart(step), at);
+                    if scene.edited {
+                        self.popup(Panel::ReturnToStart(step), at);
+                    } else {
+                        scene.return_to_start(step);
+                    }
                 }
             }
             Control::ConfirmReturn(step) => scene.return_to_start(step),
@@ -247,15 +251,20 @@ impl Browser {
             Control::Lead { pane, was_linked } => scene.choose_leader(pane, was_linked),
             Control::Select(i) => scene.select_pane(i),
             Control::Resume => scene.resume(scene.leader()),
-            Control::Retry(i) => scene.retry_failed(i, cx),
+            Control::Retry(i) => {
+                let storage = (!self.core.is_protected()).then_some(&mut self.storage);
+                scene.retry_failed(i, storage, cx);
+            }
             Control::Reset(false) | Control::End(false) if scene.edited => {
-                scene.pause(scene.leader(), Reason::Paused);
                 self.popup(
                     Panel::DiscardComparison(matches!(control, Control::Reset(_))),
                     at,
                 );
             }
-            Control::Reset(_) => scene.restart(self.content, w.scale_factor(), cx),
+            Control::Reset(_) => {
+                let storage = (!self.core.is_protected()).then_some(&mut self.storage);
+                scene.restart(self.content, w.scale_factor(), storage, cx);
+            }
             Control::End(_) => self.end_comparison(cx),
             Control::Scale(delta) => scene.change_zoom(delta),
             Control::Viewport(direction) => {
@@ -295,15 +304,17 @@ impl Browser {
     fn engine_row(&self, scene: &Comparison, pane: &Pane, i: usize, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
         let leading = scene.leader() == i;
+        let state = scene.standing(i);
         let action = if pane.failed {
             "Retry"
-        } else if scene.linked() && leading {
-            "Leading"
-        } else if scene.can_link() {
+        } else if scene.linked() && !standing_label(state).is_empty() {
+            standing_label(state)
+        } else if scene.can_lead(i) {
             "Lead"
         } else {
             ""
         };
+        let color = standing_color(&p, scene.linked(), state);
         let version = engine_version(pane);
         let title = if pane.failed {
             format!("Retry {}", pane.engine)
@@ -338,7 +349,7 @@ impl Browser {
                     .w_full()
                     .gap(px(6.))
                     .child(ellipsis(pane.engine).font_weight(FontWeight::MEDIUM))
-                    .child(caption(action, p.accent)),
+                    .child(caption(action, color)),
             )
             .child(caption(version.to_owned(), p.sub).truncate());
         if !pane.url.is_empty() {
@@ -346,7 +357,7 @@ impl Browser {
         }
         let command = if pane.failed {
             Some(Control::Retry(i))
-        } else if scene.can_link() && (!scene.linked() || !leading) {
+        } else if scene.can_lead(i) && (!scene.linked() || !leading) {
             Some(Control::Lead {
                 pane: i,
                 was_linked: scene.linked(),
@@ -447,7 +458,7 @@ impl Browser {
         } else {
             self.comparison_button("square", "Pause linked input", Control::Pause, cx)
         };
-        if paused && !scene.can_link() {
+        if paused && !scene.can_lead(scene.leader()) {
             action = action.opacity(0.5).cursor_default();
         }
         content = content
@@ -464,7 +475,7 @@ impl Browser {
                             .child(caption(
                                 if paused {
                                     "Paused"
-                                } else if scene.can_link() {
+                                } else if scene.interactive(scene.leader()) {
                                     "Linked"
                                 } else {
                                     "Loading"
@@ -532,7 +543,8 @@ impl Browser {
                 "Restart comparison",
                 Control::Reset(false),
                 cx,
-            ));
+            ))
+            .child(self.comparison_button("rotate-cw", "Reload pages", Control::Reload(false), cx));
         if scene.inspecting() {
             content =
                 content.child(self.comparison_button("x", "Cancel capture", Control::Live, cx));
@@ -553,10 +565,7 @@ impl Browser {
             } else {
                 ("keyboard", "Insert “Café 42”")
             };
-            content = content.child(
-                self.comparison_button(icon, label, Control::Sample, cx)
-                    .when(!scene.can_link(), |el| el.opacity(0.5).cursor_default()),
-            );
+            content = content.child(self.comparison_button(icon, label, Control::Sample, cx));
         }
         if scene.capture_failed() {
             content = content.child(
@@ -585,9 +594,9 @@ impl Browser {
                         } else if scene.guide_only() {
                             "Use the pointer and navigation keys. Typing is disabled in Ladybird. Pause linked input to type in another pane."
                         } else if paused {
-                            "Choose an engine to lead once all addresses match."
+                            "Choose an engine to lead. The others follow from its next page on."
                         } else {
-                            "Pointer actions run in every pane. Pause to type in one pane."
+                            "Clicks and typing run in every pane, with the accounts you’re signed in to. Passwords and payment details stay in one pane."
                         },
                     ),
             );
@@ -640,7 +649,8 @@ impl Browser {
         let p = self.theme;
         let lead = scene.linked() && scene.leader() == i;
         let paused = scene.waiting() && scene.stopped().is_some_and(|stop| stop.pane == i);
-        let switch = scene.linked() && !lead && scene.can_link();
+        let switch = scene.linked() && !lead && scene.can_lead(i);
+        let state = scene.standing(i);
         let separate = !scene.linked() && scene.interactive(i);
         let select = separate && scene.focus != i;
         let dimensions = pane
@@ -653,6 +663,8 @@ impl Browser {
         };
         let color = if paused {
             p.danger
+        } else if scene.linked() && !lead && !standing_label(state).is_empty() {
+            standing_color(&p, true, state)
         } else if lead || switch || separate {
             p.accent
         } else {
@@ -660,6 +672,8 @@ impl Browser {
         };
         let action = if paused {
             "Paused"
+        } else if scene.linked() && !lead && !standing_label(state).is_empty() {
+            standing_label(state)
         } else if switch {
             "Lead"
         } else if lead {
@@ -850,14 +864,9 @@ impl Browser {
                         cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                             this.focus.focus(w, cx);
                             if let Some(scene) = &mut this.linked {
-                                if scene.linked()
-                                    && scene.interactive(i)
-                                    && keys::flags(e.modifiers) != 0
-                                {
-                                    scene.pause(i, Reason::Sensitive);
-                                } else {
-                                    scene.press(i, e.position);
-                                }
+                                // Panes have no tabs of their own, so a
+                                // modifier makes no difference to a link.
+                                scene.press(i, e.position);
                             }
                             cx.notify();
                         }),
@@ -1011,7 +1020,7 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
-        if name == "escape" || (cmd && name == "w") {
+        if cmd && name == "w" {
             if !e.is_held {
                 self.run(Op::Linked(Control::End(false)), w, cx);
             }
@@ -1039,21 +1048,33 @@ impl Browser {
                 "-" => scene.change_zoom(-10),
                 "0" => scene.change_zoom(0),
                 "r" if !e.is_held => {
-                    self.run(Op::Linked(Control::Reset(false)), w, cx);
+                    self.run(Op::Linked(Control::Reload(k.modifiers.shift)), w, cx);
                     return;
                 }
-                "a" if !scene.linked() => scene.independent(Web::Edit(WebEdit::SelectAll)),
-                "z" if !scene.linked() => scene.independent(Web::Edit(WebEdit::Undo)),
+                "a" => scene.keyboard(Web::Edit(WebEdit::SelectAll)),
+                "z" if k.modifiers.shift => scene.keyboard(Web::Edit(WebEdit::Redo)),
+                "z" => scene.keyboard(Web::Edit(WebEdit::Undo)),
+                "y" => scene.keyboard(Web::Edit(WebEdit::Redo)),
+                "c" | "x" if !k.modifiers.shift => {
+                    if !scene.selection().is_empty() {
+                        let text = scene.selection().to_owned();
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    scene.keyboard(Web::Edit(if name == "x" {
+                        WebEdit::Cut
+                    } else {
+                        WebEdit::Copy
+                    }));
+                }
+                "v" => {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+                        && !text.is_empty()
+                        && text.len() <= mellow_host::MAX_TEXT
+                    {
+                        scene.keyboard(Web::Paste(text));
+                    }
+                }
                 _ => {}
-            }
-        } else if scene.linked() {
-            match linked_key(scene.interactive(scene.leader()), k, e.is_held) {
-                LinkedKey::Navigate(key) => scene.navigate_key(key),
-                LinkedKey::PauseSensitive => scene.pause(scene.leader(), Reason::Sensitive),
-                LinkedKey::Ignore => {
-                    cx.stop_propagation();
-                    return;
-                }
             }
         } else if let Some(event) = keys::key(k, true) {
             if cfg!(target_os = "windows")
@@ -1066,80 +1087,11 @@ impl Browser {
                 scene.char_key = Some((*code, *modifiers));
                 return;
             }
-            scene.independent(event);
+            scene.keyboard(event);
         } else {
             return;
         }
         cx.stop_propagation();
         cx.notify();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Key, LinkedKey, linked_key};
-    use gpui::Keystroke;
-
-    #[test]
-    fn linked_keyboard_gating_ignores_keys_until_the_leader_is_interactive() {
-        for spec in [
-            "tab",
-            "shift-tab",
-            "left",
-            "right",
-            "up",
-            "down",
-            "home",
-            "end",
-            "a",
-            "enter",
-            "space",
-            "alt-left",
-            "alt-right",
-        ] {
-            let key = Keystroke::parse(spec).unwrap();
-            assert_eq!(linked_key(false, &key, false), LinkedKey::Ignore, "{spec}");
-            assert_eq!(linked_key(false, &key, true), LinkedKey::Ignore, "{spec}");
-        }
-    }
-
-    #[test]
-    fn ready_linked_keyboard_routes_navigation_and_pauses_sensitive_keys() {
-        let cases = [
-            ("tab", Key::Tab),
-            ("shift-tab", Key::BackTab),
-            ("left", Key::Left),
-            ("right", Key::Right),
-            ("up", Key::Up),
-            ("down", Key::Down),
-            ("home", Key::Home),
-            ("end", Key::End),
-        ];
-        for (spec, expected) in cases {
-            let key = Keystroke::parse(spec).unwrap();
-            assert_eq!(
-                linked_key(true, &key, false),
-                LinkedKey::Navigate(expected),
-                "{spec}"
-            );
-            assert_eq!(
-                linked_key(true, &key, true),
-                LinkedKey::Navigate(expected),
-                "{spec} held"
-            );
-        }
-        for spec in ["a", "enter", "space", "alt-left", "alt-right", "alt-tab"] {
-            let key = Keystroke::parse(spec).unwrap();
-            assert_eq!(
-                linked_key(true, &key, false),
-                LinkedKey::PauseSensitive,
-                "{spec}"
-            );
-            assert_eq!(
-                linked_key(true, &key, true),
-                LinkedKey::Ignore,
-                "{spec} held"
-            );
-        }
     }
 }

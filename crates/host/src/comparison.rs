@@ -70,6 +70,9 @@ impl ComparisonPort {
                     navigation(host, key);
                     return;
                 }
+                if matches!(gesture.action, Action::Typed(_)) {
+                    return;
+                }
                 let at = gesture.at;
                 if self.last != Some((at, size)) || gesture.action == Action::Motion {
                     let (x, y) = at.pixels(size.width() as f64, size.height() as f64);
@@ -80,7 +83,8 @@ impl ComparisonPort {
                     Action::Press => button(host, true),
                     Action::Release => button(host, false),
                     Action::Wheel { dx, dy } => host.send(Input::Scroll(dx as f64, dy as f64)),
-                    Action::Navigation(_) | Action::Motion => {}
+                    // The app sends the keystroke that a ticket stands for.
+                    Action::Navigation(_) | Action::Typed(_) | Action::Motion => {}
                 }
             }
         }

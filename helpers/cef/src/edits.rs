@@ -148,7 +148,7 @@ wrap_render_process_handler! {
         ) -> i32 {
             if source == ProcessId::BROWSER
                 && let (Some(frame), Some(message)) = (frame.as_deref(), message.as_deref())
-                && frame.is_main()==1 && (compare::inspect(frame, message) || identify(frame, message))
+                && (compare::inspect(frame, message) || frame.is_main()==1 && identify(frame, message))
             {
                 return 1;
             }
