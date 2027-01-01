@@ -110,3 +110,46 @@ test("each view gets its generation and only its committed document's totals", a
     { Filtering: { blocked: 0 } },
   ]);
 });
+
+test("the helper accepts the full private overlay and rejects oversized lines", () => {
+  const host = fs.readFileSync(
+    path.resolve(__dirname, "../../helpers/gecko/host.js"),
+    "utf8",
+  );
+  const section = host.slice(
+    host.indexOf("function listenForCommands("),
+    host.indexOf("// Wait for both the extension"),
+  );
+  const seen = [];
+  const socket = {};
+  vm.runInNewContext(section + "\nlistenForCommands(receive)", {
+    socket,
+    closed: false,
+    decode: new TextDecoder(),
+    encode: new TextEncoder(),
+    deferred: [],
+    receive: (data) => seen.push(data),
+    quit: (error) => {
+      throw error;
+    },
+  });
+  const overlay = {
+    enabled: true,
+    trusted: false,
+    rules: ("!" + "a".repeat(4094) + "\n").repeat(12),
+    sites: Array.from({ length: 2000 }, (_, i) => ({
+      host: "offers" + i + ".newspaper.example.nl",
+      exact: true,
+      on: false,
+    })),
+  };
+  const full = JSON.stringify({
+    Rules: { generation: 1, base: "a".repeat(64), overlay },
+  });
+  const send = (s) => socket.ondata({ data: Buffer.from(s) });
+  const line = full.padEnd(257 * 1024 - 1, " ");
+  send(line.slice(0, 200000));
+  send(line.slice(200000) + "\n");
+  assert.deepEqual(structuredClone(seen[0].Rules.overlay), overlay);
+  assert.throws(() => send(line + " \n"), /too large/);
+});

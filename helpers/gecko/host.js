@@ -754,12 +754,14 @@ function startView(blocker, owners) {
 }
 
 function listenForCommands(control) {
+  const maxCommand = 257 * 1024; // mellow_surface::MAX_COMMAND, including newline
   let pending = "";
   function receive(data) {
     pending += decode.decode(data, { stream: true });
     let end;
     while ((end = pending.indexOf("\n")) !== -1) {
-      if (end > 96 * 1024) throw new Error("Command too large.");
+      if (end >= maxCommand || encode.encode(pending.slice(0, end)).length >= maxCommand)
+        throw new Error("Command too large.");
       const message = pending.slice(0, end);
       pending = pending.slice(end + 1);
       const data = JSON.parse(message);
@@ -768,7 +770,7 @@ function listenForCommands(control) {
       else control(data);
       if (closed) return;
     }
-    if (pending.length > 96 * 1024)
+    if (pending.length >= maxCommand)
       throw new Error("Missing command boundary.");
   }
   socket.ondata = (event) => {
@@ -787,7 +789,7 @@ const deferred = [];
 let queuedBytes = 0;
 socket.ondata = (event) => {
   queuedBytes += event.data.byteLength;
-  if (queuedBytes > (manager ? 1024 * 1024 : 196608))
+  if (queuedBytes > (manager ? 1024 * 1024 : 512 * 1024))
     return quit(new Error("Browser startup queue is full."));
   deferred.push(event.data);
 };
