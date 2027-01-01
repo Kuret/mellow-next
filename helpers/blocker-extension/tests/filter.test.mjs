@@ -127,3 +127,47 @@ test("only verified base bytes ever enter the mobile cache", async () => {
   stream.chunk({ base, index: 1, data: "YWJj", last: true });
   await assert.rejects(bad);
 });
+
+test("rebinding a session affects only its next main document", async () => {
+  const { filter, policy } = fixture();
+  filter.install(policy(), 1, "work");
+  filter.install(policy(false), 2, "personal");
+  await filter.before(top, "work");
+  await filter.headers(top, "personal");
+  assert.deepEqual(await filter.before(script, "personal"), { cancel: true });
+  const next = { ...top, requestId: "3" };
+  await filter.before(next, "personal");
+  await filter.headers(next, "personal");
+  assert.deepEqual(await filter.before(script, "personal"), {});
+  filter.forget("personal");
+  assert.deepEqual(await filter.before(script, "personal"), { cancel: true });
+});
+
+test("shield events replace changed rows and reset on each committed address", async () => {
+  const { filter, policy, events } = fixture();
+  filter.install(policy(), 1);
+  await filter.before(top);
+  await filter.headers(top);
+  await filter.before(script);
+  filter.committed({ ...top, documentId: "one" });
+  const first = events.at(-1)[1].Filtering;
+  assert.equal(first.blocked, 1);
+  assert.deepEqual(first.recent, [
+    { kind: "Script", host: "ad.test", count: 1 },
+  ]);
+  await filter.before(script);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(events.at(-1)[1].Filtering.recent[0].count, 2);
+  await filter.before(script);
+  const next = { ...top, requestId: "next", url: "https://site.test/b" };
+  await filter.before(next);
+  await filter.headers(next);
+  filter.committed({ ...next, documentId: "two" });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.deepEqual(events.at(-1)[1].Filtering, {
+    enabled: true,
+    blocked: 0,
+    recent: [],
+  });
+  filter.close(top.tabId);
+});
