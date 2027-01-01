@@ -18,7 +18,7 @@ rust=$(rustc --print sysroot)
 registry=${CARGO_HOME:-"$HOME/.cargo"}/registry
 mkdir -p "$obj"/{bin,cargo/registry}
 sources=()
-for f in Cargo.toml Cargo.lock crates vendor helpers artwork docs scripts; do
+for f in Cargo.toml Cargo.lock crates vendor helpers artwork docs scripts resources; do
     sources+=(--ro-bind "$PWD/$f" "/mnt/$f")
 done
 
