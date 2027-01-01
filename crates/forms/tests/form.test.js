@@ -18,10 +18,14 @@ class Node {
     }
   }
   get parentElement() { return this.parent instanceof Element ? this.parent : null; }
-  getRootNode() { return this.parent?.getRootNode() ?? this; }
+  getRootNode() {
+    let root = this;
+    while (root.parent) root = root.parent;
+    return root;
+  }
   get ownerDocument() {
     const root = this.getRootNode();
-    return root.host?.ownerDocument ?? (root instanceof Document ? root : null);
+    return root instanceof Document ? root : (root.host?.ownerDocument ?? null);
   }
   get isConnected() { return !!this.ownerDocument; }
   remove() {
@@ -611,4 +615,29 @@ test("automatic reports stop at the per-document budget, even across watch resta
   assert.equal(reports.length, 8);
   assert.equal(time.observed.size + time.timers.size, 0);
   assert.equal(pass.reads, 0);
+});
+
+test("origin changes veto a stale operation even with an affirmative guard", () => {
+  const name = username(), pass = password();
+  const { doc, api, target } = action(name, pass);
+  const mismatch = { ...target, document: { origin: "https://other.invalid" } };
+  assert.equal(api.fill(mismatch, values, allow), "Refused");
+  assert.equal(api.capture(mismatch, allow), null);
+  doc.url = "https://fixture.invalid:444";
+  assert.equal(api.fill(target, values, allow), "Refused");
+  assert.equal(api.capture(target, allow), null);
+  assert.equal(name.reads + pass.reads + name.writes.length + pass.writes.length, 0);
+});
+
+test("page names cannot override document or form primitives", () => {
+  const field = password();
+  const { api, target, doc, group } = action(field);
+  for (const key of ["URL", "baseURI", "activeElement", "visibilityState",
+    "elementFromPoint", "createTreeWalker", "hasFocus", "host"])
+    Object.defineProperty(doc, key, { value: field });
+  for (const key of ["getAttribute", "parentElement", "localName", "shadowRoot", "getRootNode"])
+    Object.defineProperty(group, key, { value: field });
+  assert.equal(api.prepare(target), true);
+  group.attrs.action = "//other.invalid";
+  assert.equal(api.prepare(target), false);
 });

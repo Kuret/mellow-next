@@ -19,6 +19,17 @@ function mellowForms(doc) {
   }
   const page = key => getter(Document.prototype, key).call(doc);
   const view = page("defaultView");
+  // DOM URLs can veto an action but never authorize one. A reused instance
+  // must not follow a different origin, even on a newly requested scan.
+  function origin() {
+    try {
+      const url = new URL(page("URL"));
+      return url.protocol === "https:" ? url.origin : null;
+    } catch {
+      return null;
+    }
+  }
+  const initialOrigin = origin();
   const attr = (node, key) => Element.prototype.getAttribute.call(node, key);
   const tag = getter(Element.prototype, "localName");
   const shadow = getter(Element.prototype, "shadowRoot");
@@ -181,10 +192,10 @@ function mellowForms(doc) {
   }
 
   function inspect() {
-    const address = new URL(page("URL"));
     const groups = new Map(), singles = new Map(), blocked = new Set(), roots = [doc];
     const forms = [], inputs = new Map(), types = [];
-    if (view.document !== doc || address.protocol !== "https:" || page("visibilityState") !== "visible")
+    if (view.document !== doc || !initialOrigin || origin() !== initialOrigin ||
+        page("visibilityState") !== "visible")
       return { forms, inputs, types, roots };
     let count = 0, nodes = 0;
     const focus = active();
@@ -201,7 +212,7 @@ function mellowForms(doc) {
         if (kind !== "input" && kind !== "button") continue;
         if (kind === "input" && ++count > 2000) return null;
         const form = el.form;
-        if (form && !sameOriginAction(attr(el, "formaction"), address.origin)) blocked.add(form);
+        if (form && !sameOriginAction(attr(el, "formaction"), initialOrigin)) blocked.add(form);
         if (!(el instanceof HTMLInputElement)) continue;
         const owner = form ?? parent.call(el) ?? root;
         if (el.maxLength === 1) singles.set(owner, (singles.get(owner) ?? 0) + 1);
@@ -213,7 +224,7 @@ function mellowForms(doc) {
     }
     for (const [owner, group] of groups) {
       if (blocked.has(owner) || (owner instanceof Element &&
-          (!sameOriginAction(attr(owner, "action"), address.origin) ||
+          (!sameOriginAction(attr(owner, "action"), initialOrigin) ||
            attr(owner, "role") === "search" ||
            /newsletter|nieuwsbrief|subscribe|search/.test(fold(
              [attr(owner, "id"), attr(owner, "name"), attr(owner, "aria-label")].join(" ")
@@ -251,6 +262,7 @@ function mellowForms(doc) {
   // target = {revision, id, purpose, fields: [{id, role}, ...]}. Require
   // an ordered subset including the focus, never a selector from the page.
   function resolve(target) {
+    if (target.document && target.document.origin !== initialOrigin) return null;
     if (!Document.prototype.hasFocus.call(doc) || !Array.isArray(target.fields) ||
         !target.fields.length || target.fields.length > 32) return null;
     const { report, inputs } = snapshot();
