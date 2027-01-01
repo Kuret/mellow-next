@@ -669,6 +669,12 @@ fn two_tabs_in_one_space_can_paint_at_the_same_time() -> Result<()> {
         Some([0x27, 0x5c, 0x6f, 0xff]),
     )?;
     observe(&*first, size, Some(&site.url), Some("First"), green)?;
+    // Shrink the viewport while a screenshot can still be in flight.
+    // On Windows a single frame at these sizes needs several strips.
+    for step in 0..12 {
+        first.send(Input::Resize(Size::new(900 - 16 * step, 840 - 8 * step)));
+        thread::sleep(Duration::from_millis(12));
+    }
     let new_size = Size::new(590, 695);
     first.send(Input::Resize(new_size));
     observe(&*first, new_size, None, None, green)

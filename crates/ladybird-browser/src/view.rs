@@ -126,6 +126,9 @@ impl View {
     }
 
     fn resize(&mut self, browser: &mut Browser, size: Size, zoom: u16) -> Result<()> {
+        // A pending screenshot can be clipped to the new viewport. Discard
+        // all its strips before changing the bounds used by the renderer.
+        self.leave(browser);
         let mut window = browser.window(&self.context);
         self.pressed = None;
         self.input.release(&mut window)?;
