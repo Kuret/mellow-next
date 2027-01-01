@@ -272,17 +272,20 @@
       "profile": "linux-host"
     },
     "linux-upgrade": {
-      "command": "{binary} --ignored --exact chromium_ubo::a_stock_profile_keeps_its_sign_ins_and_gains_ublock",
-      "inputs": ["host"],
-      "binary": {"test": "web", "features": "extension-tests"},
-      "env": {
-        "MELLOW_BIN": "{linux}",
-        "MELLOW_CEF_OSR": "{previous_linux}/cef/mellowcef",
-        "MELLOW_CEF_UBO": "{linux}/cef-ubo/mellowcef",
-        "MELLOW_GECKO": "{linux}/gecko/firefox"
-      },
-      "artifacts": {"tar": ["Mellow-Next/cef-ubo/*", "Mellow-Next/gecko/*"], "previous_tar": ["*"]},
-      "tier": "release"
+      "command": "python3 scripts/linux-upgrade.py {previous_linux} {linux} {output}/upgrade",
+      "inputs": ["window", "scripts/linux-upgrade.py", "scripts/browser-smoke.py"],
+      "artifacts": {"tar": ["*"], "previous_tar": ["*"]},
+      "tier": "release",
+      "memory": 10,
+      "report": "^Upgrade passed[.]"
+    },
+    "windows-upgrade": {
+      "command": "python3 scripts/windows-upgrade.py {previous_win} {win} {previous_linux}/mellow-relay {output}/upgrade-failure.png",
+      "inputs": ["wine", "window", "scripts/windows-upgrade.py", "scripts/windows-ui.py", "scripts/browser-smoke.py"],
+      "artifacts": {"win": ["*"], "previous_win": ["*"], "previous_tar": ["*"]},
+      "tier": "release",
+      "profile": "wine-host",
+      "report": "^Upgrade passed[.]"
     },
     "relay-upgrade": {
       "command": "scripts/test-personal-sync.sh --direct 19456",
@@ -512,16 +515,6 @@
       "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web", "features": "extension-tests"},
       "minimum": 28,
       "profile": "wine-host"
-    },
-    "windows-upgrade": {
-      "command": "python3 scripts/windows-smoke.py {win} --binary {binary} --ubo --stock-profile {previous_win}",
-      "inputs": ["wine", "host"],
-      "platform": "windows",
-      "groups": ["desktop", "windows"],
-      "artifacts": {"win": ["cef-ubo/*", "gecko/*", "mellow-desktop.exe"], "previous_win": ["*"]},
-      "memory": 10,
-      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web", "features": "extension-tests"},
-      "tier": "release"
     },
     "windows-ui": {
       "command": "python3 scripts/windows-ui.py {win}",
