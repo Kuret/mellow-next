@@ -44,11 +44,13 @@ At low volume, play the low tone in one pane and the high tone in the other. In 
 
 Open **Lake trail** from the download page in an ordinary Space. On the PC press **Ctrl+E**, choose **Compare with linked input…** and select **Lead with Gecko**. On Android, press and hold the tab, choose **Tab engine**, then **Compare with linked input…** and **Lead with Gecko**. The [comparison controls](BROWSER.md#compare-with-linked-input) operate on this device only.
 
-Choose **Pass**. Each counter should read **1 pick**. Try the daylight slider, then scroll to the middle of the trail list. After scrolling stops, check that both panes highlight the same stop. The percentages can differ. Select Chromium to lead and try again. Choose [**Insert “Café 42”**](BROWSER.md#try-the-same-sample-text), then tap or click the empty **Trail note** field. Check that the same text appears once in each pane.
+The other pane only follows at first. Scroll to the middle of the trail list. After scrolling stops, check that both panes highlight the same stop. The percentages can differ. At the bottom of the page, follow **More field checks**. Both panes should open it. Go **Back**.
 
-Finally, try the ferry or bridge button. The labels differ between engines. Look for an orange ring in the leading pane. Only the leading page should record a choice, and the other pane should show **Out of step** on the PC or **No match yet** on Android. Choose **Pass** again. Both panes should count it. The other device should still have only the original tab.
+Now choose **Mirror clicks and typing** and confirm it. Nothing on this page is submitted or saved, so a wrong click is harmless. Choose **Pass**. Each counter should read **1 pick**. Try the daylight slider and keep the pointer on it. Select Chromium to lead and try again. Choose [**Insert “Café 42”**](BROWSER.md#try-the-same-sample-text), then tap or click the empty **Trail note** field. Check that the same text appears once in each pane.
 
-On the PC, choose [**Compare pixels**](BROWSER.md#compare-pixels). Look for both positions of **Pass** in orange. Press **Space** to see the original frames. Change the reference by selecting an engine in the sidebar. Press **Escape** to return to the live pages. The comparison should still be linked.
+Finally, try the ferry or bridge button. The labels differ between engines. Look for an orange ring in the leading pane. Only the leading pane should record a choice. After a few seconds, the other pane should show **Left out: no match**. Choose **Pass** again. Only the leading pane should count it. The other device should still have only the original tab.
+
+On the PC, choose [**Compare pixels**](BROWSER.md#compare-pixels). Look for both positions of **Pass** in orange. Press **Space** to see the original frames. Change the reference by selecting an engine in the sidebar. Press **Escape** to return to the live pages. The comparison should still say **Mirroring clicks and typing**.
 
 ## Prepare a new test over SSH
 

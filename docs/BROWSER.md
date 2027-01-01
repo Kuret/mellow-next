@@ -30,6 +30,7 @@ On a phone, swipe from the sidebar edge or tap the edge handle. The address, new
 | Ctrl+B | Collapse or dock the sidebar |
 | Ctrl+Shift+Page Up or Ctrl+Shift+Page Down | Switch between open Spaces |
 | Ctrl+Shift+L | Lock an isolated Space, with or without a password |
+| Ctrl+Shift+K | In a comparison, switch between following and [mirroring clicks and typing](#mirror-clicks-and-typing) |
 | Ctrl+, | Open Settings |
 | Ctrl+Q | Close the current browser window |
 | F11 | Toggle full screen |
@@ -283,46 +284,78 @@ This experimental helper uses the system WebKitGTK libraries. Keep them up to da
 
 ### Compare with linked input
 
-Use this to browse one site in several engines at the same time. You control one pane and the others follow.
+Use this to browse one site in several engines at the same time. You control one pane. What the other panes do is up to you:
 
-**A linked click acts on the account you’re signed in to in each engine.** If you choose **Delete** or **Send** in the leading pane, the same button is pressed in every pane. Each engine has its own sign-ins, so these can be different accounts. Use a test account or a page without a sign-in when that matters. The [two-device test](TWO-DEVICE.md#try-linked-input) includes a practice page.
+| | What the other panes do |
+| --- | --- |
+| **Follow** | They scroll along, go to the same address and make the same cookie choices. Nothing else. Every comparison starts like this. |
+| **Mirror clicks and typing** | They also repeat your clicks and what you type, on the accounts you’re signed in to in each engine. |
+| **Use separately** | Nothing. Each pane works on its own. |
 
 1. Open a tab in an ordinary Space or, on desktop, in a passwordless isolated Space. On desktop press **Ctrl+E**. On Android, press and hold the tab and choose **Tab engine**.
 2. Choose **Compare with linked input…**. If more than two engines are available, choose which ones to compare. Pick the engine that will lead. The comparison stays on this device. It leaves your history and the saved split unchanged.
-3. Use the leading pane. Clicks, taps, scrolling and hovering go to the other panes too. Mellow looks for the same control in each page, so a button can sit in a different place in each layout. The control and everything around it have to match: its label and link address, nearby text, pictures and field values, and the heading above it. Only one control may match. It also finds controls inside embedded frames, such as the buttons in a cookie dialog. After scrolling stops, the other panes line up with the same item or the same part of the page.
-4. Type as usual. On desktop, text, pasted text, dropdown choices and **Enter** go to the same field in every pane. On Android, this works with a physical keyboard. What you type on the on-screen keyboard stays in the leading pane, but the other pane follows when submitting a search opens a results page. If Ladybird is in the comparison, typing stays in the leading pane, because Mellow can’t reliably check for private fields in Ladybird. With no field selected, only keys that scroll, move focus or close something go to every pane. The site’s keyboard shortcuts stay in the leading pane.
+3. Use the leading pane. The others follow.
+4. To change what they do, use the sidebar or its **…** menu on desktop. On Android, tap the status at the top, or use the buttons beside it on a wide screen. **Ctrl+Shift+K** (**⌘⇧K** on Mac) switches between following and mirroring.
 5. To make another pane lead on desktop, select **Lead** on the label under the pane or in the sidebar. You can also press **Ctrl** and the pane number. On macOS, use **Command** instead of Ctrl. On Android, tap the pane header or press **Ctrl+1** or **Ctrl+2** on a physical keyboard.
-6. To work in one pane at a time, choose **Pause linked input** on desktop or **Use separately** on Android. Choose **Link input** on desktop or **Link** on Android to continue together. On a narrow Android screen, tap the input status at the top to find these options.
 
-**Cookies and sign-ins.** Each pane uses the same cookies and site data as your other tabs in that engine and Space. Sites remember your cookie choice and your sign-in, even after you reload or close the comparison. If you choose **Clear site data** in a Space, its comparison closes along with its tabs.
+**Cookies and sign-ins.** Each pane uses the same cookies and site data as your other tabs in that engine and Space. Each engine has its own sign-ins, so the panes can use different accounts. Sites remember your cookie choice and your sign-in, even after you reload or close the comparison. If you choose **Clear site data** in a Space, its comparison closes along with its tabs.
 
-**Private fields.** What you type in a password field, one-time code or card field stays in the leading pane. That includes a password after you choose to show it. Text in a field without a label or another name stays there too.
+#### Follow
 
-**Signing in and paying.** Mellow pauses before a button that could sign you in, pay, order or confirm something. None of the panes gets the click or key. Mellow looks at the words on the button and at what is around it, such as a password field, a card field from a payment company or an embedded frame. When in doubt it pauses, so this can also happen with an ordinary button on a sign-in or checkout page. Choose **Use separately** and complete the step in each pane. Then choose **Link input** on desktop or **Link** on Android. Search buttons, filters and **Accept cookies** work in every pane.
+- **Scrolling.** The other panes scroll along with your mouse wheel, finger, keys or scrollbar, including in a list inside the page. After scrolling stops, they line up with the same item or the same part of the page. They also show where your pointer is.
+- **Links and searches.** The other panes open the address that the leading pane went to. They never get your click or what you typed. Search results work the same way.
+- **Cookie choices.** If you choose **Accept**, **Reject**, **Save choices** or **Manage options** in a cookie dialog, the other panes get the same choice. Mellow only does this for a button whose label is such a choice, in a dialog of a known consent platform or one whose title is about cookies. Everything around the button also has to match. In other cookie dialogs, make the choice in each pane yourself.
 
-**When pages differ.** Pages can show different ads, text or dialogs in each engine. The panes keep going:
+Everything else stays in the leading pane: other clicks, typing, menus and dropdown choices. You can sign in, pay or send something there, and it happens once.
 
-- **Catching up** means that a pane is still loading or still looking for the control.
-- **Out of step** means that a pane missed the last action. Mellow skips a pane if the control isn’t there, if several controls match, if what is around it doesn’t match, if something covers it or if the page changed just before the click. Common reasons are different items in a list, a form that is filled in differently and an earlier step of a form. The pane rejoins as soon as the next control matches. An orange ring marks the click or tap in the leading pane until then. On Android, the other pane header can show **No match yet**.
-- **Different page** means that a pane is at another address. It gets no clicks, typing or scrolling until it shows the same page. If it stays there, Mellow opens the leading pane’s address in it, once. It doesn’t do this after a submitted form, on a sign-out page, or for an address that could work only once or only for one person. It also leaves the pane alone if the addresses differ only after the **?**. Go to the same page in that pane yourself, or choose **Return to start**.
+**Different page** means that a pane is at another address. Mellow doesn’t open an address in the other panes after a submitted form, on a sign-out page, or if the address could work only once, only for one person or does something by itself, such as adding an item to a cart. Go to the same page in that pane yourself, or choose **Return to start**. The pane follows again from the next page on.
+
+#### Mirror clicks and typing
+
+**Every pane repeats your clicks and typing, on the accounts you’re signed in to in that engine.** If you choose **Delete** or **Send** in the leading pane, the same button is pressed in every pane. Before each click, Mellow checks that the panes show the same thing, and leaves a pane out when they differ. It can miss a difference, so there is no guarantee. Use this only where a wrong click is harmless, such as a test account or a page without a sign-in. The [two-device test](TWO-DEVICE.md#try-linked-input) includes a practice page.
+
+Mellow explains this the first time you turn it on in a comparison. It applies only to that comparison. It goes back to **Follow** if you close or restart the comparison, use the panes separately or retry a pane that stopped. While it’s on, the sidebar or status and the pane labels say so.
+
+**Clicks.** Mellow looks for the same control in each page, so a button can sit in a different place in each layout. Its label and link address have to match. So do the dialog or card around it, with its text, pictures and field values, the heading above it and everything that is selected on the page. Only one control may match. If you let go beside the button, the click is taken back in every pane. A slider follows as long as your pointer stays on it. If you drag something to another place, only the leading pane drops it.
+
+**Typing.** On desktop, text, pasted text, dropdown choices and **Enter** go to the same field in every pane. On Android, this works with a physical keyboard. What you type on the on-screen keyboard stays in the leading pane. If Ladybird is in the comparison, all typing stays in the leading pane, because Mellow can’t reliably check for private fields in Ladybird. With no field selected, only keys that scroll, move focus or close something go to every pane. The site’s keyboard shortcuts stay in the leading pane.
+
+**Private fields.** What you type in a password field, one-time code or card field stays in the leading pane. Other text goes to every pane only in a field that Mellow recognizes as harmless, such as a search box, a name, an address or a message.
+
+**Signing in and paying.** Mellow pauses before a button or link that could sign you in, pay, order, subscribe or confirm something. None of the panes gets the click or key. Mellow looks at the words on it, the heading and dialog around it, and nearby fields. When in doubt it pauses, so this can also happen with an ordinary button. Choose **Use separately** and do it in each pane, or choose **Follow** and do it once in the leading pane.
+
+**Left out.** A pane that missed something can show another selection, menu or contact than the leading pane. So it gets no more clicks and keys. It still scrolls along and goes to the same address. The pane label says why:
+
+| Label | What happened |
+| --- | --- |
+| **No match** | The same control isn’t there, several controls match, something covers it, or something around it is different. Common reasons are different items in a list and a form that is filled in differently. |
+| **Other page** | The pane was at another address or step, or its page changed just before the click. |
+| **Missed a key** | You pressed a key that Mellow doesn’t repeat, such as a shortcut of the site. |
+| **Private field** | You typed something that stays in the leading pane. |
+| **Missed a drag** | You dragged something to another place. |
+| **No answer** | The page was too busy. |
+
+The pane takes part again once every pane opens a new page. To continue on this page, make sure that the panes show the same thing and choose **Link again**. An orange ring marks the click that was missed.
+
+**Catching up** means that a pane is still loading or still looking for the control. Clicks and keys that come after it wait their turn.
 
 Mellow never sends input to a pane that shows a different site from the leading pane. A match can’t predict what a site’s code will do. Choose **Compare with Chromium**, **Compare with Gecko** or **Compare with WebKit** for two independent tabs you want to keep.
 
-**Back, Forward and reload** apply to every pane while input is linked. When input is separate, they apply to the pane you used last.
+#### In every comparison
+
+**Back, Forward and reload** apply to every pane. If you use the panes separately, they apply to the pane you used last.
 
 - On desktop, use **Back**, **Forward** and **Reload pages** in the sidebar. You can also press **Alt+Left**, **Alt+Right** and **Ctrl+R**. **Ctrl+Shift+R** skips the cache. On macOS, use **Command+[**, **Command+]** and **Command+R**.
 - On Android, use the arrows in a pane header or the system Back gesture. With a physical keyboard, **Alt+Left**, **Alt+Right** and **Ctrl+R** also work.
 - If you have unsaved edits, Mellow asks before you go back or forward.
 
-**Start again.** **Restart comparison** on desktop or **Restart both** on Android opens the starting address again in every pane. **Return to start** does the same without restarting the engines. It’s available while input is paused. Cookies and sign-ins stay. If one engine stops, choose **Retry** in that pane. It rejoins at the page of the leading pane.
+**Start again.** **Restart comparison** on desktop or **Restart both** on Android opens the starting address again in every pane. **Return to start** does the same without restarting the engines. On Android it’s available while you use the panes separately. Cookies and sign-ins stay. If one engine stops, choose **Retry** in that pane. It continues at the page of the leading pane.
 
 **Zoom and size.** On desktop, the label under each pane shows the engine, its version and, if there’s room, the viewport size in CSS pixels. Use the zoom controls in the sidebar or **Ctrl++** and **Ctrl+−** to zoom all panes together. **Ctrl+0** resets zoom. At the same page zoom, two engines can report different viewport sizes. On Android, each pane header shows the viewport size below the host.
 
-A comparison doesn’t offer file pickers, downloads, camera, microphone or website dialogs. When you click a link that opens a new tab, each pane opens the matching link in that pane. Mellow blocks new windows that a button or a script asks for. Mellow sends **Escape** to the pages, so you can close a menu or cookie dialog with it. Press **Ctrl+W** on desktop or choose **×** to close the comparison.
+A comparison doesn’t offer file pickers, downloads, camera, microphone or website dialogs. A link that would open a new tab opens in the pane itself. Mellow blocks new windows that a button or a script asks for. **Escape** goes to the page, so you can close a menu or dialog with it. Press **Ctrl+W** on desktop or choose **×** to close the comparison.
 
-On Android, you can swipe through a list even when the text under your finger is on a different row in each pane. Both panes follow the swipe and line up again when scrolling stops.
-
-On Linux, a WebKit pane only follows scrolling and pointer movement. Clicks and keys stay in the leading pane, because Mellow can’t be sure in time that WebKit still shows the same page.
+On Linux, a WebKit pane follows scrolling, pointer movement and addresses. It gets no clicks or keys, not even a cookie choice, because Mellow can’t be sure in time that WebKit still shows the same page.
 
 On a [Mac build that includes WebKit](APPLE.md#compare-webkit-with-chromium-or-gecko), use an ordinary Space and an HTTPS test page. For local HTTP, use `127.0.0.1` or `[::1]`. WebKit limits navigation to GET requests on the original scheme, host and port. It blocks form submissions, file pickers, downloads and new windows. Scripts can still send requests or change data. The WebKit pane supports pointer input and navigation keys. Clicks inside embedded frames stay in the leading pane. On a Mac it has its own temporary site data, and typing in it is disabled. Mellow sends wheel events directly to the WebKit view. If converting the event changes the pointer position or scroll distance, the WebKit pane skips it. Linked input pauses if WebKit leads. This still needs a native Mac test.
 
@@ -330,9 +363,9 @@ Android needs GeckoView and a System WebView that supports both named profiles a
 
 ### Try the same sample text
 
-On desktop, choose **Insert “Café 42”** or press **Ctrl+Shift+Y** (**⌘⇧Y** on Mac). Click an empty text field in the leading pane. Press **Escape** to cancel before you click a field.
+First choose **Mirror clicks and typing**. On desktop, choose **Insert “Café 42”** or press **Ctrl+Shift+Y** (**⌘⇧Y** on Mac). Click an empty text field in the leading pane. Press **Escape** to cancel before you click a field.
 
-On Android, choose **Insert “Café 42”**. On a narrow screen, tap **Linked input** to find it. Tap an empty text field in the leading pane. To cancel before you tap a field, use **Back** or **Cancel**. With a keyboard, press **Ctrl+Shift+Y**.
+On Android, choose **Insert “Café 42”**. On a narrow screen, tap **Mirroring** to find it. Tap an empty text field in the leading pane. To cancel before you tap a field, use **Back** or **Cancel**. With a keyboard, press **Ctrl+Shift+Y**.
 
 On Lake trail in the [two-device test](TWO-DEVICE.md#try-linked-input), insert the sample in **Trail note**.
 

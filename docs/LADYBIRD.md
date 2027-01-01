@@ -5,7 +5,7 @@
 The personal Windows x64 build includes the [Ladybird 2026.53.0 alpha](https://ladybird.org/posts/windows-alpha/). Extract the entire ZIP into a new folder. Close all Mellow Next windows before opening `mellow-desktop.exe` from that folder.
 
 1. Open a test page in an ordinary Space. Press **Ctrl+E** and choose **Ladybird**. The tab now uses Ladybird. Back, Forward, Reload, page zoom, Find and the clipboard work in the tab.
-2. To keep the current page open beside Ladybird, press **Ctrl+E** in the original tab and choose **Compare with Ladybird**. To send clicks to multiple engines, use [Compare with linked input](BROWSER.md#compare-with-linked-input).
+2. To keep the current page open beside Ladybird, press **Ctrl+E** in the original tab and choose **Compare with Ladybird**. To browse in several engines at once, use [Compare with linked input](BROWSER.md#compare-with-linked-input).
 3. You can also choose Ladybird as a default. Other devices keep that preference and use an available engine if they do not have Ladybird.
 
 **Use test accounts and public pages.** Ladybird is still an alpha. In this build, Ladybird has no ad blocker and lacks downloads, file uploads, audio and a page accessibility tree. Motion can look jerky. Use another engine for sensitive information.
@@ -143,11 +143,11 @@ scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 -
 scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 --height 768 --zoom 125 --save ./zoom.png
 ```
 
-By default Ladybird leads Chromium, Gecko and WebKit. To choose another combination, list Ladybird and one or more other installed engines after `--engines`. The first engine leads. Use the sidebar to switch leaders, pause linked input or restart the comparison. Press **Escape** to close.
+By default Ladybird leads Chromium, Gecko and WebKit. To choose another combination, list Ladybird and one or more other installed engines after `--engines`. The first engine leads. Use the sidebar to switch leaders, change what the other panes do or restart the comparison. Press **Escape** to close.
 
-To try the same text in every engine, choose [**Insert “Café 42”**](BROWSER.md#try-the-same-sample-text) and click an empty text field outside a form in the leading pane. Each engine supplies the sample text locally. Press **Escape** to cancel.
+To try the same text in every engine, choose **Mirror clicks and typing**, then [**Insert “Café 42”**](BROWSER.md#try-the-same-sample-text) and click an empty text field outside a form in the leading pane. Each engine supplies the sample text locally. Press **Escape** to cancel.
 
-To test a form, choose **Pause linked input**, click a field and type made-up text. Only that pane gets the text. Ladybird ignores typing in password fields and has no paste command. The page can read what you type. The lab asks before it discards your edits.
+To test a form, choose **Use separately**, click a field and type made-up text. Only that pane gets the text. Ladybird ignores typing in password fields and has no paste command. The page can read what you type. The lab asks before it discards your edits.
 
 With `--save`, the launcher waits for all engines to display the same address and report their viewport sizes. Use `--delay 2` to give an animation two seconds to settle. Choose a new PNG file for each run. The default window is 1820 × 960.
 
