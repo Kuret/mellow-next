@@ -432,7 +432,7 @@ Open the **practice login** from the two-device test in an ordinary Space. Use m
 
 If the page reloads, a different page opens, or focus moves unexpectedly while you type, Mellow can pause keyboard input. When you see **Typing paused**, press **Escape** and check the page before starting again. Anything already sent to a page stays with that page. Other browser commands, such as opening Finder, end sign-in mode.
 
-Mellow doesn’t open the manager or read your vault. The preview has no 1Password extension. Leave the preview out of [1Password’s trusted browsers](https://support.1password.com/additional-browsers/).
+In manual sign-in mode, Mellow doesn’t open the manager or read your vault. The [optional 1Password integration](1PASSWORD.md) is available only in local test builds. The preview has no 1Password extension. Leave the preview out of [1Password’s trusted browsers](https://support.1password.com/additional-browsers/).
 
 ## Review a camera or microphone request
 

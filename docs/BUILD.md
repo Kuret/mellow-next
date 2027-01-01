@@ -542,6 +542,39 @@ codesign --verify --deep --strict "$app"
 The [pinned disk image](https://archive.mozilla.org/pub/firefox/releases/162.0.2/mac/en-US/) provides the Intel and Apple Silicon binaries. The [builder](../helpers/gecko/build.py) verifies the image against its pinned [SHA-512 digest](https://archive.mozilla.org/pub/firefox/releases/162.0.2/SHA512SUMS) and stages a private renderer without the Firefox updater. Only Mellow Next registers for web links. The [inside-out signing order](https://developer.apple.com/library/archive/technotes/tn2206/_index.html) uses local ad hoc signatures. On an Apple Silicon Mac, the locally signed app passed the renderer checks and drew Chromium, Gecko and WebKit side by side. Distribution signing and notarization still need separate checks.
 
 
+### Optional 1Password helper
+
+By default, the desktop builds omit the helper and need no Go toolchain. [Manual sign-in mode](BROWSER.md#try-a-desktop-password-manager) stays available. For a **local test build only**, use Go 1.25.14 with the modules in [go.sum](../helpers/passwords/go.sum) already cached. Linux and macOS need a native C compiler for cgo. Windows x64 builds with cgo off. The helper build runs offline.
+
+Run the pin check first, then the packaging command for your target. Use a fresh output directory and keep it separate from downloads and releases.
+
+```sh
+python3 scripts/engine_updates.py --passwords
+MELLOW_WITH_PASSWORDS=1 MELLOW_DIST="$PWD/target/local-test" scripts/linux-package.sh
+MELLOW_WITH_PASSWORDS=1 MELLOW_DIST="$PWD/target/local-test" scripts/windows-cross.sh
+MELLOW_WITH_PASSWORDS=1 MELLOW_WITH_GECKO=1 scripts/desktop-lab.sh scripts/macos-app.sh
+```
+
+| Target | Helper beside the desktop executable | Notices |
+|---|---|---|
+| Linux x64 | `Mellow-Next/mellow-passwords` | `Mellow-Next/credits/1password.txt` |
+| Windows x64 | `mellow-passwords.exe` | `credits/1password.txt` |
+| Mac, Apple silicon or Intel | `Contents/MacOS/mellow-passwords` | `Contents/Resources/Credits/1password.txt` |
+
+The [builder](../helpers/passwords/build.sh) also targets Linux ARM64. There’s no ARM64 Linux browser package here. On Mac, build one architecture at a time. The packager checks the helper slice and signs it locally before signing the app. Use the Linux compatibility build to check ELF dependencies against the Debian 12 baseline.
+
+`MELLOW_WITH_PASSWORDS=1 python3 scripts/package-check.py WINDOWS_ZIP LINUX_TAR_GZ` requires the helper in both archives. Without the flag, the helper is optional. The check still verifies any copy it finds. It reads the embedded version string and Go build information without running the helper. It checks the protocol, desktop build tag, cgo setting, architecture, toolchain, SDK checksum and notices. It prints the helper’s SHA-256 and checks a 9 MB budget using level 4 deflate for the helper and notices. Measure the actual package size difference again after signing.
+
+Keep the [pins](../scripts/engine_updates.json), Go module files, connector versions and dependency notices in step. On an SDK or toolchain change, review compatibility and security advisories, rerun the offline checks and rebuild every target. Run automated sign-in tests only with the isolated fake connector. Never run the packaged helper against an account in automation.
+
+### Before distribution
+
+Keep the helper out of trial downloads, preview and stable updates, and final release packages. Distribution requires a separate owner decision. Before reconsidering it, verify the installed app and helper identities, approval prompts, library loading and signing on each target. Stop on any unexplained identity, unexpected prompt, data leak, wrong destination or uncertain write. Keep updates to existing logins disabled until conflict detection and preservation of every field are proven.
+
+Review the current [API and SDK terms](https://1password.com/legal/api-sdk-terms-of-service), open-source notices, branding and limits on competing functionality, including password generation. Keep SDK object code inside the application package. Review enforceable end-user terms covering support, warranties, component restrictions, third-party status and liability. Check the privacy notice against actual data use, retention of website hints, deletion, disconnection and possible SDK reporting. The [help page](1PASSWORD.md) alone doesn’t cover these obligations.
+
+**Incident response** · The release owner coordinates incident response. For a suspected vulnerability, unauthorized access or disclosure, stop distribution and disable the affected integration. In a private incident log, record the time of discovery, the affected builds and platforms, and the impact. Keep credentials, account names, site details and raw errors out of reports. Alert the release owner immediately. The release owner assesses the incident and arranges any required notification to 1Password promptly, within 24 hours of awareness. Track containment and remediation, repeat the checks for the affected builds and obtain owner approval before resuming distribution.
+
 ### Filter lists in the packages
 
 Every package carries the folders `resources/lists` and `resources/ublock` of this checkout, with their licences. The [packaging scripts](../scripts/blocker_files.py) put them in `blocking` next to `mellow-desktop`, or in `Contents/Resources/blocking` of the Mac app. The Android app has the same files under `assets/blocking`. The release checks compare each file with the checkout and the scriptlet library with its pin.
