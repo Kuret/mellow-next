@@ -5,11 +5,14 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import runpy
 import shutil
 import subprocess as sp
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path, PureWindowsPath
 from zipfile import ZipFile
 
@@ -50,6 +53,38 @@ def test_binary(suite="web", *, extension=False):
         and event.get("executable")
     ]
     return exe
+
+
+def run_tests(command, *, timeout, **options):
+    """Show the results as they come in, and keep them."""
+    end = time.monotonic() + timeout
+    with sp.Popen(command, stdout=sp.PIPE, **options) as tests:
+        timer = threading.Timer(timeout, tests.kill)
+        timer.start()
+        try:
+            lines = []
+            for line in tests.stdout:
+                lines.append(line)
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
+        finally:
+            timer.cancel()
+    if time.monotonic() >= end:
+        raise sp.TimeoutExpired(command, timeout)
+    return sp.CompletedProcess(command, tests.returncode, b"".join(lines))
+
+
+def check_results(tests, names):
+    """A filter that matches nothing also succeeds. Require what we asked for."""
+    tests.check_returncode()
+    passed = re.search(rb"^test result: ok\. (\d+) passed", tests.stdout, re.M)
+    passed = int(passed[1]) if passed else 0
+    if not passed:
+        raise RuntimeError("No Windows test matched.")
+    # These run with --exact, so each name stands for one test.
+    missing = [name for name in names if f"test {name} ...".encode() not in tests.stdout]
+    if missing or names and passed != len(names):
+        raise RuntimeError(f"The Windows test missed a uBlock Origin check. {missing}")
 
 
 def extract(archive, folder, compositor=False, ubo=False):
@@ -213,7 +248,7 @@ def run(
                             source.extract(name, folder / "stock")
                 env["MELLOW_CEF_OSR"] = r"C:\Mellow\stock\cef\mellowcef.exe"
                 filters = ["chromium_ubo::a_stock_profile_keeps_its_sign_ins_and_gains_ublock"]
-        tests = sp.run(
+        tests = run_tests(
             [
                 "wine",
                 r"C:\Mellow\test.exe",
@@ -226,17 +261,9 @@ def run(
             ],
             cwd=folder,
             env=env,
-            check=False,
-            stdout=sp.PIPE if stock_ubo or ubo else None,
             timeout=1500 if starts is None else 60 + starts * 45,
         )
-        if stock_ubo or ubo:
-            sys.stdout.buffer.write(tests.stdout)
-        tests.check_returncode()
-        if (stock_ubo or ubo) and any(
-            f"test {name} ... ok".encode() not in tests.stdout for name in filters
-        ):
-            raise RuntimeError("The Windows test missed a uBlock Origin check.")
+        check_results(tests, filters if stock_ubo or ubo else [])
     finally:
         if prefix.is_dir():
             sp.run(["wineserver", "-k"], env=env, timeout=10, check=False)
