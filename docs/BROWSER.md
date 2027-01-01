@@ -192,11 +192,13 @@ In a Ladybird tab, Mellow dismisses JavaScript alerts, cancels confirmations and
 
 ## Choose an engine
 
-Mellow checks for a tab override first. It then tries the Space default, the global default and finally the device’s usual engine. Essentials skip the Space default. Your choice syncs even if this device doesn’t have that engine.
+Mellow checks for a tab override first. It then tries the Space default, the global default and finally the device’s platform default. The platform default is Chromium on desktop and WebKit on iPhone and iPad. On Android it is Chromium when Android System WebView supports named profiles, otherwise GeckoView. Essentials skip the Space default. Your choice syncs even if this device doesn’t have that engine.
 
 Changing a default or receiving another device’s preference leaves open pages running. On desktop and Android, reloading or using the address field applies the new preference. If the engine is unavailable here, the tab keeps using its current engine. A fresh tab uses the device’s fallback.
 
 If you cancel a switch while the new engine starts, or the new engine fails to open the page, Reload and the address field keep working in the original engine. To retry, choose the engine again. The saved preference still applies the next time Mellow opens the tab from scratch.
+
+Earlier Android builds used GeckoView in ordinary Spaces when you hadn’t chosen an engine. If WebView supports named profiles, those tabs now open in Chromium, so you may need to sign in to sites again. Your GeckoView sign-ins are still there. To keep using Gecko, choose it in **Settings → Default engine**. This changes the global default on all your devices. Space and tab overrides still take priority.
 
 Open **Rendering engine** on desktop or Android, or **Tab engine** on iPhone or iPad, to check which engine runs the page. If this device uses a different engine, the menu also shows the requested engine. On Android, **On reload** appears when the next reload will switch engines. **Page protections** shows the current engine and, when available, the GeckoView version, Android System WebView version or WebKit build.
 
@@ -207,7 +209,7 @@ On Android 12 or later, **Settings** has **Faster Gecko drawing**, which is on b
 | Windows | Chromium by default, with Mellow’s built-in blocker. Gecko includes full uBlock Origin. The personal Windows x64 build can also include [Ladybird](LADYBIRD.md#ladybird-on-windows). |
 | Linux | Chromium by default, with Mellow’s built-in blocker. Gecko includes full uBlock Origin. You can also turn on [WebKit](#optional-engines-on-linux). |
 | macOS | Chromium with Mellow’s built-in blocker. The optional Gecko build includes full uBlock Origin. Choose the [WebKit test build](APPLE.md#try-webkit-in-tabs-and-splits) for tabs and splits, or enable WebKit just for [linked comparisons](APPLE.md#compare-webkit-with-chromium-or-gecko). The three engines have run together on Apple Silicon. |
-| Android | GeckoView by default in ordinary Spaces. Passwordless isolated Spaces default to Chromium when WebView supports named profiles. Open **Page protections** to install the signed uBlock Origin extension. Chromium requires Android System WebView with named profiles. |
+| Android | Chromium by default when Android System WebView supports named profiles, otherwise GeckoView. A protected Space uses GeckoView until you turn on **Keep Chromium site data after locking**. In an ordinary Gecko tab, open **Page protections** to install the signed uBlock Origin extension. |
 | iOS and iPadOS | WKWebView with WebKit content rules. The device keeps other requested engines in the shared model. |
 
 **Switch engine** reopens the last shared address. A desktop switch keeps the original renderer until the new one commits a GET and paints. Android waits for a successful, shareable page load. Sign-ins, submitted data and page history stay with the original session. Choosing **Compare with** and another engine creates a second tab at that address and splits the current pane in one edit. It leaves the original renderer alone. Each tab can navigate independently from then on.
