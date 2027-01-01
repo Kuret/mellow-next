@@ -4,6 +4,7 @@ use super::*;
 use mellow_model::Id;
 
 mod fields;
+mod find;
 mod list;
 mod offers;
 mod operation;
@@ -113,6 +114,7 @@ pub(super) struct Passwords {
     panel: Option<View>,
     continuation: Option<Continuation>,
     observation: Option<offers::Observation>,
+    finder: find::Finder,
     serial: u64,
 }
 
@@ -130,6 +132,7 @@ impl Passwords {
         self.worker.forget();
         self.panel = None;
         self.continuation = None;
+        self.finder = Default::default();
         self.scope = None;
     }
 }
@@ -695,6 +698,7 @@ impl Browser {
     pub(super) fn poll_passwords(&mut self) -> bool {
         self.passwords.worker.tick();
         let mut changed = self.sync_password_scope();
+        changed |= self.poll_finder();
         if self.passwords.continuation.as_ref().is_some_and(|c| {
             Instant::now() >= c.until
                 || self.pages.get(&c.tab).is_none_or(|p| {

@@ -1,4 +1,5 @@
 use super::*;
+use mellow_passwords::accounts::is_id;
 use mellow_session::{PasswordAccess, PasswordAccount, PasswordSettings};
 
 #[derive(Clone, Debug)]
@@ -8,6 +9,9 @@ pub(in crate::browser) enum Screen {
     Account(Id, Id),
     Remove(Id, Id),
     Exclusions,
+    /// Accounts from 1Password CLI, and the one under review.
+    Found,
+    Review(u64, usize),
 }
 
 #[derive(Clone, Debug)]
@@ -18,6 +22,8 @@ pub(in crate::browser) enum Setting {
     Suggestions(bool),
     Forget,
     Include(String, String),
+    Find,
+    AddFound(u64, usize),
 }
 
 fn allowed_only(access: &PasswordAccess, id: Id) -> PasswordAccess {
@@ -85,12 +91,16 @@ impl Browser {
             Settings => ("1Password".into(), "Fill and save logins with the 1Password app on this device. Mellow Next stores website hints on this device for this Space. Closing the panel clears login titles and usernames.".into()),
             Space => ("1Password in this Space".into(), "Choose all accounts or select individual accounts below. Turn this setting off to disconnect this Space.".into()),
             Exclusions => ("Never ask to save".into(), "Choose a site to allow save suggestions for it again in this Space.".into()),
+            Found => self.found_header(),
+            Review(ticket, index) => self.review_header(&current, ticket, index),
             Account(id, prior) | Remove(id, prior) => {
                 let Some(a) = account(&current,id,prior) else {
                     return ("Account changed".into(), "Open 1Password settings again.".into());
                 };
                 if matches!(screen, Remove(..)) {
                     ("Remove account".into(), format!("Remove {} from Mellow Next on your synced devices? Your logins stay in 1Password.", name(a)))
+                } else if a.name.as_deref().is_some_and(is_id) {
+                    (name(a), "This is a 1Password account ID. To see which account it belongs to, go back and choose Find accounts…. Check the account before using it on this device.".into())
                 } else {
                     (name(a), "Check the account name against the 1Password sidebar before using it on this device.".into())
                 }
@@ -125,10 +135,13 @@ impl Browser {
                                 .spoken(),
                         );
                     }
-                    if Worker::installed() && current.accounts.len() < 8 {
+                    if Worker::installed() {
+                        rows.push(find::row());
+                    }
+                    if Worker::installed() && current.accounts.len() < find::MOST {
                         rows.push(Entry::new(
                             "plus",
-                            "Add account…",
+                            "Add account by name…",
                             Op::Sheet(Sheet::PasswordAccount(None)),
                         ));
                     }
@@ -246,6 +259,10 @@ impl Browser {
                 }
                 rows.push(back.gap());
             }
+            Found if !self.core.is_isolated() => return self.found_items(&current),
+            Review(ticket, index) if !self.core.is_isolated() => {
+                return self.review_items(&current, ticket, index);
+            }
             _ => rows.push(back),
         }
         rows
@@ -264,6 +281,14 @@ impl Browser {
             }
             Setting::Remove(id, prior) if !self.core.is_isolated() => {
                 self.core.remove_password_account(id, prior)
+            }
+            Setting::Find if !self.core.is_isolated() && Worker::installed() => {
+                screen = Screen::Found;
+                self.find_accounts();
+                Ok(())
+            }
+            Setting::AddFound(ticket, index) if !self.core.is_isolated() => {
+                self.add_found(ticket, index)
             }
             Setting::Access(expected, prior, access) if &expected == space => {
                 screen = Screen::Space;
