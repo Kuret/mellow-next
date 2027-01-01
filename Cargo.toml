@@ -12,6 +12,7 @@ publish = false
 mellow-version = { path = "crates/version" }
 mellow-address = { path = "crates/address" }
 mellow-blocking = { path = "crates/blocking" }
+mellow-filters = { path = "crates/filters" }
 mellow-compare = { path = "crates/compare" }
 mellow-session = { path = "crates/session" }
 mellow-sites = { path = "crates/sites" }

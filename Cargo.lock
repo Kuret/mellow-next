@@ -4192,6 +4192,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mellow-filters"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "mellow-blocking",
+ "mellow-model",
+ "serde",
+ "tokio",
+]
+
+[[package]]
 name = "mellow-host"
 version = "0.1.0"
 dependencies = [
