@@ -1,9 +1,9 @@
 //! Test builds have no route from the window to a password process. The
 //! fixture sends only synthetic events through an in-memory engine.
 use super::{
-    Action, Arc, BUSY, Browser, Command, Cx, Duration, Effect, Event, Id, Inbox, Intent, List,
-    Mode, Operation, PARTIAL, Page, Panel, Read, Reply, Request, Session, Stage, UNCONFIRMED,
-    UNFILLED, UNKNOWN, connector, forms, label, policy,
+    Action, Arc, BUSY, Browser, Command, Cx, Duration, Effect, Event, Id, Inbox, InputKind, Intent,
+    List, Mode, Operation, PARTIAL, Page, Panel, Read, Reply, Request, Session, Sheet, Stage,
+    UNCONFIRMED, UNFILLED, UNKNOWN, connector, forms, label, policy,
 };
 use gpui::{TestAppContext, VisualTestContext, Window, WindowHandle, px, size};
 use mellow_host::{Host, Input, WebAction, WebEvent};
@@ -571,6 +571,15 @@ impl WindowTest {
             this.run(super::Op::Password(screen, action), w, cx)
         });
         self.settle();
+    }
+    fn highlighted(&mut self) -> String {
+        self.edit(|this, _, _| {
+            let items = this.login_items();
+            this.pointer
+                .find(&items)
+                .map(|i| items[i].label.clone())
+                .unwrap_or_default()
+        })
     }
     fn calls(&mut self) -> Vec<&'static str> {
         self.edit(|this, _, _| this.passwords.worker.calls.clone())
@@ -1204,6 +1213,62 @@ fn a_busy_helper_saves_nothing_and_says_why() {
     assert_eq!(app.calls(), ["open"]);
     assert!(app.page.filled.lock().unwrap().is_empty());
     assert!(BUSY != super::list::problem(connector::Error::Unavailable));
+}
+
+#[test]
+fn choose_a_login_is_there_while_accounts_load_and_keeps_the_highlight() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.confirm();
+    app.edit(|this, _, _| {
+        this.passwords.worker.matched = true;
+        this.passwords.worker.hold = true;
+    });
+    app.keys("ctrl-shift-p");
+    app.edit(|this, _, _| {
+        assert!(this.passwords.panel.as_ref().unwrap().list.busy());
+        let labels: Vec<_> = this.login_items().into_iter().map(|e| e.label).collect();
+        assert_eq!(labels[..2], ["Cancel", "Choose a login…"]);
+        assert!(!labels.iter().any(|label| label == "Refresh"));
+    });
+    assert_eq!(app.highlighted(), "Cancel");
+    app.keys("down");
+    assert_eq!(app.highlighted(), "Choose a login…");
+    // Rows and the other actions arrive around the highlighted row.
+    app.edit(|this, _, _| this.passwords.worker.hold = false);
+    app.settle();
+    app.edit(|this, _, _| {
+        let labels: Vec<_> = this.login_items().into_iter().map(|e| e.label).collect();
+        assert!(labels[1].contains("Example login") && labels.iter().any(|l| l == "Refresh"));
+    });
+    assert_eq!(app.highlighted(), "Choose a login…");
+    // A late form report replaces the screen under it.
+    let screen = app.edit(|this, _, _| this.passwords.panel.as_ref().unwrap().screen);
+    app.report(2);
+    assert!(app.edit(|this, _, _| this.passwords.panel.as_ref().unwrap().screen != screen));
+    assert_eq!(app.highlighted(), "Choose a login…");
+    app.keys("enter");
+    assert!(
+        app.edit(|this, _, _| matches!(this.editing, Some(Sheet::LoginInput(InputKind::Search))))
+    );
+    assert_eq!(app.calls(), ["open", "name"]);
+}
+
+#[test]
+fn a_late_form_report_takes_the_highlight_off_a_login() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.confirm();
+    app.edit(|this, _, _| this.passwords.worker.matched = true);
+    app.keys("ctrl-shift-p");
+    app.keys("down");
+    assert!(app.highlighted().contains("Example login"));
+    app.report(2);
+    assert_eq!(app.highlighted(), "Cancel");
+    app.keys("enter");
+    assert!(app.edit(|this, _, _| this.passwords.panel.is_none()));
+    assert_eq!(app.calls(), ["open", "name"]);
+    assert!(app.page.filled.lock().unwrap().is_empty());
 }
 
 #[test]

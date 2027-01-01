@@ -66,6 +66,22 @@ pub(super) enum Action {
     Cancel,
 }
 
+impl Action {
+    /// Whether the row does the same whichever form has focus.
+    fn formless(self) -> bool {
+        matches!(
+            self,
+            Self::Cancel
+                | Self::Search
+                | Self::Matches
+                | Self::Refresh
+                | Self::Connect(_)
+                | Self::More(..)
+                | Self::Back
+        )
+    }
+}
+
 /// What a confirmed save says when the fill after it didn’t complete.
 fn saved(vault: &str, fill: &str) -> String {
     format!("Saved in {}. {fill}", label(vault))
@@ -474,6 +490,34 @@ impl Browser {
         }
     }
 
+    /// A late form report cannot redirect a previously rendered click, so
+    /// it replaces the screen. The highlight stays on a row that means the
+    /// same for any form. From a row that fills or saves it returns to Cancel.
+    fn replace_login_screen(&mut self) {
+        let shown = matches!(self.menu, Some((Panel::Logins(_), _)));
+        let before = self.login_items();
+        let held = self
+            .pointer
+            .find(&before)
+            .filter(|_| shown)
+            .map(|index| before[index].op.clone());
+        let screen = self.passwords.next();
+        self.passwords.panel.as_mut().unwrap().screen = screen;
+        match held {
+            Some(Op::Password(_, action)) if action.formless() => {
+                let entries = self.login_items();
+                let same = |e: &Entry| matches!(e.op, Op::Password(_, a) if a == action);
+                match entries.iter().position(same) {
+                    Some(index) => self.pointer.land(&entries, index),
+                    None => self.reset_login_choice(),
+                }
+            }
+            // Sign-in mode and settings don’t carry the screen.
+            Some(op) if !matches!(op, Op::Password(..)) => {}
+            _ => self.reset_login_choice(),
+        }
+    }
+
     pub(super) fn pause_passwords(&mut self) {
         self.stop_offers();
         if self
@@ -682,11 +726,8 @@ impl Browser {
             let view = self.passwords.panel.as_mut().unwrap();
             let old = view.focused.clone();
             let effect = view.receive_form(event);
-            // A late form report cannot redirect a previously rendered click.
             if view.focused != old && matches!(view.stage, Stage::Browse) {
-                let screen = self.passwords.next();
-                self.passwords.panel.as_mut().unwrap().screen = screen;
-                self.reset_login_choice();
+                self.replace_login_screen();
             }
             self.perform(effect);
             changed = true;
