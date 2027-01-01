@@ -90,7 +90,16 @@ def sandbox(root, mode, engine):
         args.extend(["--ro-bind", path, dest])
 
     for path in ("/usr/lib", "/usr/share", "/etc/fonts", "/etc/ssl/openssl.cnf"):
-        mount(path, path)
+        if engine == "webkit" and path.startswith("/usr/") and "MELLOW_WEBKIT_SYSROOT" in os.environ:
+            layer = Path(os.environ["MELLOW_WEBKIT_SYSROOT"]) / path.lstrip("/")
+            args.extend(["--overlay-src", path, "--overlay-src", layer, "--ro-overlay", path])
+        else:
+            mount(path, path)
+    if engine == "webkit":
+        for tool in ("bwrap", "xdg-dbus-proxy"):
+            mount("/usr/bin/" + tool, "/usr/bin/" + tool)
+        args.extend(["--dir", "/etc/ca-certificates/trust-source/anchors",
+                     "--dir", "/etc/ssl/certs"])
     for path in map(Path, ("/bin", "/lib", "/lib64")):
         if path.is_symlink():
             args.extend(["--symlink", path.readlink(), path])
@@ -110,7 +119,13 @@ def sandbox(root, mode, engine):
         if (GO / "testdata").exists():
             mount(GO / "testdata", "/tmp/testdata")
     if mode in ("tls", "forms", "manual"):
-        if engine == "gecko":
+        if engine == "webkit":
+            env, binary = "MELLOW_WEBKIT", "/webkit/mellow-webkit"
+            webkit = Path(os.environ[env]).resolve(strict=True)
+            if webkit.name != "mellow-webkit":
+                raise SystemExit("Expected mellow-webkit")
+            mount(webkit, binary)
+        elif engine == "gecko":
             env, binary = "MELLOW_GECKO", "/gecko/firefox"
             gecko = Path(os.environ[env]).resolve(strict=True)
             if gecko.name != "firefox" or not (gecko.parent / "omni.ja").is_file():
@@ -127,11 +142,12 @@ def sandbox(root, mode, engine):
                          "vk_swiftshader_icd.json"):
                 if (cef.parent / file).exists():
                     mount((cef.parent / file).resolve(), "/kit/cef/" + file)
-        wrapper = root / "trusted"
-        wrapper.write_text((TOOLS / "trusting-helper.sh").read_text().replace(
-            "@nss", "/tmp/nss").replace("@helper", "/kit" + binary))
-        wrapper.chmod(0o700)
-        mount(wrapper, binary)
+        if engine != "webkit":
+            wrapper = root / "trusted"
+            wrapper.write_text((TOOLS / "trusting-helper.sh").read_text().replace(
+                "@nss", "/tmp/nss").replace("@helper", "/kit" + binary))
+            wrapper.chmod(0o700)
+            mount(wrapper, binary)
         mount(ROOT / "resources", "/blocking")
         args.extend(["--setenv", env, binary])
         if mode == "manual":
@@ -158,10 +174,10 @@ def sandbox(root, mode, engine):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("guard", "connector", "tls", "cef", "manual", "gecko", "gecko-manual", "gecko-tls"))
+    parser.add_argument("mode", choices=("guard", "connector", "tls", "cef", "manual", "gecko", "gecko-manual", "gecko-tls", "webkit-tls", "webkit"))
     options = parser.parse_args()
     reject_unsafe_builds()
     with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="signin-") as work:
-        engine = "gecko" if options.mode.startswith("gecko") else "cef"
+        engine = options.mode.split("-")[0] if options.mode.startswith(("gecko", "webkit")) else "cef"
         mode = options.mode.removeprefix(engine + "-")
         sandbox(Path(work), "forms" if mode == engine else mode, engine)

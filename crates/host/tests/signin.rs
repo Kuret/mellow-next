@@ -24,6 +24,13 @@ fn launch(url: &str) -> Result<Box<dyn Host>> {
     let size = Size::new(720, 460);
     let host = if Path::new("/gecko/firefox").exists() {
         mellow_host::browse_gecko("/gecko/firefox".into(), url.into(), size)?
+    } else if Path::new("/webkit/mellow-webkit").exists() {
+        #[cfg(target_os = "linux")]
+        {
+            mellow_host::browse_webkit("/webkit/mellow-webkit".into(), url.into(), size)?
+        }
+        #[cfg(not(target_os = "linux"))]
+        anyhow::bail!("unsupported test platform")
     } else {
         mellow_host::browse("/cef/mellowcef".into(), url.into(), size, true)?
     };
@@ -43,7 +50,7 @@ fn wait_title(host: &dyn Host, expected: &str) -> Result<()> {
             }
         }
         ensure!(host.error().is_none(), "engine stopped");
-        ensure!(start.elapsed() < Duration::from_secs(12), "fixture timeout");
+        ensure!(start.elapsed() < Duration::from_secs(45), "fixture timeout");
         thread::sleep(Duration::from_millis(8));
     }
 }

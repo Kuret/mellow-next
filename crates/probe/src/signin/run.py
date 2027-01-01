@@ -83,6 +83,10 @@ if __name__ == "__main__":
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.umask(0o077)
     tls = certificates()
+    if "MELLOW_WEBKIT" in os.environ:
+        for path in ("/etc/ca-certificates/trust-source/anchors/signin.crt",
+                     "/etc/ssl/certs/ca-certificates.crt"):
+            Path(path).write_bytes(Path("root.crt").read_bytes())
     for port, hosts in HOSTS.items():
         server = Server(("127.0.0.1", port), Site)
         threading.Thread(target=server.serve_forever, daemon=True).start()
