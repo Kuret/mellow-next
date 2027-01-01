@@ -121,7 +121,12 @@ function makeSurface() {
     // The chrome layout can be correct while an inactive child still
     // reports the previous viewport. Flush its dimensions before capture.
     document.synchronouslyUpdateRemoteBrowserDimensions(true);
-    const [w, h, ratio] = await source.getActor("Mellow").sendQuery("Viewport");
+    const [w, h, ratio, unpainted] = await source
+      .getActor("Mellow")
+      .sendQuery("Viewport");
+    // Gecko holds back a new document until it has its first styles. A
+    // capture ignores that and would show a dark page as white.
+    if (unpainted) return null;
     if (Math.abs(ratio - target) >= 0.01) return false;
     // The privileged viewport values are fractional. A snapshot of
     // 720.8 CSS pixels is fine for 721 at 125%, but stale for 720.
@@ -218,6 +223,10 @@ function makeSurface() {
           const painted = await source.getActor("Mellow").sendQuery("Painted");
           if (!current(source, before)) return;
           matched = painted || !!toolbox;
+        }
+        if (matched === null) {
+          activeUntil = Date.now() + 100;
+          return;
         }
         if (!matched) {
           if (++attempts > 40) throw new Error("Gecko viewport out of sync.");

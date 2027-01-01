@@ -348,6 +348,16 @@ export class MellowChild extends JSWindowActorChild {
     this.pending = null;
   }
 
+  // Gecko starts to suppress painting along with the first layout. Look for
+  // that layout without causing it. A loaded page may hide its root.
+  laidOut(windowUtils) {
+    const root = this.document.documentElement;
+    return (
+      this.document.readyState !== "loading" ||
+      (!!root && windowUtils.getBoundsWithoutFlushing(root).width > 0)
+    );
+  }
+
   receiveMessage({ name, data }) {
     if (name === "CancelKeyboard") this.pending = null;
     if (name === "Keyboard") return deliverKey(this, data);
@@ -427,8 +437,14 @@ export class MellowChild extends JSWindowActorChild {
       });
     }
     if (name === "Viewport") {
-      const { innerWidth, innerHeight, devicePixelRatio } = this.contentWindow;
-      return [innerWidth, innerHeight, devicePixelRatio];
+      const { innerWidth, innerHeight, devicePixelRatio, windowUtils } =
+        this.contentWindow;
+      return [
+        innerWidth,
+        innerHeight,
+        devicePixelRatio,
+        windowUtils.paintingSuppressed || !this.laidOut(windowUtils),
+      ];
     }
     if (name === "Pulse") return true;
     if (name === "IsGet") {
