@@ -6,7 +6,7 @@
 //! Each answer stays tied to the documents it came through. Input that
 //! follows from it is held back once one of them is gone or is about to go.
 use super::{
-    devtools::{Sessions, attach_frames, call, track},
+    devtools::{Observing, Sessions, attach_frames, call, track},
     *,
 };
 use mellow_surface::compare::{FrameRef, Probe, Reason, Reply, world_script};
@@ -192,6 +192,7 @@ wrap_dev_tools_message_observer! {
             browser: Option<&mut Browser>,
             message: Option<&[u8]>,
         ) -> i32 {
+            let _observing = Observing::new();
             if let Some(Ok(message)) = message.map(serde_json::from_slice::<Value>)
                 && let Some(host) = browser.and_then(|browser| browser.host())
             {
