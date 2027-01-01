@@ -615,7 +615,9 @@ impl Tab {
     fn wait(&mut self, condition: impl Fn(&E) -> bool) -> Result<()> {
         let mut start = Instant::now();
         // A new Chromium helper first proves that uBlock Origin works. Under
-        // Wine that takes up to 6 of these 8 seconds. Time the page separately.
+        // Wine, 19 starts took 3.7 to 6.4 seconds on an idle host, and 38 on a
+        // half-loaded one 5.4 to 8.4. It stops by itself after 15. Time the
+        // page separately.
         let mut starting = cfg!(windows) && self.seen.is_empty();
         loop {
             self.seen.extend(self.host.events());
@@ -632,7 +634,7 @@ impl Tab {
                 bail!("{reason}")
             };
             ensure!(
-                start.elapsed() < Duration::from_secs(8),
+                start.elapsed() < Duration::from_secs(if starting { 12 } else { 8 }),
                 "Timed out waiting for a matching event at {}. Opening status {:?}. Unmatched events {:#?}",
                 std::panic::Location::caller(),
                 self.host.opening_status(),
