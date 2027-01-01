@@ -69,22 +69,28 @@ impl Earlier {
     }
 }
 
-/// An even number of edits that leaves no tab behind.
+/// An even number of edits that leaves no tab behind. In steps, because
+/// each wait has a fixed limit and a busy machine confirms edits slowly.
 async fn ordinary(peer: &Peer, count: u64) -> u64 {
-    peer.client
-        .edit_batch(|_, add| {
-            for _ in 0..count / 2 {
-                let command = page();
-                let Command::Open { id, .. } = command else {
-                    unreachable!()
-                };
-                add(command);
-                add(Command::close(id));
-            }
-            Ok(())
-        })
-        .unwrap();
-    until(&peer.client, |s| s.pending == 0).await;
+    let mut left = count / 2;
+    while left > 0 {
+        let step = left.min(40);
+        left -= step;
+        peer.client
+            .edit_batch(|_, add| {
+                for _ in 0..step {
+                    let command = page();
+                    let Command::Open { id, .. } = command else {
+                        unreachable!()
+                    };
+                    add(command);
+                    add(Command::close(id));
+                }
+                Ok(())
+            })
+            .unwrap();
+        until(&peer.client, |s| s.pending == 0).await;
+    }
     peer.client.snapshot().applied
 }
 
