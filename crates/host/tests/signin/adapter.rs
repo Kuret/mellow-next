@@ -184,6 +184,9 @@ fn exercise(
         _ => bail!("unexpected fill result"),
     })?;
     ensure!(!host.forms(Command::Prepare { ticket: 2, target }));
+    if matches!(case, Case::Selection) {
+        wait_title(&*host, "selected")?;
+    }
     audit(&mut *host, expected)
 }
 
@@ -457,4 +460,16 @@ fn a_suggestion_needs_a_confirmed_create() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn selected_input_stays_off_the_ordinary_channel() -> Result<()> {
+    exercise(
+        launch,
+        Case::Selection,
+        LOGIN,
+        &[Role::Username, Role::CurrentPassword],
+        "pair",
+    )
 }

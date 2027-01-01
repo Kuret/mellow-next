@@ -171,7 +171,7 @@ def sandbox(root, mode, engine, case):
     output = result.stdout.decode(errors="replace")
     for line in output.splitlines():
         if re.fullmatch(r"test [a-z0-9_:]+ \.\.\. (ok|FAILED)|test result: ok\. [0-9]+ passed;.*"
-                        r"|signin (guard|connector) passed", line):
+                        r"|signin (guard|connector) passed|Error: private value in ordinary event", line):
             print(line)
     if result.returncode:
         raise SystemExit("Sign-in isolation or test failed")

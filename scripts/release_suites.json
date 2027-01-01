@@ -211,7 +211,7 @@
       "inputs": ["rust", "signin", "helpers/cef/*", "resources/*"],
       "profile": "linux-host",
       "groups": ["desktop", "chromium"],
-      "minimum": 19,
+      "minimum": 20,
       "seconds": 60,
       "timeout": 600
     },
@@ -220,7 +220,7 @@
       "inputs": ["rust", "signin", "helpers/gecko/*", "resources/*"],
       "profile": "linux-host",
       "groups": ["desktop", "gecko"],
-      "minimum": 19,
+      "minimum": 20,
       "seconds": 90,
       "timeout": 600
     },
@@ -230,7 +230,7 @@
       "artifacts": {"tar": ["Mellow-Next/blocking/*", "Mellow-Next/webkit/*"]},
       "env": {"MELLOW_WEBKIT": "{linux}/webkit/mellow-webkit"},
       "groups": ["desktop", "linux", "webkit"],
-      "minimum": 19,
+      "minimum": 20,
       "memory": 9,
       "seconds": 180,
       "timeout": 600

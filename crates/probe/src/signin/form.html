@@ -34,6 +34,14 @@ const events = [];
 form.addEventListener("submit", e => { e.preventDefault(); submitted = true; });
 for (const type of ["input", "change"]) form.addEventListener(type, e => {
   events.push(type[0] + fields.indexOf(e.target));
+  if (scenario === "selection" && type === "input" && e.target === fields[0]) {
+    fields[0].select();
+    setTimeout(() => {
+      const field = fields[0];
+      document.title = field.selectionStart === 0 && field.selectionEnd === field.value.length
+        && field.value.length ? "selected" : "bad";
+    }, 200);
+  }
   if (scenario === "mutation" && events.length === 1) {
     fields[1].replaceWith(fields[1].cloneNode());
   }

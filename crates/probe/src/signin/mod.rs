@@ -10,6 +10,7 @@ pub enum Case {
     Shadow,
     Decoys,
     Selected,
+    Selection,
     First,
     Second,
     Split,
