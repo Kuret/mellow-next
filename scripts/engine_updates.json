@@ -124,13 +124,13 @@
           "what": "Linux package with page audio",
           "where": "linux",
           "time": "not measured",
-          "run": ["MELLOW_GECKO_AUDIO=1 MELLOW_WITH_WEBKIT=1 scripts/linux-package.sh"]
+          "run": ["MELLOW_CHROMIUM_UBO_WORK=\"$PWD/target/cef-ubo\" MELLOW_GECKO_AUDIO=1 MELLOW_WITH_WEBKIT=1 scripts/linux-package.sh"]
         },
         {
           "what": "Windows ZIP",
           "where": "linux",
           "time": "not measured",
-          "run": ["scripts/windows-cross.sh"]
+          "run": ["MELLOW_WINDOWS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/windows-cross.sh"]
         },
         {
           "what": "Mac app",
@@ -176,7 +176,7 @@
           "what": "Windows ZIP with the official runtime",
           "where": "linux",
           "time": "not measured",
-          "run": ["scripts/windows-cross.sh"]
+          "run": ["MELLOW_WINDOWS_UBO_WORK=\"$PWD/target/cef-ubo\" scripts/windows-cross.sh"]
         }
       ]
     },
