@@ -835,7 +835,7 @@ fn locking_drops_an_open_editor_and_every_remembered_setting() {
 #[test]
 fn nothing_opens_a_profile_with_ublock_origin_before_the_owner_continues() {
     let home = tempfile::tempdir().unwrap();
-    let old = home.path().join("sites/a1/chromium-ubo");
+    let old = home.path().join("sites").join("a1").join("chromium-ubo");
     std::fs::create_dir_all(&old).unwrap();
     std::fs::write(old.join("Local State"), "{}").unwrap();
     let mut lab = Lab::start(home, None);

@@ -362,7 +362,7 @@ fn choice(
 
 #[cfg(test)]
 mod unit {
-    use super::{Migration, fs};
+    use super::{Migration, PathBuf, fs};
 
     #[test]
     fn the_note_names_every_profile_with_ublock_origin_and_comes_once() {
@@ -385,15 +385,16 @@ mod unit {
         let found: Vec<_> = note
             .folders
             .iter()
-            .map(|path| path.strip_prefix(data).unwrap().to_str().unwrap())
+            .map(|path| path.strip_prefix(data).unwrap().as_os_str())
             .collect();
         assert_eq!(
             found,
             [
-                "sites/a1/gecko",
-                "sites/c3/chromium",
-                "spaces/s1/p1/sites/b2/chromium-ubo"
+                PathBuf::from_iter(["sites", "a1", "gecko"]),
+                PathBuf::from_iter(["sites", "c3", "chromium"]),
+                PathBuf::from_iter(["spaces", "s1", "p1", "sites", "b2", "chromium-ubo"]),
             ]
+            .map(PathBuf::into_os_string)
         );
         assert!(note.folder().ends_with("and 1 more"));
         assert!(!note.proceed, "Enter must not give the rules up");
