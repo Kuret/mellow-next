@@ -1,6 +1,7 @@
 package app.mellownext.lab
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -60,6 +61,12 @@ class PreviewActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    // The link opens only once. Recreating this activity would close the page.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     override fun onNewIntent(intent: Intent) {
