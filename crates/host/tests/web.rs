@@ -1370,6 +1370,13 @@ fn browser_native_tools() -> Result<()> {
         assert!(tab.host.inspect(id, I::Open { at }));
         tab.wait(|ev| matches!(ev,E::Inspector(n,W::Ready) if *n==id))?;
         thread::sleep(Duration::from_millis(650));
+        if id == 3 {
+            // The blocker and native inspector share the debugger. A new
+            // main document must resume while the inspector remains open.
+            tab.host.web(A::Reload { fresh: true });
+            tab.address(&url, true)?;
+            tab.title("Target visible")?;
+        }
         if id == 2 {
             tab.host.freeze(true);
             assert!(!tab.host.inspect(91, I::Open { at: None }));
