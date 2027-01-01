@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ $# = 3 && $3 = /* ]] || exit 2
 cd "$(dirname "$0")"
-export GOWORK=off GOENV=off GOTOOLCHAIN=local GOFLAGS= GOTELEMETRY=off
+export GOWORK=off GOENV=off GOTOOLCHAIN=local GOFLAGS='' GOTELEMETRY=off
 [[ $(go env GOVERSION) = go1.25.14 ]] || { echo 'Go 1.25.14 required' >&2; exit 1; }
 scratch=$(mktemp -d "${TMPDIR:-/var/tmp}/passwords.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
