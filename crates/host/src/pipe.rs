@@ -85,6 +85,16 @@ impl Witness {
     fn holds(&self, answer: std::num::NonZeroU32) -> bool {
         !self.leaving && self.answers.contains(&(answer, self.page))
     }
+
+    /// A click or a key goes around the helper. This side can't be sure that
+    /// the page didn't change a moment ago, so those stay in the leading pane.
+    /// Scrolling and pointing do no harm.
+    fn allows(&self, answer: std::num::NonZeroU32, steps: &[mellow_surface::Step]) -> bool {
+        self.holds(answer)
+            && !steps
+                .iter()
+                .any(|step| matches!(step, mellow_surface::Step::Act(_)))
+    }
 }
 
 impl State {
@@ -665,7 +675,7 @@ impl Host for PipeHost {
             return;
         }
         if self.seated {
-            if !self.state.witness.lock().unwrap().holds(answer) {
+            if !self.state.witness.lock().unwrap().allows(answer, &steps) {
                 self.state.enqueue(WebEvent::Dropped(answer));
                 return;
             }
@@ -1243,6 +1253,27 @@ mod tests {
         assert!(!witness.holds(id(1)));
         witness.see(&answer(2));
         assert!(witness.holds(id(2)) && !witness.holds(id(3)));
+        // Only what does no harm on another page goes at all.
+        use mellow_surface::{Button, Step};
+        let click = |down| {
+            Step::Act(WebAction::Click {
+                button: Button::Left,
+                down,
+                count: 1,
+                modifiers: 0,
+            })
+        };
+        let (point, scroll) = (Step::Motion(1., 1.), Step::Scroll(0., 9.));
+        for (steps, goes) in [
+            (vec![point.clone()], true),
+            (vec![point.clone(), scroll], true),
+            (vec![point, click(true)], false),
+            (vec![click(false)], false),
+            (vec![Step::Act(WebAction::Text("a".into()))], false),
+        ] {
+            assert_eq!(witness.allows(id(2), &steps), goes, "{steps:?}");
+            assert!(!witness.allows(id(1), &steps));
+        }
     }
 
     #[test]
