@@ -87,6 +87,19 @@ if [[ ${MELLOW_WITH_GECKO:-0} == 1 ]]; then
     codesign --force --sign - "$nested"
     codesign --verify --deep --strict "$nested"
 fi
+if [[ ${MELLOW_WITH_PASSWORDS:-0} == 1 ]]; then
+    arch=$(lipo -archs "$contents/MacOS/mellow-desktop")
+    case "$arch" in
+        x86_64) goarch=amd64 ;;
+        arm64) goarch=arm64 ;;
+        *) exit 1 ;;
+    esac
+    python3 scripts/password_package.py darwin "$goarch" "$contents"
+    helper="$contents/MacOS/mellow-passwords"
+    lipo "$helper" -verify_arch "$arch"
+    codesign --force --identifier app.mellownext.passwords --sign - "$helper"
+    codesign --verify --strict "$helper"
+fi
 # Local ad hoc signatures only. Verify each layer before handing over the app.
 for tool in mellow-lab mellow-relay; do
     codesign --force --sign - "$contents/MacOS/$tool"

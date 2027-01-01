@@ -65,11 +65,16 @@ cp -a "$cef"/{chrome-sandbox,*.pak,*.dat,*.bin,libvk_swiftshader.so,libvulkan.so
 cp target/cef/release/mellowcef "$app/cef/"
 cmp "$cef/libcef.so" target/cef/release/libcef.so
 strip --strip-debug -o "$app/cef/libcef.so" "$cef/libcef.so"
+compression=-2
+if [[ ${MELLOW_WITH_PASSWORDS:-0} == 1 ]]; then
+    python3 scripts/password_package.py linux amd64 "$app"
+    compression=-4
+fi
 if [[ -n ${MELLOW_LINUX_COMPAT_ROOT:-} ]]; then
     python3 scripts/linux-runtime.py "$app"
 fi
 archive=Mellow-Next-Linux-x64.tar.gz
-tar -C "$stage" -cf - Mellow-Next | gzip -2 >"$stage/$archive"
+tar -C "$stage" -cf - Mellow-Next | gzip "$compression" >"$stage/$archive"
 gzip -t "$stage/$archive"
 # With --stage, the desktop or the helper can be from an earlier build.
 python3 scripts/release_linux.py "$stage/$archive"

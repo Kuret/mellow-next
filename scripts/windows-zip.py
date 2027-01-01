@@ -155,6 +155,7 @@ def verify_ladybird_archive(package, desktop):
 
 def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, ladybird=None):
     # Allowlist the inputs. Lab data, profiles and build caches stay out of the archive.
+    passwords = password_package.enabled(trial=trial)
     if trial:
         files = {"Mellow-Next.exe": binaries / "mellow-desktop.exe"}
     else:
@@ -182,6 +183,8 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, lady
 
     destination.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
+        if passwords:
+            files.update(password_package.stage(Path(stage), "windows", "amd64", desktop=desktop))
         archive = Path(stage) / "build.zip"
         with ZipFile(archive, "x", ZIP_DEFLATED, compresslevel=4) as output:
             for name, path in sorted(files.items()):
@@ -194,6 +197,7 @@ def package(binaries, bundle, sdk, destination, *, trial=False, gecko=None, lady
                 raise ValueError(f"Damaged ZIP entry {corrupt}")
             verify_chromium(check, desktop)
             verify_blocker(check)
+            password_package.check_zip(check, desktop)
         os.replace(archive, destination)
     print(destination)
 

@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import blocker_files
+import password_package
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = re.search(
@@ -70,11 +71,14 @@ class Chromium:
         self.stale = set()
         self.blocker = {}
 
-    def read(self, name, stream):
+    def read(self, name, stream, extra=()):
         self.names.add(name)
-        if name in PARTS and missing(stream, PARTS[name]):
-            self.stale.add(name)
-        elif name.startswith(APP + "blocking/"):
+        if name in PARTS:
+            absent = missing(stream, (*PARTS[name], *extra))
+            if absent.intersection(PARTS[name]):
+                self.stale.add(name)
+            return set(extra) - absent
+        if name.startswith(APP + "blocking/"):
             self.blocker[name.removeprefix(APP)] = blocker_files.digest(stream)
 
     def check(self):
@@ -91,11 +95,23 @@ class Chromium:
 
 def main(path):
     chromium = Chromium()
+    passwords = password_package.Archive("linux")
+    desktop = set()
     with tarfile.open(path, "r|gz") as archive:
         for item in archive:
-            if item.isfile():
+            if passwords.relevant(item.name):
+                if not item.isfile() or not item.name.startswith(APP):
+                    raise ValueError("Unexpected password helper entry.")
+                name = item.name.removeprefix(APP)
+                if name == passwords.name and not item.mode & 0o100:
+                    raise ValueError("Expected an executable password helper.")
+                passwords.read(name, archive.extractfile(item))
+            elif item.isfile() and item.name == DESKTOP:
+                desktop = chromium.read(item.name, archive.extractfile(item), password_package.desktop_markers())
+            elif item.isfile():
                 chromium.read(item.name, archive.extractfile(item))
     chromium.check()
+    passwords.check(desktop)
 
 
 if __name__ == "__main__":
