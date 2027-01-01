@@ -1,0 +1,151 @@
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import release_check as checks
+import release_jobs as jobs
+import wine_lanes
+
+
+class Inputs(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.binary = self.root / "test.exe"
+        self.binary.write_bytes(b"first")
+        self.sources = {"fixture.html": "a", "smoke.py": "b"}
+        self.spec = dict(command="test", inputs=["*.html", "smoke.py"], binary=True,
+                         artifacts={"win": ["cef/*"]})
+        self.entries = {"cef/helper": "v1", "other.exe": "v1"}
+
+    def digest(self):
+        return checks.digest(self.spec, self.sources,
+                             {"win": (self.entries, ["other.exe"])}, self.binary)
+
+    def test_only_declared_package_contents_matter(self):
+        key = self.digest()
+        self.assertIsNotNone(key)
+        self.entries["other.exe"] = "v2"
+        self.assertEqual(self.digest(), key)
+        self.entries["cef/helper"] = "v2"
+        self.assertNotEqual(self.digest(), key)
+
+    def test_binary_fixture_command_and_names_matter(self):
+        for change in (lambda: self.binary.write_bytes(b"second"),
+                       lambda: self.sources.update({"fixture.html": "changed"}),
+                       lambda: self.spec.update(command="test --all"),
+                       lambda: self.entries.update({"cef/new": "v1"})):
+            previous = self.digest()
+            change()
+            self.assertNotEqual(previous, self.digest())
+
+    def test_unknown_or_missing_input_disables_reuse(self):
+        self.entries["new.dll"] = "v1"
+        self.assertIsNone(self.digest())
+        del self.entries["new.dll"]
+        self.sources["smoke.py"] = None
+        self.assertIsNone(self.digest())
+        del self.sources["smoke.py"]
+        self.assertIsNone(self.digest())
+        self.spec["inputs"] = []
+        self.assertIsNone(self.digest())
+
+    def test_zip_content(self):
+        archive = self.root / "w.zip"
+        with zipfile.ZipFile(archive, "w") as package:
+            package.writestr("lib/test.exe", b"first")
+        self.assertEqual(checks.members(archive)["lib/test.exe"][1], checks.sha(self.binary))
+
+    def test_reuse_requires_evidence(self):
+        row = dict(digest="v1", result="pass", log=str(self.binary))
+        self.assertTrue(checks.reusable(row, "v1"))
+        self.assertFalse(checks.reusable(row, "v1", force=True))
+        self.assertFalse(checks.reusable(row, "v2"))
+        self.assertFalse(checks.reusable(row, None))
+        self.assertFalse(checks.reusable({**row, "result": "flaky"}, "v1"))
+        self.binary.unlink()
+        self.assertFalse(checks.reusable(row, "v1"))
+
+    def test_summary(self):
+        rows = [dict(suite="one", tests=2, result="pass", seconds=3.0, log="one.log", run="rerun")]
+        with contextlib.redirect_stdout(io.StringIO()):
+            checks.summary(self.root, "abc", rows, {"win": "sum"})
+        data = json.loads((self.root / "summary.json").read_text())
+        self.assertEqual(data["results"], rows)
+        self.assertEqual(data["sha256"]["win"], "sum")
+        self.assertIn("one.log", (self.root / "summary.md").read_text())
+
+
+class Verification(unittest.TestCase):
+    def test_passing_exit_without_tests_is_not_a_pass(self):
+        for report, output in [("rust", "test result: ok. 1 passed;"),
+                               ("node", "# pass 1"), ("python", "Ran 1 test in 1s"),
+                               ("lanes", "Windows tests: 1 failed: [] flaky: []"),
+                               ("^Window check passed", "Window check passed.")]:
+            spec = dict(report=report, minimum=1)
+            with self.subTest(report=report):
+                self.assertEqual(checks.verdict(spec, 0, output), ("pass", 1))
+                self.assertEqual(checks.verdict(spec, 1, output), ("fail", 1))
+                self.assertEqual(checks.verdict(spec, 0, "noise"), ("fail", 0))
+                self.assertEqual(checks.verdict({**spec, "minimum": 2}, 0, output), ("fail", 1))
+
+    def test_android_discovery_and_executed_counts(self):
+        spec = dict(report="android", minimum=520, discovered=529)
+        for counts, result in [("520 of 529", "pass"), ("519 of 529", "fail"),
+                               ("520 of 528", "fail")]:
+            self.assertEqual(checks.verdict(spec, 0, "Android tests: " + counts)[0], result)
+
+    def test_admission_reserves_memory(self):
+        self.assertTrue(jobs.fits(10, 10, lambda: 32 * jobs.GIB))
+        self.assertFalse(jobs.fits(10, 10, lambda: 32 * jobs.GIB - 1))
+        spec = dict(memory=10, seconds=100, parallel=True)
+        self.assertEqual(list(checks.schedule({"a": spec}, 2, self.fail, lambda n: n,
+                                              reader=lambda *_: False)), ["a"])
+
+    def test_tiers(self):
+        suites = checks.expand(json.loads(checks.CONFIG.read_text()))
+        self.assertIn("matcher", checks.select(suites, "change", ["crates/compare/src/lib.rs"])[0])
+        self.assertNotIn("matcher", checks.select(suites, "change", ["docs/BUILD.md"])[0])
+        chosen, unknown = checks.select(suites, "candidate", ["new-platform/code"])
+        self.assertTrue(unknown)
+        self.assertIn("windows-general", chosen)
+        self.assertNotIn("linux-cold", checks.select(suites, "final")[0])
+        self.assertIn("linux-cold", checks.select(suites, "nightly")[0])
+        self.assertNotIn("windows-general", checks.select(suites, "candidate")[0])
+        for spec in suites.values():
+            self.assertTrue(set(spec["artifacts"]) <= set(json.loads(checks.CONFIG.read_text())["artifacts"]))
+            self.assertTrue(spec["inputs"])
+
+    def test_parallel_failure_cannot_turn_green(self):
+        def fake(cmd, log, memory):
+            if "--list-tests" in cmd:
+                log.write_text("a: test\nb: test\n")
+                return 0, 1
+            if "--prepare" in cmd:
+                return 0, 1
+            name = cmd[-1]
+            fail = name == "a" and log.stem.startswith("lane-")
+            Path(cmd[cmd.index("--report") + 1]).write_text(
+                json.dumps({name: ["FAILED" if fail else "ok", 1]}))
+            return int(fail), 1
+
+        with (tempfile.TemporaryDirectory() as work, patch("wine_lanes.execute", fake),
+              patch("wine_lanes.sp.check_output", return_value=b"wine"),
+              patch("wine_lanes.fits", return_value=True), contextlib.redirect_stdout(io.StringIO())):
+            root = Path(work)
+            archive = root / "win.zip"
+            archive.write_bytes(b"example")
+            spec = dict(memory=10, minimum=2, serial=[])
+            self.assertEqual(wine_lanes.run(archive, "test", 2, root, root / "state", spec), 1)
+            result = json.loads((root / "lanes.json").read_text())
+            self.assertEqual(result["flaky"], ["a"])
+            self.assertEqual(result["attempts"][0]["failed"], ["a"])
+            self.assertEqual(result["attempts"][-1]["lane"], "retry-1")

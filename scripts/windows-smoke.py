@@ -371,7 +371,7 @@ if __name__ == "__main__":
     if args.lanes:
         if args.x11 or args.gecko_compositor:
             parser.error("Use --lanes with the packaged Wayland tests.")
-        spec = json.loads((ROOT / "scripts/release_suites.json").read_text())["windows-general"]
+        spec = json.loads((ROOT / "scripts/release_suites.json").read_text())["suites"]["windows-general"]
         output = args.output or Path(tempfile.mkdtemp(dir=disk(), prefix="mellow-results-"))
         raise SystemExit(wine_lanes.run(args.archive, binary, args.lanes, output, args.state, spec))
     with tempfile.TemporaryDirectory(dir=disk(), prefix="mw-") as work:
