@@ -23,6 +23,7 @@ fn click(host: &mut dyn Host, x: f64, y: f64) {
 }
 
 fn audit(host: &mut dyn Host, expected: &str) -> Result<()> {
+    host.web(WebAction::Focus(true));
     click(host, 410., 20.);
     wait_title(host, expected)
 }
@@ -310,27 +311,27 @@ fn cancel_focus_loss_and_lock_discard_late_values() -> Result<()> {
     audit(&mut *host, "empty")
 }
 
-fn linked(url: &str) -> Result<Box<dyn Host>> {
-    isolated()?;
-    let host = if Path::new("/gecko/firefox").exists() {
-        mellow_host::browse_gecko("/gecko/firefox".into(), url.into(), Size::new(720, 460))?
-    } else {
-        mellow_host::compare_chromium(url.into(), Size::new(720, 460), true)?
-    };
-    host.web(WebAction::Focus(true));
-    Ok(host)
-}
-
 #[test]
 #[ignore = "scripts/test-signin.py cef"]
 fn linked_pane_cannot_consume_another_choice() -> Result<()> {
+    isolated()?;
     let url = Case::Basic.url(LOGIN);
-    let mut left = linked(&url)?;
-    let mut right = linked(&url)?;
+    let engine = if Path::new("/gecko/firefox").exists() {
+        "Gecko"
+    } else if Path::new("/webkit/mellow-webkit").exists() {
+        "WebKit"
+    } else {
+        "Chromium"
+    };
+    let mut profile = mellow_host::SiteData::default();
+    let mut left = profile.compare(engine, url.clone(), Size::new(720, 460))?;
+    let mut right = profile.compare(engine, url, Size::new(720, 460))?;
+    right.web(WebAction::Focus(true));
     wait_title(&*left, "ready")?;
     wait_title(&*right, "ready")?;
-    let target = watch(&*left, 1, LOGIN, false)?.unwrap();
     watch(&*right, 2, LOGIN, false)?;
+    left.web(WebAction::Focus(true));
+    let target = watch(&*left, 1, LOGIN, false)?.unwrap();
     ensure!(!right.forms(Command::Prepare {
         ticket: 1,
         target: target.clone()
