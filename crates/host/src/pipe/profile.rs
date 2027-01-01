@@ -1667,17 +1667,58 @@ mod tests {
         assert!(!hub.capture.releasing());
     }
 
-    fn prepared(hub: &Hub, id: ViewId, wake: bool) {
-        let mut bytes = vec![];
-        ProfileReply {
-            id,
-            packet: Some(Packet::Prepared),
+    // Capture replies before they reach the host. A test can deliver any
+    // pending packet first, without a clock, sleep or helper process.
+    #[derive(Default)]
+    struct Replies(Vec<ProfileReply>);
+
+    impl Replies {
+        fn hold(&mut self, id: ViewId, packet: Packet) {
+            self.0.push(ProfileReply {
+                id,
+                packet: Some(packet),
+            });
         }
-        .write(&mut bytes)
-        .unwrap();
-        let (sender, receiver) = mpsc::sync_channel(1);
-        assert!(hub.receive(bytes.as_slice(), sender).is_err()); // EOF
-        assert_eq!(receiver.try_recv().is_ok(), wake);
+
+        fn deliver(&mut self, index: usize, hub: &Hub) -> bool {
+            let mut bytes = vec![];
+            self.0.remove(index).write(&mut bytes).unwrap();
+            let (sender, receiver) = mpsc::sync_channel(1);
+            assert!(hub.receive(bytes.as_slice(), sender).is_err()); // EOF
+            receiver.try_recv().is_ok()
+        }
+    }
+
+    fn prepared(hub: &Hub, id: ViewId, wake: bool) {
+        let mut replies = Replies::default();
+        replies.hold(id, Packet::Prepared);
+        assert_eq!(replies.deliver(0, hub), wake);
+    }
+
+    #[test]
+    #[ignore = "requires Node for the Gecko window fixture"]
+    fn gecko_waits_for_the_empty_document_before_loading_the_pane() -> Result<()> {
+        let hub = Hub::default();
+        let mut replies = Replies::default();
+        for id in [ViewId::MIN, ViewId::MAX] {
+            insert(&hub, id);
+            assert_eq!(hub.next(), [ProfileCommand::Prepare(id)]);
+            replies.hold(id, Packet::Prepared);
+        }
+        // A later receipt cannot let the second address overtake the first.
+        assert!(replies.deliver(1, &hub));
+        assert!(hub.next().is_empty());
+        assert!(replies.deliver(0, &hub));
+        let commands = hub.next();
+        assert_eq!(commands.len(), 2);
+        let mut bytes = vec![];
+        commands[0].write(&mut bytes)?;
+        let status = Command::new("node")
+            .arg("../../scripts/tests/gecko-opening.js")
+            .arg(String::from_utf8(bytes)?)
+            .status()?;
+        ensure!(status.success(), "Gecko opened the page out of order");
+        Ok(())
     }
 
     #[test]

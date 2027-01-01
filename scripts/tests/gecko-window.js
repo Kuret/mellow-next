@@ -22,6 +22,13 @@ function spares({ slow = false } = {}) {
     ChromeUtils: {
       importESModule: () => ({
         BrowserWindowTracker: {
+          // Older Gecko helpers awaited startup alone.
+          promiseOpenWindow() {
+            const child = this.openWindow();
+            return new Promise((resolve) => {
+              observers.add(() => resolve(child));
+            });
+          },
           openWindow() {
             const listeners = new Set();
             const progress = new Set();
