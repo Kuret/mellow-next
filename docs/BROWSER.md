@@ -217,7 +217,7 @@ On desktop, ordinary Spaces share one profile per engine. If you sign in with Ge
 In the personal Windows x64 build, extract the entire ZIP into a new folder. Close all Mellow Next windows and start `mellow-desktop.exe` from that folder. Open a test page and press **Ctrl+E**.
 
 - **Chromium** uses Mellow’s [built-in blocker](BLOCKING.md). **Gecko** runs uBlock Origin. Each engine keeps its own sign-ins.
-- Choose **Ladybird** to use the bundled alpha in the current tab. Use public pages or test accounts. Ladybird has no ad blocker in this build.
+- Choose **Ladybird** to use the bundled alpha in the current tab. Use test accounts and public pages. See [how blocking works in Ladybird](LADYBIRD.md#blocking-in-ladybird).
 - Ladybird is available in ordinary Spaces and passwordless isolated Spaces. Preview and protected Spaces use Chromium or Gecko.
 
 Gecko loads the [signed uBlock Origin extension](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) before the initial page request. Choose the shield, then **Open uBlock Origin** to use the element picker. Open **uBlock Origin logger** from the shield menu or type `> logger` in Finder. Reload with Ctrl+R to see the page’s requests. Escape returns to the page. Custom rules and dashboard settings apply to other Gecko tabs in the same profile. The desktop extension ships with the helper and has no automatic update path yet.

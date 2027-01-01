@@ -1,6 +1,6 @@
 # Blocking ads and trackers
 
-Mellow Next blocks ads and trackers in every engine except Ladybird. Which blocker runs depends on the tab’s engine.
+Mellow Next blocks ads and trackers. Supported rules vary by engine.
 
 | Engine | Blocker |
 |---|---|
@@ -8,7 +8,7 @@ Mellow Next blocks ads and trackers in every engine except Ladybird. Which block
 | WebKit on Linux, macOS, iPhone and iPad | WebKit content rules made from the same lists as the built-in blocker |
 | GeckoView on Android | uBlock Origin in ordinary Spaces, after you [install it](BROWSER.md#choose-an-engine) |
 | Android System WebView | The built-in blocker, with the [limits below](#limits-per-engine) |
-| Ladybird | None |
+| Ladybird on Windows | Ladybird’s own blocker with Mellow’s lists and rules |
 
 ## What is blocked
 
@@ -31,6 +31,7 @@ Choose the shield in the sidebar. On a tab with the built-in blocker, **Turn off
 - **Chromium** · The blocker can’t see WebSocket connections. Chromium [has no way to report them](https://github.com/chromiumembedded/cef/issues/4419) to Mellow Next.
 - **Android System WebView** · The blocker sees only the first address of a redirect. A redirected request can still reach a host the lists block. [Test it on your device](HARDWARE.md#check-android-webview-blocking).
 - **WebKit** · The engine compiles the rules, which can take a few seconds on the first launch and after an update. It supports only part of the rules in the lists.
+- **Ladybird** · [Ordinary Spaces share blocking](LADYBIRD.md#blocking-in-ladybird). Ladybird doesn’t report how many requests it blocked. It doesn’t support scriptlets, procedural cosmetic filters, popup rules or WebSocket blocking.
 
 ## Rules from uBlock Origin in Chromium
 
