@@ -113,7 +113,7 @@ JOBS=8 scripts/ladybird-lab.sh --snapshot
 
 The first command pins [2026.52.1](https://github.com/LadybirdBrowser/ladybird/tree/20fa4e74ebbca7b0db7c9ecd9ccc37f28756c649), the revision used by Elaris. The second pins the [29 December snapshot](https://github.com/LadybirdBrowser/ladybird/tree/ebac2eb1103983c7835847bcf6be3c62067b50bb). Use `--previous` for the [28 December snapshot](https://github.com/LadybirdBrowser/ladybird/tree/2be9ce865c9f1355aa58823c8edc3bc177519b55) from the earlier tests. Several source links below still pin that revision. The script checks each source archive and the unmodified [uBlock Origin packages from Mozilla](https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/versions/) against the [pinned SHA-256 values](../helpers/ladybird/pins.json). It uses 1.78.2 on all three builds and starts the upgrade test on each snapshot with 1.78.0. It runs the tests with only loopback networking, a temporary home and a read-only engine installation.
 
-To run the window test, first run `scripts/ladybird-lab.sh --snapshot`. Use the [Linux WebKit setup](BUILD.md#webkitgtk-on-linux) and the [private display tools](BUILD.md#time-the-original-sync-lab). Set `MELLOW_BIN` to the extracted Linux `Mellow-Next` directory with all three packaged engines.
+To run the window test, first run `scripts/ladybird-lab.sh --snapshot`. Use the [Linux WebKit setup](BUILD.md#webkitgtk-on-linux) and the [private display tools](BUILD.md#time-the-original-sync-lab). Set `MELLOW_BIN` to the extracted Linux `Mellow-Next` directory with all three packaged engines. The lab uses stock CEF, so build that package without `MELLOW_CHROMIUM_UBO_WORK`.
 
 ```sh
 scripts/ladybird-window.sh

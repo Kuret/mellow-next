@@ -1,4 +1,4 @@
-Mellow Next · Chromium + uBO for Windows
+Mellow Next · Chromium with uBlock Origin for Windows
 
 This build uses Chromium 158.0.8127.108 with CEF 158.0.7. For licenses
 and credits, see Chromium-LICENSE.txt, LICENSE.txt and CREDITS.html in

@@ -1,4 +1,4 @@
-Mellow Next · Experimental Chromium renderer for Linux
+Mellow Next · Chromium with uBlock Origin for Linux
 
 This build uses Chromium 158.0.8127.108 with CEF 158.0.7. See
 Chromium-LICENSE.txt, LICENSE.txt and CREDITS.html in this folder.
