@@ -157,7 +157,7 @@
       "command": "python3 -B -m unittest discover -s scripts/tests",
       "inputs": ["scripts/*", "helpers/*", "rust", "artwork/*", ".github/*", "android/app/build.gradle.kts"],
       "tier": "change",
-      "minimum": 355,
+      "minimum": 357,
       "report": "python",
       "parallel": true,
       "memory": 4,
@@ -167,7 +167,7 @@
       "command": "node --test --test-reporter=tap scripts/tests/*.test.js",
       "inputs": ["scripts/tests/*.js", "crates/*", "helpers/*", "android/app/src/*", "ios/*"],
       "tier": "change",
-      "minimum": 189,
+      "minimum": 190,
       "report": "node",
       "parallel": true,
       "memory": 3,
@@ -187,7 +187,7 @@
       "inputs": ["rust"],
       "tier": "change",
       "memory": 10,
-      "minimum": 518,
+      "minimum": 627,
       "seconds": 104
     },
     "gecko-order": {
@@ -216,7 +216,7 @@
     "workspace": {
       "command": "cargo test --locked --workspace",
       "inputs": ["rust", "artwork/*", "helpers/*"],
-      "minimum": 614,
+      "minimum": 1220,
       "memory": 12,
       "groups": ["core", "desktop", "android", "linux"]
     },
