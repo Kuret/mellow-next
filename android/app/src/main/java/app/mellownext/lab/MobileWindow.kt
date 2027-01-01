@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -178,7 +179,13 @@ private fun WindowContent(state: BrowserState, actions: MobileActions, modifier:
     BoxWithConstraints(modifier.background(p.wash)) {
         val dockWidth = if (maxWidth >= 920.dp) 280.dp else 264.dp
         val wide = maxWidth >= 648.dp
-        SideEffect { state.wide = wide }
+        // The keyboard takes space from maxHeight, but must not hide a pane.
+        val window = LocalWindowInfo.current.containerSize
+        val short = with(LocalDensity.current) { window.height.toDp() } < 480.dp
+        SideEffect {
+            state.wide = wide
+            state.short = short
+        }
         val fullscreen = state.fullscreen
         val docked = wide && !state.prefs.compact && fullscreen == null
         LaunchedEffect(docked) { if (docked) state.revealing = false }

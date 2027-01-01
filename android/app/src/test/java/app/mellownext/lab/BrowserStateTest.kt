@@ -908,7 +908,7 @@ class BrowserStateTest {
         drain()
         core.splitTabs(d, e, true)
         observe()
-        assertEquals(listOf(c, d), panes)
+        assertEquals(listOf(c, d, e), panes)
         val neighbour = requireNotNull(tabs[d])
         core.closeTab(c)
         observe()
@@ -1017,6 +1017,7 @@ class BrowserStateTest {
 
         // Both visible panes close. The third pane was hidden and stays unselected.
         wide = true
+        short = true
         val c = openTab("three.test")
         val d = openTab("four.test")
         val e = openTab("five.test")
@@ -1139,6 +1140,53 @@ class BrowserStateTest {
     }
 
     @Test
+    fun anUnfoldedScreenShowsAndFocusesEveryPane() = runBrowser {
+        wide = true
+        val a = openTab("one.test")
+        val b = openTab("two.test")
+        val c = openTab("three.test")
+        val d = openTab("four.test")
+        split(a, b)
+        drain()
+        core.splitTabs(b, c, true)
+        core.splitTabs(a, d, true)
+        observe()
+        // (a / d) | (b / c)
+        val all = listOf(a, d, b, c)
+        select(a)
+        assertEquals(all, panes)
+        assertTrue(all.all { it in tabs })
+        val grid = layout
+        val pages = all.map { tabs[it] }
+        for (id in all) {
+            focus(id)
+            assertEquals(id, selected)
+            assertEquals(all, panes)
+            assertEquals(grid?.revision, layout?.revision)
+            assertTrue(id in requireNotNull(layout).pair.tabs)
+        }
+        assertEquals(pages, all.map { tabs[it] })
+        // On a phone held sideways the last focused pane keeps its own neighbor.
+        short = true
+        assertEquals(listOf(b, c), panes)
+        wide = false
+        assertEquals(listOf(c), panes)
+        wide = true
+        short = false
+
+        // The focus stays inside the pair when a peer closes the focused pane.
+        core.closeTab(c)
+        observe()
+        assertEquals(b, selected)
+        assertEquals(listOf(a, d, b), panes)
+        core.closeTab(b)
+        observe()
+        assertEquals(a, selected)
+        assertEquals(listOf(a, d), panes)
+        assertSame(pages[0], current)
+    }
+
+    @Test
     fun aPeerResizeKeepsTheFocusedPairOfANestedSplit() = runBrowser {
         fun resize(tab: String, index: Int, percent: Int, stacked: Boolean) {
             val grid = requireNotNull(core.layout(tab))
@@ -1152,6 +1200,7 @@ class BrowserStateTest {
             observe()
         }
         wide = true
+        short = true
         val a = openTab("one.test")
         val b = openTab("two.test")
         val c = openTab("three.test")

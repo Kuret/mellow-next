@@ -39,6 +39,15 @@ class SplitShapeTest {
         )
 
     @Test
+    fun aScreenShowsEveryPaneThatHasRoom() {
+        assertEquals(listOf("a", "b", "c"), nested.project("b", wide = true, short = false))
+        assertEquals(listOf("a", "b"), nested.project("b", wide = true, short = true))
+        assertEquals(listOf("c"), nested.project("c", wide = true, short = true))
+        assertEquals(listOf("b"), nested.project("b", wide = false, short = false))
+        assertEquals(listOf("gone"), nested.project("gone", wide = true, short = false))
+    }
+
+    @Test
     fun movingAParentKeepsNestedRatiosAndSeams() {
         val shape = nested.shape(listOf("a", "b", "c"))!!.moved("across", .68f)
         val frame = SplitFrame(903, 707, 6)

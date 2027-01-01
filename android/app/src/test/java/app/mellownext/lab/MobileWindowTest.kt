@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
@@ -1428,13 +1429,13 @@ class MobileWindowTest {
                 assertEquals(new, saved.panes[1].tab)
                 assertEquals(mdn, saved.panes[2].tab)
                 assertEquals(0.5f, saved.panes[2].top)
-                assertEquals(listOf(new, mdn), panes)
+                assertEquals(listOf(previous.panes.first().tab, new, mdn), panes)
             }
         }
 
     @Test
     @Config(qualifiers = "w900dp-h880dp-mdpi")
-    fun aDockedDragBelowTheSecondPaneKeepsBothTabsInView() =
+    fun aDockedDragBelowTheSecondPaneKeepsEveryTabInView() =
         window(factory = { Surface(it) }) {
             val mdn = side.rows.single { it.title == "MDN Web Docs" }.id
             val added = side.rows.single { it.title == "Firefox Source Docs" }.id
@@ -1447,17 +1448,25 @@ class MobileWindowTest {
             compose.onRoot().performTouchInput { up() }
             compose.runOnIdle {
                 runBlocking { drain() }
-                assertEquals(listOf(mdn, added), panes)
+                assertEquals(checkNotNull(layout).panes.map { it.tab }, panes)
+                assertEquals(listOf(mdn, added), panes.drop(1))
                 assertEquals(mdn, selected)
             }
             compose.onRoot().saveScreen("nested-bottom")
-            compose.runOnIdle {
-                val shown = paneDrag.slots.values.associate { it.first to it.second.boundsInRoot() }
-                assertTrue(shown.getValue(mdn).bottom <= shown.getValue(added).top)
-            }
             val tree = checkNotNull(layout)
             val outside = tree.panes.first().tab
-            compose.onRoot().performTouchInput { swipe(Offset(580f, 440f), Offset(580f, 548f)) }
+            val nested = compose.runOnIdle {
+                val shown = shownPanes()
+                val (left, above, below) = listOf(outside, mdn, added).map { shown.getValue(it) }
+                assertEquals(above.width, below.width, 1f)
+                assertEquals(left.width, above.width, 1f)
+                assertEquals(left.height, above.height + below.height + 8, 1f)
+                assertEquals(8f, below.top - above.bottom, 1f)
+                assertEquals(8f, above.left - left.right, 1f)
+                Offset(above.center.x, above.bottom + 4)
+            }
+            compose.onAllNodesWithContentDescription("Resize split").assertCountEquals(2)
+            compose.onRoot().performTouchInput { swipe(nested, nested + Offset(0f, 108f)) }
             compose.runOnIdle {
                 runBlocking { drain() }
                 val resized = checkNotNull(layout)
@@ -1465,19 +1474,103 @@ class MobileWindowTest {
                 assertEquals(tree.panes.first(), resized.panes.first())
                 assertTrue(resized.dividers.last().firstPercent > 55u)
                 select(outside)
-                assertEquals(listOf(outside, mdn), panes)
+                assertEquals(listOf(outside, mdn, added), panes)
+            }
+            // Moving the outer divider keeps the proportions of the split inside it.
+            val before = compose.runOnIdle { shownPanes() }
+            val outer = before.getValue(outside).let { Offset(it.right + 4, it.center.y) }
+            compose.onRoot().performTouchInput { swipe(outer, outer - Offset(150f, 0f)) }
+            compose.runOnIdle {
+                runBlocking { drain() }
+                val moved = checkNotNull(layout)
+                assertTrue(moved.dividers.first().firstPercent < 35u)
+                assertEquals(1, moved.dividers.map { it.firstPercent }.drop(1).distinct().size)
+                val now = shownPanes()
+                assertTrue(now.getValue(mdn).width > before.getValue(mdn).width + 100)
+                assertEquals(before.getValue(mdn).height, now.getValue(mdn).height, 1f)
+                assertEquals(before.getValue(added).top, now.getValue(added).top, 1f)
+            }
+        }
+
+    private fun BrowserState.shownPanes() =
+        paneDrag.slots.values
+            .filter { it.second.isAttached }
+            .associate { it.first to it.second.boundsInRoot() }
+
+    private fun BrowserState.nestSplit(): List<String> {
+        val tabs =
+            listOf("ridge", "lake", "hill").map {
+                core.openUrl(side.spaceId, "https://$it.test/").id
+            }
+        core.splitTabs(tabs[0], tabs[1], false)
+        core.splitTabs(tabs[1], tabs[2], true)
+        val grid = checkNotNull(core.layout(tabs[0]))
+        core.setDivider(grid.gridId, grid.revision, grid.dividers.first().id, 10u, false)
+        observe()
+        select(tabs[2])
+        return tabs
+    }
+
+    @Config(qualifiers = "w772dp-h740dp-mdpi")
+    @Test
+    fun foldingKeepsTheFocusedPageAndRestoresEveryPane() {
+        val width = mutableStateOf(772.dp)
+        val height = mutableStateOf(740.dp)
+        window(
+            factory = { Surface(it) },
+            viewport = { Modifier.requiredSize(width.value, height.value) },
+        ) {
+            val tabs = compose.runOnIdle { nestSplit() }
+            val page = checkNotNull(current)
+            val surface = compose.runOnIdle { page.driver as Surface }
+            compose.onAllNodesWithContentDescription("Resize split").assertCountEquals(2)
+            compose.onNodeWithText("3/3").assertDoesNotExist()
+            compose.onRoot().saveScreen("split-unfolded")
+            val open = compose.runOnIdle {
+                assertEquals(tabs, panes)
+                val shown = shownPanes()
+                // A 10% pane has its real size, as on the desktop.
+                val whole = shown.getValue(tabs[1]).right - shown.getValue(tabs[0]).left + 8
+                assertEquals(whole * .1f - 8, shown.getValue(tabs[0]).width, 1f)
+                shown
+            }
+            // The keyboard takes half of the window. Every pane stays.
+            compose.runOnIdle { height.value = 380.dp }
+            compose.runOnIdle {
+                assertEquals(tabs, panes)
+                height.value = 740.dp
+            }
+            compose.runOnIdle { width.value = 390.dp }
+            compose.onNodeWithContentDescription("Resize split").assertDoesNotExist()
+            compose.onNodeWithText("3/3").assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(listOf(tabs[2]), panes)
+                assertSame(page, current)
+                width.value = 772.dp
+            }
+            compose.runOnIdle {
+                assertEquals(tabs, panes)
+                assertEquals(open, shownPanes())
+                assertSame(page, current)
+                assertEquals(1, surface.attached)
+                assertEquals(0, surface.releases)
+            }
+        }
+    }
+
+    @Config(qualifiers = "w832dp-h354dp-mdpi")
+    @Test
+    fun aPhoneOnItsSideShowsOnlyTheFocusedPair() =
+        window(factory = { Surface(it) }) {
+            val tabs = compose.runOnIdle { nestSplit() }
+            compose.onNodeWithContentDescription("Resize split").assertExists()
+            compose.onNodeWithText("3/3").assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(tabs.drop(1), panes)
+                select(tabs[0])
+                assertEquals(tabs.take(2), panes)
             }
             compose.onNodeWithContentDescription("Resize split").assertDoesNotExist()
-            compose.runOnIdle {
-                focus(mdn)
-                assertEquals(mdn, selected)
-                core.perform(Action.RENAME, added, "Firefox docs")
-                observe()
-                assertEquals(listOf(outside, mdn), panes)
-                select(mdn)
-                assertEquals(listOf(mdn, added), panes)
-            }
-            compose.onNodeWithContentDescription("Resize split").assertExists()
         }
 
     @Test

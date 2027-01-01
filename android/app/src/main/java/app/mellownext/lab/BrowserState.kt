@@ -122,11 +122,14 @@ internal fun Sidebar.visibleRows(folded: Set<String>): List<Row> {
 }
 
 /**
- * A narrow device projects one pane, a wider one two. The shared tree is never rewritten to fit the
+ * An unfolded or large screen shows every pane, like the desktop. A narrow one shows the focused
+ * pane and a phone on its side the focused pair. The shared tree is never rewritten to fit the
  * screen.
  */
-internal fun Layout.project(focused: String, wide: Boolean): List<String> =
-    if (wide && focused in pair.tabs) pair.tabs else listOf(focused)
+internal fun Layout.project(focused: String, wide: Boolean, short: Boolean): List<String> {
+    val shown = if (short) pair.tabs else panes.map { it.tab }
+    return if (wide && focused in shown) shown else listOf(focused)
+}
 
 internal class BrowserState(
     val core: Session,
@@ -263,6 +266,9 @@ internal class BrowserState(
         }
 
     var wide by mutableStateOf(false)
+
+    /** Too low for more than two panes. Only matters on a wide screen. */
+    var short by mutableStateOf(false)
     var folded by mutableStateOf(emptySet<String>())
     val tabs = mutableStateMapOf<String, MobileTab>()
     var replacement by mutableStateOf<MobileTab?>(null)
@@ -319,7 +325,7 @@ internal class BrowserState(
         get() = side.item(selected)
 
     val panes
-        get() = layout?.project(selected, wide) ?: listOf(selected)
+        get() = layout?.project(selected, wide, short) ?: listOf(selected)
 
     val fullscreen
         get() =
@@ -602,7 +608,7 @@ internal class BrowserState(
         return if (tab.engine == Engine.Chromium && !canUseChromium) target else tab.engine
     }
 
-    private fun update(neighbor: String? = null, following: Boolean = false) {
+    private fun update(neighbors: List<String> = emptyList(), following: Boolean = false) {
         val space = side.spaceId
         val page = selected.takeIf { following || current?.recovered == false }
         side = core.readSidebar(space, side, page)
@@ -616,11 +622,8 @@ internal class BrowserState(
         if (selected !in recovered && row == null) {
             // Reuse a pane that was already on screen. Selecting through
             // select() would load pages that only just came into view.
-            if (
-                neighbor != null &&
-                    side.item(neighbor)?.folder == false &&
-                    core.currentVisit(selected) == null
-            ) {
+            val neighbor = neighbors.firstOrNull { side.item(it)?.folder == false }
+            if (neighbor != null && core.currentVisit(selected) == null) {
                 selected = neighbor
                 tabs[neighbor]?.lastUsed = ++generation
                 save()
@@ -717,9 +720,14 @@ internal class BrowserState(
         val follow = mutableSetOf<String>()
         val switching = replacement?.id
         val visible = panes.toSet()
-        val neighbor =
-            if (visible.size == 2 && fullscreen == null) visible.singleOrNull { it != selected }
-            else null
+        // The focus moves to the other half of the pair first, then to a page that is loaded.
+        val neighbors =
+            if (fullscreen != null) emptyList()
+            else
+                (layout?.pair?.tabs.orEmpty().filter { it in visible } + visible)
+                    .distinct()
+                    .filter { it != selected }
+                    .sortedByDescending { it in tabs }
         for ((id, tab) in tabs.toMap()) {
             val change = tab.reconcile(core)
             if (change == Change.UNCHANGED) continue
@@ -735,7 +743,7 @@ internal class BrowserState(
             }
         }
         val hidden = side.locked
-        update(neighbor, following = selected in follow)
+        update(neighbors, following = selected in follow)
         if (!side.locked && follow.isNotEmpty())
             panes
                 .filter { it in follow }
@@ -1240,6 +1248,7 @@ internal class BrowserState(
         current?.exitFullscreen()
         abortSwitch()
         selected = id
+        if (layout?.pair?.tabs?.contains(id) == false) layout = core.layout(id)
         tabs[id]?.lastUsed = ++generation
         save()
     }
