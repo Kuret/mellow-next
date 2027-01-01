@@ -639,6 +639,20 @@ test("masked codes, payment challenges and weak substring matches are not logins
   ]) assert.deepEqual(roles(form(input(attrs))), [], JSON.stringify(attrs));
 });
 
+test("unsupported password rules prevent generation without disclosing their text", () => {
+  for (const restrictions of [{ pattern: "" }, { passwordrules: "synthetic-rule" }]) {
+    const field = password({ autocomplete: "new-password", ...restrictions });
+    const { api, target } = action(field);
+    assert.equal(target.fields[0].patterned, true);
+    assert.doesNotMatch(JSON.stringify(api.scan()), /synthetic/);
+    assert.equal(api.fill(target, { NewPassword: "synthetic" }, allow), "Refused");
+    assert.equal(field.writes.length, 0);
+  }
+  const fresh = password({ autocomplete: "new-password", minlength: "15" });
+  const { api, target } = action(fresh);
+  assert.equal(api.fill(target, { NewPassword: "short" }, allow), "Refused");
+});
+
 test("page names cannot override document or form primitives", () => {
   const field = password();
   const { api, target, doc, group } = action(field);

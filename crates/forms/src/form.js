@@ -144,7 +144,7 @@ function mellowForms(doc) {
     else return null;
     const min = input.minLength < 0 ? null : input.minLength;
     const max = input.maxLength < 0 ? null : input.maxLength;
-    const patterned = !!attr(input, "pattern");
+    const patterned = attr(input, "pattern") !== null || attr(input, "passwordrules") !== null;
     return { input, type, role, min, max, patterned };
   }
 
@@ -332,7 +332,9 @@ function mellowForms(doc) {
       let digit = 0;
       const parts = fields.map(f => f.role === "Code" && digits > 1
         ? values.Code[digit++] : values[f.role]);
-      if (fields.some((f, i) => f.max !== null && parts[i].length > f.max)) return "Refused";
+      if (fields.some((f, i) => (f.max !== null && parts[i].length > f.max) ||
+          (roles.has("NewPassword") && (f.patterned || parts[i].length < f.min))))
+        return "Refused";
 
       function current() {
         if (guard() !== true || !prepare(target)) return false;
@@ -424,7 +426,7 @@ function mellowForms(doc) {
           "action", "formaction", "form", "type", "autocomplete", "disabled", "readonly",
           "inert", "hidden", "class", "style", "role", "aria-disabled", "aria-hidden",
           "aria-label", "aria-labelledby", "for", "placeholder", "title", "id", "name",
-          "maxlength", "minlength", "pattern", "href",
+          "maxlength", "minlength", "pattern", "passwordrules", "href",
         ],
       });
       if (sent === report.revision) return;
