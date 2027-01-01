@@ -42,6 +42,7 @@ FILTERS = """
 /cross-module.js$script,redirect=noop.js
 /clean?$removeparam=tracking
 /stop-here$document
+/worker-ad/$xmlhttprequest
 127.0.0.1##.sponsor
 127.0.0.1##+js(set-constant, mellowTest, true)
 127.0.0.1##+js(window.badMarker=true)
@@ -115,6 +116,25 @@ class Site(http.server.BaseHTTPRequestHandler):
                 <script>fetch('/clean?tracking=x&keep=1');
                 fetch('/done/' + [window.early, getComputedStyle(document.querySelector('div')).display,
                       !!window.badMarker].join('/'))</script>""")
+        if self.path.startswith("/workers/"):
+            # Registrations outlive a page. Give every visit its own worker.
+            self.wfile.write(b"""<!doctype html><body><script>
+                const name = location.pathname.split("/")[2];
+                navigator.serviceWorker.register("/service.js?" + name, {scope: "/scope/" + name + "/"})
+                  .then(() => "registered", e => e.name)
+                  .then(result => fetch("/done/service/" + name + "/" + result));
+                const shared = new SharedWorker("/shared.js?" + name);
+                shared.onerror = () => fetch("/done/shared/" + name + "/failed");
+                </script>""")
+        if self.path.startswith(("/service.js", "/shared.js")):
+            self.wfile.write(b"""
+                const name = location.search.slice(1);
+                const kind = location.pathname.slice(1, -3);
+                const get = path => fetch(path + kind + "/" + name).catch(() => {});
+                const run = () => get("/worker-ad/").then(() => get("/worker-control/"));
+                if (kind === "shared") run();
+                else addEventListener("install", e => e.waitUntil(run()));
+                """)
         if self.path == "/wait.js":
             self.server.resume.wait(8)
 
@@ -507,6 +527,43 @@ class Gecko(unittest.TestCase):
             self.assertEqual(pipe.until("Failure", view=2)["code"], 226)
             pipe.until("Closed", view=2)
             self.assertFalse(any("forbidden" in p for p, *_ in self.site.requests))
+
+    def workers(self, pipe, name, filtered, view=1, space=None):
+        pipe.open(self.url.replace("/page", "/workers/" + name), view, space)
+        for kind in ("service", "shared"):
+            self.wait(f"/worker-control/{kind}/{name}")
+            requested = [p for p, *_ in self.site.requests]
+            ad = f"/worker-ad/{kind}/{name}"
+            self.assertEqual(ad not in requested, filtered, requested)
+        self.wait(f"/done/service/{name}/registered")
+
+    def test_workers(self):
+        with self.run_gecko() as pipe:
+            pipe.send(self.rules())
+            pipe.send({"Prepare": 1})
+            pipe.until("Prepare")
+            self.workers(pipe, "single", True)
+
+    def test_space_workers(self):
+        # Requests from these workers have no tab. They belong to the profile,
+        # so every Space with an open view filters them.
+        def rules(space, generation, off=False):
+            update = self.rules(generation, off)["Rules"]
+            return {"RulesFor": {"space": space, "update": update}}
+
+        with self.run_gecko() as pipe:
+            pipe.send(self.rules(100))
+            pipe.send({"Prepare": 1})
+            pipe.until("Prepare")
+            pipe.send(rules(10, 1))
+            pipe.send(rules(20, 1, off=True))
+            # An installed Space without a view must not filter this one.
+            self.workers(pipe, "off", False, 1, 20)
+            self.workers(pipe, "filtered", True, 2, 10)
+            self.workers(pipe, "strict", True, 3, 20)
+            pipe.send({"DropSpace": 10})
+            pipe.until("Closed", view=2)
+            self.workers(pipe, "closed", False, 4, 20)
 
     def test_cross_origin_replacements(self):
         with self.run_gecko() as pipe:
