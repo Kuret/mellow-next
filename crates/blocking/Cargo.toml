@@ -5,18 +5,21 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-webkit = ["adblock/content-blocking", "dep:flate2", "dep:mellow-address", "dep:serde_json"]
+webkit = ["adblock/content-blocking", "dep:flate2", "dep:mellow-address"]
 
 [dependencies]
+rustc-hash = { version = "=2.1.5", default-features = false }
+sha2 = "0.10"
+base64 = "0.23"
 thiserror.workspace = true
 flate2 = { version = "1", optional = true }
-adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation", "content-blocking"] }
 mellow-address.workspace = true
 serde_json.workspace = true
 
 [build-dependencies]
 mellow-address = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
+serde_json.workspace = true
 adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 flate2 = "1"
 sha2 = "0.10"
