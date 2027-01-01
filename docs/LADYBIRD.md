@@ -10,7 +10,7 @@ The personal Windows x64 build includes the [Ladybird 2026.53.0 alpha](https://l
 
 **Use test accounts and public pages.** Ladybird is still an alpha. In this build, Ladybird has no ad blocker and lacks downloads, file uploads, audio and a page accessibility tree. Motion can look jerky. Use another engine for sensitive information.
 
-Ordinary Ladybird tabs share a profile on this device. Each passwordless isolated Space gets its own profile. The usual [history and sync settings](BROWSER.md#search-your-history) apply to these tabs. Linked comparisons have separate, temporary profiles. Ladybird is unavailable in protected Spaces and Preview.
+Ordinary Ladybird tabs share a profile on this device. Each passwordless isolated Space gets its own profile. The usual [history and sync settings](BROWSER.md#search-your-history) apply to these tabs. A [linked comparison](BROWSER.md#compare-with-linked-input) uses the profile of its Space. The offline lab below uses temporary profiles. Ladybird is unavailable in protected Spaces and Preview.
 
 With **Keep site data after quitting** on, Ladybird keeps persistent cookies and local storage after you quit. Mellow Next starts Ladybird in [headless mode](https://github.com/LadybirdBrowser/ladybird/blob/8c03b3a8aaf0f50875439bf60deeab391c02b66d/Libraries/LibWebView/Application.cpp#L3155-L3190), which keeps IndexedDB and service worker registrations in memory only. Sites that use them may ask you to sign in again.
 
@@ -143,11 +143,11 @@ scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 -
 scripts/ladybird-window.sh --site ./dist --engines Gecko Ladybird --width 1152 --height 768 --zoom 125 --save ./zoom.png
 ```
 
-By default Ladybird leads Chromium, Gecko and WebKit. To choose another combination, list Ladybird and one or more other installed engines after `--engines`. The first engine leads. Use the sidebar to switch leaders, pause linked input or restart with fresh profiles. Press **Escape** to close.
+By default Ladybird leads Chromium, Gecko and WebKit. To choose another combination, list Ladybird and one or more other installed engines after `--engines`. The first engine leads. Use the sidebar to switch leaders, pause linked input or restart the comparison. Press **Escape** to close.
 
 To try the same text in every engine, choose [**Insert “Café 42”**](BROWSER.md#try-the-same-sample-text) and click an empty text field outside a form in the leading pane. Each engine supplies the sample text locally. Press **Escape** to cancel.
 
-To test a form, choose **Pause linked input**, click a field and type made-up text. Only that pane gets the text. If Mellow paused when you clicked a field, choose **Use separately**, then click the field again. Ladybird ignores typing in password fields and has no paste command. The page can read what you type. The lab asks before it discards your edits.
+To test a form, choose **Pause linked input**, click a field and type made-up text. Only that pane gets the text. Ladybird ignores typing in password fields and has no paste command. The page can read what you type. The lab asks before it discards your edits.
 
 With `--save`, the launcher waits for all engines to display the same address and report their viewport sizes. Use `--delay 2` to give an animation two seconds to settle. Choose a new PNG file for each run. The default window is 1820 × 960.
 
@@ -155,7 +155,7 @@ Use `--zoom` to start at a page zoom from 50% to 200%. The last two examples kee
 
 The [launcher](../scripts/ladybird_site.py) copies the site into memory. It accepts HTML, CSS, JavaScript, WebAssembly, JSON, web manifests, images and fonts. The limits are 16 MiB per file, 64 MiB total and 2,048 files and folders. Hidden files, symbolic links, hard links and special files stop the run. Remote services, frames and form submissions are unavailable.
 
-The site opens at `/case/compare`. Use relative or root-relative asset URLs. You can open other HTML files in the same site. A link to `/views/` loads `views/index.html`. The panes also follow address changes made with `history.pushState` and `history.replaceState`. Linked input pauses if the engines disagree on the destination.
+The site opens at `/case/compare`. Use relative or root-relative asset URLs. You can open other HTML files in the same site. A link to `/views/` loads `views/index.html`. The panes also follow address changes made with `history.pushState` and `history.replaceState`. If the engines disagree on the destination, the other panes show **Different page**.
 
 For a single-page app, add `--spa`. The lab starts at `/` and serves `index.html` for page requests to paths such as `/walks/ridge` when there is no matching file. Missing assets such as `/scripts/map.js` still return 404.
 
@@ -209,7 +209,7 @@ Count CSS pixels from the top left of the page in the leading pane. Leave out th
 
 Use widths from 160 to 1920 and heights from 120 to 1920, up to 2,304,000 pixels per page. A fixed size changes the page layout. `--width` and `--height` still set the window size, including for the saved PNG. The [live comparison](BROWSER.md#compare-page-sizes) also offers five presets.
 
-Each run accepts up to 32 steps. Mellow waits for linked input to settle between steps. Linked input pauses if the engines disagree on a control, a point falls outside the page or a field needs independent input. The launcher saves the paused view, reports the step and engine and exits with status 1. A successful run only means the sequence finished. Check the image for differences in layout or behavior.
+Each run accepts up to 32 steps. Mellow waits for linked input to settle between steps. The run stops if a pane misses a control, a point falls outside the page or a form needs independent input. The launcher saves that view, reports the step and engine and exits with status 1. A successful run only means the sequence finished. Check the image for differences in layout or behavior.
 
 ### Highlight differences
 

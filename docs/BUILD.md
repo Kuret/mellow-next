@@ -310,7 +310,7 @@ If Proton stops Gecko with `0xc0000005` on the first launch, `--allow-warm-start
 
 To check the fallback on a system where DXVK cannot share textures, replace `--gecko-textures` with `--system-wine --expect-pixels`. Both engines must send pixels at all three sizes. The last step checks that the GPUI window logged one failed texture check and that both engines scrolled.
 
-The source renderer uses software WebRender. On Windows, `MELLOW_GECKO_COMPOSITOR=1` with `MELLOW_GECKO_D3D11=1` lets the helper upload a frame to a new Direct3D texture and send a handle. The shell checks that the process belongs to the helper’s [Windows job](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-isprocessinjob) before duplicating any handle. The helper holds at most three unacknowledged handles per profile. A full queue, a failed export or an open dropdown uses the pixel path. Preview, protected Spaces and linked comparison panes always use pixels. See the [test results and startup limitations](RESULTS.md#gecko-compositor-experiment).
+The source renderer uses software WebRender. On Windows, `MELLOW_GECKO_COMPOSITOR=1` with `MELLOW_GECKO_D3D11=1` lets the helper upload a frame to a new Direct3D texture and send a handle. The shell checks that the process belongs to the helper’s [Windows job](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-isprocessinjob) before duplicating any handle. The helper holds at most three unacknowledged handles per profile. A full queue, a failed export or an open dropdown uses the pixel path. Preview and protected Spaces always use pixels. See the [test results and startup limitations](RESULTS.md#gecko-compositor-experiment).
 
 ### Check saved engine choices on Linux
 
@@ -406,7 +406,7 @@ scripts/test-audio.sh target/dist/Mellow-Next-Windows.zip --windows Gecko
 
 To investigate a slow first page, run the [startup test](../crates/host/tests/startup.rs). Each launch starts a new helper. By default, odd launches use temporary site data and even launches use a new saved profile. To reuse one fresh saved profile for all launches, add `--reopen` to `windows-smoke.py` or set `MELLOW_TEST_REOPEN=1` for the Cargo test. The test removes the profile when it finishes.
 
-To check the dedicated helpers used for linked comparisons, add `--dedicated` to `windows-smoke.py` or set `MELLOW_TEST_DEDICATED=1` for the Cargo test. Each helper starts with temporary site data and opens a single page. The profile preparation and dispatch times appear as `None`.
+To check dedicated helpers, which run a single page each, add `--dedicated` to `windows-smoke.py` or set `MELLOW_TEST_DEDICATED=1` for the Cargo test. Each helper starts with temporary site data and opens a single page. The profile preparation and dispatch times appear as `None`.
 
 ```sh
 python3 scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --starts 20
@@ -633,11 +633,11 @@ for mode in history cached-draft finder-reorder address-close new-tab-space offl
 done
 ```
 
-The `--retry-pane` runs stop a single test renderer after both panes have entered the sample text. The check looks for one new request to the starting address. It verifies that the surviving process keeps its edit, the replacement starts with an empty field and linked input resumes only after an explicit choice. Add or remove `--mixed` to change which engine leads.
+The `--retry-pane` runs stop a single test renderer after both panes have entered the sample text. The check looks for one new request to the starting address. It verifies that the surviving process keeps its edit, the replacement starts with an empty field and input stays linked. Add or remove `--mixed` to change which engine leads.
 
-The `--linked` runs open a disposable Chromium and Gecko pair. They check a hover, a click, a route change, a drag, a nested scroll, a change of leading engine and a deliberate mismatch. They also load the [Lake trail](TWO-DEVICE.md#try-linked-input) assets in both engines and check that each records exactly one click. The test injects local counters into its own loopback copy. The page on the download server has no reporting code.
+The `--linked` runs open a disposable Chromium and Gecko pair. They check a hover, a click, a route change, a drag, a nested scroll, a change of leading engine and a deliberate mismatch that must not pause input. They also load the [Lake trail](TWO-DEVICE.md#try-linked-input) assets in both engines and check that each records exactly one click. The test injects local counters into its own loopback copy. The page on the download server has no reporting code.
 
-The `--linked-history` runs delay one engine’s page load and send Tab and Down while it is still loading. After the page loads, one linked click adds an entry to each engine’s history. Back and Forward should move only the selected pane. The test also cancels Back when the page has an unsaved edit, then tries Back again and confirms. Use `--mixed` to start with Gecko leading.
+The `--linked-history` runs delay one engine’s page load and send Tab and Down while it is still loading. After the page loads, one linked click adds an entry to each engine’s history. Back and Forward should move both panes while input is linked and only the selected pane while it is separate. The test also cancels Back when the page has an unsaved edit, then tries Back again and confirms. Use `--mixed` to start with Gecko leading.
 
 The `--groups` runs select nonadjacent tabs and move them into a nested folder. They also check the order of the tabs and the shape of the split on the other device. Add `--undo-on-peer` to reopen the group from the second window. The first window should keep the draft from the original split.
 
@@ -675,7 +675,16 @@ For Chromium and Gecko the reader also checks **Saving…** while a second SQLit
 
 The `--login` checks type made-up values into a [local practice page](../scripts/typing_test.py). CSS changes the background as each field receives the expected value. Both Windows and Linux check that input pauses on reload. Linux also switches focus between two windows and changes the address from the second window. The tests never open a password manager.
 
-The `--linked` checks use [a local page](../crates/host/tests/web/compare.html) with the same button in different positions and lists of different lengths. They compare how far each list has scrolled after going down and back up. They also check that a mismatched button pauses input and that typing reaches only one pane in independent mode.
+The `--linked` checks use [a local page](../crates/host/tests/web/compare.html) with the same button in different positions and lists of different lengths. They compare how far each list has scrolled after going down and back up. They also check that a mismatched button leaves the panes linked and that typing reaches only one pane in independent mode.
+
+The [engine tests](../crates/host/tests/web/comparison.rs) cover cookies, storage, typing, private fields and recovery without a window. The [consent tests](../crates/host/tests/web/consent.rs) dismiss dialogs built like those of common consent platforms with one click. To try a page by hand on a machine without a display, use the [windowless driver](../crates/desktop/examples/linked_lab.rs). It reads commands from a file, prints what each pane shows and saves frames. Set the same helper variables as for the engine tests, such as `MELLOW_CEF_OSR` and `MELLOW_GECKO`:
+
+```sh
+touch steps.txt
+cargo run -p mellow-desktop --example linked_lab -- https://example.com/ steps.txt frames
+```
+
+Don’t sign in or submit forms on sites you don’t control.
 
 The camera and microphone tests require `bwrap` from bubblewrap. The `--capture` run uses Chromium. Use `--mixed --capture` to run the same check in Gecko. Both runs and the [engine tests](../crates/host/tests/web/permissions.rs) use a simulated camera and microphone in an isolated device namespace. The two-window tests suspend each helper to check the shutdown deadline.
 
