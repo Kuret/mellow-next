@@ -131,7 +131,7 @@ for app in ("Mellow-Next", "Mellow-Next-Relay"):
                     chromium.read(item.name, package.extractfile(item))
         required = ["mellow-relay", "mellow-rescue", "mellow-sync", "PERSONAL-SYNC.md"]
         if app == "Mellow-Next":
-            required += ["Mellow-Next", "mellow-desktop", "gecko/firefox", "ublock.xpi"]
+            required += ["Mellow-Next", "mellow-desktop", "gecko/firefox"]
         check(names, [f"{app}/{name}" for name in required])
 try:
     chromium.check()

@@ -47,7 +47,7 @@ class PreparePersonal(unittest.TestCase):
         self.trial = root / "target"
         self.trial.write_bytes(TRIAL)
         relay = ["mellow-relay", "mellow-rescue", "mellow-sync", "PERSONAL-SYNC.md"]
-        browser = ["Mellow-Next", *LINUX, "gecko/firefox", "ublock.xpi"]
+        browser = ["Mellow-Next", *LINUX, "gecko/firefox"]
         for app, names in (("Mellow-Next", relay + browser), ("Mellow-Next-Relay", relay)):
             with tarfile.open(self.stage / (app + "-Linux-x64.tar.gz"), "w:gz") as package:
                 for name in names:
@@ -112,7 +112,7 @@ class PreparePersonal(unittest.TestCase):
         for stock in ("mellow-desktop", "cef/mellowcef", "cef/libcef.so"):
             with tarfile.open(path, "w:gz") as package:
                 for name in (
-                    "Mellow-Next", "gecko/firefox", "ublock.xpi", "mellow-relay",
+                    "Mellow-Next", "gecko/firefox", "mellow-relay",
                     "mellow-rescue", "mellow-sync", "PERSONAL-SYNC.md", *LINUX,
                 ):
                     data = b"stock" if name == stock else LINUX.get(name, b"")

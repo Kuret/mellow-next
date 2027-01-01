@@ -9,7 +9,7 @@ fi
 umask 077
 root="$PWD/target/engines"
 cef=$(jq -er .version helpers/cef/sdk.json)
-bundle="$root/firefox-162.0.2-cef-${cef%%+*}-ubo-1.78.2-r2"
+bundle="$root/firefox-162.0.2-cef-${cef%%+*}"
 if [[ ! -d $bundle ]]; then
     mkdir -p "$root"
     tmp=$(mktemp -d "$root/.fetch.XXXXXXXX")
@@ -29,23 +29,14 @@ if [[ ! -d $bundle ]]; then
         sha512sum 838bb64bf6d99e525fcff914ee0cbfe3a27c2644299eb1af717a50a6653301abf3f92d65c7ec8ef74b9c54c32cb9d01bfdb7eac14c02bc56a6804c6ac79b39aa
     fetch cefclient.tar.bz2 "$(jq -er .linux64.url helpers/cef/sdk.json)" \
         sha256sum "$(jq -er .linux64.sha256 helpers/cef/sdk.json)"
-    fetch ublock.xpi \
-        'https://addons.mozilla.org/firefox/downloads/file/5456990/ublock_origin-1.78.2.xpi' \
-        sha256sum 8e2ab7a53250b3543318fe5bf98c5017333296b5d24d6070add67142818d10fe
     mkdir -p "$tmp/bin/cef"
     tar -xf "$tmp/firefox.tar.xz" -C "$tmp/bin"
     tar -xf "$tmp/cefclient.tar.bz2" -C "$tmp/bin/cef" --strip-components=1
-    # The clean and managed copies share read-only program files but have
-    # different distribution directories. Never write into a system install.
-    cp -al "$tmp/bin/firefox" "$tmp/bin/managed"
-    mv "$tmp/ublock.xpi" "$tmp/bin/"
-    python3 scripts/firefox-policy.py "$tmp/bin/managed/distribution/policies.json" "$bundle/ublock.xpi"
     mv -T "$tmp/bin" "$bundle"
     rm -rf -- "$tmp"
     trap - EXIT
 fi
 export MELLOW_FIREFOX="$bundle/firefox/firefox"
-export MELLOW_FIREFOX_UBO="$bundle/managed/firefox"
 export MELLOW_CEF="$bundle/cef/Release/cefsimple"
 if [[ $# -eq 0 ]]; then
     set -- cargo run --locked -p mellow-desktop

@@ -57,10 +57,7 @@ cp "$bin"/mellow-{desktop,lab,relay,rescue} "$app/"
 cp scripts/linux-launch.sh "$app/Mellow-Next"
 cp artwork/dusk.svg "$app/mellow-next.svg"
 cp scripts/mellow-sync docs/PERSONAL-SYNC.md "$app/"
-cp scripts/firefox-policy.py "$app/"
-firefox=$(dirname "$MELLOW_FIREFOX")
-cp -a "$firefox" "$app/firefox"
-cp "$firefox/../ublock.xpi" "$app/"
+cp -a "$(dirname "$MELLOW_FIREFOX")" "$app/firefox"
 cef=$(dirname "$MELLOW_CEF")
 mkdir "$app/cef"
 cp "$cef/../LICENSE.txt" "$cef/../CREDITS.html" "$app/cef/"

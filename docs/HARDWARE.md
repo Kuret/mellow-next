@@ -207,7 +207,7 @@ Use `--lab` for the older desktop controls. On Android choose **Open engine lab*
 
 A valid run loads the control script. Compare direct, redirected and service worker requests, the cosmetic rule and the server counters. An absent control or an unavailable worker cannot prove blocking. On Linux compare **Filter off** and **Filter on**. Check first load and reload. Choose **Isolate**, then **Ordinary**. For cookies, local storage and IndexedDB, record the storage result shown on the page (**Fresh**, **Same Space**, **Crossed Spaces** or **Unavailable**). A fresh process alone cannot prove persistent profile isolation.
 
-On Android use **Install uBO** in an ordinary GeckoView session. It downloads the signed add-on from Mozilla. Check the popup, picker, a site exception, update and removal. The desktop test uses a managed rule for loopback. For a comparable Android run, add the same [test rules](../scripts/firefox-policy.py) in the extension’s dashboard. Isolated Gecko pages stay unavailable while the add-on can see the shared runtime. Check WebView profile support separately.
+On Android use **Install uBO** in an ordinary GeckoView session. It downloads the signed add-on from Mozilla. Check the popup, picker, a site exception, update and removal. Isolated Gecko pages stay unavailable while the add-on can see the shared runtime. Check WebView profile support separately.
 
 ### Check sidebar replies
 
