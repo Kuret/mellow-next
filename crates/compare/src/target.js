@@ -523,8 +523,8 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     // may wait longer for one of these than for an ordinary button.
     function aboutConsent(el) {
       if (guidePort !== undefined) return false;
-      if (CONSENT.test(view.location.hostname)) return true;
-      if (!top && CONSENT.test(view.location.pathname)) return true;
+      if (!top && CONSENT.test(view.location.hostname + view.location.pathname))
+        return true;
       for (let e = el, depth = 0; e && depth < 24; e = up(e), depth++) {
         if (e === body) break;
         const className = part(e, "getAttribute", "class") || "";

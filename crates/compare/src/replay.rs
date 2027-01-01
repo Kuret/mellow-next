@@ -139,6 +139,12 @@ struct Hop {
 }
 
 impl Found {
+    /// A cookie choice in a frame. That frame can belong to any page of the
+    /// site, so the answer may still be given on the next one.
+    fn roams(&self) -> bool {
+        self.sample.target.is(Target::CONSENT) && !self.hops.is_empty()
+    }
+
     /// The point in the document that holds the frame at this depth. None if
     /// it is scrolled out of sight there, or clipped by a frame.
     fn through(&self, depth: usize) -> Option<Point> {
@@ -598,8 +604,7 @@ impl Replay {
             if reason == Reason::Page {
                 lane.grip = None;
                 lane.missed = None;
-                lane.owed
-                    .retain(|(_, press)| press.found.sample.target.is(Target::CONSENT));
+                lane.owed.retain(|(_, press)| press.found.roams());
             }
             return Vec::new();
         }
@@ -727,7 +732,7 @@ impl Replay {
         let (_, mut work) = lane.sent.remove(i).unwrap();
         match &mut work.job {
             // A consent page can replace itself just before the click.
-            Job::Press(press) if press.found.sample.target.is(Target::CONSENT) => {
+            Job::Press(press) if press.found.roams() => {
                 press.clicked |= self
                     .held
                     .as_ref()
@@ -1679,9 +1684,11 @@ impl Replay {
                 }
                 keep
             });
-            if let Some(i) = lane.owed.iter().position(|(page, press)| {
-                now >= press.next && allowed(*page, !press.found.sample.target.is(Target::CONSENT))
-            }) {
+            if let Some(i) = lane
+                .owed
+                .iter()
+                .position(|(page, press)| now >= press.next && allowed(*page, !press.found.roams()))
+            {
                 let (page, press) = lane.owed.remove(i);
                 let work = Work {
                     entered: now,
@@ -1699,9 +1706,8 @@ impl Replay {
             // It already went where the click leads.
             let passed = here.address != work.page.address && here.address == lead.address;
             if passed && !matches!(work.job, Job::Align { .. }) {
-                let consent = matches!(&work.job, Job::Press(press)
-                    if press.found.sample.target.is(Target::CONSENT));
-                if !consent {
+                let roams = matches!(&work.job, Job::Press(press) if press.found.roams());
+                if !roams {
                     if matches!(work.job, Job::Release(_)) {
                         lane.grip = None;
                     }
@@ -1710,7 +1716,7 @@ impl Replay {
                 }
             }
             let exact = match &work.job {
-                Job::Press(press) => !press.found.sample.target.is(Target::CONSENT),
+                Job::Press(press) => !press.found.roams(),
                 Job::Type { .. } | Job::Choose(_) | Job::Pan { .. } | Job::Sample(_) => true,
                 _ => false,
             };
@@ -1961,9 +1967,7 @@ impl Replay {
                 }
                 // The user has moved on. An older click that still waits for
                 // its control would come as a surprise now.
-                self.lanes[pane]
-                    .owed
-                    .retain(|(_, old)| old.found.sample.target.is(Target::CONSENT));
+                self.lanes[pane].owed.retain(|(_, old)| old.found.roams());
                 self.joined(pane);
             }
             Job::Wheel { dx, dy, .. } => {

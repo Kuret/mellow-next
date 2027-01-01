@@ -780,19 +780,21 @@ impl Tree {
     }
 
     fn consents(&self, page: &Url, top: bool, i: usize) -> bool {
-        consent(page.host_str().unwrap_or_default())
-            || !top && consent(page.path())
-            || self
-                .chain(i)
-                .take(24)
-                .take_while(|&at| self.nodes[at].local != "body")
-                .any(|at| {
-                    let class = cut(self.attr(at, "class").unwrap_or_default(), 200);
-                    let dialog = self.nodes[at].local == "dialog"
-                        || self.role(at, &["dialog", "alertdialog"]);
-                    consent(&format!("{} {class}", self.id(at)))
-                        || dialog && consent(&self.label(at))
-                })
+        // The name of a site only counts in a frame.
+        !top && consent(&format!(
+            "{}{}",
+            page.host_str().unwrap_or_default(),
+            page.path()
+        )) || self
+            .chain(i)
+            .take(24)
+            .take_while(|&at| self.nodes[at].local != "body")
+            .any(|at| {
+                let class = cut(self.attr(at, "class").unwrap_or_default(), 200);
+                let dialog =
+                    self.nodes[at].local == "dialog" || self.role(at, &["dialog", "alertdialog"]);
+                consent(&format!("{} {class}", self.id(at))) || dialog && consent(&self.label(at))
+            })
     }
 
     fn guarded(&self, page: &Url, top: bool, i: usize) -> bool {

@@ -651,3 +651,14 @@ test("the sample goes into the matching empty field once", () => {
   assert.equal(b.field.value, "Café 42");
   assert.deepEqual(b.field.events, [["beforeinput", "Café 42"], ["input", "Café 42"]]);
 });
+
+test("the name of a site never makes its buttons cookie choices", () => {
+  const CONSENT = 4;
+  for (const host of ["insomniacookies.test", "privacytools.test", "consent.test"]) {
+    const flags = (parent) =>
+      page([at([0, 0, 90, 30], h("button", {}, "Reorder"))], { url: `https://${host}/orders/10`, parent })
+        .hit("Press", 5, 5).Ok.target.flags & CONSENT;
+    assert.equal(flags(), 0, host);
+    assert.ok(flags({}), host);
+  }
+});

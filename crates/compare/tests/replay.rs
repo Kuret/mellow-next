@@ -254,18 +254,35 @@ fn a_control_that_appears_later_gets_the_whole_click_once() {
     assert!(lab.got(1).is_empty());
 }
 
+/// A button that may be a cookie choice, in the page or in a frame of it.
+fn choice(probe: &Probe, at: Point, consent: bool, inside: bool) -> Option<Reply> {
+    if inside && (probe.frame.is_empty() || probe.purpose == Purpose::Cover) {
+        return Some(Reply::Frame {
+            id: probe.id,
+            frame: FrameRef { id: 4 },
+            area: Area::WHOLE,
+            at: probe.at,
+            target: target(9),
+        });
+    }
+    let mut target = target(5);
+    if consent {
+        target.flags |= Target::CONSENT;
+    }
+    Some(hit(probe.id, at, target))
+}
+
+const CHOICES: [(bool, bool); 4] = [(true, true), (true, false), (false, true), (false, false)];
+
 #[test]
-fn only_a_cookie_choice_outlives_the_page_it_was_made_on() {
-    for (consent, clicks) in [(true, 2), (false, 0)] {
+fn only_a_cookie_choice_in_a_frame_outlives_the_page_it_was_made_on() {
+    for (consent, inside) in CHOICES {
+        let clicks = if consent && inside { 2 } else { 0 };
         let mut lab = Lab::new(2, move |pane, probe| {
             if pane == 1 {
                 return Some(Reply::stopped(probe.id, Reason::Control));
             }
-            let mut target = target(5);
-            if consent {
-                target.flags |= Target::CONSENT;
-            }
-            Some(hit(probe.id, HERE, target))
+            choice(probe, HERE, consent, inside)
         });
         lab.act(Action::Press);
         lab.act(Action::Release);
@@ -274,15 +291,9 @@ fn only_a_cookie_choice_outlives_the_page_it_was_made_on() {
         lab.replay.place(0, here(1, 2));
         assert!(lab.replay.invalidate(1, Reason::Page).is_empty());
         lab.replay.place(1, here(1, 2));
-        lab.page = Box::new(move |_, probe| {
-            let mut target = target(5);
-            if consent {
-                target.flags |= Target::CONSENT;
-            }
-            Some(hit(probe.id, THERE, target))
-        });
+        lab.page = Box::new(move |_, probe| choice(probe, THERE, consent, inside));
         lab.wait(1000);
-        assert_eq!(lab.got(1).len(), clicks);
+        assert_eq!(lab.got(1).len(), clicks, "{consent} {inside}");
     }
 }
 
@@ -857,14 +868,9 @@ fn only_a_link_lets_a_page_open_a_window_and_only_once() {
 
 #[test]
 fn a_dropped_click_marks_the_pane_and_is_not_sent_again() {
-    for (consent, again) in [(false, 0), (true, 2)] {
-        let mut lab = Lab::new(2, move |_, probe| {
-            let mut target = target(5);
-            if consent {
-                target.flags |= Target::CONSENT;
-            }
-            Some(hit(probe.id, probe.at, target))
-        });
+    for (consent, inside) in CHOICES {
+        let again = if consent && inside { 2 } else { 0 };
+        let mut lab = Lab::new(2, move |_, probe| choice(probe, probe.at, consent, inside));
         lab.act(Action::Press);
         lab.act(Action::Release);
         assert_eq!(lab.got(1).len(), 2);
@@ -876,7 +882,7 @@ fn a_dropped_click_marks_the_pane_and_is_not_sent_again() {
         }
         assert_eq!(
             lab.replay.link(1),
-            if consent {
+            if again > 0 {
                 Link::Waiting
             } else {
                 Link::Diverged(Reason::Page)
@@ -899,15 +905,16 @@ fn a_pane_on_another_page_of_the_site_gets_no_click_and_no_key() {
     assert_eq!(lab.got(0).len(), 3);
     assert!(lab.got(1).is_empty());
     assert_eq!(lab.replay.link(1), Link::Diverged(Reason::Page));
-    // A cookie dialog is the same one on every page of a site.
-    lab.page = Box::new(|_, probe| {
-        let mut target = target(5);
-        target.flags |= Target::CONSENT;
-        Some(hit(probe.id, probe.at, target))
-    });
-    lab.act(Action::Press);
-    lab.act(Action::Release);
-    assert_eq!(lab.got(1), [Action::Press, Action::Release]);
+    // A cookie dialog in a frame is the same one on every page of a site. A
+    // page that is about cookies is still a page.
+    for (consent, inside) in CHOICES {
+        lab.page = Box::new(move |_, probe| choice(probe, probe.at, consent, inside));
+        lab.act(Action::Press);
+        lab.act(Action::Release);
+        lab.wait(1000);
+        let clicks = if consent && inside { 2 } else { 0 };
+        assert_eq!(lab.got(1).len(), clicks, "{consent} {inside}");
+    }
 }
 
 #[test]
