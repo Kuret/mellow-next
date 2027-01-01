@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.Properties
 import java.util.UUID
 import java.util.zip.ZipFile
@@ -95,6 +96,37 @@ val buildArtwork = tasks.register<Exec>("buildArtwork") {
         repository.resolve("crates/address/data/adaway.txt"), fileTree(repository.resolve("crates/blocking/data")))
     outputs.dir(art)
 }
+// The lists and the scriptlet library stay separate files with their own
+// licences. The app unpacks them once and checks each against this index.
+val shippedFilters = generated.resolve("filters")
+val packFilters = tasks.register("packFilters") {
+    val lists = repository.resolve("resources/lists")
+    val library = repository.resolve("resources/ublock")
+    val sources = mapOf(
+        "lists" to fileTree(lists).apply { exclude("**/*.py", "**/*.mjs") },
+        "ublock" to fileTree(library).apply { exclude("build.mjs") },
+    )
+    inputs.files(sources.values).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(shippedFilters)
+    doLast {
+        shippedFilters.deleteRecursively()
+        val root = shippedFilters.resolve("blocking")
+        val index = sortedMapOf<String, String>()
+        for ((name, files) in sources) for (file in files) {
+            val path = name + "/" + file.relativeTo(files.dir).invariantSeparatorsPath
+            val bytes = file.readBytes()
+            // The asset merger would unpack a .gz file and change its name.
+            val asset = if (path.endsWith(".gz")) "$path.dat" else path
+            root.resolve(asset).apply { parentFile.mkdirs() }.writeBytes(bytes)
+            index[path] = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+        }
+        for (needed in listOf("ublock/library.json", "ublock/pin.json", "ublock/LICENSE.txt"))
+            check(needed in index) { "The APK needs $needed." }
+        check(index.keys.any { it.startsWith("lists/") }) { "The APK needs the shipped lists." }
+        root.resolve("index.txt").writeText(index.entries.joinToString("") { "${it.value}  ${it.key}\n" })
+    }
+}
 fun Exec.configureCore(mode: String) {
     workingDir = repository
     commandLine("bash", "scripts/android-core.sh", mode)
@@ -173,13 +205,14 @@ android {
         res.directories.add(art.resolve("res").absolutePath)
         assets.directories.add(art.resolve("assets").absolutePath)
         assets.directories.add(promptTemplates.absolutePath)
+        assets.directories.add(shippedFilters.absolutePath)
         kotlin.directories.add(generated.resolve("kotlin").absolutePath)
         jniLibs.directories.add(generated.resolve("jniLibs").absolutePath)
     }
     packaging.jniLibs.keepDebugSymbols += "**/libjnidispatch.so"
     packaging.resources.excludes += listOf("META-INF/DEPENDENCIES", "META-INF/{AL2.0,LGPL2.1}")
 }
-tasks.named("preBuild").configure { dependsOn(buildBindings, buildArtwork, buildPromptTemplates) }
+tasks.named("preBuild").configure { dependsOn(buildBindings, buildArtwork, buildPromptTemplates, packFilters) }
 
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
     .configureEach { dependsOn(buildCore) }
