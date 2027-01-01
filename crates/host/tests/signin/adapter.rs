@@ -152,6 +152,17 @@ fn exercise(
     let mut host = launch(&case.url(origin))?;
     wait_title(&*host, "ready")?;
     ensure!(host.form_events().is_empty());
+    if matches!(case, Case::Selection) {
+        host.web(WebAction::Accessibility(74));
+        let start = Instant::now();
+        while !host.events().iter().any(|e| {
+            matches!(e, WebEvent::Accessibility(doc)
+            if doc.generation == 74 && !doc.nodes.is_empty())
+        }) {
+            ensure!(start.elapsed() < Duration::from_secs(8), "reader timeout");
+            thread::sleep(Duration::from_millis(8));
+        }
+    }
     let mut target = watch(&*host, 1, origin, false)?.context("missing target")?;
     if matches!(case, Case::Selected) {
         ensure!(target.roles() == [Role::Username, Role::CurrentPassword, Role::Code]);

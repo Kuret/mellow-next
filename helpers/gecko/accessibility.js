@@ -91,7 +91,39 @@ function makeReader(isVisible) {
     return Array.from(normalized).slice(0, 256).join("");
   }
 
+  // A computed name can contain a descendant textbox's current value.
+  // Read the surrounding text nodes separately in that case. Bound the
+  // extra walk even for a deep tree of nested named controls.
+  function containerLabels() {
+    const safe = new WeakMap();
+    let remaining = 8192;
+    function standalone(node, depth) {
+      if (!node || depth > 64 || remaining-- <= 0) return false;
+      if (safe.has(node)) return safe.get(node);
+      const total = node.childCount;
+      for (let i = 0; i < total; i++) {
+        const child = node.getChildAt(i);
+        if (!child) return false;
+        const normal = {}, extended = {};
+        child.getState(normal, extended);
+        if ((normal.value & state.STATE_PROTECTED) ||
+            (extended.value & state.EXT_STATE_EDITABLE) ||
+            child.role === role.ROLE_ENTRY ||
+            child.role === role.ROLE_PASSWORD_TEXT ||
+            child.role === role.ROLE_EDITCOMBOBOX ||
+            !standalone(child, depth + 1)) {
+          safe.set(node, false);
+          return false;
+        }
+      }
+      safe.set(node, true);
+      return true;
+    }
+    return (node, kind) => named.has(kind) && !standalone(node, 0) ? "" : label(node);
+  }
+
   function project(doc, activeControls, source, initialFocus = null) {
+    const readLabel = containerLabels();
     const nodes = [];
     const ids = new Map();
     const stack = [[doc, false, true]];
@@ -127,7 +159,7 @@ function makeReader(isVisible) {
         mapped === "TextField" ||
         mapped === "Multiline" ||
         mapped === "Search";
-      const name = mapped ? label(node) : "";
+      const name = mapped ? readLabel(node, mapped) : "";
       if (!field && mapped !== "Text") {
         const ignoreText = skipText || (!!name && named.has(mapped));
         const total = node.childCount;
@@ -214,7 +246,7 @@ function makeReader(isVisible) {
       controls.get(id) === target &&
       source &&
       source === browser.browsingContext?.currentWindowGlobal &&
-      label(node) === item.label;
+      containerLabels()(node, item.role) === item.label;
     try {
       if (!valid()) return;
       const normal = {},

@@ -18,6 +18,8 @@ const password = '<input type=password autocomplete=current-password>';
 const fresh = '<input type=password autocomplete=new-password>';
 const code = '<input autocomplete=one-time-code>';
 const cases = {
+  selection: '<table><tr><td>Account <label>Login ' + username +
+    '</label></td><td>' + password + '</td></tr></table>',
   first: username,
   second: password,
   signup: username + fresh + fresh,
