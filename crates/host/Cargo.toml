@@ -29,6 +29,8 @@ webkit-tests = ["mellow-probe/ladybird-guide"]
 [dependencies]
 anyhow.workspace = true
 mellow-model.workspace = true
+mellow-blocking.workspace = true
+mellow-filters.workspace = true
 mellow-sites.workspace = true
 mellow-surface = {path="../surface"}
 tempfile.workspace = true

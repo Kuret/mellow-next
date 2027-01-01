@@ -4266,6 +4266,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "mellow-blocking",
+ "mellow-filters",
  "mellow-model",
  "mellow-probe",
  "mellow-sites",
