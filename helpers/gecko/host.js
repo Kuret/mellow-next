@@ -275,8 +275,10 @@ function startView(blocker, owners) {
     else controller?.unmute();
     emit({ Sound: { requested: muted, hidden, muted: browser.audioMuted } });
   }
+  // A POST result is local to this device. A fresh choice for its verified
+  // document (such as a one-time code) does not share the visit.
   view.forms = makeForms(id => !closed && !hidden && !checking &&
-    share && committedWindowId === id && current === browser.currentURI?.spec &&
+    committedWindowId === id && current === browser.currentURI?.spec &&
     view.active === browser && gBrowser.selectedBrowser === browser &&
     !tools.focused && (!attached || attached.live()), () => loading);
   window.addEventListener("unload", view.forms.stop, { once: true });
