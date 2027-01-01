@@ -1149,35 +1149,25 @@ fn serve(
     let native = surface.is_some();
     #[cfg(not(target_os = "linux"))]
     let native = false;
-    let files = rules::target(backend)
-        .map(|flavor| -> Result<_> {
-            let mut settings = rules::Settings::default();
-            if let Backend::Chromium { filtering, .. } = backend {
-                settings.filtering = Some(filtering);
-            }
-            let files = rules::obtain(flavor, &settings)?;
-            let packet = settings.packet(&files)?;
-            let mut fifo = pending.fifo.lock().unwrap();
-            if fifo.len() >= 2 {
-                fifo.insert(1, Control::Rules(packet));
-            }
-            Ok(files)
-        })
-        .transpose()
-        .inspect_err(|_| {
-            target.rules.unusable.store(true, Ordering::Release);
-        })?;
+    let mut settings = rules::Settings::default();
+    if let Backend::Chromium { filtering, .. } = backend {
+        settings.filtering = Some(filtering);
+    }
+    let mut delivery = rules::Delivery::new(settings);
+    delivery.status = target.rules.clone();
+    let single = rules::target(backend)
+        .map(|_| rules::Single::take(&pending, native))
+        .transpose()?;
     let Connection {
         mut child,
         input,
         output,
-    } = backend.connect(
-        binary,
-        dir.path(),
-        probe,
+    } = delivery.start(
+        backend,
+        single,
         &target.stop,
-        native,
-        files.as_ref(),
+        || Ok(()),
+        |files| backend.connect(binary, dir.path(), probe, &target.stop, native, files),
     )?;
     let frame_target = target.clone();
     #[cfg(target_os = "linux")]
@@ -1228,7 +1218,7 @@ fn serve(
         .spawn(move || {
             let mut out = BufWriter::new(input);
             for () in reader {
-                // The first two commands always set the size and address.
+                // Filtered views have already sent their initial commands.
                 while let Some(command) = pending
                     .pop()
                     .or_else(|| pending.scheme.change().map(Control::ColorScheme))

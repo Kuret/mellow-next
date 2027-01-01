@@ -408,6 +408,7 @@ impl Delivery {
     pub fn start(
         &self,
         backend: Backend,
+        single: Option<Single>,
         stop: &AtomicBool,
         mut tick: impl FnMut() -> Result<()>,
         mut launch: impl FnMut(Option<&Files>) -> Result<Connection>,
@@ -433,7 +434,8 @@ impl Delivery {
                 notify.send(())?;
                 wait.recv_timeout(Duration::from_secs(30))?;
             }
-            if let Some(connection) = prepare(connection, update, stop, &mut tick)? {
+            if let Some(connection) = prepare(connection, update, single.clone(), stop, &mut tick)?
+            {
                 let mut active = self.inner.lock().unwrap();
                 active.published = published;
                 active.webkit = target == WEBKIT;
@@ -444,9 +446,10 @@ impl Delivery {
                 active.files = Some(files);
                 return Ok(connection);
             }
-            let Some(installed) = INSTALLED.get().filter(|_| settings.explicit.is_none()) else {
+            if settings.explicit.is_some() {
                 break;
-            };
+            }
+            let installed = installation().map_err(|_| self.failed())?;
             installed.manager.refuse(target, &files.base);
         }
         Err(self.failed())
@@ -481,11 +484,70 @@ fn prepared(output: &mut impl Read, id: mellow_surface::ViewId) -> Result<()> {
     }
 }
 
+/// The single-view wire has no Prepare command. Send only the original
+/// resize, verified rules and load before waiting for this helper's receipt.
+/// Keep the ordinary event and input pumps out of the retry path.
+#[derive(Clone)]
+pub(super) struct Single {
+    resize: Vec<u8>,
+    load: Control,
+}
+impl Single {
+    pub fn take(pending: &Pending, native: bool) -> Result<Self> {
+        let Some(command @ Control::Input(Input::Resize(_))) = pending.pop() else {
+            bail!("Session closed")
+        };
+        let Some(load @ Control::Web(WebAction::Load(_))) = pending.pop() else {
+            bail!("Session closed")
+        };
+        let mut resize = Vec::new();
+        #[cfg(target_os = "linux")]
+        if native && let Some(ticket) = pending.resize_ticket() {
+            command.write_gecko_resize(ticket, &mut resize)?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = native;
+        if resize.is_empty() {
+            command.write(&mut resize)?;
+        }
+        Ok(Self { resize, load })
+    }
+
+    fn send(
+        self,
+        update: RulesUpdate,
+        input: &mut impl Write,
+        output: &mut impl Read,
+    ) -> Result<Vec<u8>> {
+        let generation = update.generation;
+        input.write_all(&self.resize)?;
+        Control::Rules(update).write(input)?;
+        self.load.write(input)?;
+        let mut prefix = Vec::new();
+        loop {
+            let packet = Packet::read(output)?;
+            // Gecko reports Version as soon as the control channel opens.
+            // Neither that nor painting the empty surface accepts a base.
+            match &packet {
+                Packet::Event(WebEvent::RulesApplied(g)) => {
+                    ensure!(*g == generation, UNAVAILABLE);
+                    packet.write(&mut prefix)?;
+                    return Ok(prefix);
+                }
+                Packet::Pixels(_) => continue,
+                _ => packet.write(&mut prefix)?,
+            }
+            ensure!(prefix.len() <= mellow_surface::MAX_PACKET, UNAVAILABLE);
+        }
+    }
+}
+
 // Probe the gate without a page address. The regular per-view Prepare still
 // protects tab cancellation, including when a suspended process wakes up.
 fn prepare(
     connection: Connection,
     update: RulesUpdate,
+    single: Option<Single>,
     stop: &AtomicBool,
     tick: &mut impl FnMut() -> Result<()>,
 ) -> Result<Option<Connection>> {
@@ -498,11 +560,15 @@ fn prepare(
     thread::Builder::new()
         .name("rules-prepare".into())
         .spawn(move || {
-            let ready = (|| -> Result<()> {
+            let ready = (|| -> Result<Vec<u8>> {
+                if let Some(single) = single {
+                    return single.send(update, &mut input, &mut output);
+                }
                 ProfileCommand::Rules(update).write(&mut input)?;
                 let id = mellow_surface::ViewId::MAX;
                 ProfileCommand::Prepare(id).write(&mut input)?;
-                prepared(&mut output, id)
+                prepared(&mut output, id)?;
+                Ok(Vec::new())
             })();
             let _ = send.send((ready, input, output));
         })?;
@@ -512,7 +578,12 @@ fn prepare(
         ensure!(Instant::now() < deadline, UNAVAILABLE);
         tick()?;
         match recv.recv_timeout(Duration::from_millis(25)) {
-            Ok((Ok(()), input, output)) => {
+            Ok((Ok(prefix), input, output)) => {
+                let output: Box<dyn Read + Send> = if prefix.is_empty() {
+                    output
+                } else {
+                    Box::new(std::io::Cursor::new(prefix).chain(output))
+                };
                 return Ok(Some(Connection {
                     child,
                     input,

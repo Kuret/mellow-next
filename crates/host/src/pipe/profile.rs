@@ -1494,6 +1494,7 @@ fn supervise(
         output,
     } = hub.delivery.start(
         backend,
+        None,
         &hub.stop,
         || {
             #[cfg(target_os = "linux")]
