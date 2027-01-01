@@ -278,13 +278,12 @@ mod tests {
             line("Gecko"),
             "Gecko supports every rule type that Mellow Next uses."
         );
-        assert!(line("WebKit").starts_with(
-            "WebKit can’t replace blocked files with harmless ones, remove tracking from addresses, apply a list’s page security rules or count what it blocks."
-        ));
-        assert_eq!(
-            line("WebKit").contains("one request"),
-            cfg!(target_os = "linux")
-        );
+        let webkit = if cfg!(target_os = "linux") {
+            "WebKit can’t replace blocked files with harmless ones, remove tracking from addresses, apply a list’s page security rules or count what it blocks. On Linux, a script can still send one request to a dangerous page. The page itself never opens."
+        } else {
+            "WebKit can’t block WebSocket connections, replace blocked files with harmless ones, remove tracking from addresses, apply a list’s page security rules or count what it blocks."
+        };
+        assert_eq!(line("WebKit"), webkit);
         assert_eq!(
             line("Ladybird"),
             "Ladybird can’t block WebSocket connections, run a list’s advanced page rules or count what it blocks. After you turn blocking off, other hosts of this site may need a reload."
