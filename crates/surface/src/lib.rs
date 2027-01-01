@@ -320,7 +320,9 @@ impl Frame {
     pub fn read(reader: &mut impl Read) -> Result<Self> {
         let mut header = [0; 12];
         reader.read_exact(&mut header)?;
-        ensure!(&header[..4] == b"MLW1", "Unknown frame version.");
+        // A browser canvas puts red first.
+        let canvas = &header[..4] == b"MLW2";
+        ensure!(canvas || &header[..4] == b"MLW1", "Unknown frame version.");
         let width = u32::from_le_bytes(header[4..8].try_into()?);
         let height = u32::from_le_bytes(header[8..].try_into()?);
         let size = Size::new(width, height);
@@ -330,6 +332,11 @@ impl Frame {
         );
         let mut pixels = vec![0; (width * height * 4) as usize];
         reader.read_exact(&mut pixels)?;
+        if canvas {
+            for pixel in pixels.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+        }
         Ok(Self { size, pixels })
     }
 }
@@ -409,6 +416,11 @@ mod tests {
         let recovered = Frame::read(&mut bytes.as_slice()).unwrap();
         assert_eq!(frame.pixels, recovered.pixels);
         assert!(Frame::read(&mut &bytes[..100]).is_err());
+        let mut canvas = bytes.clone();
+        canvas[3] = b'2';
+        canvas[12..20].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        let recovered = Frame::read(&mut canvas.as_slice()).unwrap();
+        assert_eq!(recovered.pixels[..8], [3, 2, 1, 4, 7, 6, 5, 8]);
         bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(Frame::read(&mut bytes.as_slice()).is_err());
         let ordinary = b"{\"Pulse\":{\"id\":1,\"document\":true}}\n";

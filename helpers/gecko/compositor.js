@@ -10,6 +10,14 @@ function readback(canvas, ctx) {
     ctx.DRAWWINDOW_DRAW_VIEW |
     ctx.DRAWWINDOW_USE_WIDGET_LAYERS |
     ctx.DRAWWINDOW_DO_NOT_FLUSH;
+  // A frame without a new pixel stays here. Two million pixels take a few
+  // milliseconds, so look at a sample first. That settles a moving page.
+  function differs(pixels) {
+    for (const step of [61, 1])
+      for (let i = 0; i < pixels.length; i += step)
+        if (previous[i] !== pixels[i]) return true;
+    return false;
+  }
   const take = (columns, rows, repeat) => {
     if (canvas.width !== columns) canvas.width = columns;
     if (canvas.height !== rows) canvas.height = rows;
@@ -21,16 +29,9 @@ function readback(canvas, ctx) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
     const { buffer } = ctx.getImageData(0, 0, columns, rows).data;
-    // RGBA to little-endian ARGB. A frame without a new pixel stays here.
     const pixels = new Uint32Array(buffer);
-    let changed = repeat || !previous || previous.length !== pixels.length;
-    for (let i = 0; i < pixels.length; ++i) {
-      const color = pixels[i];
-      pixels[i] =
-        (color & 0xff00ff00) | ((color >> 16) & 255) | ((color & 255) << 16);
-      if (!changed && previous[i] !== pixels[i]) changed = true;
-    }
-    if (!changed) return null;
+    if (!repeat && previous?.length === pixels.length && !differs(pixels))
+      return null;
     previous = pixels;
     return buffer;
   };
@@ -92,32 +93,33 @@ function compositorFrames(menu, canvas, ctx, textures, patched) {
       if (frame.byteLength !== columns * rows * 4)
         throw new Error("Invalid Gecko compositor frame.");
       if (!paint) {
-        sendFrame(columns, rows, frame);
+        sendFrame(columns, rows, frame, !patched);
         return true;
       }
       // A native select popup lives in its own widget. Composite only
       // that known menu. Ordinary frames need no canvas readback.
       if (canvas.width !== columns) canvas.width = columns;
       if (canvas.height !== rows) canvas.height = rows;
-      const page = patched ? frame : frame.slice(0);
-      swizzle(new Uint32Array(page));
+      if (patched) swizzle(new Uint32Array(frame));
       ctx.putImageData(
-        new ImageData(new Uint8ClampedArray(page), columns, rows),
+        new ImageData(new Uint8ClampedArray(frame), columns, rows),
         0,
         0,
       );
       menu.paint(ctx, window.devicePixelRatio);
       const { data } = ctx.getImageData(0, 0, columns, rows);
-      swizzle(new Uint32Array(data.buffer));
-      sendFrame(columns, rows, data.buffer);
+      if (patched) swizzle(new Uint32Array(data.buffer));
+      sendFrame(columns, rows, data.buffer, !patched);
       return true;
     },
   };
 }
 
-function sendFrame(width, height, pixels) {
+// A canvas has red first. The window wants blue first and converts that on a
+// thread of its own.
+function sendFrame(width, height, pixels, canvas = false) {
   const header = new DataView(new ArrayBuffer(12));
-  header.setUint32(0, 0x4d4c5731); // MLW1
+  header.setUint32(0, canvas ? 0x4d4c5732 : 0x4d4c5731); // MLW2 or MLW1
   header.setUint32(4, width, true);
   header.setUint32(8, height, true);
   transmit(header.buffer, pixels);

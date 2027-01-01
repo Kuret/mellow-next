@@ -284,6 +284,7 @@ function surfaceSetup(mode = "compositor") {
             const data = new Uint8ClampedArray(w * h * 4);
             // Red comes first here and blue comes first on the wire.
             data[2] = painted;
+            if (frame.dot) data[frame.dot * 4] = 0xff;
             return { data };
           },
         }),
@@ -322,9 +323,11 @@ function surfaceSetup(mode = "compositor") {
     dropdown: () => ({ hide() {}, paint() {} }),
     quit: assert.fail,
     transmit(header, pixels) {
+      const canvas = new DataView(header).getUint8(3) === 0x32;
+      assert.equal(canvas, mode === "readback");
       sent.push([
         new DataView(header).getUint32(4, true),
-        new Uint8Array(pixels)[0],
+        new Uint8Array(pixels)[canvas ? 2 : 0],
       ]);
     },
   };
@@ -421,6 +424,17 @@ test("a page that leaves without an answer cannot stop the next one", async () =
   await wait();
   await step(2);
   assert.deepEqual(sent[1], [320, 0x41]);
+});
+
+test("a single new pixel anywhere is enough to send a frame", async () => {
+  const { frame, sent, step } = surfaceSetup("readback");
+  await step(1);
+  await step(1);
+  for (const at of [1, 60, 62, 320 * 240 - 1]) {
+    frame.dot = at;
+    await step(sent.length + 1);
+    await step(sent.length);
+  }
 });
 
 test("a page that comes back sends its image again", async () => {

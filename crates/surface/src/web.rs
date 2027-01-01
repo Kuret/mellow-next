@@ -447,7 +447,7 @@ impl Packet {
             b"MLK0" => Ok(Self::EditHandled(false)),
             #[cfg(target_os = "windows")]
             b"MLT1" => Ok(Self::Direct3D(crate::direct3d::Offer::read(reader)?)),
-            b"MLW1" => Ok(Self::Pixels(Frame::read(
+            b"MLW1" | b"MLW2" => Ok(Self::Pixels(Frame::read(
                 &mut signature.as_slice().chain(reader),
             )?)),
             b"MLE1" => {

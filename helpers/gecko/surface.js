@@ -387,9 +387,11 @@ function makeSurface() {
       const interval = frames
         ? invalid || activeUntil > Date.now()
           ? Math.max(16, rest)
-          : patched || misses < 3 || Date.now() - hiddenAt < 3000
+          : patched || misses < 3 || Date.now() - hiddenAt < 1000
             ? 220
-            : 500
+            : misses < 20
+              ? 500
+              : 1000
         : invalid
           ? 18
           : activeUntil > Date.now()
