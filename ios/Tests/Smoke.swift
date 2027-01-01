@@ -4,6 +4,41 @@ import Foundation
   import FoundationNetworking
 #endif
 
+#if canImport(WebKit)
+  import WebKit
+
+  private enum WebKitSmokeFailure: Error {
+    case refusedResourceTypes([String], Error?)
+  }
+
+  @MainActor
+  private func checkWebKitResourceTypes() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    guard let store = WKContentRuleListStore(url: directory) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    // One unknown type makes WebKit reject the whole list.
+    let types = ["fetch", "other", "ping", "websocket"]
+    let rules = types.map { type in
+      let trigger: [String: Any] = ["url-filter": "/test-\(type)", "resource-type": [type]]
+      return ["trigger": trigger, "action": ["type": "block"]]
+    }
+    let json = String(decoding: try JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
+    try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
+      store.compileContentRuleList(forIdentifier: "resource-types", encodedContentRuleList: json) {
+        list, error in
+        if error != nil || list == nil {
+          reply.resume(throwing: WebKitSmokeFailure.refusedResourceTypes(types, error))
+        } else {
+          reply.resume()
+        }
+      }
+    }
+  }
+#endif
+
 @main
 struct BindingSmoke {
   // In the interop run, two independent JVM sessions have edited the same split.
@@ -889,6 +924,9 @@ struct BindingSmoke {
     precondition(!repeatReview.canImport && repeatReview.existing == 2)
     try session.forgetBeforeImport()
     print("Swift session checks passed")
+    #if canImport(WebKit)
+      try await checkWebKitResourceTypes()
+    #endif
     try await exerciseBrowser()
     #if MELLOW_SITE_CHECK
       try await checkBrowserFixtures()
