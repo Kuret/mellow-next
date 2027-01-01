@@ -1039,6 +1039,48 @@ class MobileComparisonTest {
     }
 
     @Test
+    fun anAddressThatMayWorkOnceOpensInTheLeadingPaneAlone() {
+        Session.open(folder.newFolder().path, null).use { core ->
+            val once = "https://example.test/verify?token=abc"
+            val welcome = "https://example.test/welcome"
+            core.openUrl("", once)
+            val sites = MobileSites(UUID.randomUUID().toString())
+            val pair =
+                MobileComparison(core.sidebar().rows.single(), Engine.Gecko, sites, time = { now })
+            fun arrive(i: Int, url: String) {
+                pair.pages[i].started()
+                pair.pages[i].committed(url, true)
+                pair.pages[i].finished(true)
+                pair.wait { !pair.ticking }
+            }
+            val native = List(2) { TestComparisonEngine() }
+            pair.pages[1].driver = native[1]
+            assertEquals(listOf(true, false), (0..1).map(pair::unopened))
+            arrive(1, once)
+            assertTrue(pair.unopened(0))
+            assertEquals(ComparisonStanding.HELD, pair.standings[0])
+            assertFalse(pair.canLead(0))
+            // An ordinary page opens in both.
+            arrive(1, welcome)
+            assertFalse(pair.unopened(0))
+            assertEquals(welcome, pair.pages[0].url)
+            pair.pages[0].driver = native[0]
+            arrive(0, welcome)
+            assertEquals(ComparisonStanding.FOLLOWING, pair.standings[0])
+            // The same goes for a return to the start.
+            pair.useSeparately()
+            pair.requestReturn()
+            pair.confirmReturn(pair.returning!!)
+            assertEquals(listOf(once), native[1].loads)
+            assertTrue(native[0].loads.isEmpty())
+            arrive(1, once)
+            pair.link(1)
+            assertEquals(ComparisonStanding.HELD, pair.standings[0])
+            pair.close()
+        }
+    }
+
+    @Test
     fun aFingerHeldThroughARelayoutCannotClickTheNewDocument() = exercise { pair ->
         with(SwipeViews(pair)) {
             for (layout in listOf(true, false)) {

@@ -132,6 +132,11 @@ internal class MobileComparison(
     private val realign = LongArray(2)
     private val sent = BooleanArray(2)
 
+    /** Did not get the starting address, which may work only once. No engine runs here yet. */
+    private val waiting = mutableStateListOf(false, false)
+
+    fun unopened(i: Int) = waiting[i]
+
     val engines = listOf(Engine.Chromium, Engine.Gecko)
     private val currentPages = mutableStateListOf(page(0), page(1))
     val pages: List<MobileTab>
@@ -147,6 +152,20 @@ internal class MobileComparison(
                 comparison = ComparisonChannel(Events(i)),
             )
             .apply { mute(true) }
+
+    /** The starting address may work only once. Then it is for the leading pane. */
+    private fun opens(i: Int) = i == leader || comparisonOpens(row.url)
+
+    private fun hold(i: Int) {
+        apply(input.hold(i))
+    }
+
+    init {
+        for (i in 0..1) if (!opens(i)) {
+            waiting[i] = true
+            hold(i)
+        }
+    }
 
     private inner class Events(private val i: Int) : ComparisonEvents {
         private fun tell(batch: () -> ComparisonBatch) {
@@ -198,14 +217,21 @@ internal class MobileComparison(
     fun retry(stopped: MobileTab): Boolean {
         if (!canRetry(stopped)) return false
         val i = pages.indexOf(stopped)
-        val address = input.joining()?.takeIf { i != leader && !separate } ?: row.url
+        val address = input.joining()?.takeIf { i != leader && !separate }
+        val wait = address == null && !opens(i)
+        replace(i, address ?: row.url, wait)
+        apply(input.reopen(i))
+        if (wait) hold(i)
+        return true
+    }
+
+    private fun replace(i: Int, address: String, wait: Boolean = false) {
         outputs[i]?.let { detach(i, it) }
-        stopped.destroy()
+        pages[i].destroy()
         sent[i] = false
         apart[i] = true
+        waiting[i] = wait
         currentPages[i] = page(i, address)
-        apply(input.reopen(i))
-        return true
     }
 
     private fun channel(pane: Int) = requireNotNull(pages[pane].comparison)
@@ -373,12 +399,14 @@ internal class MobileComparison(
                 reason != null &&
                 !confirming &&
                 inspection == null &&
-                pages.all {
-                    it.alive &&
-                        !it.loading &&
-                        it.failure == null &&
-                        it.driver != null &&
-                        it.comparison?.closed == false
+                pages.indices.all { i ->
+                    val page = pages[i]
+                    waiting[i] ||
+                        page.alive &&
+                            !page.loading &&
+                            page.failure == null &&
+                            page.driver != null &&
+                            page.comparison?.closed == false
                 }
 
     private fun revisions() = pages.indices.map { channel(it).revision }
@@ -400,8 +428,10 @@ internal class MobileComparison(
         used = null
         // Gecko's start signal arrives asynchronously. Block linking now,
         // including a second tap before the next frame.
-        pages.forEach { it.loading = true }
-        pages.forEach { it.driver?.go(row.url) }
+        val (open, held) = pages.indices.partition(::opens)
+        open.forEach { pages[it].loading = true }
+        open.forEach { pages[it].driver?.go(row.url) }
+        held.forEach(::hold)
     }
 
     fun canTravel(i: Int, forward: Boolean): Boolean {
@@ -625,6 +655,10 @@ internal class MobileComparison(
         }
         for (visit in batch.visits) {
             val page = pages[visit.pane]
+            if (waiting[visit.pane]) {
+                replace(visit.pane, visit.url)
+                continue
+            }
             if (visit.pane != leader && page.alive && page.comparison?.closed == false)
                 page.driver?.go(visit.url)
         }

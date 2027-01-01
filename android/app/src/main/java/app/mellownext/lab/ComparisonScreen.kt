@@ -42,6 +42,8 @@ private fun MobileComparison.notice(): String? {
         reason != null -> "Input stopped. Choose Follow to continue."
         leftOut != null ->
             "${engines[1 - leader]} is left out. It ${leftOut.why()}. It gets no taps or keys until both panes open a new page, or until you choose Link again."
+        standings[1 - leader] == ComparisonStanding.HELD && usable(leader) ->
+            "${engines[1 - leader]} didn’t open this address, because it may work only once or do something by itself. It follows from the next page on."
         keptPrivate -> "This field is private. What you type stays in the $lead pane."
         refusal != null ->
             "${engines[refusal!!.pane]} asked for a file, a permission, a dialog or a new window. A comparison doesn’t offer those."
@@ -67,6 +69,7 @@ private fun MobileComparison.standing(pane: Int) =
         reason != null || pane == leader || pages[pane].failure != null -> null
         standings[pane] == ComparisonStanding.WAITING -> "Catching up"
         standings[pane] == ComparisonStanding.ELSEWHERE -> "Different page"
+        standings[pane] == ComparisonStanding.HELD -> "Not opened"
         standings[pane] == ComparisonStanding.MISSED -> "No match"
         standings[pane] == ComparisonStanding.LEFT_OUT ->
             when (leftOut) {
@@ -578,6 +581,13 @@ private fun ComparisonPane(
                             }
                         }
                     }
+                pair.unopened(i) ->
+                    Text(
+                        "${page.engine} didn’t open this address.",
+                        Modifier.padding(10.dp),
+                        fontSize = 14.sp,
+                        color = p.sub,
+                    )
                 driver == null ->
                     LaunchedEffect(page, working) {
                         if (!working || !page.alive) return@LaunchedEffect
