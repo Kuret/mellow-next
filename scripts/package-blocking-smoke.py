@@ -108,7 +108,7 @@ def linux(root):
         assert browser.wait(timeout=15) == 0
 
         # The same package without its lists must not open a page unprotected.
-        broken = root / "broken"
+        broken = root / "without-lists"
         broken.mkdir()
         for name in ("mellow-desktop", "Mellow-Next"):
             shutil.copy2(BIN / name, broken)
