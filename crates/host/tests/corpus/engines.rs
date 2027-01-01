@@ -12,9 +12,16 @@ pub use webkit::WebKit;
 
 use anyhow::{Context, Result, bail};
 use mellow_host::{Host, Size};
-use mellow_probe::blocking::{Gate, Limits, core::Source};
+use mellow_probe::blocking::{
+    Gate, Limits,
+    core::{Compiled, Source, Target, Trust, compile},
+};
 use mellow_surface::Overlay;
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 /// Everything that decides what is blocked. Compile `sources` for your own
 /// `Target`; the overlay travels as it is.
@@ -89,15 +96,36 @@ pub fn binary(variable: &str) -> Result<PathBuf> {
     Ok(path.into())
 }
 
+/// The compiled lists. A test compiles the same ones only once, so a change of
+/// settings isn't timed together with a compile that the app wouldn't do.
+#[allow(dead_code)]
+pub fn compiled(target: Target, sources: &[Source]) -> Result<Arc<Compiled>> {
+    type Key = (Target, Vec<(String, String, bool, bool)>);
+    static DONE: Mutex<Vec<(Key, Arc<Compiled>)>> = Mutex::new(Vec::new());
+    let list = |s: &Source| {
+        let trusted = s.trust == Trust::Trusted;
+        (s.id.to_owned(), s.text.to_owned(), trusted, s.stop)
+    };
+    let key = (target, sources.iter().map(list).collect());
+    // Held during a compile, so two tests never do the same work.
+    let mut done = DONE.lock().unwrap();
+    if let Some((_, found)) = done.iter().find(|(k, _)| *k == key) {
+        return Ok(found.clone());
+    }
+    let result = Arc::new(compile(target, sources)?);
+    done.push((key, result.clone()));
+    Ok(result)
+}
+
 /// Compile for an engine and write the file the way the app does: the name is
 /// the checksum. The folder lives as long as the test needs it.
 #[allow(dead_code)]
 pub fn write_rules(
     rules: &Rules,
-    target: mellow_probe::blocking::core::Target,
+    target: Target,
     folder: &std::path::Path,
 ) -> Result<(PathBuf, [u8; 32])> {
-    let compiled = mellow_probe::blocking::core::compile(target, rules.sources)?;
+    let compiled = compiled(target, rules.sources)?;
     let name: String = compiled.sha256.iter().map(|b| format!("{b:02x}")).collect();
     let file = folder.join(format!("{name}.rules"));
     std::fs::write(&file, &compiled.bytes)?;

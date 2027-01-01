@@ -1,5 +1,5 @@
 //! Time and memory, with the default lists that the app ships. Run one engine
-//! on a quiet machine. `STARTS` overrides the twenty starts of a candidate.
+//! on a quiet machine, with a release build of its helper. `STARTS` overrides the twenty starts of a candidate.
 use crate::{
     engines::{Engine, Rules},
     fixtures::{finish, rules},
