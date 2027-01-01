@@ -552,7 +552,9 @@ mod tests {
     // Windows refuses even an EOF read on a file with an exclusive writer
     // lock. Check the lease is actually empty, and scan every data file.
     pub(crate) fn profile_bytes(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
-        if path.extension().is_some_and(|ext| ext == "sqlite-writer") {
+        if path.extension().is_some_and(|ext| ext == "sqlite-writer")
+            || path.ends_with("blocking/lock")
+        {
             assert_eq!(path.metadata()?.len(), 0);
             return Ok(Vec::new());
         }
@@ -560,6 +562,23 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn privacy_scan_verifies_the_live_filter_lease_is_empty() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("blocking");
+        std::fs::create_dir(&dir).unwrap();
+        let lease = dir.join("lock");
+        let file = std::fs::File::create(&lease).unwrap();
+        file.try_lock().unwrap();
+        assert!(profile_bytes(&lease).unwrap().is_empty());
+        drop(file);
+        std::fs::write(&lease, b"unexpected").unwrap();
+        assert!(std::panic::catch_unwind(|| profile_bytes(&lease)).is_err());
+        let ordinary = home.path().join("lock");
+        std::fs::write(&ordinary, b"marker").unwrap();
+        assert_eq!(profile_bytes(&ordinary).unwrap(), b"marker");
+    }
+
     #[test]
     fn restart_check_requires_the_same_local_origin_in_a_disposable_session() {
         let home = tempfile::tempdir().unwrap();
