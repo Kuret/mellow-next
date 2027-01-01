@@ -407,8 +407,14 @@ async fn connected(
                         return Ok(Some(Stop::Invalid));
                     }
                     // If the transfer is interrupted, unavailable or invalid,
-                    // request replay with the original journal overlap.
-                    let _ = checkpoint::join(shared, profile, cursor, &catch_up).await;
+                    // request replay with the original journal overlap. A
+                    // newer build's checkpoint is none of these. The log
+                    // leads to the same edit, so wait for the update here.
+                    if let Err(error) = checkpoint::join(shared, profile, cursor, &catch_up).await
+                        && error.is::<crate::NeedsUpdate>()
+                    {
+                        return Ok(Some(Stop::Unsupported));
+                    }
                     cursor = shared.db.lock().unwrap().received();
                     verify_tip = cursor != 0;
                     send(

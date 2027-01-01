@@ -8,7 +8,7 @@ use super::{
     Base, Binding, Command, Envelope, Key, Model, Replica, Revision, Stream, bootstrap,
     check_header, transit,
 };
-use crate::{client::Shared, devices::KeyHistory};
+use crate::{client::Shared, devices::KeyHistory, needs};
 use anyhow::{Context, Result, ensure};
 use mellow_wire::Entry;
 use mellow_wire::checkpoint::{INTERVAL, MAX_BYTES, Point, VERSION, valid_length};
@@ -117,10 +117,11 @@ impl Source {
             trail: trail.covers(point.seq, tip.header, &model).then_some(trail),
             model,
         };
-        serde_json::to_writer(Budget(max), &snapshot)?;
+        let form = needs::Form::new(&snapshot.model, &snapshot);
+        serde_json::to_writer(Budget(max), &form)?;
         let context = context(account, point, delivery, &tip);
-        let sealed = key.seal(&context, &snapshot)?;
-        let verified = key.open::<Snapshot>(&context, &sealed)?;
+        let sealed = key.seal(&context, &form)?;
+        let verified: Snapshot = needs::open(&key, &context, &sealed)?;
         verified.model.validate()?;
         ensure!(
             verified.model == snapshot.model && verified.trail == snapshot.trail,
@@ -129,6 +130,21 @@ impl Source {
         let body = keys.wrap_checkpoint(account, point, sealed)?;
         ensure!(valid_length(u32::try_from(body.len())?));
         Ok((point, body))
+    }
+}
+
+#[cfg(test)]
+impl Replica {
+    pub(crate) fn reseal_for_test(
+        &self,
+        keys: &KeyHistory,
+        body: &impl serde::Serialize,
+    ) -> String {
+        let source = self.source(keys).unwrap();
+        let account = self.binding.stream;
+        let context = context(account, source.point, source.delivery, &source.tip);
+        let sealed = source.key.seal(&context, body).unwrap();
+        keys.wrap_checkpoint(account, source.point, sealed).unwrap()
     }
 }
 
@@ -192,9 +208,8 @@ impl Recipient {
             .key
             .open::<Command>(("command", tip.header), &tip.sealed)?;
         let inner = keys.open_checkpoint(account, point, body)?;
-        let Snapshot { model, trail } = self
-            .key
-            .open::<Snapshot>(context(account, point, delivery, &tip), &inner)?;
+        let Snapshot { model, trail } =
+            needs::open(&self.key, context(account, point, delivery, &tip), &inner)?;
         model.validate()?;
         if let Some(trail) = &trail {
             ensure!(trail.covers(point.seq, tip.header, &model));

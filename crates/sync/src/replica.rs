@@ -6,7 +6,7 @@ mod spans;
 mod trail;
 mod transit;
 mod visits;
-use crate::{Key, records::LocalRecords, recovery};
+use crate::{Key, needs, records::LocalRecords, recovery};
 use anyhow::{Context, Result, ensure};
 use mellow_model::{Command, Conflict, Model, ProtectedSpace};
 use mellow_wire::devices::Revision;
@@ -54,8 +54,8 @@ struct Unlocked {
 impl Base {
     fn seal(&self, key: &Key, binding: Binding, seq: Seq) -> Result<String> {
         let context = ("base", VERSION, binding, seq);
-        let sealed = key.seal(context, self)?;
-        let verified: Base = key.open(context, &sealed)?;
+        let sealed = key.seal(context, &needs::Form::new(&self.model, self))?;
+        let verified: Base = needs::open(key, context, &sealed)?;
         verified.model.validate()?;
         ensure!(
             verified.model == self.model
@@ -272,7 +272,8 @@ impl Replica {
                     seq <= self.applied,
                     "The checkpoint is ahead of the journal."
                 );
-                let base: Base = key.open(("base", VERSION, self.binding, seq), &sealed)?;
+                let context = ("base", VERSION, self.binding, seq);
+                let base: Base = needs::open(&key, context, &sealed)?;
                 if base.model.spaces.len() > 1 && base.model.space_order.is_empty() {
                     // Older checkpoints didn't retain Space order. This store
                     // keeps the complete authenticated journal, checked on open.

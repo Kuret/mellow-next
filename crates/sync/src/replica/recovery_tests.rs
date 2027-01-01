@@ -720,3 +720,45 @@ fn a_database_naming_the_former_chromium_engine_still_opens() {
     drop(replica);
     assert_eq!(open().view(), Some(expected.as_ref()));
 }
+
+/// Written by b701bbdd, the last build without blocker settings. It applied
+/// two edits, paused at the first setting, kept receiving while locked, and
+/// made two edits of its own before and after that.
+#[test]
+fn a_database_that_paused_at_blocker_settings_resumes_with_all_of_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("replica.sqlite");
+    let recorded = include_bytes!("recovery_tests/before-filters.database");
+    std::fs::write(&path, recorded).unwrap();
+    let id = Id::from_u128;
+    let binding = Binding {
+        stream: Stream {
+            server: id(1),
+            scope: id(2),
+            epoch: id(3),
+        },
+        device: id(4),
+    };
+    let open = || Replica::open(&path, binding, Key::decode(&"A".repeat(43)).unwrap()).unwrap();
+    let mut replica = open();
+    assert_eq!(replica.held, None);
+    assert_eq!((replica.received(), replica.applied()), (6, 6));
+    let filters = replica.view().unwrap().filters.clone();
+    assert!(!filters.enabled.value);
+    assert_eq!(filters.sites["example.nl"].value, Some(false));
+    assert_eq!(filters.rules[0].text, "||ads.test^");
+    assert_eq!(
+        replica.view().unwrap().space_order,
+        [20, 21, 22, 40, 41].map(id)
+    );
+    let own = replica.pending().unwrap();
+    assert_eq!(own.len(), 2);
+    for (seq, envelope) in (7..).zip(own) {
+        replica.receive(Entry { seq, envelope }).unwrap();
+    }
+    assert!(replica.lost().unwrap().is_empty());
+    let expected = replica.snapshot().unwrap();
+    replica.checkpoint().unwrap();
+    drop(replica);
+    assert_eq!(open().view(), Some(expected.as_ref()));
+}

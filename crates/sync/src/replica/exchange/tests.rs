@@ -314,3 +314,69 @@ fn returning_requires_the_exact_prior_edit_and_an_unchanged_pending_queue() -> R
     assert_eq!(phone.pending()?, vec![first, second]);
     Ok(())
 }
+
+/// No build that could write blocker settings has shared a checkpoint
+/// without marking them. So an unmarked one has none, and is adopted as
+/// ever. Only a device that knows better refuses a copy that lost them.
+#[test]
+fn a_copy_that_lost_settings_is_refused_by_a_device_that_has_them() -> Result<()> {
+    use mellow_model::{FilterEdit, Filters};
+    let stream = Stream {
+        server: Id::new_v4(),
+        scope: Id::new_v4(),
+        epoch: Id::new_v4(),
+    };
+    let secret = Key::generate().encode();
+    let keys = KeyHistory::default();
+    let mut owner = client(stream, &secret)?;
+    let mut author = client(stream, &secret)?;
+    let first = owner.local(Command::Filter(FilterEdit::Enabled {
+        prior: HOME,
+        on: false,
+    }))?;
+    let first = Entry {
+        seq: 1,
+        envelope: first,
+    };
+    owner.receive(first.clone())?;
+    author.receive(first.clone())?;
+    author.local_batch(|_, add| {
+        for _ in 0..=INTERVAL {
+            add(Command::NewSpace { id: Id::new_v4() });
+        }
+        Ok(())
+    })?;
+    let tail: Vec<_> = (2..)
+        .zip(author.pending()?)
+        .map(|(seq, envelope)| Entry { seq, envelope })
+        .collect();
+    author.receive_batch(&tail)?;
+    let good = author.source(&keys)?;
+    let tip = good.tip.clone();
+    let (point, body) = good.seal(stream, &keys)?;
+    // What an earlier build would have shared from the same position.
+    let mut source = author.source(&keys)?;
+    let model = Arc::make_mut(&mut source.model);
+    model.filters = Filters::default();
+    let (_, stripped) = source.seal(stream, &keys)?;
+    let adopt = |device: &mut Replica, start: Option<Entry>, body: &String| {
+        let recipient = match start {
+            Some(entry) => device.returning(stream, &keys, entry)?,
+            None => device.new_recipient()?,
+        };
+        let verified = recipient.verify(stream, &keys, point, tip.clone(), body.clone())?;
+        device.install(verified)
+    };
+    assert!(adopt(&mut owner, Some(first.clone()), &stripped).is_err());
+    assert_eq!(owner.received(), 1);
+    assert!(!owner.view().unwrap().filters.enabled.value);
+    adopt(&mut owner, Some(first), &body)?;
+    assert_eq!(owner.view(), author.view());
+    let mut fresh = client(stream, &secret)?;
+    adopt(&mut fresh, None, &stripped)?;
+    assert_eq!(fresh.view().unwrap().filters, Filters::default());
+    let mut fresh = client(stream, &secret)?;
+    adopt(&mut fresh, None, &body)?;
+    assert_eq!(fresh.view(), author.view());
+    Ok(())
+}

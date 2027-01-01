@@ -2,7 +2,7 @@
 //! The exact old tip, all local counters and receipts stay in the
 //! journal. Rebase against a verified model outside the writer lock.
 use super::{Base, KeyHistory, Model, Point, Recipient, Replica, Revision, Stream, check_header};
-use crate::{records::LocalRecords, recovery::PeerChanges, replica::spans};
+use crate::{needs, records::LocalRecords, recovery::PeerChanges, replica::spans};
 use anyhow::{Context, Result, ensure};
 use mellow_model::{Command, Id};
 use mellow_wire::{Entry, Seq, checkpoint::INTERVAL};
@@ -103,6 +103,7 @@ impl Previous {
                 && base.trail.last_for(recipient.binding.device) == self.confirmed
                 && base.trail.follows(&self.base.trail)
                 && old.closed.is_subset(&new.closed)
+                && needs::kept(old, new)
                 && new.protected.starts_with(&old.protected)
                 && old
                     .spaces

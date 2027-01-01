@@ -106,6 +106,15 @@ impl Key {
         context: impl Serialize,
         raw: &str,
     ) -> Result<T> {
+        self.open_with(context, raw, |bytes| Ok(serde_json::from_slice(bytes)?))
+    }
+
+    pub(crate) fn open_with<T>(
+        &self,
+        context: impl Serialize,
+        raw: &str,
+        read: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
         let bytes = URL_SAFE_NO_PAD.decode(raw)?;
         ensure!(bytes.len() >= 40, "Truncated record.");
         let (nonce, ciphertext) = bytes.split_at(24);
@@ -120,7 +129,7 @@ impl Key {
                 )
                 .map_err(|_| anyhow!("Record authentication failed."))?,
         );
-        Ok(serde_json::from_slice(&plaintext)?)
+        read(&plaintext)
     }
 }
 #[cfg(test)]
