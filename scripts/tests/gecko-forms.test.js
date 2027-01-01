@@ -95,7 +95,11 @@ function childFixture(request = { forms: true, submits: false }) {
       ChromeUtils: { now: () => now },
       TextDecoder, TextEncoder,
       createFormScanner: () => ({
-        watch() {}, stop() { shared.offer = null; }, prepare: () => true,
+        watch(report, box) {
+          shared.watches = (shared.watches ?? 0) + 1;
+          Object.assign(shared, { report, box });
+        },
+        stop() { shared.offer = null; }, prepare: () => true,
         fill(_, values, guard) {
           if (!guard()) return "Refused";
           calls.push(values.Username.length);
@@ -198,8 +202,10 @@ test("the parent ignores old managers, subframes and forged actor replies", () =
   actor.manager.isCurrentGlobal = false;
   actor.receiveMessage(report);
   actor.manager.isCurrentGlobal = true;
-  for (const name of ["FormOffer", "FormLogin"]) actor.receiveMessage({ name, data: 1 });
-  assert.deepEqual(events, [["FormReport", 1], ["FormOffer", 1], ["FormLogin", 1]]);
+  for (const name of ["FormField", "FormOffer", "FormLogin"])
+    actor.receiveMessage({ name, data: 1 });
+  assert.deepEqual(events,
+    [["FormReport", 1], ["FormField", 1], ["FormOffer", 1], ["FormLogin", 1]]);
 });
 
 function parentFixture() {
@@ -562,11 +568,196 @@ test("a replaced or moved document cannot offer or release a login", () => {
 test("only a same-document navigation keeps the submission watch", () => {
   for (const [request, sameDocument, kept] of [
     [{ forms: false, submits: true }, true, true], [{ forms: false, submits: true }, false, false],
-    [{ forms: true, submits: false }, true, false], [{ forms: true, submits: true }, true, false],
+    [{ forms: true, submits: false }, true, false], [{ forms: true, submits: true }, true, true],
+    [{ forms: true, submits: true }, false, false],
   ]) {
-    const { actor } = childFixture(request);
+    const { actor, send, put } = childFixture(request);
+    if (request.forms) assert.equal(send("FormPrepare", prepare.Prepare), true);
     actor.formOwner.cancel({ destination: { sameDocument } });
     assert.equal(!!actor.formOwner, kept);
+    // The field that was chosen at the old address is never written.
+    assert.equal(put(), "Refused");
+  }
+});
+
+const box = {
+  revision: 1, field: field.id, x: -4, y: 12, width: 240, height: 32,
+  view_width: 1280, view_height: 720,
+};
+const both = { Watch: { generation: 1, forms: true, submits: true } };
+
+test("the child passes a box on only from the document it watches", () => {
+  const { actor, shared, send } = childFixture();
+  const sent = [];
+  actor.sendAsyncMessage = (name, data) => sent.push([name, structuredClone(data)]);
+  shared.box(box);
+  assert.deepEqual(sent, [["FormField", { epoch: 1, box }]]);
+  actor.manager.innerWindowId++;
+  shared.box(box);
+  shared.report({});
+  actor.manager.innerWindowId--;
+  send("FormStop");
+  shared.box(box);
+  assert.equal(sent.length, 1);
+  assert.equal(childFixture({ forms: false, submits: true }).shared.box, undefined);
+});
+
+test("the child describes a combined watch again when the parent asks", () => {
+  for (const [request, watches] of [
+    [{ forms: true, submits: true }, 2], [{ forms: true, submits: false }, 2],
+    [{ forms: false, submits: true }, undefined],
+  ]) {
+    const { actor, shared, send, put } = childFixture(request);
+    if (request.forms) assert.equal(send("FormPrepare", prepare.Prepare), true);
+    send("FormRenew", { epoch: 2 });
+    assert.equal(shared.watches, request.forms ? 1 : undefined);
+    send("FormRenew");
+    assert.equal(shared.watches, watches);
+    assert.equal(put(), "Refused");
+    actor.manager.isCurrentGlobal = false;
+    send("FormRenew");
+    assert.equal(shared.watches, watches);
+  }
+});
+
+test("a box reaches the shell only for the focused field of the current report", () => {
+  const { forms, report, child, events, page } = parentFixture();
+  forms.receive(watch);
+  child("FormField", { box });
+  assert.equal(events.length, 1);
+  report();
+  child("FormField", { box: { ...box, value: "canary", document: { origin: "https://other.test" } } });
+  assert.deepEqual(events.at(-1), { Field: { document: doc, ...box } });
+  assert.deepEqual(Object.keys(events.at(-1).Field), ["document", "revision", "field", "x", "y",
+    "width", "height", "view_width", "view_height"]);
+  for (const change of [
+    { revision: 2 }, { revision: 0 }, { field: 9 }, { field: 0 }, { x: 0.5 }, { y: "12" },
+    { x: (1 << 20) + 1 }, { y: -(1 << 20) - 1 }, { width: 0 }, { height: 16385 },
+    { view_width: 0 }, { view_height: null }, { width: undefined },
+  ]) {
+    child("FormField", { box: { ...box, ...change } });
+    assert.equal(events.length, 3, JSON.stringify(change));
+  }
+  child("FormField", {});
+  child("FormField", { box }, 2);
+  child("FormField", { box }, 1, { ...page });
+  assert.equal(events.length, 3);
+  child("FormField", { box: { ...box, x: 1 << 20, y: -(1 << 20), width: 16384 } });
+  assert.equal(events.length, 4);
+  forms.focus(false);
+  child("FormField", { box });
+  assert.equal(events.length, 4);
+});
+
+test("no box leaves a watch without forms, an unfocused form or an overflowing report", () => {
+  const silent = offered();
+  silent.child("FormField", { box });
+  assert.equal(silent.events.length, 2);
+  for (const change of [{ overflow: true }, { forms: [] }]) {
+    const { forms, child, events } = parentFixture();
+    forms.receive(watch);
+    child("FormReport", { report: { revision: 1, overflow: false, forms: [{
+      id: target.id, purpose: target.purpose, focused: null, fields: [field],
+    }], ...change } });
+    child("FormField", { box });
+    assert.ok(!events.some(event => event.Field), JSON.stringify(change));
+  }
+});
+
+test("a combined watch keeps its offer across an address change in the same document", async () => {
+  const fixture = parentFixture();
+  const { forms, report, child, events, messages, sent, release } = fixture;
+  forms.receive(both);
+  report();
+  child("FormOffer", proposal);
+  const ready = forms.receive(prepare);
+  release(true);
+  await ready;
+  assert.deepEqual(events.at(-1), { Prepared: prepare.Prepare });
+
+  forms.moved(true);
+  assert.ok(!messages.includes("FormStop"));
+  assert.equal(messages.at(-1), "FormRenew");
+  assert.deepEqual(sent.at(-1), { epoch: 1 });
+  // The field chosen at the old address is revoked, and so is its report.
+  assert.deepEqual(events.at(-1), { Refused: { ticket: 1, reason: "Stale" } });
+  await forms.receive(fill, new Uint8Array(4));
+  await forms.receive({ Prepare: { ticket: 2, target } });
+  assert.deepEqual(events.at(-1), { Refused: { ticket: 2, reason: "Stale" } });
+  assert.ok(!messages.includes("FormFill"));
+  child("FormField", { box });
+  assert.ok(!events.some(event => event.Field));
+
+  // The same document may repeat its revision once, and then place the box.
+  const before = events.length;
+  report();
+  assert.deepEqual(events.at(-1).Forms.document, doc);
+  report();
+  assert.equal(events.length, before + 1);
+  child("FormField", { box });
+  assert.deepEqual(events.at(-1), { Field: { document: doc, ...box } });
+  const again = forms.receive({ Prepare: { ticket: 3, target } });
+  release(true);
+  await again;
+  assert.deepEqual(events.at(-1), { Prepared: { ticket: 3, target } });
+
+  forms.receive({ Take: { ticket: 1 } });
+  assert.equal(messages.at(-1), "FormTake");
+});
+
+test("a write that an address change interrupts is reported as partial", async () => {
+  const { forms, report, release, events } = parentFixture();
+  forms.receive(both);
+  report();
+  const ready = forms.receive(prepare);
+  release(true);
+  await ready;
+  const done = forms.receive(fill, new Uint8Array(4));
+  forms.moved(true);
+  release("Filled");
+  await done;
+  assert.deepEqual(events.at(-1), { Refused: { ticket: 1, reason: "Partial" } });
+  assert.ok(!events.some(event => event.Filled));
+});
+
+test("a combined watch ends with its document, its focus or its permission", () => {
+  for (const change of [
+    ({ forms }) => forms.moved(false),
+    ({ forms }) => forms.stop(),
+    ({ forms }) => forms.focus(false),
+    ({ forms }) => forms.inspect(),
+    ({ forms }) => forms.receive({ Watch: { generation: 1, forms: false, submits: false } }),
+  ]) {
+    const fixture = parentFixture();
+    fixture.forms.receive(both);
+    fixture.report();
+    fixture.child("FormOffer", proposal);
+    fixture.forms.moved(true);
+    change(fixture);
+    assert.ok(fixture.messages.includes("FormStop"), String(change));
+    const count = fixture.events.length;
+    fixture.report();
+    fixture.child("FormField", { box });
+    assert.equal(fixture.events.length, count);
+    fixture.forms.focus(true);
+    fixture.forms.receive({ Take: { ticket: 1 } });
+    assert.ok(!fixture.messages.includes("FormTake"));
+  }
+  // A replaced document or a broken connection only silences the old page.
+  for (const change of [
+    ({ browser, page }) => { browser.browsingContext.currentWindowGlobal = { ...page }; },
+    ({ browser }) => { browser.securityUI.state |= 2; },
+    ({ page }) => { page.documentPrincipal.originNoSuffix = "https://other.test"; },
+    ({ browser }) => { browser.currentURI = { spec: "https://other.test/" }; },
+  ]) {
+    const fixture = parentFixture();
+    fixture.forms.receive(both);
+    fixture.forms.moved(true);
+    change(fixture);
+    const count = fixture.events.length;
+    fixture.report();
+    fixture.child("FormField", { box });
+    assert.equal(fixture.events.length, count, String(change));
   }
 });
 

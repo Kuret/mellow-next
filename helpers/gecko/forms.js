@@ -118,6 +118,19 @@ function cleanForms(report) {
   return { forms, revision: report.revision, overflow: report.overflow };
 }
 
+// A box only places a button over the focused field of the report the shell
+// already has. Copy exactly its integers, within the limits the shell checks.
+function cleanField(box, report) {
+  const side = n => Number.isInteger(n) && n >= 1 && n <= 16384;
+  const offset = n => Number.isInteger(n) && Math.abs(n) <= 1 << 20;
+  if (!report || report.overflow || box?.revision !== report.revision || !formId(box.field) ||
+      !report.forms.some(form => form.focused === box.field) ||
+      !offset(box.x) || !offset(box.y) || !side(box.width) || !side(box.height) ||
+      !side(box.view_width) || !side(box.view_height)) return null;
+  const { revision, field, x, y, width, height, view_width, view_height } = box;
+  return { revision, field, x, y, width, height, view_width, view_height };
+}
+
 // The child describes the submitted login but never names its document. Only
 // a username with one password can become a question.
 function cleanOffer(data, document) {
@@ -269,9 +282,15 @@ function makeForms(eligible, loading = () => false) {
       if (name === "FormOffer") return propose(data);
       if (name === "FormLogin") return release(data);
       if (!page.forms) return;
+      if (name === "FormField") {
+        const box = cleanField(data.box, page.report);
+        if (box) sendForm({ Field: { document: page.document, ...box } });
+        return;
+      }
       const report = cleanForms(data.report);
-      if (!report || report.revision <= (page.report?.revision ?? 0)) return;
+      if (!report || report.revision < page.least) return;
       page.report = report;
+      page.least = report.revision + 1;
       if (choice && !choice.sent) choice = null;
       sendForm({ Forms: { document: page.document, ...report } });
     } catch {
@@ -297,7 +316,7 @@ function makeForms(eligible, loading = () => false) {
         const top = source.innerWindowId;
         const document = { generation, top, frame: top, frame_id: 0, top_origin: origin, origin };
         const actor = source.getActor("Mellow");
-        page = { document, source, actor, forms, submits, epoch: ++epoch };
+        page = { document, source, actor, forms, submits, epoch: ++epoch, least: 1 };
         actor.sendAsyncMessage("FormWatch", { document, epoch, forms, submits });
       }
     } catch {
@@ -361,9 +380,22 @@ function makeForms(eligible, loading = () => false) {
   return {
     stop,
     // A sign-in often ends with a pushState in the same document. Observation
-    // and its question may outlive that, a chosen fill target may not.
+    // and its question may outlive that, a chosen fill target may not. Nor
+    // may an old report: the shell drops its copy with the address, so the
+    // child describes the document again, under a revision it may repeat.
     moved(sameDocument) {
-      if (!sameDocument || !page?.submits || page.forms) stop();
+      if (!sameDocument || !page?.submits) return stop();
+      if (!page.forms) return;
+      const request = choice;
+      choice = null;
+      if (request) refuse(request.ticket, request.sent ? "Partial" : "Stale");
+      if (page.report) page.least = page.report.revision;
+      page.report = null;
+      try {
+        page.actor.sendAsyncMessage("FormRenew", { epoch: page.epoch });
+      } catch {
+        stop();
+      }
     },
     settled() {
       if (!pending) return;

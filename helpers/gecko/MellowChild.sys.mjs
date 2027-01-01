@@ -298,23 +298,30 @@ export class MellowChild extends JSWindowActorChild {
           epoch: data.epoch, document: data.document, doc: this.document,
           navigation: this.contentWindow.navigation,
           // A sign-in can change the address without leaving the document.
+          // Only a watch for submissions outlives that, never a chosen field.
           cancel: event => {
-            if (data.forms || event.destination?.sameDocument !== true) this.stopForms();
+            if (!data.submits || event.destination?.sameDocument !== true)
+              return this.stopForms();
+            this.choice = this.writing = null;
           },
         };
         if (!this.currentForm(owner)) return false;
         this.scanner ??= createFormScanner(this.contentWindow, owner.doc);
         owner.navigation?.addEventListener("navigate", owner.cancel, true);
-        if (data.forms) this.scanner.watch(report => {
-          if (this.currentForm(owner))
-            this.sendAsyncMessage("FormReport", { epoch: owner.epoch, report });
-        });
+        if (data.forms) this.watchForms(owner);
         if (data.submits) this.watchSubmits(owner);
         return true;
       }
       const owner = this.formOwner;
       if (owner?.epoch !== data.epoch) return name === "FormFill" ? "Refused" : false;
       if (name === "FormStop") return this.stopForms();
+      if (name === "FormRenew") {
+        // The parent forgot its report with the old address. Describe this
+        // same document again, along with the box of its focused field.
+        this.choice = this.writing = null;
+        if (owner.watching && this.currentForm(owner)) this.watchForms(owner);
+        return;
+      }
       if (name === "FormDrop") {
         if (this.choice?.ticket === data.ticket) this.choice = null;
         return;
@@ -363,6 +370,15 @@ export class MellowChild extends JSWindowActorChild {
     } finally {
       bytes?.fill(0);
     }
+  }
+
+  // A box carries a revision, a field number and integers, never a value.
+  watchForms(owner) {
+    owner.watching = true;
+    const send = (name, data) => {
+      if (this.currentForm(owner)) this.sendAsyncMessage(name, { epoch: owner.epoch, ...data });
+    };
+    this.scanner.watch(report => send("FormReport", { report }), box => send("FormField", { box }));
   }
 
   // The scanner keeps one submitted login for at most two minutes. Announce

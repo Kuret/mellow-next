@@ -15,7 +15,7 @@ export class MellowParent extends JSWindowActorParent {
   receiveMessage({ name, data }) {
     if (!this.manager.isCurrentGlobal) return;
     const host = this.browsingContext.top.embedderElement;
-    if (["FormReport", "FormOffer", "FormLogin"].includes(name)) {
+    if (["FormReport", "FormField", "FormOffer", "FormLogin"].includes(name)) {
       if (!this.browsingContext.parent && this.browsingContext.currentWindowGlobal === this.manager)
         formReceivers.get(host)?.(this.manager, data, name);
       return;
