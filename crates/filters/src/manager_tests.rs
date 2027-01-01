@@ -526,7 +526,7 @@ async fn a_failed_compile_keeps_the_last_good_rules() {
     let failed = compiled();
     assert_eq!(
         failed.error.as_deref(),
-        Some("The compiler stopped unexpectedly.")
+        Some("Compiling the filter lists stopped unexpectedly.")
     );
     rig.later(HOUR);
     for _ in 0..3 {
@@ -980,7 +980,7 @@ async fn one_manager_owns_the_folder() {
     let _first = rig.open();
     let second = Manager::open_on_thread(rig.data.path(), rig.seed.path());
     let error = second.err().unwrap().to_string();
-    assert!(error.contains("already in use"), "{error}");
+    assert!(error.contains("already open in Mellow Next"), "{error}");
     assert!(error.contains(rig.data.path().to_str().unwrap()));
     // No list would ever update in a program that forgot its first line.
     let other = tempdir().unwrap();

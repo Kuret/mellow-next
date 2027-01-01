@@ -448,9 +448,11 @@ impl Launch {
         let result = loop {
             match child.try_wait() {
                 Ok(Some(status)) if status.success() => break Ok(()),
-                Ok(Some(_)) => break Err(anyhow!("The compiler stopped unexpectedly.")),
+                Ok(Some(_)) => {
+                    break Err(anyhow!("Compiling the filter lists stopped unexpectedly."));
+                }
                 Ok(None) if start.elapsed() >= limit => {
-                    break Err(anyhow!("Compiling took too long."));
+                    break Err(anyhow!("Compiling the filter lists took too long."));
                 }
                 Ok(None) if stop.load(Ordering::Relaxed) => break Err(anyhow!("Closing.")),
                 Ok(None) => thread::sleep(Duration::from_millis(5)),
@@ -474,7 +476,7 @@ fn on_thread(
 ) -> Result<Reply> {
     ensure!(
         !stuck.load(Ordering::Acquire),
-        "An earlier compile never ended."
+        "An earlier compile of the filter lists never finished."
     );
     let (send, receive) = mpsc::channel();
     let (rules, ended) = (rules.clone(), stuck.clone());
@@ -489,10 +491,10 @@ fn on_thread(
         })?;
     match receive.recv_timeout(limit) {
         Ok(Ok(reply)) => Ok(reply),
-        Ok(Err(_)) => bail!("The compiler stopped unexpectedly."),
+        Ok(Err(_)) => bail!("Compiling the filter lists stopped unexpectedly."),
         Err(_) => {
             stuck.store(true, Ordering::Release);
-            bail!("Compiling took too long.")
+            bail!("Compiling the filter lists took too long.")
         }
     }
 }

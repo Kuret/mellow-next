@@ -49,7 +49,10 @@ impl Store {
             .write(true)
             .open(dir.join("lock"))?;
         lock.try_lock().with_context(|| {
-            format!("The filter lists in {} are already in use.", dir.display())
+            format!(
+                "The filter lists in {} are already open in Mellow Next.",
+                dir.display()
+            )
         })?;
         let lock = Mutex::new(Some(lock));
         let store = Self { dir, lock };
@@ -315,7 +318,7 @@ pub(crate) struct Shipped {
 impl Seed {
     pub fn open(dir: &Path) -> Result<Self> {
         let text = fs::read(dir.join("seed.json"));
-        let text = text.context("The shipped filter lists are missing.")?;
+        let text = text.context("The filter lists that came with Mellow Next are missing.")?;
         let seed: Self = serde_json::from_slice(&text)?;
         let dir = dir.to_owned();
         Ok(Self { dir, ..seed })

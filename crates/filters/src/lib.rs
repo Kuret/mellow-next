@@ -101,20 +101,30 @@ pub struct Preview {
     pub sample: Vec<String>,
 }
 
-/// Reason a preview or update could not be accepted.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+/// Reason a preview or update could not be accepted. The text is for the
+/// owner; a screen may use its own.
+#[derive(
+    Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize, thiserror::Error,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum FetchError {
+    #[error("The list could not be downloaded. Check the connection and try again.")]
     Offline,
+    #[error("This address can’t be used for a filter list.")]
     Address,
+    #[error("The server did not send the list.")]
     Refused,
+    #[error("This list is too large, or all lists together are too large.")]
     TooLarge,
+    #[error("There is no usable filter list at this address.")]
     NotAList,
     /// Invalid directive in this list. The line counts from one after includes.
-    Directive {
-        line: u32,
-    },
+    #[error(
+        "Line {line} of this list has an invalid condition or include. An earlier version, if there is one, stays in use."
+    )]
+    Directive { line: u32 },
     /// More than half the rules disappeared. The old copy stays in use.
+    #[error("This list lost more than half its rules. The earlier version stays in use.")]
     Shrunk,
 }
 
@@ -164,7 +174,7 @@ pub fn shipped() -> anyhow::Result<Shipped> {
             library: dir.join("ublock/library.json"),
         })
         .find(|found| found.lists.join("seed.json").is_file() && found.library.is_file())
-        .ok_or_else(|| anyhow::anyhow!("The shipped filter lists are missing."))
+        .ok_or_else(|| anyhow::anyhow!("The filter lists that came with Mellow Next are missing."))
 }
 
 fn place(program: &Path, mac: bool) -> Option<PathBuf> {
@@ -179,6 +189,13 @@ fn place(program: &Path, mac: bool) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bad_directive_names_its_line() {
+        let text = FetchError::Directive { line: 12 }.to_string();
+        assert!(text.starts_with("Line 12 of this list"), "{text}");
+        assert!(text.ends_with("stays in use."), "{text}");
+    }
 
     #[test]
     fn packages_keep_the_lists_beside_the_program() {

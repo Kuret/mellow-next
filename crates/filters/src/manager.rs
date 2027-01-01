@@ -609,7 +609,7 @@ impl Inner {
             // The lists that came with the app always compiled before.
             self.build(&name, &wanted, true).map_err(|_| error)?;
         }
-        find().context("The compiled rules disappeared.")
+        find().context("The compiled filter rules are missing.")
     }
 
     fn guard(self: &Arc<Self>, shared: &mut Shared, set: &Set) -> InUse {
