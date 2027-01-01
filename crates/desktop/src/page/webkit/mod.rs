@@ -12,6 +12,8 @@ mod policy;
 pub(super) mod rules;
 #[cfg(any(test, all(target_os = "macos", feature = "mac-webkit")))]
 mod sets;
+#[cfg(all(target_os = "macos", feature = "mac-webkit-tabs"))]
+mod sign_in;
 
 #[cfg(all(target_os = "macos", feature = "mac-webkit"))]
 pub(super) fn allowed(url: &str) -> bool {

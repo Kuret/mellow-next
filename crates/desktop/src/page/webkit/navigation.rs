@@ -1,6 +1,8 @@
 //! A network delegate is owned by a single view. It has no reference
 //! to a session, clipboard, file chooser, or desktop window.
 #[cfg(feature = "mac-webkit-tabs")]
+mod forms;
+#[cfg(feature = "mac-webkit-tabs")]
 mod observer;
 use super::{
     filtering::{Filtering, Report, Script},
@@ -38,6 +40,8 @@ struct State {
     filtering: Rc<Filtering>,
     #[cfg(feature = "mac-webkit-tabs")]
     tab: Option<observer::Tab>,
+    #[cfg(feature = "mac-webkit-tabs")]
+    forms: forms::Forms,
     active: RefCell<Option<Retained<WKNavigation>>>,
     stamp: Cell<u64>,
     finished: Cell<bool>,
@@ -201,6 +205,8 @@ define_class!(
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn began(&self, _view: &WKWebView, navigation: Option<&WKNavigation>) {
             let state = self.ivars();
+            #[cfg(feature = "mac-webkit-tabs")]
+            state.forms.invalidate();
             state.finished.set(false);
             state.stamp.set(state.stamp.get().wrapping_add(1));
             if let Some(slot) = navigation {
@@ -225,6 +231,8 @@ define_class!(
             }
             // SAFETY: The delegate supplies its own main-thread view.
             if let Some(url) = unsafe { view.URL() }.as_deref().and_then(address) {
+                #[cfg(feature = "mac-webkit-tabs")]
+                state.forms.commit(state.stamp.get(), &url);
                 state.filtering.committed(&url);
             }
         }
@@ -274,6 +282,8 @@ define_class!(
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn terminated(&self, _view: &WKWebView) {
+            #[cfg(feature = "mac-webkit-tabs")]
+            self.ivars().forms.invalidate();
             self.ivars().failed.set(true);
         }
     }
@@ -433,6 +443,8 @@ impl Network {
             filtering: filtering.clone(),
             #[cfg(feature = "mac-webkit-tabs")]
             tab,
+            #[cfg(feature = "mac-webkit-tabs")]
+            forms: forms::Forms::default(),
             active: RefCell::default(),
             stamp: Cell::new(0),
             finished: Cell::new(false),
@@ -460,6 +472,8 @@ impl Network {
     }
 
     pub(in crate::page) fn bind(&self, view: &WKWebView) {
+        #[cfg(feature = "mac-webkit-tabs")]
+        self.bind_forms(view);
         // SAFETY: Self retains both weak delegates until the view is retired.
         unsafe {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*self.delegate)));
@@ -551,6 +565,8 @@ impl Network {
     }
 
     pub(in crate::page) fn close(&self) {
+        #[cfg(feature = "mac-webkit-tabs")]
+        self.delegate.ivars().forms.invalidate();
         self.delegate.ivars().closed.set(true);
         #[cfg(feature = "mac-webkit-tabs")]
         if self.delegate.ivars().tab.is_some() {

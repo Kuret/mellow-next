@@ -132,6 +132,19 @@ impl Tab {
         self.mounted.get().map(|(_, view)| view.clone())
     }
 
+    pub(in crate::page) fn forms(&self, command: mellow_host::forms::Command) -> bool {
+        let visible = !self.hidden
+            && self
+                .mounted
+                .get()
+                .is_some_and(|(pane, _)| pane.contains_view(&self.view));
+        self.network.forms(&self.view, command, visible)
+    }
+
+    pub(in crate::page) fn form_events(&self) -> Vec<mellow_host::forms::Event> {
+        self.network.form_events(&self.view)
+    }
+
     pub(in crate::page) fn painted(&self) -> bool {
         self.proof.as_ref().is_some_and(|(stamp, ack)| {
             *stamp == self.network.stamp() && ack.load(Ordering::Acquire) == 1
@@ -176,6 +189,7 @@ impl Tab {
             return Ok(());
         }
         self.network.observe(&self.view)?;
+        self.network.check_forms(&self.view);
         if self.network.ready() {
             let stamp = self.network.stamp();
             if let Some((old, proof)) = &self.proof
@@ -221,6 +235,7 @@ impl Tab {
         }
         self.hidden = hidden;
         if hidden {
+            self.network.stop_forms(&self.view);
             self.dismiss_media();
         }
         self.view.setHidden(hidden);
@@ -258,6 +273,17 @@ impl Tab {
     }
 
     fn web(&mut self, action: WebAction) {
+        if matches!(
+            action,
+            WebAction::Back
+                | WebAction::Forward
+                | WebAction::Reload { .. }
+                | WebAction::Load(_)
+                | WebAction::OpenStopped(_)
+                | WebAction::Stop
+        ) {
+            self.network.stop_forms(&self.view);
+        }
         // SAFETY: All commands are bounded by the port and consumed on the
         // application thread. The policy delegate validates every request.
         unsafe {
@@ -353,6 +379,7 @@ impl Tab {
 
 impl Drop for Tab {
     fn drop(&mut self) {
+        self.network.stop_forms(&self.view);
         self.network.close();
         // SAFETY: Silence and stop before either the weak delegate or
         // the store lease can go away. WebKit completes dismissal on the main thread.

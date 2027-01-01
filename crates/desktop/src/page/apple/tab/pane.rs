@@ -43,6 +43,10 @@ impl Pane {
         unsafe { NativeView::new(NonNull::from(self).cast(), window, cx) }
     }
 
+    pub(super) fn contains_view(&self, view: &WKWebView) -> bool {
+        view.isDescendantOf(self) && !view.isHiddenOrHasHiddenAncestor()
+    }
+
     pub(super) fn focus_child(&self, view: &WKWebView) {
         let Some(window) = self.window() else { return };
         let pane: &NSResponder = self;
@@ -50,8 +54,7 @@ impl Pane {
             .firstResponder()
             .as_deref()
             .is_some_and(|target| std::ptr::eq(pane, target))
-            && view.isDescendantOf(self)
-            && !view.isHiddenOrHasHiddenAncestor()
+            && self.contains_view(view)
             && view.acceptsFirstResponder()
         {
             window.makeFirstResponder(Some(view));
