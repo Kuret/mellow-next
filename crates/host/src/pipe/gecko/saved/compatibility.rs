@@ -1,4 +1,4 @@
-//! Reject a downgrade before updating uBO or clearing native session files.
+//! Reject a downgrade before clearing native session files.
 //! Firefox's own check runs later and can prompt in a hidden window.
 use super::{existing, plain, resources};
 use anyhow::{Context, Result, ensure};
