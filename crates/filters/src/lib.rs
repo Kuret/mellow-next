@@ -1,6 +1,10 @@
-//! Device-local list management. WP2 supplies the downloader and store.
+//! Device-local list management. WP2 supplies the store.
 //! Until then no manager can open or publish a usable generation.
 mod catalog;
+mod fetch;
+#[cfg(test)]
+mod testing;
+mod text;
 
 use anyhow::Result;
 pub use catalog::catalog;
