@@ -3,7 +3,7 @@
 use std::{borrow::Cow, net::Ipv4Addr};
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Page {
+pub(crate) struct Page {
     pub host: String,
     /// None when only the exact host can be a site: an IP address,
     /// `localhost`, a name without a dot or a public suffix itself.

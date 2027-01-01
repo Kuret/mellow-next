@@ -48,6 +48,8 @@ mod peers;
 pub use local::{Preferences, Recent, SavedTab};
 mod form_check;
 pub use form_check::FormStatus;
+mod passwords;
+pub use passwords::*;
 mod filters;
 pub use filters::*;
 mod filter_check;
@@ -268,6 +270,7 @@ pub struct Session {
     enrolling: std::sync::Mutex<Option<enrollment::ServerPrompt>>,
     files: Files,
     fresh_on_device: bool,
+    password_device: Option<Arc<passwords::Device>>,
     access: protected::Access,
     zen: std::sync::Mutex<Option<import::Draft>>,
     sidebar_index: std::sync::Mutex<sidebar::patch::Index>,

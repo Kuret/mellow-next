@@ -155,6 +155,7 @@ impl Session {
             anyhow::bail!(LabError::Locked);
         };
         child.vault = Some(Arc::downgrade(&self.client));
+        child.password_device = self.password_device.clone();
         child.siblings = Arc::downgrade(directory);
         // A child has no credentials file. Its first-use policy comes from
         // the owner while its site store stays completely independent.

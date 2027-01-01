@@ -234,6 +234,7 @@ impl Session {
             siblings: Default::default(),
             moving: Default::default(),
             enrolling: Default::default(),
+            password_device: matches!(files.storage, Storage::Device(_)).then(Default::default),
             files,
             fresh_on_device,
             access: protected::Access::Ordinary(Default::default()),

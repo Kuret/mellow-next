@@ -7,7 +7,7 @@ mod lists;
 mod merge;
 mod mobile;
 mod review;
-mod site;
+pub(crate) mod site;
 #[cfg(test)]
 mod tests;
 use crate::{LabError, Session, navigation::space_id};
@@ -301,7 +301,7 @@ impl Session {
         Ok((own, shared))
     }
 
-    fn filter_space(&self, space: &str) -> Result<Id, LabError> {
+    pub(crate) fn filter_space(&self, space: &str) -> Result<Id, LabError> {
         // A child holds one Space. Shells know it by its partition.
         let id = space_id(space)?;
         if self.is_isolated() && id == self.files.binding.stream.scope {
