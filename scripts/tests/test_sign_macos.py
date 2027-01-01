@@ -115,6 +115,40 @@ class SignMac(unittest.TestCase):
             self.assertEqual(command[command.index("--options") + 1], "runtime")
             self.assertEqual("--entitlements" in command, item.jit)
 
+    def test_patched_chromium_is_signed_like_the_stock_one(self):
+        stock = self.inspect()
+        ubo = mac.CEF["UBO"]
+        names = [name.decode() for name in ubo["EXPORTS"]]
+        addon = {"manifest.json": b"{}", "js/background.js": b"block()"}
+        folder = self.cef / "Contents" / mac.CEF["ADDON"]
+        for name, body in addon.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(body)
+        helper = self.cef / "Contents/MacOS/mellowcef"
+        helper.write_bytes("\0".join(names).encode())
+
+        def output(command, **_options):
+            exports = "".join(f"0000 T _{name}\n" for name in names)
+            return exports if command[0] == "nm" else "arm64\n"
+
+        def inspect():
+            with (
+                patch.object(subprocess, "check_output", side_effect=output),
+                patch.object(subprocess, "run"),
+            ):
+                return mac.inspect_bundle(self.app, 42, b"trust")[1]
+
+        with patch.dict(ubo, TREE=mac.CEF["extension_digest"](addon)):
+            # The desktop would still accept stock Chromium.
+            with self.assertRaisesRegex(ValueError, "mixes"):
+                inspect()
+            with self.desktop.open("ab") as desktop:
+                desktop.write(b"mellow-chromium/bundled-ubo/1")
+            self.assertEqual(inspect(), stock)
+            (folder / "js/background.js").write_bytes(b"allow()")
+            with self.assertRaisesRegex(ValueError, "pinned"):
+                inspect()
+
     def test_unexpected_binary_or_link_stops_before_signing(self):
         outside = self.root / "other"
         outside.touch()

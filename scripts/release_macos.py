@@ -130,6 +130,7 @@ def inspect_bundle(app, build, root):
     with (contents / GECKO / "Contents/Resources/mellow-ubo.xpi").open("rb") as stream:
         release_gecko.check_blocker(hashlib.file_digest(stream, "sha256").hexdigest())
     desktop = order[-1].binary
+    CEF["check_app"](contents / CHROMIUM, desktop.read_bytes())
     check_distribution(desktop, "stable", build, root)
     arch = subprocess.check_output(["lipo", "-archs", desktop], text=True).strip()
     if arch not in PRODUCTS:
@@ -137,6 +138,23 @@ def inspect_bundle(app, build, root):
     for unit in order[:-1]:
         subprocess.run(["lipo", unit.binary, "-verify_arch", arch], check=True)
     return PRODUCTS[arch], order
+
+
+def check_chromium(archive):
+    """Check the nested Chromium app in a ZIP, on a host without Apple's tools."""
+    nested = f"{APP}/Contents/{CHROMIUM}/Contents/"
+    addon = nested + CEF["ADDON"] + "/"
+    files = {
+        name.removeprefix(addon): archive.read(name)
+        for name in archive.namelist()
+        if name.startswith(addon) and not name.endswith("/")
+    }
+    ublock = CEF["UBO"]["enabled"](archive.read(f"{APP}/Contents/MacOS/{DESKTOP}"))
+    helper = CEF["helper_has_ublock"](archive.read(nested + "MacOS/mellowcef"))
+    if not ublock == helper == bool(files):
+        raise ValueError(CEF["MIXED"])
+    if files and CEF["extension_digest"](files) != CEF["UBO"]["TREE"]:
+        raise ValueError("The uBlock Origin files don’t match the pinned Chromium extension.")
 
 
 def check_stable(path, product, build, expected, root):
@@ -177,3 +195,4 @@ def check_stable(path, product, build, expected, root):
             ] != struct.pack("<I", 2):
                 raise ValueError(f"The Mac executable does not match {product}.")
             check_stream(stream, DESKTOP, "stable", build, root)
+        check_chromium(archive)

@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -17,7 +18,7 @@ class MacRelease(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.archive = Path(directory.name) / "browser.zip"
 
-    def make(self, cpu=0x0100000C):
+    def make(self, cpu=0x0100000C, desktop=b"", helper=b"", addon=None):
         info = {
             "CFBundleIdentifier": mac.BUNDLE_ID,
             "CFBundleExecutable": mac.DESKTOP,
@@ -30,10 +31,13 @@ class MacRelease(unittest.TestCase):
             archive.writestr(prefix + "_CodeSignature/CodeResources", b"fixture")
             archive.writestr(
                 prefix + "MacOS/mellow-desktop",
-                executable + b"MellowRelease/v1/stable/42/5\ntrust",
+                executable + b"MellowRelease/v1/stable/42/5\ntrust" + desktop,
             )
-            for bundle, name in [(mac.GECKO, "firefox"), (mac.CHROMIUM, "mellowcef")]:
-                archive.writestr(f"{prefix}{bundle}/Contents/MacOS/{name}", b"helper")
+            archive.writestr(f"{prefix}{mac.GECKO}/Contents/MacOS/firefox", b"helper")
+            chromium = f"{prefix}{mac.CHROMIUM}/Contents/"
+            archive.writestr(chromium + "MacOS/mellowcef", b"helper" + helper)
+            for name, body in (addon or {}).items():
+                archive.writestr(f"{chromium}{mac.CEF['ADDON']}/{name}", body)
         return hashlib.sha256(self.archive.read_bytes()).hexdigest()
 
     def test_require_the_independently_recorded_digest_and_embedded_root(self):
@@ -60,3 +64,27 @@ class MacRelease(unittest.TestCase):
             mac.check_stable(self.archive, product, 42, digest, b"trust")
             with self.assertRaisesRegex(ValueError, "executable"):
                 mac.check_stable(self.archive, other, 42, digest, b"trust")
+
+    def test_chromium_parts_in_the_package_belong_together(self):
+        ubo = mac.CEF["UBO"]
+        addon = {"manifest.json": b"{}"}
+        parts = {
+            "desktop": b"mellow-chromium/bundled-ubo/1",
+            "helper": b"\0".join(ubo["EXPORTS"]),
+            "addon": addon,
+        }
+
+        def check(**chosen):
+            digest = self.make(**chosen)
+            mac.check_stable(self.archive, "macos-arm64", 42, digest, b"trust")
+
+        with patch.dict(ubo, TREE=mac.CEF["extension_digest"](addon)):
+            check(**parts)
+            for name in parts:
+                with self.subTest(only=name), self.assertRaisesRegex(ValueError, "mixes"):
+                    check(**{name: parts[name]})
+                rest = {key: value for key, value in parts.items() if key != name}
+                with self.subTest(without=name), self.assertRaisesRegex(ValueError, "mixes"):
+                    check(**rest)
+            with self.assertRaisesRegex(ValueError, "pinned"):
+                check(**{**parts, "addon": {"manifest.json": b"{ }"}})
