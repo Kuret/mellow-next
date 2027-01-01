@@ -99,7 +99,7 @@ if __name__ == "__main__":
                                         context=ssl.create_default_context(cafile="root.crt")) as reply:
                 check(reply.status == 200 and reply.read() == Path("/fixtures/form.html").read_bytes())
     print("signin guard passed", flush=True)
-    if sys.argv[1] in ("connector", "cef"):
+    if sys.argv[1] in ("connector", "forms"):
         for name in ("/fake", "/go-tests"):
             check(hashlib.sha256(Path(name).read_bytes()).hexdigest() == Path(name + ".sha").read_text())
         check(subprocess.check_output(["/fake", "--version"], timeout=5).strip() ==
@@ -107,8 +107,8 @@ if __name__ == "__main__":
         subprocess.run(["/go-tests", "-test.timeout=60s", "-test.parallel=4"], check=True)
         print("signin connector passed", flush=True)
     if sys.argv[1] == "manual":
-        subprocess.run(["/web", "--ignored", "--test-threads=1", "sign_in::browser_"], check=True)
+        subprocess.run(["/web", "--ignored", "--test-threads=1", "sign_in::gecko_" if "MELLOW_GECKO" in os.environ else "sign_in::browser_"], check=True)
     if sys.argv[1] == "tls":
-        subprocess.run(["/signin", "--ignored", "--exact", "chromium_tls"], check=True)
-    if sys.argv[1] == "cef":
+        subprocess.run(["/signin", "--ignored", "--exact", "fixture_tls"], check=True)
+    if sys.argv[1] == "forms":
         subprocess.run(["/signin", "--ignored", "--test-threads=1"], check=True)

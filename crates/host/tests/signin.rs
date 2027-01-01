@@ -19,14 +19,14 @@ fn isolated() -> Result<()> {
     Ok(())
 }
 
-fn chromium(url: &str) -> Result<Box<dyn Host>> {
+fn launch(url: &str) -> Result<Box<dyn Host>> {
     isolated()?;
-    let host = mellow_host::browse(
-        "/cef/mellowcef".into(),
-        url.into(),
-        Size::new(720, 460),
-        true,
-    )?;
+    let size = Size::new(720, 460);
+    let host = if Path::new("/gecko/firefox").exists() {
+        mellow_host::browse_gecko("/gecko/firefox".into(), url.into(), size)?
+    } else {
+        mellow_host::browse("/cef/mellowcef".into(), url.into(), size, true)?
+    };
     host.web(WebAction::Focus(true));
     Ok(host)
 }
@@ -35,6 +35,9 @@ fn wait_title(host: &dyn Host, expected: &str) -> Result<()> {
     let start = Instant::now();
     loop {
         for event in host.events() {
+            if let WebEvent::Failure { code, .. } = event {
+                anyhow::bail!("fixture navigation failed ({code})");
+            }
             if matches!(event, WebEvent::Title { ref title, .. } if title == expected) {
                 return Ok(());
             }
@@ -47,8 +50,8 @@ fn wait_title(host: &dyn Host, expected: &str) -> Result<()> {
 
 #[test]
 #[ignore = "scripts/test-signin.py tls"]
-fn chromium_tls() -> Result<()> {
-    let host = chromium(&Case::Basic.url(LOGIN))?;
+fn fixture_tls() -> Result<()> {
+    let host = launch(&Case::Basic.url(LOGIN))?;
     wait_title(host.as_ref(), "ready")?;
     for origin in [SIBLING, OTHER] {
         host.web(WebAction::Load(Case::Basic.url(origin)));

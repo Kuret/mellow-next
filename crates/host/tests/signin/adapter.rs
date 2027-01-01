@@ -55,6 +55,7 @@ fn watch(host: &dyn Host, generation: u64, origin: &str, empty: bool) -> Result<
     let mut target = None;
     wait(host, |event| {
         match event {
+            Event::Capabilities(c) if empty && !c.fill => return Ok(true),
             Event::Capabilities(c) => ensure!(c.fill),
             Event::Forms {
                 document,
@@ -185,9 +186,9 @@ fn exercise(
 
 #[test]
 #[ignore = "scripts/test-signin.py cef"]
-fn chromium_choice() -> Result<()> {
+fn matching_choice() -> Result<()> {
     exercise(
-        chromium,
+        launch,
         Case::Basic,
         LOGIN,
         &[Role::Username, Role::CurrentPassword],
@@ -197,9 +198,9 @@ fn chromium_choice() -> Result<()> {
 
 #[test]
 #[ignore = "scripts/test-signin.py cef"]
-fn chromium_fill_once() -> Result<()> {
+fn fill_once() -> Result<()> {
     exercise(
-        chromium,
+        launch,
         Case::Basic,
         OTHER,
         &[Role::Username, Role::CurrentPassword],
@@ -209,12 +210,163 @@ fn chromium_fill_once() -> Result<()> {
 
 #[test]
 #[ignore = "scripts/test-signin.py cef"]
-fn chromium_stops_on_mutation() -> Result<()> {
+fn stops_on_mutation() -> Result<()> {
     exercise(
-        chromium,
+        launch,
         Case::Mutation,
         LOGIN,
         &[Role::Username, Role::CurrentPassword],
         "partial",
     )
+}
+
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn only_fills_explicit_roles() -> Result<()> {
+    for case in [Case::Delayed, Case::Decoys, Case::Shadow] {
+        exercise(
+            launch,
+            case,
+            LOGIN,
+            &[Role::Username, Role::CurrentPassword],
+            "pair",
+        )
+        .with_context(|| format!("{case:?}"))?;
+    }
+    exercise(launch, Case::Selected, LOGIN, &[Role::Username], "user")?;
+    exercise(launch, Case::Split, LOGIN, &[Role::Code], "split")
+}
+
+macro_rules! unsafe_form {
+    ($name:ident, $case:ident) => {
+        #[test]
+        #[ignore = "scripts/test-signin.py cef"]
+        fn $name() -> Result<()> {
+            let mut host = launch(&Case::$case.url(LOGIN))?;
+            wait_title(&*host, "ready")?;
+            watch(&*host, 1, LOGIN, true)?;
+            audit(&mut *host, "empty")?;
+            for event in host.form_events() {
+                match event {
+                    Event::Forms { forms, .. } => ensure!(forms.is_empty()),
+                    Event::Capabilities(_) => (),
+                    _ => bail!("unsafe target"),
+                }
+            }
+            Ok(())
+        }
+    };
+}
+
+unsafe_form!(hidden, Hidden);
+unsafe_form!(readonly, Readonly);
+unsafe_form!(covered, Covered);
+unsafe_form!(mixed, Mixed);
+unsafe_form!(foreign_frame, Frame);
+unsafe_form!(sandbox, Sandbox);
+
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn same_url_reload_revokes_prepared_choice() -> Result<()> {
+    let mut host = launch(&Case::Basic.url(LOGIN))?;
+    wait_title(&*host, "ready")?;
+    let target = watch(&*host, 1, LOGIN, false)?.unwrap();
+    prepare(&*host, 1, &target)?;
+    let fill = choice(&mut Account::open("fixture")?, &target, 1, None)?;
+    host.web(WebAction::Reload { fresh: true });
+    wait_title(&*host, "ready")?;
+    let replacement = watch(&*host, 2, LOGIN, false)?.unwrap();
+    ensure!(target.document.top != replacement.document.top);
+    ensure!(!host.forms(fill));
+    ensure!(!host.forms(Command::Prepare { ticket: 2, target }));
+    audit(&mut *host, "empty")
+}
+
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn cancel_focus_loss_and_lock_discard_late_values() -> Result<()> {
+    let mut host = launch(&Case::Spoof.url(LOGIN))?;
+    wait_title(&*host, "ready")?;
+    ensure!(host.form_events().is_empty());
+    let mut account = Account::open("fixture")?;
+    for ticket in 1..=3 {
+        let target = watch(&*host, ticket, LOGIN, false)?.unwrap();
+        prepare(&*host, ticket, &target)?;
+        let late = choice(&mut account, &target, ticket, None)?;
+        match ticket {
+            1 => ensure!(host.forms(Command::Drop { ticket })),
+            2 => {
+                host.web(WebAction::Focus(false));
+                host.web(WebAction::Focus(true));
+            }
+            _ => {
+                host.freeze(true);
+                account.client.forget()?;
+                host.freeze(false);
+            }
+        }
+        ensure!(!host.forms(late));
+    }
+    audit(&mut *host, "empty")
+}
+
+fn linked(url: &str) -> Result<Box<dyn Host>> {
+    isolated()?;
+    let host = if Path::new("/gecko/firefox").exists() {
+        mellow_host::browse_gecko("/gecko/firefox".into(), url.into(), Size::new(720, 460))?
+    } else {
+        mellow_host::compare_chromium(url.into(), Size::new(720, 460), true)?
+    };
+    host.web(WebAction::Focus(true));
+    Ok(host)
+}
+
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn linked_pane_cannot_consume_another_choice() -> Result<()> {
+    let url = Case::Basic.url(LOGIN);
+    let mut left = linked(&url)?;
+    let mut right = linked(&url)?;
+    wait_title(&*left, "ready")?;
+    wait_title(&*right, "ready")?;
+    let target = watch(&*left, 1, LOGIN, false)?.unwrap();
+    watch(&*right, 2, LOGIN, false)?;
+    ensure!(!right.forms(Command::Prepare {
+        ticket: 1,
+        target: target.clone()
+    }));
+    prepare(&*left, 1, &target)?;
+    let fill = choice(&mut Account::open("fixture")?, &target, 1, None)?;
+    ensure!(left.forms(fill));
+    wait(&*left, |event| match event {
+        Event::Filled { ticket: 1, roles } => Ok(roles == [Role::Username, Role::CurrentPassword]),
+        Event::Forms { .. } => Ok(false),
+        _ => bail!("unexpected linked fill result"),
+    })?;
+    audit(&mut *left, "pair")?;
+    audit(&mut *right, "empty")
+}
+
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn reopening_requires_a_fresh_choice() -> Result<()> {
+    let mut host = launch(&Case::Basic.url(LOGIN))?;
+    wait_title(&*host, "ready")?;
+    let old = watch(&*host, 1, LOGIN, false)?.unwrap();
+    prepare(&*host, 1, &old)?;
+    let late = choice(&mut Account::open("fixture")?, &old, 1, None)?;
+    ensure!(host.forms(Command::Watch {
+        generation: 2,
+        forms: false,
+        submits: false
+    }));
+    let current = watch(&*host, 3, LOGIN, false)?.unwrap();
+    ensure!(!host.forms(late));
+    ensure!(!host.forms(Command::Prepare {
+        ticket: 2,
+        target: old
+    }));
+    prepare(&*host, 3, &current)?;
+    ensure!(host.forms(Command::Drop { ticket: 3 }));
+    audit(&mut *host, "empty")
 }

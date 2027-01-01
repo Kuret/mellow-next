@@ -73,7 +73,7 @@ def host_test(name):
     return Path(test)
 
 
-def sandbox(root, mode):
+def sandbox(root, mode, engine):
     if not os.getuid():
         raise SystemExit("Unprivileged Linux user required")
     # Change the privileged-port cutoff only in a new network namespace.
@@ -103,29 +103,37 @@ def sandbox(root, mode):
         (root / name).write_text(data)
         mount(root / name, "/etc/" + name)
     mount(FIXTURES, "/fixtures")
-    if mode in ("connector", "cef"):
+    if mode in ("connector", "forms"):
         connector(root)
         for name in ("fake", "go-tests", "fake.sha", "go-tests.sha"):
             mount(root / name, "/" + name)
         if (GO / "testdata").exists():
             mount(GO / "testdata", "/tmp/testdata")
-    if mode in ("tls", "cef", "manual"):
-        cef = Path(os.environ["MELLOW_CEF_OSR"]).resolve(strict=True)
-        if cef.name != "mellowcef":
-            raise SystemExit("Expected mellowcef")
-        for file in ("mellowcef", "chrome-sandbox", "libcef.so", "chrome_100_percent.pak",
-                     "chrome_200_percent.pak", "resources.pak", "locales", "icudtl.dat",
-                     "v8_context_snapshot.bin", "libvk_swiftshader.so", "libvulkan.so.1",
-                     "vk_swiftshader_icd.json"):
-            if (cef.parent / file).exists():
-                mount((cef.parent / file).resolve(), "/kit/cef/" + file)
+    if mode in ("tls", "forms", "manual"):
+        if engine == "gecko":
+            env, binary = "MELLOW_GECKO", "/gecko/firefox"
+            gecko = Path(os.environ[env]).resolve(strict=True)
+            if gecko.name != "firefox" or not (gecko.parent / "omni.ja").is_file():
+                raise SystemExit("Expected staged Gecko helper")
+            mount(gecko.parent, "/kit/gecko")
+        else:
+            env, binary = "MELLOW_CEF_OSR", "/cef/mellowcef"
+            cef = Path(os.environ["MELLOW_CEF_OSR"]).resolve(strict=True)
+            if cef.name != "mellowcef":
+                raise SystemExit("Expected mellowcef")
+            for file in ("mellowcef", "chrome-sandbox", "libcef.so", "chrome_100_percent.pak",
+                         "chrome_200_percent.pak", "resources.pak", "locales", "icudtl.dat",
+                         "v8_context_snapshot.bin", "libvk_swiftshader.so", "libvulkan.so.1",
+                         "vk_swiftshader_icd.json"):
+                if (cef.parent / file).exists():
+                    mount((cef.parent / file).resolve(), "/kit/cef/" + file)
         wrapper = root / "trusted"
         wrapper.write_text((TOOLS / "trusting-helper.sh").read_text().replace(
-            "@nss", "/tmp/nss").replace("@helper", "/kit/cef/mellowcef"))
+            "@nss", "/tmp/nss").replace("@helper", "/kit" + binary))
         wrapper.chmod(0o700)
-        mount(wrapper, "/cef/mellowcef")
+        mount(wrapper, binary)
         mount(ROOT / "resources", "/blocking")
-        args.extend(["--setenv", "MELLOW_CEF_OSR", "/cef/mellowcef"])
+        args.extend(["--setenv", env, binary])
         if mode == "manual":
             mount(host_test("web"), "/web")
         else:
@@ -141,7 +149,7 @@ def sandbox(root, mode):
         if re.fullmatch(r"test [a-z0-9_:]+ \.\.\. (ok|FAILED)|test result: ok\. [0-9]+ passed;.*"
                         r"|signin (guard|connector) passed", line):
             print(line)
-    if mode in ("manual", "cef", "tls") and not re.search(
+    if mode in ("manual", "forms", "tls") and not re.search(
             r"^test result: ok\. [1-9]\d* passed;", output, re.M):
         raise SystemExit("No successful browser tests")
     if result.returncode:
@@ -150,8 +158,10 @@ def sandbox(root, mode):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("guard", "connector", "tls", "cef", "manual"))
+    parser.add_argument("mode", choices=("guard", "connector", "tls", "cef", "manual", "gecko", "gecko-manual", "gecko-tls"))
     options = parser.parse_args()
     reject_unsafe_builds()
     with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="signin-") as work:
-        sandbox(Path(work), options.mode)
+        engine = "gecko" if options.mode.startswith("gecko") else "cef"
+        mode = options.mode.removeprefix(engine + "-")
+        sandbox(Path(work), "forms" if mode == engine else mode, engine)
