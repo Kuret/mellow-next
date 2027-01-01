@@ -1,7 +1,7 @@
 //! Stock CEF, through the same profile pipe as a Space.
-use super::{Engine, Rules, Running, binary, size};
+use super::{Engine, Rules, Running, binary, compiled, size};
 use anyhow::{Result, ensure};
-use mellow_blocking::{Flavor, Target, compile};
+use mellow_blocking::{Flavor, Target};
 use mellow_filters::Ready;
 use mellow_host::{Host, SiteData};
 use mellow_probe::blocking::Gate;
@@ -40,7 +40,7 @@ fn install_base(
     rules: &Rules,
     broken: Option<Option<&[u8]>>,
 ) -> Result<u64> {
-    let file = compile(TARGET, rules.sources)?;
+    let file = compiled(TARGET, rules.sources)?;
     let sha256 = file
         .sha256
         .iter()
