@@ -1,3 +1,4 @@
+import { Exception } from "./once.mjs";
 import { engine } from "./engine.mjs";
 import { Filter } from "./filter.mjs";
 import { Documents } from "./documents.mjs";
@@ -10,6 +11,7 @@ const api = browser.mellow;
 const tabs = new Map(),
   bindings = new Map();
 const documents = new Documents();
+const once = new Exception(send);
 const file = async (name) =>
   new Uint8Array(
     await (await fetch(browser.runtime.getURL(name))).arrayBuffer(),
@@ -61,16 +63,37 @@ function guard(fn) {
   };
 }
 browser.webRequest.onBeforeRequest.addListener(
-  guard((d, key) => filter.before(d, key)),
+  guard((d, key) => {
+    const decision = once.request(d);
+    if (decision === undefined) return filter.before(d, key);
+    return decision ? {} : { cancel: true };
+  }),
   all,
   ["blocking"],
 );
 browser.webRequest.onHeadersReceived.addListener(
-  guard((d, key) => filter.headers(d, key)),
+  guard(async (d, key) => {
+    const page = once.pages.get(d.tabId);
+    if (!page) return filter.headers(d, key);
+    if (
+      page.ended ||
+      !page.requestId ||
+      (d.type === "main_frame" && d.requestId !== page.requestId)
+    )
+      return { cancel: true };
+    await documents.register(d, null);
+    return {};
+  }),
   frames,
   ["blocking", "responseHeaders"],
 );
-browser.webNavigation.onCommitted.addListener((d) => filter.committed(d));
+browser.webNavigation.onCommitted.addListener((d) => {
+  once.commit(d);
+  filter.committed(d);
+});
+browser.webNavigation.onCreatedNavigationTarget.addListener((d) =>
+  once.end(d.sourceTabId),
+);
 for (const event of [
   browser.webRequest.onCompleted,
   browser.webRequest.onErrorOccurred,
@@ -81,6 +104,7 @@ for (const event of [
   }, frames);
 }
 browser.tabs.onRemoved.addListener((id) => {
+  once.closed(tabs.get(id)?.session);
   bindings.delete(tabs.get(id)?.session);
   tabs.delete(id);
   filter.close(id);
@@ -170,10 +194,52 @@ if (!mobile) {
     const current = (port = browser.runtime.connectNative("mellow_blocker"));
     const stream = transfer(cache, send);
     const wanted = new Map();
+    async function allow(session, url) {
+      // Only a chrome-owned session id can select a target. The app can
+      // request this just after open(), before the new tab becomes visible.
+      for (let attempt = 0; attempt < 30 && port === current; ++attempt) {
+        const open = await browser.tabs.query({});
+        const sessions = await Promise.all(
+          open.map((t) => api.context(t.id).catch(() => null)),
+        );
+        const entry = sessions.find((t) => t?.session === session);
+        if (!entry) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          continue;
+        }
+        if (
+          port !== current ||
+          bindings.has(session) ||
+          wanted.has(entry.context) ||
+          filter.current.has(entry.context) ||
+          filter.tabs.has(entry.tabId) ||
+          sessions.some(
+            (other) =>
+              other && other !== entry && other.context === entry.context,
+          )
+        )
+          return false;
+        if (!once.allow(entry, session, url)) return false;
+        tabs.set(entry.tabId, entry);
+        return true;
+      }
+      return false;
+    }
     current.onMessage.addListener((m) => {
       const { type, base, context, session, generation, tabId } = m;
       if (type === "chunk") stream.chunk(m);
-      else if (
+      else if (type === "openUnfiltered" && /^[a-f0-9]{32}$/.test(session)) {
+        allow(session, m.url)
+          .catch(() => false)
+          .then((ok) => {
+            if (port === current)
+              send({
+                type: ok ? "allowed" : "error",
+                session,
+                unfiltered: true,
+              });
+          });
+      } else if (
         type === "tab" &&
         /^[a-f0-9]{32}$/.test(session) &&
         typeof context === "string"
@@ -181,6 +247,7 @@ if (!mobile) {
         bindings.set(session, context);
         send({ type: "tabReady", session, context });
       } else if (type === "closed") {
+        once.closed(session);
         bindings.delete(session);
         for (const [id, t] of tabs)
           if (t.session === session) {

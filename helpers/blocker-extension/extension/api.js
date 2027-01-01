@@ -28,9 +28,13 @@ this.mellow = class extends ExtensionAPI {
           return bytes.buffer;
         },
         async context(tab) {
-          const win = extension.tabManager.get(tab).browser.ownerGlobal;
+          const view = extension.tabManager.get(tab);
+          const win = view.browser.ownerGlobal;
           return {
+            tabId: tab,
             session: win.name,
+            private: view.incognito,
+            blank: view.browser.currentURI?.spec === "about:blank",
             context: win.moduleManager.settings.unsafeSessionContextId ?? "",
           };
         },
