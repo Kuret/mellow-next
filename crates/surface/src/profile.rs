@@ -31,6 +31,8 @@ pub fn engine_release(version: &str) -> Option<[u32; 4]> {
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub enum ProfileCommand {
+    /// Send before the first Prepare. Keep the old policy for existing documents.
+    Rules(super::RulesUpdate),
     /// Ask the profile's UI thread to reply before disclosing a new address.
     /// This step alone must not create a view or initiate a request.
     Prepare(ViewId),
@@ -38,7 +40,11 @@ pub enum ProfileCommand {
         id: ViewId,
         size: Size,
         url: String,
+        /// Legacy switch for unported adapters. Remove in WP12.
         shield: bool,
+        /// Space override. None follows the overlay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filtering: Option<bool>,
         /// A pane of a linked comparison. Only such a view may answer
         /// questions about its controls, and it has no developer tools.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -61,6 +67,7 @@ pub enum ProfileCommand {
 impl ProfileCommand {
     fn validate(&self) -> Result<()> {
         match self {
+            Self::Rules(update) => ensure!(update.valid(), "Invalid filter rules."),
             Self::Open { url, size, .. } => {
                 ensure!(size.valid() && web_url(url), "Invalid page request.");
             }
@@ -249,6 +256,7 @@ mod tests {
             size: Size::new(211, 171).scaled(1.25),
             url: "https://site.test/a".into(),
             shield: true,
+            filtering: None,
             linked: false,
         };
         message.write(&mut bytes).unwrap();

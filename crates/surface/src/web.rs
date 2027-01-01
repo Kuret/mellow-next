@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 /// Both halves must speak this browser protocol. The packager checks this
 /// exact marker in the release binaries before it distributes them.
-pub const WEB_PROTOCOL: &str = "MellowNext-Web-v31";
+pub const WEB_PROTOCOL: &str = "MellowNext-Web-v32";
 
 /// One view per comparison pane, or a multiplexed Space process.
 pub fn ladybird_protocol(profile: bool) -> String {
@@ -94,6 +94,7 @@ pub enum Pointer {
     Forbidden,
 }
 
+/// Retired with the extension protocol in WP12.
 /// Fixed extension pages only. The shell can never pass an arbitrary
 /// privileged URL, path, addon ID or script through this interface.
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -133,6 +134,8 @@ impl Step {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum WebAction {
     Load(String),
+    /// Confirm one stopped address for this navigation only.
+    OpenStopped(String),
     Back,
     Forward,
     Stop,
@@ -152,9 +155,11 @@ pub enum WebAction {
     },
     /// Percent of standard page scale.
     Zoom(u16),
+    /// Legacy extension protocol. Remove in WP12 after the adapters migrate.
     Shield(bool),
     /// Silence this view without changing playback or the shared tab.
     Mute(bool),
+    /// Legacy extension protocol. Remove in WP12 after the adapters migrate.
     Blocker(BlockerPanel),
     /// Determine the DOM target of a locally supplied comparison gesture.
     Compare(super::compare::Probe),
@@ -250,7 +255,7 @@ fn composition_range(text: &str, start: u32, end: u32) -> bool {
 impl WebAction {
     pub fn valid(&self) -> bool {
         match self {
-            Self::Load(url) => web_url(url),
+            Self::Load(url) | Self::OpenStopped(url) => web_url(url),
             Self::Zoom(n) => (25..=500).contains(n),
             Self::Assist { generation, id, .. } => *generation != 0 && *id != 0,
             Self::Find { text, .. } => text.len() <= 1024,
@@ -275,6 +280,18 @@ impl WebAction {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum WebEvent {
+    /// Sent only after the generation is installed and passes its self-check.
+    RulesApplied(u64),
+    /// Current document totals. Helpers send at most four reports per second.
+    Filtering {
+        enabled: bool,
+        blocked: u32,
+        recent: Vec<super::Hit>,
+    },
+    /// Main navigation stopped before opening this page.
+    Stopped {
+        url: String,
+    },
     Accessibility(super::PageSemantics),
     Capture(super::CaptureEvent),
     Dialog(super::DialogEvent),
@@ -347,8 +364,10 @@ pub enum WebEvent {
         y: u32,
         height: u32,
     },
+    /// Legacy extension protocol. Remove in WP12 after the adapters migrate.
     Blocked,
     Edited,
+    /// Legacy extension protocol. Remove in WP12 after the adapters migrate.
     Protection {
         enabled: bool,
         badge: String,
@@ -369,9 +388,16 @@ impl WebEvent {
             Self::Dialog(event) => event.valid(),
             Self::Upload(event) => event.valid(),
             Self::Download(event) => event.valid(),
-            Self::Address { url, .. } | Self::Open { url, .. } | Self::Failure { url, .. } => {
-                web_url(url)
+            Self::Filtering { recent, .. } => {
+                recent.len() <= 20
+                    && recent.iter().all(|hit| {
+                        hit.count > 0 && mellow_address::filtering::valid_host(&hit.host, true)
+                    })
             }
+            Self::Stopped { url }
+            | Self::Address { url, .. }
+            | Self::Open { url, .. }
+            | Self::Failure { url, .. } => web_url(url),
             Self::Hover(url) | Self::Context { link: url, .. } => url.is_empty() || web_url(url),
             Self::Version(v) => {
                 v.len() <= 40

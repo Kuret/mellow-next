@@ -10,6 +10,7 @@ mod download;
 pub mod graphics;
 mod inspector;
 mod profile;
+mod rules;
 mod scheme;
 mod upload;
 mod web;
@@ -22,6 +23,7 @@ pub use inspector::*;
 pub use mellow_address::unsafe_text;
 pub use mellow_compare as compare;
 pub use profile::*;
+pub use rules::*;
 pub use scheme::*;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Read, Write};
@@ -177,6 +179,8 @@ pub fn validate(url: &str) -> Result<()> {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Control {
+    /// Standalone helpers receive this before Load. Updates affect new documents only.
+    Rules(RulesUpdate),
     Input(Input),
     Web(WebAction),
     /// Recheck the focused input in the helper at dispatch time.
@@ -260,6 +264,9 @@ impl Control {
     }
 
     fn validate(&self) -> Result<()> {
+        if let Self::Rules(update) = self {
+            ensure!(update.valid(), "Invalid filter rules.");
+        }
         if let Self::Pulse {
             renderer: true,
             document,
