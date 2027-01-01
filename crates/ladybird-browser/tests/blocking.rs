@@ -923,11 +923,20 @@ fn measure_the_default_lists() -> Result<()> {
         println!("Set MELLOW_LADYBIRD_LIST to the text of the default lists.");
         return Ok(());
     };
+    let text = fs::read_to_string(path)?;
     let (site, folders) = (Site::start()?, Folders::new()?);
     let bases = [
         folders.publish(LIST.as_bytes())?,
-        folders.publish(&[&fs::read(path)?, LIST.as_bytes()].concat())?,
+        folders.publish(&[text.as_bytes(), LIST.as_bytes()].concat())?,
     ];
+    let host = |end: &str| {
+        let mut hosts = text.lines().filter_map(|line| {
+            let host = line.strip_prefix("||")?.strip_suffix(end)?;
+            host.ends_with(".com").then(|| format!("http://{host}/"))
+        });
+        hosts.next().context("a rule for a host")
+    };
+    let (stopped, ordinary) = (host("^$document,important")?, host("^$third-party")?);
     let mut starts = [Vec::new(), Vec::new()];
     for round in 0..8 {
         for (size, base) in bases.iter().enumerate() {
@@ -942,6 +951,22 @@ fn measure_the_default_lists() -> Result<()> {
             }
             starts[size].push(start.elapsed().as_millis());
             helper.title(1, BLOCKED)?;
+            if round == 0 && size == 1 {
+                // There is no network here. Only the blocker can tell them apart.
+                helper.web(1, W::Load(stopped.clone()))?;
+                helper.until(1, |e| {
+                    assert!(!matches!(e, E::Failure { .. }), "{e:?}");
+                    matches!(e, E::Stopped { .. })
+                })?;
+                helper.web(1, W::Load(ordinary.clone()))?;
+                helper.until(1, |e| {
+                    assert!(!matches!(e, E::Stopped { .. }), "{e:?}");
+                    matches!(e, E::Failure { .. })
+                })?;
+                println!("stopped a site on the real malware lists, and no advertiser");
+                helper.web(1, W::Load(site.url("news", "/")))?;
+                helper.title(1, BLOCKED)?;
+            }
             if round == 0 {
                 thread::sleep(Duration::from_secs(1));
                 println!(
