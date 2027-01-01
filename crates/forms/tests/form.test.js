@@ -665,3 +665,320 @@ test("page names cannot override document or form primitives", () => {
   group.attrs.action = "//other.invalid";
   assert.equal(api.prepare(target), false);
 });
+
+// Save suggestions. settle() lets a form disappear and takes what was offered.
+function submission(fields = [username(), password()], owner = form(...fields), ...rest) {
+  const button = new Element("button", {});
+  button.type = "submit";
+  owner.append(button);
+  const { doc, layout } = page(owner, ...rest);
+  const time = clock(doc);
+  const handlers = [], offers = [], state = { allowed: true, guards: 0 };
+  Object.assign(doc.view, {
+    addEventListener(type, fn, capture) { handlers.push({ type, fn, capture }); },
+    removeEventListener(type, fn, capture) {
+      const i = handlers.findIndex(h => h.type === type && h.fn === fn && h.capture === capture);
+      if (i >= 0) handlers.splice(i, 1);
+    },
+  });
+  const guard = () => { state.guards++; return state.allowed; };
+  const send = (type, node, extra = {}) => {
+    const event = { type, isTrusted: true, composedPath: () => [node], ...extra };
+    for (const h of handlers.filter(h => h.type === type)) h.fn(event);
+  };
+  const type = (node, text, extra) => {
+    node.typed = text;
+    send("input", node, { inputType: "insertText", ...extra });
+  };
+  const [name, pass] = fields;
+  const api = time.api;
+  api.watchSubmits(offer => offers.push(offer), guard);
+  const enter = () => {
+    type(name, "synthetic-user");
+    type(pass, "synthetic-pass");
+  };
+  const press = () => { send("click", button); send("submit", owner); };
+  const reads = () => fields.reduce((sum, f) => sum + f.reads, 0);
+  const settle = (gone = owner) => {
+    gone.remove();
+    time.advance(2000);
+    const offer = offers.at(-1);
+    return offer ? { ...offer, ...api.take(offer.id, allow) } : null;
+  };
+  return { doc, layout, time, handlers, settle, offers, state, guard, send, type, api, name, pass,
+    owner, button, enter, press, reads };
+}
+const login = { username: "synthetic-user", password: "synthetic-pass" };
+
+test("a typed login is offered once after its form disappears, then taken once", () => {
+  const f = submission();
+  f.enter();
+  assert.equal(f.reads() + f.state.guards, 0);
+  f.press();
+  assert.equal(f.reads(), 2);
+  f.time.advance(5000);
+  assert.deepEqual(f.offers, []);
+  assert.equal(f.api.take(1, allow), null);
+  f.owner.remove();
+  f.time.advance(2000);
+  assert.equal(f.offers.length, 1);
+  const [offer] = f.offers;
+  assert.deepEqual(Object.keys(offer), ["id", "source", "remaining"]);
+  assert.deepEqual(Object.keys(offer.source), ["revision", "id", "purpose", "fields"]);
+  assert.equal(offer.source.purpose, "SignIn");
+  assert.deepEqual(offer.source.fields.map(x => x.role), ["Username", "CurrentPassword"]);
+  assert.ok(offer.source.revision > 0 && offer.remaining > 0 && offer.remaining < 120000);
+  assert.doesNotMatch(JSON.stringify(offer), /synthetic|fixture/);
+  assert.equal(f.api.take(offer.id + 1, allow), null);
+  assert.deepEqual(f.api.take(offer.id, allow), login);
+  assert.equal(f.api.take(offer.id, allow), null);
+  assert.equal(f.reads(), 2);
+  assert.equal(f.time.timers.size, 0);
+});
+
+test("without an explicit watch nothing listens, and a guard refusal reads nothing", () => {
+  const f = submission();
+  f.api.stop();
+  assert.equal(f.handlers.length, 0);
+  f.enter();
+  f.press();
+  f.api.watchSubmits(() => assert.fail("offer"));
+  assert.equal(f.handlers.length, 0);
+  for (const allowed of [false, 1, undefined]) {
+    const g = submission();
+    g.state.allowed = allowed;
+    g.enter();
+    g.press();
+    assert.equal(g.state.guards, 1);
+    assert.equal(g.reads() + g.time.timers.size, 0);
+  }
+  assert.equal(f.reads() + f.time.timers.size, 0);
+});
+
+test("script submissions and unrelated gestures never read a value", () => {
+  for (const act of [
+    f => f.send("submit", f.owner),
+    f => { f.send("click", f.button, { isTrusted: false }); f.send("submit", f.owner); },
+    f => { f.send("click", f.button); f.send("submit", f.owner, { isTrusted: false }); },
+    f => { f.send("click", f.owner); f.send("submit", f.owner); },
+    f => { f.button.type = "button"; f.press(); },
+    f => { f.send("click", f.button); f.time.advance(1000); f.send("submit", f.owner); },
+    f => { f.send("click", f.button); f.send("submit", form()); f.send("submit", f.owner); },
+    f => { f.send("keydown", f.pass, { key: "a" }); f.send("submit", f.owner); },
+    f => { f.send("keydown", f.pass, { key: "Enter", isComposing: true }); f.send("submit", f.owner); },
+    f => { f.send("keydown", f.pass, { key: "Enter", repeat: true }); f.send("submit", f.owner); },
+    f => { f.doc.focus = false; f.press(); },
+    f => { f.doc.url = "https://other.invalid"; f.press(); },
+    f => { f.owner.attrs.action = "https://other.invalid"; f.press(); },
+    f => { f.button.attrs.formaction = "//other.invalid"; f.press(); },
+  ]) {
+    const f = submission();
+    f.enter();
+    act(f);
+    assert.equal(f.reads(), 0, act.toString());
+    assert.equal(f.time.timers.size, 0);
+  }
+});
+
+test("Enter in a field and a click on an icon inside the button both count", () => {
+  for (const act of [
+    f => f.send("keydown", f.pass, { key: "Enter" }),
+    f => f.send("click", null, { composedPath: () => [new Element("svg", {}), f.button, f.owner] }),
+  ]) {
+    const f = submission();
+    f.enter();
+    act(f);
+    f.send("submit", f.owner);
+    assert.deepEqual(f.settle()?.password, login.password);
+  }
+});
+
+test("only passwords typed since the watch began qualify", () => {
+  for (const act of [
+    () => {},
+    f => f.type(f.name, "synthetic-user"),
+    f => f.type(f.pass, "synthetic-pass", { isTrusted: false }),
+    f => f.type(f.pass, "synthetic-pass", { inputType: "insertReplacementText" }),
+    f => { f.enter(); f.type(f.pass, "synthetic-pass", { inputType: "insertReplacementText" }); },
+    f => { f.enter(); f.send("input", f.pass, { isTrusted: false }); },
+    f => { f.enter(); f.api.watchSubmits(() => {}, f.guard); },
+    f => {
+      f.enter();
+      f.doc.active = f.name;
+      const { revision, forms: [group] } = f.api.scan();
+      assert.equal(f.api.fill({ revision, ...group }, values, allow), "Filled");
+      f.name.reads = f.pass.reads = 0;
+    },
+  ]) {
+    const f = submission();
+    act(f);
+    f.press();
+    assert.equal(f.reads(), 0, act.toString());
+    assert.equal(f.settle(), null);
+  }
+  const f = submission();
+  f.doc.active = f.name;
+  const { revision, forms: [group] } = f.api.scan();
+  f.api.fill({ revision, ...group }, values, allow);
+  f.type(f.pass, "synthetic-pass", { inputType: "insertFromPaste" });
+  f.press();
+  assert.deepEqual(f.settle().username, values.Username);
+});
+
+test("new passwords are intended, other secrets and incomplete logins stay unread", () => {
+  const old = password({ autocomplete: "current-password" });
+  const fresh = password({ autocomplete: "new-password" });
+  const again = password({ autocomplete: "new-password" });
+  const code = input({ autocomplete: "one-time-code" });
+  const f = submission([username(), fresh, old, again, code]);
+  f.enter();
+  f.press();
+  assert.equal(old.reads + again.reads + code.reads, 0);
+  const held = f.settle();
+  assert.equal(held.source.purpose, "Change");
+  assert.deepEqual(held.source.fields.map(x => x.role), ["Username", "NewPassword"]);
+  assert.equal(held.password, login.password);
+
+  for (const fields of [[password()], [input({ autocomplete: "one-time-code" })],
+    [username()], [password(), username()], [username(), password({ name: "cvv" })]]) {
+    const g = submission(fields);
+    for (const field of fields) g.type(field, "synthetic");
+    g.press();
+    assert.equal(g.reads() + g.time.timers.size, 0);
+  }
+  for (const text of ["", "a\nb", "x".repeat(4097)]) {
+    const g = submission();
+    g.enter();
+    g.type(g.name, text);
+    g.press();
+    assert.equal(g.settle(), null);
+  }
+});
+
+test("a submit inside an open shadow root is found on that root", () => {
+  const host = new Element("x-form", {});
+  const name = username(), pass = password(), owner = form(name, pass);
+  host.shadow = new Root(owner);
+  host.shadow.host = host;
+  const f = submission([username(), password()], form(), host);
+  const button = new Element("button", {});
+  button.type = "submit";
+  owner.append(button);
+  f.layout(f.doc);
+  const inner = [];
+  host.shadow.addEventListener = (type, fn) => inner.push(fn);
+  host.shadow.removeEventListener = (type, fn) => inner.splice(inner.indexOf(fn), 1);
+  f.type(name, login.username);
+  f.type(pass, login.password);
+  f.send("click", button);
+  f.send("click", button);
+  assert.equal(inner.length, 1);
+  inner[0]({ isTrusted: true, composedPath: () => [owner] });
+  assert.equal(f.settle(host).password, login.password);
+  f.api.stop();
+  assert.equal(inner.length, 0);
+});
+
+test("failure or ambiguity after submission discards the login", () => {
+  for (const act of [
+    // A form that returns behind a spinner, as new nodes or with a correction.
+    f => {
+      f.owner.remove();
+      f.time.advance(600);
+      const retry = form(username(), password());
+      f.doc.append(retry);
+      f.layout(f.doc);
+      f.time.advance(2000);
+      retry.remove();
+    },
+    f => { f.type(f.pass, "synthetic-other"); f.owner.remove(); },
+    f => { f.send("click", new Element("a", {})); f.owner.remove(); },
+    f => { f.time.advance(30000); f.owner.remove(); },
+    f => { f.doc.visible = "hidden"; f.owner.remove(); },
+    f => { f.doc.url = "https://other.invalid"; f.owner.remove(); },
+    f => { f.state.allowed = false; f.owner.remove(); },
+    f => { f.api.drop(1); f.owner.remove(); },
+    f => { f.send("pagehide", f.doc); f.owner.remove(); },
+    f => { f.api.stop(); f.owner.remove(); },
+  ]) {
+    const f = submission();
+    f.enter();
+    f.press();
+    act(f);
+    f.time.advance(3000);
+    assert.deepEqual(f.offers, [], act.toString());
+    assert.equal(f.api.take(1, allow), null, act.toString());
+    assert.equal(f.time.timers.size, 0, act.toString());
+  }
+});
+
+test("covered forms and short spinners do not count as gone", () => {
+  const f = submission();
+  f.enter();
+  f.press();
+  f.doc.cover = new Element("div", {});
+  f.time.advance(3000);
+  f.pass.style.visibility = "hidden";
+  f.time.advance(600);
+  f.pass.style.visibility = "visible";
+  f.time.advance(600);
+  f.pass.style.visibility = "hidden";
+  f.time.advance(600);
+  assert.deepEqual(f.offers, []);
+  f.time.advance(1000);
+  assert.equal(f.offers.length, 1);
+});
+
+test("an unanswered offer expires and a refused take consumes it", () => {
+  for (const end of [
+    f => f.time.advance(120000),
+    (f, id) => assert.equal(f.api.take(id, () => false), null),
+    (f, id) => assert.equal(f.api.take(id), null),
+    (f, id) => assert.equal(f.api.take(id, () => { throw Error(); }), null),
+    (f, id) => assert.equal(f.api.take(id, () => {
+      assert.equal(f.api.take(id, allow), null);
+      return false;
+    }), null),
+    (f, id) => f.api.drop(id),
+    f => f.api.stop(),
+    f => f.send("pagehide", f.doc),
+  ]) {
+    const f = submission();
+    f.enter();
+    f.press();
+    f.owner.remove();
+    f.time.advance(2000);
+    const [{ id }] = f.offers;
+    end(f, id);
+    assert.equal(f.api.take(id, allow), null);
+    assert.equal(f.time.timers.size, 0);
+  }
+});
+
+test("a resubmission replaces the login, and identifiers are never reused", () => {
+  const f = submission();
+  f.enter();
+  f.press();
+  f.type(f.pass, "synthetic-second");
+  f.press();
+  f.owner.remove();
+  f.time.advance(2000);
+  assert.deepEqual(f.offers.map(o => o.id), [2]);
+  assert.equal(f.api.take(1, allow), null);
+  assert.equal(f.api.take(2, allow).password, "synthetic-second");
+});
+
+test("submissions stay independent of form reports", () => {
+  const f = submission();
+  f.enter();
+  f.press();
+  f.doc.url = "https://fixture.invalid/welcome";
+  f.owner.remove();
+  const reports = [];
+  f.api.watch(report => reports.push(report));
+  f.time.advance(2000);
+  assert.equal(f.offers.length, 1);
+  assert.doesNotMatch(JSON.stringify([reports, f.api.scan()]), /synthetic/);
+  f.api.stop();
+  assert.equal(f.handlers.length + f.time.timers.size, 0);
+});

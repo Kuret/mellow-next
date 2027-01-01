@@ -355,6 +355,7 @@ function mellowForms(doc) {
       if (!current()) return "Refused";
       for (const { input } of fields) {
         nativeValue.set.call(input, parts[written]);
+        typed.delete(input);
         written++;
         if (!current()) return "Partial";
         for (const type of ["input", "change"]) {
@@ -389,12 +390,189 @@ function mellowForms(doc) {
     }
   }
 
+  // Save suggestions stay off until watchSubmits(). Typing is tracked by node
+  // and event type only. Values are read once, at a trusted submission.
+  // All bounds are in milliseconds.
+  const HOLD = 120000, ANSWER = 30000, GESTURE = 1000, SETTLE = 1000, POLL = 250;
+  let typed = new WeakSet(), endSubmits, pending, candidates = 0;
+
+  function discard() {
+    if (pending?.timer !== undefined) view.clearTimeout(pending.timer);
+    pending = undefined;
+  }
+
+  // Ignore overlays and scrolling here. A covered form has not disappeared.
+  function shown(input) {
+    if (!input.isConnected) return false;
+    const box = input.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && view.getComputedStyle(input).visibility === "visible";
+  }
+
+  function passwordShown() {
+    for (const [el] of elements([doc]))
+      if (el instanceof HTMLInputElement && el.type === "password" && shown(el)) return true;
+    return false;
+  }
+
+  // onOffer({id, source, remaining}) announces a submitted login once its form
+  // is gone. It never carries a value. source lacks the document, which only
+  // the adapter can verify. guard() must confirm that suggestions are enabled
+  // for this site and that this exact document still has the focused pane.
+  function watchSubmits(onOffer, guard) {
+    endSubmits?.();
+    if (typeof onOffer !== "function" || typeof guard !== "function") return;
+    let gesture;
+    const shadows = new Set();
+    const now = () => view.performance.now();
+
+    function type(event) {
+      const input = event.composedPath()[0];
+      // A script wrote this value. It can be fill() in another instance.
+      if (!event.isTrusted) return void typed.delete(input);
+      // Typing after a submission means a correction, not a finished sign-in.
+      if (pending && !pending.offered) discard();
+      const kind = event.inputType ?? "";
+      // Browser autofill and restored values use insertReplacementText.
+      if (kind === "insertReplacementText") typed.delete(input);
+      else if (/^(insert|delete)/.test(kind)) typed.add(input);
+    }
+
+    function press(event) {
+      if (!event.isTrusted) return;
+      const path = event.composedPath();
+      let form;
+      if (event.type === "keydown") {
+        if (event.key !== "Enter" || event.repeat || event.isComposing) return;
+        if (path[0] instanceof HTMLInputElement) form = path[0].form;
+      } else {
+        const control = path.slice(0, 16).find(node => node instanceof Element &&
+          ["button", "input"].includes(tag.call(node)));
+        if (["submit", "image"].includes(control?.type)) form = control.form;
+      }
+      // After another action, a vanished form no longer means a sign-in.
+      if (!pending?.offered) discard();
+      gesture = form ? { form, until: now() + GESTURE } : undefined;
+      // A submit event does not leave its shadow root.
+      const root = form && rootOf(form);
+      if (root && root !== doc && !shadows.has(root)) {
+        shadows.add(root);
+        root.addEventListener("submit", submitted, true);
+      }
+    }
+
+    // requestSubmit() also produces a trusted event, so the user must have
+    // pressed this form's submit button or Enter in one of its fields first.
+    function submitted(event) {
+      if (!event.isTrusted) return;
+      const started = gesture;
+      gesture = undefined;
+      discard();
+      try {
+        if (started && now() < started.until && event.composedPath()[0] === started.form)
+          hold(started.form);
+      } catch {
+        discard();
+      }
+    }
+
+    function hold(owner) {
+      if (!Document.prototype.hasFocus.call(doc)) return;
+      const { report, inputs } = snapshot();
+      const form = report.forms.find(f => f.id === identity(owner));
+      if (!form) return;
+      const intended = ["Change", "NewAccount"].includes(form.purpose)
+        ? "NewPassword" : "CurrentPassword";
+      const fields = form.fields.filter(f => f.role === "Username" || f.role === intended);
+      if (fields.length !== 2 || fields[0].role !== "Username") return;
+      const [name, pass] = fields.map(f => inputs.get(f.id));
+      if (!typed.has(pass) || guard() !== true) return;
+      const username = nativeValue.get.call(name), password = nativeValue.get.call(pass);
+      if (!username || !password || !valid(username) || !valid(password)) return;
+      const at = now();
+      pending = {
+        id: ++candidates, at, input: pass, username, password,
+        source: { revision: report.revision, id: form.id, purpose: form.purpose, fields },
+      };
+      wait(POLL);
+    }
+
+    function wait(delay) {
+      pending.timer = view.setTimeout(check, delay);
+    }
+
+    // Poll only while a submitted login waits for its form to disappear. A
+    // stylesheet can hide a form without a mutation. Forms often vanish behind
+    // a spinner and return with an error, so wait until the page settles.
+    function check() {
+      if (!pending) return;
+      pending.timer = undefined;
+      try {
+        const age = now() - pending.at;
+        if (pending.offered || age >= ANSWER || origin() !== initialOrigin ||
+            page("visibilityState") !== "visible") return discard();
+        if (shown(pending.input)) {
+          pending.gone = undefined;
+          return wait(POLL);
+        }
+        pending.gone ??= now();
+        if (now() - pending.gone < SETTLE) return wait(POLL);
+        if (passwordShown() || guard() !== true) return discard();
+        pending.offered = true;
+        pending.input = undefined;
+        const { id, source } = pending, remaining = HOLD - age;
+        wait(remaining);
+        onOffer({ id, source, remaining });
+      } catch {
+        discard();
+      }
+    }
+
+    // A login never crosses a navigation, nor stays behind in a document
+    // kept for back and forward.
+    function leave(event) {
+      if (!event.isTrusted) return;
+      gesture = undefined;
+      discard();
+    }
+
+    const events = [["input", type], ["click", press], ["keydown", press],
+      ["submit", submitted], ["pagehide", leave]];
+    for (const [name, fn] of events) view.addEventListener(name, fn, true);
+    endSubmits = () => {
+      for (const [name, fn] of events) view.removeEventListener(name, fn, true);
+      for (const root of shadows) root.removeEventListener("submit", submitted, true);
+      gesture = endSubmits = undefined;
+      typed = new WeakSet();
+      discard();
+    };
+  }
+
+  // Only after the owner confirms the save in the shell. Consume the values
+  // on the private channel, like capture(). Clear before running the guard, so
+  // a refusal or a nested call cannot leave them for a second attempt.
+  function take(id, guard) {
+    if (!pending?.offered || pending.id !== id) return null;
+    const { at, username, password } = pending;
+    discard();
+    try {
+      return typeof guard === "function" && guard() === true &&
+        view.performance.now() - at < HOLD ? { username, password } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function drop(id) {
+    if (pending?.id === id) discard();
+  }
+
   // Only watch(callback) starts observation. Coalesce each batch, allow a
   // short burst for newly rendered forms and keep one trailing refresh.
   let disconnect, reports = 0;
   const recent = [];
   function stop() {
     disconnect?.();
+    endSubmits?.();
     previous = undefined;
   }
 
@@ -449,5 +627,8 @@ function mellowForms(doc) {
     publish();
   }
 
-  return { scan: () => snapshot().report, watch, stop, prepare, fill, capture };
+  return {
+    scan: () => snapshot().report, watch, stop, prepare, fill, capture,
+    watchSubmits, take, drop,
+  };
 }
