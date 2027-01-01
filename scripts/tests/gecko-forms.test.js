@@ -83,3 +83,252 @@ test("a policy or startup queue cannot retain a fill body", () => {
   connection(false, command => { deferred = command; })(packet(0, fill, "test"));
   deferred.privateForms((_, bytes) => assert.equal(bytes, null));
 });
+
+function childFixture() {
+  let now = 100;
+  const calls = [];
+  const Actor = vm.runInNewContext(
+    source("MellowChild.sys.mjs").replaceAll("export ", "") + "\nMellowChild",
+    {
+      JSWindowActorChild: class {},
+      ChromeUtils: { now: () => now },
+      TextDecoder,
+      createFormScanner: () => ({
+        watch() {}, stop() {}, prepare: () => true,
+        fill(_, values, guard) {
+          if (!guard()) return "Refused";
+          calls.push(values.Username.length);
+          return guard() ? "Filled" : "Partial";
+        },
+      }),
+    },
+  );
+  const actor = new Actor();
+  const document = { hasFocus: () => true, nodePrincipal: { isContentPrincipal: true, originNoSuffix: origin } };
+  actor.document = document;
+  actor.contentWindow = {
+    document, isSecureContext: true, performance: { now: () => now },
+    navigation: { addEventListener() {}, removeEventListener() {} },
+  };
+  actor.browsingContext = { parent: null, docShell: { isNavigating: false } };
+  actor.manager = { isCurrentGlobal: true, innerWindowId: doc.top };
+  const send = (name, data) => actor.receiveMessage({ name, data: { epoch: 1, ...data } });
+  send("FormWatch", { document: doc });
+  const put = (bytes = new TextEncoder().encode("test")) =>
+    send("FormFill", { ...fill.Fill, bytes });
+  return { actor, calls, send, put, expire() { now += 60000; } };
+}
+
+test("only the prepared child can consume a fill, once", () => {
+  const { calls, send, put } = childFixture();
+  assert.equal(put(), "Refused");
+  assert.equal(send("FormPrepare", prepare.Prepare), true);
+  const bytes = new TextEncoder().encode("test");
+  assert.equal(put(bytes), "Filled");
+  assert.ok(bytes.every(b => b === 0));
+  assert.equal(put(), "Refused");
+  assert.deepEqual(calls, [4]);
+});
+
+test("stale actors, replacement documents and non-top contexts lose their choice", () => {
+  for (const change of [
+    ({ actor }) => { actor.manager.isCurrentGlobal = false; },
+    ({ actor }) => { actor.manager.innerWindowId++; },
+    ({ actor }) => { actor.browsingContext.parent = {}; },
+    ({ actor }) => { actor.document = { ...actor.document }; },
+    ({ actor }) => { actor.contentWindow.isSecureContext = false; },
+    ({ actor }) => { actor.document.nodePrincipal.originNoSuffix = "https://other.test"; },
+    ({ actor }) => { actor.browsingContext.docShell.isNavigating = true; },
+    ({ actor }) => { actor.document.hasFocus = () => false; },
+    ({ actor }) => actor.didDestroy(),
+    ({ send }) => send("FormDrop", { ticket: 1 }),
+    ({ send }) => send("FormStop"),
+    ({ expire }) => expire(),
+  ]) {
+    const fixture = childFixture();
+    assert.equal(fixture.send("FormPrepare", prepare.Prepare), true);
+    change(fixture);
+    const bytes = new TextEncoder().encode("test");
+    assert.equal(fixture.put(bytes), "Refused");
+    assert.ok(bytes.every(b => b === 0));
+    assert.deepEqual(fixture.calls, []);
+  }
+});
+
+test("undecodable and null-containing private data are discarded", () => {
+  for (const bytes of [Uint8Array.of(255, 1, 2, 3), Uint8Array.of(97, 0, 98, 99)]) {
+    const { send, put, calls } = childFixture();
+    assert.equal(send("FormPrepare", prepare.Prepare), true);
+    assert.equal(put(bytes), "Refused");
+    assert.ok(bytes.every(b => b === 0));
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("the parent ignores old managers, subframes and forged actor replies", () => {
+  const events = [];
+  const { MellowParent, listenToForms } = vm.runInNewContext(
+    source("MellowParent.sys.mjs").replaceAll("export ", "") +
+      "\n({ MellowParent, listenToForms })",
+    { JSWindowActorParent: class {} },
+  );
+  const actor = new MellowParent();
+  const host = {};
+  const root = { embedderElement: host };
+  root.top = root;
+  listenToForms(host, (_, report) => events.push(report));
+  actor.manager = { isCurrentGlobal: true };
+  actor.browsingContext = root;
+  const report = { name: "FormReport", data: 1 };
+  actor.receiveMessage(report);
+  root.currentWindowGlobal = actor.manager;
+  actor.browsingContext = { top: root, parent: root };
+  actor.receiveMessage(report);
+  actor.browsingContext = root;
+  actor.receiveMessage({ name: "Filled", data: 2 });
+  actor.receiveMessage(report);
+  actor.manager.isCurrentGlobal = false;
+  actor.receiveMessage(report);
+  assert.deepEqual(events, [1]);
+});
+
+function parentFixture() {
+  let receiver, now = 0, release;
+  const events = [], messages = [];
+  const actor = {
+    sendAsyncMessage(name) { messages.push(name); },
+    sendQuery(name) {
+      messages.push(name);
+      return new Promise(resolve => { release = resolve; });
+    },
+  };
+  const page = {
+    innerWindowId: doc.top, isCurrentGlobal: true, isActiveInTab: true,
+    documentPrincipal: { isContentPrincipal: true, originNoSuffix: origin },
+    documentURI: { spec: origin + "/" }, getActor: () => actor,
+  };
+  const browser = {
+    currentURI: page.documentURI, browsingContext: { currentWindowGlobal: page },
+    securityUI: { isSecureContext: true, state: 1, secInfo: { serverCert: {}, errorCode: 0 } },
+  };
+  const forms = vm.runInNewContext(source("forms.js") + "\nmakeForms(() => true, () => browser.loading)", {
+    browser, URL, web: () => true, encode: new TextEncoder(),
+    listenToForms(_, listener) { receiver = listener; },
+    ChromeUtils: { now: () => now },
+    Ci: { nsIWebProgressListener: { STATE_IS_SECURE: 1, STATE_CERT_USER_OVERRIDDEN: 2 } },
+    transmit(bytes) {
+      const buffer = Buffer.from(bytes);
+      assert.equal(buffer.toString("ascii", 0, 4), "MLF1");
+      assert.equal(buffer.readUInt32LE(4), buffer.length - 8);
+      events.push(JSON.parse(buffer.subarray(8)));
+    },
+  });
+  const report = (epoch = 1, source = page) => receiver(source, {
+    epoch,
+    report: { revision: 1, overflow: false, forms: [{
+      id: target.id, purpose: target.purpose, focused: field.id,
+      fields: [{ ...field, value: "ignored" }], title: "ignored",
+    }] },
+  });
+  forms.focus(true);
+  return { forms, browser, page, events, messages, report,
+    release: value => release(value), expire() { now = 60000; } };
+}
+
+test("only native HTTPS identity and an active pane permit a watch", () => {
+  for (const change of [
+    ({ forms }) => forms.focus(false),
+    ({ forms }) => forms.inspect(),
+    ({ page }) => { page.isActiveInTab = false; },
+    ({ page }) => { page.documentPrincipal.isContentPrincipal = false; },
+    ({ page }) => { page.documentPrincipal.originNoSuffix = "https://other.test"; },
+    ({ browser }) => { browser.securityUI.state |= 2; },
+    ({ browser }) => { browser.securityUI.secInfo.errorCode = 1; },
+    ({ browser }) => { browser.currentURI = { spec: origin + "/replacement" }; },
+  ]) {
+    const fixture = parentFixture();
+    change(fixture);
+    fixture.forms.receive(watch);
+    assert.deepEqual(fixture.messages, []);
+    assert.deepEqual(fixture.events, [{ Capabilities: {
+      fill: false, capture: false, submits: false, frames: false,
+    } }]);
+  }
+});
+
+test("only current reports and query replies can authorize one dispatch", async () => {
+  const { forms, report, release, messages, events, page } = parentFixture();
+  forms.receive(watch);
+  report(2);
+  report(1, { ...page });
+  assert.equal(events.length, 1);
+  report();
+  assert.equal(events.length, 2);
+  assert.deepEqual(events[1].Forms.document, doc);
+  assert.deepEqual(events[1].Forms.forms[0].fields, [field]);
+  assert.ok(!JSON.stringify(events).includes("ignored"));
+  const ready = forms.receive(prepare);
+  release(true);
+  await ready;
+  assert.deepEqual(events.at(-1), { Prepared: prepare.Prepare });
+  const done = forms.receive(fill, new Uint8Array(4));
+  release("Filled");
+  await done;
+  assert.deepEqual(events.at(-1), { Filled: { ticket: 1, roles: ["Username"] } });
+  await forms.receive(fill, new Uint8Array(4));
+  await forms.receive(prepare);
+  for (const name of ["Take", "Capture", "InspectUsername"]) {
+    forms.receive({ [name]: { ticket: 2, target } });
+    assert.equal(events.at(-1).Refused.reason, "Unsupported");
+  }
+  assert.deepEqual(messages, ["FormWatch", "FormPrepare", "FormFill"]);
+});
+
+test("navigation, revocation and expiry during preparation prevent delivery", async () => {
+  for (const change of [
+    ({ forms }) => forms.stop(),
+    ({ forms }) => forms.focus(false),
+    ({ forms }) => forms.receive({ Drop: { ticket: 1 } }),
+    ({ forms }) => forms.receive(watch),
+    ({ browser, page }) => { browser.browsingContext.currentWindowGlobal = { ...page }; },
+    ({ expire }) => expire(),
+  ]) {
+    const fixture = parentFixture();
+    const { forms, report, release, events, messages } = fixture;
+    forms.receive(watch);
+    report();
+    const ready = forms.receive(prepare);
+    change(fixture);
+    release(true);
+    await ready;
+    await forms.receive(fill, new Uint8Array(4));
+    assert.ok(!events.some(event => event.Prepared));
+    assert.ok(!messages.includes("FormFill"));
+  }
+});
+
+test("only observation can wait for the committed document to finish loading", () => {
+  for (const replace of [false, true]) {
+    const { forms, messages, browser, page } = parentFixture();
+    browser.loading = true;
+    forms.receive(watch);
+    assert.deepEqual(messages, []);
+    if (replace) browser.browsingContext.currentWindowGlobal = { ...page };
+    browser.loading = false;
+    forms.settled();
+    assert.deepEqual(messages, replace ? [] : ["FormWatch"]);
+  }
+});
+
+test("a trusted blur interrupts an in-progress write even if focus immediately returns", () => {
+  const { actor, send, put } = childFixture();
+  assert.equal(send("FormPrepare", prepare.Prepare), true);
+  actor.scanner.fill = (_, values, guard) => {
+    assert.equal(guard(), true);
+    actor.handleEvent({ type: "blur", isTrusted: true });
+    assert.equal(guard(), false);
+    return "Partial";
+  };
+  assert.equal(put(), "Partial");
+  assert.equal(put(), "Refused");
+});

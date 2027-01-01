@@ -2,7 +2,7 @@
 // chrome process, never in the web document. The other end speaks only
 // mellow-surface, not JavaScript, WebDriver or the remote debugger.
 const env = Services.env;
-const { takeView } = ChromeUtils.importESModule(
+const { takeView, listenToForms } = ChromeUtils.importESModule(
   "chrome://browser/content/MellowParent.sys.mjs",
 );
 const attached = takeView(window);
@@ -162,6 +162,9 @@ async function runBrowser() {
             }
           : {}),
         select: { capture: true },
+        pagehide: { capture: true, mozSystemGroup: true },
+        visibilitychange: { capture: true, mozSystemGroup: true },
+        blur: { capture: true, mozSystemGroup: true },
         focusin: { capture: true },
         focusout: { capture: true },
         input: { capture: true },
@@ -270,6 +273,11 @@ function startView(blocker, owners) {
     else controller?.unmute();
     emit({ Sound: { requested: muted, hidden, muted: browser.audioMuted } });
   }
+  view.forms = makeForms(id => !closed && !hidden && !checking &&
+    share && committedWindowId === id && current === browser.currentURI?.spec &&
+    view.active === browser && gBrowser.selectedBrowser === browser &&
+    !tools.focused && (!attached || attached.live()), () => loading);
+  window.addEventListener("unload", view.forms.stop, { once: true });
   let current = "";
   // A WindowGlobalParent owns its network channel. A WebRequest wrapper on
   // that channel can hold this browser element and its progress listener
@@ -392,6 +400,7 @@ function startView(blocker, owners) {
         current
       );
       // Cancel the old document's input before awaiting the channel check.
+      view.forms?.stop();
       if (!sameDocument || flags & wp.LOCATION_CHANGE_ERROR_PAGE)
         input.cancel();
       if (!web(uri?.spec)) return;
@@ -458,6 +467,7 @@ function startView(blocker, owners) {
         return;
       if (flags & wp.STATE_START) {
         media?.cancel();
+        view.forms?.stop();
         input.loadStarted();
         dialogs?.navigate();
         uploads?.cancel();
@@ -465,6 +475,7 @@ function startView(blocker, owners) {
         loadStatus();
       } else if (flags & wp.STATE_STOP) {
         loading = false;
+        view.forms?.settled();
         view.rescale();
         reportTitle();
         view.wake();
@@ -621,7 +632,10 @@ function startView(blocker, owners) {
   }
 
   function control(data) {
-    if (data === "Close") {
+    if (typeof data.privateForms === "function") {
+      data.privateForms(view.forms.receive);
+    } else if (data === "Close") {
+      view.forms.stop();
       find.reset();
       uploads?.cancel();
       quit();
@@ -636,6 +650,7 @@ function startView(blocker, owners) {
     } else if (data.Download) {
       files?.answer(data.Download);
     } else if (data.Inspector) {
+      view.forms.inspect();
       input.cancel();
       media?.cancel();
       tools.command(data.Inspector);
@@ -644,6 +659,7 @@ function startView(blocker, owners) {
       else input.pointer(data.Input);
     } else if (typeof data.Freeze === "boolean") {
       if (data.Freeze) {
+        view.forms.stop();
         input.cancel();
         reader.subscribe(0);
       }
@@ -675,6 +691,7 @@ function startView(blocker, owners) {
       }
     } else if (data.Web) {
       let action = data.Web;
+      if (typeof action.Focus === "boolean") view.forms.focus(action.Focus);
       if (Number.isInteger(action.Accessibility)) {
         if (!hidden) reader.subscribe(action.Accessibility);
         return;
@@ -721,6 +738,7 @@ function startView(blocker, owners) {
         action === "Back" ||
         action === "Forward"
       ) {
+        view.forms.stop();
         media?.cancel();
         input.cancel();
         dialogs?.navigate();

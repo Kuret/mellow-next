@@ -2,6 +2,11 @@
 // message from content may invoke arbitrary browser commands.
 const receivers = new WeakMap();
 
+const formReceivers = new WeakMap();
+export function listenToForms(host, listener) {
+  formReceivers.set(host, listener);
+}
+
 export function listenToPage(host, listener) {
   receivers.set(host, listener);
 }
@@ -10,6 +15,11 @@ export class MellowParent extends JSWindowActorParent {
   receiveMessage({ name, data }) {
     if (!this.manager.isCurrentGlobal) return;
     const host = this.browsingContext.top.embedderElement;
+    if (name === "FormReport") {
+      if (!this.browsingContext.parent && this.browsingContext.currentWindowGlobal === this.manager)
+        formReceivers.get(host)?.(this.manager, data);
+      return;
+    }
     receivers.get(host)?.(host, name, data, this.manager);
   }
 }

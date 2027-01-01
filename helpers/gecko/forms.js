@@ -94,3 +94,197 @@ function sendForm(event) {
   new Uint8Array(packet.buffer, 8).set(bytes);
   transmit(packet.buffer);
 }
+
+// A report is an untrusted hint. Copy only recognized metadata, and derive
+// the document, origin and policy generation entirely in the parent.
+function cleanForms(report) {
+  if (!formId(report?.revision) || typeof report.overflow !== "boolean" ||
+      !Array.isArray(report.forms) || report.forms.length > 8) return null;
+  const forms = [];
+  for (const { id, purpose, focused, fields } of report.forms) {
+    if (!formId(id) || forms.some(f => f.id === id) || !formPurposes.includes(purpose) ||
+        !formFields(fields) || (focused !== null && !fields.some(f => f.id === focused)))
+      return null;
+    forms.push({
+      id, purpose, focused,
+      fields: fields.map(({ id, role, min, max, patterned }) =>
+        ({ id, role, min, max, patterned })),
+    });
+  }
+  return { forms, revision: report.revision, overflow: report.overflow };
+}
+
+function sameMetadata(actual, expected) {
+  return !!actual && Object.keys(expected).every(key => expected[key] === actual[key]);
+}
+
+function matchesReport(target, page) {
+  if (!page?.report || page.report.overflow || page.report.revision !== target.revision ||
+      !sameMetadata(target.document, page.document)) return false;
+  const form = page.report.forms.find(f => f.id === target.id && f.purpose === target.purpose);
+  if (!form?.focused || !target.fields.some(f => f.id === form.focused)) return false;
+  let next = 0;
+  for (const field of form.fields) {
+    if (sameMetadata(target.fields[next], field)) next++;
+  }
+  return next === target.fields.length;
+}
+
+function formOrigin(source) {
+  const security = browser.securityUI;
+  const wp = Ci.nsIWebProgressListener;
+  if (!source?.isCurrentGlobal || !source.isActiveInTab ||
+      !source.documentPrincipal?.isContentPrincipal || !formId(source.innerWindowId) ||
+      !security.isSecureContext || !security.secInfo?.serverCert ||
+      security.secInfo.errorCode !== 0 || !(security.state & wp.STATE_IS_SECURE) ||
+      security.state & (wp.STATE_IS_BROKEN | wp.STATE_CERT_USER_OVERRIDDEN |
+        wp.STATE_LOADED_MIXED_ACTIVE_CONTENT | wp.STATE_LOADED_MIXED_DISPLAY_CONTENT))
+    return null;
+  const url = source.documentURI?.spec;
+  if (!web(url) || !url.startsWith("https://") || browser.currentURI?.spec !== url) return null;
+  const origin = new URL(url).origin;
+  return origin.length <= 512 && origin === source.documentPrincipal.originNoSuffix ? origin : null;
+}
+
+function makeForms(eligible, loading = () => false) {
+  let page, choice, pending, epoch = 0, last = 0, focused = false, inspected = false;
+  function current(owner) {
+    try {
+      return !!owner && owner === page && focused && !inspected &&
+        !loading() && eligible(owner.document.top) && owner.source === browser.browsingContext.currentWindowGlobal &&
+        formOrigin(owner.source) === owner.document.origin;
+    } catch {
+      return false;
+    }
+  }
+
+  function stop() {
+    const old = page;
+    pending = page = choice = null;
+    try {
+      old?.actor.sendAsyncMessage("FormStop", { epoch: old.epoch });
+    } catch {
+      // The actor can disappear before its page is retired.
+    }
+  }
+
+  listenToForms(browser, (source, data) => {
+    if (!current(page) || page.source !== source || page.epoch !== data?.epoch) return;
+    try {
+      const report = cleanForms(data.report);
+      if (!report || report.revision <= (page.report?.revision ?? 0)) return;
+      page.report = report;
+      if (choice && !choice.sent) choice = null;
+      sendForm({ Forms: { document: page.document, ...report } });
+    } catch {
+      stop();
+    }
+  });
+
+  function watch({ forms, generation }) {
+    stop();
+    if (!forms) return;
+    try {
+      const source = browser.browsingContext.currentWindowGlobal;
+      const origin = formOrigin(source);
+      if (origin && focused && !inspected && eligible(source.innerWindowId)) {
+        // The title and even autofocus can arrive before STATE_STOP. Only
+        // observation may wait, and only for this already committed document.
+        if (loading()) {
+          pending = { source, generation };
+          return;
+        }
+        const top = source.innerWindowId;
+        const document = { generation, top, frame: top, frame_id: 0, top_origin: origin, origin };
+        const actor = source.getActor("Mellow");
+        page = { document, source, actor, epoch: ++epoch };
+        actor.sendAsyncMessage("FormWatch", { document, epoch });
+      }
+    } catch {
+      stop();
+    }
+    sendForm({ Capabilities: { fill: !!page, capture: false, submits: false, frames: false } });
+  }
+
+  function refuse(ticket, reason = "Stale") {
+    sendForm({ Refused: { ticket, reason } });
+  }
+
+  async function prepare({ ticket, target }) {
+    if (ticket <= last || !current(page) || !matchesReport(target, page))
+      return refuse(ticket);
+    last = ticket;
+    const owner = page;
+    const request = choice = { ticket, target, expires: ChromeUtils.now() + 60000 };
+    let ready;
+    try {
+      ready = await owner.actor.sendQuery("FormPrepare", {
+        epoch, ticket, target: { ...target, document: owner.document },
+      });
+    } catch {
+      // A detached actor cannot acknowledge preparation.
+    }
+    if (choice !== request) return;
+    if (ready !== true || !current(owner) || ChromeUtils.now() >= request.expires) {
+      choice = null;
+      return refuse(ticket);
+    }
+    request.ready = true;
+    sendForm({ Prepared: { ticket, target } });
+  }
+
+  async function fill({ ticket, target, lengths }, bytes) {
+    const request = choice;
+    const owner = page;
+    if (!bytes || !request?.ready || request.sent || request.ticket !== ticket ||
+        ChromeUtils.now() >= request.expires || !current(owner) ||
+        !matchesReport(target, owner) || JSON.stringify(target) !== JSON.stringify(request.target))
+      return refuse(ticket);
+    request.sent = true;
+    let result;
+    try {
+      // Gecko structured-clones the bytes during sendQuery. The socket reader
+      // clears the original as soon as this synchronous dispatch returns.
+      result = await owner.actor.sendQuery("FormFill", { epoch, ticket, lengths, bytes });
+    } catch {
+      // A lost acknowledgement after dispatch can mean a partial write.
+    }
+    if (choice !== request) return;
+    choice = null;
+    if (result === "Filled" && current(owner) && ChromeUtils.now() < request.expires)
+      sendForm({ Filled: { ticket, roles: lengths.map(([role]) => role) } });
+    else refuse(ticket, result === "Refused" ? "Stale" : "Partial");
+  }
+
+  return {
+    stop,
+    settled() {
+      if (!pending) return;
+      const { source, generation } = pending;
+      pending = null;
+      if (source === browser.browsingContext.currentWindowGlobal)
+        watch({ forms: true, generation });
+    },
+    focus(active) {
+      focused = active;
+      if (!active) stop();
+    },
+    inspect() {
+      inspected = true;
+      stop();
+    },
+    receive(header, bytes) {
+      if (header.Watch) return watch(header.Watch);
+      if (header.Prepare) return prepare(header.Prepare);
+      if (header.Fill) return fill(header.Fill, bytes);
+      if (header.Drop) {
+        if (choice?.ticket === header.Drop.ticket) {
+          choice = null;
+          if (current(page)) page.actor.sendAsyncMessage("FormDrop", { epoch, ...header.Drop });
+        }
+        return;
+      }
+      refuse(Object.values(header)[0].ticket, "Unsupported");
+    },
+  };
+}

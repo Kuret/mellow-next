@@ -246,6 +246,94 @@ function scrolled(win) {
 // Only answer for this exact document. A parent-process progress request
 // often lacks nsIHttpChannel, especially on cross-site navigations.
 export class MellowChild extends JSWindowActorChild {
+  // Only actor queries from browser chrome reach these methods. Retain the
+  // recognition handles for this document, never a copy of the input.
+  stopForms() {
+    this.choice = null;
+    const owner = this.formOwner;
+    this.formOwner = null;
+    if (!owner) return;
+    owner.navigation?.removeEventListener("navigate", owner.cancel, true);
+    this.scanner?.stop();
+  }
+
+  currentForm(owner) {
+    const doc = this.document;
+    return owner && owner === this.formOwner &&
+      this.manager.isCurrentGlobal && this.manager.innerWindowId === owner.document.top &&
+      !this.browsingContext.parent && !this.browsingContext.docShell.isNavigating &&
+      doc === owner.doc && this.contentWindow.document === doc &&
+      this.contentWindow.isSecureContext && doc.nodePrincipal.isContentPrincipal &&
+      doc.nodePrincipal.originNoSuffix === owner.document.origin;
+  }
+
+  formMessage(name, data) {
+    const bytes = data.bytes;
+    try {
+      if (name === "FormWatch") {
+        this.stopForms();
+        const owner = this.formOwner = {
+          epoch: data.epoch, document: data.document, doc: this.document,
+          navigation: this.contentWindow.navigation,
+          cancel: () => this.stopForms(),
+        };
+        if (!this.currentForm(owner)) return false;
+        this.scanner ??= createFormScanner(this.contentWindow, owner.doc);
+        owner.navigation?.addEventListener("navigate", owner.cancel, true);
+        this.scanner.watch(report => {
+          if (this.currentForm(owner))
+            this.sendAsyncMessage("FormReport", { epoch: owner.epoch, report });
+        });
+        return true;
+      }
+      const owner = this.formOwner;
+      if (owner?.epoch !== data.epoch) return name === "FormFill" ? "Refused" : false;
+      if (name === "FormStop") return this.stopForms();
+      if (name === "FormDrop") {
+        if (this.choice?.ticket === data.ticket) this.choice = null;
+        return;
+      }
+      if (name === "FormPrepare") {
+        this.choice = null;
+        if (!this.currentForm(owner) || !owner.doc.hasFocus() ||
+            JSON.stringify(data.target.document) !== JSON.stringify(owner.document) ||
+            !this.scanner.prepare(data.target)) return false;
+        this.choice = {
+          target: data.target, ticket: data.ticket, expires: ChromeUtils.now() + 60000,
+        };
+        return true;
+      }
+      if (name !== "FormFill") return false;
+      const choice = this.choice;
+      this.choice = null;
+      const guard = () => this.writing === choice && this.currentForm(owner) &&
+        ChromeUtils.now() < choice.expires && owner.doc.hasFocus();
+      if (!choice || choice.ticket !== data.ticket || this.writing) return "Refused";
+      this.writing = choice;
+      try {
+        if (!guard()) return "Refused";
+        const values = Object.create(null);
+        const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+        let start = 0;
+        for (const [role, size] of data.lengths) {
+          const value = decoder.decode(bytes.subarray(start, start + size));
+          if (!value || value.includes("\0")) return "Refused";
+          values[role] = value;
+          start += size;
+        }
+        if (start !== bytes.length) return "Refused";
+        bytes.fill(0);
+        return this.scanner.fill(choice.target, values, guard);
+      } finally {
+        this.writing = null;
+      }
+    } catch {
+      return name === "FormFill" ? "Refused" : false;
+    } finally {
+      bytes?.fill(0);
+    }
+  }
+
   // Retain a weak identity inside this document only. The parent learns
   // solely that a top-level login field has gained or lost focus.
   eligibleField(element) {
@@ -298,6 +386,11 @@ export class MellowChild extends JSWindowActorChild {
 
   handleEvent(event) {
     if (!this.document || !event.isTrusted) return;
+    if (event.type === "pagehide") return this.stopForms();
+    if (event.type === "blur" || event.type === "visibilitychange" || event.type === "focusout") {
+      this.choice = this.writing = null;
+      if (event.type !== "focusout") return;
+    }
     // The compositor can start to move on its own after these.
     if (
       ["MozAfterPaint", "playing", "animationstart", "transitionstart"].includes(
@@ -397,6 +490,7 @@ export class MellowChild extends JSWindowActorChild {
   }
 
   didDestroy() {
+    this.stopForms();
     this.cancelPaint?.();
     this.pending = null;
   }
@@ -412,6 +506,7 @@ export class MellowChild extends JSWindowActorChild {
   }
 
   receiveMessage({ name, data }) {
+    if (name.startsWith("Form")) return this.formMessage(name, data);
     if (name === "CancelKeyboard") this.pending = null;
     if (name === "Keyboard") return deliverKey(this, data);
     if (name === "SignIn") {

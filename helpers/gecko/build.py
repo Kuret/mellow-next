@@ -204,6 +204,16 @@ def modules():
         (compare / "words.json").read_bytes(),
         (compare / "target.js").read_bytes(),
     )
+    # Resolve DOM interfaces through the privileged actor's Xray wrappers.
+    # Neither the scanner nor its callbacks are installed in page script.
+    forms = REPO / "crates/forms/src/form.js"
+    actors["MellowChild.sys.mjs"] += b"""
+function createFormScanner(win, doc) {
+  const { Document, Element, Node, HTMLInputElement } = win;
+  %b
+  return mellowForms(doc);
+}
+""" % forms.read_bytes()
     return {"mellow-host.js": host.encode(), **actors}
 
 
