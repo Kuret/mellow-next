@@ -5,6 +5,9 @@ pub(super) fn details(saved: bool) -> &'static str {
     if acceleration::overridden() {
         return "MELLOW_ACCELERATED overrides your saved choice for this launch. Restart without it to use the saved setting.";
     }
+    if saved && acceleration::unsupported() {
+        return "Mellow Next found no graphics device it can use, so pages use software rendering.";
+    }
     if saved != acceleration::shared() {
         return if saved {
             "Restart Mellow Next to use the GPU on supported pages. This session still uses software rendering."
@@ -13,9 +16,9 @@ pub(super) fn details(saved: bool) -> &'static str {
         };
     }
     if cfg!(windows) {
-        "Let Chromium try the GPU on this device. Preview and protected Spaces always use software rendering. Restart after a change."
+        "Chromium uses the GPU when this device and its driver support it. Preview and protected Spaces always use software rendering. Restart after a change."
     } else {
-        "Let Chromium try the GPU on Wayland. Gecko needs exactly one accessible graphics device. Preview and protected Spaces always use software rendering. Restart after a change."
+        "Chromium uses the GPU on Wayland when this device and its driver support it. Gecko needs exactly one accessible graphics device. Preview and protected Spaces always use software rendering. Restart after a change."
     }
 }
 
@@ -30,7 +33,11 @@ impl Browser {
         };
         match self.core.save_acceleration_preference(enabled) {
             Err(error) => self.tell(error.to_string()),
-            Ok(()) if acceleration::overridden() || enabled != acceleration::shared() => {
+            Ok(())
+                if acceleration::overridden()
+                    || enabled != acceleration::shared()
+                    || (enabled && acceleration::unsupported()) =>
+            {
                 self.tell(details(enabled));
             }
             Ok(()) => self.tell("This session already uses that setting."),
