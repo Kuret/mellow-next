@@ -327,8 +327,11 @@ fn holds_site_data(profile: &Path) -> bool {
             .query_row(query, [], |row| row.get(0))
             .ok()
     };
-    // A database we can't read was still written by someone.
-    found("Cookies", "SELECT EXISTS (SELECT 1 FROM cookies)").unwrap_or(true)
+    // A database we can't read was still written by someone. Windows has the
+    // cookies in the second place.
+    ["Cookies", "Network/Cookies"]
+        .iter()
+        .any(|file| found(file, "SELECT EXISTS (SELECT 1 FROM cookies)").unwrap_or(true))
         || found(
             "WebStorage/QuotaManager",
             "SELECT EXISTS (SELECT 1 FROM buckets WHERE storage_key LIKE 'http%')",
@@ -720,6 +723,17 @@ mod tests {
                 .execute("INSERT INTO buckets VALUES ('https://site.example/')", [])?;
             assert_eq!(store.claim(Engine::Chromium)?.path(), path);
         }
+        // On Windows, Chromium keeps its cookies one folder deeper.
+        let store = Store::reserve(dir.path(), Uuid::new_v4())?;
+        let path = previous(&store, "chromium", 3600)?;
+        fs::create_dir(path.join("Default/Network"))?;
+        fs::rename(
+            path.join("Default/Cookies"),
+            path.join("Default/Network/Cookies"),
+        )?;
+        date(&path, 3600)?;
+        attempted(&store, FORMER_CHROMIUM, 0)?;
+        assert_eq!(store.claim(Engine::Chromium)?.path(), path);
         // Without site data in either, nothing is at stake. Take the newest.
         let store = Store::reserve(dir.path(), Uuid::new_v4())?;
         attempted(&store, "chromium", 3600)?;
