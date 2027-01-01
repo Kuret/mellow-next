@@ -241,6 +241,11 @@ if __name__ == "__main__":
         type=int,
         help="Record first-page timing for this many Gecko launches.",
     )
+    tests.add_argument(
+        "--color-scheme",
+        action="store_true",
+        help="Check that pages follow a change between light and dark.",
+    )
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument(
         "--dedicated",
@@ -270,7 +275,8 @@ if __name__ == "__main__":
     elif args.reopen or args.dedicated:
         parser.error("Use --reopen or --dedicated with --starts or --gecko-starts.")
     binary = test_binary(
-        "startup" if starts is not None else "web", extension=bool(args.stock_ubo or args.ubo)
+        "startup" if starts is not None else "color_scheme" if args.color_scheme else "web",
+        extension=bool(args.stock_ubo or args.ubo)
     )
     with tempfile.TemporaryDirectory(prefix="mellow-windows-") as work:
         root = Path(work).resolve()

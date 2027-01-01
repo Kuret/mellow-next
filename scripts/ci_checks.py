@@ -19,7 +19,7 @@ SCOPE = (
         ),
         ("ladybird", "windows"),
     ),
-    (("crates/host/tests/ladybird_browser.rs",), ("ladybird",)),
+    (("crates/host/tests/ladybird_browser.rs", "crates/host/tests/color_scheme.rs"), ("ladybird",)),
     (("crates/host/tests/",), ()),
     (
         ("crates/surface/", "crates/host/", "helpers/gecko/prefs.js"),

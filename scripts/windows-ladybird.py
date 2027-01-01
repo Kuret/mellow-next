@@ -210,20 +210,22 @@ def main():
     else:
         env["MELLOW_LADYBIRD_RUNTIME"] = str(browser)
     env["MELLOW_LADYBIRD_BROWSER"] = str(helper)
-    cargo(
-        "test",
-        "--locked",
-        "-p",
-        "mellow-host",
-        "--features",
-        "windows-ladybird",
-        "--test",
-        "ladybird_browser",
-        "--",
-        "--include-ignored",
-        "--nocapture",
-        "--test-threads=1",
-    )
+    for suite, *names in (("ladybird_browser",), ("color_scheme", "ladybird_")):
+        cargo(
+            "test",
+            "--locked",
+            "-p",
+            "mellow-host",
+            "--features",
+            "windows-ladybird",
+            "--test",
+            suite,
+            "--",
+            *names,
+            "--include-ignored",
+            "--nocapture",
+            "--test-threads=1",
+        )
 
 
 if __name__ == "__main__":
