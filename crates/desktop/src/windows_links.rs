@@ -201,7 +201,12 @@ impl Registration {
 fn current() -> Option<Registration> {
     let path = std::env::current_exe().ok()?;
     let dir = path.parent()?;
-    if !dir.join("cef/mellowcef.exe").is_file() || !dir.join("cef/mellowcef.dll").is_file() {
+    let complete = |name: &str| {
+        ["mellowcef.exe", "mellowcef.dll"]
+            .iter()
+            .all(|file| dir.join(name).join(file).is_file())
+    };
+    if !complete("cef-ubo") && !complete("cef") {
         return None;
     }
     Registration::new(&path)

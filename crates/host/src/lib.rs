@@ -497,6 +497,17 @@ impl Chromium {
     }
 }
 
+/// The packager looks for this text. It only ships the patched runtime with
+/// a desktop that insists on it, and the other way around.
+fn bundled_ublock() -> bool {
+    const MARKER: Option<&str> = if cfg!(feature = "bundled-ubo") {
+        Some("mellow-chromium/bundled-ubo/1")
+    } else {
+        None
+    };
+    std::hint::black_box(MARKER).is_some()
+}
+
 /// Developers and tests can point to a helper outside the package. An empty
 /// variable is the same as an unset one.
 pub fn chromium() -> Option<Chromium> {
@@ -511,7 +522,7 @@ pub fn chromium() -> Option<Chromium> {
         var("MELLOW_CEF_UBO"),
         var("MELLOW_CEF_OSR"),
         exe.as_deref().and_then(|path| path.parent()),
-        cfg!(feature = "bundled-ubo"),
+        bundled_ublock(),
     )
 }
 
