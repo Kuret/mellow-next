@@ -22,8 +22,6 @@
       "ignore": [
         "Mellow-Next/credits/*",
         "Mellow-Next/firefox/*",
-        "Mellow-Next/firefox-policy.py",
-        "Mellow-Next/ublock.xpi",
         "Mellow-Next/mellow-next.svg",
         "Mellow-Next/PERSONAL-SYNC.md",
         "Mellow-Next/mellow-desktop",
@@ -79,12 +77,12 @@
       "scripts/windows-smoke.py",
       "scripts/windows-zip.py",
       "scripts/windows-ladybird.py",
-      "scripts/windows-ubo.py",
       "scripts/windows-*.sha256",
+      "scripts/cef_sdk.py",
       "scripts/wine_lanes.py",
       "scripts/wayland_test.py",
       "scripts/hyprland_test.py",
-      "helpers/cef/experimental/*",
+      "helpers/cef/sdk.json",
       "crates/surface/src/web.rs"
     ],
     "android": [
@@ -106,19 +104,18 @@
   },
   "profiles": {
     "linux-host": {
-      "artifacts": {"tar": ["Mellow-Next/cef-ubo/*", "Mellow-Next/gecko/*"]},
+      "artifacts": {"tar": ["Mellow-Next/cef/*", "Mellow-Next/gecko/*"]},
       "memory": 9,
       "env": {
         "MELLOW_BIN": "{linux}",
-        "MELLOW_CEF_OSR": "{linux}/cef-ubo/mellowcef",
-        "MELLOW_CEF_UBO": "{linux}/cef-ubo/mellowcef",
+        "MELLOW_CEF_OSR": "{linux}/cef/mellowcef",
         "MELLOW_GECKO": "{linux}/gecko/firefox"
       }
     },
     "linux-window": {
       "artifacts": {
         "tar": [
-          "Mellow-Next/cef-ubo/*",
+          "Mellow-Next/cef/*",
           "Mellow-Next/gecko/*",
           "Mellow-Next/mellow-desktop",
           "Mellow-Next/mellow-lab",
@@ -132,7 +129,7 @@
     },
     "wine-host": {
       "platform": "windows",
-      "artifacts": {"win": ["cef-ubo/*", "gecko/*", "mellow-desktop.exe"]},
+      "artifacts": {"win": ["cef/*", "gecko/*", "mellow-desktop.exe"]},
       "groups": ["desktop", "windows"],
       "memory": 10
     }
@@ -231,14 +228,6 @@
       "minimum": 71,
       "profile": "linux-host"
     },
-    "stock-matcher": {
-      "command": "scripts/desktop-lab.sh cargo test --locked -p mellow-host --test web -- --ignored --test-threads 3 comparison:: consent:: linked_safety::",
-      "inputs": ["rust", "helpers/cef/*", "scripts/desktop-lab.sh", "scripts/linux-engines.sh"],
-      "env": {"MELLOW_CEF_UBO": ""},
-      "tier": "nightly",
-      "minimum": 71,
-      "uncached": true
-    },
     "linux-web": {
       "command": "{binary} --ignored --skip https_document --skip browser_native_tools --skip browser_animation --skip comparison:: --skip consent:: --skip linked_safety:: --test-threads 3",
       "inputs": ["host"],
@@ -256,19 +245,10 @@
       "profile": "linux-host"
     },
     "linux-color": {
-      "command": "{binary} --ignored chromium_pane chromium_tabs chromium_protected chromium_starts chromium_ubo gecko_ --test-threads 2",
+      "command": "{binary} --ignored chromium_pane chromium_tabs chromium_protected chromium_starts gecko_ --test-threads 2",
       "inputs": ["host"],
       "binary": {"test": "color_scheme"},
       "minimum": 13,
-      "profile": "linux-host"
-    },
-    "linux-ubo": {
-      "command": "helpers/cef/experimental/check.sh",
-      "inputs": ["host", "helpers/cef/experimental/*"],
-      "env": {"MELLOW_CEF_OSR": "{root}/target/cef/debug/mellowcef"},
-      "uncached": true,
-      "minimum": 77,
-      "memory": 10,
       "profile": "linux-host"
     },
     "linux-upgrade": {
@@ -279,6 +259,35 @@
       "tier": "release",
       "memory": 10,
       "report": "^Upgrade passed[.]"
+    },
+    "linux-profiles": {
+      "seconds": 90,
+      "command": "python3 scripts/profile-upgrade-smoke.py {previous_linux}",
+      "inputs": ["window", "scripts/profile-upgrade-smoke.py", "scripts/browser-smoke.py"],
+      "env": {"MELLOW_BIN": "{linux}"},
+      "artifacts": {"tar": ["*"], "previous_tar": ["*"]},
+      "tier": "release",
+      "memory": 7,
+      "report": "^Every earlier profile kept its site data[.]"
+    },
+    "packages": {
+      "seconds": 25,
+      "command": "python3 scripts/package-check.py {win} {tar}",
+      "inputs": [
+        "scripts/package-check.py",
+        "scripts/release_linux.py",
+        "scripts/windows-zip.py",
+        "scripts/windows-ladybird.py",
+        "scripts/cef_sdk.py",
+        "helpers/cef/sdk.json",
+        "crates/surface/src/web.rs"
+      ],
+      "artifacts": {"win": ["*"], "tar": ["*"]},
+      "groups": ["desktop", "linux", "windows"],
+      "parallel": true,
+      "memory": 2,
+      "minimum": 2,
+      "report": "^Package check passed[.]"
     },
     "windows-upgrade": {
       "seconds": 101,
@@ -422,8 +431,7 @@
         "linux-zen-private": "--zen-private",
         "linux-incoming": "--incoming",
         "linux-large": "--large",
-        "linux-window": {"args": "", "tier": "release"},
-        "linux-packaged-ubo": {"args": "--packaged-ubo", "seconds": 20}
+        "linux-window": {"args": "", "tier": "release"}
       },
       "retry_alone": true,
       "examples": true,
@@ -478,7 +486,7 @@
       "inputs": ["window", "scripts/browser-smoke.py"],
       "artifacts": {
         "tar": [
-          "Mellow-Next/cef-ubo/*",
+          "Mellow-Next/cef/*",
           "Mellow-Next/gecko/*",
           "Mellow-Next/mellow-desktop",
           "Mellow-Next/mellow-lab",
@@ -513,14 +521,6 @@
       "minimum": 14,
       "profile": "wine-host"
     },
-    "windows-ubo": {
-      "seconds": 284,
-      "command": "python3 scripts/windows-smoke.py {win} --binary {binary} --ubo",
-      "inputs": ["wine", "host"],
-      "binary": {"target": "x86_64-pc-windows-gnullvm", "test": "web", "features": "extension-tests"},
-      "minimum": 28,
-      "profile": "wine-host"
-    },
     "windows-ui": {
       "command": "python3 scripts/windows-ui.py {win}",
       "inputs": ["wine", "window", "scripts/windows-ui.py"],
@@ -540,8 +540,7 @@
         "windows-fullscreen-chromium": {"args": "--fullscreen Chromium --scale 1.5", "tier": "candidate"},
         "windows-fullscreen-gecko": {"args": "--fullscreen Gecko --scale 1.5", "tier": "candidate"},
         "windows-device-sites-chromium": {"args": "--device-sites Chromium --scale 1.5", "tier": "release", "seconds": 73},
-        "windows-device-sites-gecko": {"args": "--device-sites Gecko --scale 1.5", "tier": "release", "seconds": 72},
-        "windows-ubo-window": {"args": "--ubo --scale 1.5", "artifacts": {"win": ["*"]}, "seconds": 32}
+        "windows-device-sites-gecko": {"args": "--device-sites Gecko --scale 1.5", "tier": "release", "seconds": 72}
       },
       "profile": "wine-host"
     },
@@ -720,8 +719,7 @@
         "scripts/desktop-lab.sh",
         "scripts/macos-cef.py",
         "scripts/release_macos.py",
-        "scripts/sign-macos.py",
-        "scripts/windows-ubo.py"
+        "scripts/sign-macos.py"
       ],
       ["macos"],
       ["desktop"]
@@ -790,6 +788,9 @@
         "scripts/sign-",
         "scripts/release_",
         "scripts/engine_updates.",
+        "scripts/cef_sdk.py",
+        "scripts/profile-upgrade-smoke.py",
+        "scripts/package-check.py",
         ".github/workflows/engine-updates.yml",
         "artwork/Info.plist"
       ],
