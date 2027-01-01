@@ -394,7 +394,7 @@ def site(
                 visits[self.path] += 1
                 self.send_response(204)
                 # Each engine gets a session cookie and a longer-lived one.
-                # Return to start keeps both. A new comparison must get neither.
+                # Return to start keeps both, and so does a new comparison.
                 if comparison_sessions:
                     event = re.fullmatch(r"/observe/([01])/(click|ready)", self.path)
                     if event:
@@ -2660,16 +2660,16 @@ def choose_pair():
         comparison_item(5)
 
 
-def check_fresh_comparison(visits, previous):
-    # Count the new requests, not the initial signed-out pages from the
-    # original tab or the previous comparison. Keep cookie values out of logs.
-    def both_signed_out():
+def check_shared_site_data(visits, previous):
+    # The panes use the profiles of ordinary tabs. Count only requests made
+    # since the comparison opened. Keep cookie values out of logs.
+    def both_signed_in():
         return all(
             visits[path] == previous[path] + 1
-            for path in ("/observe/0/signed-out", "/observe/1/signed-out")
+            for path in ("/observe/0/signed-in", "/observe/1/signed-in")
         )
 
-    wait_for(both_signed_out, 25)
+    wait_for(both_signed_in, 25)
     assert visits["/compare"] == previous["/compare"] + 2
 
 
@@ -2730,30 +2730,31 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             both("click")
             time.sleep(0.25)
             capture("history")
+            # Back and Forward move both panes, by key and by button.
             checked("wtype", "-M", "alt", "-k", "Left", "-m", "alt")
-            wait("focused Back", lambda: visits[f"/observe/{lead}/back"])
+            both("back")
             time.sleep(0.25)
             capture("after-back")
             click(51, 24)
-            wait("sidebar Forward", lambda: visits[f"/observe/{lead}/forward"])
+            both("forward")
             time.sleep(0.2)
             capture("after-forward")
             for step in ("back", "forward"):
-                assert visits[f"/observe/{lead}/{step}"] == 1, visits
-                assert not visits[f"/observe/{other}/{step}"], visits
-            # Select the other pane without giving the page a click. Its
-            # own history is still at the second entry.
-            click((398, 752)[other], height - 19)
-            time.sleep(0.16)
-            capture("selected")
-            click(23, 24)
-            wait("other pane went back", lambda: visits[f"/observe/{other}/back"] == 1)
-            checked("wtype", "-s", "150", "-M", "alt", "-k", "Right", "-m", "alt")
-            wait("other pane went forward", lambda: visits[f"/observe/{other}/forward"] == 1)
-            key(str(lead + 1))
-            click((232, 590)[lead] + 82, 674)
+                assert all(visits[f"/observe/{i}/{step}"] == 1 for i in [0, 1]), visits
+            assert visits["/compare"] == 3, visits
+            # A reload keeps the address and the session of both.
+            key("r")
+            both("signed-in")
+            assert visits["/compare"] == 5, visits
+            time.sleep(0.4)
+            # Leave an edit in one pane. Back asks before it goes.
+            click(90, 328)
+            time.sleep(0.2)
+            capture("separate")
+            click((232, 590)[lead] + (143 if mixed else 144), 117)
             checked("wtype", "-s", "100", "x")
-            wait("test edit", lambda: visits[f"/observe/{lead}/typed"] == 1)
+            wait("test edit", lambda: visits[f"/observe/{lead}/unexpected"] == 1)
+            assert not visits[f"/observe/{other}/unexpected"], visits
             click(23, 24)
             time.sleep(0.23)
             capture("leave")
@@ -2763,47 +2764,23 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             click(23, 24)
             time.sleep(0.16)
             comparison_item(1)
-            wait("confirmed Back", lambda: visits[f"/observe/{lead}/back"] == 2)
-            assert visits[f"/observe/{other}/back"] == 1
-            assert visits["/compare"] == 3
-            # The addresses now differ. Cancel must leave both pages alone.
-            time.sleep(0.25)
-            capture("diverged")
-            click(90, 392)
-            capture("return")
-            comparison_item(0)
-            assert visits["/compare"] == 3
-            click(90, 392)
-            comparison_item(1)
-            both("signed-in")
-            assert visits["/compare"] == 5
-            time.sleep(0.3)
-            capture("returned")
-            # Resume explicitly. A click on the leader should once again
-            # reach each pane's View ship button, including the offset one.
-            click(90, 319)
-            time.sleep(0.15)
-            capture("relinked")
-            click(805 if mixed else 299, 117)
-            wait(
-                "relinked click",
-                lambda: all(visits[f"/observe/{i}/click"] == 2 for i in [0, 1]),
-            )
-            checked("wtype", "-k", "Escape", "-s", "160")
+            time.sleep(0.5)
+            assert visits[f"/observe/{other}/back"] == 1, visits
+            key("w")
+            time.sleep(0.2)
             comparison_item(1)
             left.title(title)
             previous = visits.copy()
             choose_pair()
             comparison_item(2 if mixed else 1)
             left.title("Compare engines · Mellow Next")
-            check_fresh_comparison(visits, previous)
-            checked("wtype", "-k", "Escape")
+            check_shared_site_data(visits, previous)
+            key("w")
             left.title(title)
             right.focus()
             key("1")
             right.title(title)
-            assert all(visits[f"/observe/{i}/click"] == 2 for i in [0, 1])
-            print("Back and Forward moved only the focused comparison pane.")
+            print("Back, Forward and reload moved both panes. Sign-ins stayed for the next comparison.")
             return
         # Arming is reversible and can never fall through to a real click.
         key("y", shift=True)
@@ -2816,7 +2793,6 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
         time.sleep(0.15)
         click(733 if mixed else 376, 117)
         both("sample-insert")
-        time.sleep(0.25)
         capture("sample")
         for i in [0, 1]:
             assert visits[f"/observe/{i}/sample-before"] == 1
@@ -2824,13 +2800,15 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             for label in ["sample-click", "sample-focus", "unexpected"]:
                 assert not visits[f"/observe/{i}/{label}"]
         if retry_pane:
-            # Kill only the requested comparison process. Even when the
-            # original tab uses the same engine, it must stay untouched.
+            # A pane shares its process with the tabs of that engine. Losing
+            # it closes those too, and never the other engine.
             dead = int(retry_pane == "Gecko")
             live = 1 - dead
+            lead = int(mixed)
             before = [renderer_children(left, binary) for binary in engines]
-            (target,) = before[dead] - initial[dead]
-            (survivor,) = before[live] - initial[live]
+            (target,) = before[dead]
+            (survivor,) = before[live]
+            assert initial[lead] == before[lead], "The pane started a process of its own."
             ready = [visits[f"/observe/{i}/ready"] for i in [0, 1]]
             with suspended(left, engines[dead], target) as fd:
                 signal.pidfd_send_signal(fd, signal.SIGKILL)
@@ -2846,49 +2824,26 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             wait("one replacement", lambda: visits["/compare"] == 4)
             for x in (480, 840):
                 left.pixel("1470d0", x=x, y=50)
-            time.sleep(0.45)
+            time.sleep(0.6)
             capture("retried")
-            assert renderer_children(left, engines[live]) == initial[live] | {survivor}
-            (replacement,) = renderer_children(left, engines[dead]) - initial[dead]
+            assert renderer_children(left, engines[live]) == {survivor}
+            (replacement,) = renderer_children(left, engines[dead])
             assert replacement != target
             for i in [0, 1]:
                 assert visits[f"/observe/{i}/ready"] == ready[i] + (i == dead), visits
-            # A retry cannot rearm input. A mismatched control works in
-            # just one pane, until the user deliberately chooses a leader.
-            click((232, 590)[live] + 181, 674)
-            wait("independent action", lambda: visits[f"/observe/{live}/wrong"] == 1)
-            time.sleep(0.22)
-            assert not visits[f"/observe/{dead}/wrong"], visits
-            click(520, 50)
-            click(868, 50)
-            click(90, 189 if mixed else 108)
-            time.sleep(0.25)
-            capture("relinked")
+            # It follows again at once, without linking by hand.
             click(805 if mixed else 299, 117)
             both("click")
             wait("surviving draft", lambda: visits[f"/observe/{live}/filled"] == 1)
-            wait("fresh session", lambda: visits[f"/observe/{dead}/empty"] == 1)
+            wait("fresh page", lambda: visits[f"/observe/{dead}/empty"] == 1)
             for i in [0, 1]:
                 assert visits[f"/observe/{i}/click"] == 1, visits
-            checked("wtype", "-s", "40", "-k", "Escape")
+            key("w")
             time.sleep(0.2)
             comparison_item(1)
             left.title(title)
-            left.pixel("1470d0", x=560, y=50)
-            wait(
-                "only original renderer",
-                lambda: all(
-                    renderer_children(left, binary) == initial[i]
-                    for i, binary in enumerate(engines)
-                ),
-            )
             right.title(EMPTY)
-            right.focus()
-            key("1")
-            right.pixel("1470d0", x=560, y=50)
-            time.sleep(0.25)
-            assert visits["/compare"] == 5, visits
-            print(f"{retry_pane} retried independently, draft kept, relinked, peer unchanged")
+            print(f"{retry_pane} retried, rejoined by itself, draft kept, other engine untouched")
             return
         # The differing button positions must light up in the captured
         # follower frame, with neither engine receiving input during review.
@@ -2982,44 +2937,47 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
         for lane in (0, 1):
             for kind in ("click", "drag"):
                 assert visits[f"/observe/{lane}/{kind}"] == 1, visits
+        lead, other = int(mixed), int(not mixed)
         click(x + 181, 674)
-        time.sleep(0.4)
+        # These two buttons share an id and say something else. The leading
+        # page gets the click. The other one never does.
+        wait("leading action", lambda: visits[f"/observe/{lead}/wrong"] == 1)
+        time.sleep(0.9)
         capture("mismatch")
-        assert not any("wrong" in path for path in visits), visits
+        assert not visits[f"/observe/{other}/wrong"], visits
         # The ring belongs to the action point in the leading pane.
-        # Its position must not follow the cursor while input is paused.
         move(105, 50)
         left.pixel("ffa242", x=x + 181, y=661)
-        # Reviewing a mismatch must not enable a paused control, clear
-        # the mismatch or change the current input leader.
-        key("d")
-        left.pixel("373737", x=480 if mixed else 840, y=50)
-        click(x + 181, 674)
-        checked("wtype", "-s", "75", "-k", "Escape")
-        time.sleep(0.18)
-        left.title("Compare engines · Mellow Next")
-        left.pixel("ffa242", x=x + 181, y=661)
-        # A hover mismatch must hold even a slightly delayed click until
-        # the user explicitly chooses to work separately. The caption of
-        # the other pane cannot implicitly authorize a retry either.
-        click(305 if mixed else 805, height - 20)
-        key("1" if mixed else "2")
-        time.sleep(0.1)
-        click(x + 181, 674)
-        time.sleep(0.1)
-        assert not any("wrong" in path for path in visits), visits
-        click(95, 335)
-        time.sleep(0.1)
-        click(x + 181, 674)
-        wait("manual action", lambda: visits[f"/observe/{int(mixed)}/wrong"] == 1)
+        # The pair stays linked and the other pane takes the next click.
+        click(805 if mixed else 299, 117)
+        wait(
+            "next click",
+            lambda: all(visits[f"/observe/{i}/click"] == 2 for i in [0, 1]),
+        )
         time.sleep(0.3)
-        assert not visits[f"/observe/{int(not mixed)}/wrong"], visits
+        capture("rejoined")
+        # Typing reaches the same field in both pages.
+        click(733 if mixed else 376, 117)
+        time.sleep(0.2)
+        checked("wtype", "-s", "60", "-k", "End", "-s", "60", "q")
+        both("unexpected")
+        # A password field stops the pair before the click.
+        click(x + 82, 674)
+        time.sleep(0.4)
+        capture("private")
+        checked("wtype", "-s", "60", "x")
+        time.sleep(0.3)
+        assert not any("typed" in path for path in visits), visits
+        # Use separately, then fill it in for one pane.
+        click(95, 370)
+        time.sleep(0.25)
+        capture("separate")
         click(x + 82, 674)
         checked("wtype", "-s", "130", "x")
-        wait("local test field", lambda: visits[f"/observe/{int(mixed)}/typed"] == 1)
+        wait("local test field", lambda: visits[f"/observe/{lead}/typed"] == 1)
         time.sleep(0.25)
-        assert not visits[f"/observe/{int(not mixed)}/typed"], visits
-        checked("wtype", "-s", "40", "-k", "Escape")
+        assert not visits[f"/observe/{other}/typed"], visits
+        key("w")
         time.sleep(0.2)
         capture("discard")
         comparison_item(1)
@@ -3030,7 +2988,6 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
         right.pixel("1470d0", x=560, y=50)
         time.sleep(0.25)
         assert visits["/compare"] == 4, visits
-        assert not any("click" in path and n > 1 for path, n in visits.items())
         # Exercise the practice page exactly as it is served to a device.
         # The Pass button is deliberately offset in Gecko.
         left.focus()
@@ -3106,7 +3063,7 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
         "Two local engines followed a hover, click, route change, drag and nested scroll."
     )
     print(
-        "Different controls paused both panes. The peer opened only the original tab."
+        "A mismatch held up nobody. A password paused both. The peer opened only the original tab."
     )
 
 
@@ -3163,34 +3120,21 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
         # The shell aligns the lists 240 ms after a wheel. Go back before that.
         sent, wheels = wheel(1, lanes)
         checked("wtype", "-M", "alt", "-k", "Left", "-m", "alt")
-        wait("Chromium went back", lambda: count("back")[0])
+        wait("every pane went back", lambda: all(count("back")))
         print(f"Back arrived {1000 * (time.monotonic() - sent):.0f} ms after the linked wheel.")
         time.sleep(0.7)
-        assert count("back") == [1, 0, 0] and count("wheel") == wheels, visits
-        # The addresses differ, so this row must not link the panes yet.
-        # The next wheel belongs to Chromium alone.
-        scrolls = count("scroll")
-        click(90, 108)
-        time.sleep(0.3)
-        _, wheels = wheel(-1, [0])
-        time.sleep(0.7)
-        assert count("wheel") == wheels, visits
-        assert count("scroll")[0] > scrolls[0] and count("scroll")[1:] == scrolls[1:], visits
+        assert count("back") == [1, 1, 1] and count("wheel") == wheels, visits
         checked("wtype", "-M", "alt", "-k", "Right", "-m", "alt")
-        wait("Chromium went forward", lambda: count("forward")[0])
-        time.sleep(0.4)
-        # Linking again must neither replay a wheel nor finish an old alignment.
-        scrolls = count("scroll")
-        click(90, 108)
+        wait("every pane went forward", lambda: all(count("forward")))
         time.sleep(0.7)
         capture("relinked")
-        assert count("wheel") == wheels and count("scroll") == scrolls, visits
+        assert count("wheel") == wheels, visits
         _, wheels = wheel(1, lanes)
         check_nested_scroll(visits, lanes)
         assert count("wheel") == wheels, visits
-        assert count("back") == count("forward") == [1, 0, 0], visits
+        assert count("back") == count("forward") == [1, 1, 1], visits
         assert count("click") == count("drag") == [1, 1, 1], visits
-        print("Back during a linked scroll moved one pane. Linking again repeated no input.")
+        print("Back during a linked scroll moved every pane and repeated no input.")
 
     try:
         # Change a real tab to WebKit before starting the private sessions.
@@ -3251,8 +3195,10 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
         time.sleep(0.4)
         left.pixel("ffa242", x=435, y=661)
         capture("mismatch")
-        assert not any("wrong" in path for path in visits), visits
-        checked("wtype", "-k", "Escape")
+        # The label differs per engine. Only the leading page gets the click.
+        assert visits["/observe/0/wrong"] == 1, visits
+        assert sum(n for path, n in visits.items() if "wrong" in path) == 1, visits
+        key("w")
         left.title(title)
         # The selected pair must exclude Chromium and keep the original page.
         previous = [visits[f"/observe/{i}/ready"] for i in lanes]
@@ -3275,10 +3221,9 @@ def exercise_multi(left, right, send, base, visits, mixed, four):
             time.sleep(0.35)
             click(1440, 674)
             time.sleep(0.4)
-            assert not any("wrong" in path for path in visits), visits
             assert all(visits[f"/observe/{i}/click"] == 1 for i in [0, 1])
             capture("pair-mismatch")
-        checked("wtype", "-k", "Escape")
+        key("w")
         left.title(title)
         right.focus()
         key("1")

@@ -504,28 +504,28 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
                 for label in ["click", "drag"]:
                     assert visits[f"/observe/{i}/{label}"] == 1
             # The button says Remove on the left and Keep on the right.
-            point(1, 0.52, 0.9)
-            click()
-            time.sleep(0.36)
-            click()
-            time.sleep(0.15)
-            assert not any("wrong" in path for path in visits)
-            move(95, wait_for(highlighted_action))
-            wait_for(lambda: marked(1, 0.52, 0.9))
-            assert not marked(0, 0.52, 0.9)
-            click()
-            wait_for(lambda: not marked(1, 0.52, 0.9))
+            # Only the leading page gets the click. The pair stays linked.
             point(1, 0.52, 0.9)
             click()
             wait_for(lambda: visits["/observe/1/wrong"] == 1)
+            move(110, 67)
+            wait_for(lambda: marked(1, 0.52, 0.9))
+            assert not marked(0, 0.52, 0.9)
+            assert not visits["/observe/0/wrong"]
+            # A password field pauses the pair before the click.
+            point(1, 0.23, 0.9)
+            click()
+            move(95, wait_for(highlighted_action))
+            assert not any("typed" in path for path in visits)
+            click()
             point(1, 0.23, 0.9)
             click()
             checked("xdotool", "type", "--delay", "25", "x")
             wait_for(lambda: visits["/observe/1/typed"] == 1)
             time.sleep(0.3)
             assert not visits["/observe/0/typed"] and not visits["/observe/0/wrong"]
-            # Return to start sits one row below Link input. Reusing the
-            # temporary profiles must preserve both independent logins.
+            # Return to start sits one row below Link input. Each engine
+            # keeps its own login.
             # Link input has a fainter background than Use separately.
             def link_row():
                 return highlighted_action(6)
@@ -542,7 +542,7 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             point(1, 0.63, 0.15)
             click()
             wait_for(lambda: all(visits[f"/observe/{i}/click"] == 2 for i in [0, 1]))
-            key("Escape")
+            key("ctrl+w")
             choose(1)
             wait_for(lambda: read_title() == title)
             previous = visits.copy()
@@ -550,8 +550,8 @@ def check_linked(key, left, top, width, height, scale, wait_page, read_title):
             choose(5)
             choose(1)
             wait_for(lambda: read_title().startswith(b"Compare engines"), 12)
-            checks["check_fresh_comparison"](visits, previous)
-            key("Escape")
+            checks["check_shared_site_data"](visits, previous)
+            key("ctrl+w")
             wait_for(lambda: read_title() == title)
             print(
                 "Compared Chromium and Gecko through a hover, click, drag, scroll, mismatch and independent input."
