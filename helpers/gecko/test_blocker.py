@@ -28,6 +28,8 @@ MARK = "protected-overlay-never-on-disk"
 FILTERS = """
 /blocked.js$script
 /replace.js$script,redirect=noop.js
+/cross-api.js$xmlhttprequest,redirect=noop.js
+/cross-module.js$script,redirect=noop.js
 /clean?$removeparam=tracking
 /stop-here$document
 127.0.0.1##.sponsor
@@ -52,6 +54,35 @@ class Site(http.server.BaseHTTPRequestHandler):
             "application/javascript" if ".js" in self.path else "text/html",
         )
         self.end_headers()
+        if self.path == "/cross":
+            self.wfile.write(b"""<!doctype html><body><script>
+                const root = "http://ads.doubleclick.net:" + location.port;
+                const valid = text => text.includes("use strict");
+                async function load(credentials) {
+                  const api = root + "/cross-api.js?" + credentials;
+                  const get = fetch(api + "-fetch", {credentials})
+                    .then(r => r.ok && r.url === api + "-fetch" && r.text()).then(valid).catch(() => false);
+                  const xhr = new Promise(resolve => {
+                    const x = new XMLHttpRequest();
+                    x.open("GET", api + "-xhr");
+                    x.withCredentials = credentials === "include";
+                    x.onloadend = () => resolve(x.status === 200 && x.responseURL === api + "-xhr" && valid(x.responseText));
+                    x.send();
+                  });
+                  const script = new Promise(resolve => {
+                    const el = document.createElement("script");
+                    el.type = "module";
+                    el.crossOrigin = credentials === "include" ? "use-credentials" : "anonymous";
+                    el.src = root + "/cross-module.js?" + credentials;
+                    el.onload = () => resolve(true);
+                    el.onerror = () => resolve(false);
+                    document.body.append(el);
+                  });
+                  return Promise.all([get, xhr, script]);
+                }
+                Promise.all([load("omit"), load("include")]).then(results =>
+                  fetch("/done/cross/" + results.flat().map(Number).join("")));
+                </script>""")
         if self.path == "/default":
             self.wfile.write(
                 f"""<!doctype html><script src="http://ads.doubleclick.net:{self.server.server_port}/creative"></script>
@@ -299,6 +330,17 @@ class Gecko(unittest.TestCase):
                 pipe.until("Stopped", forbidden=("Address", "Failure"))["url"], url
             )
             self.assertEqual(sum(p == "/stop-here" for p, *_ in self.site.requests), 1)
+
+    def test_cross_origin_replacements(self):
+        with self.run_gecko() as pipe:
+            pipe.send(self.rules())
+            pipe.send({"Prepare": 1})
+            pipe.until("Prepare")
+            pipe.open(self.url.replace("/page", "/cross"))
+            self.wait("/done/cross/")
+            paths = [path for path, *_ in self.site.requests]
+            self.assertFalse(any(path.startswith("/cross-") for path in paths), paths)
+            self.assertIn("/done/cross/111111", paths)
 
     def test_query_document_start(self):
         rules = self.rules()

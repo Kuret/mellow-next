@@ -64,10 +64,19 @@ function guard(fn) {
   };
 }
 browser.webRequest.onBeforeRequest.addListener(
-  guard((d, key) => {
+  guard(async (d, key) => {
     const decision = once.request(d);
-    if (decision === undefined) return filter.before(d, key);
-    return decision ? {} : { cancel: true };
+    if (decision !== undefined) return decision ? {} : { cancel: true };
+    const result = await filter.before(d, key);
+    if (
+      result.redirectUrl?.startsWith("data:") &&
+      (d.type === "xmlhttprequest" || d.type === "script")
+    ) {
+      return (await api.replace(d.requestId, result.redirectUrl))
+        ? {}
+        : { cancel: true };
+    }
+    return result;
   }),
   all,
   ["blocking"],

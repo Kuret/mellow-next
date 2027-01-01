@@ -3,6 +3,15 @@
     "namespace": "mellow",
     "functions": [
       {
+        "name": "replace",
+        "type": "function",
+        "async": true,
+        "parameters": [
+          { "name": "request", "type": "string" },
+          { "name": "resource", "type": "string" }
+        ]
+      },
+      {
         "name": "read",
         "type": "function",
         "async": true,

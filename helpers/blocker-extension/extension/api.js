@@ -11,6 +11,56 @@ this.mellow = class extends ExtensionAPI {
       throw Error("built-in");
     return {
       mellow: {
+        // A data: redirect fails CORS on the replacement channel. Answer the
+        // suspended HTTP request directly so the extension URL stays private.
+        async replace(request, resource) {
+          const match = /^data:([a-z0-9.+/-]+);base64,([A-Za-z0-9+/=]*)$/i.exec(
+            resource,
+          );
+          if (!match) throw Error("resource");
+          const { ChannelWrapper, atob } = Cu.getGlobalForObject(extension);
+          const wrapper = ChannelWrapper.getRegisteredChannel(
+            request,
+            extension.policy,
+            context.xulBrowser.frameLoader.remoteTab,
+          );
+          if (!wrapper?.canModify) throw Error("channel");
+          const kind = Ci.nsIContentPolicy;
+          const info = wrapper.loadInfo;
+          if (
+            ![
+              kind.TYPE_SCRIPT,
+              kind.TYPE_XMLHTTPREQUEST,
+              kind.TYPE_FETCH,
+            ].includes(info.externalContentPolicyType) ||
+            [
+              kind.TYPE_INTERNAL_SERVICE_WORKER,
+              kind.TYPE_INTERNAL_WORKER_IMPORT_SCRIPTS,
+              kind.TYPE_INTERNAL_WORKER_STATIC_MODULE,
+            ].includes(info.internalContentPolicyType)
+          )
+            throw Error("type");
+          const channel = wrapper.channel.QueryInterface(
+            Ci.nsIHttpChannelInternal,
+          );
+          const response = Cc[
+            "@mozilla.org/network/replaced-http-response;1"
+          ].createInstance(Ci.nsIReplacedHttpResponse);
+          response.responseStatus = 200;
+          response.responseStatusText = "OK";
+          response.responseBody = atob(match[2]);
+          const header = (name, value) =>
+            response.setResponseHeader(name, value, false);
+          header("Content-Type", match[1]);
+          header("Cache-Control", "no-store");
+          const origin = wrapper.getRequestHeader("Origin");
+          if (origin) {
+            header("Access-Control-Allow-Origin", origin);
+            header("Access-Control-Allow-Credentials", "true");
+          }
+          channel.setResponseOverride(response);
+          return true;
+        },
         async read(base) {
           const env = Services.env;
           let path;
