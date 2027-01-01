@@ -85,14 +85,18 @@ function formPacket(control) {
   };
 }
 
-function sendForm(event) {
+function sendForm(event, body = new Uint8Array()) {
   const bytes = encode.encode(JSON.stringify(event));
   if (bytes.length > 32768) return;
-  const packet = new DataView(new ArrayBuffer(8 + bytes.length));
+  const packet = new DataView(new ArrayBuffer(8 + bytes.length + body.length));
   packet.setUint32(0, 0x4d4c4631);
   packet.setUint32(4, bytes.length, true);
-  new Uint8Array(packet.buffer, 8).set(bytes);
+  const out = new Uint8Array(packet.buffer, 8);
+  out.set(bytes);
+  out.set(body, bytes.length);
   transmit(packet.buffer);
+  // The socket has copied the packet.
+  if (body.length) out.fill(0);
 }
 
 // A report is an untrusted hint. Copy only recognized metadata, and derive
@@ -112,6 +116,31 @@ function cleanForms(report) {
     });
   }
   return { forms, revision: report.revision, overflow: report.overflow };
+}
+
+// The child describes the submitted login but never names its document. Only
+// a username with one password can become a question.
+function cleanOffer(data, document) {
+  const source = data?.source;
+  const password = { SignIn: "CurrentPassword", NewAccount: "NewPassword", Change: "NewPassword" };
+  const roles = ["Username", password[source?.purpose]];
+  if (!formId(data?.id) || !formId(source?.revision) || !formId(source.id) ||
+      !formFields(source.fields) || source.fields.length !== 2 ||
+      !roles.every(role => source.fields.some(f => f.role === role)) ||
+      !(data.remaining > 0 && data.remaining <= 120000)) return null;
+  const { revision, id, purpose } = source;
+  const fields = source.fields.map(({ id, role, min, max, patterned }) =>
+    ({ id, role, min, max, patterned }));
+  return { id: data.id, roles, remaining: data.remaining,
+    source: { document, revision, id, purpose, fields } };
+}
+
+function validLogin({ lengths, bytes }, roles) {
+  return ArrayBuffer.isView(bytes) && bytes.BYTES_PER_ELEMENT === 1 &&
+    Array.isArray(lengths) && lengths.length === 2 &&
+    lengths.every(([role, size], i) =>
+      role === roles[i] && Number.isInteger(size) && size > 0 && size <= 4096) &&
+    lengths[0][1] + lengths[1][1] === bytes.length;
 }
 
 function sameMetadata(actual, expected) {
@@ -147,7 +176,7 @@ function formOrigin(source) {
 }
 
 function makeForms(eligible, loading = () => false) {
-  let page, choice, pending, epoch = 0, last = 0, focused = false, inspected = false;
+  let page, choice, pending, offer, offers = 0, epoch = 0, last = 0, focused = false, inspected = false;
   function current(owner) {
     try {
       return !!owner && owner === page && focused && !inspected &&
@@ -158,7 +187,22 @@ function makeForms(eligible, loading = () => false) {
     }
   }
 
+  // The typed login itself stays in the child until Take. Forgetting an
+  // offer must clear it there too, also when its question was never shown.
+  function forget() {
+    const old = offer;
+    offer = null;
+    if (!old) return;
+    clearTimeout(old.timer);
+    try {
+      old.owner.actor.sendAsyncMessage("FormForget", { epoch: old.owner.epoch, id: old.id });
+    } catch {
+      // The actor and its login are already gone.
+    }
+  }
+
   function stop() {
+    forget();
     const old = page;
     pending = page = choice = null;
     try {
@@ -168,9 +212,63 @@ function makeForms(eligible, loading = () => false) {
     }
   }
 
-  listenToForms(browser, (source, data) => {
-    if (!current(page) || page.source !== source || page.epoch !== data?.epoch) return;
+  function propose(data) {
+    forget();
+    const owner = page;
+    const found = owner.submits && cleanOffer(data, owner.document);
+    if (!found) {
+      // Nobody can ask for this login, so it should not wait for its expiry.
+      owner.actor.sendAsyncMessage("FormForget", { epoch: owner.epoch, id: data.id });
+      return;
+    }
+    const ticket = ++offers;
+    const held = offer = {
+      ...found, ticket, owner, expires: ChromeUtils.now() + found.remaining,
+    };
+    held.timer = setTimeout(() => {
+      if (offer !== held) return;
+      forget();
+      if (held.taken) refuse(ticket);
+    }, found.remaining);
+    sendForm({ Submitted: { ticket, source: found.source } });
+  }
+
+  // Each ticket releases at most one login, and only to the exact document
+  // that the owner was asked about.
+  function take({ ticket }) {
+    if (!page?.submits) return refuse(ticket, "Unsupported");
+    if (offer?.ticket !== ticket || offer.taken) return refuse(ticket);
+    const { owner, id, roles, expires } = offer;
+    if (!current(owner) || ChromeUtils.now() >= expires) {
+      forget();
+      return refuse(ticket);
+    }
+    offer.taken = true;
     try {
+      owner.actor.sendAsyncMessage("FormTake", { epoch: owner.epoch, id, ticket, roles });
+    } catch {
+      forget();
+      refuse(ticket);
+    }
+  }
+
+  function release(data) {
+    const held = offer;
+    if (!held?.taken || held.ticket !== data.ticket) return;
+    offer = null;
+    clearTimeout(held.timer);
+    if (ChromeUtils.now() >= held.expires || !validLogin(data, held.roles))
+      return refuse(held.ticket);
+    const lengths = data.lengths.map(([role, size]) => [role, size]);
+    sendForm({ Values: { ticket: held.ticket, lengths } }, data.bytes);
+  }
+
+  listenToForms(browser, (source, data, name) => {
+    try {
+      if (!current(page) || page.source !== source || page.epoch !== data?.epoch) return;
+      if (name === "FormOffer") return propose(data);
+      if (name === "FormLogin") return release(data);
+      if (!page.forms) return;
       const report = cleanForms(data.report);
       if (!report || report.revision <= (page.report?.revision ?? 0)) return;
       page.report = report;
@@ -178,12 +276,14 @@ function makeForms(eligible, loading = () => false) {
       sendForm({ Forms: { document: page.document, ...report } });
     } catch {
       stop();
+    } finally {
+      if (name === "FormLogin") data?.bytes?.fill?.(0);
     }
   });
 
-  function watch({ forms, generation }) {
+  function watch({ forms, submits, generation }) {
     stop();
-    if (!forms) return;
+    if (!forms && !submits) return;
     try {
       const source = browser.browsingContext.currentWindowGlobal;
       const origin = formOrigin(source);
@@ -191,19 +291,21 @@ function makeForms(eligible, loading = () => false) {
         // The title and even autofocus can arrive before STATE_STOP. Only
         // observation may wait, and only for this already committed document.
         if (loading()) {
-          pending = { source, generation };
+          pending = { source, forms, submits, generation };
           return;
         }
         const top = source.innerWindowId;
         const document = { generation, top, frame: top, frame_id: 0, top_origin: origin, origin };
         const actor = source.getActor("Mellow");
-        page = { document, source, actor, epoch: ++epoch };
-        actor.sendAsyncMessage("FormWatch", { document, epoch });
+        page = { document, source, actor, forms, submits, epoch: ++epoch };
+        actor.sendAsyncMessage("FormWatch", { document, epoch, forms, submits });
       }
     } catch {
       stop();
     }
-    sendForm({ Capabilities: { fill: !!page, capture: false, submits: false, frames: false } });
+    sendForm({ Capabilities: {
+      fill: !!page && forms, capture: false, submits: !!page && submits, frames: false,
+    } });
   }
 
   function refuse(ticket, reason = "Stale") {
@@ -258,12 +360,16 @@ function makeForms(eligible, loading = () => false) {
 
   return {
     stop,
+    // A sign-in often ends with a pushState in the same document. Observation
+    // and its question may outlive that, a chosen fill target may not.
+    moved(sameDocument) {
+      if (!sameDocument || !page?.submits || page.forms) stop();
+    },
     settled() {
       if (!pending) return;
-      const { source, generation } = pending;
+      const { source, ...request } = pending;
       pending = null;
-      if (source === browser.browsingContext.currentWindowGlobal)
-        watch({ forms: true, generation });
+      if (source === browser.browsingContext.currentWindowGlobal) watch(request);
     },
     focus(active) {
       focused = active;
@@ -277,7 +383,9 @@ function makeForms(eligible, loading = () => false) {
       if (header.Watch) return watch(header.Watch);
       if (header.Prepare) return prepare(header.Prepare);
       if (header.Fill) return fill(header.Fill, bytes);
+      if (header.Take) return take(header.Take);
       if (header.Drop) {
+        if (offer?.ticket === header.Drop.ticket) forget();
         if (choice?.ticket === header.Drop.ticket) {
           choice = null;
           if (current(page)) page.actor.sendAsyncMessage("FormDrop", { epoch, ...header.Drop });

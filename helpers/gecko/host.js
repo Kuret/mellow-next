@@ -95,6 +95,8 @@ function transmit(header, pixels) {
     header = routed.buffer;
   }
   socket.send(header);
+  // This routed copy may hold a private value, and the socket has its own.
+  if (attached) new Uint8Array(header).fill(0);
   if (pixels) socket.send(pixels);
 }
 
@@ -400,7 +402,7 @@ function startView(blocker, owners) {
         current
       );
       // Cancel the old document's input before awaiting the channel check.
-      view.forms?.stop();
+      view.forms?.moved(sameDocument && !(flags & wp.LOCATION_CHANGE_ERROR_PAGE));
       if (!sameDocument || flags & wp.LOCATION_CHANGE_ERROR_PAGE)
         input.cancel();
       if (!web(uri?.spec)) return;

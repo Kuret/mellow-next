@@ -84,22 +84,30 @@ test("a policy or startup queue cannot retain a fill body", () => {
   deferred.privateForms((_, bytes) => assert.equal(bytes, null));
 });
 
-function childFixture() {
+function childFixture(request = { forms: true, submits: false }) {
   let now = 100;
+  const shared = { dropped: [], login: null };
   const calls = [];
   const Actor = vm.runInNewContext(
     source("MellowChild.sys.mjs").replaceAll("export ", "") + "\nMellowChild",
     {
       JSWindowActorChild: class {},
       ChromeUtils: { now: () => now },
-      TextDecoder,
+      TextDecoder, TextEncoder,
       createFormScanner: () => ({
-        watch() {}, stop() {}, prepare: () => true,
+        watch() {}, stop() { shared.offer = null; }, prepare: () => true,
         fill(_, values, guard) {
           if (!guard()) return "Refused";
           calls.push(values.Username.length);
           return guard() ? "Filled" : "Partial";
         },
+        watchSubmits(offer, guard) { Object.assign(shared, { offer, guard }); },
+        take(id, guard) {
+          const login = shared.login;
+          shared.login = null;
+          return id === 7 && guard() === true ? login : null;
+        },
+        drop(id) { shared.dropped.push(id); },
       }),
     },
   );
@@ -113,10 +121,10 @@ function childFixture() {
   actor.browsingContext = { parent: null, docShell: { isNavigating: false } };
   actor.manager = { isCurrentGlobal: true, innerWindowId: doc.top };
   const send = (name, data) => actor.receiveMessage({ name, data: { epoch: 1, ...data } });
-  send("FormWatch", { document: doc });
+  send("FormWatch", { document: doc, ...request });
   const put = (bytes = new TextEncoder().encode("test")) =>
     send("FormFill", { ...fill.Fill, bytes });
-  return { actor, calls, send, put, expire() { now += 60000; } };
+  return { actor, calls, send, put, shared, expire() { now += 60000; } };
 }
 
 test("only the prepared child can consume a fill, once", () => {
@@ -176,7 +184,7 @@ test("the parent ignores old managers, subframes and forged actor replies", () =
   const host = {};
   const root = { embedderElement: host };
   root.top = root;
-  listenToForms(host, (_, report) => events.push(report));
+  listenToForms(host, (_, report, name) => events.push([name, report]));
   actor.manager = { isCurrentGlobal: true };
   actor.browsingContext = root;
   const report = { name: "FormReport", data: 1 };
@@ -189,14 +197,16 @@ test("the parent ignores old managers, subframes and forged actor replies", () =
   actor.receiveMessage(report);
   actor.manager.isCurrentGlobal = false;
   actor.receiveMessage(report);
-  assert.deepEqual(events, [1]);
+  actor.manager.isCurrentGlobal = true;
+  for (const name of ["FormOffer", "FormLogin"]) actor.receiveMessage({ name, data: 1 });
+  assert.deepEqual(events, [["FormReport", 1], ["FormOffer", 1], ["FormLogin", 1]]);
 });
 
 function parentFixture() {
-  let receiver, now = 0, release;
-  const events = [], messages = [];
+  let receiver, now = 0, release, timer;
+  const events = [], messages = [], sent = [], bodies = [], packets = [];
   const actor = {
-    sendAsyncMessage(name) { messages.push(name); },
+    sendAsyncMessage(name, data) { messages.push(name); sent.push(structuredClone(data)); },
     sendQuery(name) {
       messages.push(name);
       return new Promise(resolve => { release = resolve; });
@@ -215,12 +225,19 @@ function parentFixture() {
     browser, URL, web: () => true, encode: new TextEncoder(),
     listenToForms(_, listener) { receiver = listener; },
     ChromeUtils: { now: () => now },
+    setTimeout(call, delay) { return (timer = { call, delay }); },
+    clearTimeout(old) { if (timer === old) timer = null; },
     Ci: { nsIWebProgressListener: { STATE_IS_SECURE: 1, STATE_CERT_USER_OVERRIDDEN: 2 } },
     transmit(bytes) {
-      const buffer = Buffer.from(bytes);
+      packets.push(new Uint8Array(bytes));
+      const buffer = Buffer.from(bytes.slice(0));
       assert.equal(buffer.toString("ascii", 0, 4), "MLF1");
-      assert.equal(buffer.readUInt32LE(4), buffer.length - 8);
-      events.push(JSON.parse(buffer.subarray(8)));
+      const end = 8 + buffer.readUInt32LE(4);
+      const event = JSON.parse(buffer.subarray(8, end));
+      const size = event.Values?.lengths.reduce((sum, [, n]) => sum + n, 0) ?? 0;
+      assert.equal(buffer.length, end + size);
+      if (size) bodies.push(buffer.toString("utf8", end));
+      events.push(event);
     },
   });
   const report = (epoch = 1, source = page) => receiver(source, {
@@ -229,9 +246,11 @@ function parentFixture() {
       id: target.id, purpose: target.purpose, focused: field.id,
       fields: [{ ...field, value: "ignored" }], title: "ignored",
     }] },
-  });
+  }, "FormReport");
   forms.focus(true);
-  return { forms, browser, page, events, messages, report,
+  const child = (name, data, epoch = 1, source = page) => receiver(source, { epoch, ...data }, name);
+  return { forms, browser, page, events, messages, report, sent, bodies, packets, child,
+    advance(ms) { now += ms; }, timer: () => timer,
     release: value => release(value), expire() { now = 60000; } };
 }
 
@@ -331,6 +350,224 @@ test("a trusted blur interrupts an in-progress write even if focus immediately r
   };
   assert.equal(put(), "Partial");
   assert.equal(put(), "Refused");
+});
+
+const password = { ...field, id: 4, role: "CurrentPassword" };
+const submits = { Watch: { generation: 1, forms: false, submits: true } };
+const login = { revision: 1, id: 3, purpose: "SignIn", fields: [field, password] };
+const proposal = { id: 7, source: login, remaining: 120000 };
+const userCanary = "typed-user-canary", secretCanary = "typed-sécret-canary";
+
+function typedLogin() {
+  const parts = [userCanary, secretCanary].map(text => new TextEncoder().encode(text));
+  return {
+    lengths: [["Username", parts[0].length], ["CurrentPassword", parts[1].length]],
+    bytes: Uint8Array.from(Buffer.concat(parts)),
+  };
+}
+
+function offered() {
+  const fixture = parentFixture();
+  fixture.forms.receive(submits);
+  fixture.child("FormOffer", proposal);
+  return fixture;
+}
+
+test("nothing observes submissions unless they were asked for", () => {
+  const { shared } = childFixture();
+  assert.equal(shared.offer, undefined);
+  const fixture = parentFixture();
+  fixture.forms.receive(watch);
+  assert.deepEqual(fixture.sent[0], { document: doc, epoch: 1, forms: true, submits: false });
+  fixture.child("FormOffer", proposal);
+  assert.equal(fixture.events.length, 1);
+  fixture.forms.receive({ Take: { ticket: 1 } });
+  assert.deepEqual(fixture.events.at(-1), { Refused: { ticket: 1, reason: "Unsupported" } });
+  assert.ok(!fixture.messages.includes("FormTake"));
+});
+
+test("a submitted login reaches the shell once, only after Take", () => {
+  const { forms, child, events, sent, bodies, packets, messages } = offered();
+  assert.deepEqual(events, [
+    { Capabilities: { fill: false, capture: false, submits: true, frames: false } },
+    { Submitted: { ticket: 1, source: { ...login, document: doc } } },
+  ]);
+  // A login that arrives without consent goes nowhere.
+  const early = typedLogin();
+  child("FormLogin", { ticket: 1, ...early });
+  assert.ok(early.bytes.every(b => b === 0));
+  assert.equal(events.length, 2);
+
+  forms.receive({ Take: { ticket: 1 } });
+  forms.receive({ Take: { ticket: 1 } });
+  assert.deepEqual(events.pop(), { Refused: { ticket: 1, reason: "Stale" } });
+  assert.equal(messages.filter(name => name === "FormTake").length, 1);
+  assert.deepEqual(sent.at(-1),
+    { epoch: 1, id: 7, ticket: 1, roles: ["Username", "CurrentPassword"] });
+  const reply = typedLogin(), lengths = structuredClone(reply.lengths);
+  child("FormLogin", { ticket: 1, ...reply });
+  assert.deepEqual(events.at(-1), { Values: { ticket: 1, lengths } });
+  assert.deepEqual(bodies, [userCanary + secretCanary]);
+  assert.ok(!JSON.stringify(events).includes("canary"));
+  assert.ok(reply.bytes.every(b => b === 0) && packets.at(-1).subarray(8).every(b => b === 0));
+  child("FormLogin", { ticket: 1, ...typedLogin() });
+  forms.receive({ Take: { ticket: 1 } });
+  assert.equal(bodies.length, 1);
+});
+
+test("a new offer replaces the previous one and never reuses its ticket", () => {
+  const { forms, child, events, sent, messages } = offered();
+  child("FormOffer", { ...proposal, id: 8 });
+  assert.equal(events.at(-1).Submitted.ticket, 2);
+  assert.deepEqual(sent.at(-1), { epoch: 1, id: 7 });
+  assert.equal(messages.at(-1), "FormForget");
+  forms.receive({ Take: { ticket: 1 } });
+  assert.deepEqual(events.at(-1), { Refused: { ticket: 1, reason: "Stale" } });
+  forms.receive({ ...submits });
+  child("FormOffer", proposal, 2);
+  assert.equal(events.at(-1).Submitted.ticket, 3);
+});
+
+test("navigation, focus loss, expiry and dismissal discard a typed login", () => {
+  const changes = [
+    ({ forms }) => forms.stop(),
+    ({ forms }) => forms.moved(false),
+    ({ forms }) => forms.inspect(),
+    ({ forms }) => { forms.focus(false); forms.focus(true); },
+    ({ forms }) => forms.receive(submits),
+    ({ forms }) => forms.receive({ Watch: { ...submits.Watch, submits: false } }),
+    ({ forms }) => forms.receive({ Drop: { ticket: 1 } }),
+    ({ advance }) => advance(120000),
+    ({ timer }) => timer().call(),
+  ];
+  for (const taken of [false, true]) for (const change of changes) {
+    const fixture = offered();
+    if (taken) fixture.forms.receive({ Take: { ticket: 1 } });
+    change(fixture);
+    if (!taken) fixture.forms.receive({ Take: { ticket: 1 } });
+    const late = typedLogin();
+    fixture.child("FormLogin", { ticket: 1, ...late });
+    assert.ok(late.bytes.every(b => b === 0));
+    assert.ok(!fixture.events.some(event => event.Values), String(change));
+    assert.ok(fixture.messages.includes("FormStop") || fixture.messages.includes("FormForget") ||
+      taken, String(change));
+  }
+  for (const change of [
+    ({ browser, page }) => { browser.browsingContext.currentWindowGlobal = { ...page }; },
+    ({ browser }) => { browser.securityUI.state |= 2; },
+    ({ browser }) => { browser.loading = true; },
+  ]) {
+    const fixture = offered();
+    change(fixture);
+    fixture.forms.receive({ Take: { ticket: 1 } });
+    assert.ok(!fixture.messages.includes("FormTake"));
+    assert.deepEqual(fixture.events.at(-1), { Refused: { ticket: 1, reason: "Stale" } });
+  }
+  assert.equal(offered().timer().delay, 120000);
+});
+
+test("an offer survives an address change in the same document only", () => {
+  const { forms, messages } = offered();
+  forms.moved(true);
+  forms.receive({ Take: { ticket: 1 } });
+  assert.equal(messages.at(-1), "FormTake");
+  // A chosen fill target is still revoked, as before.
+  const fill = parentFixture();
+  fill.forms.receive(watch);
+  fill.forms.moved(true);
+  assert.equal(fill.messages.at(-1), "FormStop");
+});
+
+test("malformed offers and logins are not passed on", () => {
+  for (const change of [
+    { id: 0 }, { remaining: 0 }, { remaining: 120001 }, { remaining: null }, { source: null },
+    { source: { ...login, purpose: "Username" } }, { source: { ...login, purpose: "NewAccount" } },
+    { source: { ...login, fields: [field] } }, { source: { ...login, fields: [field, field] } },
+    { source: { ...login, fields: [field, password, { ...field, id: 9 }] } },
+    { source: { ...login, fields: [field, { ...password, role: "Code" }] } },
+  ]) {
+    const fixture = parentFixture();
+    fixture.forms.receive(submits);
+    fixture.child("FormOffer", { ...proposal, ...change });
+    assert.equal(fixture.events.length, 1, JSON.stringify(change));
+    assert.equal(fixture.messages.at(-1), "FormForget");
+  }
+  const extra = parentFixture();
+  extra.forms.receive(submits);
+  extra.child("FormOffer", { ...proposal, source: {
+    ...login, document: { origin: "https://other.test" }, password: "canary",
+    fields: [{ ...field, value: "canary" }, password],
+  } });
+  assert.deepEqual(extra.events[1].Submitted.source, { ...login, document: doc });
+  for (const change of [
+    {}, { lengths: [["Username", 1], ["CurrentPassword", 1]] },
+    { lengths: [["Username", 0], ["CurrentPassword", 37]] },
+    { lengths: [["Username", 17], ["NewPassword", 20]] }, { bytes: undefined },
+  ]) {
+    const fixture = offered();
+    fixture.forms.receive({ Take: { ticket: 1 } });
+    fixture.child("FormLogin",
+      Object.keys(change).length ? { ticket: 1, ...typedLogin(), ...change } : { ticket: 1 });
+    assert.deepEqual(fixture.events.at(-1), { Refused: { ticket: 1, reason: "Stale" } });
+  }
+});
+
+test("the child announces metadata and releases the login to one parent request", () => {
+  const { actor, shared, send } = childFixture({ forms: false, submits: true });
+  const messages = [], sent = [];
+  actor.sendAsyncMessage = (name, data) => {
+    messages.push([name, structuredClone(data)]);
+    sent.push(data);
+  };
+  shared.login = { username: userCanary, password: secretCanary };
+  shared.offer(proposal);
+  assert.deepEqual(messages, [["FormOffer", { epoch: 1, ...proposal }]]);
+  const request = { id: 7, ticket: 1, roles: ["Username", "CurrentPassword"] };
+  send("FormTake", { ...request, epoch: 2 });
+  assert.equal(messages.length, 1);
+  send("FormTake", request);
+  const reply = typedLogin();
+  assert.deepEqual(messages[1], ["FormLogin", { epoch: 1, ticket: 1, ...reply }]);
+  assert.ok(sent[1].bytes.every(b => b === 0));
+  send("FormTake", request);
+  assert.deepEqual(messages[2], ["FormLogin", { epoch: 1, ticket: 1 }]);
+  send("FormForget", { id: 7 });
+  assert.deepEqual(shared.dropped, [7]);
+  send("FormStop");
+  assert.equal(shared.offer, null);
+});
+
+test("a replaced or moved document cannot offer or release a login", () => {
+  for (const change of [
+    ({ actor }) => { actor.manager.isCurrentGlobal = false; },
+    ({ actor }) => { actor.manager.innerWindowId++; },
+    ({ actor }) => { actor.browsingContext.parent = {}; },
+    ({ actor }) => { actor.contentWindow.isSecureContext = false; },
+    ({ actor }) => { actor.browsingContext.docShell.isNavigating = true; },
+    ({ actor }) => actor.handleEvent({ type: "pagehide", isTrusted: true }),
+  ]) {
+    const fixture = childFixture({ forms: false, submits: true });
+    const { actor, shared, send } = fixture, { offer } = shared, messages = [];
+    actor.sendAsyncMessage = (name, data) => messages.push(data);
+    shared.login = { username: userCanary, password: secretCanary };
+    change(fixture);
+    assert.equal(shared.guard(), false);
+    offer(proposal);
+    assert.deepEqual(messages, []);
+    send("FormTake", { id: 7, ticket: 1, roles: ["Username", "CurrentPassword"] });
+    assert.ok(messages.every(data => !data.bytes));
+  }
+});
+
+test("only a same-document navigation keeps the submission watch", () => {
+  for (const [request, sameDocument, kept] of [
+    [{ forms: false, submits: true }, true, true], [{ forms: false, submits: true }, false, false],
+    [{ forms: true, submits: false }, true, false], [{ forms: true, submits: true }, true, false],
+  ]) {
+    const { actor } = childFixture(request);
+    actor.formOwner.cancel({ destination: { sameDocument } });
+    assert.equal(!!actor.formOwner, kept);
+  }
 });
 
 function control(attrs = {}, localName = "input") {

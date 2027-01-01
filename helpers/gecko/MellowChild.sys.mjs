@@ -297,15 +297,19 @@ export class MellowChild extends JSWindowActorChild {
         const owner = this.formOwner = {
           epoch: data.epoch, document: data.document, doc: this.document,
           navigation: this.contentWindow.navigation,
-          cancel: () => this.stopForms(),
+          // A sign-in can change the address without leaving the document.
+          cancel: event => {
+            if (data.forms || event.destination?.sameDocument !== true) this.stopForms();
+          },
         };
         if (!this.currentForm(owner)) return false;
         this.scanner ??= createFormScanner(this.contentWindow, owner.doc);
         owner.navigation?.addEventListener("navigate", owner.cancel, true);
-        this.scanner.watch(report => {
+        if (data.forms) this.scanner.watch(report => {
           if (this.currentForm(owner))
             this.sendAsyncMessage("FormReport", { epoch: owner.epoch, report });
         });
+        if (data.submits) this.watchSubmits(owner);
         return true;
       }
       const owner = this.formOwner;
@@ -315,6 +319,8 @@ export class MellowChild extends JSWindowActorChild {
         if (this.choice?.ticket === data.ticket) this.choice = null;
         return;
       }
+      if (name === "FormForget") return this.scanner.drop(data.id);
+      if (name === "FormTake") return this.takeLogin(owner, data);
       if (name === "FormPrepare") {
         this.choice = null;
         if (!this.currentForm(owner) || !owner.doc.hasFocus() ||
@@ -356,6 +362,39 @@ export class MellowChild extends JSWindowActorChild {
       return name === "FormFill" ? "Refused" : false;
     } finally {
       bytes?.fill(0);
+    }
+  }
+
+  // The scanner keeps one submitted login for at most two minutes. Announce
+  // it without values, and never carry it into another document.
+  watchSubmits(owner) {
+    owner.allows = () => this.currentForm(owner) === true;
+    this.scanner.watchSubmits(({ id, source, remaining }) => {
+      if (!owner.allows()) return this.scanner.drop(id);
+      this.sendAsyncMessage("FormOffer", { epoch: owner.epoch, id, source, remaining });
+    }, owner.allows);
+  }
+
+  // Only the parent sends this, after the owner confirmed the save.
+  takeLogin(owner, { id, ticket, roles }) {
+    const reply = { epoch: owner.epoch, ticket };
+    const login = owner.allows && this.scanner.take(id, owner.allows);
+    if (login) {
+      const encoder = new TextEncoder();
+      const name = encoder.encode(login.username);
+      const password = encoder.encode(login.password);
+      reply.lengths = [[roles[0], name.length], [roles[1], password.length]];
+      reply.bytes = new Uint8Array(name.length + password.length);
+      reply.bytes.set(name);
+      reply.bytes.set(password, name.length);
+      name.fill(0);
+      password.fill(0);
+    }
+    // Unlike a query reply, this copies the bytes before it returns.
+    try {
+      this.sendAsyncMessage("FormLogin", reply);
+    } finally {
+      reply.bytes?.fill(0);
     }
   }
 
