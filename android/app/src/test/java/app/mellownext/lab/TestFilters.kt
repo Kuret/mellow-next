@@ -14,6 +14,8 @@ internal open class TestFilters(
     var all = true
     var spaceOn: Boolean? = null
     val sites = linkedMapOf<Pair<String, Boolean>, Boolean>()
+    /** The entries that an isolated or protected Space made itself. */
+    val own = mutableSetOf<Pair<String, Boolean>>()
     var rules = ""
     var trusted = false
     var cookies = false
@@ -82,7 +84,7 @@ internal open class TestFilters(
             all,
             spaceOn,
             lists,
-            sites.map { (key, on) -> FilterSite(key.first, key.second, on, false) },
+            sites.map { (key, on) -> FilterSite(key.first, key.second, on, key in own) },
             rules,
             trusted,
             cookies,

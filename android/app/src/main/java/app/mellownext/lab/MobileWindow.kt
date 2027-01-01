@@ -232,6 +232,7 @@ private fun WindowContent(state: BrowserState, actions: MobileActions, modifier:
             key(sheet) {
                 val entry = sheet.card in entryCards
                 val find = sheet.card == Card.Find
+                val roomy = entry || sheet.card == Card.Rules
                 val shape = RoundedCornerShape(if (find) 17.dp else 22.dp)
                 if (!find) Backdrop(if (state.revealing) .20f else .31f) { state.dismiss() }
                 val position =
@@ -245,7 +246,7 @@ private fun WindowContent(state: BrowserState, actions: MobileActions, modifier:
                     Modifier.align(position)
                         .padding(horizontal = 10.dp, vertical = 10.dp)
                         .padding(top = gap)
-                        .widthIn(max = if (entry) 570.dp else 398.dp)
+                        .widthIn(max = if (roomy) 570.dp else 398.dp)
                         .fillMaxWidth()
                         .heightIn(max = if (entry) maxHeight * .82f else maxHeight * .92f)
                         .border(1.dp, p.edge, shape),

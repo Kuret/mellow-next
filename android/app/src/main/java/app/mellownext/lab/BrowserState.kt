@@ -50,6 +50,15 @@ internal enum class Card {
     ConfirmMove,
     Unfinished,
     Shield,
+    Blocked,
+    Blocking,
+    BlockingGroup,
+    BlockingList,
+    BlockingSites,
+    AddList,
+    Rules,
+    SpaceBlocking,
+    CookieLists,
     Info,
     Close,
     RemoveSpace,
@@ -619,6 +628,15 @@ internal class BrowserState(
             if (page == null || !page.alive) return@queue
             if (renewed) page.refresh()
             else message = "Your choice is saved. Reload the page to use it."
+        }
+    }
+
+    /** The owner asked, so a metered connection and the usual interval don't matter. */
+    fun updateLists() {
+        val open = (filters.value as? FilterState.Open)?.filters ?: return
+        queue {
+            withContext(io) { open.update(force = true) }
+            filterChanges++
         }
     }
 

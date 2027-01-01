@@ -164,6 +164,9 @@ internal fun EditReviewOptions(state: BrowserState, list: Boolean = false) {
 }
 
 @Composable
+internal fun MenuDivider() = Divider()
+
+@Composable
 private fun Divider() {
     HorizontalDivider(
         Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
@@ -215,6 +218,15 @@ private fun BrowserState.title(sheet: Sheet): String =
         Card.LinkedComparison -> "Compare with linked input"
         Card.GlobalEngine -> "Default engine"
         Card.Shield -> "Page protections"
+        Card.Blocked -> "${count(current?.filter?.blocking?.blocked ?: 0)} blocked on this page"
+        Card.Blocking -> if (separate) "Only in this Space" else "Lists and rules"
+        Card.BlockingGroup -> groupName(sheet.id) ?: "Lists"
+        Card.BlockingList -> "List"
+        Card.BlockingSites -> "Sites where blocking is off"
+        Card.AddList -> "Add a list"
+        Card.Rules -> if (separate) "My rules in this Space" else "My rules"
+        Card.SpaceBlocking -> "Blocking in " + side.spaceName
+        Card.CookieLists -> "Hide cookie notices?"
         Card.Hide -> if (separate) "Lock this Space?" else "Hide this session?"
         Card.Clear -> "Clear history?"
         Card.ClearSites -> "Clear site data?"
@@ -543,6 +555,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     ) {
                         state.show(Card.SpaceEngine, side.spaceId)
                     }
+                    SpaceBlockingLink(state)
                     val space = side.spaces.firstOrNull { it.id == side.spaceId }
                     if (space?.empty == true && space.id != side.spaces.first().id) {
                         Option(R.drawable.ic_trash_2, "Remove Space", danger = true) {
@@ -716,7 +729,16 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                             state.applyEngine(request)
                         }
                     }
-                Card.Shield -> Protections(state, actions)
+                Card.Shield -> Protections(state)
+                Card.Blocked -> BlockedRequests(state)
+                Card.Blocking -> Blocking(state)
+                Card.BlockingGroup -> BlockingGroup(state, id)
+                Card.BlockingList -> BlockingList(state, id)
+                Card.BlockingSites -> BlockingSites(state)
+                Card.AddList -> AddList(state)
+                Card.Rules -> RulesEditor(state)
+                Card.SpaceBlocking -> SpaceBlocking(state)
+                Card.CookieLists -> CookieLists(state)
                 Card.Close -> {
                     val folder = item?.folder == true
                     Note(
@@ -846,7 +868,7 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                         "Android uses GeckoView and Android System WebView. The browser keeps their sign-ins separate."
                     )
                     Note(
-                        "Chromium uses EasyList and EasyPrivacy (CC BY-SA 3.0) and the AdAway host list (CC BY 3.0). Icons by Lucide and Feather."
+                        "The blocker comes with the uBlock filters (GPL-3.0), EasyList and EasyPrivacy (GPL-3.0 or later, or CC BY-SA 3.0 or later), AdGuard Dutch (GPL-3.0) and uBlock Origin’s scriptlets (GPL-3.0). Other lists are downloaded when you turn them on. Icons by Lucide and Feather."
                     )
                     Option(R.drawable.ic_book_open, "Icon license") {
                         state.open("https://lucide.dev/license")
@@ -854,8 +876,14 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                     Option(R.drawable.ic_book_open, "EasyList and EasyPrivacy") {
                         state.open("https://easylist.to/")
                     }
-                    Option(R.drawable.ic_book_open, "AdAway sources") {
-                        state.open("https://github.com/AdAway/adaway.github.io")
+                    Option(R.drawable.ic_book_open, "uBlock filters") {
+                        state.open("https://github.com/uBlockOrigin/uAssets")
+                    }
+                    Option(R.drawable.ic_book_open, "uBlock Origin") {
+                        state.open("https://github.com/gorhill/uBlock")
+                    }
+                    Option(R.drawable.ic_book_open, "AdGuard Dutch") {
+                        state.open("https://github.com/AdguardTeam/AdguardFilters")
                     }
                     if (!state.separate)
                         Option(R.drawable.ic_flask_conical, "Open engine lab") {
@@ -908,6 +936,7 @@ private fun Settings(state: BrowserState, actions: MobileActions) {
     FasterGecko()
     Divider()
     Option(R.drawable.ic_shield, "Page protections") { state.show(Card.Shield) }
+    BlockingLink(state)
     Option(R.drawable.ic_history, "Remember visits", status(prefs.rememberHistory)) {
         state.preferences { it.copy(rememberHistory = !it.rememberHistory) }
     }
@@ -1200,7 +1229,7 @@ private fun FormPermission(state: BrowserState, page: MobileTab) {
 }
 
 @Composable
-private fun Protections(state: BrowserState, actions: MobileActions) {
+private fun Protections(state: BrowserState) {
     val tab = state.current
     val origin = tab?.activeOrigin
     if (tab != null && origin != null) {
@@ -1235,75 +1264,24 @@ private fun Protections(state: BrowserState, actions: MobileActions) {
             }
         Divider()
     }
+    if (tab != null && tab.hasCommit) SiteBlocking(state, tab)
+    BlockingLink(state)
+    Divider()
     if (state.row != null)
         Option(R.drawable.ic_code_xml, "Tab engine") { state.show(Card.TabEngine) }
     TabSound(state, state.selected)
-    if (tab?.engine == Engine.Chromium)
-        Note(
-            "WebView filters only the first URL in a redirect chain. Some ads and trackers can get through."
-        )
     if (state.protectedSpace) {
-        Note("Android Autofill and extensions are off in this Space. Locking closes all pages.")
+        Note("Android Autofill is off in this Space. Locking closes all pages.")
         Note(
             if (tab?.engine == Engine.Chromium)
-                "Chromium keeps this Space’s site data after locking. Ad and tracker filtering is on. Service workers can’t access the network."
-            else
-                "GeckoView tabs share temporary site data in this Space and use tracking protection."
+                "Chromium keeps this Space’s site data after locking. Service workers can’t access the network."
+            else "GeckoView tabs share temporary site data in this Space."
         )
-        return
-    }
-    if (state.partition != null) {
+    } else if (state.partition != null) {
         Note(
-            "GeckoView uses private storage and tracking protection in this Space. Extensions and Android Autofill are off. Sign-ins last for this browser session."
+            "GeckoView uses private storage in this Space. Android Autofill is off. Sign-ins last for this browser session."
         )
         if (state.canUseChromium)
-            Note(
-                "Chromium keeps this Space’s site data in a separate WebView profile and filters requests with EasyList, EasyPrivacy and AdAway."
-            )
-        return
-    }
-    if (tab?.engine == Engine.Chromium) {
-        Note(
-            "Chromium uses EasyList, EasyPrivacy and AdAway. Switch to Gecko to use uBlock Origin."
-        )
-    } else {
-        val blocker = remember { actions.extension() }
-        if (blocker == null) {
-            Note("uBlock Origin controls are unavailable.")
-            return
-        }
-        var consent by remember { mutableStateOf(false) }
-        val addon = blocker.extension
-        if (blocker.running && blocker.ready)
-            Note("uBlock Origin ${addon?.metaData?.version.orEmpty()} is active.")
-        else Note("Gecko tracking protection is on.")
-        if (blocker.busy) Note("Checking extensions…")
-        else if (addon == null && blocker.inspected && !blocker.inspectionFailed) {
-            Option(R.drawable.ic_shield, "Install uBlock Origin") { consent = true }
-        } else if (addon != null) {
-            if (blocker.running && tab != null && blocker.canControl(tab)) {
-                Option(R.drawable.ic_shield, "Open uBlock Origin", blocker.badge(tab).orEmpty()) {
-                    state.dismiss()
-                    state.revealing = false
-                    if (state.current === tab) blocker.show(tab)
-                }
-                Option(R.drawable.ic_search, "uBlock Origin logger") {
-                    state.dismiss()
-                    if (state.current === tab) blocker.logger(tab)
-                }
-                Option(R.drawable.ic_settings, "uBlock Origin settings") {
-                    state.dismiss()
-                    if (state.current === tab) blocker.options(tab)
-                }
-            }
-            if (blocker.stopped)
-                Option(R.drawable.ic_refresh_cw, "Restart extensions") { blocker.restart() }
-            Option(R.drawable.ic_arrow_down_to_line, "Check for updates") { blocker.update() }
-            Option(R.drawable.ic_trash_2, "Remove uBlock Origin", danger = true) {
-                blocker.remove()
-            }
-        }
-        if (blocker.message.isNotBlank()) Note(blocker.message)
-        if (consent) BlockerConsent(blocker) { consent = false }
+            Note("Chromium keeps this Space’s site data in a separate WebView profile.")
     }
 }

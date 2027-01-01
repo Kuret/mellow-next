@@ -1003,7 +1003,7 @@ class MobileWindowTest {
                 assertTrue((current!!.driver as Surface).muted)
                 show(Card.Shield)
             }
-            compose.onNodeWithText("WebView filters only", substring = true).assertExists()
+            compose.onNodeWithText("checks only the first address", substring = true).assertExists()
             compose.onNodeWithText("Unmute tab").performClick()
             compose.runOnIdle {
                 assertFalse((current!!.driver as Surface).muted)
@@ -1040,7 +1040,7 @@ class MobileWindowTest {
             compose.onNodeWithText("Using $label\nRequested engine · WebKit").assertIsDisplayed()
             compose.runOnIdle { show(Card.Shield) }
             compose.onNodeWithText(label).assertIsDisplayed()
-            compose.onNodeWithText("WebView filters only", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("checks only the first address", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Tab engine").performClick()
             compose.onNodeWithText("Using $label\nRequested engine · WebKit").assertIsDisplayed()
             compose.runOnIdle {
