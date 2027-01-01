@@ -266,6 +266,7 @@ impl Pending {
 
 #[derive(Clone, Copy)]
 pub enum Backend {
+    Unfiltered,
     #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
     LadybirdBrowser,
     #[cfg(feature = "ladybird-guide")]
@@ -375,7 +376,7 @@ impl Backend {
             Self::LadybirdProfile { .. } => "Ladybird",
             #[cfg(feature = "ladybird-guide")]
             Self::LadybirdGuide => "Ladybird",
-            Self::Probe { .. } | Self::Chromium { .. } => "CEF",
+            Self::Unfiltered | Self::Probe { .. } | Self::Chromium { .. } => "CEF",
             Self::Gecko { .. } => "Gecko",
             #[cfg(target_os = "linux")]
             Self::WebKit { .. } => "WebKit",
@@ -451,6 +452,10 @@ impl Backend {
                 inspector,
                 gecko::Mode::Dedicated { native },
             ),
+            Self::Unfiltered => {
+                let mut child = command(binary, home, None, false, false);
+                Connection::piped(child.env("MELLOW_UNFILTERED_ONCE", "1"))
+            }
             Self::Probe { filtering } | Self::Chromium { filtering, .. } => {
                 let mut child = command(binary, home, probe, filtering, self.inspectable());
                 let linked = matches!(self, Self::Chromium { linked: true, .. });
@@ -503,6 +508,8 @@ impl Connection {
 }
 
 pub struct PipeHost {
+    engine: Option<crate::Engine>,
+    once: bool,
     state: Arc<State>,
     control: Arc<Pending>,
     wake: SyncSender<()>,
@@ -577,6 +584,14 @@ impl PipeHost {
             view: None,
             size,
             web: backend.web_channel(),
+            once: matches!(backend, Backend::Unfiltered),
+            engine: match backend {
+                Backend::Unfiltered | Backend::Chromium { .. } => Some(crate::Engine::Chromium),
+                Backend::Gecko { .. } => Some(crate::Engine::Gecko),
+                #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
+                Backend::LadybirdBrowser => Some(crate::Engine::Ladybird),
+                _ => None,
+            },
             fixed: !web,
             seated: false,
             linked: false,
@@ -611,6 +626,12 @@ impl PipeHost {
 }
 
 impl Host for PipeHost {
+    fn engine(&self) -> Option<crate::Engine> {
+        self.engine
+    }
+    fn unfiltered_once(&self) -> bool {
+        self.once
+    }
     fn wake_on_output(&self, wake: &std::task::Waker) -> bool {
         self.state.wake_on_output(wake)
     }
@@ -619,6 +640,20 @@ impl Host for PipeHost {
         self.profile.as_ref()?.upgrade()?.opening_status(self.view?)
     }
     fn web(&self, action: WebAction) {
+        if self.once
+            && matches!(
+                action,
+                WebAction::Load(_)
+                    | WebAction::OpenStopped(_)
+                    | WebAction::Reload { .. }
+                    | WebAction::Back
+                    | WebAction::Forward
+                    | WebAction::Compare(_)
+                    | WebAction::Shield(_)
+            )
+        {
+            return;
+        }
         // An ordinary tab never answers questions about its controls. Only
         // a pane opened for linked input does, and its inspector stays off.
         if matches!(action, WebAction::Compare(_))

@@ -187,6 +187,7 @@ impl Site {
                     let mut status = "200 OK".to_string();
                     let mut mime = "text/html; charset=utf-8";
                     let body=match request.split(' ').nth(1).unwrap_or_default(){
+                        "/once"=>br#"<!doctype html><title>One page</title><style>*{margin:0}body>*{display:block;width:360px;height:40px}</style><a href="/across">Go</a><button onclick="window.open('/across')">Popup</button><form action="/save" method=post><button>Post</button></form><a download href="/download">Download</a><input type=file><button onclick="navigator.mediaDevices.getUserMedia({audio:true})">Mic</button>"#.to_vec(),
                         "/dynamic"=>format!(r#"<!doctype html>
                             <style>body{{background:#1470d0}}</style>
                             <script src="{remote}/badge.js"></script>

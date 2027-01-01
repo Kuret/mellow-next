@@ -83,6 +83,8 @@ struct State {
     failed: AtomicBool,
     origin: url::Origin,
     filtering: AtomicBool,
+    once: bool,
+    started: AtomicBool,
     filters: Mutex<filter::Filtering>,
     web: bool,
     ime: Mutex<composition::Ime>,
@@ -122,6 +124,8 @@ impl State {
             failed: AtomicBool::new(false),
             origin,
             filtering: AtomicBool::new(filtering),
+            once: web && env::var("MELLOW_UNFILTERED_ONCE").as_deref() == Ok("1"),
+            started: AtomicBool::new(false),
             filters: Mutex::default(),
         }
     }
@@ -150,7 +154,8 @@ impl State {
         }
     }
     fn open(&self, target: Option<&CefString>, disposition: WindowOpenDisposition, gesture: i32) {
-        if gesture != 0
+        if !self.once
+            && gesture != 0
             && let Some(url) = target
             && self.popup(&url.to_string())
         {
@@ -433,6 +438,10 @@ wrap_request_handler! {
             let Some(request) = request else { return 1 };
             let main = frame.is_none_or(|f| f.is_main() != 0);
             let url = CefString::from(&request.url()).to_string();
+            if main && self.state.once && self.state.started.swap(true,Ordering::AcqRel) {
+                self.state.emit(WebEvent::Refused);
+                return 1
+            }
             if !self.state.allowed(&url, main) {
                 if main {
                     self.state.emit(WebEvent::Refused);
@@ -737,7 +746,8 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
     };
     let web = probe.is_none();
     let mut gate = rules::Gate::default();
-    let policy = if web {
+    let once = web && env::var("MELLOW_UNFILTERED_ONCE").as_deref() == Ok("1");
+    let policy = if web && !once {
         let Ok(Control::Rules(update)) = commands.recv_timeout(Duration::from_secs(8)) else {
             return Err(rules::Unusable.into());
         };
@@ -755,8 +765,8 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
         ensure!(web_url(&url), "This web address cannot open here.");
         url
     };
-    let filtering = env::var("MELLOW_FILTER").as_deref() == Ok("1");
-    let linked = env::var("MELLOW_LINKED").as_deref() == Ok("1");
+    let filtering = !once && env::var("MELLOW_FILTER").as_deref() == Ok("1");
+    let linked = !once && env::var("MELLOW_LINKED").as_deref() == Ok("1");
     let mut view = view::View::new(size, page, output, web, filtering, None, linked, policy)?;
     while !view.closed() {
         let turn = pump.begin();
@@ -766,7 +776,7 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
         view.tick();
         match pump.wait(&commands, turn) {
             Ok(Control::Close) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Ok(Control::Rules(update)) if web => view.state.install(gate.update(update)?),
+            Ok(Control::Rules(update)) if web && !once => view.state.install(gate.update(update)?),
             Ok(command) => view.dispatch(command),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
@@ -798,6 +808,15 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     };
     let dir = env::var("MELLOW_HOST_HOME")?;
     let profiled = probe.is_none() && env::var("MELLOW_PROFILE").as_deref() == Ok("1");
+    if env::var_os("MELLOW_UNFILTERED_ONCE").is_some() {
+        ensure!(
+            !profiled
+                && ["MELLOW_INSPECTABLE", "MELLOW_SITES", "MELLOW_LINKED"]
+                    .iter()
+                    .all(|key| env::var_os(key).is_none()),
+            rules::Unusable
+        );
+    }
     let store = if profiled {
         env::var_os("MELLOW_SITES")
             .map(|path| {

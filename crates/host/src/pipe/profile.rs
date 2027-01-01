@@ -233,7 +233,9 @@ impl SiteData {
             Backend::LadybirdGuide => bail!("Probe pages require separate storage."),
             #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
             Backend::LadybirdBrowser => (&mut self.ladybird_browser, Engine::Ladybird, false),
-            Backend::Probe { .. } => bail!("Probe pages require separate storage."),
+            Backend::Unfiltered | Backend::Probe { .. } => {
+                bail!("Probe pages require separate storage.")
+            }
         };
         debug_assert!(slot.as_ref().is_none_or(|pool| pool.engine == engine));
         if slot.as_ref().is_some_and(Pool::stopped) {
@@ -1090,6 +1092,13 @@ impl Pool {
         #[cfg(target_os = "linux")]
         self.hub.notify();
         Ok(PipeHost {
+            once: false,
+            engine: Some(match self.engine {
+                Engine::Chromium => crate::Engine::Chromium,
+                Engine::Gecko => crate::Engine::Gecko,
+                Engine::WebKit => crate::Engine::WebKit,
+                _ => crate::Engine::Ladybird,
+            }),
             state,
             control,
             wake: self.wake.clone(),
@@ -1315,7 +1324,7 @@ fn supervise(
             }
             Connection::piped(&mut process)?
         }
-        Backend::Probe { .. } => unreachable!(),
+        Backend::Unfiltered | Backend::Probe { .. } => unreachable!(),
     };
     let target = hub.clone();
     let retire = wake.clone();

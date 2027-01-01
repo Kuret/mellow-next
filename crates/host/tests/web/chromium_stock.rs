@@ -240,3 +240,67 @@ fn a_linked_pane_shares_the_profile_of_its_space() -> Result<()> {
         .title("Ready cookie local - index cache worker")?;
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires stock Chromium"]
+fn confirmed_escape_is_disposable_and_refuses_navigation() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let size = Size::new(720, 460);
+    let load =
+        |path: &str| mellow_host::browse_unfiltered_once(format!("{}/{path}", site.origin), size);
+    let mut tab = Tab {
+        host: load("write-state")?,
+        seen: vec![],
+    };
+    assert_eq!(tab.host.engine(), Some(mellow_host::Engine::Chromium));
+    assert!(tab.host.unfiltered_once());
+    assert!(
+        !tab.host.can_inspect()
+            && !tab.host.can_request_capture()
+            && !tab.host.uses_saved_site_data()
+    );
+    tab.title("Ready cookie local page index cache worker")?;
+    assert!(!tab.seen.iter().any(|e| matches!(e, E::RulesApplied(_))));
+    drop(tab);
+    let mut next = Tab {
+        host: load("read-state")?,
+        seen: vec![],
+    };
+    next.title("Ready guest - - - - -")?;
+    drop(next);
+    let mut one = Tab {
+        host: load("once")?,
+        seen: vec![],
+    };
+    one.title("One page")?;
+    one.seen.clear();
+    for y in [20., 60., 100., 140., 180., 220.] {
+        one.click(y);
+        thread::sleep(Duration::from_millis(100));
+    }
+    for action in [
+        A::Load(format!("{}/across", site.origin)),
+        A::Reload { fresh: true },
+        A::Back,
+        A::Forward,
+    ] {
+        one.host.web(action);
+    }
+    thread::sleep(Duration::from_millis(400));
+    one.seen.extend(one.host.events());
+    assert!(one.host.error().is_none());
+    assert!(
+        !one.seen.iter().any(|e| matches!(
+            e,
+            E::RulesApplied(_)
+                | E::Address { .. }
+                | E::Open { .. }
+                | E::Upload(_)
+                | E::Download(_)
+                | E::Capture(_)
+        )),
+        "{:?}",
+        one.seen
+    );
+    Ok(())
+}

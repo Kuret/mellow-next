@@ -59,6 +59,14 @@ pub trait Host: Send {
     fn opening_status(&self) -> Option<OpeningStatus> {
         None
     }
+    /// The engine that actually owns the view, including a confirmed escape.
+    fn engine(&self) -> Option<Engine> {
+        None
+    }
+    /// True only for the disposable, one-page Chromium session.
+    fn unfiltered_once(&self) -> bool {
+        false
+    }
     fn web(&self, _action: WebAction) {}
     fn sign_in(&self, _field: std::num::NonZeroU32, _action: WebAction) -> bool {
         false
@@ -466,6 +474,19 @@ pub fn chromium() -> Option<Chromium> {
         std::env::var_os("MELLOW_CEF_OSR").map(PathBuf::from),
         !cfg!(debug_assertions),
     )
+}
+
+/// After explicit confirmation, open only this page in a fresh Chromium
+/// process. Regardless of the source engine, this view never joins a Space,
+/// accepts another navigation, or gets file, permission or inspection access.
+pub fn browse_unfiltered_once(url: String, size: Size) -> Result<Box<dyn Host>> {
+    let binary = chromium().ok_or_else(|| anyhow::anyhow!("The Chromium helper is missing."))?;
+    Ok(Box::new(PipeHost::launch(
+        binary.path,
+        url,
+        size,
+        Backend::Unfiltered,
+    )?))
 }
 
 /// Disposable comparisons always have their own in-memory profile.

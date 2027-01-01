@@ -206,6 +206,24 @@ impl View {
         if self.closing || self.closed() {
             return;
         }
+        if self.state.once
+            && matches!(
+                command,
+                Control::Web(
+                    WebAction::Load(_)
+                        | WebAction::Reload { .. }
+                        | WebAction::Back
+                        | WebAction::Forward
+                        | WebAction::Compare(_)
+                        | WebAction::OpenStopped(_)
+                        | WebAction::Shield(_)
+                ) | Control::Rules(_)
+                    | Control::Inspector(..)
+                    | Control::SignIn { .. }
+            )
+        {
+            return;
+        }
         if self.state.web {
             self.flush_ime();
             if self.state.ime.lock().unwrap().defer(&command) {
