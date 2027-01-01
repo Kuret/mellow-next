@@ -84,7 +84,7 @@ jobs:
           cargo test --locked -p mellow-host --lib gecko_waits_for_the_empty_document -- --ignored
           cargo test --locked -p mellow-host --tests --no-run
           cargo test --locked --lib --bins --features mellow-sync/restore \
-            -p mellow-address -p mellow-blocking -p mellow-compare -p mellow-model \
+            -p mellow-address -p mellow-blocking -p mellow-filters -p mellow-compare -p mellow-model \
             -p mellow-wire -p mellow-relay -p mellow-sync -p mellow-session \
             -p mellow-lab -p mellow-probe -p mellow-zen -- --test-threads=3
           cargo test --locked -p mellow-sync --features restore --test devices --test network -- --test-threads=3

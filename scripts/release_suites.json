@@ -166,11 +166,12 @@
       "seconds": 7
     },
     "rust-units": {
-      "command": "cargo test --locked --lib --bins -p mellow-host -p mellow-address -p mellow-blocking -p mellow-model -p mellow-wire -p mellow-relay -p mellow-sync -p mellow-session -p mellow-lab -p mellow-probe -p mellow-zen -- --test-threads=3",
+      "command": "cargo test --locked --lib --bins -p mellow-host -p mellow-address -p mellow-blocking -p mellow-filters -p mellow-model -p mellow-wire -p mellow-relay -p mellow-sync -p mellow-session -p mellow-lab -p mellow-probe -p mellow-zen -- --test-threads=3",
       "inputs": ["rust"],
       "tier": "change",
       "memory": 10,
-      "minimum": 75
+      "minimum": 516,
+      "seconds": 104
     },
     "gecko-order": {
       "command": "cargo test --locked -p mellow-host --lib gecko_waits_for_the_empty_document -- --ignored",
@@ -628,10 +629,41 @@
       "report": "^Restoring the runtime kept the original sign-in[.]"
     }
   },
+  "planned": {
+    "blocker-tier-0": {
+      "tier": "change",
+      "coverage": ["gate", "trust", "overlay", "catalog", "old-checkpoint", "native-wasm-parity"],
+      "inputs": ["crates/blocking/*", "crates/filters/*", "helpers/blocker-extension/*", "resources/ublock/*"],
+      "timeout": 120
+    },
+    "blocker-tier-1": {
+      "tier": "candidate",
+      "groups": ["chromium", "gecko", "webkit", "ladybird", "android", "ios"],
+      "inputs": ["crates/probe/*", "crates/host/tests/corpus/*"],
+      "coverage": ["loopback-site", "redirect", "worker", "service-worker", "frame", "about:blank", "popup", "removeparam", "scriptlet", "site-switch", "update-during-navigation"],
+      "timeout": 600
+    },
+    "blocker-tier-2": {
+      "tier": "release",
+      "inputs": ["crates/host/tests/corpus/*", "crates/probe/*"],
+      "coverage": ["corpus", "profile-upgrades", "budgets", "packaged-apps"],
+      "pages": 40,
+      "max_starts_per_engine": 20
+    }
+  },
   "paths": [
+    [["crates/filters/catalog.json"], ["core"], ["core"]],
+    [
+      ["crates/blocking/", "crates/filters/", "crates/model/src/filters.rs", "resources/ublock/"],
+      ["core", "ios", "ladybird", "macos", "windows"],
+      ["*"]
+    ],
+    [["helpers/blocker-extension/"], ["core", "macos", "windows"], ["desktop", "gecko"]],
+    [["helpers/cef/"], ["macos"], ["desktop", "chromium"]],
+    [["helpers/webkit/"], [], ["linux", "webkit"]],
+    [["crates/ladybird-browser/"], ["ladybird", "windows"], ["desktop", "ladybird"]],
     [
       [
-        "crates/ladybird-browser/",
         "crates/desktop/src/browser/installed_ladybird.rs",
         "scripts/windows-ladybird.py",
         "scripts/windows-ladybird.sha256",
@@ -644,11 +676,6 @@
     [["crates/host/tests/ladybird_browser.rs"], ["ladybird"], ["desktop"]],
     [
       [
-        "helpers/cef/src/",
-        "helpers/cef/Cargo.",
-        "helpers/cef/experimental/check-macos.sh",
-        "helpers/cef/experimental/macos",
-        "helpers/cef/experimental/build.py",
         "scripts/desktop-lab.sh",
         "scripts/macos-cef.py",
         "scripts/macho.py",
@@ -682,7 +709,7 @@
     [["crates/relay/"], ["core", "macos", "windows"], ["desktop"]],
     [["crates/sync/tests/"], ["core"], ["core"]],
     [
-      ["crates/sync/", "crates/session/", "crates/wire/", "crates/zen/", "crates/version/", "crates/blocking/"],
+      ["crates/sync/", "crates/session/", "crates/wire/", "crates/zen/", "crates/version/"],
       ["android", "core", "ios", "macos", "windows"],
       ["*"]
     ],
@@ -709,7 +736,6 @@
     [
       [
         "vendor/gpui_renderer_wgpu/",
-        "helpers/cef/",
         "helpers/ladybird/",
         "ios/Tests/",
         "scripts/tests/",
@@ -757,6 +783,6 @@
       ["desktop"]
     ],
     [["crates/lab/"], ["core"], ["core"]],
-    [["crates/wayland/", "helpers/webkit/", "vendor/gpui_platform_linux/"], [], ["linux"]]
+    [["crates/wayland/", "vendor/gpui_platform_linux/"], [], ["linux"]]
   ]
 }
