@@ -64,9 +64,6 @@ mod saved;
 mod scheme;
 #[path = "sign_in.rs"]
 mod sign_in;
-#[cfg(feature = "experimental-ubo")]
-#[path = "ubo/mod.rs"]
-mod ubo;
 #[path = "view.rs"]
 mod view;
 
@@ -82,8 +79,6 @@ struct State {
     failed: AtomicBool,
     origin: url::Origin,
     filtering: AtomicBool,
-    #[cfg(feature = "experimental-ubo")]
-    layer: ubo::Layer,
     web: bool,
     ime: Mutex<composition::Ime>,
     field: Mutex<sign_in::Field>,
@@ -122,8 +117,6 @@ impl State {
             failed: AtomicBool::new(false),
             origin,
             filtering: AtomicBool::new(filtering),
-            #[cfg(feature = "experimental-ubo")]
-            layer: ubo::Layer::default(),
         }
     }
 
@@ -137,10 +130,6 @@ impl State {
     }
 
     fn filtering(&self) -> bool {
-        #[cfg(feature = "experimental-ubo")]
-        if ubo::enabled() {
-            return false;
-        }
         self.filtering.load(Ordering::Acquire)
     }
     fn emit(&self, event: WebEvent) {
@@ -164,27 +153,6 @@ impl State {
             kind,
             ResourceType::MAIN_FRAME | ResourceType::NAVIGATION_PRELOAD_MAIN_FRAME
         );
-        // A web-accessible extension frame may fetch the pinned extension's
-        // own bundled scripts and styles. Direct page requests still go
-        // through the normal resource gate.
-        #[cfg(feature = "experimental-ubo")]
-        if self.tools.is_none()
-            && !main
-            && kind != ResourceType::SUB_FRAME
-            && self.layer.internal(url, origin)
-        {
-            return true;
-        }
-        #[cfg(feature = "experimental-ubo")]
-        if _unattached
-            && self.tools.is_none()
-            && kind == ResourceType::XHR
-            && self.layer.background_list(origin, url)
-        {
-            return ubo::live()
-                && request.post_data().is_none()
-                && CefString::from(&request.method()).to_string() == "GET";
-        }
         if !self.allowed(url, main) {
             return false;
         }
@@ -221,16 +189,8 @@ impl State {
         true
     }
     fn allowed(&self, raw: &str, main: bool) -> bool {
-        #[cfg(feature = "experimental-ubo")]
-        if ubo::stopped() {
-            return false;
-        }
         if self.tools.is_some() {
             return inspector::allowed(raw, main);
-        }
-        #[cfg(feature = "experimental-ubo")]
-        if let Some(allow) = self.layer.allows(raw, main) {
-            return allow;
         }
         if self.web {
             let ok = web_resource(raw, main, self.filtering());
@@ -246,17 +206,7 @@ impl State {
 }
 
 impl State {
-    fn covered(&self) -> bool {
-        #[cfg(feature = "experimental-ubo")]
-        return self.layer.hidden.load(Ordering::Acquire);
-        #[cfg(not(feature = "experimental-ubo"))]
-        false
-    }
-
     fn accepts(&self, width: i32, height: i32) -> bool {
-        if self.covered() {
-            return false;
-        }
         let size = Viewport::new(width as u32, height as u32);
         size.pair() == (width, height) && self.size.lock().unwrap().accepts(size)
     }
@@ -710,11 +660,6 @@ wrap_client! {
             source: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> i32 {
-            #[cfg(feature = "experimental-ubo")]
-            if source == ProcessId::RENDERER &&
-                ubo::links::receive(&self.state, _frame.as_deref(), message.as_deref()) {
-                return 1;
-            }
             if source == ProcessId::RENDERER &&
                 message.as_deref().is_some_and(|m| self.state.field_message(_frame.as_deref(), m)) {
                 return 1;
@@ -836,16 +781,8 @@ fn run(probe: Option<String>, pump: pump::Pump) -> Result<()> {
         url
     };
     let filtering = env::var("MELLOW_FILTER").as_deref() == Ok("1");
-    let mut profile: Option<RequestContext> = None;
-    // The dedicated uBO process has a fresh root in its temporary home.
-    // Finish the same first-load checks as the pooled path before opening it.
-    #[cfg(feature = "experimental-ubo")]
-    if ubo::enabled() {
-        profile = Some(profile::context(true)?);
-    }
-    // Preview and the other standalone pages have no use for that channel.
     let linked = env::var("MELLOW_LINKED").as_deref() == Ok("1");
-    let mut view = view::View::new(size, page, output, web, filtering, profile.as_mut(), linked)?;
+    let mut view = view::View::new(size, page, output, web, filtering, None, linked)?;
     while !view.closed() {
         let turn = pump.begin();
         if !pump::run() {
@@ -874,20 +811,15 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
     if code >= 0 {
         return Ok(code);
     }
-    #[cfg(feature = "experimental-ubo")]
-    ubo::activate()?;
-    #[cfg(feature = "experimental-ubo")]
-    let extension = ubo::enabled();
-    #[cfg(not(feature = "experimental-ubo"))]
-    let extension = false;
-    let probe =
-        if extension || env::var("MELLOW_MODE").as_deref() == Ok(mellow_surface::WEB_PROTOCOL) {
-            None
-        } else {
-            let page = env::var("MELLOW_PROBE")?;
-            mellow_surface::validate(&page)?;
-            Some(page)
-        };
+    let probe = if env::var("MELLOW_MODE").as_deref()
+        == Ok(std::hint::black_box(mellow_surface::WEB_PROTOCOL))
+    {
+        None
+    } else {
+        let page = env::var("MELLOW_PROBE")?;
+        mellow_surface::validate(&page)?;
+        Some(page)
+    };
     let dir = env::var("MELLOW_HOST_HOME")?;
     let profiled = probe.is_none() && env::var("MELLOW_PROFILE").as_deref() == Ok("1");
     let store = if profiled {
@@ -907,12 +839,6 @@ pub fn start(args: &MainArgs, sandbox: *mut u8) -> Result<i32> {
         None
     };
     let transient = store.is_none();
-    #[cfg(feature = "experimental-ubo")]
-    let store = if extension {
-        Some(ubo::profile(&dir, store)?)
-    } else {
-        store
-    };
     let root = store.as_deref().unwrap_or(&dir);
     profile::check_path(root)?;
     if !transient {

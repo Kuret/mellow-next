@@ -98,7 +98,7 @@ impl State {
                 end,
                 initial,
             } => {
-                if hidden || self.covered() {
+                if hidden {
                     return true;
                 }
                 if *initial {
@@ -126,12 +126,12 @@ impl State {
                 );
             }
             CommitComposition(text) => {
-                if self.stop_composition() && !hidden && !self.covered() {
+                if self.stop_composition() && !hidden {
                     host.ime_commit_text(Some(&CefString::from(text.as_str())), Some(&current), 0);
                 }
             }
             FinishComposition => {
-                if self.stop_composition() && !hidden && !self.covered() {
+                if self.stop_composition() && !hidden {
                     host.ime_finish_composing_text(0);
                 }
             }
@@ -156,7 +156,7 @@ impl State {
     }
 
     pub(super) fn composition_bounds(&self, glyphs: Option<&[Rect]>) {
-        if !self.ime.lock().unwrap().active || self.covered() {
+        if !self.ime.lock().unwrap().active {
             return;
         }
         let Some(first) = glyphs.and_then(|rects| rects.first()) else {

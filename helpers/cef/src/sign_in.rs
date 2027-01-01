@@ -49,7 +49,6 @@ impl State {
     pub(super) fn accepts_field(&self, field: NonZeroU32, browser: &Browser) -> bool {
         self.web
             && self.tools.is_none()
-            && !self.covered()
             && self.field.lock().unwrap().current == Some(field)
             && browser.is_loading() == 0
             && browser

@@ -8,8 +8,6 @@ pub(super) struct View {
     browser: Browser,
     host: BrowserHost,
     seat: input::Seat,
-    #[cfg(feature = "experimental-ubo")]
-    blocker: Option<ubo::Guard>,
     tools: inspector::Dock,
     scheme: scheme::Override,
     inspectable: bool,
@@ -115,14 +113,7 @@ impl View {
         // stay off, so nothing else can take the input meant for its page.
         let inspectable =
             web && linked.is_none() && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
-        #[cfg(feature = "experimental-ubo")]
-        let blocker = ubo::enabled()
-            .then(|| ubo::Guard::new(&browser, &state))
-            .transpose()
-            .inspect_err(|_| host.close_browser(1))?;
         Ok(Self {
-            #[cfg(feature = "experimental-ubo")]
-            blocker,
             state,
             browser,
             host,
@@ -156,14 +147,6 @@ impl View {
             self.close();
             return;
         }
-        #[cfg(feature = "experimental-ubo")]
-        if let Some(blocker) = &mut self.blocker {
-            if !blocker.check(&self.browser, &self.state) {
-                self.close();
-                return;
-            }
-            blocker.poll(&self.host, &self.state, self.hidden);
-        }
         self.flush_ime();
         self.state.expire_dialog();
         self.state.expire_download();
@@ -179,10 +162,6 @@ impl View {
             return;
         }
         self.closing = true;
-        #[cfg(feature = "experimental-ubo")]
-        if let Some(blocker) = &mut self.blocker {
-            blocker.close();
-        }
         self.state.hide_dialogs(true);
         self.state.hide_files(true);
         self.state.hide_capture(true);
@@ -297,7 +276,6 @@ impl View {
         {
             if state.web
                 && !self.hidden
-                && !state.covered()
                 && let Some((code, text)) = state.assist(host, generation, id, activate)
             {
                 for down in [true, false] {
@@ -312,12 +290,6 @@ impl View {
             return;
         }
         if state.web && state.composition(host, &command, self.hidden) {
-            return;
-        }
-        #[cfg(feature = "experimental-ubo")]
-        if let Some(blocker) = &mut self.blocker
-            && blocker.route(&command, host, state, self.hidden)
-        {
             return;
         }
         let web = state.web;
@@ -424,7 +396,7 @@ impl View {
                 state.hide_capture(frozen);
                 state.hide_downloads(frozen);
                 tools.freeze(frozen, host, state);
-                host.was_hidden(i32::from(frozen || state.covered()));
+                host.was_hidden(i32::from(frozen));
                 if web {
                     self.hidden = frozen;
                     self.sound();

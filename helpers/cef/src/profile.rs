@@ -125,14 +125,6 @@ pub(super) fn context(saved: bool) -> Result<RequestContext> {
     if saved {
         restrict(&profile)?;
     }
-    #[cfg(feature = "experimental-ubo")]
-    let profile = {
-        let mut profile = profile;
-        if ubo::enabled() {
-            ubo::check_ready(&mut profile)?;
-        }
-        profile
-    };
     Ok(profile)
 }
 
@@ -164,12 +156,6 @@ pub(super) fn run(saved: bool, pump: pump::Pump) -> Result<()> {
     loop {
         let turn = pump.begin();
         if !pump::run() {
-            break;
-        }
-        // End the entire process before the host accepts a retry. A live
-        // pool with no working extension cannot serve any new view.
-        #[cfg(feature = "experimental-ubo")]
-        if ubo::stopped() {
             break;
         }
         views.retain(|id, view| {

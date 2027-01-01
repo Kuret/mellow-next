@@ -4,9 +4,6 @@ use cef::*;
 
 // The Mac renderer has its own entry point. Keep these handlers here so
 // every renderer gets them without importing the browser process's State.
-#[cfg(feature = "experimental-ubo")]
-#[path = "edits/blocker.rs"]
-pub(super) mod blocker;
 #[path = "edits/focus.rs"]
 pub(super) mod focus;
 #[path = "secondary.rs"]
@@ -173,8 +170,6 @@ wrap_render_process_handler! {
             let (Some(frame), Some(ctx)) = (frame, context) else {return};
             let url = CefString::from(&frame.url()).to_string();
             if !matches!(url.split(':').next(), Some("http" | "https" | "about")) {
-                #[cfg(feature = "experimental-ubo")]
-                blocker::listen(&url,frame,ctx);
                 return;
             }
             let mut listener = None;
@@ -214,12 +209,6 @@ wrap_app! {
             kind: Option<&CefString>,
             line: Option<&mut CommandLine>,
         ) {
-            #[cfg(feature = "experimental-ubo")]
-            let line = {
-                let mut line = line;
-                blocker::configure(kind, line.as_deref_mut());
-                line
-            };
             start_scheme(kind, line);
         }
         fn browser_process_handler(&self)->Option<BrowserProcessHandler>{Some(secondary::SinglePage::new(self.schedule.clone()))}
