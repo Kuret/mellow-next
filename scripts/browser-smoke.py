@@ -2669,7 +2669,7 @@ def check_shared_site_data(visits, previous):
     assert visits["/compare"] == previous["/compare"] + 2
 
 
-def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, history=None):
+def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, history=None, reader=None):
     bounds = left.get()["rect"]
     height = bounds["height"]
 
@@ -2776,6 +2776,24 @@ def exercise_linked(left, right, send, base, visits, mixed, retry_pane=None, his
             right.focus()
             key("1")
             right.title(title)
+            # Four panes loaded pages and went back and forward. Only the tab
+            # itself is in the history, and it is not part of a split.
+            left.focus()
+            key("h", shift=True)
+            role = reader.roles
+            reader.control("Search history", role.ENTRY, reader.focused)
+            host = base.removeprefix("http://")
+            rows = []
+
+            def listed(nodes):
+                # A row names the page, its site and the day.
+                rows[:] = [n for n, kind, _ in nodes if kind == role.BUTTON and f", {host}, " in n]
+                return bool(rows)
+
+            reader.wait(listed)
+            assert len(rows) == 1, rows
+            checked("wtype", "-k", "Escape")
+            left.title(title)
             print("Back, Forward and reload moved both panes. Sign-ins stayed for the next comparison.")
             return
         # Arming is reversible and can never fall through to a real click.
@@ -3375,7 +3393,7 @@ def exercise_pointer(
             time.sleep(0.18)
 
         clients = []
-        if integrated:
+        if integrated or history:
             from reader_test import ScreenReader
 
             reader = ScreenReader(start, root)
@@ -3405,7 +3423,9 @@ def exercise_pointer(
         if three or four:
             return exercise_multi(left, right, send, base, visits, mixed, four)
         if linked or retry_pane or history:
-            return exercise_linked(left, right, send, base, visits, mixed, retry_pane, gate)
+            return exercise_linked(
+                left, right, send, base, visits, mixed, retry_pane, gate, reader if history else None
+            )
         if groups:
             return exercise_groups(
                 left, right, send, base, visits, mixed, undo_on_peer, stale_move
