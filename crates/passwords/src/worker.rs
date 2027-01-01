@@ -144,8 +144,12 @@ impl Control {
     }
     fn launch(&self, binding: &Binding) -> Result<Client, Error> {
         self.check()?;
-        let exe = std::env::current_exe().map_err(|_| Error::Unavailable)?;
-        let path = exe.with_file_name(format!("mellow-passwords{}", std::env::consts::EXE_SUFFIX));
+        #[cfg(not(test))]
+        let path = std::env::current_exe()
+            .map_err(|_| Error::Unavailable)?
+            .with_file_name(format!("mellow-passwords{}", std::env::consts::EXE_SUFFIX));
+        #[cfg(test)]
+        let path = tests::fixture()?;
         let (process, read, write) =
             PasswordProcess::start(&path).map_err(|_| Error::Unavailable)?;
         {
@@ -442,3 +446,6 @@ impl Worker {
         self.slots.clear();
     }
 }
+
+#[cfg(test)]
+mod tests;
