@@ -79,7 +79,14 @@ class BlockerFiles(unittest.TestCase):
         import runpy
 
         verify = runpy.run_path(str(blocker_files.ROOT / "scripts/windows-zip.py"))["verify_apk_blocker"]
-        assets = {"assets/" + name: path.read_bytes() for name, path in blocker_files.files().items()}
+        assets = {}
+        index = []
+        for name, path in sorted(blocker_files.files().items()):
+            body = path.read_bytes()
+            assets["assets/" + name + (".dat" if name.endswith(".gz") else "")] = body
+            index.append(f"{hashlib.sha256(body).hexdigest()}  {name[9:]}\n")
+        manifest = "assets/blocking/index.txt"
+        assets[manifest] = "".join(index).encode()
         assets["assets/blocker/manifest.json"] = b"{}"
 
         def check(files):
@@ -91,6 +98,15 @@ class BlockerFiles(unittest.TestCase):
                 verify(archive)
 
         check(assets)
+        with self.assertRaisesRegex(ValueError, "index.txt"):
+            check(assets | {manifest: b"incorrect"})
+        with self.assertRaisesRegex(ValueError, "index.txt"):
+            check({k: v for k, v in assets.items() if k != manifest})
+        compressed = next(name for name in assets if name.endswith(".gz.dat"))
+        with self.assertRaisesRegex(ValueError, ".gz"):
+            check(assets | {compressed: b"altered"})
+        with self.assertRaisesRegex(ValueError, ".gz"):
+            check(assets | {compressed[:-4]: assets[compressed]})
         with self.assertRaisesRegex(ValueError, "library.json"):
             check({k: v for k, v in assets.items() if not k.endswith("library.json")})
         with self.assertRaisesRegex(ValueError, "Gecko"):

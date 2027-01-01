@@ -117,10 +117,31 @@ def verify_blocker(package):
 def verify_apk_blocker(package):
     """The Android app has the same files as assets, and its own Gecko blocker."""
     names = package.namelist()
-    BLOCKER["check"]({
-        name.removeprefix("assets/"): BLOCKER["digest"](package.open(name))
-        for name in names if name.startswith("assets/blocking/")
-    })
+    # Match the asset paths and sorted digest index emitted by Gradle.
+    # Android's asset merger would decompress .gz without the .dat suffix.
+    prefix = "assets/blocking/"
+    files = {}
+    for asset in package.infolist():
+        if not asset.filename.startswith(prefix):
+            continue
+        name = asset.filename.removeprefix(prefix)
+        if name in files or asset.filename != asset.orig_filename:
+            raise ValueError(f"Unexpected file {asset.filename}.")
+        files[name] = BLOCKER["digest"](package.open(asset))
+    index = files.pop("index.txt", None)
+    normalized = {}
+    for name, digest in files.items():
+        if name.endswith(".gz"):
+            raise ValueError(f"Unexpected file {name}.")
+        logical = name[:-4] if name.endswith(".gz.dat") else name
+        normalized["blocking/" + logical] = digest
+    BLOCKER["check"](normalized)
+    expected = "".join(
+        f"{digest}  {name.removeprefix('blocking/')}\n"
+        for name, digest in sorted(normalized.items())
+    )
+    if index != hashlib.sha256(expected.encode()).hexdigest():
+        raise ValueError("blocking/index.txt isn’t from this checkout. Build the package again.")
     if not any(name.startswith("assets/blocker/") for name in names):
         raise ValueError("The Android app is missing its blocker for Gecko.")
     if any(name.casefold().endswith(".xpi") for name in names):
