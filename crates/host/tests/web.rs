@@ -1,6 +1,6 @@
 //! Disposable Chromium and Gecko profiles, local origins and no personal data.
-use anyhow::{Result, bail, ensure};
-use mellow_host::{Button, Host, Input, Size, WebAction as A, WebEvent as E, browse};
+use anyhow::{Context, Result, bail, ensure};
+use mellow_host::{Button, Host, Input, SiteData, Size, WebAction as A, WebEvent as E, browse};
 use std::{
     env,
     io::{BufRead, BufReader, Write},
@@ -107,6 +107,13 @@ mod video;
 #[cfg(all(target_os = "linux", feature = "webkit-tests"))]
 #[path = "web/webkit.rs"]
 mod webkit;
+
+/// A page of this installation's own Chromium, as a tab opens it. With the
+/// patched runtime that includes uBlock Origin, except off the record.
+fn installed(profile: &mut SiteData, url: String, size: Size) -> Result<Box<dyn Host>> {
+    let chromium = mellow_host::chromium().context("Set MELLOW_CEF_UBO or MELLOW_CEF_OSR.")?;
+    profile.open_chromium(&chromium, url, size)
+}
 
 /// Start a Chromium helper the way the host does and return why it refused.
 /// The host itself only learns that it stopped, which any crash would show.

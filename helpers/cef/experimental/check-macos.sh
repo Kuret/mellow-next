@@ -72,7 +72,8 @@ export MELLOW_CEF_REPLACEMENT="$copy/mellowcef.app/Contents/MacOS/mellowcef"
 echo "Checking that uBlock Origin stops its tabs when it goes away."
 host_tests web 1 --exact blocker_process::every_tab_stops
 echo "Checking pages, profiles and the uBlock Origin dashboard."
-host_tests web '[1-9][0-9]*' --test-threads 2 chromium_ubo::
+host_tests web '[1-9][0-9]*' --test-threads 2 chromium_ubo:: \
+    partitions::browser_ uploads::browser_ downloads::browser_
 echo "Checking that pages follow light and dark mode."
 host_tests color_scheme 3 --test-threads 1 chromium_ubo
 if [[ -n ${MELLOW_GECKO:-} ]]; then

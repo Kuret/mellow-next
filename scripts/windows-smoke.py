@@ -52,19 +52,6 @@ def test_binary(suite="web", *, extension=False):
     return exe
 
 
-SAVED_PROFILE_TESTS = [
-    "chromium_protected_tabs",
-    "downloads::browser_protected_downloads",
-    "partitions::browser_ordinary_and_two_isolated_profiles",
-    "partitions::browser_refuses_a_damaged_profile_version_before_loading",
-    "partitions::browser_refuses_a_newer_profile_before_loading",
-    "partitions::browser_saved_profile",
-    "partitions::browser_stalled_restart_preserves_saved_data",
-    "uploads::browser_protected_uploads",
-    "uploads::browser_uploads",
-]
-
-
 def extract(archive, folder, compositor=False, ubo=False):
     """Extract the packaged helpers and return the folder of its one Chromium."""
     # The input must be our own build. Only run the packaged helpers.
@@ -179,13 +166,10 @@ def run(
         sp.run(["wineserver", "-w"], env=env, check=True, timeout=60)
         folder = prefix / "drive_c/Mellow"
         chromium = extract(archive, folder, compositor, ubo)
-        # The general tests pass this helper's path to the built-in blocker
-        # mode. The patched runtime then runs with the extension off.
+        # Most general tests open a page as Preview does, with the extension
+        # off. Those about profiles and files open one as a tab does.
         env["MELLOW_CEF_OSR"] = rf"C:\Mellow\{chromium}\mellowcef.exe"
         skipped = ["https_document", "graphics::browser_animation"]
-        if chromium == "cef-ubo" and not ubo:
-            # That mode refuses saved profiles. --ubo has the same checks.
-            skipped += SAVED_PROFILE_TESTS
         shutil.copyfile(executable, folder / "test.exe")
         filters = [pattern]
         if stock_ubo or chromium == "cef-ubo":

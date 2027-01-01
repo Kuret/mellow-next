@@ -310,10 +310,12 @@ fn linked_panes() -> Result<()> {
 #[test]
 #[ignore = "Set MELLOW_CEF_OSR to the built helper"]
 fn chromium_protected_tabs() -> Result<()> {
+    let chromium = mellow_host::chromium()
+        .ok_or_else(|| anyhow::anyhow!("Set MELLOW_CEF_UBO or MELLOW_CEF_OSR."))?;
     let dir = tempfile::tempdir()?;
     let store = mellow_sites::Store::reserve(dir.path(), mellow_model::Id::new_v4())?;
     follow_tabs(
-        |space, url, size| space.chromium(helper("MELLOW_CEF_OSR")?, url, size, true),
+        |space, url, size| space.open_chromium(&chromium, url, size),
         || SiteData::restricted(Some(store.clone())),
     )
 }

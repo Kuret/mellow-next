@@ -74,8 +74,7 @@ pub(super) fn page(write: bool) -> Vec<u8> {
 #[test]
 #[ignore = "requires the Chromium helper"]
 fn browser_partition() -> Result<()> {
-    let binary = env::var("MELLOW_CEF_OSR")?;
-    exercise(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
+    exercise(installed)
 }
 
 #[test]
@@ -233,10 +232,7 @@ fn gecko_partition_zoom() -> Result<()> {
     check_gecko_zoom(Tab { host, seen: vec![] }, &url)
 }
 fn rejected_chromium_store(store: mellow_sites::Store) -> Result<()> {
-    rejected_store(store, |profile, url, size| {
-        profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)
-    })?;
-    Ok(())
+    rejected_store(store, installed).map(drop)
 }
 
 pub(super) fn rejected_store(
@@ -280,6 +276,17 @@ fn browser_refuses_an_invalid_default_profile_before_loading() -> Result<()> {
     std::fs::write(&path, "unrelated")?;
     drop(folder);
     rejected_chromium_store(store)?;
+    let chromium = mellow_host::chromium().context("Set the Chromium helper.")?;
+    let vars = [
+        ("MELLOW_PROFILE", "1"),
+        ("MELLOW_SITES", path.parent().unwrap().to_str().unwrap()),
+    ];
+    let mode = if chromium.ublock { "-ubo" } else { "" };
+    let reason = refusal(chromium.path.to_str().unwrap(), mode, &vars)?;
+    ensure!(
+        reason.contains("Invalid Chromium profile folder"),
+        "{reason}"
+    );
     assert_eq!(std::fs::read_to_string(path)?, "unrelated");
     Ok(())
 }
@@ -292,7 +299,9 @@ fn browser_refuses_a_long_windows_path_before_loading() -> Result<()> {
     let long = dir.path().join("profile".repeat(26));
     std::fs::create_dir(&long)?;
     let store = mellow_sites::Store::reserve(&long, mellow_model::Id::new_v4())?;
-    rejected_chromium_store(store)
+    let reason = rejected_store(store, installed)?;
+    ensure!(reason.contains("profile is too long"), "{reason}");
+    Ok(())
 }
 
 fn incompatible_profile(
@@ -334,7 +343,7 @@ fn browser_refuses_a_newer_profile_before_loading() -> Result<()> {
         "Mellow Chromium Version",
         "999.0.1.1\n",
         "newer Chromium",
-        |profile, url, size| profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true),
+        installed,
     )
 }
 
@@ -346,7 +355,7 @@ fn browser_refuses_a_damaged_profile_version_before_loading() -> Result<()> {
         "Mellow Chromium Version",
         "158.",
         "check the Chromium version",
-        |profile, url, size| profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true),
+        installed,
     )
 }
 
@@ -365,8 +374,7 @@ fn gecko_refuses_a_newer_profile_before_loading() -> Result<()> {
 #[test]
 #[ignore = "requires the Chromium helper"]
 fn browser_saved_profile() -> Result<()> {
-    let binary = env::var("MELLOW_CEF_OSR")?;
-    saved_profile(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
+    saved_profile(installed)
 }
 
 #[test]
@@ -379,10 +387,7 @@ fn gecko_saved_profile() -> Result<()> {
 #[test]
 #[ignore = "requires the Chromium helper"]
 fn browser_stalled_restart_preserves_saved_data() -> Result<()> {
-    let binary = env::var("MELLOW_CEF_OSR")?;
-    stalled_restart(mellow_sites::Engine::Chromium, |profile, url, size| {
-        profile.chromium(binary.clone().into(), url, size, true)
-    })
+    stalled_restart(mellow_sites::Engine::Chromium, installed)
 }
 
 #[test]
@@ -694,8 +699,7 @@ pub(super) fn saved_filter(
 #[test]
 #[ignore = "Requires the Chromium helper"]
 fn browser_mute() -> Result<()> {
-    let binary = env::var("MELLOW_CEF_OSR")?;
-    mute(|profile, url, size| profile.chromium(binary.clone().into(), url, size, true))
+    mute(installed)
 }
 
 #[test]
@@ -760,10 +764,7 @@ pub(super) fn mute(
 #[test]
 #[ignore = "requires the Chromium helper"]
 fn browser_ordinary_and_two_isolated_profiles() -> Result<()> {
-    let binary = env::var("MELLOW_CEF_OSR")?;
-    ordinary_and_two_isolated_profiles(|profile, url, size| {
-        profile.chromium(binary.clone().into(), url, size, true)
-    })
+    ordinary_and_two_isolated_profiles(installed)
 }
 
 #[test]

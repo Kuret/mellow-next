@@ -21,7 +21,8 @@ fixtures=(--ro-bind "$bundle" /tmp/new-engine
     --setenv MELLOW_CEF_REPLACEMENT /tmp/new-engine/mellowcef
     --ro-bind "$(dirname "$stock")" "$(dirname "$stock")"
     --setenv MELLOW_CEF_OSR "$stock")
-suites=(chromium_ubo)
+# The browser_ tests open their pages in the mode of an ordinary tab.
+suites=(chromium_ubo partitions::browser_ uploads::browser_ downloads::browser_)
 if [[ -n ${MELLOW_GECKO:-} ]]; then
     gecko=$(realpath -e "$MELLOW_GECKO")
     test -x "$gecko"
