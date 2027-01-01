@@ -1,4 +1,6 @@
 //! Run only under scripts/test-signin.py. No profile or connector path from the environment.
+#[path = "signin/account.rs"]
+mod account;
 use anyhow::{Result, ensure};
 use mellow_host::{Host, Size, WebAction, WebEvent};
 use mellow_probe::signin::{Case, LOGIN, OTHER, SIBLING};
