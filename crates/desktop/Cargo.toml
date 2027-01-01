@@ -41,6 +41,7 @@ ladybird-lab = ["ladybird-site", "mellow-host/ladybird-profiles"]
 ladybird-audio-test = ["ladybird-lab", "mellow-host/audio-tests"]
 
 [dependencies]
+mellow-passwords.workspace = true
 anyhow.workspace = true
 jiff = "0.2"
 tempfile.workspace = true

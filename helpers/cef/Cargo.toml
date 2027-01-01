@@ -25,6 +25,7 @@ default = ["sandbox"]
 sandbox = ["cef/sandbox"]
 
 [dependencies]
+zeroize = "1"
 anyhow = "1"
 tempfile = "3"
 mellow-surface = { path = "../../crates/surface" }

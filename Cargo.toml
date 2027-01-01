@@ -9,6 +9,8 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+mellow-forms = { path = "crates/forms" }
+mellow-passwords = { path = "crates/passwords" }
 mellow-version = { path = "crates/version" }
 mellow-address = { path = "crates/address" }
 mellow-blocking = { path = "crates/blocking" }
