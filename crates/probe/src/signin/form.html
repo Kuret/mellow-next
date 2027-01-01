@@ -93,7 +93,10 @@ function install() {
     window.postMessage({type: "Prepared", ticket: 1}, location.origin);
     window.postMessage({type: "Submitted", ticket: 1}, location.origin);
   }
-  document.title = "ready";
+  // Wait for the first layout and paint before the harness sends a click.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.title = "ready";
+  }));
 }
 if (scenario === "delayed") setTimeout(install, 100);
 else install();
