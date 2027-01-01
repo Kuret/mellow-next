@@ -1,10 +1,10 @@
 """Loopback tests against the staged Gecko binary and its real helper pipe."""
+
 import contextlib
 import hashlib
 import http.server
 import json
 import os
-from pathlib import Path
 import socket
 import struct
 import subprocess
@@ -12,10 +12,15 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-FIREFOX = ROOT / "target/gecko-build/linux/dist/firefox/firefox"
+FIREFOX = Path(
+    os.environ.get(
+        "MELLOW_GECKO", ROOT / "target/gecko-build/linux/dist/firefox/firefox"
+    )
+)
 LIBRARY = ROOT / "resources/ublock/library.json"
 COMPILER = ROOT / "helpers/blocker-extension/target/release/fixture"
 TOKEN = "a" * 48
@@ -36,15 +41,22 @@ class Site(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        self.server.requests.append((self.path, self.headers.get("Cookie"), time.monotonic()))
+        self.server.requests.append(
+            (self.path, self.headers.get("Cookie"), time.monotonic())
+        )
         self.send_response(200)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Set-Cookie", "login=kept; Path=/; Max-Age=86400")
-        self.send_header("Content-Type", "application/javascript" if ".js" in self.path else "text/html")
+        self.send_header(
+            "Content-Type",
+            "application/javascript" if ".js" in self.path else "text/html",
+        )
         self.end_headers()
         if self.path == "/default":
-            self.wfile.write(f"""<!doctype html><script src="http://ads.doubleclick.net:{self.server.server_port}/creative"></script>
-                             <script>fetch('/done/default')</script>""".encode())
+            self.wfile.write(
+                f"""<!doctype html><script src="http://ads.doubleclick.net:{self.server.server_port}/creative"></script>
+                             <script>fetch('/done/default')</script>""".encode()
+            )
         if self.path.startswith("/page"):
             self.wfile.write(b"""<!doctype html><script>window.early = !!window.mellowTest</script>
                 <div class="sponsor" style="display:block!important">ad</div>
@@ -66,9 +78,18 @@ class Pipe:
         self.stream.sendall(json.dumps(command).encode() + b"\n")
 
     def open(self, url):
-        self.send({"Open": {"id": 1, "url": url, "size": {"width": 640, "height": 480, "scale": 1024}, "shield": True}})
+        self.send(
+            {
+                "Open": {
+                    "id": 1,
+                    "url": url,
+                    "size": {"width": 640, "height": 480, "scale": 1024},
+                    "shield": True,
+                }
+            }
+        )
 
-    def until(self, key):
+    def until(self, key, *, forbidden=()):
         deadline = time.monotonic() + 10
         read = self.reader.read
         while time.monotonic() < deadline:
@@ -80,6 +101,8 @@ class Pipe:
                 return
             if tag == b"MLE1":
                 event = json.loads(read(int.from_bytes(read(4), "little")))
+                if isinstance(event, dict):
+                    assert not set(event).intersection(forbidden), event
                 if isinstance(event, dict) and key in event:
                     return event[key]
             elif tag in (b"MLW1", b"MLW2"):
@@ -109,24 +132,44 @@ class Gecko(unittest.TestCase):
 
     @contextlib.contextmanager
     def run_gecko(self, binary=FIREFOX, private=False):
-        prefs = (HERE / "prefs.js").read_text() + '\nuser_pref("browser.dom.window.dump.enabled", true);\n'
+        prefs = (
+            HERE / "prefs.js"
+        ).read_text() + '\nuser_pref("browser.dom.window.dump.enabled", true);\n'
         prefs += 'user_pref("network.dns.localDomains", "ads.doubleclick.net");\n'
         if private:
             prefs += 'user_pref("browser.privatebrowsing.autostart", true);\n'
         (self.profile / "user.js").write_text(prefs)
         with socket.create_server(("127.0.0.1", 0)) as server:
             server.settimeout(30)
-            env = dict(os.environ, HOME=str(self.home), MELLOW_HOST_HOME=str(self.home),
-                       MOZ_HEADLESS="1", MOZ_CRASHREPORTER_DISABLE="1",
-                       MELLOW_SURFACE=f"v4:{server.getsockname()[1]}:{TOKEN}",
-                       MELLOW_BLOCKING_DIR=str(self.home), MELLOW_BLOCKING_LIBRARY=str(LIBRARY))
+            env = dict(
+                os.environ,
+                HOME=str(self.home),
+                MELLOW_HOST_HOME=str(self.home),
+                MOZ_HEADLESS="1",
+                MOZ_CRASHREPORTER_DISABLE="1",
+                MELLOW_SURFACE=f"v4:{server.getsockname()[1]}:{TOKEN}",
+                MELLOW_BLOCKING_DIR=str(self.home),
+                MELLOW_BLOCKING_LIBRARY=str(LIBRARY),
+            )
             self.start = time.monotonic()
-            proc = subprocess.Popen([binary, "--no-remote", "--headless", "--profile", self.profile,
-                                     "--kiosk", "about:blank"], env=env)
+            proc = subprocess.Popen(
+                [
+                    binary,
+                    "--no-remote",
+                    "--headless",
+                    "--profile",
+                    self.profile,
+                    "--kiosk",
+                    "about:blank",
+                ],
+                env=env,
+            )
             try:
                 with server.accept()[0] as stream:
                     stream.settimeout(20)
-                    self.assertEqual(stream.recv(48, socket.MSG_WAITALL), TOKEN.encode())
+                    self.assertEqual(
+                        stream.recv(48, socket.MSG_WAITALL), TOKEN.encode()
+                    )
                     pipe = Pipe(stream, proc)
                     try:
                         yield pipe
@@ -148,8 +191,18 @@ class Gecko(unittest.TestCase):
             self.base = hashlib.sha256(rules).hexdigest()
             (self.home / (self.base + ".rules")).write_bytes(rules)
         sites = [{"host": "127.0.0.1", "exact": True, "on": False}] if off else []
-        return {"Rules": {"generation": generation, "base": self.base, "overlay": {
-            "enabled": True, "rules": "||" + MARK + ".test^", "sites": sites, "trusted": False}}}
+        return {
+            "Rules": {
+                "generation": generation,
+                "base": self.base,
+                "overlay": {
+                    "enabled": True,
+                    "rules": "||" + MARK + ".test^",
+                    "sites": sites,
+                    "trusted": False,
+                },
+            }
+        }
 
     def wait(self, path):
         for _ in range(500):
@@ -178,7 +231,9 @@ class Gecko(unittest.TestCase):
             self.assertEqual(self.site.requests, [])
             self.assertEqual(pipe.proc.wait(10), 226)
 
-    @unittest.skipUnless((ROOT / "target/default.rules").is_file(), "compile the default lists")
+    @unittest.skipUnless(
+        (ROOT / "target/default.rules").is_file(), "compile the default lists"
+    )
     def test_defaults(self):
         data = (ROOT / "target/default.rules").read_bytes()
         self.base = hashlib.sha256(data).hexdigest()
@@ -200,8 +255,15 @@ class Gecko(unittest.TestCase):
                 while not result["blocked"]:
                     result = pipe.until("Filtering")
                 self.assertEqual(result["recent"][0]["host"], "ads.doubleclick.net")
-                print("START", i, "gate", round((prepared-connected)*1000,1), "request",
-                      round((self.site.requests[0][2]-self.start)*1000,1), flush=True)
+                print(
+                    "START",
+                    i,
+                    "gate",
+                    round((prepared - connected) * 1000, 1),
+                    "request",
+                    round((self.site.requests[0][2] - self.start) * 1000, 1),
+                    flush=True,
+                )
 
     def test_stop(self):
         rules = self.rules()
@@ -213,16 +275,29 @@ class Gecko(unittest.TestCase):
             self.wait("/done/")
             self.assertEqual(pipe.until("Address")["url"], self.url)
             url = self.url.replace("/page", "/stop-here")
+
             def navigate(action):
                 pipe.send({"Send": {"id": 1, "command": {"Web": {action: url}}}})
+
             navigate("Load")
-            self.assertEqual(pipe.until("Stopped")["url"], url)
-            self.assertFalse(any(path == "/stop-here" for path, *_ in self.site.requests))
+            self.assertEqual(
+                pipe.until("Stopped", forbidden=("Address", "Failure"))["url"], url
+            )
+            self.assertFalse(
+                any(path == "/stop-here" for path, *_ in self.site.requests)
+            )
+            # A policy acknowledgement is a barrier for pending messages.
+            pipe.send(self.rules(2))
+            self.assertEqual(
+                pipe.until("RulesApplied", forbidden=("Address", "Failure")), 2
+            )
             navigate("OpenStopped")
             self.wait("/stop-here")
             self.assertEqual(pipe.until("Address")["url"], url)
             navigate("Load")
-            self.assertEqual(pipe.until("Stopped")["url"], url)
+            self.assertEqual(
+                pipe.until("Stopped", forbidden=("Address", "Failure"))["url"], url
+            )
             self.assertEqual(sum(p == "/stop-here" for p, *_ in self.site.requests), 1)
 
     def test_query_document_start(self):
@@ -254,14 +329,18 @@ class Gecko(unittest.TestCase):
             paths = [p for p, *_ in self.site.requests]
             self.assertNotIn("/blocked.js", paths)
             self.assertNotIn("/replace.js", paths)
-            pipe.send({"Send": {"id": 1, "command": {"Web": {"Reload": {"fresh": True}}}}})
+            pipe.send(
+                {"Send": {"id": 1, "command": {"Web": {"Reload": {"fresh": True}}}}}
+            )
             self.wait("/done/false/block/false")
             self.wait("/blocked.js")
         for file in self.home.rglob("*"):
             if file.is_file():
                 self.assertNotIn(MARK.encode(), file.read_bytes(), str(file))
 
-    @unittest.skipUnless((ROOT / "target/prior-gecko/firefox").exists(), "stage previous release")
+    @unittest.skipUnless(
+        (ROOT / "target/prior-gecko/firefox").exists(), "stage previous release"
+    )
     def test_upgrade(self):
         old = self.profile / "extensions/uBlock0@raymondhill.net.xpi"
         with self.run_gecko(ROOT / "target/prior-gecko/firefox") as pipe:
