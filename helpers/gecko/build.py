@@ -3,6 +3,8 @@
 
 import argparse
 import hashlib
+import functools
+import runpy
 import json
 import os
 import plistlib
@@ -12,7 +14,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -38,10 +40,6 @@ FILES = {
     "setup-x64.exe": (
         RELEASE + f"win64/en-US/Firefox%20Setup%20{VERSION}.exe",
         "c6c45593d5e366cd233c7eadb7dbd1a42d58a0a6fb4745f015f3be883500ec27f1cbd0f91e4a7c99a3ae0c34482140477720262319b51d0e41574a885a07bdbc",
-    ),
-    "ublock.xpi": (
-        "https://addons.mozilla.org/firefox/downloads/file/5456990/ublock_origin-1.78.2.xpi",
-        "8e2ab7a53250b3543318fe5bf98c5017333296b5d24d6070add67142818d10fe",
     ),
 }
 
@@ -346,7 +344,9 @@ def verify_stage(stage):
             CONTENT + "browser.xhtml"
         ):
             raise ValueError("Rebuild Gecko to support narrow panes.")
-    verify(stage / "mellow-ubo.xpi", FILES["ublock.xpi"][1])
+        for name, data in blocker().items():
+            if archive.read("mellow-blocker/" + name) != data:
+                raise ValueError(f"Rebuild Gecko to update {name}")
     if json.loads((stage / "distribution/policies.json").read_text()) != {
         "policies": POLICIES
     }:
@@ -450,7 +450,14 @@ def build(platform, refresh):
     obj = OUT / platform
     installer = obj / "browser/installer"
     archive, native = artifact(platform)
-    addon = fetch("ublock.xpi")
+    stage = obj / "dist/firefox"
+    if platform == "macos":
+        stage = stage / "Mellow.app/Contents/Resources"
+    # A copied artifact tree may contain absolute symlinks to its builder.
+    # Refresh the private archive directly, without invoking that tree's make.
+    if refresh and (stage / "browser/omni.ja").is_file():
+        stage_runtime(stage)
+        return
     state = OUT / "build-state"
     state.mkdir(exist_ok=True)
     env = dict(
@@ -486,21 +493,41 @@ def build(platform, refresh):
             if digest(stage / path.with_suffix("")) != digest(sig.with_suffix("")):
                 raise ValueError(f"Upstream binary changed for {path}")
             shutil.copyfile(sig, stage / path)
-    stage_runtime(stage, obj, addon)
+    stage_runtime(stage)
 
 
-def stage_runtime(stage, obj, addon):
+@functools.cache
+def blocker():
+    build = runpy.run_path(str(HERE.parent / "blocker-extension/build.py"))
+    return build["assets"]()
+
+
+def package_modules(stage):
+    additions = {CONTENT + name: data for name, data in modules().items()}
+    additions.update({"mellow-blocker/" + k: v for k, v in blocker().items()})
+    path = stage / "browser/omni.ja"
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        target = Path(tmp) / path.name
+        with ZipFile(path) as old, ZipFile(target, "w", ZIP_DEFLATED, compresslevel=1) as new:
+            for name in old.namelist():
+                if name not in additions and not name.startswith("mellow-blocker/"):
+                    new.writestr(name, old.read(name))
+            for name, data in additions.items():
+                new.writestr(name, data)
+        target.replace(path)
+
+
+def stage_runtime(stage):
     policies = stage / "distribution/policies.json"
     policies.parent.mkdir(exist_ok=True)
     policies.write_text(json.dumps({"policies": POLICIES}, indent=2) + "\n")
-    shutil.copyfile(addon, stage / "mellow-ubo.xpi")
-    shutil.copyfile(addon, obj / "dist/bin/mellow-ubo.xpi")
+    package_modules(stage)
+    for obsolete in ["mellow-ubo.xpi", "uBlock-Origin-license.txt"]:
+        (stage / obsolete).unlink(missing_ok=True)
     with ZipFile(stage / "omni.ja") as omni:
         (stage / "Gecko-license.html").write_bytes(
             omni.read("chrome/toolkit/content/global/license.html")
         )
-    with ZipFile(addon) as xpi:
-        (stage / "uBlock-Origin-license.txt").write_bytes(xpi.read("LICENSE.txt"))
     verify_stage(stage)
     print(stage)
 

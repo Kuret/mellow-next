@@ -540,36 +540,3 @@ export class MellowChild extends JSWindowActorChild {
     return false;
   }
 }
-// Open the two local destinations of the pinned toolbar in this same
-// surface. Never forward extension links, text or titles to the shell.
-export class MellowAddonChild extends JSWindowActorChild {
-  handleEvent(event) {
-    if (
-      !event.isTrusted ||
-      event.type !== "click" ||
-      event.button !== 0 ||
-      this.browsingContext.parent ||
-      this.document?.location.pathname !== "/popup-fenix.html"
-    )
-      return;
-    const link = event.composedPath().find((node) => node.localName === "a");
-    const path = link?.getAttribute("href");
-    if (path !== "logger-ui.html#_" && path !== "dashboard.html") return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    this.sendAsyncMessage(
-      "OpenPanel",
-      path === "dashboard.html" ? "Dashboard" : "Logger",
-    );
-  }
-
-  didDestroy() {
-    this.cancelPaint?.();
-    this.pending = null;
-  }
-
-  receiveMessage({ name, data }) {
-    if (name === "CancelKeyboard") this.pending = null;
-    if (name === "Keyboard") return deliverKey(this, data);
-  }
-}

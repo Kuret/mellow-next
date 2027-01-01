@@ -132,7 +132,7 @@ function spareWindow() {
   };
 }
 
-// A single signed extension and browser profile back a set of independent
+// A single built-in extension and browser profile back a set of independent
 // privileged windows. Only browser chrome can bind a window to a local
 // route. A page URL, tab title or window name never selects a route.
 function profileController(blocker, owners, transfers, media, spare) {
@@ -181,11 +181,11 @@ function profileController(blocker, owners, transfers, media, spare) {
       }
     }
   }
-  async function launch({ id, size, url, shield, linked }) {
+  async function launch({ id, size, url, filtering, linked }) {
     if (!Number.isInteger(id) || id <= last || id > 0xffffffff)
       throw new Error("Invalid page ID.");
     last = id;
-    if (!shield || !web(url) || slots.size >= 32) {
+    if (!web(url) || slots.size >= 32) {
       notice(id);
       return;
     }
@@ -219,6 +219,7 @@ function profileController(blocker, owners, transfers, media, spare) {
         inspectable: inspectable && linked !== true,
         comparable: linked === true,
         blocker,
+        filtering,
         owners,
         transfers,
         media,
@@ -237,6 +238,8 @@ function profileController(blocker, owners, transfers, media, spare) {
         child,
       );
       if (!slot.receive) throw new Error("Browser surface did not start.");
+      await slot.receive.ready;
+      if (!slots.has(id)) return;
       slot.receive({ Input: { Resize: size } });
       slot.receive({ Web: { Load: url } });
       queued -= slot.queue.length;
@@ -250,7 +253,7 @@ function profileController(blocker, owners, transfers, media, spare) {
     }
   }
   // The coordinator stays on its initial blank page. It never navigates.
-  guardTabs({ creating: false });
+  guardTabs();
   return (data) => {
     if (data === "Shutdown") quit();
     else if (negotiate) {

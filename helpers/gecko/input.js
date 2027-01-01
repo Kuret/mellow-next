@@ -3,7 +3,7 @@ const LINE = 40;
 // And this many for one notch.
 const NOTCH = 3 * LINE;
 
-function makeInput(view, protection, tools, beforeDispatch) {
+function makeInput(view, tools, beforeDispatch) {
   let x = 0;
   let y = 0;
   let local = [0, 0];
@@ -322,27 +322,18 @@ function makeInput(view, protection, tools, beforeDispatch) {
         // on the first key after a pane switch. Never send input there.
         const target = focused?.top === root ? focused : root;
         const url = target.currentWindowGlobal?.documentURI?.spec;
-        const popup = view.active !== browser;
-        const picker = !popup && target !== target.top && protection.frame(url);
-        const addon = popup || picker;
-        const allowed = popup
-          ? view.origin && url?.startsWith(view.origin)
-          : picker || web(url);
-        if (target.top === view.active.browsingContext && allowed) {
+        if (target.top === browser.browsingContext && web(url)) {
           // A focused web link activated with Enter has the same one-shot
-          // ability to open a tab as a click. Text and add-on keys never do.
+          // ability to open a tab as a click.
           const key = action.Key;
           if (
-            !addon &&
             key?.down &&
             key.code === 13 &&
             !(key.modifiers & (4 | 8 | 128))
           )
             permittedUntil = performance.now() + 900;
           return deliver(
-            target.currentWindowGlobal.getActor(
-              addon ? "MellowAddon" : "Mellow",
-            ),
+            target.currentWindowGlobal.getActor("Mellow"),
             action,
             false,
             guarded,

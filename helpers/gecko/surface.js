@@ -16,9 +16,8 @@ function makeSurface() {
         ?.style.setProperty("visibility", "hidden", "important");
     }
   }
-  let active = browser;
+  const active = browser;
   let toolbox = null;
-  let extensionOrigin = "";
   function prepare() {
     for (const [key, value] of Object.entries({
       position: "fixed",
@@ -257,12 +256,7 @@ function makeSurface() {
     const requestedPaint = invalid;
     const source = active.browsingContext?.currentWindowGlobal;
     const url = active.currentURI?.spec;
-    const allowed =
-      active === browser
-        ? web(url)
-        : url?.startsWith(extensionOrigin) &&
-          source?.documentURI?.spec?.startsWith(extensionOrigin);
-    if (!source || !allowed) {
+    if (!source || !web(url)) {
       // A new address wakes this up as well.
       schedule(Math.max(100, pauses[quiet]));
       if (quiet < pauses.length - 1) ++quiet;
@@ -540,23 +534,8 @@ function makeSurface() {
         (y * (toolbox ? window.innerHeight : rect.height)) / height,
       ];
     },
-    get origin() {
-      return extensionOrigin;
-    },
     get active() {
       return active;
-    },
-    show(next, origin = "") {
-      menu.hide();
-      ++generation;
-      observedWindowId = null;
-      active = next;
-      extensionOrigin = origin;
-      attempts = 0;
-      zoom = active.fullZoom;
-      rescale();
-      prepare();
-      wake();
     },
     zoom(percent) {
       menu.hide();

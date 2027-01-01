@@ -34,8 +34,11 @@ user_pref("signon.rememberSignons", false);
 user_pref("extensions.formautofill.addresses.enabled", false);
 user_pref("extensions.formautofill.creditCards.enabled", false);
 user_pref("extensions.update.enabled", false);
-// Avoid a catalog lookup for the bundled add-on. Keep signature and
-// blocklist checks, Remote Settings and uBO's filter updates intact.
+// The shield controls tracking-content requests, also in private windows.
+// Keep Gecko's cookie partitioning, Safe Browsing and signature checks.
+user_pref("privacy.trackingprotection.enabled", false);
+user_pref("privacy.trackingprotection.pbmode.enabled", false);
+user_pref("xpinstall.enabled", false);
 user_pref("extensions.getAddons.cache.enabled", false);
 user_pref("xpinstall.signatures.required", true);
 user_pref("dom.disable_open_during_load", true);

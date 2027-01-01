@@ -32,12 +32,13 @@ function fixture() {
     [
       order,
       input,
-      "const input = makeInput(view, {}, {}, () => {});",
+      "const input = makeInput(view, {}, () => {});",
       section,
       "progress",
     ].join("\n"),
     {
       browser,
+      protection: { committed() {} },
       Ci: { nsIWebProgressListener: flags },
       web: () => true,
       navigation: 0,

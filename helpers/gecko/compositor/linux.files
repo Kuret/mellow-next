@@ -35,7 +35,5 @@ libsoftokn3.so
 libssl3.so
 libxul.so
 mellow-audio.sha256
-mellow-ubo.xpi
 omni.ja
 platform.ini
-uBlock-Origin-license.txt

@@ -370,7 +370,7 @@ def build_source(platform, jobs, refresh, *, audio=False, compat=False):
     )
     stage = obj / "dist/firefox"
     # These are our builds. Never transplant signatures from the artifact build.
-    build.stage_runtime(stage, obj, build.fetch("ublock.xpi"))
+    build.stage_runtime(stage)
     if audio:
         (stage / "mellow-audio.sha256").write_text(audio_digest(stage / "libxul.so"))
 

@@ -32,8 +32,6 @@ function enforcePolicy(owners) {
     // the embedded web view. Firefox still needs them in its own chrome.
     const view = owner(info);
     if (!view) return true;
-    if (kind === policy.TYPE_SUBDOCUMENT && view.protection.frame(uri.spec))
-      return true;
     if (kind !== policy.TYPE_DOCUMENT && ["data", "blob"].includes(uri.scheme))
       return true;
     return (
@@ -144,10 +142,10 @@ function enforcePolicy(owners) {
   }
 }
 
-function guardTabs(protection) {
+function guardTabs() {
   gBrowser.tabContainer.addEventListener("TabOpen", (event) => {
     const tab = event.target;
-    if (tab.linkedBrowser === browser || protection.creating) return;
+    if (tab.linkedBrowser === browser) return;
     tab.linkedBrowser?.stop();
     queueMicrotask(() => {
       if (tab.isConnected)

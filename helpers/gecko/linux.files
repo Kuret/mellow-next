@@ -42,7 +42,5 @@ libsoftokn3.so
 libssl3.so
 libxul.so
 libxul.so.sig
-mellow-ubo.xpi
 omni.ja
 platform.ini
-uBlock-Origin-license.txt

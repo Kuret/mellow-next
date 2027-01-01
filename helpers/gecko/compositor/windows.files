@@ -26,7 +26,6 @@ lgpllibs.dll
 libEGL.dll
 libGLESv2.dll
 marshal.dll
-mellow-ubo.xpi
 mozavcodec.dll
 mozavutil.dll
 mozglue.dll
@@ -37,5 +36,4 @@ omni.ja
 platform.ini
 plugin-container.exe
 softokn3.dll
-uBlock-Origin-license.txt
 xul.dll

@@ -187,37 +187,28 @@ test("a stalled queue has bounds on age and length", async () => {
 });
 
 test("a hidden pane cannot deliver a pending edit on a later focus event", async () => {
-  const classes = vm.runInNewContext(
-    source("MellowChild.sys.mjs").replaceAll("export ", "") +
-      "\n[MellowChild, MellowAddonChild]",
+  const Actor = vm.runInNewContext(
+    source("MellowChild.sys.mjs").replaceAll("export ", "") + "\nMellowChild",
     { JSWindowActorChild: class {} },
   );
-  for (const Actor of classes) {
-    for (const reason of [
-      "cancel",
-      "field",
-      "navigation",
-      "destroy",
-      "ready",
-    ]) {
-      let focus = false;
-      let wake;
-      const sent = [];
-      const actor = new Actor();
-      actor.manager = { isCurrentGlobal: true };
-      actor.document = { activeElement: {}, hasFocus: () => focus };
-      actor.keys = (data) => sent.push(data);
-      actor.contentWindow = { setTimeout: (callback) => (wake = callback) };
-      const done = actor.receiveMessage({ name: "Keyboard", data: key });
-      if (reason === "destroy") actor.didDestroy();
-      if (reason === "cancel") actor.receiveMessage({ name: "CancelKeyboard" });
-      if (reason === "field") actor.document.activeElement = {};
-      if (reason === "navigation") actor.manager.isCurrentGlobal = false;
-      focus = true;
-      wake();
-      assert.equal(await done, reason === "ready");
-      assert.deepEqual(sent, reason === "ready" ? [key] : []);
-    }
+  for (const reason of ["cancel", "field", "navigation", "destroy", "ready"]) {
+    let focus = false;
+    let wake;
+    const sent = [];
+    const actor = new Actor();
+    actor.manager = { isCurrentGlobal: true };
+    actor.document = { activeElement: {}, hasFocus: () => focus };
+    actor.keys = (data) => sent.push(data);
+    actor.contentWindow = { setTimeout: (callback) => (wake = callback) };
+    const done = actor.receiveMessage({ name: "Keyboard", data: key });
+    if (reason === "destroy") actor.didDestroy();
+    if (reason === "cancel") actor.receiveMessage({ name: "CancelKeyboard" });
+    if (reason === "field") actor.document.activeElement = {};
+    if (reason === "navigation") actor.manager.isCurrentGlobal = false;
+    focus = true;
+    wake();
+    assert.equal(await done, reason === "ready");
+    assert.deepEqual(sent, reason === "ready" ? [key] : []);
   }
 });
 test("a finished composition ignores a later end or cancel for that field", async () => {
@@ -252,7 +243,7 @@ test("a finished composition ignores a later end or cancel for that field", asyn
       web: () => true,
     },
   );
-  const input = make({ active: browser }, {}, {}, () => {});
+  const input = make({ active: browser }, {}, () => {});
   const start = { Compose: { initial: true, text: "か" } };
   const ack = async () => {
     replies.shift()(true);
@@ -347,7 +338,6 @@ test("late network progress revokes link grants but keeps input with its documen
   );
   const input = make(
     { active: browser, menu: { control: () => false } },
-    {},
     { click: () => false, keys: () => false },
     () => {},
   );
@@ -391,7 +381,13 @@ test("Gecko confirms only the new viewport's own paint", async () => {
     source("MellowChild.sys.mjs").replaceAll("export ", "") + "\nMellowChild",
     { JSWindowActorChild: class {} },
   );
-  for (const reason of ["ready", "static", "replaced", "destroyed", "timeout"]) {
+  for (const reason of [
+    "ready",
+    "static",
+    "replaced",
+    "destroyed",
+    "timeout",
+  ]) {
     const actor = new Actor();
     actor.manager = { isCurrentGlobal: true };
     actor.browsingContext = {};
@@ -546,13 +542,21 @@ test("linked input checks its page when its turn comes, not when it arrives", as
   let there = true;
   let dropped = 0;
   h.push(key);
-  h.push(down, () => there, () => dropped++);
+  h.push(
+    down,
+    () => there,
+    () => dropped++,
+  );
   there = false;
   await h.ack();
   assert.deepEqual(h.sent, [key]);
   assert.equal(dropped, 1);
   there = true;
-  h.push(down, () => there, () => dropped++);
+  h.push(
+    down,
+    () => there,
+    () => dropped++,
+  );
   assert.deepEqual(h.sent, [key, down]);
   assert.equal(dropped, 1);
 });

@@ -170,18 +170,12 @@ async function runBrowser() {
     messageManagerGroups: ["browsers"],
     safeForUntrustedWebProcess: true,
   });
-  const blocker = await installBlocker();
-  ChromeUtils.registerWindowActor("MellowAddon", {
-    parent: { esModuleURI: "chrome://browser/content/MellowParent.sys.mjs" },
-    child: {
-      esModuleURI: "chrome://browser/content/MellowChild.sys.mjs",
-      events: { click: { capture: true } },
-    },
-    matches: [blocker.extension.getURL("") + "*"],
-    allFrames: true,
-    messageManagerGroups: ["browsers"],
-    safeForUntrustedWebProcess: true,
-  });
+  let blocker;
+  try {
+    blocker = await installBlocker();
+  } catch (error) {
+    return unusable(error);
+  }
   const owners = new Map();
   const media = installMedia(owners);
   if (manager) installDropdownScale(owners);
@@ -189,19 +183,19 @@ async function runBrowser() {
   installFilePicker(owners);
   const transfers = await installDownloads(owners);
   enforcePolicy(owners);
-  listenForCommands(
+  listenForCommands(gated(blocker,
     manager
       ? profileController(blocker, owners, transfers, media, spareWindow())
       : startView(blocker, owners),
-  );
+  ));
 }
 
-function startView({ extension, action }, owners) {
+function startView(blocker, owners) {
   emit({ Version: Services.appinfo.version });
   const view = makeSurface();
   const icon = siteIcon();
   const find = findInPage(view);
-  const protection = controls(extension, action, view);
+  const protection = blocker.bind(window, browser, emit, attached?.filtering);
   const files = attached ? downloadController(attached.transfers) : null;
   const dialogs = attached
     ? pageDialogs(view, (open) => input.setDialog(open))
@@ -220,12 +214,12 @@ function startView({ extension, action }, owners) {
       view.active === browser &&
       attached.live(),
   );
-  owners.set(browser, { protection, emit, files, dialogs, uploads, media });
-  guardTabs(protection);
+  owners.set(browser, { emit, files, dialogs, uploads, media });
+  guardTabs();
   browser.focus();
   view.wake();
   const tools = developerTools(view);
-  const input = makeInput(view, protection, tools, (action) => {
+  const input = makeInput(view, tools, (action) => {
     if (
       !tools.focused &&
       ((action.Click?.down && action.Click.button === "Left") ||
@@ -365,7 +359,10 @@ function startView({ extension, action }, owners) {
       if (muted || hidden) applySound();
     }
     emit({ Address: { url, share, same_document: sameDocument } });
-    if (!sameDocument) input.committed(committedWindowId);
+    if (!sameDocument) {
+      input.committed(committedWindowId);
+      protection.committed();
+    }
     view.wake();
     loadStatus();
   }
@@ -478,7 +475,6 @@ function startView({ extension, action }, owners) {
     if (closed || Services.startup.shuttingDown) return;
     reportTitle();
     files?.check();
-    protection.check();
   }, 250);
 
   browser.addEventListener("oop-browser-crashed", (event) => {
@@ -708,38 +704,13 @@ function startView({ extension, action }, owners) {
         if (tools.focused) return;
         action = { Text: action.Paste };
       }
-      if (action.Blocker) {
-        input.cancel();
-        media?.cancel();
-        uploads?.cancel();
-        tools.close();
-        protection.show(action.Blocker);
+      if (action.OpenStopped && web(action.OpenStopped)) {
+        const url = action.OpenStopped;
+        protection.openStopped(url).then(allowed => {
+          if (allowed && !closed) control({ Web: { Load: url } });
+          else emit("Refused");
+        }).catch(quit);
         return;
-      }
-      if (view.active !== browser) {
-        if (
-          action.Click ||
-          action.Key ||
-          action.Text ||
-          action.Edit ||
-          typeof action.Focus === "boolean" ||
-          action === "Leave"
-        ) {
-          input.web(action);
-          return;
-        }
-        // Reload the inspected page while keeping its logger open.
-        if (!action.Reload || !protection.logging) {
-          if (
-            !action.Load &&
-            action !== "Back" &&
-            action !== "Forward" &&
-            !action.Reload
-          )
-            return;
-          protection.show("Closed");
-          if (action === "Back" || action === "Forward") return;
-        }
       }
       if (
         action.Load ||
@@ -774,11 +745,11 @@ function startView({ extension, action }, owners) {
         else browser.reload();
       } else if (action.Zoom) view.zoom(action.Zoom);
       else if (action.Find) find(action.Find);
-      else if (typeof action.Shield === "boolean") emit("Refused");
       else input.web(action);
     }
   }
 
+  control.ready = protection.ready;
   return control;
 }
 

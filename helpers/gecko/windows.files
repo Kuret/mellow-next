@@ -32,7 +32,6 @@ lgpllibs.dll
 libEGL.dll
 libGLESv2.dll
 marshal.dll
-mellow-ubo.xpi
 mozavcodec.dll
 mozavutil.dll
 mozglue.dll
@@ -49,7 +48,6 @@ platform.ini
 plugin-container.exe
 plugin-container.exe.sig
 softokn3.dll
-uBlock-Origin-license.txt
 vcruntime140.dll
 vcruntime140_1.dll
 xul.dll

@@ -36,7 +36,6 @@ Resources/distribution/policies.json
 Resources/en.lproj/InfoPlist.strings
 Resources/firefox.icns
 Resources/jogfile.json
-Resources/mellow-ubo.xpi
 Resources/omni.ja
 Resources/platform.ini
 Resources/res/MainMenu.nib/classes.nib
@@ -70,4 +69,3 @@ Resources/res/cursors/zoomIn.png
 Resources/res/cursors/zoomIn@2x.png
 Resources/res/cursors/zoomOut.png
 Resources/res/cursors/zoomOut@2x.png
-Resources/uBlock-Origin-license.txt
