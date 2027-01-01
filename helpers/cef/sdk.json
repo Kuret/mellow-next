@@ -1,0 +1,31 @@
+{
+  "version": "158.0.7+g8900448+chromium-158.0.8127.108",
+  "linux64": {
+    "url": "https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_linux64_client.tar.bz2",
+    "sha256": "2aa06c0bc9c6c533e48a97e459558095e5e9b4f938fad0ff64a2df95c47b67de"
+  },
+  "windows64": {
+    "url": "https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_windows64_minimal.tar.bz2",
+    "sha256": "023833365c59078555fc083642083dfdd047213bc91f2fbf54074089bfc3e9af",
+    "commit": 3749,
+    "sandbox": "289b33a8be8a12a3",
+    "files": {
+      "CREDITS.html": "91a11616a26abb8ad1ffc273e85661a1374c5e7fedc9821ae15af7e8f5ca907f",
+      "LICENSE.txt": "2e69c36a7eaa4fa153426eab635c607ea0356cbc7a68a70f42a49e8ab8eb8106",
+      "chrome_100_percent.pak": "42df923dacd483e9d758c04acd9de1cd7d4c702b72407419b2e24b880694e12f",
+      "chrome_200_percent.pak": "a9ee364a709c3a7a2caf7ae70168c5ba313c8d51ba0992d3f957949b826d7d96",
+      "chrome_elf.dll": "b5761632ac9c8ac7a1edf4cb8c841168c31758d5e5dcfdc66dedb0f8513431cf",
+      "d3dcompiler_47.dll": "f5c95e919b4ffa1ac71049cd45b9f986d2965e6888395ca2806337985334fa56",
+      "dxcompiler.dll": "704fda30e70705f84f2369d42e00e336b6ad32ec0d585340874bad1589699edd",
+      "icudtl.dat": "e1ed8f674bb8449731b79cae956042da59f9ecbd37c8d3f86586a22b4836e5b2",
+      "libcef.dll": "75d159c9ed66a0425742e417a9dbda917dc521f9a4275c51c6a9b1690cd23184",
+      "locales/*": "203347316999f2d813ef10cd6010b9440b11c559a1f1a40bcb29ec10fb90eafb",
+      "mellowcef.exe": "9276dd95368eec72db195b27ab28c712b89defd6801c0845ddbb6445e71ed00b",
+      "resources.pak": "4a0aa53cd715976802d3b4ac4d59474a71d7a84d6f7b10c254afd1681cd77190",
+      "v8_context_snapshot.bin": "7b6b759e711d1a69d1f51f73e13662c6fc4e9282f541a3dbac9da679bdae7b44",
+      "vk_swiftshader.dll": "fdb77d66e163b7aa4670f0fb358691dbcfc58f4058600925833e8417b893a771",
+      "vk_swiftshader_icd.json": "32d83ff113fef532a9f97e0d2831f8656628ab1c99e9060f0332b1532839afd9",
+      "vulkan-1.dll": "ed243fdfd6cd61a0aa47423ee126712119ac6749ae0dba1c4995a441929fc45e"
+    }
+  }
+}
