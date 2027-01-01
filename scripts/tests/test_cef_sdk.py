@@ -67,6 +67,32 @@ class CefPins(unittest.TestCase):
             with self.subTest(platform), self.assertRaisesRegex(ValueError, platform):
                 cef_sdk.choose(other, "158.0.7")
 
+    def test_a_chromium_that_drops_site_data_is_refused(self):
+        dom = """BASE_FEATURE_ENUM_PARAM(DomStorageSqliteRolloutStage,
+            kDomStorageSqliteNewDatabasesStage, &kDomStorageSqliteNewDatabases,
+            DomStorageSqliteRolloutStage::%s, &kStages);"""
+        database = """BASE_FEATURE_ENUM_PARAM(SqliteRolloutStage,
+            kIdbSqliteOnDiskRolloutStage, &features::kIdbSqliteOnDiskRollout,
+            "stage",
+            SqliteRolloutStage::%s, &kStages);"""
+
+        def check(storage, indexed):
+            sources = {"features.cc": dom % storage, "bucket_context.cc": database % indexed}
+            cef_sdk.check_storage("1.2.3.4", lambda _, path: sources[path.rsplit("/", 1)[1]])
+
+        check("kUseLevelDbForNewDatabases", "kUseLevelDbForNewStores")
+        check("kUseSqliteForNewDatabases", "kUseSqliteForNewStores")
+        for storage, indexed in (
+            ("kUseSqliteOnly", "kUseSqliteForNewStores"),
+            ("kUseLevelDbForNewDatabases", "kUseLevelDbOnly"),
+            ("kUseLevelDbForNewDatabases", "kMigrateDataToSqliteGentle"),
+        ):
+            with self.subTest(storage + indexed), self.assertRaisesRegex(ValueError, "may drop"):
+                check(storage, indexed)
+        # The setting is no longer where we look for it.
+        with self.assertRaisesRegex(ValueError, "may drop"):
+            cef_sdk.check_storage("1.2.3.4", lambda *_: "")
+
     def archive(self, skip=""):
         files = {original: name.encode() for name, original in cef_sdk.WINDOWS.items()}
         files["Resources/locales/en-US.pak"] = b"english"

@@ -9,6 +9,7 @@ checks that follow.
 """
 
 import argparse
+import base64
 import hashlib
 import json
 import re
@@ -26,6 +27,23 @@ PINS = HELPER / "sdk.json"
 SITE = "https://cef-builds.spotifycdn.com/"
 # The Linux scripts also need the sample browser from the client archive.
 ARCHIVES = {"linux64": "client", "windows64": "minimal"}
+# Profiles can hold local storage and IndexedDB as LevelDB or as SQLite. The
+# patched Chromium of early packages wrote SQLite. Chromium has a default for
+# each. These values keep both kinds of existing data. Any other value, or
+# another place for it, loses the data of some profiles on first open.
+SOURCE = "https://chromium.googlesource.com/chromium/src/+/refs/tags"
+STORAGE = (
+    (
+        "components/services/storage/dom_storage/features.cc",
+        r"kDomStorageSqliteNewDatabasesStage,\s*&\w+,\s*DomStorageSqliteRolloutStage::(\w+)",
+        ("kUseLevelDbForNewDatabases", "kUseSqliteForNewDatabases"),
+    ),
+    (
+        "content/browser/indexed_db/instance/bucket_context.cc",
+        r'kIdbSqliteOnDiskRolloutStage,\s*&[\w:]+,\s*(?:"\w+",\s*)?SqliteRolloutStage::(\w+)',
+        ("kUseLevelDbForNewStores", "kUseSqliteForNewStores"),
+    ),
+)
 # We don't pin these two. Cargo downloads them on a Mac.
 PLATFORMS = (*ARCHIVES, "macosarm64", "macosx64")
 # Names of our package, and the same files in the Windows archive.
@@ -97,6 +115,23 @@ def choose(index, cef):
         [file] = [f for f in build["files"] if f["type"] == ARCHIVES[platform]]
         chosen[platform] = {"name": file["name"], "sha1": file["sha1"]}
     return builds[0]["cef_version"], chosen
+
+
+def chromium_source(version, path):
+    url = f"{SOURCE}/{version}/{path}?format=TEXT"
+    with urllib.request.urlopen(url, timeout=60) as source:
+        return base64.b64decode(source.read()).decode()
+
+
+def check_storage(version, read=chromium_source):
+    """Stop before a Chromium that drops the site data of existing profiles."""
+    for path, pattern, safe in STORAGE:
+        stages = re.findall(pattern, read(version, path))
+        if len(stages) != 1 or stages[0] not in safe:
+            raise ValueError(
+                f"Chromium {version} may drop local storage or IndexedDB of existing profiles. "
+                f"Read {path} at that version and docs/BUILD.md before you continue."
+            )
 
 
 def download(name, sha1, folder):
@@ -177,6 +212,7 @@ def main():
         with urllib.request.urlopen(SITE + "index.json", timeout=60) as source:
             index = json.load(source)
         build, files = choose(index, crate_build(args.crate, lock.read_text()))
+        check_storage(build.partition("+chromium-")[2])
         with tempfile.TemporaryDirectory(dir="/var/tmp") as folder:
             paths, archives = {}, {}
             for platform, file in files.items():
