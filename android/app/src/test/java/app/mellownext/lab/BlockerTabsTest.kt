@@ -30,7 +30,7 @@ class BlockerTabsTest {
                 { _, _ -> error("Unexpected navigation") },
                 { _, _ -> error("Unexpected popup") },
                 sites = MobileSites(mobileSiteId(), testing = comparing),
-                comparison = if (comparing) ComparisonChannel({}, {}) else null,
+                comparison = if (comparing) ComparisonChannel(object : ComparisonEvents {}) else null,
                 privateContext = privateContext,
             )
         page.lifecycle(show = true, select = false)

@@ -216,19 +216,15 @@ class BrowserActivity : ComponentActivity() {
                             val actions =
                                 remember(state) {
                                     MobileActions(
-                                        comparisonStores = {
-                                            if (
-                                                runCatching {
-                                                        androidx.webkit.WebViewFeature
-                                                            .isFeatureSupported(
-                                                                androidx.webkit.WebViewFeature
-                                                                    .JS_INJECTION_IN_FRAME_AND_WORLD
-                                                            )
-                                                    }
-                                                    .getOrDefault(false)
-                                            )
-                                                app.comparisons
-                                            else null
+                                        canLinkInput = {
+                                            runCatching {
+                                                    androidx.webkit.WebViewFeature
+                                                        .isFeatureSupported(
+                                                            androidx.webkit.WebViewFeature
+                                                                .JS_INJECTION_IN_FRAME_AND_WORLD
+                                                        )
+                                                }
+                                                .getOrDefault(false)
                                         },
                                         extension = {
                                             runCatching { app.blocker }

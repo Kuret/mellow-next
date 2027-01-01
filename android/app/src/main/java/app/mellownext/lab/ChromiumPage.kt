@@ -251,7 +251,7 @@ internal class ChromiumPage(
         // replay a signed request or lose this profile’s authentication.
         view.setDownloadListener { _, _, _, _, _ ->
             if (!closed) {
-                page.comparison?.block()
+                page.comparison?.refuse()
                 page.downloads?.unavailable(page)
             }
         }
@@ -540,7 +540,7 @@ internal class ChromiumPage(
         }
 
         override fun onPermissionRequest(request: PermissionRequest) {
-            page.comparison?.block()
+            page.comparison?.refuse()
             // WebView can introduce new resource kinds. Never pass through
             // the request array, even if a known resource is also present.
             val media = page.media
@@ -590,9 +590,12 @@ internal class ChromiumPage(
             isUserGesture: Boolean,
             resultMsg: Message,
         ): Boolean {
-            if (!closed) page.comparison?.block()
-            if (!closed && isUserGesture && view === browser)
-                page.links.fromWebView(view, popup = true)
+            val opened =
+                !closed &&
+                    isUserGesture &&
+                    view === browser &&
+                    page.links.fromWebView(view, popup = true)
+            if (!closed && !opened) page.comparison?.refuse()
             return false
         }
     }

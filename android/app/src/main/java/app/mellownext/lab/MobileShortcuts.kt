@@ -15,6 +15,13 @@ internal fun MobileComparison.historyShortcut(event: KeyEvent): Boolean {
     return true
 }
 
+internal fun MobileComparison.reloadShortcut(event: KeyEvent): Boolean {
+    if (event.keyCode != KeyEvent.KEYCODE_R || !event.hasModifiers(KeyEvent.META_CTRL_ON))
+        return false
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) reload()
+    return true
+}
+
 internal fun MobileComparison.leaderShortcut(event: KeyEvent): Boolean {
     if (separate || confirming) return false
     if (
@@ -68,7 +75,10 @@ internal fun BrowserState.lockShortcut(event: KeyEvent, lock: () -> Unit): Boole
 internal fun BrowserState.shortcut(event: KeyEvent): Boolean {
     val state = this
     comparing?.let { pair ->
-        if (pair.historyShortcut(event) || pair.leaderShortcut(event)) return true
+        if (
+            pair.historyShortcut(event) || pair.reloadShortcut(event) || pair.leaderShortcut(event)
+        )
+            return true
         if (
             event.action == KeyEvent.ACTION_DOWN &&
                 event.repeatCount == 0 &&

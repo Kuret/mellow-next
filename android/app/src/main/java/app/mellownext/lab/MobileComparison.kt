@@ -1,9 +1,11 @@
 package app.mellownext.lab
 
 import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.compose.runtime.*
 import app.mellownext.core.*
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 
 internal interface ComparisonOutput {
     val hasKeyFocus: Boolean
@@ -18,15 +20,21 @@ internal interface ComparisonOutput {
 
     fun deliver(step: ComparisonStep): Boolean
 
+    /** Send a hardware key to the page as it came in. */
+    fun type(event: KeyEvent): Boolean = false
+
     fun cancel()
 }
 
-/** Test pages have no Session, no destination in the sidebar and no writer. */
+/**
+ * Two engines on the same page. They use the site data of the Space, like its tabs do, but have no
+ * Session, no destination in the sidebar and no writer.
+ */
 internal class MobileComparison(
     val row: Row,
     lead: Engine,
-    sites: MobileSites,
-    private val retire: (MobileSites) -> Unit,
+    private val sites: MobileSites,
+    private val retire: (MobileSites) -> Unit = {},
     private val time: () -> Long = SystemClock::uptimeMillis,
 ) {
     private val input = ComparisonInput(lead == Engine.Gecko)
@@ -47,10 +55,23 @@ internal class MobileComparison(
     var mismatchPoint by mutableStateOf<ComparisonPoint?>(null)
         private set
 
+    /** Where each pane stands next to the one that leads. Only useful while linked. */
+    var standings by mutableStateOf(List(2) { ComparisonStanding.WAITING })
+        private set
+
+    /** What was typed stayed in the leading pane. */
+    var keptPrivate by mutableStateOf(false)
+        private set
+
+    /** A page asked for something that a comparison doesn't offer. */
+    class Refusal(val pane: Int)
+
+    var refusal by mutableStateOf<Refusal?>(null)
+        private set
+
     var restarting by mutableStateOf(false)
         private set
 
-    var resetError by mutableStateOf(false)
     var confirming by mutableStateOf(false)
         private set
 
@@ -75,27 +96,66 @@ internal class MobileComparison(
     val recent
         get() = used ?: leader
 
-    /** One pane moved alone, or Back found no earlier page in it. */
-    class HistoryNote(val pane: Int, val forward: Boolean, val moved: Boolean)
+    /** Back found no earlier page in this pane, but the other one has some. */
+    class HistoryNote(val pane: Int)
 
     var historyNote by mutableStateOf<HistoryNote?>(null)
         private set
 
+    // A key waits for the answer of each pane. Rust only sees its number.
+    private val keys = LinkedHashMap<UInt, KeyEvent>()
+    private var ticket = 0u
+
+    private val apart = BooleanArray(2) { true }
+    private val realign = LongArray(2)
+    private val sent = BooleanArray(2)
+
     val engines = listOf(Engine.Chromium, Engine.Gecko)
-    private val currentPages = mutableStateListOf(page(0, sites), page(1, sites))
+    private val currentPages = mutableStateListOf(page(0), page(1))
     val pages: List<MobileTab>
         get() = currentPages
 
-    private fun page(i: Int, sites: MobileSites) =
+    private fun page(i: Int, address: String = row.url) =
         MobileTab(
-                row,
+                row.copy(url = address),
                 engines[i],
                 { _, _ -> },
                 { _, _ -> },
                 sites,
-                comparison = ComparisonChannel({ invalidate(i, false) }, { interrupt(i, it) }),
+                comparison = ComparisonChannel(Events(i)),
             )
             .apply { mute(true) }
+
+    private inner class Events(private val i: Int) : ComparisonEvents {
+        private fun tell(batch: () -> ComparisonBatch) {
+            if (closed) return
+            stopInspection()
+            pulse()
+            apply(batch())
+        }
+
+        override fun changed() = tell { input.usable(i, usable(i)) }
+
+        override fun refused() {
+            if (!closed) refusal = Refusal(i)
+        }
+
+        override fun address(url: String, get: Boolean, sameDocument: Boolean) {
+            if (closed) return
+            if (!sameDocument) {
+                apart[i] = true
+                realign[i] = 0
+                fieldChoice = null
+                // The gesture belongs to the page that went away.
+                if (i == leader && !separate) outputs[i]?.cancel()
+            }
+            tell { input.address(i, url, get, sameDocument) }
+        }
+
+        override fun proven() = tell { input.proven(i) }
+
+        override fun loading(running: Boolean) = tell { input.loading(i, running) }
+    }
 
     fun canRetry(stopped: MobileTab): Boolean =
         !closed &&
@@ -106,37 +166,38 @@ internal class MobileComparison(
             stopped.failure != null &&
             (stopped.comparison?.closed == true || (stopped.driver == null && !stopped.hasCommit))
 
-    // Never replace a live page for a network, certificate or layout error.
-    // Start from the original GET, independently of any redirect in either pane.
-    fun retry(stopped: MobileTab, fresh: MobileSites): Boolean {
-        if (!canRetry(stopped) || !fresh.testing || pages.any { it.sites?.key == fresh.key })
-            return false
+    /**
+     * Open a new view for a renderer that stopped. It joins at the address of the leading pane, or at
+     * the start when that page came from a form.
+     */
+    fun retry(stopped: MobileTab): Boolean {
+        if (!canRetry(stopped)) return false
         val i = pages.indexOf(stopped)
-        val old = requireNotNull(stopped.sites)
-        val replacement = page(i, fresh)
-        if (reason == null || (reason == ComparisonPause.PAGE && problem == i)) useSeparately()
-        else reset()
+        val address = input.joining()?.takeIf { i != leader && !separate } ?: row.url
         outputs[i]?.let { detach(i, it) }
         stopped.destroy()
-        currentPages[i] = replacement
-        // At first both engines share one cleanup record, but never a
-        // cookie jar. A later retry can leave a record with no users.
-        if (pages.none { it.sites === old }) retire(old)
+        sent[i] = false
+        apart[i] = true
+        currentPages[i] = page(i, address)
+        apply(input.reopen(i))
         return true
     }
 
     private fun channel(pane: Int) = requireNotNull(pages[pane].comparison)
 
+    /** Shows its page and can take input, even if it is still loading the rest. */
+    fun usable(i: Int): Boolean {
+        val page = pages.getOrNull(i) ?: return false
+        return !closed &&
+            page.alive &&
+            page.failure == null &&
+            page.hasCommit &&
+            page.comparison?.ready == true
+    }
+
+    /** Both engines show the same address. */
     val ready
-        get() =
-            !closed &&
-                pages.all {
-                    it.canReplace &&
-                        it.hasCommit &&
-                        it.activeOrigin != null &&
-                        it.comparison?.ready == true
-                } &&
-                pages.first().url == pages.last().url
+        get() = pages.indices.all(::usable) && pages.first().url == pages.last().url
 
     private val idle
         get() =
@@ -149,7 +210,11 @@ internal class MobileComparison(
     // Never capture an independent pane or a pending local form. A
     // request belongs to these views and this layout only.
     val canInspect
-        get() = idle && !separate && fieldChoice == null && pages.none { it.edited }
+        get() =
+            idle &&
+                !separate &&
+                fieldChoice == null &&
+                pages.none { it.edited || it.loading || it.localResult }
 
     val canChooseField
         get() = idle && reason == null && inspection == null
@@ -189,27 +254,30 @@ internal class MobileComparison(
 
     fun detach(i: Int, output: ComparisonOutput) {
         if (outputs[i] !== output) return
-        invalidate(i, true)
+        relayout(i)
         output.cancel()
         outputs[i] = null
     }
 
-    fun invalidate(i: Int, layout: Boolean) {
+    /** A view changed size. An answer about its old layout can't move a finger in the new one. */
+    fun relayout(i: Int) {
         stopInspection()
         if (closed) return
-        if (layout) channel(i).layoutChanged()
-        reset()
-        apply(input.invalidate(i, layout))
-        // A finger can still be down in the view while it decides between a tap
-        // and a scroll. No check has reached the shared input queue in that case.
-        outputs.forEach { if (it?.pressing == true) it.cancel() }
+        fieldChoice = null
+        channel(i).layoutChanged()
+        channel(i).cancel()
+        if (i == leader && !separate) outputs[i]?.cancel()
+        if (reason != null) return
+        pulse()
+        apply(input.invalidate(i, true))
     }
 
-    fun interrupt(i: Int, why: ComparisonPause = ComparisonPause.INTERRUPTED) {
-        stopInspection()
+    /** Drop the gesture under way. The panes stay linked. */
+    fun abandon(i: Int) {
         if (closed || reason != null) return
-        reset()
-        apply(input.interrupt(i, why))
+        channel(i).cancel()
+        outputs[i]?.cancel()
+        apply(input.invalidate(i, true))
     }
 
     fun useSeparately() {
@@ -222,7 +290,7 @@ internal class MobileComparison(
         if (!closed && separate && i in pages.indices) used = i
     }
 
-    class Departure(val pane: Int, val forward: Boolean, val revision: Long)
+    class Departure(val panes: List<Int>, val forward: Boolean, val revisions: List<Long>)
 
     var leaving by mutableStateOf<Departure?>(null)
         private set
@@ -246,19 +314,20 @@ internal class MobileComparison(
                         it.comparison?.closed == false
                 }
 
+    private fun revisions() = pages.indices.map { channel(it).revision }
+
     fun requestReturn() {
         if (!canReturn) return
-        returning = ReturnStep(pages.indices.map { channel(it).revision })
+        returning = ReturnStep(revisions())
         confirming = true
     }
 
-    // Keep the live engines and their own cookies. Only the original GET
-    // belongs to both panes. Neither engine supplies the other's address.
+    // Keep the live engines. Only the original GET belongs to both panes.
     fun confirmReturn(step: ReturnStep) {
         if (returning !== step) return
         returning = null
         confirming = false
-        if (!canReturn || pages.indices.any { channel(it).revision != step.revisions[it] }) return
+        if (!canReturn || revisions() != step.revisions) return
         useSeparately()
         historyNote = null
         used = null
@@ -277,36 +346,33 @@ internal class MobileComparison(
             if (forward) page.forward else page.back
     }
 
-    // Each engine walks its own history. Never repeat a browser control
-    // in the other pane or load one engine's address in the other.
+    // Each engine walks its own history. The panes take a step together while
+    // linked, and the address that follows decides if they still match.
     fun travel(i: Int, forward: Boolean): Boolean {
         if (confirming || inspection != null || !canTravel(i, forward)) return false
-        val linked = !separate
-        if (linked) useSeparately()
-        if (!separate) return false
-        used = i
-        val page = pages[i]
-        if (page.edited || page.localResult) {
-            historyNote = null
+        if (reason != null && !separate) useSeparately()
+        val panes = if (separate) listOf(i) else pages.indices.filter { canTravel(it, forward) }
+        if (separate) used = i
+        historyNote = null
+        val step = Departure(panes, forward, revisions())
+        if (panes.any { pages[it].edited || pages[it].localResult }) {
             confirming = true
-            leaving = Departure(i, forward, channel(i).revision)
-        } else {
-            historyNote = if (linked) HistoryNote(i, forward, true) else null
-            page.travel(forward)
-        }
+            leaving = step
+        } else move(step)
         return true
+    }
+
+    private fun move(step: Departure) {
+        input.acted()
+        step.panes.forEach { pages[it].travel(step.forward) }
     }
 
     fun confirmTravel(step: Departure) {
         if (leaving !== step) return
         leaving = null
         confirming = false
-        if (
-            separate &&
-                canTravel(step.pane, step.forward) &&
-                channel(step.pane).revision == step.revision
-        )
-            pages[step.pane].travel(step.forward)
+        if (step.panes.all { canTravel(it, step.forward) } && revisions() == step.revisions)
+            move(step)
     }
 
     /** False leaves Back to the caller: an open overlay, or no pane has an earlier page. */
@@ -315,65 +381,61 @@ internal class MobileComparison(
         val i = recent
         if (travel(i, false)) return true
         // Closing here would also discard the history of the other pane.
-        if (pages.indices.none { it != i && canTravel(it, false) }) return false
-        historyNote = HistoryNote(i, false, false)
+        if (!separate || pages.indices.none { it != i && canTravel(it, false) }) return false
+        historyNote = HistoryNote(i)
         return true
+    }
+
+    /** Never load a page that came from a form again. That could send the form twice. */
+    fun reload() {
+        if (closed || confirming || inspection != null) return
+        if (outputs.any { it?.pressing == true }) return
+        pages.indices
+            .filter { !separate || it == recent }
+            .map { pages[it] }
+            .filter { it.driver != null && it.hasCommit && !it.localResult && it.failure == null }
+            .forEach { it.driver?.reload() }
     }
 
     fun forget(note: HistoryNote) {
         if (historyNote === note) historyNote = null
     }
 
+    fun forget(note: Refusal) {
+        if (refusal === note) refusal = null
+    }
+
     fun canLead(i: Int) =
         i in pages.indices &&
             i != leader &&
-            ready &&
+            usable(i) &&
             reason == null &&
             !confirming &&
             inspection == null
 
     fun chooseLeader(i: Int) {
-        if (
-            !canLead(i) ||
-                outputs.any { it?.pressing == true } ||
-                pages.any { it.comparison?.busy == true }
-        )
-            return
+        if (!canLead(i) || outputs.any { it?.pressing == true } || input.leading()) return
         val moveFocus = outputs[leader]?.hasKeyFocus == true
         link(i)
         if (moveFocus && leader == i && reason == null) outputs[i]?.takeKeyFocus()
     }
 
     fun link(i: Int) {
-        if (!ready || i !in pages.indices || confirming || inspection != null) return
+        if (!usable(i) || confirming || inspection != null) return
         val wasSeparate = separate
         reset()
+        // The panes can have scrolled apart.
+        for (pane in pages.indices) realign[pane] = if (pane == i) 0 else time()
+        pulse()
         apply(input.resume(i))
         if (wasSeparate) outputs.forEach { it?.cancel() }
-    }
-
-    /** Give a redirect or history update time to arrive in the slower renderer. */
-    fun checkAddresses() {
-        if (closed || pages.any { it.loading && it.failure == null } || ready) return
-        val i =
-            pages
-                .indexOfFirst { it.failure != null || !it.canReplace || it.activeOrigin == null }
-                .takeIf { it >= 0 }
-        when {
-            i != null -> interrupt(i, ComparisonPause.PAGE)
-            pages[0].url != pages[1].url -> interrupt(1 - leader, ComparisonPause.PAGE)
-            else ->
-                interrupt(
-                    pages.indexOfFirst { it.comparison?.ready != true }.coerceAtLeast(0),
-                    ComparisonPause.TIMEOUT,
-                )
-        }
     }
 
     private fun reset() {
         fieldChoice = null
         generation++
         ticking = false
+        keys.clear()
         pages.forEach { it.comparison?.cancel() }
     }
 
@@ -389,16 +451,34 @@ internal class MobileComparison(
     fun beginSwipe(i: Int, x: Double, y: Double, toX: Double, toY: Double, horizontal: Boolean) =
         submit(i) { input.beginSwipe(i, x, y, toX, toY, horizontal) }
 
+    /** A key from a hardware keyboard, for every pane that has the same field. */
+    fun key(i: Int, event: KeyEvent) =
+        submit(i) {
+            val enter =
+                event.keyCode == KeyEvent.KEYCODE_ENTER ||
+                    event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+            ticket++
+            keys[ticket] = KeyEvent(event)
+            while (keys.size > MAX_KEYS) keys.remove(keys.keys.first())
+            val down = event.action == KeyEvent.ACTION_DOWN
+            val presses = enter || event.keyCode == KeyEvent.KEYCODE_SPACE
+            input.typed(i, ticket, enter && down, presses, down)
+        }
+
+    /** The on-screen keyboard talks to the leading page by itself. */
+    fun typedOnScreen() {
+        if (!closed) input.acted()
+    }
+
     private inline fun submit(i: Int, action: () -> ComparisonBatch) {
         if (
-            closed ||
-                confirming ||
+            confirming ||
                 inspection != null ||
                 i != leader ||
                 fieldChoice != null ||
                 reason != null ||
-                !ready ||
-                outputs.any { it == null }
+                !usable(i) ||
+                outputs[i] == null
         )
             return
         pulse()
@@ -419,14 +499,24 @@ internal class MobileComparison(
 
     fun tick() {
         if (closed || reason != null || !ticking) return
-        if (time() >= until) ticking = false
+        for (pane in pages.indices) {
+            val at = realign[pane]
+            if (at == 0L || time() < at) continue
+            realign[pane] = 0
+            if (pane != leader && usable(pane) && pages[pane].url == pages[leader].url)
+                apply(input.realign(pane))
+        }
         apply(input.tick())
+        // A pane can still owe a click that waits for its cookie dialog.
+        if (time() >= until && input.resting() && realign.all { it == 0L }) ticking = false
     }
 
     private fun apply(batch: ComparisonBatch) {
         val epoch = generation
         leader = batch.leader
         mismatchPoint = batch.mismatchPoint
+        standings = batch.standings
+        keptPrivate = batch.keptPrivate
         if (batch.reason != ComparisonPause.PAUSED) used = null
         if (batch.reason == null) historyNote = null
         if (batch.reason != null) {
@@ -438,32 +528,69 @@ internal class MobileComparison(
         }
         reason = null
         problem = null
+        for (i in pages.indices) {
+            val now = usable(i)
+            if (sent[i] != now) {
+                sent[i] = now
+                pulse()
+                apply(input.usable(i, now))
+                if (epoch != generation || reason != null) return
+            }
+        }
+        for (i in pages.indices) {
+            if (i == leader) apart[i] = false
+            else if (
+                apart[i] && sent[i] && sent[leader] && pages[i].url == pages[leader].url
+            ) {
+                // Give the new page a moment to settle before it scrolls along.
+                apart[i] = false
+                realign[i] = time() + 350
+                pulse()
+            }
+        }
+        for (visit in batch.visits) {
+            val page = pages[visit.pane]
+            if (visit.pane != leader && page.alive && page.comparison?.closed == false)
+                page.driver?.go(visit.url)
+        }
         for (step in batch.steps) {
             if (closed || epoch != generation || reason != null) return
-            val i = step.pane
-            when (step.action) {
-                ComparisonAction.CANCEL -> outputs[i]?.cancel()
-                ComparisonAction.INSPECT -> {
-                    val ok =
-                        channel(i).inspect(requireNotNull(step.question)) { answer ->
-                            if (!closed && epoch == generation && reason == null && ready) {
-                                pulse()
-                                apply(input.answer(i, answer))
-                            }
+            perform(step, epoch)
+        }
+    }
+
+    private fun perform(step: ComparisonStep, epoch: Long) {
+        val i = step.pane
+        when (step.action) {
+            ComparisonAction.CANCEL -> outputs[i]?.cancel()
+            ComparisonAction.INSPECT -> {
+                val question = requireNotNull(step.question)
+                val asked =
+                    channel(i).inspect(question) { answer ->
+                        if (!closed && epoch == generation && reason == null) {
+                            pulse()
+                            apply(input.answer(i, answer))
                         }
-                    if (!ok) interrupt(i)
+                    }
+                // The page went away. Its next document gets a new question.
+                if (!asked) {
+                    val id = JSONObject(question).getLong("id")
+                    apply(input.answer(i, """{"id":$id,"result":{"Err":"Page"}}"""))
                 }
-                else -> if (!ready || outputs[i]?.deliver(step) != true) interrupt(i)
             }
+            ComparisonAction.TYPE -> keys[step.ticket]?.let { outputs[i]?.type(it) }
+            else ->
+                if (outputs[i]?.deliver(step) != true) {
+                    if (i == leader) abandon(i) else outputs[i]?.cancel()
+                }
         }
     }
 
     fun requestRestart() {
         if (closed || confirming || inspection != null) return
-        interrupt(leader)
+        outputs.forEach { it?.cancel() }
         confirming = true
         restarting = true
-        resetError = false
     }
 
     fun requestClose(): Boolean {
@@ -483,7 +610,7 @@ internal class MobileComparison(
             return false
         }
         if (pages.none { it.edited || it.localResult }) return true
-        interrupt(leader)
+        outputs.forEach { it?.cancel() }
         confirming = true
         return false
     }
@@ -491,7 +618,9 @@ internal class MobileComparison(
     fun hide() {
         if (closed) return
         if (leaving != null || returning != null) requestClose()
-        interrupt(leader)
+        stopInspection()
+        fieldChoice = null
+        if (reason == null) abandon(leader)
         pages.forEach { it.lifecycle(false, false) }
     }
 
@@ -504,6 +633,10 @@ internal class MobileComparison(
         outputs.fill(null)
         pages.forEach { it.destroy() }
         input.close()
-        pages.map { requireNotNull(it.sites) }.distinct().forEach(retire)
+        retire(sites)
+    }
+
+    private companion object {
+        const val MAX_KEYS = 256
     }
 }

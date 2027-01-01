@@ -16,7 +16,7 @@ internal class GeckoDevicePolicy(
         permissions: Array<out String>?,
         callback: PermissionDelegate.Callback,
     ) {
-        page.comparison?.block()
+        page.comparison?.refuse()
         if (current(session) && page.media?.canEnumerate(page, permissions) == true)
             callback.grant()
         else callback.reject()
@@ -29,7 +29,7 @@ internal class GeckoDevicePolicy(
         audio: Array<out MediaSource>?,
         callback: PermissionDelegate.MediaCallback,
     ) {
-        page.comparison?.block()
+        page.comparison?.refuse()
         val media = page.media
         if (
             media == null ||

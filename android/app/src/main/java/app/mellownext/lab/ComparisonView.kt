@@ -7,7 +7,6 @@ import android.os.SystemClock
 import android.view.*
 import android.widget.FrameLayout
 import app.mellownext.core.ComparisonAction as Act
-import app.mellownext.core.ComparisonPause
 import app.mellownext.core.ComparisonStep
 import kotlin.math.*
 
@@ -75,7 +74,7 @@ internal class ComparisonView(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (pair.pages[pane] === page && oldw > 0 && oldh > 0 && (w != oldw || h != oldh))
-            pair.invalidate(pane, true)
+            pair.relayout(pane)
     }
 
     private fun MotionEvent.submit(act: Act, dx: Short = 0, dy: Short = 0) {
@@ -87,7 +86,7 @@ internal class ComparisonView(
         if (
             !nx.isFinite() || !ny.isFinite() || (!captured && (nx !in 0.0..1.0 || ny !in 0.0..1.0))
         ) {
-            pair.interrupt(pane, ComparisonPause.LAYOUT)
+            pair.abandon(pane)
             return
         }
         pair.gesture(pane, act, nx.coerceIn(0.0, 1.0), ny.coerceIn(0.0, 1.0), dx, dy)
@@ -144,7 +143,7 @@ internal class ComparisonView(
 
     private fun pressPending() {
         val at = takePending() ?: return
-        if (!touching || !leading || blocked || !pair.ready) {
+        if (!touching || !leading || blocked || !pair.usable(pane)) {
             cancel()
             return
         }
@@ -161,7 +160,7 @@ internal class ComparisonView(
                 val px = if (index == historySize) x else getHistoricalX(index)
                 val py = if (index == historySize) y else getHistoricalY(index)
                 if (px !in 0f..width.toFloat() || py !in 0f..height.toFloat()) {
-                    pair.interrupt(pane, ComparisonPause.LAYOUT)
+                    pair.abandon(pane)
                     return
                 }
                 val dx = px - at.x
@@ -217,18 +216,18 @@ internal class ComparisonView(
                 event.buttonState and
                     (MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_TERTIARY) != 0
         ) {
-            pair.interrupt(pane)
+            pair.abandon(pane)
             return true
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (touching) {
-                    pair.interrupt(pane)
+                    pair.abandon(pane)
                     return true
                 }
-                if (!pair.ready) return true
+                if (!pair.usable(pane)) return true
                 if (event.x !in 0f..<width.toFloat() || event.y !in 0f..<height.toFloat()) {
-                    pair.interrupt(pane, ComparisonPause.LAYOUT)
+                    pair.abandon(pane)
                     return true
                 }
                 touching = true
@@ -251,9 +250,9 @@ internal class ComparisonView(
             }
             MotionEvent.ACTION_CANCEL ->
                 if (touching) {
-                    if (pending != null) cancel() else pair.interrupt(pane)
+                    if (pending != null) cancel() else pair.abandon(pane)
                 }
-            else -> pair.interrupt(pane)
+            else -> pair.abandon(pane)
         }
         return true
     }
@@ -277,23 +276,36 @@ internal class ComparisonView(
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode in systemKeys) return false
+        // Close the comparison, not something in the page.
+        if (event.isCtrlPressed && event.keyCode == KeyEvent.KEYCODE_W) return false
         if (blocked) return true
-        if (pair.historyShortcut(event)) return true
+        if (pair.historyShortcut(event) || pair.reloadShortcut(event)) return true
         if (pair.separate) return super.dispatchKeyEvent(event)
         // AndroidView can receive hardware keys before the Activity shortcut handler.
         if (pair.leaderShortcut(event) || KeyEvent.isModifierKey(event.keyCode)) return true
-        if (pair.fieldChoice != null || !leading || event.action != KeyEvent.ACTION_DOWN)
-            return true
-        val action =
-            when {
-                event.keyCode == KeyEvent.KEYCODE_TAB &&
-                    event.hasModifiers(KeyEvent.META_SHIFT_ON) -> Act.BACK_TAB
-                event.hasNoModifiers() ->
-                    keys.entries.firstOrNull { it.value == event.keyCode }?.key
-                else -> null
-            }
-        if (action == null) pair.interrupt(pane, ComparisonPause.SENSITIVE)
-        else pair.gesture(pane, action)
+        if (pair.fieldChoice != null || !leading) return true
+        // The on-screen keyboard writes into the leading page by itself. Half
+        // of its text must not reach the other pane as loose keys.
+        if (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0) {
+            pair.typedOnScreen()
+            return child.dispatchKeyEvent(event)
+        }
+        val moves =
+            if (
+                event.keyCode == KeyEvent.KEYCODE_TAB && event.hasModifiers(KeyEvent.META_SHIFT_ON)
+            )
+                Act.BACK_TAB
+            else if (event.hasNoModifiers())
+                keys.entries.firstOrNull { it.value == event.keyCode }?.key
+            else null
+        if (moves == null) pair.key(pane, event)
+        else if (event.action == KeyEvent.ACTION_DOWN) pair.gesture(pane, moves)
+        return true
+    }
+
+    override fun type(event: KeyEvent): Boolean {
+        if (blocked || child.parent !== this) return false
+        child.dispatchKeyEvent(event)
         return true
     }
 
@@ -382,7 +394,10 @@ internal class ComparisonView(
         val dy = (step.y * height).toFloat()
         val end = step.action == Act.PAN_END
         // Never turn a short movement on a smaller pane into an unchecked tap.
-        if (!sliding && (end || hypot(dx, dy) <= slop)) return false
+        // The next step can still be longer.
+        if (!sliding && hypot(dx, dy) <= slop) return !end
+        // A pane that answers late can get the whole swipe at once.
+        if (!sliding && end) touch(MotionEvent.ACTION_MOVE, startX + dx, startY + dy, down)
         val action = if (end) MotionEvent.ACTION_UP else MotionEvent.ACTION_MOVE
         sliding = !end
         if (end) start = null
@@ -425,7 +440,8 @@ internal class ComparisonView(
                 if (start != null) touch(MotionEvent.ACTION_MOVE, x, y)
                 else mouse(MotionEvent.ACTION_HOVER_MOVE, x, y, step)
             Act.WHEEL -> mouse(MotionEvent.ACTION_SCROLL, x, y, step)
-            Act.INSPECT -> return false
+            Act.INSPECT,
+            Act.TYPE -> return false
             else -> {
                 val key = keys[step.action] ?: return false
                 val meta = if (step.action == Act.BACK_TAB) KeyEvent.META_SHIFT_ON else 0

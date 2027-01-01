@@ -24,6 +24,7 @@ class MobileComparisonTest {
 
     class Receiver : ComparisonOutput {
         val actions = mutableListOf<ComparisonAction>()
+        val typed = mutableListOf<Int>()
         val queries = mutableListOf<JSONObject>()
         var cancelCount = 0
         override var hasKeyFocus = false
@@ -37,101 +38,187 @@ class MobileComparisonTest {
             return true
         }
 
+        override fun type(event: KeyEvent): Boolean {
+            if (event.action == KeyEvent.ACTION_DOWN) typed += event.keyCode
+            return true
+        }
+
         override fun cancel() {
             cancelCount++
         }
     }
 
     @Test
-    fun onlyCheckedEventsReachTheTwoNativeChildrenAtTheirOwnScale() = exercise { pair ->
-        val context = org.robolectric.RuntimeEnvironment.getApplication()
-        val native = List(2) { TestComparisonEngine() }
-        val views =
-            List(2) { i ->
-                ComparisonView(context, pair, i, native[i]).apply {
-                    fun exact(n: Int) = MeasureSpec.makeMeasureSpec(n, MeasureSpec.EXACTLY)
-                    measure(exact((i + 1) * 200), exact(250))
-                    layout(0, 0, (i + 1) * 200, 250)
-                }
+    fun checkedEventsReachBothNativeChildrenAtTheirOwnScale() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            touch(MotionEvent.ACTION_DOWN, 50f, 44f, i = 0)
+            touch(MotionEvent.ACTION_DOWN, 100f, 44f)
+            pair.chooseLeader(0)
+            assertEquals(1, pair.leader)
+            touch(MotionEvent.ACTION_UP, 100f, 44f)
+            assertTrue(native.all { it.touches.isEmpty() })
+            pair.settle()
+            native.forEachIndexed { i, child ->
+                assertEquals(
+                    listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP),
+                    child.touches.map { it.first },
+                )
+                assertEquals((i + 1) * 50f, child.touches.first().second, .01f)
             }
-        fun tap(action: Int, i: Int = 1) {
-            val event = MotionEvent.obtain(1L, 5L, action, 100f, 44f, 0)
-            try {
-                views[i].dispatchTouchEvent(event)
-            } finally {
-                event.recycle()
-            }
+            pair.gesture(1, ComparisonAction.WHEEL, 0.2, 0.6, 0, -120)
+            pair.settle()
+            assertTrue(native.all { MotionEvent.ACTION_SCROLL in it.generic })
+            views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT))
+            views[1].dispatchKeyEvent(key(KeyEvent.KEYCODE_1))
+            assertEquals(0, pair.leader)
+            views[0].dispatchKeyEvent(key(KeyEvent.KEYCODE_2))
+            assertEquals(1, pair.leader)
+            assertNull(pair.reason)
+            assertTrue(native.all { it.keys.isEmpty() })
+            views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+            pair.settle()
+            assertTrue(native.all { KeyEvent.KEYCODE_DPAD_RIGHT in it.keys })
+
+            // A mouse press has no swipe to wait for.
+            val mouse = MotionEvent.obtain(1L, 5L, MotionEvent.ACTION_DOWN, 100f, 44f, 0)
+            mouse.source = android.view.InputDevice.SOURCE_MOUSE
+            views[1].dispatchTouchEvent(mouse)
+            mouse.recycle()
+            pair.settle()
+            pair.chooseLeader(0)
+            assertEquals(1, pair.leader)
+            touch(MotionEvent.ACTION_CANCEL, 100f, 44f)
+            assertTrue(native.all { it.touches.last().first == MotionEvent.ACTION_CANCEL })
+            assertNull(pair.reason)
+
+            pair.useSeparately()
+            val before = native.map { it.touches.size }
+            touch(MotionEvent.ACTION_DOWN, 100f, 44f)
+            touch(MotionEvent.ACTION_UP, 100f, 44f)
+            assertEquals(before[1] + 2, native[1].touches.size)
+            assertEquals(before[0], native[0].touches.size)
+            close()
+            assertTrue(native.all { it.released })
         }
-        fun answer() {
-            pair.reply(1)
-            pair.reply(0)
-        }
-        tap(MotionEvent.ACTION_DOWN, 0)
-        tap(MotionEvent.ACTION_DOWN)
-        pair.chooseLeader(0)
-        assertEquals(1, pair.leader)
-        tap(MotionEvent.ACTION_UP)
-        assertTrue(native.all { it.touches.isEmpty() })
-        answer()
-        answer()
-        native.forEachIndexed { i, child ->
-            assertEquals(
-                listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP),
-                child.touches.map { it.first },
-            )
-            assertEquals((i + 1) * 50f, child.touches.first().second, .01f)
-        }
-        pair.gesture(1, ComparisonAction.WHEEL, 0.2, 0.6, 0, -120)
-        answer()
-        pair.gesture(1, ComparisonAction.MOVE)
-        answer()
-        assertTrue(
-            native.all {
-                it.generic == listOf(MotionEvent.ACTION_SCROLL, MotionEvent.ACTION_HOVER_MOVE)
+    }
+
+    @Test
+    fun typedKeysReachTheSameFieldInBothPanesButAPasswordStays() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            fun press(code: Int) {
+                views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
             }
-        )
-        views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT))
-        views[1].dispatchKeyEvent(key(KeyEvent.KEYCODE_1))
-        assertEquals(0, pair.leader)
-        views[0].dispatchKeyEvent(key(KeyEvent.KEYCODE_2))
-        assertEquals(1, pair.leader)
-        assertNull(pair.reason)
-        assertTrue(native.all { it.keys.isEmpty() })
-        views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
-        answer()
-        assertTrue(
-            native.all {
-                it.keys == listOf(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_RIGHT)
-            }
-        )
-        tap(MotionEvent.ACTION_DOWN)
-        assertTrue(receivers.all { it.queries.isEmpty() })
-        // A mouse press still goes through immediately after matching both controls.
-        tap(MotionEvent.ACTION_CANCEL)
-        assertNull(pair.reason)
-        val mouse = MotionEvent.obtain(1L, 5L, MotionEvent.ACTION_DOWN, 100f, 44f, 0)
-        mouse.source = android.view.InputDevice.SOURCE_MOUSE
-        views[1].dispatchTouchEvent(mouse)
-        mouse.recycle()
-        answer()
-        pair.chooseLeader(0)
-        assertEquals(1, pair.leader)
-        tap(MotionEvent.ACTION_CANCEL)
-        assertTrue(native.all { it.touches.last().first == MotionEvent.ACTION_CANCEL })
-        tap(MotionEvent.ACTION_DOWN)
-        assertEquals(ComparisonPause.INTERRUPTED, pair.reason)
-        assertTrue(native.all { it.touches.size == 4 })
-        pair.link(1)
-        views[1].dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A))
+            press(KeyEvent.KEYCODE_A)
+            assertTrue(native.all { it.keys.isEmpty() })
+            pair.settle()
+            val once = listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_A)
+            assertEquals(once, native[1].keys)
+            assertEquals(once, native[0].keys)
+            assertFalse(pair.keptPrivate)
+            press(KeyEvent.KEYCODE_B)
+            pair.settle(flags = 1)
+            assertTrue(KeyEvent.KEYCODE_B in native[1].keys)
+            assertFalse(KeyEvent.KEYCODE_B in native[0].keys)
+            assertTrue(pair.keptPrivate)
+            assertNull(pair.reason)
+            // No question ever names the key or its text.
+            assertTrue(receivers.all { it.queries.isEmpty() })
+
+            // The on-screen keyboard writes into one page. Its Enter must not
+            // submit an empty field in the other.
+            val now = 5L
+            val soft =
+                KeyEvent(
+                    now,
+                    now,
+                    KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_ENTER,
+                    0,
+                    0,
+                    android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,
+                    0,
+                    KeyEvent.FLAG_SOFT_KEYBOARD,
+                )
+            assertTrue(views[1].dispatchKeyEvent(soft))
+            assertTrue(receivers.all { it.queries.isEmpty() })
+            assertTrue(KeyEvent.KEYCODE_ENTER in native[1].keys)
+            assertFalse(KeyEvent.KEYCODE_ENTER in native[0].keys)
+            // Closing is for the browser, not for the page.
+            assertFalse(views[1].dispatchKeyEvent(key(KeyEvent.KEYCODE_W)))
+            close()
+        }
+    }
+
+    @Test
+    fun aSignInFormPausesBeforeEitherPaneGetsTheClick() = exercise { pair ->
+        pair.gesture(1, ComparisonAction.PRESS)
+        pair.reply(1, flags = 2)
         assertEquals(ComparisonPause.SENSITIVE, pair.reason)
-        assertTrue(native.none { KeyEvent.KEYCODE_A in it.keys })
+        assertFalse(pair.separate)
+        assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
+        pair.link(1)
+        assertNull(pair.reason)
+    }
+
+    @Test
+    fun aPaneLeftBehindIsSentToTheSameAddressOnce() = exercise { pair ->
+        val native = List(2) { TestComparisonEngine() }
+        pair.pages.forEachIndexed { i, page -> page.driver = native[i] }
+        fun arrive(i: Int, url: String, get: Boolean = true) {
+            pair.pages[i].started()
+            pair.pages[i].committed(url, get)
+            pair.pages[i].finished(true)
+        }
+        arrive(1, "https://example.test/next")
+        assertNull(pair.reason)
+        assertEquals(ComparisonStanding.WAITING, pair.standings[0])
+        pair.wait { native[0].loads.isNotEmpty() }
+        assertEquals(listOf("https://example.test/next"), native[0].loads)
+        arrive(0, "https://example.test/next")
+        assertEquals(ComparisonStanding.FOLLOWING, pair.standings[0])
+        pair.wait { !pair.ticking }
+        assertTrue(native[1].loads.isEmpty())
+        // The result of a form can't be opened again elsewhere.
+        arrive(1, "https://example.test/receipt", get = false)
+        pair.wait { !pair.ticking }
+        assertEquals(1, native[0].loads.size)
+        assertEquals(ComparisonStanding.ELSEWHERE, pair.standings[0])
+        // Gecko learns later that it was a plain page after all.
+        pair.pages[1].committed("https://example.test/receipt", true)
+        pair.wait { native[0].loads.size > 1 }
+        assertEquals("https://example.test/receipt", native[0].loads.last())
+        assertNull(pair.reason)
+    }
+
+    @Test
+    fun noInputReachesAPaneOnAnotherOrigin() = exercise { pair ->
+        pair.pages[0].committed("https://other.test/", true)
+        pair.gesture(1, ComparisonAction.PRESS)
+        pair.gesture(1, ComparisonAction.RELEASE)
+        pair.settle()
+        assertTrue(ComparisonAction.PRESS in receivers[1].actions)
+        assertTrue(receivers[0].actions.isEmpty())
+        assertTrue(receivers[0].queries.isEmpty())
+        assertNull(pair.reason)
+    }
+
+    @Test
+    fun reloadReachesBothPanesButNeverTheResultOfAForm() = exercise { pair ->
+        val native = List(2) { TestComparisonEngine() }
+        pair.pages.forEachIndexed { i, page -> page.driver = native[i] }
+        val reload = key(KeyEvent.KEYCODE_R)
+        assertTrue(pair.reloadShortcut(reload))
+        assertEquals(listOf(1, 1), native.map { it.reloads })
+        pair.pages[1].started()
+        pair.pages[1].committed("https://example.test/receipt", false)
+        pair.pages[1].finished(true)
+        assertTrue(pair.reloadShortcut(reload))
+        assertEquals(listOf(2, 1), native.map { it.reloads })
         pair.useSeparately()
-        tap(MotionEvent.ACTION_DOWN)
-        tap(MotionEvent.ACTION_UP)
-        assertEquals(6, native[1].touches.size)
-        assertEquals(4, native[0].touches.size)
-        views.forEach { it.release() }
-        assertTrue(native.all { it.released })
+        pair.use(0)
+        assertTrue(pair.reloadShortcut(reload))
+        assertEquals(listOf(3, 1), native.map { it.reloads })
     }
 
     private fun key(code: Int, modifiers: Int = KeyEvent.META_CTRL_ON, repeat: Int = 0) =
@@ -156,6 +243,7 @@ class MobileComparisonTest {
             }
         }
         fun start() {
+            pair.wait { pair.canChooseField }
             view.dispatchKeyEvent(
                 key(KeyEvent.KEYCODE_Y, KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
             )
@@ -186,12 +274,11 @@ class MobileComparisonTest {
         }
         checkQuery(1, "SampleField")
         checkQuery(0, "SampleField")
-        checkQuery(0, "InsertSample")
         checkQuery(1, "InsertSample")
+        checkQuery(0, "InsertSample")
         assertNull(pair.reason)
         assertFalse(pair.canChooseField)
-        now += 1200
-        pair.tick()
+        pair.wait { !pair.ticking }
         assertTrue(pair.canChooseField)
         assertTrue(receivers.all { it.queries.isEmpty() && it.actions.isEmpty() })
         assertTrue(native.keys.isEmpty() && native.touches.isEmpty() && native.generic.isEmpty())
@@ -208,8 +295,12 @@ class MobileComparisonTest {
         pair.inspect()
         assertNull(pair.inspection)
         pair.gesture(1, ComparisonAction.PRESS)
-        pair.invalidate(0, true)
+        pair.settle()
+        pair.gesture(1, ComparisonAction.RELEASE)
+        pair.settle()
+        pair.relayout(0)
         assertNull(pair.fieldChoice)
+        pair.wait { pair.canChooseField }
         pair.toggleField()
         pair.chooseLeader(0)
         assertNull(pair.fieldChoice)
@@ -220,16 +311,20 @@ class MobileComparisonTest {
         assertNull(pair.fieldChoice)
         assertTrue(receivers.all { it.queries.isEmpty() })
         pair.link(1)
+        pair.wait { pair.canChooseField }
         pair.toggleField()
         val choice = requireNotNull(pair.fieldChoice)
+        val before = receivers.map { it.actions.size }
         pair.sample(0, choice, .4, .6)
         assertTrue(receivers.all { it.queries.isEmpty() })
         pair.sample(1, choice, .4, .6)
         pair.reply(1)
+        // The other pane has a private field there. It gets nothing.
         pair.reply(0, "Sensitive")
-        assertEquals(ComparisonPause.SENSITIVE, pair.reason)
-        assertTrue(receivers.all { it.queries.isEmpty() && it.actions.isEmpty() })
-        assertFalse(pair.canChooseField)
+        assertTrue(receivers[0].queries.isEmpty())
+        pair.settle()
+        assertNull(pair.reason)
+        assertEquals(before, receivers.map { it.actions.size })
     }
 
     @Test
@@ -250,9 +345,9 @@ class MobileComparisonTest {
         assertTrue(pair.leaderShortcut(key(KeyEvent.KEYCODE_2)))
         assertEquals(1, pair.leader)
         assertTrue(receivers[1].hasKeyFocus)
-        pair.interrupt(1, ComparisonPause.FOCUS)
+        pair.stopAtPassword()
         assertTrue(pair.leaderShortcut(key(KeyEvent.KEYCODE_1)))
-        assertEquals(ComparisonPause.FOCUS, pair.reason)
+        assertEquals(ComparisonPause.SENSITIVE, pair.reason)
         assertEquals(1, pair.leader)
         pair.useSeparately()
         assertFalse(pair.leaderShortcut(key(KeyEvent.KEYCODE_1)))
@@ -262,7 +357,7 @@ class MobileComparisonTest {
     }
 
     @Test
-    fun altArrowsOnlyMoveTheLastUsedComparisonPane() = exercise { pair ->
+    fun altArrowsMoveBothPanesUntilTheyAreUsedSeparately() = exercise { pair ->
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val native = List(2) { TestComparisonEngine() }
         val views =
@@ -273,34 +368,33 @@ class MobileComparisonTest {
         val left = key(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.META_ALT_ON)
         val right = key(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.META_ALT_ON)
         assertFalse(pair.historyShortcut(key(KeyEvent.KEYCODE_DPAD_LEFT)))
-        assertTrue(views[1].dispatchKeyEvent(left))
-        assertNull(pair.reason)
         pair.pages.forEach {
             it.back = true
             it.forward = true
         }
+        pair.wait { pair.canChooseField }
         pair.toggleField()
         assertTrue(views[1].dispatchKeyEvent(right))
-        assertNull(pair.reason)
         assertFalse(pair.requestClose())
         assertTrue(native.all { it.travels.isEmpty() })
         assertTrue(views[1].dispatchKeyEvent(left))
-        assertTrue(pair.separate)
+        assertNull(pair.reason)
         assertTrue(views[1].dispatchKeyEvent(KeyEvent.changeAction(left, KeyEvent.ACTION_UP)))
         assertTrue(
             pair.historyShortcut(key(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.META_ALT_ON, repeat = 1))
         )
-        assertEquals(listOf(false), native[1].travels)
+        assertTrue(native.all { it.travels == listOf(false) })
+        pair.useSeparately()
         pair.use(0)
         assertTrue(views[1].dispatchKeyEvent(right))
-        assertEquals(listOf(true), native[0].travels)
+        assertEquals(listOf(false, true), native[0].travels)
         assertEquals(listOf(false), native[1].travels)
         assertTrue(native.all { it.keys.isEmpty() })
         assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
     }
 
     @Test
-    fun returnKeepsBothEnginesAndWaitsForTwoShareablePagesBeforeLinking() = exercise { pair ->
+    fun returnKeepsBothEnginesAndWaitsForTheLeadingPageBeforeLinking() = exercise { pair ->
         val native = List(2) { TestComparisonEngine() }
         val sites = pair.pages.map { it.sites }
         pair.pages.forEachIndexed { i, page -> page.driver = native[i] }
@@ -310,8 +404,6 @@ class MobileComparisonTest {
         pair.pages[0].committed("https://example.test/receipt", false)
         pair.pages[1].committed("https://other.test/callback", true)
         assertFalse(pair.ready)
-        pair.link(0)
-        assertTrue(pair.separate)
         pair.requestReturn()
         val cancelled = pair.returning!!
         assertFalse(pair.requestClose())
@@ -333,9 +425,9 @@ class MobileComparisonTest {
             assertSame(sites[i], page.sites)
             assertEquals(listOf(pair.row.url), native[i].loads)
             assertFalse(native[i].closed)
-            pair.link(1)
-            assertTrue(pair.separate)
             page.started()
+            pair.link(i)
+            assertTrue(pair.separate)
             page.committed(pair.row.url, true)
             page.finished(true)
         }
@@ -343,14 +435,14 @@ class MobileComparisonTest {
         assertTrue(pair.separate)
         pair.link(1)
         assertNull(pair.reason)
-        assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
+        assertTrue(receivers.all { it.actions.isEmpty() })
     }
 
     @Test
     fun returnCannotSurviveHidingOrReplaceAFailedEngine() = exercise { pair ->
         val native = List(2) { TestComparisonEngine() }
         pair.pages.forEachIndexed { i, page -> page.driver = native[i] }
-        pair.interrupt(1, ComparisonPause.FOCUS)
+        pair.stopAtPassword()
         pair.requestReturn()
         val stale = pair.returning!!
         pair.hide()
@@ -364,41 +456,36 @@ class MobileComparisonTest {
     }
 
     @Test
-    fun backMovesOnePaneThroughItsOwnHistoryAndNeverTheOther() = exercise { pair ->
+    fun backMovesBothLinkedPanesAndOnlyTheLastUsedOneWhenSeparate() = exercise { pair ->
         val native = List(2) { TestComparisonEngine() }
         pair.pages.forEachIndexed { i, page -> page.driver = native[i] }
         assertFalse(pair.back())
-        pair.pages.forEach { it.back = true }
+        // The other pane never moves without the one that leads.
+        pair.pages[0].back = true
+        assertFalse(pair.back())
+        assertTrue(native.all { it.travels.isEmpty() })
+        pair.pages[1].back = true
         pair.toggleField()
         assertFalse(pair.back())
         assertFalse(pair.requestClose())
         assertTrue(native.all { it.travels.isEmpty() })
-        assertNull(pair.reason)
 
         assertTrue(pair.back())
-        assertTrue(pair.separate)
-        assertEquals(listOf(false), native[1].travels)
-        assertTrue(native[0].travels.isEmpty())
+        assertNull(pair.reason)
+        assertTrue(native.all { it.travels == listOf(false) })
         assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
-        assertTrue(pair.historyNote!!.let { it.pane == 1 && it.moved && !it.forward })
-        pair.pages[1].run {
-            back = false
-            forward = true
-            started()
-            committed(url, true)
-            finished(true)
-        }
-        assertTrue(pair.separate)
 
+        pair.useSeparately()
+        pair.pages[1].back = false
+        pair.pages[1].forward = true
         // Closing now would also discard the earlier page in the other pane.
         assertTrue(pair.back())
-        assertFalse(pair.historyNote!!.moved)
-        assertEquals(listOf(false), native[1].travels)
-        assertTrue(native[0].travels.isEmpty())
+        assertEquals(1, pair.historyNote!!.pane)
+        assertTrue(native.all { it.travels == listOf(false) })
         pair.use(0)
         assertEquals(0, pair.recent)
         assertTrue(pair.back())
-        assertEquals(listOf(false), native[0].travels)
+        assertEquals(listOf(false, false), native[0].travels)
         pair.pages[0].back = false
         assertFalse(pair.back())
 
@@ -409,15 +496,6 @@ class MobileComparisonTest {
         pair.requestRestart()
         assertFalse(pair.travel(1, true))
         assertFalse(pair.requestClose())
-        pair.link(0)
-        assertNull(pair.reason)
-        pair.use(1)
-        assertEquals(0, pair.recent)
-        assertTrue(pair.travel(1, true))
-        assertTrue(pair.separate)
-        assertTrue(pair.historyNote!!.forward)
-        assertEquals(listOf(false), native[0].travels)
-        assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
 
         val edited = pair.pages[1]
         edited.userInput()
@@ -428,7 +506,9 @@ class MobileComparisonTest {
         val before = native[1].travels.toList()
         assertTrue(pair.travel(1, true))
         val stale = pair.leaving!!
-        edited.committed("${edited.url}#next", true, sameDocument = true)
+        assertEquals(listOf(1), stale.panes)
+        edited.committed("https://example.test/other", true)
+        edited.userInput()
         pair.confirmTravel(stale)
         assertFalse(pair.confirming)
         assertEquals(before, native[1].travels)
@@ -439,7 +519,7 @@ class MobileComparisonTest {
         pair.confirmTravel(current)
         assertFalse(pair.confirming)
         assertEquals(before + true, native[1].travels)
-        assertEquals(listOf(false), native[0].travels)
+        assertEquals(listOf(false, false), native[0].travels)
     }
 
     @Test
@@ -459,14 +539,13 @@ class MobileComparisonTest {
         assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
         assertFalse(pair.requestClose())
         assertNull(pair.inspection)
-        pair.interrupt(1, ComparisonPause.CONTROL)
-        pair.inspect()
-        assertNotNull(pair.inspection)
-        pair.invalidate(0, true)
-        assertNull(pair.inspection)
-        assertEquals(ComparisonPause.CONTROL, pair.reason)
         pair.inspect()
         assertNotSame(attempt, pair.inspection)
+        pair.relayout(0)
+        assertNull(pair.inspection)
+        pair.wait { pair.canInspect }
+        pair.inspect()
+        assertNotNull(pair.inspection)
         pair.hide()
         assertNull(pair.inspection)
         pair.useSeparately()
@@ -482,7 +561,11 @@ class MobileComparisonTest {
         pair.gesture(1, ComparisonAction.PRESS)
         pair.inspect()
         assertNull(pair.inspection)
-        pair.interrupt(1)
+        pair.settle()
+        pair.inspect()
+        assertNull(pair.inspection)
+        pair.gesture(1, ComparisonAction.RELEASE)
+        pair.wait { pair.canInspect }
         pair.inspect()
         assertNotNull(pair.inspection)
         pair.close()
@@ -493,51 +576,50 @@ class MobileComparisonTest {
     private val receivers = List(2) { Receiver() }
 
     @Test
-    fun retryOnlyReplacesADeadRendererAndRetiresOnlyUnusedStores() {
+    fun retryOnlyReplacesADeadRendererAndKeepsTheSiteData() {
         Session.open(folder.newFolder().path, null).use { core ->
             val start = core.openUrl("", "https://example.test/")
             val row = core.sidebar().rows.single()
-            fun profile() = MobileSites(UUID.randomUUID().toString(), testing = true)
-            val first = profile()
-            val erased = mutableListOf<MobileSites>()
-            val pair = MobileComparison(row, Engine.Gecko, first, { erased.add(it) }, { now })
-            fun stop(page: MobileTab) {
+            val sites = MobileSites(UUID.randomUUID().toString())
+            val pair = MobileComparison(row, Engine.Gecko, sites, time = { now })
+            fun arrive(page: MobileTab, url: String, get: Boolean = true) {
                 page.started()
-                page.committed("https://example.test/local", true)
+                page.committed(url, get)
                 page.finished(true)
+            }
+            fun stop(page: MobileTab) {
                 page.failure = "Load failed"
                 page.finished(false)
                 // Navigation failures alone do not mean the driver has died.
                 assertFalse(pair.canRetry(page))
+                assertFalse(pair.retry(page))
                 page.comparison!!.close()
                 assertTrue(pair.canRetry(page))
             }
             val left = pair.pages[0]
             val right = pair.pages[1]
-            pair.interrupt(1, ComparisonPause.SENSITIVE)
+            arrive(left, "https://example.test/local")
+            arrive(right, "https://example.test/next")
             stop(left)
-            assertFalse(pair.retry(left, first))
-            assertFalse(pair.retry(left, MobileSites(UUID.randomUUID().toString())))
-            val second = profile()
-            assertTrue(pair.retry(left, second))
-            assertFalse(pair.retry(left, profile()))
-            assertTrue(erased.isEmpty())
+            assertTrue(pair.retry(left))
+            assertFalse(pair.retry(left))
+            assertFalse(left.alive)
             assertSame(right, pair.pages[1])
-            assertEquals(ComparisonPause.SENSITIVE, pair.reason)
-            val third = profile()
+            assertNull(pair.reason)
+            // It joins the page that leads, unless that came from a form.
+            assertEquals("https://example.test/next", pair.pages[0].url)
+            arrive(right, "https://example.test/receipt", get = false)
+            arrive(pair.pages[0], "https://example.test/next")
+            stop(pair.pages[0])
+            assertTrue(pair.retry(pair.pages[0]))
+            assertEquals(start.url, pair.pages[0].url)
             stop(right)
-            assertTrue(pair.retry(right, third))
-            assertEquals(listOf(first), erased)
-            assertEquals(ComparisonPause.SENSITIVE, pair.reason)
-            val fourth = profile()
-            stop(pair.pages[1])
-            assertTrue(pair.retry(pair.pages[1], fourth))
-            assertEquals(listOf(first, third), erased)
-            assertTrue(pair.pages.all { it.alive && it.url == start.url && it.muted })
+            assertTrue(pair.retry(right))
+            assertEquals(start.url, pair.pages[1].url)
+            assertTrue(pair.pages.all { it.alive && it.muted && it.sites === sites })
             assertEquals(start, core.currentVisit(start.id))
             pair.close()
             pair.close()
-            assertEquals(listOf(first, third, second, fourth), erased)
         }
     }
 
@@ -569,6 +651,8 @@ class MobileComparisonTest {
                 }
             }
             assertTrue(pair.ready)
+            pair.wait { !pair.ticking }
+            receivers.forEach { it.queries.clear() }
             block(pair)
             pair.close()
             pair.close()
@@ -584,17 +668,44 @@ class MobileComparisonTest {
         i: Int,
         fail: String? = null,
         mapped: Pair<Int, Int>? = null,
+        flags: Int = 16,
     ) {
         val q = receivers[i].queries.removeAt(0)
         val at =
             if (mapped == null) q.getJSONObject("at")
             else JSONObject().put("x", mapped.first).put("y", mapped.second)
-        val id = q.getLong("id")
-        val result =
-            if (fail == null)
-                """{"Ok":{"at":$at,"target":{"page":[1,2],"node":[3,4],"focus":[5,6],"within":$at,"offset":0}}}"""
-            else """{"Err":"$fail"}"""
-        pages[i].comparison!!.receive(receivers[i], """{"id":$id,"result":$result}""")
+        val result = if (fail == null) hit(at.toString(), flags) else failed(fail)
+        pages[i].comparison!!.receive(
+            receivers[i],
+            """{"id":${q.getLong("id")},"result":$result}""",
+        )
+    }
+
+    /** Answer every open question, the leading pane first. */
+    private fun MobileComparison.settle(flags: Int = 16) {
+        while (true) {
+            val i = listOf(leader, 1 - leader).firstOrNull { receivers[it].queries.isNotEmpty() }
+            reply(i ?: return, flags = flags)
+        }
+    }
+
+    // The core has a monotonic clock of its own. Move the Kotlin clock along.
+    private fun MobileComparison.wait(done: () -> Boolean) {
+        val deadline = System.nanoTime() + 20_000_000_000L
+        while (!done()) {
+            assertTrue("No change in time", System.nanoTime() < deadline)
+            Thread.sleep(16)
+            now += 16
+            tick()
+            settle()
+        }
+    }
+
+    /** Press a button of a sign-in form. */
+    private fun MobileComparison.stopAtPassword() {
+        gesture(leader, ComparisonAction.PRESS)
+        reply(leader, flags = 2)
+        assertEquals(ComparisonPause.SENSITIVE, reason)
     }
 
     private inner class SwipeViews(private val pair: MobileComparison) {
@@ -621,6 +732,7 @@ class MobileComparisonTest {
         fun answer(mapped: Pair<Int, Int>? = null) {
             pair.reply(1)
             pair.reply(0, mapped = mapped)
+            pair.settle()
         }
 
         fun close() = views.forEach { it.release() }
@@ -632,49 +744,46 @@ class MobileComparisonTest {
             for (layout in listOf(true, false)) {
                 touch(MotionEvent.ACTION_DOWN, 120f, 60f)
                 assertTrue(views[1].pressing)
-                pair.invalidate(0, layout)
+                if (layout) pair.relayout(1)
+                else {
+                    pair.pages[1].started()
+                    pair.pages[1].committed("https://example.test/next", true)
+                    pair.pages[1].finished(true)
+                }
                 assertFalse(views[1].pressing)
                 touch(MotionEvent.ACTION_UP, 120f, 60f)
             }
             assertTrue(receivers.all { it.queries.isEmpty() })
             assertTrue(native.all { it.touches.isEmpty() })
+            assertNull(pair.reason)
             close()
         }
     }
 
     @Test
-    fun resizingWhileTheOtherPaneAnswersCannotReplayAnOldTap() = exercise { pair ->
+    fun resizingWhileTheOtherPaneAnswersAsksAgainInItsNewLayout() = exercise { pair ->
         with(SwipeViews(pair)) {
             touch(MotionEvent.ACTION_DOWN, 120f, 60f)
             touch(MotionEvent.ACTION_UP, 120f, 60f)
             pair.reply(1)
-            assertEquals(1, receivers[0].queries.size)
+            val stale = receivers[0].queries.single()
 
             val width = MeasureSpec.makeMeasureSpec(300, MeasureSpec.EXACTLY)
             val height = MeasureSpec.makeMeasureSpec(250, MeasureSpec.EXACTLY)
             views[0].measure(width, height)
             views[0].layout(0, 0, 300, 250)
-            assertEquals(ComparisonPause.LAYOUT, pair.reason)
-            assertTrue(native.all { it.touches.isEmpty() })
-
-            pair.link(1)
-            touch(MotionEvent.ACTION_DOWN, 120f, 60f)
-            touch(MotionEvent.ACTION_UP, 120f, 60f)
-            pair.reply(1)
-            assertEquals(2, receivers[0].queries.size)
-            pair.reply(0) // The old answer must not satisfy the new query.
-            assertTrue(native.all { it.touches.isEmpty() })
-            pair.reply(0)
-            pair.reply(1)
-            pair.reply(0)
             assertNull(pair.reason)
+            // The old answer must not satisfy the new query.
+            pair.reply(0)
+            assertTrue(native[0].touches.isEmpty())
+            assertEquals("Press", stale.getString("purpose"))
+            pair.wait { !pair.ticking }
             native.forEach { child ->
                 assertEquals(
                     listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP),
                     child.touches.map { it.first },
                 )
             }
-            assertTrue(receivers.all { it.queries.isEmpty() })
             close()
         }
     }
@@ -685,14 +794,6 @@ class MobileComparisonTest {
             touch(MotionEvent.ACTION_DOWN, 168f, 100f)
             touch(MotionEvent.ACTION_UP, 40f, 105f)
             assertEquals("PanX", receivers[1].queries.single().getString("purpose"))
-            pair.reply(1)
-            pair.reply(0, "Control")
-            assertEquals(ComparisonPause.CONTROL, pair.reason)
-            assertTrue(native.all { it.touches.isEmpty() })
-            pair.link(1)
-
-            touch(MotionEvent.ACTION_DOWN, 168f, 100f)
-            touch(MotionEvent.ACTION_UP, 40f, 105f)
             answer()
             assertNull(pair.reason)
             native.forEachIndexed { index, page ->
@@ -705,6 +806,7 @@ class MobileComparisonTest {
                     .02f,
                 )
             }
+            pair.wait { !pair.ticking }
 
             // The very first batched sample crosses slop vertically. The next is
             // horizontal and the release has returned to the original point.
@@ -716,17 +818,8 @@ class MobileComparisonTest {
             touch(MotionEvent.ACTION_UP, 140f, 140f)
             assertEquals("PanY", receivers[1].queries.single().getString("purpose"))
             answer()
-            assertTrue(
-                native.all {
-                    it.touches.takeLast(4).map { e -> e.first } ==
-                        listOf(
-                            MotionEvent.ACTION_DOWN,
-                            MotionEvent.ACTION_MOVE,
-                            MotionEvent.ACTION_MOVE,
-                            MotionEvent.ACTION_UP,
-                        )
-                }
-            )
+            assertEquals(MotionEvent.ACTION_UP, native[1].touches.last().first)
+            assertFalse(views.any { it.pressing })
             assertNull(pair.reason)
             close()
         }
@@ -743,42 +836,65 @@ class MobileComparisonTest {
             assertNull(pair.reason)
             assertFalse(views.any { it.pressing })
             assertTrue(native.all { it.touches.last().first == MotionEvent.ACTION_UP })
+            pair.wait { !pair.ticking }
+            val before = native.map { it.touches.size }
             touch(MotionEvent.ACTION_DOWN, 168f, 130f)
             touch(MotionEvent.ACTION_UP, 164f, -12f)
-            assertEquals(ComparisonPause.LAYOUT, pair.reason)
-            assertTrue(native.all { it.touches.size == 4 })
+            assertNull(pair.reason)
+            assertEquals(before, native.map { it.touches.size })
+            assertTrue(receivers.all { it.queries.isEmpty() })
             close()
         }
     }
 
     @Test
-    fun aSwipeUnderSlopInTheNarrowerPaneCancelsBeforeEitherRelease() = exercise { pair ->
+    fun aSwipeUnderSlopInTheNarrowerPaneNeverBecomesATapThere() = exercise { pair ->
         with(SwipeViews(pair)) {
             val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
             touch(MotionEvent.ACTION_DOWN, 20f, 100f)
             touch(MotionEvent.ACTION_UP, 20f + slop * 1.5f, 100f)
             answer()
-            assertEquals(ComparisonPause.INTERRUPTED, pair.reason)
-            assertTrue(native.all { it.touches.last().first == MotionEvent.ACTION_CANCEL })
-            assertTrue(native.all { it.touches.none { e -> e.first == MotionEvent.ACTION_UP } })
+            assertNull(pair.reason)
+            assertEquals(MotionEvent.ACTION_UP, native[1].touches.last().first)
+            assertEquals(MotionEvent.ACTION_CANCEL, native[0].touches.last().first)
+            assertTrue(native[0].touches.none { it.first == MotionEvent.ACTION_UP })
             close()
         }
     }
 
     @Test
-    fun aSliderDragStillNeedsAllThreeChecks() = exercise { pair ->
+    fun aSlowSwipeStartsLaterInTheNarrowerPane() = exercise { pair ->
+        with(SwipeViews(pair)) {
+            val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+            touch(MotionEvent.ACTION_DOWN, 20f, 100f)
+            touch(MotionEvent.ACTION_MOVE, 20f + slop * 1.5f, 100f)
+            answer()
+            assertEquals(1, native[0].touches.size)
+            touch(MotionEvent.ACTION_MOVE, 20f + slop * 4f, 100f)
+            touch(MotionEvent.ACTION_UP, 20f + slop * 4f, 100f)
+            pair.settle()
+            assertNull(pair.reason)
+            val expected =
+                listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP)
+            assertEquals(expected, native[0].touches.map { it.first })
+            close()
+        }
+    }
+
+    @Test
+    fun aSliderDragFollowsTheControlInsteadOfScrolling() = exercise { pair ->
         with(SwipeViews(pair)) {
             touch(MotionEvent.ACTION_DOWN, 190f, 100f)
             touch(MotionEvent.ACTION_MOVE, 60f, 105f)
             touch(MotionEvent.ACTION_UP, 60f, 105f)
             pair.reply(1, "Control")
-            for (purpose in listOf("Press", "Drag", "Release")) {
-                assertEquals(purpose, receivers[1].queries.single().getString("purpose"))
-                answer()
-            }
+            assertEquals("Press", receivers[1].queries.single().getString("purpose"))
+            pair.settle()
             assertNull(pair.reason)
-            assertTrue(native.all { it.touches.size == 3 })
-            assertTrue(receivers.all { it.queries.isEmpty() })
+            for (page in native) {
+                assertEquals(MotionEvent.ACTION_DOWN, page.touches.first().first)
+                assertEquals(MotionEvent.ACTION_UP, page.touches.last().first)
+            }
             close()
         }
     }
@@ -805,11 +921,11 @@ class MobileComparisonTest {
                 assertEquals("Measure$axis", measure.getString("purpose"))
                 assertEquals(ratio(x), measure.getJSONObject("at").getInt("x"))
                 assertEquals(ratio(y), measure.getJSONObject("at").getInt("y"))
-                assertEquals(3, measure.getJSONObject("expected").getJSONArray("node").getInt(0))
                 pair.reply(1)
                 assertEquals("Align$axis", receivers[0].queries.single().getString("purpose"))
                 pair.reply(0)
                 assertNull(pair.reason)
+                pair.wait { !pair.ticking }
             }
 
             // Vertical swipe crosses unrelated rows before the two pages answer.
@@ -842,8 +958,7 @@ class MobileComparisonTest {
             // A tap (with or without movement within slop) after a swipe never triggers alignment.
             touch(MotionEvent.ACTION_DOWN, 120f, 60f)
             touch(MotionEvent.ACTION_UP, 120f, 60f)
-            answer()
-            answer()
+            pair.settle()
             now += 700
             pair.tick()
             assertTrue(receivers.all { it.queries.isEmpty() })
@@ -852,8 +967,7 @@ class MobileComparisonTest {
             touch(MotionEvent.ACTION_MOVE, 121f, 60f)
             assertTrue(receivers.all { it.queries.isEmpty() })
             touch(MotionEvent.ACTION_UP, 121f, 60f)
-            answer()
-            answer()
+            pair.settle()
             now += 700
             pair.tick()
             assertTrue(receivers.all { it.queries.isEmpty() })
@@ -863,13 +977,12 @@ class MobileComparisonTest {
             touch(MotionEvent.ACTION_MOVE, 80f, 220f)
             answer()
             touch(MotionEvent.ACTION_CANCEL, 80f, 220f)
-            assertEquals(ComparisonPause.INTERRUPTED, pair.reason)
+            assertNull(pair.reason)
             assertTrue(native.all { it.touches.last().first == MotionEvent.ACTION_CANCEL })
             assertFalse(views[1].pressing)
             now += 700
             pair.tick()
             assertTrue(receivers.all { it.queries.isEmpty() })
-            pair.link(1)
             assertFalse(
                 views[1].deliver(ComparisonStep(1, ComparisonAction.RELEASE, 0.2, 0.88, 0, 0, null))
             )
@@ -880,8 +993,7 @@ class MobileComparisonTest {
             // A tap after a cancelled swipe also produces no alignment.
             touch(MotionEvent.ACTION_DOWN, 80f, 50f)
             touch(MotionEvent.ACTION_UP, 80f, 50f)
-            answer()
-            answer()
+            pair.settle()
             now += 700
             pair.tick()
             assertTrue(receivers.all { it.queries.isEmpty() })
@@ -977,82 +1089,77 @@ class MobileComparisonTest {
         }
 
     @Test
-    fun queuedControlDragsNeedBothChecksAtEveryPoint() = exercise { pair ->
+    fun aDragOnAControlReachesBothPanesInOrder() = exercise { pair ->
         val sequence =
             listOf(ComparisonAction.PRESS, ComparisonAction.MOVE, ComparisonAction.RELEASE)
         pair.gesture(0, ComparisonAction.PRESS)
         assertTrue(receivers.all { it.queries.isEmpty() })
         sequence.forEach { pair.gesture(1, it) }
         assertEquals(1, receivers[1].queries.size)
-        sequence.indices.forEach { i ->
-            pair.reply(1)
-            assertEquals(i, receivers[1].actions.size)
-            pair.reply(0)
+        assertTrue(receivers.all { it.actions.isEmpty() })
+        pair.settle()
+        for (receiver in receivers) {
+            assertEquals(ComparisonAction.PRESS, receiver.actions.first())
+            assertEquals(ComparisonAction.RELEASE, receiver.actions.last())
         }
-        assertTrue(receivers.all { it.actions == sequence })
-        now += 700
-        pair.tick()
-        assertTrue(receivers.all { it.queries.isEmpty() })
+        pair.wait { !pair.ticking }
         pair.link(0)
         pair.gesture(0, ComparisonAction.TAB)
-        pair.reply(0)
-        pair.reply(1)
+        pair.settle()
         assertTrue(receivers.all { it.actions.last() == ComparisonAction.TAB })
     }
 
     @Test
-    fun aMismatchBeforePressNeverSilentlyLetsOneClickThrough() = exercise { pair ->
-        pair.gesture(1, ComparisonAction.MOVE, 0.4, 0.7)
-        pair.gesture(1, ComparisonAction.PRESS)
-        pair.reply(1)
-        pair.reply(0, "Control")
-        assertEquals(ComparisonPause.CONTROL, pair.reason)
+    fun aMissedClickIsMarkedUntilALaterOneMatches() = exercise { pair ->
+        pair.gesture(1, ComparisonAction.PRESS, 0.4, 0.7)
+        pair.gesture(1, ComparisonAction.RELEASE, 0.4, 0.7)
+        val deadline = System.nanoTime() + 20_000_000_000L
+        while (pair.standings[0] != ComparisonStanding.MISSED) {
+            assertTrue(System.nanoTime() < deadline)
+            while (receivers[1].queries.isNotEmpty()) pair.reply(1)
+            while (receivers[0].queries.isNotEmpty()) pair.reply(0, "Control")
+            Thread.sleep(16)
+            now += 16
+            pair.tick()
+        }
+        assertNull(pair.reason)
         val point = requireNotNull(pair.mismatchPoint)
         assertEquals(.4, point.x, .0001)
         assertEquals(.7, point.y, .0001)
-        pair.chooseLeader(0)
-        assertEquals(ComparisonPause.CONTROL, pair.reason)
-        assertEquals(1, pair.leader)
-        assertFalse(pair.separate)
+        assertTrue(receivers[0].actions.isEmpty())
+        assertEquals(ComparisonAction.RELEASE, receivers[1].actions.last())
+
+        // The next click that matches brings the pane back.
         pair.gesture(1, ComparisonAction.PRESS)
-        assertTrue(receivers.all { it.actions.isEmpty() && it.queries.isEmpty() })
-        pair.useSeparately()
+        pair.gesture(1, ComparisonAction.RELEASE)
+        pair.settle()
         assertNull(pair.mismatchPoint)
+        assertEquals(ComparisonStanding.FOLLOWING, pair.standings[0])
+        assertEquals(ComparisonAction.RELEASE, receivers[0].actions.last())
+        pair.useSeparately()
         assertTrue(pair.separate)
         pair.chooseLeader(0)
         assertTrue(pair.separate)
         assertEquals(1, pair.leader)
-        pair.pages[1].userInput()
+        // Different addresses no longer keep the panes apart.
         pair.pages[1].committed("https://example.test/other", true)
         pair.link(0)
-        assertTrue(pair.separate)
-        assertFalse(pair.ready)
+        assertFalse(pair.separate)
+        assertEquals(0, pair.leader)
     }
 
     @Test
-    fun navigationOrResizeCancelsBothViewsDuringAnActiveGesture() = exercise { pair ->
+    fun resizingTheLeadingPaneLetsGoInBothPanesWithoutPausing() = exercise { pair ->
         pair.gesture(1, ComparisonAction.PRESS)
-        pair.reply(1)
-        pair.reply(0)
-        pair.gesture(1, ComparisonAction.RELEASE)
-        pair.reply(1)
-        pair.invalidate(0, true)
-        pair.reply(0)
-        assertEquals(ComparisonPause.LAYOUT, pair.reason)
-        assertTrue(
-            receivers.all { it.actions == listOf(ComparisonAction.PRESS) && it.cancelCount > 0 }
-        )
-        pair.link(1)
-        pair.pages[0].committed("https://example.test/other", true, true)
-        pair.checkAddresses()
-        assertEquals(ComparisonPause.PAGE, pair.reason)
-        pair.pages[1].committed("https://example.test/other", true, true)
-        pair.link(1)
+        pair.settle()
+        pair.relayout(1)
+        pair.settle()
         assertNull(pair.reason)
+        assertTrue(
+            receivers.all { ComparisonAction.RELEASE !in it.actions && it.cancelCount > 0 }
+        )
         pair.pages[1].userInput()
-        pair.gesture(1, ComparisonAction.PRESS)
-        pair.reply(1, "Sensitive")
-        assertEquals(ComparisonPause.SENSITIVE, pair.reason)
+        pair.stopAtPassword()
         assertFalse(pair.requestClose())
         assertTrue(pair.confirming)
         assertFalse(pair.requestClose())
@@ -1117,41 +1224,37 @@ class MobileComparisonTest {
             assertEquals(1, pair.leader)
             views[1].dispatchKeyEvent(key(KeyEvent.KEYCODE_1))
             assertEquals(1, pair.leader)
-            answer()
-            answer()
+            pair.settle()
             assertTrue(
                 native.all {
                     it.touches.map { e -> e.first } ==
                         listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
                 }
             )
+            pair.wait { !pair.ticking }
             pair.chooseLeader(0)
             assertEquals(0, pair.leader)
+            pair.wait { pair.canChooseField }
 
             // Sample insertion in flight cannot be silently cleared by switching leaders.
             pair.toggleField()
             touch(MotionEvent.ACTION_DOWN, 80f, 60f, i = 0)
             touch(MotionEvent.ACTION_UP, 80f, 60f, i = 0)
-            pair.reply(0)
-            pair.reply(1)
-            // Both panes now have InsertSample queries pending.
-            pair.reply(0)
             pair.chooseLeader(1)
             assertEquals(0, pair.leader)
+            pair.settle()
             assertNull(pair.reason)
-            pair.reply(1, "Sensitive")
-            assertEquals(ComparisonPause.SENSITIVE, pair.reason)
             assertEquals(0, pair.leader)
             close()
         }
     }
 
     @Test
-    fun multiTouchInterruptsLinkedSwipeAndCancelsSampleChoiceWithoutDelivery() = exercise { pair ->
+    fun multiTouchEndsALinkedSwipeAndCancelsSampleChoiceWithoutDelivery() = exercise { pair ->
         with(SwipeViews(pair)) {
             val pointerDown =
                 MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
-            // Second finger mid-swipe pauses linked input and cancels both children.
+            // A second finger mid-swipe cancels both children. Input stays linked.
             touch(MotionEvent.ACTION_DOWN, 80f, 50f)
             touch(MotionEvent.ACTION_MOVE, 80f, 190f)
             answer()
@@ -1161,7 +1264,7 @@ class MobileComparisonTest {
             } finally {
                 pinch.recycle()
             }
-            assertEquals(ComparisonPause.INTERRUPTED, pair.reason)
+            assertNull(pair.reason)
             assertFalse(views.any { it.pressing })
             assertTrue(native.all { it.touches.last().first == MotionEvent.ACTION_CANCEL })
             touch(MotionEvent.ACTION_UP, 80f, 190f)
@@ -1169,7 +1272,7 @@ class MobileComparisonTest {
 
             // Multi-touch during sample field selection cancels choice without querying or
             // clicking.
-            pair.link(1)
+            pair.wait { pair.canChooseField }
             pair.toggleField()
             touch(MotionEvent.ACTION_DOWN, 120f, 60f)
             val second = twoFingerEvent(pointerDown, 120f, 60f, 180f, 60f)
@@ -1207,6 +1310,7 @@ class MobileComparisonTest {
                 assertTrue(native[0].touches.isEmpty())
 
                 // Reflow/resize during pixel inspection dismisses inspection cleanly.
+                pair.wait { pair.canInspect }
                 pair.inspect()
                 assertNotNull(pair.inspection)
                 val w = MeasureSpec.makeMeasureSpec(300, MeasureSpec.EXACTLY)

@@ -6,20 +6,35 @@ import androidx.compose.ui.unit.IntSize
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import app.mellownext.core.ComparisonPause
 import org.json.JSONObject
+
+/** What a compared page tells the pair. Ordinary tabs have none of this. */
+internal interface ComparisonEvents {
+    /** The script of another document took over, or there is none. */
+    fun changed() = Unit
+
+    /** A dialog, file, permission or other request that a comparison doesn't offer. */
+    fun refused() = Unit
+
+    fun address(url: String, get: Boolean, sameDocument: Boolean) = Unit
+
+    /** The page at the last address is a plain GET after all. */
+    fun proven() = Unit
+
+    fun loading(running: Boolean) = Unit
+}
 
 /**
  * One connection per main document. Pages cannot ask native code to send input. The only
  * unsolicited messages we accept are connect and disconnect. Only a bounded answer from the current
  * port for the current query reaches Rust.
  */
-internal class ComparisonChannel(
-    private val navigation: () -> Unit,
-    private val stop: (ComparisonPause) -> Unit,
-) {
+internal class ComparisonChannel(private val events: ComparisonEvents) {
     private var port: Any? = null
     private var send: ((String) -> Unit)? = null
+    // WebView gives each frame a connection of its own. GeckoView reaches
+    // them through the connection of the page.
+    private val frames = mutableMapOf<Any, (String) -> Unit>()
     private var expected: Long? = null
     private var answer: ((String) -> Unit)? = null
     // Size checks must never replace a pending click or scroll query.
@@ -38,21 +53,24 @@ internal class ComparisonChannel(
     var ready by mutableStateOf(false)
         private set
 
-    val busy
-        get() = answer != null
-
     fun connect(owner: Any, post: (String) -> Unit) {
         if (closed) return
-        if (port != null && port !== owner) disconnect(port!!)
+        if (port != null && port !== owner) clear()
         port = owner
         send = post
         ready = true
+        events.changed()
+    }
+
+    fun join(frame: Any, post: (String) -> Unit) {
+        if (!closed && frames.size < MAX_FRAMES) frames[frame] = post
     }
 
     fun disconnect(owner: Any) {
+        frames.remove(owner)
         if (port !== owner) return
         clear()
-        if (!closed) navigation()
+        if (!closed) events.changed()
     }
 
     fun layoutChanged() {
@@ -61,14 +79,26 @@ internal class ComparisonChannel(
         revision++
     }
 
-    fun changed() {
+    fun started() {
         layoutChanged()
-        cancel()
-        if (!closed) navigation()
+        if (!closed) events.loading(true)
     }
 
-    fun block(reason: ComparisonPause = ComparisonPause.PROMPT) {
-        if (!closed) stop(reason)
+    fun address(url: String, get: Boolean, sameDocument: Boolean) {
+        if (!sameDocument) layoutChanged()
+        if (!closed) events.address(url, get, sameDocument)
+    }
+
+    fun proven() {
+        if (!closed) events.proven()
+    }
+
+    fun finished() {
+        if (!closed) events.loading(false)
+    }
+
+    fun refuse() {
+        if (!closed) events.refused()
     }
 
     fun cancel() {
@@ -82,6 +112,7 @@ internal class ComparisonChannel(
         ready = false
         port = null
         send = null
+        frames.clear()
     }
 
     fun close() {
@@ -91,8 +122,12 @@ internal class ComparisonChannel(
 
     fun inspect(json: String, receive: (String) -> Unit): Boolean {
         val dispatch = send ?: return false
-        expected = parse(json)?.let(::id) ?: return false
+        val question = parse(json) ?: return false
+        expected = id(question) ?: return false
         answer = receive
+        // Only the frame that the question names gives an answer.
+        if ((question.optJSONArray("frame")?.length() ?: 0) > 0)
+            frames.values.toList().forEach { runCatching { it(json) } }
         return runCatching { dispatch(json) }.onFailure { cancel() }.isSuccess
     }
 
@@ -106,11 +141,11 @@ internal class ComparisonChannel(
     }
 
     fun receive(owner: Any, json: String) {
-        if (owner !== port) return
+        if (owner !== port && owner !in frames) return
         val reply = parse(json) ?: return
         val ticket = reply.opt("id")
         if (ticket is String) {
-            if (ticket != sizeRequest) return
+            if (owner !== port || ticket != sizeRequest) return
             val result = reply.optJSONObject("viewport") ?: return
             fun dimension(key: String) = (result.opt(key) as? Int)?.takeIf { it in 1..65535 }
             viewport = IntSize(dimension("width") ?: return, dimension("height") ?: return)
@@ -124,7 +159,7 @@ internal class ComparisonChannel(
     }
 
     private fun parse(json: String) =
-        if (json.length <= 1024) runCatching { JSONObject(json) }.getOrNull() else null
+        if (json.length <= MAX_MESSAGE) runCatching { JSONObject(json) }.getOrNull() else null
 
     private fun id(message: JSONObject): Long? {
         val value = message.opt("id")
@@ -145,13 +180,13 @@ internal class ComparisonChannel(
                 proxy ->
                 if (
                     source !== view ||
-                        !top ||
-                        origin.scheme !in setOf("https", "http") ||
+                        (top && origin.scheme !in setOf("https", "http")) ||
                         message.type != WebMessageCompat.TYPE_STRING
                 )
                     return@addWebMessageListener
                 when (val json = message.data ?: return@addWebMessageListener) {
-                    "ready" -> connect(proxy, proxy::postMessage)
+                    "ready" -> if (top) connect(proxy, proxy::postMessage)
+                    "frame" -> if (!top) join(proxy, proxy::postMessage)
                     "gone" -> disconnect(proxy)
                     else -> receive(proxy, json)
                 }
@@ -168,5 +203,10 @@ internal class ComparisonChannel(
                 world,
             )
         } else throw UnsupportedOperationException()
+    }
+
+    private companion object {
+        const val MAX_MESSAGE = 4096
+        const val MAX_FRAMES = 200
     }
 }

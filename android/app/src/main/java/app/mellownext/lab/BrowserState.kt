@@ -1584,7 +1584,7 @@ internal class BrowserState(
             tabs[id]?.canReplace == true &&
             tabs[id]?.activeOrigin != null
 
-    fun startComparison(prompt: Sheet, lead: Engine, stores: ComparisonStores) {
+    fun startComparison(prompt: Sheet, lead: Engine) {
         fun source(): Row? =
             side.item(prompt.id)?.takeIf {
                 active &&
@@ -1597,101 +1597,39 @@ internal class BrowserState(
             }
         queue {
             val row = source()
-            if (row == null) {
+            val store = sites
+            if (row == null || store == null) {
                 if (sheet === prompt) {
                     dismiss()
                     message = "The tab changed. Open the comparison again."
                 }
                 return@queue
             }
-            val fresh =
-                try {
-                    stores.open()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    dismiss()
-                    message = "Couldn’t open fresh comparison profiles."
-                    return@queue
-                }
-            var retained = false
-            try {
-                if (source()?.url != row.url) return@queue
-                unobstruct()
-                tabs.values.toList().forEach { it.lifecycle(false, false) }
-                comparing = MobileComparison(row, lead, fresh, { stores.retire(it) })
-                retained = true
-            } finally {
-                if (!retained) stores.retire(fresh)
-            }
+            unobstruct()
+            tabs.values.toList().forEach { it.lifecycle(false, false) }
+            comparing = MobileComparison(row, lead, store)
         }
     }
 
-    fun retryComparisonPage(pair: MobileComparison, page: MobileTab, stores: ComparisonStores) {
-        fun permitted() =
-            active &&
-                foreground &&
-                comparing === pair &&
-                !side.locked &&
-                !separate &&
-                canUseChromium &&
-                pair.canRetry(page)
-        queue {
-            if (!permitted()) return@queue
-            val fresh =
-                try {
-                    stores.open()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    if (permitted()) page.failure = "Couldn’t open a fresh comparison profile."
-                    return@queue
-                }
-            var retained = false
-            try {
-                if (permitted()) retained = pair.retry(page, fresh)
-            } finally {
-                if (!retained) stores.retire(fresh)
-            }
-        }
+    private fun canKeepComparing(pair: MobileComparison) =
+        active &&
+            foreground &&
+            comparing === pair &&
+            !side.locked &&
+            !separate &&
+            !pair.closed &&
+            canUseChromium
+
+    fun retryComparisonPage(pair: MobileComparison, page: MobileTab) {
+        queue { if (canKeepComparing(pair)) pair.retry(page) }
     }
 
-    fun restartComparison(pair: MobileComparison, stores: ComparisonStores) {
-        fun permitted() =
-            active &&
-                foreground &&
-                comparing === pair &&
-                pair.restarting &&
-                !side.locked &&
-                !separate &&
-                !pair.closed &&
-                canUseChromium
+    fun restartComparison(pair: MobileComparison) {
         queue {
-            if (!permitted()) return@queue
-            val fresh =
-                try {
-                    stores.open()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    pair.resetError = true
-                    return@queue
-                }
-            var retained = false
-            try {
-                if (!permitted()) return@queue
-                comparing =
-                    MobileComparison(
-                        pair.row,
-                        pair.engines[pair.leader],
-                        fresh,
-                        { stores.retire(it) },
-                    )
-                retained = true
-                pair.close()
-            } finally {
-                if (!retained) stores.retire(fresh)
-            }
+            val store = sites
+            if (!canKeepComparing(pair) || !pair.restarting || store == null) return@queue
+            comparing = MobileComparison(pair.row, pair.engines[pair.leader], store)
+            pair.close()
         }
     }
 

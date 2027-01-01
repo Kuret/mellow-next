@@ -150,7 +150,7 @@ class ChromiumEditsTest {
                     { _, _ -> },
                     { _, _ -> fail() },
                     MobileSites(UUID.randomUUID().toString(), testing = true),
-                    comparison = ComparisonChannel({}, {}),
+                    comparison = ComparisonChannel(object : ComparisonEvents {}),
                 )
 
             for (tab in listOf(isolated, protectedTab, privateTab, comparisonTab)) {

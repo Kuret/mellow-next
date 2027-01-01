@@ -44,7 +44,7 @@ internal class SiteLinks(private val page: MobileTab) {
     }
 
     fun offer(raw: String?): Boolean {
-        page.comparison?.block()
+        // A long press has no menu here. It doesn't get in the way of the pair.
         if (page.comparison != null) return false
         if (!eligible() || current != null) return false
         val link = raw?.let { webAddress(it) } ?: return false

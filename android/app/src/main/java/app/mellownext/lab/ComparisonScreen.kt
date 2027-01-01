@@ -22,35 +22,39 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.mellownext.core.ComparisonPause
+import app.mellownext.core.ComparisonStanding
 import kotlinx.coroutines.delay
 
-private fun MobileComparison.notice() =
-    when (reason) {
-        ComparisonPause.PAGE ->
-            if (ready) "The addresses match again. You can link input."
-            else "The engines opened different pages or one page didn’t load."
-        ComparisonPause.FOCUS -> "The engines focused different controls."
-        ComparisonPause.LAYOUT -> "The layout changed during an action."
-        ComparisonPause.CONTROL -> "The controls at that point don’t match."
-        ComparisonPause.SENSITIVE -> "Use each pane separately for typing and sensitive controls."
-        ComparisonPause.PROMPT -> "A site requested a dialog, file or new window."
-        ComparisonPause.TIMEOUT -> "An engine didn’t respond to the page check."
-        ComparisonPause.INTERRUPTED -> "Input stopped. Link again when both pages are ready."
+private fun MobileComparison.notice(): String? {
+    val lead = engines[leader]
+    return when {
+        separate ->
+            historyNote?.let {
+                "${engines[it.pane]} can’t go back. Use the Back arrow in the other pane."
+            }
+        reason == ComparisonPause.SENSITIVE ->
+            "This form asks for a password or payment details. Choose Use separately and fill it in for each pane. Then link input again."
+        reason != null -> "Input stopped. Choose Link to continue."
+        keptPrivate -> "This field is private. What you type stays in the $lead pane."
+        refusal != null ->
+            "${engines[refusal!!.pane]} asked for a file, permission or dialog. A comparison doesn’t offer those."
         else -> null
     }
-
-private fun MobileComparison.historyText(note: MobileComparison.HistoryNote): String {
-    val engine = engines[note.pane]
-    if (!note.moved) return "$engine can’t go back. Use the Back arrow in the other pane."
-    val way = if (note.forward) "forward" else "back"
-    return "Only $engine went $way. Link again when both pages show the same address."
 }
+
+private fun MobileComparison.standing(pane: Int) =
+    when {
+        reason != null || pane == leader || pages[pane].failure != null -> null
+        standings[pane] == ComparisonStanding.WAITING -> "Catching up"
+        standings[pane] == ComparisonStanding.ELSEWHERE -> "Different page"
+        standings[pane] == ComparisonStanding.MISSED -> "Out of step"
+        else -> null
+    }
 
 @Composable
 internal fun ComparisonScreen(
@@ -61,20 +65,11 @@ internal fun ComparisonScreen(
 ) {
     val p = LocalShades.current
     val working = state.foreground && !state.side.locked && !pair.closed
-    val ready = pair.ready
-    val waiting = pair.pages.any { it.loading && it.failure == null }
+    val usable = pair.usable(pair.leader)
     val notice = pair.notice()
-    val stores = remember(pair) { actions.comparisonStores() }
     BackHandler { if (!pair.back()) state.leaveComparison() }
     LaunchedEffect(pair, working, pair.ticking) {
         if (working && pair.ticking) pair.runClock()
-    }
-    val channelsReady = pair.pages.all { it.comparison?.ready == true }
-    LaunchedEffect(pair, working, waiting, ready, channelsReady) {
-        if (working && !waiting && !ready) {
-            delay(if (channelsReady) 540 else 3000)
-            pair.checkAddresses()
-        }
     }
     Column(modifier.background(p.wash).padding(horizontal = 6.dp).padding(bottom = 6.dp)) {
         // Keep both panes the same size while the picker replaces the controls.
@@ -97,18 +92,11 @@ internal fun ComparisonScreen(
             Row(controls, verticalAlignment = Alignment.CenterVertically) {
                 val status =
                     when {
-                        pair.separate &&
-                            !ready &&
-                            pair.canReturn &&
-                            pair.pages.any { it.localResult } -> "Can’t link this page"
-                        pair.separate &&
-                            !ready &&
-                            pair.canReturn &&
-                            pair.pages[0].url != pair.pages[1].url -> "Different addresses"
                         pair.separate -> "Independent"
-                        notice != null -> "Input paused"
-                        ready -> "Linked input"
-                        else -> "Checking pages…"
+                        pair.reason != null -> "Input paused"
+                        usable -> "Linked input"
+                        pair.pages[pair.leader].failure != null -> "Not loaded"
+                        else -> "Loading…"
                     }
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val needed = if (pair.reason != null && !pair.separate) 554.dp else 425.dp
@@ -151,7 +139,7 @@ internal fun ComparisonScreen(
                             if (pair.reason != null)
                                 DropdownMenuItem(
                                     text = { Text("Link") },
-                                    enabled = ready,
+                                    enabled = usable,
                                     onClick = {
                                         choosing = false
                                         pair.link(pair.leader)
@@ -201,7 +189,7 @@ internal fun ComparisonScreen(
                                     Text("Use separately", fontSize = 13.sp)
                                 }
                             if (pair.reason != null)
-                                TextButton(onClick = { pair.link(pair.leader) }, enabled = ready) {
+                                TextButton(onClick = { pair.link(pair.leader) }, enabled = usable) {
                                     Text("Link", fontSize = 13.sp)
                                 }
                             if (pair.reason != null)
@@ -221,8 +209,7 @@ internal fun ComparisonScreen(
                         enabled = pair.canInspect && pair.inspection == null,
                         click = pair::inspect,
                     )
-                if (stores != null)
-                    Tool(R.drawable.ic_refresh_cw, "Restart both", click = pair::requestRestart)
+                Tool(R.drawable.ic_refresh_cw, "Restart both", click = pair::requestRestart)
                 Tool(R.drawable.ic_x, "Close comparison") { state.leaveComparison() }
             }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
@@ -233,8 +220,7 @@ internal fun ComparisonScreen(
                         i,
                         actions,
                         working,
-                        if (stores == null) null
-                        else { page -> state.retryComparisonPage(pair, page, stores) },
+                        { page -> state.retryComparisonPage(pair, page) },
                         Modifier.weight(1f).fillMaxHeight(),
                     )
                 }
@@ -245,23 +231,28 @@ internal fun ComparisonScreen(
                         i,
                         actions,
                         working,
-                        if (stores == null) null
-                        else { page -> state.retryComparisonPage(pair, page, stores) },
+                        { page -> state.retryComparisonPage(pair, page) },
                         Modifier.weight(1f).fillMaxWidth(),
                     )
                 }
             // Inserting status text above the panes changes both viewports.
-            // Keep retry guidance with the button inside the stopped pane.
-            val retrying = stores != null && pair.pages.any(pair::canRetry)
-            if (notice != null && pair.mismatchPoint == null && !retrying) BrowserNotice(notice)
-            else if (notice == null)
-                pair.historyNote?.let { note ->
-                    LaunchedEffect(note) {
-                        delay(4100)
-                        pair.forget(note)
-                    }
-                    BrowserNotice(pair.historyText(note)) { pair.forget(note) }
+            val history = pair.historyNote
+            val refusal = pair.refusal
+            if (notice != null) {
+                val forget = {
+                    history?.let(pair::forget)
+                    refusal?.let(pair::forget)
+                    Unit
                 }
+                LaunchedEffect(history, refusal) {
+                    delay(4100)
+                    forget()
+                }
+                BrowserNotice(
+                    notice,
+                    onDismiss = forget.takeIf { history != null || refusal != null },
+                )
+            }
         }
     }
     pair.inspection?.let { request ->
@@ -276,7 +267,7 @@ internal fun ComparisonScreen(
             title = { Text("Return to the starting page?") },
             text = {
                 Text(
-                    "Each pane will reopen the starting address and keep its own cookies. You may lose unsaved edits. Input stays separate until you link it again."
+                    "Each pane will reopen the starting address. You may lose unsaved edits. Input stays separate until you link it again."
                 )
             },
             confirmButton = {
@@ -291,8 +282,13 @@ internal fun ComparisonScreen(
     else if (leaving != null)
         AlertDialog(
             onDismissRequest = { state.leaveComparison() },
-            title = { Text("Leave the ${pair.engines[leaving.pane]} page?") },
-            text = { Text("You may lose edits in this pane. The other page will stay open.") },
+            title = {
+                Text(
+                    leaving.panes.singleOrNull()?.let { "Leave the ${pair.engines[it]} page?" }
+                        ?: "Leave both pages?"
+                )
+            },
+            text = { Text("You may lose unsaved edits.") },
             confirmButton = {
                 TextButton(enabled = working, onClick = { pair.confirmTravel(leaving) }) {
                     Text(if (leaving.forward) "Go forward" else "Go back", color = p.error)
@@ -314,18 +310,17 @@ internal fun ComparisonScreen(
             text = {
                 Text(
                     when {
-                        pair.resetError -> "Couldn’t open fresh comparison profiles."
                         pair.restarting ->
-                            "Both engines will reopen the starting address in fresh profiles. This discards unsaved edits in both test pages."
+                            "Both engines will reopen the starting address. You may lose unsaved edits. Cookies and sign-ins stay."
                         else ->
-                            "Closing both test pages discards unsaved edits. This won’t close your original tab."
+                            "Closing the comparison discards unsaved edits in both pages. Your original tab stays open."
                     }
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (pair.restarting && stores != null) state.restartComparison(pair, stores)
+                        if (pair.restarting) state.restartComparison(pair)
                         else state.leaveComparison(discard = true)
                     }
                 ) {
@@ -344,7 +339,7 @@ private fun ComparisonPane(
     i: Int,
     actions: MobileActions,
     working: Boolean,
-    retry: ((MobileTab) -> Unit)?,
+    retry: (MobileTab) -> Unit,
     modifier: Modifier,
 ) {
     val p = LocalShades.current
@@ -372,6 +367,7 @@ private fun ComparisonPane(
         }
     val inspecting = pair.inspection != null
     val marker = pair.mismatchPoint
+    val standing = pair.standing(i)
     val shape = if (inspecting) RectangleShape else RoundedCornerShape(14.dp)
     val choose = pair.canLead(i)
     val back = pair.canTravel(i, false)
@@ -430,18 +426,18 @@ private fun ComparisonPane(
             Column(Modifier.weight(1f)) {
                 Text(
                     when {
-                        marker == null -> page.host
-                        lead -> "Marked action"
-                        else -> "No matching control"
+                        marker != null && lead -> "Marked action"
+                        marker != null && standing != null && !pair.separate -> "No match yet"
+                        else -> standing ?: page.host
                     },
                     modifier =
-                        if (marker == null) Modifier
+                        if (marker == null && standing == null) Modifier
                         else Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
-                    color = if (marker == null) p.quiet else if (lead) p.ink else p.error,
+                    color = if (marker == null && standing == null) p.quiet else p.ink,
                 )
                 if (measuring)
                     channel.viewport?.let { size ->
@@ -501,17 +497,7 @@ private fun ComparisonPane(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(failure, fontSize = 14.sp, color = p.error)
-                        if (retry != null && pair.canRetry(page)) {
-                            Text(
-                                "Retry opens the starting address in a fresh profile. Input stays separate.",
-                                Modifier.padding(top = 6.dp).semantics {
-                                    liveRegion = LiveRegionMode.Polite
-                                },
-                                fontSize = 13.sp,
-                                lineHeight = 17.sp,
-                                color = p.ink,
-                                textAlign = TextAlign.Center,
-                            )
+                        if (pair.canRetry(page)) {
                             TextButton(enabled = working, onClick = { retry(page) }) {
                                 Text("Retry ${page.engine}")
                             }
@@ -554,7 +540,11 @@ private fun ComparisonPane(
                             update = {
                                 page.lifecycle(
                                     working,
-                                    working && !pair.confirming && (lead || pair.separate),
+                                    // GeckoView ignores keys in a page without focus, also
+                                    // the ones that come along from the other pane.
+                                    working &&
+                                        !pair.confirming &&
+                                        (lead || pair.separate || pair.reason == null),
                                 )
                             },
                             onRelease = { (it as? ComparisonView)?.release() },

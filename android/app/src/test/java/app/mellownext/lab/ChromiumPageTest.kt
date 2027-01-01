@@ -621,8 +621,8 @@ class ChromiumPageTest {
         val comparison = historyCache { row, sites ->
             cacheTab(
                 row,
-                MobileSites(sites.key, testing = true),
-                comparison = ComparisonChannel({}, {}),
+                sites,
+                comparison = ComparisonChannel(object : ComparisonEvents {}),
             )
         }
         assertNotEquals("comparison", true, comparison?.enabled)

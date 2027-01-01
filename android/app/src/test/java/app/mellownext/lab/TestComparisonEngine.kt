@@ -9,6 +9,7 @@ internal class TestComparisonEngine(private val mark: Boolean = false) : NativeP
     val keys = mutableListOf<Int>()
     val travels = mutableListOf<Boolean>()
     val loads = mutableListOf<String>()
+    var reloads = 0
     var released = false
     var closed = false
     var viewport = 0 to 0
@@ -57,7 +58,9 @@ internal class TestComparisonEngine(private val mark: Boolean = false) : NativeP
 
     override fun stop() = Unit
 
-    override fun reload() = Unit
+    override fun reload() {
+        reloads++
+    }
 
     override fun back() {
         travels += false

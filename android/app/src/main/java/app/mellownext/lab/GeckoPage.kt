@@ -81,7 +81,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
             if (!session.valid() || webAddress(request.uri) == null)
                 return GeckoResult.fromValue(AllowOrDeny.DENY)
             if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                if (request.hasUserGesture) page.openLink(request.uri) else page.comparison?.block()
+                if (request.hasUserGesture) page.openLink(request.uri) else page.comparison?.refuse()
                 return GeckoResult.fromValue(AllowOrDeny.DENY)
             }
             page.access.invalidate()
@@ -177,7 +177,7 @@ internal class GeckoPage(private val page: MobileTab, private val blocker: Block
         }
 
         override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
-            if (session.valid()) page.comparison?.block()
+            if (session.valid()) page.comparison?.refuse()
             val files = page.downloads
             if (session.valid() && files != null) files.offer(page, response)
             else runCatching { response.body?.close() }

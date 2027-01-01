@@ -82,9 +82,14 @@ internal class MobileTab(
     private val writeAddress: (MobileTab, LiveDocument.(Session) -> Unit) -> Unit = dispatch,
 ) {
     init {
-        require((sites?.testing == true) == (comparison != null))
+        // Mellow Checks uses stores of its own, and only ever in a comparison.
+        require(sites?.testing != true || comparison != null)
+        // A comparison uses the ordinary store of the Space. Never the one of
+        // an isolated or protected Space.
         if (comparison != null)
-            require(privateContext == null && partition == null && downloads == null)
+            require(
+                sites != null && privateContext == null && partition == null && downloads == null
+            )
     }
 
     val id = row.id
@@ -96,7 +101,7 @@ internal class MobileTab(
 
     fun presentFullscreen(owner: NativePage, view: View?, exit: () -> Unit) {
         val origin = activeOrigin
-        comparison?.block()
+        comparison?.refuse()
         if (
             comparison != null ||
                 !alive ||
@@ -163,7 +168,7 @@ internal class MobileTab(
 
     val questions = SiteQuestions(this)
     val uploads = SiteUploads(this)
-    var hasCommit = false
+    var hasCommit by mutableStateOf(false)
         private set
 
     private var loaded by mutableStateOf(false)
@@ -234,7 +239,6 @@ internal class MobileTab(
 
     fun started() {
         if (!alive) return
-        comparison?.changed()
         exitFullscreen()
         access.invalidate()
         links.reset()
@@ -246,12 +250,15 @@ internal class MobileTab(
         loading = true
         failure = null
         progress = 5
+        comparison?.started()
     }
 
     fun committed(value: String, share: Boolean, sameDocument: Boolean = false) {
         if (!alive) return
         val dest = webAddress(value) ?: return
-        if (dest.url != url) comparison?.changed()
+        // Gecko reports the method of a request after its address.
+        val repeated = hasCommit && dest.url == url
+        val wasLocal = localResult
         if (!sameDocument) exitFullscreen()
         if (!sameDocument || dest.url != url) links.reset()
         val allowed =
@@ -270,6 +277,10 @@ internal class MobileTab(
         }
         hasCommit = true
         localResult = !allowed
+        comparison?.let {
+            if (repeated && wasLocal && allowed) it.proven()
+            else it.address(dest.url, allowed, sameDocument || repeated)
+        }
         if (recovered) document.recoveredCommit(dest.url, allowed)
         else
             writeAddress(this) {
@@ -310,7 +321,6 @@ internal class MobileTab(
     fun finished(success: Boolean) {
         if (!alive) return
         if (!success) {
-            comparison?.block(app.mellownext.core.ComparisonPause.PAGE)
             links.reset()
             questions.cancel()
             uploads.reset()
@@ -320,13 +330,17 @@ internal class MobileTab(
         progress = 100
         if (loaded) access.ready() else access.invalidate()
         send { finish(it, success) }
+        comparison?.finished()
     }
 
     fun openLink(link: String) {
-        comparison?.block()
+        if (comparison != null) {
+            // There is no room for another tab. Each pane opens the link itself.
+            if (alive && visible) webAddress(link)?.let { driver?.go(it.url) }
+            return
+        }
         if (
-            comparison == null &&
-                alive &&
+            alive &&
                 visible &&
                 focused &&
                 !recovered &&

@@ -53,7 +53,7 @@ internal class MobileActions(
     val leave: () -> Unit = {},
     val otherEdits: () -> Boolean = { false },
     val lab: () -> Unit = {},
-    val comparisonStores: () -> ComparisonStores? = { null },
+    val canLinkInput: () -> Boolean = { false },
 )
 
 @Composable
@@ -686,18 +686,17 @@ internal fun MobileMenu(state: BrowserState, sheet: Sheet, actions: MobileAction
                 Card.SpaceEngine,
                 Card.GlobalEngine -> EngineOptions(state, sheet, actions)
                 Card.LinkedComparison -> {
-                    val stores = actions.comparisonStores()
                     val address =
                         item?.takeIf { it.navigationId == sheet.hint && state.canLink(id) }?.url
-                    if (address == null || stores == null)
+                    if (address == null || !actions.canLinkInput())
                         Note("Reopen a loaded tab in an ordinary Space to compare engines.")
                     else {
                         Note(
-                            "Open $address in two fresh profiles on this device. Taps, swipes and pointer actions in the leading pane can change the site twice. Use a test site. Text stays in the pane where you type it."
+                            "Open $address in Gecko and Chromium with the cookies and sign-ins of this Space. A tap in the leading pane also happens in the other pane, on the account you’re signed in to there."
                         )
                         for (engine in listOf(Engine.Gecko, Engine.Chromium)) {
                             Option(R.drawable.ic_link_2, "Lead with $engine") {
-                                state.startComparison(sheet, engine, stores)
+                                state.startComparison(sheet, engine)
                             }
                         }
                     }
@@ -1106,7 +1105,7 @@ private fun EngineOptions(state: BrowserState, sheet: Sheet, actions: MobileActi
             when {
                 state.separate -> Note("Linked input is only available in ordinary Spaces.")
                 !state.canLink(sheet.id) -> Note("Wait for the page to load before linking input.")
-                actions.comparisonStores() == null ->
+                !actions.canLinkInput() ->
                     Note("Linked input requires a WebView with isolated scripts.")
                 else ->
                     Option(R.drawable.ic_link_2, "Compare with linked input…") {

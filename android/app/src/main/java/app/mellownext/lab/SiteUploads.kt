@@ -52,7 +52,7 @@ internal class SiteUploads(private val page: MobileTab) {
             page.downloads?.active == null
 
     fun offer(multiple: Boolean, complete: (List<File>?) -> Unit): FileRequest? {
-        page.comparison?.block()
+        page.comparison?.refuse()
         if (page.comparison != null) return null
         val at = gesture ?: return null
         gesture = null
