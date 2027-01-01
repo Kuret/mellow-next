@@ -15,6 +15,9 @@ use std::{
 
 #[path = "web/accessibility.rs"]
 mod accessibility;
+#[cfg(target_os = "linux")]
+#[path = "web/chromium_profile.rs"]
+mod chromium_profile;
 #[path = "web/chromium_stock.rs"]
 mod chromium_stock;
 #[path = "web/comparison.rs"]
