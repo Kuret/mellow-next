@@ -11,6 +11,7 @@ pub enum Case {
     Decoys,
     Selected,
     Selection,
+    Copy,
     First,
     Second,
     Split,

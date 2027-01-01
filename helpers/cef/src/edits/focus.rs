@@ -50,3 +50,36 @@ pub(super) fn released(frame: &Frame) {
         frame.visit_dom(Some(&mut Current::new(frame.clone())));
     }
 }
+
+pub(crate) const SELECTION: &str = "MellowPageSelection";
+
+// OSR's browser-side callback lacks field information. Resolve the current
+// document selection in its renderer, ignoring all editable controls.
+wrap_domvisitor! {
+    struct Selection { frame: Frame, revision: i32 }
+    impl Domvisitor {
+        fn visit(&self, document: Option<&mut Domdocument>) {
+            let Some(doc) = document else { return };
+            if doc.has_selection() == 0 || doc.focused_node().is_some_and(|node|
+                node.is_form_control_element() == 1 || node.is_editable() == 1
+            ) {
+                return;
+            }
+            let text = CefString::from(&doc.selection_as_text());
+            if text.as_slice().is_some_and(|s| s.len() <= mellow_surface::MAX_TEXT)
+                && let Some(mut response) = process_message_create(Some(&CefString::from(SELECTION)))
+                && let Some(args) = response.argument_list()
+                && args.set_int(0, self.revision) == 1
+                && args.set_string(1, Some(&text)) == 1
+            {
+                self.frame.send_process_message(ProcessId::BROWSER, Some(&mut response));
+            }
+        }
+    }
+}
+
+pub(super) fn selected(frame: &Frame, revision: i32) {
+    if frame.is_valid() == 1 && frame.is_focused() == 1 {
+        frame.visit_dom(Some(&mut Selection::new(frame.clone(), revision)));
+    }
+}

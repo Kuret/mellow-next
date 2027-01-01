@@ -196,7 +196,30 @@ fn exercise(
         click(&mut *host, 24., 20.);
         host.web(WebAction::Edit(mellow_host::Edit::SelectAll));
     }
-    audit(&mut *host, expected)
+    audit(&mut *host, expected)?;
+    if matches!(case, Case::Selection) && Path::new("/cef/mellowcef").exists() {
+        // The desktop uses this notification for both Ctrl+C and its menu.
+        host.web(WebAction::Load(Case::Copy.url(OTHER)));
+        wait_title(&*host, "ready")?;
+        click(&mut *host, 410., 20.);
+        let start = Instant::now();
+        loop {
+            for event in host.events() {
+                if let WebEvent::Selection(text) = event
+                    && !text.is_empty()
+                {
+                    ensure!(text == "Ordinary article");
+                    return Ok(());
+                }
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(5),
+                "selection timeout"
+            );
+            thread::sleep(Duration::from_millis(8));
+        }
+    }
+    Ok(())
 }
 
 #[test]

@@ -146,6 +146,13 @@ wrap_render_process_handler! {
         ) -> i32 {
             if source == ProcessId::BROWSER
                 && let (Some(frame), Some(message)) = (frame.as_deref(), message.as_deref())
+                && let Some(revision) = number(message, focus::SELECTION)
+            {
+                focus::selected(frame, revision.get() as i32);
+                return 1;
+            }
+            if source == ProcessId::BROWSER
+                && let (Some(frame), Some(message)) = (frame.as_deref(), message.as_deref())
                 && frame.is_main()==1 && identify(frame, message)
             {
                 return 1;

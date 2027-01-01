@@ -10,7 +10,7 @@ use std::{
     env, io,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicI32, Ordering},
         mpsc,
     },
     thread,
@@ -98,6 +98,7 @@ struct State {
     // Once a private fill starts, even a later history restore or a focus
     // change cannot make these unlabelled notifications safe to forward.
     private_selection: AtomicBool,
+    selection_revision: AtomicI32,
     reader: Mutex<accessibility::Tree>,
     navigation: Mutex<navigation::Navigation>,
     tools: Option<inspector::Instance>,
@@ -126,6 +127,7 @@ impl State {
             field: Mutex::default(),
             forms: Mutex::default(),
             private_selection: AtomicBool::new(false),
+            selection_revision: AtomicI32::new(0),
             reader: Mutex::default(),
             navigation: Mutex::default(),
             tools: None,
@@ -301,6 +303,16 @@ wrap_render_handler! {
             _range: Option<&Range>,
         ) {
             if self.state.private_selection.load(Ordering::Acquire) {
+                self.state.emit(WebEvent::Selection(String::new()));
+                let rev = self.state.selection_revision.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+                if _range.is_some_and(|r| r.from != r.to)
+                    && let Some(frame) = _browser.and_then(|b| b.focused_frame())
+                    && let Some(mut request) = process_message_create(Some(&CefString::from(edits::focus::SELECTION)))
+                    && let Some(args) = request.argument_list()
+                    && args.set_int(0, rev) == 1
+                {
+                    frame.send_process_message(ProcessId::RENDERER, Some(&mut request));
+                }
                 return;
             }
             let text = text
@@ -478,6 +490,7 @@ wrap_request_handler! {
                 self.state.cancel_capture();
                 let get = CefString::from(&request.method()).to_string() == "GET"
                     && request.post_data().is_none();
+                self.state.selection_revision.fetch_add(1, Ordering::Relaxed);
                 self.state.forms.lock().unwrap().leaving();
                 self.state.navigation.lock().unwrap().request(url, get, redirect != 0, request.transition_type());
             }
@@ -548,6 +561,7 @@ wrap_load_handler! {
                 self.state.cancel_capture();
                 self.state.ime.lock().unwrap().abandon();
                 self.state.focus_field(false);
+                self.state.selection_revision.fetch_add(1, Ordering::Relaxed);
                 self.state.forms.lock().unwrap().leaving();
                 self.state.navigation.lock().unwrap().load_start(transition_type);
             }
@@ -670,6 +684,20 @@ wrap_client! {
                 && let Some(pid) = message.as_deref().and_then(|m| edits::number(m, edits::RENDERER))
             {
                 self.state.emit(WebEvent::RendererProcess(pid));
+                return 1;
+            }
+            if source == ProcessId::RENDERER && self.state.tools.is_none()
+                && self.state.private_selection.load(Ordering::Acquire)
+                && _frame.as_deref().is_some_and(|frame| frame.is_focused()==1)
+                && let Some(m) = message.as_deref()
+                && CefString::from(&m.name()).to_string() == edits::focus::SELECTION
+                && let Some(args) = m.argument_list()
+                && args.size() == 2 && args.int(0) == self.state.selection_revision.load(Ordering::Relaxed)
+            {
+                let text = CefString::from(&args.string(1)).to_string();
+                if text.len() <= mellow_surface::MAX_TEXT {
+                    self.state.emit(WebEvent::Selection(text));
+                }
                 return 1;
             }
             if source == ProcessId::RENDERER && self.state.tools.is_none()

@@ -67,6 +67,14 @@ function result() {
 // Only a fixed verdict leaves this document. Never put field contents in an event or URL.
 document.querySelector("#audit").onclick = () => { document.title = result(); };
 function install() {
+  if (scenario === "copy") {
+    const text = document.createTextNode("Ordinary article");
+    main.append(text);
+    document.querySelector("#audit").onclick = () => {
+      document.activeElement.blur();
+      getSelection().setBaseAndExtent(text, 0, text, text.length);
+    };
+  }
   if (scenario === "mixed") form.action = "http://login.example.test/";
   if (scenario === "readonly") fields.forEach(f => f.readOnly = true);
   if (scenario === "hidden") form.hidden = true;
