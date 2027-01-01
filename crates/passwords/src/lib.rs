@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "desktop")]
+pub mod accounts;
 pub mod connector;
 pub mod policy;
 

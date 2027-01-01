@@ -65,9 +65,9 @@ type Outcome = Result<Reply, Error>;
 
 // No overlapping provider prompts, including between browser windows.
 static BUSY: AtomicBool = AtomicBool::new(false);
-struct Permit;
+pub(crate) struct Permit;
 impl Permit {
-    fn take() -> Result<Self, Error> {
+    pub(crate) fn take() -> Result<Self, Error> {
         BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map(|_| Self)
             .map_err(|_| Error::Busy)
