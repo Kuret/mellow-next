@@ -21,16 +21,21 @@ fn main() {
             "ubo-quick",
             "easylist",
             "easyprivacy",
+            "adguard-dutch",
             "urlhaus",
             "peter-lowe",
-            "adguard-dutch",
         ]
+        .into_iter()
+        .filter(|id| {
+            !matches!(*id, "urlhaus" | "peter-lowe") || dir.join(format!("{id}.txt")).exists()
+        })
         .map(|id| {
             (
                 id,
                 fs::read_to_string(dir.join(format!("{id}.txt"))).unwrap(),
             )
-        });
+        })
+        .collect::<Vec<_>>();
         for (id, text) in &lists {
             sources.push(Source {
                 id,
