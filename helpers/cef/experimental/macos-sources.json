@@ -1,0 +1,146 @@
+{
+  "common": [
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/chromium/gpu/angle-metal-shader-libraries/+/S0FPOVKrgaiqyuR20SSHiPorLgYez29bfwEdKBobUMMC",
+      "sha256": "4b414f3952ab81a8aacae476d1248788fa2b2e061ecf6f5b7f011d281a1b50c3",
+      "filename": "angle-metal-shader-libraries.zip",
+      "dest": "ui/gl/resources/angle-metal"
+    }
+  ],
+  "arm64": [
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/gn/gn/mac-arm64/+/git_revision:938087829fcbcc8fd87835ee301dd522c7637685",
+      "sha256": "a61b46e5e40a8c7b152c7509defb4194153a1ffa51c257732f892a2968752ce9",
+      "filename": "gn-mac-arm64.zip",
+      "dest": "buildtools/mac"
+    },
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/infra/3pp/tools/ninja/mac-arm64/+/version:3@1.12.1.chromium.4",
+      "sha256": "c5e9b4ffab3b2edefbc41849fc81f116c8d047b258906becc061be9ecaf04afd",
+      "filename": "ninja-mac-arm64.zip",
+      "dest": "third_party/ninja",
+      "replace": true
+    },
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/infra/3pp/tools/cpython3/mac-arm64/+/version:3@3.11.9.chromium.38",
+      "sha256": "cfa6cee19e64c2d934ba1f68c465ce7793bb2f26430279a53be7bcea764b4621",
+      "filename": "cpython3-mac-arm64.zip",
+      "dest": "third_party/cpython3/host",
+      "replace": true
+    },
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/infra/3pp/tools/esbuild/mac-arm64/+/version:3@0.28.2.chromium.2",
+      "sha256": "7da1785ffba3c4e1171e82d866aa5946837ca027dce90621b8ad4439b6e03419",
+      "filename": "esbuild-mac-arm64.zip",
+      "dest": "third_party/devtools-frontend/src/third_party/esbuild",
+      "replace": true
+    },
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/chromium/third_party/typescript/mac-arm64/+/version:2@7.0.2",
+      "sha256": "eb7b046a37c1ebf3085343de86cb4aa292b5fcfff27d49b6d7ea3ecde764af3d",
+      "filename": "typescript-mac-arm64.zip",
+      "dest": "third_party/typescript/mac-arm64/src"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-nodejs/6661e9b9bd7df6b45daf506c82d06d303597cb27",
+      "sha256": "b1be502d1635330ebf51d85f8d32a0d3dd92b35c6700def56ae6f903906ea825",
+      "filename": "node-mac-arm64.tar.gz",
+      "dest": "third_party/node/mac_arm64"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Mac_arm64/clang-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "sha256": "0a8d887534b3153c7f6860265dc7e075d420174521c60ccd52c2c243949ef468",
+      "filename": "Mac_arm64-clang-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "dest": "third_party/llvm-build/Release+Asserts",
+      "replace": true
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Mac_arm64/llvmobjdump-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "sha256": "8d15119ffd7e9d52e86676bfdcfd8159506f0ba6c4b292ae4112cbf15e629d7d",
+      "filename": "Mac_arm64-llvmobjdump-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "dest": "third_party/llvm-build/Release+Asserts"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Mac_arm64/rust-toolchain-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "sha256": "40b95cd2e8ccfa77724058832cc9809bb3aa0c5cf990d8c7b10cf854315ccce5",
+      "filename": "Mac_arm64-rust-toolchain-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "dest": "third_party/rust-toolchain",
+      "replace": true
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Mac_arm64/rust-libclang-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "sha256": "3abad0aab3e8f49e2bb596a85cc88c38ee872bfe1dd55c6dc76fcfab9c6f0ba7",
+      "filename": "Mac_arm64-rust-libclang-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "dest": "third_party/llvm-libclang",
+      "replace": true
+    }
+  ],
+  "x86_64": [
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/gn/gn/mac-amd64/+/git_revision:938087829fcbcc8fd87835ee301dd522c7637685",
+      "sha256": "ff9d6afcadf79621840f2fb1a4d6dd62a1bffb5c677cfa0a4416abf2528947a3",
+      "filename": "gn-mac-amd64.zip",
+      "dest": "buildtools/mac"
+    },
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/infra/3pp/tools/ninja/mac-amd64/+/version:3@1.12.1.chromium.4",
+      "sha256": "9866e69dc0d1efccac019697213b5ab2e0332dcc629682f13733e0792ea95119",
+      "filename": "ninja-mac-amd64.zip",
+      "dest": "third_party/ninja",
+      "replace": true
+    },
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/infra/3pp/tools/cpython3/mac-amd64/+/version:3@3.11.9.chromium.38",
+      "sha256": "4117f3d5f00e323469c420036f4a39e3fd6413959a59da26c62d7acbe25acbdd",
+      "filename": "cpython3-mac-amd64.zip",
+      "dest": "third_party/cpython3/host",
+      "replace": true
+    },
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/infra/3pp/tools/esbuild/mac-amd64/+/version:3@0.28.2.chromium.2",
+      "sha256": "df80d140e9e46956ce9036322c96274dc1f1ef8876ed4040a927354ec0f6b242",
+      "filename": "esbuild-mac-amd64.zip",
+      "dest": "third_party/devtools-frontend/src/third_party/esbuild",
+      "replace": true
+    },
+    {
+      "url": "https://chrome-infra-packages.appspot.com/dl/chromium/third_party/typescript/mac-amd64/+/version:2@7.0.2",
+      "sha256": "a766d2752e79f4d452061bbdacec99048f2c570fc869c9324ee19574e9a4e37e",
+      "filename": "typescript-mac-amd64.zip",
+      "dest": "third_party/typescript/mac-amd64/src"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-nodejs/9202c05a8e7c67cb2bb2fec1e50fb6188d26f281",
+      "sha256": "a25cd3ef35d8b4b5a59498a5a62b5b12cc271dc420ee809abaa76110d12c156e",
+      "filename": "node-mac-amd64.tar.gz",
+      "dest": "third_party/node/mac"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Mac/clang-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "sha256": "ae29ec360eda6e80e96f8638d368ecdeea93d19c18c527c525dc0932bd5243a4",
+      "filename": "Mac-clang-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "dest": "third_party/llvm-build/Release+Asserts",
+      "replace": true
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Mac/llvmobjdump-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "sha256": "eae7800773f3955fd1dcc334d8779b9a232ca6ebd3a79a55be028bd8797b1197",
+      "filename": "Mac-llvmobjdump-llvmorg-24-init-14453-ge063be79-1.tar.xz",
+      "dest": "third_party/llvm-build/Release+Asserts"
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Mac/rust-toolchain-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "sha256": "54d1db81fbbc7a97387b3cc9192a3497eea096c258ccae8f94fa46b5dac463c8",
+      "filename": "Mac-rust-toolchain-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "dest": "third_party/rust-toolchain",
+      "replace": true
+    },
+    {
+      "url": "https://commondatastorage.googleapis.com/chromium-browser-clang/Mac/rust-libclang-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "sha256": "add54dcb54194a627e6c0b7171aa06114064c231410e33f616a83948e4626882",
+      "filename": "Mac-rust-libclang-8a9dd7abdf013ec10cfeaaa3685feba18ef1c90c-1-llvmorg-24-init-14453-ge063be79.tar.xz",
+      "dest": "third_party/llvm-libclang",
+      "replace": true
+    }
+  ]
+}
