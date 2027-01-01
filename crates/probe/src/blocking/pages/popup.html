@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<style>html, body { height: 100%; margin: 0 } button { width: 100%; height: 100% }</style>
+<button>Click twice</button>
+<script>@lib
+let clicks = 0
+document.querySelector('button').onclick = () => {
+  clicks++
+  if (clicks > 2) return
+  window.open(ads + (clicks === 1 ? 'blocked' : 'allowed') + '.html', '_blank', 'noopener')
+  if (clicks === 2) note('clicks', '2').then(finish)
+}
+</script>

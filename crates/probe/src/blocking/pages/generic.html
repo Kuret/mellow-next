@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<body>
+<div class="mellow-generic-class">Advert</div>
+<div id="mellow-generic-id">Advert</div>
+<div class="mellow-generic-excepted">Not an advert</div>
+<script>@lib
+const look = selector => () => shown(document.querySelector(selector))
+run({
+  class: look('.mellow-generic-class'),
+  id: look('#mellow-generic-id'),
+  exception: look('.mellow-generic-excepted'),
+  later: async () => {
+    await pause(1200)
+    const advert = document.createElement('div')
+    advert.className = 'mellow-generic-later'
+    advert.textContent = 'Advert'
+    document.body.append(advert)
+    return shown(advert)
+  },
+}).then(finish)
+</script>

@@ -1,0 +1,7 @@
+# fixture/part: unfiltered or blocked | reason
+redirect/last-hop: unfiltered | shouldInterceptRequest only sees the first address of a chain.
+redirect/frame-last-hop: unfiltered | shouldInterceptRequest only sees the first address of a chain.
+service-worker/redirect: unfiltered | shouldInterceptRequest only sees the first address of a chain.
+removeparam/*: unfiltered | shouldInterceptRequest can't change an address.
+csp/policy: unfiltered | shouldInterceptRequest can't change response headers.
+websocket/socket: unfiltered | shouldInterceptRequest never sees WebSocket connections.

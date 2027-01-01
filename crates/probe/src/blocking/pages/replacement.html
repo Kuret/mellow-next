@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<script>@lib
+run({
+  script: async () => {
+    const result = await script(ads + 'library.js')
+    return result === 'blocked' ? 'blocked' : window.mellowRan ? 'original' : 'replaced'
+  },
+  // The original is 7 pixels wide, the replacement 1.
+  image: () => new Promise(done => {
+    const image = new Image()
+    image.onload = () => done(image.naturalWidth === 7 ? 'original' : 'replaced')
+    image.onerror = () => done('blocked')
+    image.src = ads + 'advert.svg'
+  }),
+}).then(finish)
+</script>

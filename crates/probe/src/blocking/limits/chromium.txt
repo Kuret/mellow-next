@@ -1,0 +1,3 @@
+# fixture/part: unfiltered or blocked | reason
+websocket/socket: unfiltered | Stock CEF never shows WebSocket connections to its client (CEF #4419).
+csp/policy: unfiltered | CEF has no hook that can change a document's response headers.

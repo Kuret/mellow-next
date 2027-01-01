@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<body>
+<div class="mellow-specific">Advert</div>
+<div class="mellow-excepted">Not an advert</div>
+<div class="mellow-ordinary">Article</div>
+<script>@lib
+const look = name => () => shown(document.querySelector('.mellow-' + name))
+run({ specific: look('specific'), exception: look('excepted'), control: look('ordinary') }).then(finish)
+</script>

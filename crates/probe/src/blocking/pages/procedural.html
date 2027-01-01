@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<body>
+<div class="mellow-card">Sponsored</div>
+<div class="mellow-card">Article</div>
+<script>@lib
+const [advert, article] = document.querySelectorAll('.mellow-card')
+run({
+  match: () => shown(advert),
+  control: () => shown(article),
+  later: async () => {
+    await pause(700)
+    const card = document.createElement('div')
+    card.className = 'mellow-card'
+    card.textContent = 'Sponsored'
+    document.body.append(card)
+    return shown(card)
+  },
+}).then(finish)
+</script>

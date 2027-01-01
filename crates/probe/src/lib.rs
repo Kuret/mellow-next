@@ -1,5 +1,6 @@
 //! A disposable, loopback-only origin shared by the test engines. No route accepts
 //! a destination URL, returns sync information or controls the native application.
+pub mod blocking;
 pub mod corpus;
 mod forms;
 pub use forms::FormResult;

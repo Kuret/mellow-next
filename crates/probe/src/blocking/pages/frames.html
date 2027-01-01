@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<body>
+<script>@lib
+// The cross-site and same-site frames report for themselves. An about:blank
+// or srcdoc frame has no address, so this page looks inside it.
+const inside = async (part, element) => {
+  const inner = element.contentDocument
+  const advert = inner.createElement('div')
+  advert.className = 'mellow-frame-ad'
+  advert.textContent = 'Advert'
+  inner.body.append(advert)
+  const view = element.contentWindow
+  const hidden = (async () => {
+    for (let i = 0; i < 30; i++) {
+      if (view.getComputedStyle(advert).display === 'none') return 'hidden'
+      await pause(50)
+    }
+    return 'visible'
+  })()
+  const request = new Promise(done => {
+    const script = inner.createElement('script')
+    script.onload = () => done('loaded')
+    script.onerror = () => done('blocked')
+    script.src = ads + part + '.js'
+    inner.body.append(script)
+  })
+  await note(part, await request)
+  await note(part + '-cosmetic', await hidden)
+}
+const add = set => new Promise(done => {
+  const element = document.createElement('iframe')
+  element.onload = () => done(element)
+  Object.assign(element, set)
+  document.body.append(element)
+})
+add({ src: far + 'cross.html' })
+add({ src: here + 'same.html' })
+add({ src: 'about:blank' }).then(frame => inside('blank', frame))
+add({ srcdoc: '<!doctype html><body></body>' }).then(frame => inside('srcdoc', frame))
+finish()
+</script>

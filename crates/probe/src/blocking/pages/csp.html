@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<script>@lib
+run({
+  policy: () => new Promise(done => {
+    document.addEventListener('securitypolicyviolation', () => done('refused'))
+    load('img', { src: here + 'picture.png' }).then(result => setTimeout(done, 500, result))
+  }),
+}).then(finish)
+</script>

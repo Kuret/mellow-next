@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<script>@lib
+const open = name => () => new Promise(done => {
+  const socket = new WebSocket(ads.replace('http', 'ws') + name)
+  socket.onopen = () => { done('loaded'); socket.close() }
+  socket.onerror = () => done('blocked')
+})
+run({ socket: open('blocked-socket'), control: open('allowed-socket') }).then(finish)
+</script>

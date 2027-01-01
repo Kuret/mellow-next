@@ -1,0 +1,4 @@
+# fixture/part: unfiltered or blocked | reason
+replacement/*: blocked | Content rules can block a request but not answer it.
+removeparam/*: unfiltered | Content rules can't change an address.
+csp/policy: unfiltered | Content rules can't change response headers.

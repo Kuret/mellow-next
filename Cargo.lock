@@ -4338,9 +4338,11 @@ dependencies = [
 name = "mellow-probe"
 version = "0.1.0"
 dependencies = [
+ "adblock",
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "futures-util",
  "mellow-blocking",
  "serde",
  "serde_json",

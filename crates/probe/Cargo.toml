@@ -10,7 +10,8 @@ ladybird-guide = ["dep:base64"]
 [dependencies]
 anyhow.workspace = true
 base64 = { workspace = true, optional = true }
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
+futures-util.workspace = true
 mellow-blocking.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -18,4 +19,5 @@ tokio.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 tower = { version = "0.5", features = ["util"] }

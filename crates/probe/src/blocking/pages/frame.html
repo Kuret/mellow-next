@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>frame</title>
+<body>
+<script>const early = window.mellowFrame</script>
+<div id="advert" class="mellow-frame-ad">Advert</div>
+<script>@lib
+const part = location.pathname.split('/').pop().replace('.html', '')
+run({
+  [part]: () => script(ads + part + '.js'),
+  [part + '-cosmetic']: () => shown(document.getElementById('advert')),
+  ...(part === 'cross' && { 'cross-scriptlet': () => order('mellowFrame', early) }),
+})
+</script>

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<script>@lib
+// Its scope is this one visit, so it never serves another page.
+(async () => {
+  let registration
+  try {
+    registration = await navigator.serviceWorker.register(here + 'service.js')
+  } catch {
+    for (const part of ['fetch', 'fetch-control', 'redirect']) await note(part, 'no service worker')
+  }
+  await finish()
+  await registration?.unregister()
+})()
+</script>

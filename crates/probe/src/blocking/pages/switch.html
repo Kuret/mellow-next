@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<body>
+<script>const early = window.mellowSwitched</script>
+<div class="mellow-switched">Advert</div>
+<script>@lib
+run({
+  request: () => script(ads + 'page.js'),
+  cosmetic: () => shown(document.querySelector('.mellow-switched')),
+  scriptlet: () => order('mellowSwitched', early),
+}).then(finish)
+document.body.append(Object.assign(document.createElement('iframe'), { src: far + 'inner.html' }))
+</script>

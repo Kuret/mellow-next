@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<script>@lib
+const twin = (part, check) => ({ [part]: () => check('blocked'), [part + '-control']: () => check('allowed') })
+const xhr = url => new Promise(done => {
+  const request = new XMLHttpRequest()
+  request.onload = () => done('loaded')
+  request.onerror = () => done('blocked')
+  request.open('GET', url)
+  request.send()
+})
+const media = src => new Promise(done => {
+  const audio = new Audio()
+  audio.onloadedmetadata = () => done('loaded')
+  audio.onerror = () => done('blocked')
+  audio.src = src
+  audio.load()
+})
+// A frame fires load for an error page too, so wait for its message.
+const frame = src => new Promise(done => {
+  const element = document.createElement('iframe')
+  addEventListener('message', e => { if (e.source === element.contentWindow) done('loaded') })
+  element.onload = element.onerror = () => setTimeout(done, 700, 'blocked')
+  element.src = src
+  document.documentElement.append(element)
+  setTimeout(done, 4000, 'blocked')
+})
+const object = data => Promise.race([
+  load('object', { type: 'image/svg+xml', data }),
+  pause(4000).then(() => 'blocked'),
+])
+navigator.sendBeacon(ads + 'blocked-ping', 'x')
+navigator.sendBeacon(ads + 'allowed-ping', 'x')
+run({
+  ...twin('script', n => script(ads + n + '.js')),
+  ...twin('style', n => load('link', { rel: 'stylesheet', href: ads + n + '.css' })),
+  ...twin('image', n => load('img', { src: ads + n + '.png' })),
+  ...twin('font', n => new FontFace(n, `url(${ads + n}.ttf)`).load().then(() => 'loaded', () => 'blocked')),
+  ...twin('media', n => media(ads + n + '.wav')),
+  ...twin('fetch', n => get(ads + n + '-fetch.json')),
+  ...twin('xhr', n => xhr(ads + n + '-xhr.json')),
+  ...twin('object', n => object(ads + n + '.svg')),
+  ...twin('frame', n => frame(ads + n + '.html')),
+  'other-kind': () => get(ads + 'typed.json'),
+}).then(finish)
+</script>

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>running</title>
+<script>@lib
+const echo = url => fetch(url, { cache: 'no-store' }).then(r => r.json()).then(r => r.query, () => 'blocked')
+run({
+  document: async () => location.search.slice(1),
+  fetch: () => echo(ads + 'echo.json?keep=1&mellow_click=2'),
+  exception: () => echo(ads + 'kept.json?keep=1&mellow_click=2'),
+}).then(finish)
+</script>
