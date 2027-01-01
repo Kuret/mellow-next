@@ -33,13 +33,21 @@ fn decoration(name: &str) -> bool {
 /// another engine would use up or mix up a sign-in.
 fn personal(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
+    // "oobCode" and "invite_code", but not the code of a place or a currency.
+    const PLAIN: &[&str] = &[
+        "post", "postal", "zip", "country", "area", "region", "lang", "language", "currency",
+        "product", "article", "item", "color", "colour", "promo", "discount",
+    ];
+    if let Some(what) = name.strip_suffix("code") {
+        return !PLAIN.contains(&what.trim_end_matches(['-', '_']));
+    }
     [
         "token",
         "ticket",
         "nonce",
         "secret",
         "saml",
-        "session",
+        "sess",
         "signature",
         "jwt",
         "otp",
@@ -52,7 +60,7 @@ fn personal(name: &str) -> bool {
     .any(|part| name.contains(part))
         || matches!(
             name.as_str(),
-            "code" | "state" | "sig" | "sid" | "key" | "auth" | "hash" | "sso" | "invite" | "magic"
+            "state" | "sig" | "sid" | "key" | "auth" | "hash" | "sso" | "invite" | "magic"
         )
 }
 
@@ -67,6 +75,8 @@ fn acting(path: &str) -> bool {
         "saml",
         "logout",
         "signout",
+        "signoff",
+        "signed",
         "logoff",
         "verify",
         "confirm",
@@ -80,10 +90,70 @@ fn acting(path: &str) -> bool {
         "remove",
         "cancel",
     ];
-    path.to_ascii_lowercase().split(['/', '.']).any(|part| {
-        let words = part.split(['-', '_']).collect::<Vec<_>>();
-        words.len() <= 2 && words.iter().any(|word| WORDS.contains(word))
-    })
+    // What often comes before a name that works once, such as /join/x7Kq2.
+    const DOORS: &[&str] = &[
+        "accept",
+        "join",
+        "login",
+        "signin",
+        "register",
+        "signup",
+        "auth",
+        "token",
+        "t",
+        "password",
+        "passwords",
+        "approve",
+        "share",
+        "welcome",
+    ];
+    let parts = path.split(['/', '.']).filter(|part| !part.is_empty());
+    let mut door = false;
+    for part in parts {
+        // A parameter that is part of the path, such as ;jsessionid=.
+        let mut named = part.split(';');
+        let part = named.next().unwrap();
+        if named.any(|item| personal(item.split('=').next().unwrap())) {
+            return true;
+        }
+        let lower = part.to_ascii_lowercase();
+        let words = lower.split(['-', '_']).collect::<Vec<_>>();
+        let joined = words.concat();
+        if words.len() <= 2
+            && (words.iter().any(|word| WORDS.contains(word)) || WORDS.contains(&&*joined))
+        {
+            return true;
+        }
+        if random(part) || door && part.chars().any(|c| c.is_ascii_digit()) {
+            return true;
+        }
+        door = DOORS.contains(&&*joined);
+    }
+    false
+}
+
+/// Long and without a word in it. It names one visit, one person or one
+/// secret, and nobody can tell which.
+fn random(part: &str) -> bool {
+    let plain = part.replace(['-', '_', '~', '%', '='], "");
+    let digits = plain.chars().filter(char::is_ascii_digit).count();
+    let upper = plain
+        .chars()
+        .skip(1)
+        .filter(char::is_ascii_uppercase)
+        .count();
+    // A headline has dashes between short words. A number is only a number.
+    let longest = part
+        .split(['-', '_'])
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let id = part.len() == 36 && digits > 0 && part.matches('-').count() == 4;
+    id || longest >= 16
+        && plain.len() >= 16
+        && digits < plain.len()
+        && (digits >= 2 || upper >= 3)
+        && plain.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
 /// What another pane may load instead of this address, if anything.
@@ -97,7 +167,8 @@ fn repeatable(url: &str) -> Option<String> {
     };
     let path = page.split_once("://").map_or(page, |(_, rest)| rest);
     let path = path.split_once('/').map_or("", |(_, path)| path);
-    if named(query) || named(fragment) || acting(path) {
+    let route = fragment.trim_start_matches('!').split('?').next().unwrap();
+    if named(query) || named(fragment) || acting(path) || route.starts_with('/') && acting(route) {
         return None;
     }
     // Only a route is part of the page. Anything else stays here.

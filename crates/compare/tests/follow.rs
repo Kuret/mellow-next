@@ -144,6 +144,22 @@ fn an_address_that_works_once_is_never_loaded_in_another_pane() {
         "https://app.test/reset-password",
         "https://app.test/logout",
         "https://app.test/orders/4/delete",
+        "https://app.test/home;jsessionid=A1B2C3",
+        "https://app.test/shop;jsessionid=A1B2C3/cart",
+        "https://app.test/home?PHPSESSID=4f",
+        "https://app.test/home?oobCode=x",
+        "https://app.test/home?invite_code=x",
+        "https://app.test/accept/Zx81kd",
+        "https://app.test/join/a1b2",
+        "https://app.test/login/7c9e6679f1",
+        "https://app.test/t/9kQ2",
+        "https://app.test/users/sign_out",
+        "https://app.test/Sign-Out",
+        "https://app.test/#/reset/abc",
+        "https://app.test/#!/join/a1b2",
+        "https://app.test/app#/x/eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+        "https://app.test/docs/3fa85f64-5717-4562-b3fc-2c963f66afa6",
+        "https://app.test/x/8f14e45fceea167a5a36dedd4bea2543",
     ] {
         let mut follow = group();
         follow.address(100, 0, url, true, false);
@@ -164,6 +180,19 @@ fn only_a_route_survives_behind_the_hash() {
         (
             "https://app.test/news/how-to-cancel-a-subscription",
             "https://app.test/news/how-to-cancel-a-subscription",
+        ),
+        (
+            "https://app.test/artikel/6381234/aansprakelijkheidsverzekering-wordt-duurder.html",
+            "https://app.test/artikel/6381234/aansprakelijkheidsverzekering-wordt-duurder.html",
+        ),
+        (
+            "https://app.test/find?postcode=1234AB&q=key",
+            "https://app.test/find?postcode=1234AB&q=key",
+        ),
+        ("https://app.test/login", "https://app.test/login"),
+        (
+            "https://app.test/2026/12/31/x",
+            "https://app.test/2026/12/31/x",
         ),
     ] {
         let mut follow = group();
