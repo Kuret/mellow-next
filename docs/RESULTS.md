@@ -12,13 +12,15 @@ The [Ladybird experiment](LADYBIRD.md) ran on Linux with three pinned revisions 
 
 On 1 January 2027, the two Chromium engines became [one Chromium engine](CHROMIUM-UBO.md). The Windows ZIP went from 734 MB to 530 MB. Results further down that mention **Chromium + uBO** predate this change.
 
-**Saved sign-ins** · A Linux package from 31 December created four test profiles, and the new package opened them. A profile saved by only one of the earlier engines stayed signed in. When a Space had both profiles, the browser opened the one used last. The old package could still open the other one. Under Wine, a profile saved by stock Chromium kept its sign-in and blocked the test ad on the first page.
+**Saved sign-ins** · A Linux package from 31 December created the test profiles, and the new package opened them. A profile saved by only one of the earlier engines kept its sign-in, including after a return to the old package and a second upgrade. When a Space had both profiles, the browser opened the one used last. The old package could still open the other one. If one of the earlier engines had started without opening a page, the new package still used the profile that had the sign-ins. Under Wine, a profile saved by stock Chromium kept its sign-in and blocked the test ad on the first page.
 
-**Pages that stay in memory** · On Linux, the same page ran in an ordinary temporary session, a protected Space without saved site data and Preview. Within a few seconds its address appeared in the ordinary session’s files. A search found the address for neither of the other two.
+**Site data that isn’t kept** · When an ordinary Space kept no site data, the packaged Linux browser had that data in a private folder on disk during the session. We killed the browser with a page open. The folder was still there. The next launch deleted it before a page opened. On Linux and under Wine, Preview and a protected Space that keeps no site data left nothing on disk.
 
-**Engine tests** · On Linux, 146 tests passed with stock Chromium and Gecko, and 63 passed with Chromium and uBlock Origin. Both runs included [linked comparisons](BROWSER.md#compare-with-linked-input). Another 33 passed in the patched Chromium runtime with the extension off. All 23 [uBlock Origin tests](../scripts/windows-smoke.py) passed with the Windows ZIP under Wine.
+**Engine tests** · All runs used the Chromium runtime in the packages, not stock Chromium. On Linux, 193 tests passed, in Chromium with uBlock Origin and in Gecko, including [linked comparisons](BROWSER.md#compare-with-linked-input). Four more tests ended or reloaded uBlock Origin while pages were open. WINDOWS_LINE
 
-**Start time** · On one Linux host, the median time to a loaded page with the new helper was 2.1 seconds over 20 starts, against 2.0 seconds for the previous helper. Under Wine, the new helper and the previous helper took between 4 and 15 seconds. We haven’t timed native Windows.
+**Start time** · On one Linux host, the median time to a loaded page was 2.0 seconds over 20 starts. Under Wine, the helper alone was ready after 3.7 to 6.4 seconds over 19 starts on an idle host, and after 5.4 to 8.4 seconds over 38 starts on a busy host. We haven’t timed native Windows.
+
+**Known issue** · In dark mode, the first page of a protected Space that keeps no site data can flash white for a few milliseconds. On one Linux host, this happened in 14 of 20 starts. Chromium with uBlock Origin didn’t flash.
 
 ## Searchable history
 
