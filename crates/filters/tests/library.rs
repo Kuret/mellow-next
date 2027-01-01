@@ -15,7 +15,9 @@ fn library() -> Vec<Resource> {
 }
 
 fn names(entry: &Resource) -> impl Iterator<Item = &str> {
-    std::iter::once(&entry.name).chain(&entry.aliases).map(String::as_str)
+    std::iter::once(&entry.name)
+        .chain(&entry.aliases)
+        .map(String::as_str)
 }
 
 #[test]
@@ -38,8 +40,13 @@ fn adblock_accepts_every_resource() {
     for entry in library {
         let name = entry.name.clone();
         assert_ne!(entry.kind, ResourceType::Mime(MimeType::Unknown), "{name}");
-        assert!(entry.dependencies.iter().all(|one| all.contains(one)), "{name}");
-        storage.add_resource(entry).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(
+            entry.dependencies.iter().all(|one| all.contains(one)),
+            "{name}"
+        );
+        storage
+            .add_resource(entry)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
 
