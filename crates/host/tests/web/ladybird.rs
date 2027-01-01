@@ -32,7 +32,8 @@ fn linked_at_scale(site: &Site, size: Size) -> Result<()> {
     tab.host.web(A::Mute(true));
     tab.address(&url, true)?;
     tab.wait(|e| matches!(e, E::Loading { running: false, .. }))?;
-    tab.painted([0xd0, 0x70, 0x14, 0xff])?;
+    // The bottom right contains tiny labels that can cover the corner pixel.
+    tab.paint(|frame| frame.pixels.starts_with(&[0xd0, 0x70, 0x14, 0xff]))?;
     for document in [false, true] {
         let id = NonZeroU32::new(if document { 2 } else { 1 }).unwrap();
         tab.host.pulse(id, document);
