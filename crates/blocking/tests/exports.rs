@@ -216,3 +216,37 @@ fn webkit_does_not_add_xhr_for_negated_or_patternless_types() {
     assert_eq!(last["url-filter"], ".*");
     assert_eq!(last["resource-type"], serde_json::json!(["websocket"]));
 }
+
+#[test]
+fn ladybird_filter_set_preserves_separators() {
+    // The pinned LibFetch feeds the exported text directly to FilterSet.
+    let text = ladybird_text(
+        Target {
+            flavor: Flavor::Ladybird,
+            mobile: false,
+        },
+        &[source(
+            "||t.co^\n||ads.localhost^*/a.js|\n/n.js^\n@@||new.local^",
+        )],
+    );
+    let mut set = adblock::lists::FilterSet::new(false);
+    set.add_filter_list(text, Default::default());
+    let engine = adblock::Engine::new_with_filter_set(set);
+    for (url, blocked) in [
+        ("https://t.co/", true),
+        ("https://t.com/", false),
+        ("http://ads.localhost:123/a.js", true),
+        ("http://new.localhost/n.js", true),
+        ("http://new.local/n.js", false),
+        ("http://ads.localhost/n.js?x", true),
+        ("http://ads.localhost/n.jsx", false),
+    ] {
+        let request =
+            adblock::request::Request::new(url, "https://example.org/", "script", "GET").unwrap();
+        assert_eq!(
+            engine.check_network_request(&request).should_block(),
+            blocked,
+            "{url}"
+        );
+    }
+}
