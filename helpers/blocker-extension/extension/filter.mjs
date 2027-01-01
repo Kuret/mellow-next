@@ -1,4 +1,5 @@
 const kinds = {
+  popup: "Popup",
   main_frame: "Document",
   sub_frame: "Frame",
   script: "Script",

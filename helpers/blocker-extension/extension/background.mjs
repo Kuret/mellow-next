@@ -210,6 +210,18 @@ if (!mobile) {
         tabs.set(command.tabId, { context });
         return true;
       }
+      if (command.type === "popup") {
+        const { tabId, url, source } = command;
+        if (!filter.tabs.get(tabId)?.policy) return false;
+        const verdict = await filter.before({
+          tabId,
+          url,
+          documentUrl: source,
+          type: "popup",
+          method: "GET",
+        });
+        return !verdict.cancel && !verdict.redirectUrl;
+      }
       if (command.type === "openStopped")
         return filter.openStopped(command.tabId, command.url);
       return false;

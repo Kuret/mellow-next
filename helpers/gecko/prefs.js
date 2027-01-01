@@ -43,6 +43,9 @@ user_pref("extensions.getAddons.cache.enabled", false);
 user_pref("xpinstall.signatures.required", true);
 user_pref("dom.disable_open_during_load", true);
 user_pref("dom.popup_allowed_events", "");
+// Keep scripted windows out of native tabs. Only the shell can open one
+// after a trusted gesture and a successful popup check.
+user_pref("dom.popup_maximum", 0);
 user_pref("dom.disable_open_click_delay", 0);
 user_pref("dom.disable_window_move_resize", true);
 user_pref("dom.allow_scripts_to_close_windows", false);

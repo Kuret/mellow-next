@@ -298,6 +298,7 @@ test("late network progress revokes link grants but keeps input with its documen
     },
   };
   const page = {
+    isCurrentGlobal: true,
     documentURI: { spec: "https://example.test/" },
     getActor: () => actor,
   };
@@ -334,12 +335,14 @@ test("late network progress revokes link grants but keeps input with its documen
       performance,
       closed: false,
       web: () => true,
+      logFailure: assert.fail,
     },
   );
   const input = make(
     { active: browser, menu: { control: () => false } },
     { click: () => false, keys: () => false },
     () => {},
+    async (url, source) => url === link.url && source === page.documentURI.spec,
   );
   const click = (button) => {
     for (const down of [true, false])
@@ -350,7 +353,7 @@ test("late network progress revokes link grants but keeps input with its documen
     await new Promise((resolve) => setImmediate(resolve));
   };
   click("Left");
-  report(browser, "Open", link);
+  report(browser, "Open", link, page);
   await release();
   assert.equal(events.at(-1).Open.url, link.url);
   click("Right");
@@ -362,7 +365,7 @@ test("late network progress revokes link grants but keeps input with its documen
   click("Left");
   input.web({ Text: "after the download" });
   input.loadStarted();
-  report(browser, "Open", link);
+  report(browser, "Open", link, page);
   report(browser, "Context", link);
   assert.equal(events.length, 2);
   assert.deepEqual(edits, []);

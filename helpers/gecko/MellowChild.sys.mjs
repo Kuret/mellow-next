@@ -330,6 +330,16 @@ export class MellowChild extends JSWindowActorChild {
     const anchor = element?.closest?.("a[href],area[href]");
     const url = typeof anchor?.href === "string" ? anchor.href : "";
     switch (event.type) {
+      case "DOMPopupBlocked": {
+        const target = event.popupWindowURI?.spec;
+        if (
+          target?.length <= 8192 &&
+          /^https?:\/\//i.test(target) &&
+          this.contentWindow.navigator.userActivation.isActive
+        )
+          this.sendAsyncMessage("Open", { url: target, background: false });
+        break;
+      }
       case "click":
       case "auxclick": {
         if (

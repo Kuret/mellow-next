@@ -3,7 +3,7 @@ const LINE = 40;
 // And this many for one notch.
 const NOTCH = 3 * LINE;
 
-function makeInput(view, tools, beforeDispatch) {
+function makeInput(view, tools, beforeDispatch, popup) {
   let x = 0;
   let y = 0;
   let local = [0, 0];
@@ -130,9 +130,14 @@ function makeInput(view, tools, beforeDispatch) {
       view.invalidate();
     } else if (name === "Open" && performance.now() < permittedUntil) {
       permittedUntil = 0;
-      if (web(data?.url))
-        emit({ Open: { url: data.url, background: data.background === true } });
-      else emit("Refused");
+      if (!web(data?.url)) return emit("Refused");
+      const open = { url: data.url, background: data.background === true };
+      popup(open.url, source.documentURI.spec)
+        .then((allowed) => {
+          if (allowed && !closed && source.isCurrentGlobal)
+            emit({ Open: open });
+        })
+        .catch(logFailure);
     } else if (name === "Context" && performance.now() < contextUntil) {
       contextUntil = 0;
       emit({

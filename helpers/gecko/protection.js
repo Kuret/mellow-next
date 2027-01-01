@@ -98,6 +98,8 @@ async function installBlocker() {
           for (const data of early.splice(0))
             if (data.documentId === committed) emit(data.event);
         },
+        popup: (url, source) =>
+          channel.send({ type: "popup", tabId, url, source }),
         openStopped: (url) => channel.send({ type: "openStopped", tabId, url }),
       };
     },

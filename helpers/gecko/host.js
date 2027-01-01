@@ -146,6 +146,7 @@ async function runBrowser() {
       events: {
         click: {},
         auxclick: {},
+        DOMPopupBlocked: { capture: true },
         contextmenu: { capture: true },
         mouseover: { capture: true },
         ...(!nativeWayland
@@ -234,7 +235,7 @@ function startView(blocker, owners) {
       typeof action.Text === "string"
     )
       dialogs?.input();
-  });
+  }, protection.popup);
   let navigation = 0;
   let previousTitle = "";
   let muted = false;
