@@ -1,185 +1,105 @@
-//! One entry per engine. Each adapter package completes its own.
+//! What a test needs from an engine. Each adapter package owns one file in
+//! `engines/`. This file and the tests themselves are shared.
+mod chromium;
+mod gecko;
+mod ladybird;
+mod webkit;
+
+pub use chromium::Chromium;
+pub use gecko::Gecko;
+pub use ladybird::Ladybird;
+pub use webkit::WebKit;
+
 use anyhow::{Context, Result, bail};
-use mellow_host::{Host, Size, browse, browse_gecko};
-use mellow_probe::blocking::{Limits, Lists};
+use mellow_host::{Host, Size};
+use mellow_probe::blocking::{Gate, Limits, core::Source};
+use mellow_surface::Overlay;
 use std::{env, path::PathBuf};
 
+/// Everything that decides what is blocked. Compile `sources` for your own
+/// `Target`; the overlay travels as it is.
+#[derive(Clone, Debug)]
+pub struct Rules<'a> {
+    pub sources: &'a [Source<'a>],
+    /// `enabled: false` is a run without filtering. A helper never starts
+    /// without rules at all.
+    pub overlay: Overlay,
+}
+
+/// One engine. The bodies here say "not connected", so a file can be filled
+/// in one function at a time.
+pub trait Engine: Sync {
+    /// The name of its file in `crates/probe/src/blocking/limits/`.
+    fn name(&self) -> &'static str;
+
+    /// Start a helper of its own with these rules and open the page.
+    fn open(&self, rules: &Rules, url: &str) -> Result<Box<dyn Running>> {
+        let _ = (rules, url);
+        bail!("{} is not connected yet.", self.name())
+    }
+
+    /// Start a helper whose rules file has these bytes, or no file at all, and
+    /// open the page. Don't fall back to other rules. The checksum is the one
+    /// of the good file.
+    fn open_broken(
+        &self,
+        good: &Rules,
+        file: Option<&[u8]>,
+        url: &str,
+    ) -> Result<Box<dyn Running>> {
+        let _ = (good, file, url);
+        bail!("{} has no run with broken rules yet.", self.name())
+    }
+
+    /// Start a helper, hold its rules back, and check with
+    /// `gate.stays_closed` that it asks for nothing. Then call `gate.ready()`
+    /// and send the rules, in that order.
+    fn open_late(&self, rules: &Rules, gate: &Gate) -> Result<Box<dyn Running>> {
+        let _ = (rules, gate);
+        bail!("{} has no run with late rules yet.", self.name())
+    }
+
+    fn limits(&self) -> Limits {
+        Limits::of(self.name()).expect("a file with limits")
+    }
+}
+
+/// A page in a running helper.
+pub trait Running {
+    fn host(&mut self) -> &mut dyn Host;
+
+    /// Replace the rules. Return when the helper has confirmed them.
+    fn update(&mut self, rules: &Rules) -> Result<()>;
+
+    /// Open another page in the same helper, in place of this one or beside
+    /// it. `host` then returns the new page.
+    fn next(&mut self, url: &str) -> Result<()>;
+}
+
+/// For the adapters, until each of them is connected.
+#[allow(dead_code)]
 pub fn size() -> Size {
     Size::new(720, 460)
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Engine {
-    Chromium,
-    Gecko,
-    WebKit,
-    Ladybird,
+/// The helper's path from the environment.
+#[allow(dead_code)]
+pub fn binary(variable: &str) -> Result<PathBuf> {
+    let path = env::var_os(variable).with_context(|| format!("Set {variable}."))?;
+    Ok(path.into())
 }
 
-/// The rules for one run, apart from the lists.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Setup {
-    /// Switch `Role::Switch` off, with its subdomains.
-    pub switched_off: bool,
-}
-
-/// A page with filtering, and a way to replace the lists while it is open.
-pub struct Filtered {
-    pub host: Box<dyn Host>,
-    /// Returns when the helper has confirmed the new generation.
-    pub update: Box<dyn FnMut(&Lists) -> Result<()>>,
-    /// Open another page in the same helper.
-    pub open: Box<dyn FnMut(String) -> Result<Box<dyn Host>>>,
-}
-
-impl Engine {
-    fn binary(self) -> Result<PathBuf> {
-        let name = match self {
-            Self::Chromium => "MELLOW_CEF_OSR",
-            Self::Gecko => "MELLOW_GECKO",
-            Self::WebKit => "MELLOW_WEBKIT",
-            Self::Ladybird => "MELLOW_LADYBIRD_BROWSER",
-        };
-        Ok(env::var_os(name)
-            .with_context(|| format!("Set {name}."))?
-            .into())
-    }
-
-    /// What this engine can't do, from `crates/probe/src/blocking/limits/`.
-    pub fn limits(self) -> Limits {
-        Limits::of(match self {
-            Self::Chromium => "chromium",
-            Self::Gecko => "gecko",
-            Self::WebKit => "webkit",
-            Self::Ladybird => "ladybird",
-        })
-        .unwrap()
-    }
-
-    /// A page without any filtering, in a helper of its own.
-    pub fn plain(self, url: String) -> Result<Box<dyn Host>> {
-        let binary = self.binary()?;
-        match self {
-            Self::Chromium => {
-                install_plain_lists()?;
-                browse(binary, url, size(), false)
-            }
-            Self::Gecko => browse_gecko(binary, url, size()),
-            #[cfg(all(feature = "windows-ladybird", any(windows, target_os = "linux")))]
-            Self::Ladybird => mellow_host::browse_ladybird(&binary, &url, size()),
-            _ => bail!("{self:?} is not connected yet."),
-        }
-    }
-
-    /// A page with these lists. Compile `lists.sources()`, start the helper
-    /// with the result and open the page through the start gate.
-    pub fn filtered(self, lists: &Lists, setup: Setup, url: String) -> Result<Filtered> {
-        if self == Self::Chromium {
-            return chromium(lists, setup, url);
-        }
-        bail!(
-            "The {self:?} adapter is not connected yet. Fill in {} in engines.rs.",
-            "Engine::filtered"
-        )
-    }
-}
-
-fn chromium(lists: &Lists, setup: Setup, url: String) -> Result<Filtered> {
-    use mellow_blocking::{Flavor, Target, compile};
-    use mellow_filters::Ready;
-    use mellow_host::SiteData;
-    use mellow_probe::blocking::{Role, Site};
-    use std::{
-        cell::RefCell,
-        fs,
-        rc::Rc,
-        time::{Duration, Instant},
-    };
-    let dir = tempfile::tempdir()?;
-    let library = env::var_os(mellow_surface::LIBRARY)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../resources/ublock/library.json")
-        });
-    let binary = Engine::Chromium.binary()?;
-    let space = Rc::new(RefCell::new(SiteData::default()));
-    let settings = space.clone();
-    let install = move |lists: &Lists| -> Result<u64> {
-        let file = compile(
-            Target {
-                flavor: Flavor::Chromium,
-                mobile: false,
-            },
-            &lists.sources(),
-        )?;
-        let sha256 = file
-            .sha256
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>();
-        let path = dir.path().join(format!("{sha256}.rules"));
-        if !path.exists() {
-            fs::write(&path, file.bytes)?;
-        }
-        settings.borrow_mut().set_compiled_rules(
-            Ready {
-                generation: 1,
-                path,
-                sha256,
-            },
-            library.clone(),
-        )
-    };
-    install(lists)?;
-    if setup.switched_off {
-        let host = Site::shared().names().host(Role::Switch);
-        let mut overlay = mellow_surface::Overlay::default();
-        overlay.sites.push(mellow_surface::SiteRule {
-            host: host.to_owned(),
-            exact: host.parse::<std::net::IpAddr>().is_ok(),
-            on: false,
-        });
-        space.borrow_mut().set_rules(overlay, None);
-    }
-    let profile = space.clone();
-    let open = move |url| {
-        profile
-            .borrow_mut()
-            .chromium(binary.clone(), url, size(), true)
-    };
-    let host = open(url)?;
-    let update = move |lists: &Lists| -> Result<()> {
-        let generation = install(lists)?;
-        let start = Instant::now();
-        while !space
-            .borrow()
-            .rules_applied(mellow_host::Engine::Chromium, generation)
-        {
-            anyhow::ensure!(
-                start.elapsed() < Duration::from_secs(5),
-                "missing RulesApplied({generation})"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        Ok(())
-    };
-    Ok(Filtered {
-        host,
-        open: Box::new(open),
-        update: Box::new(update),
-    })
-}
-
-fn install_plain_lists() -> Result<()> {
-    static STORE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    if STORE.get().is_none() {
-        let dir = tempfile::tempdir()?;
-        let shipped = mellow_filters::shipped()?;
-        let manager = mellow_filters::Manager::open_on_thread(dir.path(), &shipped.lists)?;
-        STORE.get_or_init(|| {
-            mellow_host::install_rules(manager, shipped.library);
-            dir
-        });
-    }
-    Ok(())
+/// Compile for an engine and write the file the way the app does: the name is
+/// the checksum. The folder lives as long as the test needs it.
+#[allow(dead_code)]
+pub fn write_rules(
+    rules: &Rules,
+    target: mellow_probe::blocking::core::Target,
+    folder: &std::path::Path,
+) -> Result<(PathBuf, [u8; 32])> {
+    let compiled = mellow_probe::blocking::core::compile(target, rules.sources)?;
+    let name: String = compiled.sha256.iter().map(|b| format!("{b:02x}")).collect();
+    let file = folder.join(format!("{name}.rules"));
+    std::fs::write(&file, &compiled.bytes)?;
+    Ok((file, compiled.sha256))
 }

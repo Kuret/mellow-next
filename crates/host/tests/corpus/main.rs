@@ -1,6 +1,43 @@
 //! Blocking, compared between engines. See README.md in this folder.
-//!
-//! Adapters fill in [`engines::Engine::filtered`]. Until then only the runs
-//! without filtering work, which prove that every fixture can fail.
 mod engines;
 mod fixtures;
+mod gate;
+
+/// The same tests for every engine. A new engine needs one line here.
+macro_rules! engine {
+    ($name:ident, $engine:expr, $needs:literal) => {
+        mod $name {
+            use crate::{engines, fixtures, gate};
+            use anyhow::Result;
+
+            #[test]
+            #[ignore = $needs]
+            fn without_filtering() -> Result<()> {
+                fixtures::without_filtering(&$engine)
+            }
+
+            #[test]
+            #[ignore = $needs]
+            fn with_filtering() -> Result<()> {
+                fixtures::with_filtering(&$engine)
+            }
+
+            #[test]
+            #[ignore = $needs]
+            fn late_rules() -> Result<()> {
+                gate::late(&$engine)
+            }
+
+            #[test]
+            #[ignore = $needs]
+            fn broken_rules() -> Result<()> {
+                gate::broken(&$engine)
+            }
+        }
+    };
+}
+
+engine!(chromium, engines::Chromium, "needs MELLOW_CEF_OSR");
+engine!(gecko, engines::Gecko, "needs MELLOW_GECKO");
+engine!(webkit, engines::WebKit, "needs MELLOW_WEBKIT");
+engine!(ladybird, engines::Ladybird, "needs MELLOW_LADYBIRD_BROWSER");

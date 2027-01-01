@@ -1,8 +1,9 @@
 //! Every fixture page in every engine, without rules and with them.
-use crate::engines::{Engine, Setup};
+use crate::engines::{Engine, Rules, Running};
 use anyhow::{Context, Result, ensure};
 use mellow_host::{Button, Host, Input, WebAction, WebEvent};
-use mellow_probe::blocking::{FIXTURES, Fixture, Limits, Site, Visit};
+use mellow_probe::blocking::{FIXTURES, Fixture, Limits, Role, Site, Visit, core::Source};
+use mellow_surface::{Overlay, SiteRule};
 use std::{
     thread,
     time::{Duration, Instant},
@@ -48,65 +49,102 @@ pub fn finish(site: &Site, visit: &Visit, host: &mut dyn Host) -> Result<()> {
     site.wait(visit, LIMIT, || drain(site, visit, host))
 }
 
-fn plain(engine: Engine, fixture: &'static Fixture) -> Result<()> {
+pub fn rules<'a>(sources: &'a [Source<'a>]) -> Rules<'a> {
+    Rules {
+        sources,
+        overlay: Overlay::default(),
+    }
+}
+
+/// Every signal of every fixture must also show the opposite outcome.
+fn off(engine: &dyn Engine, fixture: &'static Fixture) -> Result<()> {
     let site = Site::shared();
     let visit = site.open(fixture.name);
-    let mut host = engine.plain(visit.url.clone())?;
+    let lists = site.lists();
+    let sources = lists.sources();
+    let mut rules = rules(&sources);
+    rules.overlay.enabled = false;
+    let mut page = engine.open(&rules, &visit.url)?;
     if fixture.holds {
         site.holding(&visit, LIMIT)?;
         site.release(&visit);
     }
-    finish(site, &visit, &mut *host)?;
+    finish(site, &visit, page.host())?;
     site.check(&visit, false, &Limits::none())
 }
 
-fn filtered(engine: Engine, fixture: &'static Fixture) -> Result<()> {
+fn on(engine: &dyn Engine, fixture: &'static Fixture) -> Result<()> {
     let site = Site::shared();
     let limits = engine.limits();
     let visit = site.open(fixture.name);
-    let lists = match fixture.name {
-        "update-next" => site.updated_lists(),
-        _ => site.lists(),
+    let (lists, updated) = (site.lists(), site.updated_lists());
+    let (first, second) = (lists.sources(), updated.sources());
+    let mut rules = match fixture.name {
+        "update-next" => rules(&second),
+        _ => rules(&first),
     };
-    let mut page = engine.filtered(&lists, Setup::default(), visit.url.clone())?;
+    let mut page = engine.open(&rules, &visit.url)?;
     if fixture.holds {
         // This document started under the old rules and must keep them.
         site.holding(&visit, LIMIT)?;
-        (page.update)(&site.updated_lists())?;
+        rules.sources = &second;
+        page.update(&rules)?;
         site.release(&visit);
     }
     if fixture.name == "stop" {
-        let start = Instant::now();
-        let stopped = || {
-            page.host
-                .events()
-                .into_iter()
-                .any(|event| matches!(event, WebEvent::Stopped { url } if url == visit.url))
-        };
-        while !stopped() {
-            ensure!(start.elapsed() < LIMIT, "no Stopped event");
-            thread::sleep(Duration::from_millis(20));
-        }
+        stopped(&visit, &mut *page)?;
         return site.check(&visit, true, &limits);
     }
-    finish(site, &visit, &mut *page.host)?;
+    finish(site, &visit, page.host())?;
     site.check(&visit, true, &limits)?;
     if fixture.holds {
         // The next document in the same helper has the new rules.
         let next = site.open("update-next");
-        let mut host = (page.open)(next.url.clone())?;
-        finish(site, &next, &mut *host)?;
+        page.next(&next.url)?;
+        finish(site, &next, page.host())?;
         site.check(&next, true, &limits)?;
     }
     if fixture.name.starts_with("switch") {
-        drop(page);
-        let visit = site.open(fixture.name);
-        let off = Setup { switched_off: true };
-        let mut page = engine.filtered(&lists, off, visit.url.clone())?;
-        finish(site, &visit, &mut *page.host)?;
-        site.check(&visit, false, &limits).context("switched off")?;
+        // Off, and on again, in the same helper.
+        let switch = SiteRule {
+            host: site.names().host(Role::Switch).into(),
+            exact: false,
+            on: false,
+        };
+        for (sites, filtering) in [(vec![switch], false), (Vec::new(), true)] {
+            rules.overlay.sites = sites;
+            page.update(&rules)?;
+            let visit = site.open(fixture.name);
+            page.next(&visit.url)?;
+            finish(site, &visit, page.host())?;
+            site.check(&visit, filtering, &limits)
+                .with_context(|| format!("after a switch, filtering: {filtering}"))?;
+        }
     }
     Ok(())
+}
+
+fn stopped(visit: &Visit, page: &mut dyn Running) -> Result<()> {
+    let start = Instant::now();
+    loop {
+        let host = page.host();
+        drop(host.take_frame());
+        let found = |event| matches!(event, WebEvent::Stopped { url } if url == visit.url);
+        if host.events().into_iter().any(found) {
+            return Ok(());
+        }
+        ensure!(host.error().is_none(), "{:?}", host.error());
+        ensure!(start.elapsed() < LIMIT, "no Stopped event");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+pub fn without_filtering(engine: &dyn Engine) -> Result<()> {
+    all(|fixture| off(engine, fixture))
+}
+
+pub fn with_filtering(engine: &dyn Engine) -> Result<()> {
+    all(|fixture| on(engine, fixture))
 }
 
 /// Two pages at a time. More than two engines need the machine-wide lock.
@@ -140,28 +178,3 @@ fn all(run: impl Fn(&'static Fixture) -> Result<()> + Sync) -> Result<()> {
     ensure!(!chosen.is_empty(), "no fixture has this name");
     Ok(())
 }
-
-macro_rules! engine {
-    ($name:ident, $engine:expr, $needs:literal) => {
-        mod $name {
-            use super::*;
-
-            #[test]
-            #[ignore = $needs]
-            fn without_rules() -> Result<()> {
-                all(|fixture| plain($engine, fixture))
-            }
-
-            #[test]
-            #[ignore = $needs]
-            fn with_rules() -> Result<()> {
-                all(|fixture| filtered($engine, fixture))
-            }
-        }
-    };
-}
-
-engine!(chromium, Engine::Chromium, "needs MELLOW_CEF_OSR");
-engine!(gecko, Engine::Gecko, "needs MELLOW_GECKO");
-engine!(webkit, Engine::WebKit, "needs MELLOW_WEBKIT");
-engine!(ladybird, Engine::Ladybird, "needs MELLOW_LADYBIRD_BROWSER");

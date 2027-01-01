@@ -18,6 +18,8 @@ pub use limits::{Limit, Limits};
 pub use site::{Seen, Site, Visit};
 pub use stand_in::{Decide, StandIn};
 
+/// For tests in crates that don't depend on the core themselves.
+pub use mellow_blocking as core;
 use mellow_blocking::{Kind, Source, Trust};
 
 /// The roles a host plays. Two names below `localhost` are different sites,
