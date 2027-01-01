@@ -1,8 +1,9 @@
 //! Test builds have no route from the window to a password process. The
 //! fixture sends only synthetic events through an in-memory engine.
 use super::{
-    Action, Arc, Browser, Command, Cx, Duration, Effect, Event, Id, Inbox, Intent, List, Mode,
-    Operation, Page, Panel, Reply, Request, Session, Stage, UNKNOWN, connector, forms, policy,
+    Action, Arc, BUSY, Browser, Command, Cx, Duration, Effect, Event, Id, Inbox, Intent, List,
+    Mode, Operation, Page, Panel, Reply, Request, Session, Stage, UNKNOWN, connector, forms, label,
+    policy,
 };
 use gpui::{TestAppContext, VisualTestContext, Window, WindowHandle, px, size};
 use mellow_host::{Host, Input, WebAction, WebEvent};
@@ -18,6 +19,9 @@ pub(super) struct Worker {
     opened: bool,
     hold: bool,
     matched: bool,
+    /// Another window holds the place for a prompt.
+    busy: bool,
+    refused: u32,
 }
 
 impl Worker {
@@ -46,6 +50,10 @@ impl Worker {
         request: Request,
     ) -> Result<u64, connector::Error> {
         assert!(self.pending.is_none());
+        if self.busy {
+            self.refused += 1;
+            return Err(connector::Error::Busy);
+        }
         let reply = match request {
             Request::Open { url } => {
                 assert_eq!(url, ORIGIN);
@@ -495,6 +503,31 @@ impl WindowTest {
             |this, _, _| this.native_menu().is_some() && this.passwords.worker.calls.is_empty()
         ));
     }
+    fn confirm(&mut self) {
+        self.edit(|this, _, _| {
+            let a = this
+                .core
+                .password_settings(&this.sidebar.space_id)
+                .unwrap()
+                .accounts
+                .remove(0);
+            this.core
+                .confirm_password_account(a.id, a.revision)
+                .unwrap();
+        });
+        self.settle();
+    }
+    /// Runs a row of the screen that is showing, as a click on it would.
+    fn act(&mut self, action: Action) {
+        self.edit(move |this, w, cx| {
+            let screen = this.passwords.panel.as_ref().unwrap().screen;
+            this.run(super::Op::Password(screen, action), w, cx)
+        });
+        self.settle();
+    }
+    fn calls(&mut self) -> Vec<&'static str> {
+        self.edit(|this, _, _| this.passwords.worker.calls.clone())
+    }
     fn search(&mut self) {
         self.keys("ctrl-shift-p");
         self.keys("down enter");
@@ -854,5 +887,35 @@ fn unavailable_engines_do_not_offer_an_account_prompt() {
                 .iter()
                 .any(|entry| entry.label == "Ask to save logins after I sign in")
         );
+    });
+}
+
+#[test]
+fn a_busy_helper_is_named_and_asked_again_only_on_request() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.confirm();
+    app.edit(|this, _, _| this.passwords.worker.busy = true);
+    app.keys("ctrl-shift-p");
+    app.settle();
+    app.edit(|this, _, _| {
+        assert_eq!(this.passwords.worker.refused, 1);
+        assert!(this.login_header().1.contains(BUSY));
+        let items = this.login_items();
+        for label in [
+            format!("Connect {}", label("Synthetic")),
+            "Choose a login…".into(),
+        ] {
+            assert!(items.iter().any(|entry| entry.label == label), "{label}");
+        }
+        this.passwords.worker.busy = false;
+    });
+    app.settle();
+    assert!(app.calls().is_empty());
+    let account = app.edit(|this, _, _| this.passwords.panel.as_ref().unwrap().list.accounts[0].id);
+    app.act(Action::Connect(account));
+    app.edit(|this, _, _| {
+        assert_eq!(this.passwords.worker.calls, ["open"]);
+        assert!(!this.login_header().1.contains(BUSY));
     });
 }

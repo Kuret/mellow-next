@@ -239,6 +239,9 @@ pub(super) fn problem(error: connector::Error) -> &'static str {
     use connector::Error::*;
     match error {
         Protocol | Io => "The sign-in helper is unavailable. Check your Mellow Next installation.",
+        // Another window, or a request stopped here, still holds the one
+        // place for a 1Password prompt. Nothing was sent.
+        Busy => BUSY,
         Unavailable => "Open 1Password and check that SDK integration is on.",
         Denied | Locked => {
             "Check the account name and unlock 1Password. Your organization may restrict access."

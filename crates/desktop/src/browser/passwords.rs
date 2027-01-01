@@ -41,6 +41,7 @@ const PARTIAL: &str =
     "The page changed before all the fields were filled. Check the form before you continue.";
 const UNKNOWN: &str =
     "Couldn’t confirm the save. Check the vault in 1Password before trying again.";
+const BUSY: &str = "Mellow Next is still waiting for 1Password to finish an earlier request, so this one wasn’t sent. Answer or close the 1Password prompt if one is open, then try again.";
 const NO_FIELD: &str = "Select a sign-in field and try again. You can also use sign-in mode.";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
