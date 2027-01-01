@@ -8,11 +8,13 @@ import os
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path, PureWindowsPath
+from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -165,6 +167,25 @@ class Pipe:
             else:
                 raise AssertionError(head)
         raise TimeoutError(key)
+
+
+@unittest.skipUnless(os.getenv("MELLOW_GECKO_WINDOWS_PACKAGE"), "Windows package")
+class Windows(unittest.TestCase):
+    def test_host_paths(self):
+        # Keep the packaged helper fixed while testing the current Windows
+        # host. This catches changes to shipped() and Files::configure even
+        # when the packaged desktop predates them.
+        command = [
+            sys.executable,
+            "-B",
+            ROOT / "scripts/windows-smoke.py",
+            os.environ["MELLOW_GECKO_WINDOWS_PACKAGE"],
+            "--filter",
+            "filter_probe::first_page",
+        ]
+        if binary := os.getenv("MELLOW_GECKO_WINDOWS_WEB"):
+            command.extend(["--binary", binary])
+        subprocess.run(command, env={**os.environ, "CARGO_BUILD_JOBS": "4"}, check=True)
 
 
 class Gecko(unittest.TestCase):
@@ -321,9 +342,35 @@ class Gecko(unittest.TestCase):
             self.assertEqual(pipe.proc.wait(10), 226)
 
     @unittest.skipUnless(
-        (ROOT / "target/default.rules").is_file(), "compile the default lists"
+        FIREFOX.suffix == ".exe" or (ROOT / "target/default.rules").is_file(),
+        "compile the default lists",
     )
     def test_defaults(self):
+        if FIREFOX.suffix == ".exe":
+            # Use the packaged desktop's mellow-host to locate the library,
+            # compile the shipped lists and start Firefox. A hand-built
+            # MELLOW_BLOCKING_LIBRARY here masked a Windows separator bug.
+            archive = Path(os.environ["MELLOW_GECKO_WINDOWS_PACKAGE"]).resolve(
+                strict=True
+            )
+            with ZipFile(archive) as package:
+                omni = FIREFOX.parent / "browser/omni.ja"
+                self.assertEqual(
+                    hashlib.sha256(package.read("gecko/browser/omni.ja")).digest(),
+                    hashlib.sha256(omni.read_bytes()).digest(),
+                )
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    ROOT / "scripts/package-blocking-smoke.py",
+                    "--windows",
+                    archive,
+                ],
+                check=True,
+                timeout=300,
+            )
+            return
         data = (ROOT / "target/default.rules").read_bytes()
         self.base = hashlib.sha256(data).hexdigest()
         (self.home / (self.base + ".rules")).write_bytes(data)
