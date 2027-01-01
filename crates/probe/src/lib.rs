@@ -3,8 +3,8 @@
 pub mod blocking;
 pub mod budget;
 pub mod corpus;
-pub mod signin;
 mod forms;
+pub mod signin;
 pub use forms::FormResult;
 #[cfg(feature = "ladybird-guide")]
 pub mod guide;
