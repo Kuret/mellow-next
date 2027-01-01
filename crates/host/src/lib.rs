@@ -12,7 +12,6 @@ pub use comparison::ComparisonPort;
 
 use anyhow::Result;
 pub use mellow_model::Engine;
-pub use mellow_surface::{ColorScheme, compare};
 #[cfg(target_os = "windows")]
 pub use mellow_surface::direct3d;
 #[cfg(target_os = "linux")]
@@ -26,6 +25,7 @@ pub use mellow_surface::{
 pub use mellow_surface::{
     CaptureCommand, CaptureEvent, CaptureId, CaptureRequest, Devices, capture_origin,
 };
+pub use mellow_surface::{ColorScheme, compare};
 pub use mellow_surface::{MAX_UPLOAD_FILES, UPLOAD_LIMIT, UploadEvent, UploadId, UploadRequest};
 pub use mellow_surface::{PageNode, PageRole, PageSemantics};
 #[cfg(target_os = "linux")]
@@ -37,7 +37,7 @@ pub use pipe::{
     FileSelection, PreparedUpload, RendererStatus, SiteData, UploadTarget,
     cleanup_temporary_profiles, wait_for_renderers,
 };
-pub use scheme::{color_scheme, set_color_scheme};
+pub use scheme::{color_scheme, forced_color_scheme, set_color_scheme};
 use std::path::PathBuf;
 
 /// Progress of the per-view handshake, without recording an address.

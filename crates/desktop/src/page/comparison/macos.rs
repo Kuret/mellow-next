@@ -83,6 +83,7 @@ impl NativePane {
         let view = unsafe {
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &config)
         };
+        crate::page::webkit::apply_color_scheme(&view);
         if embedded {
             // Never fetch the URL label of Ladybird’s embedded guide.
             mellow_host::guide::port(address)?;

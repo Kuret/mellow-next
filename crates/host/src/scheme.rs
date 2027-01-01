@@ -19,21 +19,22 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     helpers: Vec::new(),
 });
 
-fn forced() -> Option<ColorScheme> {
+/// The value of MELLOW_COLOR_SCHEME, which wins over the system's.
+pub fn forced_color_scheme() -> Option<ColorScheme> {
     static FORCED: OnceLock<Option<ColorScheme>> = OnceLock::new();
     *FORCED.get_or_init(ColorScheme::from_env)
 }
 
 /// The value pages see: MELLOW_COLOR_SCHEME, or else the system's.
 pub fn color_scheme() -> ColorScheme {
-    forced().unwrap_or_else(|| SHARED.lock().unwrap().current)
+    forced_color_scheme().unwrap_or_else(|| SHARED.lock().unwrap().current)
 }
 
 /// Report the operating system's preference, never the look of the sidebar.
 /// Cheap to repeat with an unchanged value.
 pub fn set_color_scheme(scheme: ColorScheme) {
     let mut shared = SHARED.lock().unwrap();
-    if std::mem::replace(&mut shared.current, scheme) != scheme && forced().is_none() {
+    if std::mem::replace(&mut shared.current, scheme) != scheme && forced_color_scheme().is_none() {
         // A full channel already holds a wakeup that the helper's writer
         // has yet to see. It reads the current value after that.
         for (_, wake) in &shared.helpers {
@@ -93,7 +94,7 @@ mod tests {
 
     #[test]
     fn a_change_wakes_each_helper_once_and_only_while_it_runs() {
-        if forced().is_some() {
+        if forced_color_scheme().is_some() {
             return;
         }
         set_color_scheme(ColorScheme::Light);

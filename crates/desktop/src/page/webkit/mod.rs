@@ -62,3 +62,24 @@ pub(super) fn version() -> String {
     }
     "WKWebView".into()
 }
+
+/// A web view inherits the appearance of its window, which macOS keeps in
+/// step with the system. Mellow's looks never change it. Only an override
+/// for tests and troubleshooting needs to reach the view itself.
+#[cfg(all(target_os = "macos", feature = "native-webkit"))]
+pub(super) fn apply_color_scheme(view: &objc2_web_kit::WKWebView) {
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+    };
+    let Some(scheme) = mellow_host::forced_color_scheme() else {
+        return;
+    };
+    // SAFETY: AppKit exports both names as constants.
+    let name = unsafe {
+        match scheme {
+            mellow_host::ColorScheme::Light => NSAppearanceNameAqua,
+            mellow_host::ColorScheme::Dark => NSAppearanceNameDarkAqua,
+        }
+    };
+    view.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
+}

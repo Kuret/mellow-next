@@ -77,6 +77,7 @@ impl Tab {
             let frame = NSRect::new(NSPoint::ZERO, size(bounds));
             let view =
                 WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config);
+            webkit::apply_color_scheme(&view);
             let bound = view.configuration().websiteDataStore();
             ensure!(
                 std::ptr::eq(&*bound, &*partition.data),
