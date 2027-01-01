@@ -58,32 +58,6 @@ fn start(
     Ok((Page { host, space, dir }, generation))
 }
 
-// tools/replay.sh supplies a one-day root inside a network namespace.
-// Gecko has its own NSS database. Restrict trust to this test's TempDir.
-fn profile(dir: &Path) -> Result<SiteData> {
-    let Some(certificate) = env::var_os("CORPUS_ROOT_CERTIFICATE") else {
-        return Ok(SiteData::default());
-    };
-    let store = mellow_sites::Store::reserve(dir, mellow_model::Id::new_v4())?;
-    let lease = store.claim(mellow_sites::Engine::Gecko)?;
-    let mut database = std::ffi::OsString::from("sql:");
-    database.push(lease.path());
-    for operation in ["-N", "-A"] {
-        let mut command = std::process::Command::new("certutil");
-        command.arg(operation).arg("-d").arg(&database);
-        if operation == "-N" {
-            command.arg("--empty-password");
-        } else {
-            command
-                .args(["-n", "corpus", "-t", "C,,", "-i"])
-                .arg(&certificate);
-        }
-        ensure!(command.status()?.success(), "certutil {operation}");
-    }
-    drop(lease);
-    Ok(SiteData::saved(store))
-}
-
 impl Engine for Gecko {
     fn name(&self) -> &'static str {
         "gecko"
@@ -92,7 +66,7 @@ impl Engine for Gecko {
     fn open(&self, rules: &Rules, url: &str) -> Result<Box<dyn Running>> {
         let dir = tempfile::tempdir()?;
         let file = prepare(dir.path(), rules)?;
-        let (page, generation) = start(profile(dir.path())?, dir, file, rules, url)?;
+        let (page, generation) = start(SiteData::default(), dir, file, rules, url)?;
         page.confirm(generation)?;
         Ok(Box::new(page))
     }
