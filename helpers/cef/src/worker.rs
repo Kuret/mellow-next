@@ -66,6 +66,8 @@ mod profile;
 mod pump;
 #[path = "rules.rs"]
 mod rules;
+#[path = "save.rs"]
+mod save;
 #[path = "saved.rs"]
 mod saved;
 #[path = "scheme.rs"]
@@ -562,7 +564,7 @@ wrap_load_handler! {
                 self.state.ime.lock().unwrap().abandon();
                 self.state.focus_field(false);
                 self.state.selection_revision.fetch_add(1, Ordering::Relaxed);
-                self.state.forms.lock().unwrap().leaving();
+                self.state.forms.lock().unwrap().committed();
                 self.state.navigation.lock().unwrap().load_start(transition_type);
             }
         }
@@ -677,6 +679,12 @@ wrap_client! {
         ) -> i32 {
             if source == ProcessId::RENDERER &&
                 message.as_deref().is_some_and(|m| self.state.field_message(_frame.as_deref(), m)) {
+                return 1;
+            }
+            if source == ProcessId::RENDERER && self.state.tools.is_none() && self.state.web
+                && let Some(message) = message.as_deref().and_then(|m| save::message(_frame.as_deref(), m))
+            {
+                self.state.forms.lock().unwrap().private(&self.state, message);
                 return 1;
             }
             if source == ProcessId::RENDERER && self.state.tools.is_none()

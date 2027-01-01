@@ -3,6 +3,7 @@
 //! receives static function source and native call arguments separately.
 use super::{
     devtools::{self, Observing, call},
+    save::{Message, Offer},
     *,
 };
 use mellow_surface::forms::{
@@ -17,7 +18,11 @@ const LIMIT: Duration = Duration::from_secs(60);
 // The isolated closure retains a prepared target, never a value. Even a
 // navigation or focus change inside a synchronous input handler revokes it.
 const INSTALL: &str = r#"
+// A reinstalled world can still hold the previous instance. Never read an
+// element that the page gave this name.
+if (Object.hasOwn(globalThis, "mellowSession")) mellowSession.stop();
 const api = mellowForms(document);
+const send = mellowPrivate;
 let report, waiting, choice, started = false, alive = true;
 const listeners = new AbortController();
 const cancel = () => { choice = null; };
@@ -50,8 +55,29 @@ function current(target) {
         self.origin === target.document.origin && location.origin === self.origin &&
         !navigation.transition && Document.prototype.hasFocus.call(document);
 }
-return {
+// The page may keep its focus in a form that is gone by now. While the
+// owner answers, the browser window can have the focus instead.
+const here = () => alive && isSecureContext && self === top &&
+    self.origin === origin && location.origin === origin;
+let offered;
+if (submits) {
+    addEventListener("pagehide", stop, {capture:true, signal:listeners.signal});
+    api.watchSubmits(offer => {
+        if (offered !== undefined) api.drop(offered);
+        offered = offer.id;
+        send(page, JSON.stringify(offer));
+    }, () => here() && Document.prototype.hasFocus.call(document));
+}
+return globalThis.mellowSession = {
     stop,
+    // Only a static call arrives here. The login leaves on the private
+    // channel, never as the result of this function.
+    take(ticket, id) {
+        const login = api.take(id, here);
+        if (login) send(page, ticket, login.username, login.password);
+        else send(page, ticket);
+    },
+    drop(id) { api.drop(id); },
     read() {
         if (!alive) return null;
         if (!started) start();
@@ -80,13 +106,21 @@ return {
 
 #[derive(Default)]
 pub(super) struct Session {
-    watch: Option<u64>,
+    watch: Option<Watch>,
     generation: u64,
     last_ticket: u64,
+    last_offer: u64,
     page: Option<Page>,
     // Chromium can reuse a world across panel openings. Keep only the
     // engine identity and require a fresh handle from each installation.
     context: Option<World>,
+}
+
+#[derive(Clone, Copy)]
+struct Watch {
+    generation: u64,
+    forms: bool,
+    submits: bool,
 }
 
 struct World {
@@ -103,6 +137,8 @@ struct Page {
     read: Option<i32>,
     report: Option<(u64, Vec<Form>)>,
     pending: Option<Choice>,
+    offer: Option<Offer>,
+    submits: bool,
 }
 
 enum Setup {
@@ -153,6 +189,61 @@ impl Session {
         self.page = None;
     }
 
+    /// Another document replaced the page. Submissions are watched only in
+    /// the document that the shell chose. It has to ask again for this one.
+    pub fn committed(&mut self) {
+        self.leaving();
+        if self.watch.is_some_and(|watch| !watch.forms) {
+            self.watch = None;
+        }
+    }
+
+    /// The renderer's answers on the private channel. They count only for
+    /// the installation that the browser process knows about.
+    pub fn private(&mut self, state: &State, message: Message) {
+        let Some(page) = &mut self.page else { return };
+        if !page.submits || page.object.is_none() {
+            return;
+        }
+        match message {
+            Message::Offered { page: top, offer } if top == page.document.top => {
+                let Some(ticket) = self.last_offer.checked_add(1) else {
+                    return;
+                };
+                page.refuse_offer(state);
+                page.offer = Offer::read(&offer, &page.document, ticket, Instant::now());
+                if page.offer.is_some() {
+                    self.last_offer = ticket;
+                }
+            }
+            Message::Released {
+                page: top,
+                ticket,
+                login,
+            } if top == page.document.top
+                && page
+                    .offer
+                    .as_ref()
+                    .is_some_and(|offer| offer.ticket == ticket && offer.taken()) =>
+            {
+                let late = page.offer.as_ref().unwrap().expired(Instant::now());
+                if late || login.is_none() {
+                    page.refuse_offer(state);
+                    return;
+                }
+                let values = page.offer.take().unwrap().values(login.unwrap());
+                state.output.form(match values {
+                    Some(values) => Event::Values { ticket, values },
+                    None => Event::Refused {
+                        ticket,
+                        reason: Reason::Stale,
+                    },
+                });
+            }
+            _ => {}
+        }
+    }
+
     pub fn stop(&mut self, host: &BrowserHost) {
         self.watch = None;
         if let Some(page) = self.page.take() {
@@ -175,7 +266,7 @@ impl Session {
     }
 
     pub fn tick(&mut self, state: &State, browser: &Browser, host: &BrowserHost, blocked: bool) {
-        let Some(generation) = self.watch else { return };
+        let Some(watch) = self.watch else { return };
         if blocked || host.has_dev_tools() != 0 {
             self.stop(host);
             return;
@@ -196,7 +287,7 @@ impl Session {
             };
             self.generation = next;
             let document = Document {
-                generation,
+                generation: watch.generation,
                 frame_id: 0,
                 top: next,
                 frame: next,
@@ -214,6 +305,8 @@ impl Session {
                 read: None,
                 report: None,
                 pending: None,
+                offer: None,
+                submits: watch.submits,
             });
             return;
         }
@@ -225,7 +318,25 @@ impl Session {
         {
             page.refuse(state, Reason::Stale);
         }
-        if let Some(object) = &page.object
+        if let Some(offer) = &mut page.offer {
+            if offer.expired(Instant::now()) {
+                page.discard(state, host);
+            } else if origin(browser, host).as_ref() == Some(&page.document.origin) && offer.ask() {
+                // A new address in the same document looks like the start of
+                // a navigation to the shell. This document is still here.
+                state.output.form(Event::Capabilities(Capabilities {
+                    fill: watch.forms,
+                    submits: true,
+                    ..Default::default()
+                }));
+                state.output.form(Event::Submitted {
+                    ticket: offer.ticket,
+                    source: offer.source.clone(),
+                });
+            }
+        }
+        if watch.forms
+            && let Some(object) = &page.object
             && page.read.is_none()
         {
             // Await the next coalesced change. Idle documents cause no calls.
@@ -286,6 +397,13 @@ impl Session {
                 .as_ref()
                 .is_some_and(|page| p["frameId"] == page.frame) =>
             {
+                // A site often changes its address once a sign-in succeeds.
+                // The document and the submitted login stay the same.
+                if message["method"] == "Page.navigatedWithinDocument"
+                    && self.watch.is_some_and(|watch| !watch.forms)
+                {
+                    return;
+                }
                 self.leaving();
                 return;
             }
@@ -401,7 +519,19 @@ impl Page {
                 if result["executionContextId"] != *id || *frame != self.frame {
                     return None;
                 }
-                let expression = ["(()=>{", forms::script(), INSTALL, "})()"].concat();
+                let expression = [
+                    "((page,origin,submits)=>{",
+                    forms::script(),
+                    INSTALL,
+                    "})(",
+                    &self.document.top.to_string(),
+                    ",",
+                    &json!(self.document.origin).to_string(),
+                    ",",
+                    &self.submits.to_string(),
+                    ")",
+                ]
+                .concat();
                 Some((
                     call(
                         host,
@@ -453,6 +583,54 @@ impl Page {
         }
     }
 
+    /// Forget an offer. Only a login that was asked for needs an answer.
+    fn refuse_offer(&mut self, state: &State) {
+        if let Some(offer) = self.offer.take()
+            && offer.taken()
+        {
+            state.output.form(Event::Refused {
+                ticket: offer.ticket,
+                reason: Reason::Stale,
+            });
+        }
+    }
+
+    /// Forget an offer here and in its document.
+    fn discard(&mut self, state: &State, host: &BrowserHost) {
+        if let (Some(offer), Some(object)) = (&self.offer, &self.object) {
+            call(
+                host,
+                "",
+                "Runtime.callFunctionOn",
+                json!({
+                    "objectId":object,"functionDeclaration":"function(id){this.drop(id)}",
+                    "arguments":[{"value":offer.id}],"silent":true
+                }),
+            );
+        }
+        self.refuse_offer(state);
+    }
+
+    /// The owner confirmed this save. Ask its own document for the login.
+    fn take(&mut self, host: &BrowserHost, ticket: u64) -> bool {
+        let (Some(offer), Some(object)) = (&mut self.offer, &self.object) else {
+            return false;
+        };
+        if offer.ticket != ticket || !offer.take(Instant::now()) {
+            return false;
+        }
+        call(
+            host,
+            "",
+            "Runtime.callFunctionOn",
+            json!({
+                "objectId":object,"functionDeclaration":"function(ticket,id){this.take(ticket,id)}",
+                "arguments":[{"value":ticket},{"value":offer.id}],"silent":true
+            }),
+        );
+        true
+    }
+
     fn current(&self, target: &Target) -> bool {
         self.document == target.document
             && self.document.top_level()
@@ -475,26 +653,52 @@ pub(super) fn dispatch(
     let mut session = state.forms.lock().unwrap();
     let (ticket, target, values) = match command {
         Command::Watch {
-            generation, forms, ..
+            generation,
+            forms,
+            submits,
         } => {
             session.stop(host);
-            if forms {
-                let fill = !blocked && host.has_dev_tools() == 0;
+            if forms || submits {
+                let ready = !blocked && host.has_dev_tools() == 0;
                 state.output.form(Event::Capabilities(Capabilities {
-                    fill,
+                    fill: ready && forms,
+                    submits: ready && submits,
                     ..Default::default()
                 }));
-                if fill {
-                    session.watch = Some(generation);
+                if ready {
+                    session.watch = Some(Watch {
+                        generation,
+                        forms,
+                        submits,
+                    });
                 }
             }
             return;
         }
         Command::Drop { ticket } => {
-            if let Some(page) = &mut session.page
-                && page.pending.as_ref().is_some_and(|p| p.ticket == ticket)
-            {
-                page.pending = None;
+            if let Some(page) = &mut session.page {
+                if page.pending.as_ref().is_some_and(|p| p.ticket == ticket) {
+                    page.pending = None;
+                }
+                if page.offer.as_ref().is_some_and(|o| o.ticket == ticket) {
+                    let _guard = Observing::new();
+                    page.discard(state, host);
+                }
+            }
+            return;
+        }
+        Command::Take { ticket } => {
+            let _guard = Observing::new();
+            let taken = !blocked
+                && session.page.as_mut().is_some_and(|page| {
+                    origin(browser, host).as_ref() == Some(&page.document.origin)
+                        && page.take(host, ticket)
+                });
+            if !taken {
+                state.output.form(Event::Refused {
+                    ticket,
+                    reason: Reason::Stale,
+                });
             }
             return;
         }
@@ -508,7 +712,6 @@ pub(super) fn dispatch(
             values,
         } => (ticket, target, Some(values)),
         Command::Capture { ticket, .. }
-        | Command::Take { ticket }
         | Command::InspectUsername { ticket }
         | Command::Prepare { ticket, .. } => {
             state.output.form(Event::Refused {
