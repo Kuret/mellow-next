@@ -153,6 +153,7 @@ func TestManualChoiceIsBoundToSavedOrigin(t *testing.T) {
 	}
 	for _, sites := range [][]site{
 		{{Origin: saved, Behavior: exact}},
+		{{Origin: saved, Behavior: anywhere}, {Origin: "https://accounts.other.test", Behavior: exact}},
 		{{Origin: saved, Behavior: never}},
 		{{Origin: saved, Behavior: anywhere}, {Origin: "https://another.test", Behavior: never}},
 	} {

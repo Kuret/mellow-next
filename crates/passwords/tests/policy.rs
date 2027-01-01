@@ -77,6 +77,16 @@ fn a_manual_choice_cannot_relax_an_explicit_restriction() {
     );
     assert_eq!(manual_origin(&[site(saved, Exact)], &d), None);
     assert_eq!(
+        manual_origin(
+            &[
+                site(saved, Anywhere),
+                site("https://accounts.example.org", Exact)
+            ],
+            &destination("https://www.example.org").unwrap()
+        ),
+        None
+    );
+    assert_eq!(
         manual_origin(&[site(saved, Anywhere), site(&d.origin, Never)], &d),
         None
     );

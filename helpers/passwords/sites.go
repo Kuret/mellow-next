@@ -125,7 +125,7 @@ func permits(sites []site, target destination, once *string) bool {
 		if (destination{s.Origin, s.domain}).matches(target, s.Behavior) {
 			normal = true
 		}
-		if s.Behavior == never {
+		if s.Behavior != anywhere {
 			blocked = true
 		}
 		if once != nil && s.Behavior == anywhere && s.Origin == *once {

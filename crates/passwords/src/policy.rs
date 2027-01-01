@@ -57,13 +57,12 @@ pub fn matches(site: &Site, dest: &Destination) -> bool {
 pub fn manual_origin(sites: &[Site], dest: &Destination) -> Option<String> {
     if sites
         .iter()
-        .any(|s| s.behavior == Behavior::Never || matches(s, dest))
+        .any(|s| s.behavior != Behavior::Anywhere || matches(s, dest))
     {
         return None;
     }
     sites
         .iter()
-        .filter(|s| s.behavior == Behavior::Anywhere)
         .find_map(|s| Some(destination(&s.origin)?.origin))
 }
 
