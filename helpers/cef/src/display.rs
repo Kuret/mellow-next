@@ -145,6 +145,7 @@ wrap_display_handler! {
                 let entry = snapshot(browser.as_deref(), &url);
                 let (share, same_document) = self.state.navigation.lock().unwrap().address(&url, &entry.list);
                 self.state.emit(WebEvent::Address { url: url.clone(), share, same_document });
+                if !same_document {self.state.filters.lock().unwrap().address();}
                 if let (Some(browser), Some(index)) = (browser, entry.list.current) {
                     // CanGoBack() itself can lag until a streamed reply finishes.
                     self.state.emit(WebEvent::Loading {

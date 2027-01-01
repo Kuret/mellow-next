@@ -152,6 +152,7 @@ impl View {
             return;
         }
         self.flush_ime();
+        self.state.report();
         self.state.expire_dialog();
         self.state.expire_download();
         self.state.expire_files();
@@ -368,6 +369,11 @@ impl View {
                 state.filtering.store(active, Ordering::Release);
                 browser.reload_ignore_cache();
             }
+            Control::Web(WebAction::OpenStopped(url)) if web => {
+                if state.filters.lock().unwrap().confirm(&url) {
+                    seat.web(WebAction::Load(url), browser, host);
+                }
+            }
             Control::Web(action) if web => seat.web(action, browser, host),
             Control::Inspector(id, action) if inspectable => tools.command(id, action, host, state),
             Control::Pulse {
@@ -413,11 +419,7 @@ impl View {
                 scheme::set(value);
                 self.recolor();
             }
-            // WP4 installs the standalone policy.
-            Control::Rules(_) => {
-                #[cfg(debug_assertions)]
-                eprintln!("CEF filter updates are unavailable.");
-            }
+            Control::Rules(_) => {}
             Control::Close => self.close(),
         }
     }
