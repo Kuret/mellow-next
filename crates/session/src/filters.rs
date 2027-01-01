@@ -2,6 +2,7 @@
 //! isolated or protected Space reads that, and keeps its own switch, sites
 //! and rules in its own encrypted stream. Only that Space's session can
 //! reach them: the ordinary session refuses its identifier.
+mod capabilities;
 mod lists;
 mod merge;
 mod mobile;
@@ -10,6 +11,7 @@ mod site;
 #[cfg(test)]
 mod tests;
 use crate::{LabError, Session, navigation::space_id};
+pub use capabilities::*;
 use mellow_address::filtering::{Overlay, SiteRule};
 use mellow_blocking::{Summary, Trust};
 use mellow_model::{Command, FilterEdit, Filters, HOME, Id, Model};
