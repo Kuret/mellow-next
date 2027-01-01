@@ -259,8 +259,8 @@ fn the_button_sits_at_the_end_of_the_focused_field() {
     assert!((f32::from(at.center().y) - middle).abs() <= 1.);
     #[cfg(debug_assertions)]
     assert_eq!(app.view().debug_bounds("field-logins"), Some(at));
-    // Watching and drawing ask nothing of the page or of 1Password.
-    assert_eq!(*app.page.commands.lock().unwrap(), 0);
+    // One background watch. Drawing the button needs no further command.
+    assert_eq!(*app.page.commands.lock().unwrap(), 1);
     assert!(app.edit(|this, _, _| this.menu.is_none() && this.login_items().is_empty()));
 }
 
@@ -275,6 +275,10 @@ fn a_space_without_an_account_gets_no_button() {
             .unwrap()
     });
     app.settle();
+    // A report from before the grant is discarded. Only the new watch
+    // can bring the button back.
+    assert!(app.shown().is_none());
+    app.show();
     assert!(app.shown().is_some());
     app.edit(|this, _, _| {
         let space = this.sidebar.space_id.clone();

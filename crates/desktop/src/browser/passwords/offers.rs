@@ -7,6 +7,8 @@ pub(super) struct Observation {
     generation: u64,
     anchor: LoginTarget,
     document: std::sync::Weak<()>,
+    forms: bool,
+    submits: bool,
     supports_submits: bool,
     pending: Option<Offer>,
 }
@@ -26,6 +28,7 @@ pub(in crate::browser) enum Answer {
 
 impl Browser {
     pub(super) fn stop_offers(&mut self) {
+        self.stop_field_button();
         if let Some(obs) = self.passwords.observation.take()
             && let Some(page) = self.pages.get(&obs.tab)
         {
@@ -79,7 +82,13 @@ impl Browser {
         {
             return false;
         }
-        let Some(anchor) = self.offer_target() else {
+        let offer = self.offer_target();
+        let button = self
+            .field_button_target()
+            .filter(|_| self.page().is_some_and(|p| p.engine != "Ladybird"));
+        let forms = button.is_some();
+        let submits = offer.is_some();
+        let Some(anchor) = offer.or(button) else {
             let changed = self.passwords.observation.is_some();
             self.stop_offers();
             return changed;
@@ -88,6 +97,8 @@ impl Browser {
         let document = page.submission_document();
         if self.passwords.observation.as_ref().is_none_or(|obs| {
             obs.tab != self.active
+                || obs.forms != forms
+                || obs.submits != submits
                 || !obs.document.ptr_eq(&document)
                 || obs.anchor.origin != anchor.origin
                 || obs
@@ -101,8 +112,8 @@ impl Browser {
                 &anchor,
                 Command::Watch {
                     generation,
-                    forms: false,
-                    submits: true,
+                    forms,
+                    submits,
                 },
             );
             self.passwords.observation = Some(Observation {
@@ -110,6 +121,8 @@ impl Browser {
                 generation,
                 anchor,
                 document,
+                forms,
+                submits,
                 supports_submits: false,
                 pending: None,
             });
@@ -118,11 +131,20 @@ impl Browser {
         let events = page.form_events();
         let obs = self.passwords.observation.as_mut().unwrap();
         obs.anchor = anchor;
+        let generation = obs.generation;
         let mut changed = false;
         for event in events {
+            if forms {
+                if let Event::Field(found) = event {
+                    changed |= self.field_button_box(generation, found);
+                    continue;
+                }
+                changed |= self.field_button_event(generation, &event);
+            }
+            let obs = self.passwords.observation.as_mut().unwrap();
             match event {
                 Event::Capabilities(caps) => {
-                    obs.supports_submits = caps.submits;
+                    obs.supports_submits = submits && caps.submits;
                     if !caps.submits {
                         changed |= obs.pending.take().is_some();
                     }

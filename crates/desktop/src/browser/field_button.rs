@@ -4,8 +4,6 @@
 //!
 //! The button learns about fields from the background form watch. It starts
 //! no watch of its own and sends nothing to a page or to 1Password.
-// Nothing reports a field until the background watch passes its events on.
-#![cfg_attr(not(test), allow(dead_code))]
 use super::*;
 use mellow_desktop::page::LoginTarget;
 use mellow_host::forms::{Document, Event, FieldBox, Form};

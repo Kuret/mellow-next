@@ -364,6 +364,7 @@ struct FakePage {
     filled: Arc<Mutex<Vec<Vec<forms::Role>>>>,
     signup: Arc<Mutex<bool>>,
     code: Arc<Mutex<bool>>,
+    viewport: Arc<Mutex<(u32, u32)>>,
     fill: Arc<Mutex<Fill>>,
     submit_watches: Arc<Mutex<u32>>,
     takes: Arc<Mutex<u32>>,
@@ -400,7 +401,7 @@ impl Host for FakePage {
             Command::Watch {
                 generation,
                 forms: true,
-                ..
+                submits,
             } => {
                 let mut t = target(generation, *self.signup.lock().unwrap());
                 if *self.code.lock().unwrap() {
@@ -410,8 +411,10 @@ impl Host for FakePage {
                 }
                 events.push(Event::Capabilities(forms::Capabilities {
                     fill: true,
+                    submits,
                     ..Default::default()
                 }));
+                let doc = t.document.clone();
                 events.push(Event::Forms {
                     document: t.document,
                     revision: t.revision,
@@ -423,6 +426,27 @@ impl Host for FakePage {
                     }],
                     overflow: false,
                 });
+                let (view_width, view_height) = *self.viewport.lock().unwrap();
+                if view_width > 0 {
+                    events.push(Event::Field(forms::FieldBox {
+                        document: doc,
+                        revision: 1,
+                        field: 1,
+                        x: 100,
+                        y: 160,
+                        width: 280,
+                        height: 30,
+                        view_width,
+                        view_height,
+                    }));
+                }
+                if submits {
+                    *self.submit_watches.lock().unwrap() += 1;
+                    events.push(Event::Submitted {
+                        ticket: 77,
+                        source: target(generation, false),
+                    });
+                }
             }
             Command::Watch {
                 generation,
@@ -856,7 +880,7 @@ fn opt_in_question_never_reads_or_saves_without_an_explicit_destination() {
     let mut app = WindowTest::new();
     app.setup();
     app.edit(|this, _, _| {
-        assert!(this.passwords.observation.is_none());
+        assert!(this.passwords.worker.calls.is_empty());
         let a = this
             .core
             .password_settings(&this.sidebar.space_id)
@@ -1672,4 +1696,19 @@ fn a_remembered_name_can_only_open_its_own_account() {
         );
     });
     assert!(app.page.filled.lock().unwrap().is_empty());
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn the_background_field_watch_shows_an_icon_without_an_account_request() {
+    let mut app = WindowTest::new();
+    let size = app.edit(|this, _, _| this.rectangles().remove(0).1.size);
+    *app.page.viewport.lock().unwrap() =
+        (f32::from(size.width) as u32, f32::from(size.height) as u32);
+    app.setup();
+    app.confirm();
+    app.settle();
+    assert!(app.view().debug_bounds("field-logins").is_some());
+    assert_eq!(*app.page.submit_watches.lock().unwrap(), 0);
+    app.edit(|this, _, _| assert!(this.passwords.worker.calls.is_empty()));
 }
