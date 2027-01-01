@@ -1230,14 +1230,26 @@ fn claim_profile(
     wait: Duration,
 ) -> Result<mellow_sites::Lease> {
     let deadline = Instant::now() + wait;
+    claim_after_writer(store, engine, stop, || {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        ensure!(!remaining.is_zero(), "This engine profile is already open.");
+        thread::park_timeout(remaining.min(Duration::from_millis(25)));
+        Ok(())
+    })
+}
+
+fn claim_after_writer(
+    store: &Store,
+    engine: Engine,
+    stop: &AtomicBool,
+    mut wait: impl FnMut() -> Result<()>,
+) -> Result<mellow_sites::Lease> {
     loop {
         ensure!(!stop.load(Ordering::Acquire), "The browser session ended.");
         if let Some(lease) = store.try_claim(engine)? {
             return Ok(lease);
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        ensure!(!remaining.is_zero(), "This engine profile is already open.");
-        thread::park_timeout(remaining.min(Duration::from_millis(25)));
+        wait()?;
     }
 }
 
@@ -1544,16 +1556,24 @@ mod tests {
         let acquire = |wait| claim_profile(&store, Engine::Gecko, &stop, wait);
         assert!(acquire(Duration::ZERO).is_err());
         let next = thread::scope(|scope| {
-            let (send, receive) = mpsc::channel();
+            let (waiting, blocked) = mpsc::sync_channel(0);
+            let (release, retry) = mpsc::sync_channel(0);
+            let store = &store;
+            let stop = &stop;
             let worker = scope.spawn(move || {
-                send.send(()).unwrap();
-                acquire(Duration::from_secs(3))
+                claim_after_writer(store, Engine::Gecko, stop, || {
+                    // Signal only after a real failed claim. A second wait is an
+                    // error because the previous writer will already be gone.
+                    waiting.send(())?;
+                    retry.recv()?;
+                    Ok(())
+                })
             });
-            receive.recv().unwrap();
-            thread::sleep(Duration::from_millis(55));
-            assert!(!worker.is_finished());
+            blocked.recv()?;
+            drop(blocked);
             std::fs::write(old.path().join("entry"), b"last write")?;
             drop(old);
+            release.send(())?;
             worker.join().unwrap()
         })?;
         assert_eq!(std::fs::read(next.path().join("entry"))?, b"last write");
