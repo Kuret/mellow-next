@@ -12,13 +12,21 @@ import tempfile
 import threading
 import time
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FIREFOX = Path(
     os.environ.get(
         "MELLOW_GECKO", ROOT / "target/gecko-build/linux/dist/firefox/firefox"
+    )
+)
+PRIOR = Path(
+    os.environ.get(
+        "MELLOW_GECKO_PRIOR",
+        ROOT / "target/prior-windows/firefox.exe"
+        if FIREFOX.suffix == ".exe"
+        else ROOT / "target/prior-gecko/firefox",
     )
 )
 LIBRARY = ROOT / "resources/ublock/library.json"
@@ -161,7 +169,10 @@ class Pipe:
 
 class Gecko(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir="/var/tmp")
+        parent = "/var/tmp"
+        if FIREFOX.suffix == ".exe" and os.environ.get("WINEPREFIX"):
+            parent = Path(os.environ["WINEPREFIX"]) / "drive_c"
+        tmp = tempfile.TemporaryDirectory(dir=parent)
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         self.profile = self.home / "profile"
@@ -186,7 +197,7 @@ class Gecko(unittest.TestCase):
             prefs += 'user_pref("browser.privatebrowsing.autostart", true);\n'
         (self.profile / "user.js").write_text(prefs)
         with socket.create_server(("127.0.0.1", 0)) as server:
-            server.settimeout(30)
+            server.settimeout(0.25)
             env = dict(
                 os.environ,
                 HOME=str(self.home),
@@ -197,21 +208,53 @@ class Gecko(unittest.TestCase):
                 MELLOW_BLOCKING_DIR=str(self.home),
                 MELLOW_BLOCKING_LIBRARY=str(LIBRARY),
             )
+            command = [binary]
+            profile = self.profile
+            if binary.suffix == ".exe":
+                # Run under the caller's disposable Wine prefix only.
+                if not os.environ.get("WINEPREFIX"):
+                    raise RuntimeError("WINEPREFIX")
+
+                def winpath(path):
+                    path = Path(path).resolve()
+                    drive = Path(os.environ["WINEPREFIX"]).resolve() / "drive_c"
+                    if path.is_relative_to(drive):
+                        return str(PureWindowsPath("C:/") / path.relative_to(drive))
+                    return str(PureWindowsPath("Z:" + str(path)))
+
+                command = ["wine", winpath(binary), "--wait-for-browser"]
+                profile = winpath(profile)
+                for key in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
+                    env[key] = winpath(self.home)
+                for key in (
+                    "MELLOW_HOST_HOME",
+                    "MELLOW_BLOCKING_DIR",
+                    "MELLOW_BLOCKING_LIBRARY",
+                ):
+                    env[key] = winpath(env[key])
             self.start = time.monotonic()
             proc = subprocess.Popen(
                 [
-                    binary,
+                    *command,
                     "--no-remote",
                     "--headless",
                     "--profile",
-                    self.profile,
+                    profile,
                     "--kiosk",
                     "about:blank",
                 ],
                 env=env,
             )
             try:
-                with server.accept()[0] as stream:
+                while True:
+                    try:
+                        connection, _ = server.accept()
+                        break
+                    except TimeoutError:
+                        self.assertIsNone(proc.poll(), binary)
+                        if time.monotonic() - self.start >= 60:
+                            raise
+                with connection as stream:
                     stream.settimeout(20)
                     self.assertEqual(
                         stream.recv(48, socket.MSG_WAITALL), TOKEN.encode()
@@ -467,12 +510,10 @@ class Gecko(unittest.TestCase):
             if file.is_file():
                 self.assertNotIn(MARK.encode(), file.read_bytes(), str(file))
 
-    @unittest.skipUnless(
-        (ROOT / "target/prior-gecko/firefox").exists(), "stage previous release"
-    )
+    @unittest.skipUnless(PRIOR.exists(), "stage previous release")
     def test_upgrade(self):
         old = self.profile / "extensions/uBlock0@raymondhill.net.xpi"
-        with self.run_gecko(ROOT / "target/prior-gecko/firefox") as pipe:
+        with self.run_gecko(PRIOR) as pipe:
             pipe.send({"Prepare": 1})
             pipe.until("Prepare")
             pipe.open(self.url)
