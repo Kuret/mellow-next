@@ -5670,7 +5670,9 @@ PREFS
         wrapper = root / ("test-capture-" + name)
         wrapper.write_text(f"""#!/bin/sh
 set -eu
-{setup}exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc --unshare-pid --proc /proc \\
+{setup}# A session that keeps no site data has it in a folder next to the saved ones.
+sites="${{MELLOW_TEMPORARY_SITES:-$MELLOW_HOST_HOME}}"
+exec bwrap --die-with-parent --ro-bind / / --dev /dev --tmpfs /run --unshare-ipc --unshare-pid --proc /proc --bind "$sites" "$sites" \\
   --bind "$MELLOW_HOST_HOME" "$MELLOW_HOST_HOME" --setenv LD_LIBRARY_PATH {shlex.quote(str(launcher.parent))} \\
   {shlex.quote(str(launcher))} {flag} "$@"
 """)
