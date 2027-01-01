@@ -16,11 +16,11 @@ On 1 January 2027, the two Chromium engines became [one Chromium engine](CHROMIU
 
 **Site data that isn’t kept** · When an ordinary Space kept no site data, the packaged Linux browser had that data in a private folder on disk during the session. We killed the browser with a page open. The folder was still there. The next launch deleted it before a page opened. On Linux and under Wine, Preview and a protected Space that keeps no site data left nothing on disk.
 
-**Engine tests** · All runs used the Chromium runtime in the packages, not stock Chromium. On Linux, 193 tests passed, in Chromium with uBlock Origin and in Gecko, including [linked comparisons](BROWSER.md#compare-with-linked-input). Four more tests ended or reloaded uBlock Origin while pages were open. WINDOWS_LINE
+**Engine tests** · All runs used the Chromium runtime in the packages, not stock Chromium. On Linux, 207 tests passed, in Chromium with uBlock Origin and in Gecko, including [linked comparisons](BROWSER.md#compare-with-linked-input). Four more tests ended or reloaded uBlock Origin while pages were open. Under Wine, 28 [uBlock Origin tests](../scripts/windows-smoke.py), 14 tests of light and dark pages and 172 general tests passed with the Windows ZIP. One of the general tests failed in 1 of 16 runs. In that run, Chromium offered a file request from an embedded frame as if the page had asked for it.
 
-**Start time** · On one Linux host, the median time to a loaded page was 2.0 seconds over 20 starts. Under Wine, the helper alone was ready after 3.7 to 6.4 seconds over 19 starts on an idle host, and after 5.4 to 8.4 seconds over 38 starts on a busy host. We haven’t timed native Windows.
+**Start time** · On one Linux host, the median time to a loaded page was 1.8 seconds over 20 starts. Under Wine, the helper alone was ready after 3.7 to 6.4 seconds over 19 starts on an idle host, and after 3.9 to 9.0 seconds over 57 starts on a busy host. We haven’t timed native Windows.
 
-**Known issue** · In dark mode, the first page of a protected Space that keeps no site data can flash white for a few milliseconds. On one Linux host, this happened in 14 of 20 starts. Chromium with uBlock Origin didn’t flash.
+**Known issues** · In dark mode, the first page of a protected Space that keeps no site data can flash white for a few milliseconds. On one Linux host, this happened in 14 of 20 starts. Chromium with uBlock Origin didn’t flash.
 
 ## Searchable history
 
