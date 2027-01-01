@@ -8,6 +8,7 @@ Mellow Next has one Chromium engine. On Windows x64 and Linux x64 it runs the [o
 | Preview and protected Spaces that keep no site data, in those packages | The same runtime | Mellow’s built-in blocker |
 | Linux source tree without a patched build | Stock CEF from `target/cef` | Mellow’s built-in blocker |
 | macOS | Stock CEF in the app bundle | Mellow’s built-in blocker |
+| macOS with [your own build of the patched runtime](#build-the-mac-package), not tested yet | Patched, in the app bundle | uBlock Origin |
 | Android | Android System WebView | Mellow’s page filter |
 
 A package never contains two Chromium runtimes. The [host](../crates/host/src/lib.rs) picks the runtime once. If the patched one is configured and its files are missing or damaged, pages show an error. They don’t open in another Chromium runtime.
@@ -86,7 +87,7 @@ Without that variable, the script packages stock CEF with the built-in blocker f
 
 [desktop-lab.sh](../scripts/desktop-lab.sh) uses `target/cef-ubo/bundle` when it exists. For a demo from the source build, run `scripts/desktop-lab.sh target/release/mellow-lab demo 2`. Set `MELLOW_CEF_UBO=` to run stock Chromium instead.
 
-This build gives its copy of uBlock Origin a stable ID, so a saved rule follows the profile when you move the app. Older source builds used a path-based ID. Export any rules from those builds before upgrading. The helper needs a [Linux pidfd](https://man7.org/linux/man-pages/man2/pidfd_open.2.html) to monitor uBlock Origin’s background renderer. If the operating system denies pidfd access, the startup check fails.
+This build gives its copy of uBlock Origin a stable ID, so a saved rule follows the profile when you move the app. Older source builds used a path-based ID. Export any rules from those builds before upgrading. On Linux, the helper needs a [pidfd](https://man7.org/linux/man-pages/man2/pidfd_open.2.html) to monitor uBlock Origin’s background renderer. If the operating system denies pidfd access, the startup check fails.
 
 For a saved profile test, run `python3 scripts/browser-smoke.py --device-sites` with the same `MELLOW_BIN`. The test opens the uBlock Origin logger in a passwordless isolated Space. It checks which profile each Space used, restarts the browser and verifies that clearing site data in the isolated Space leaves the ordinary sign-in intact.
 
@@ -119,6 +120,73 @@ python3 -B scripts/windows-smoke.py target/dist/Mellow-Next-Windows.zip --x11 \
 
 The first command builds the extension helper DLL in its own directory. The second runs it with the stock CEF runtime in a temporary Wine prefix. A new tab and a comparison must both refuse to open before either contacts the test page. The helper must also reject a changed extension file and a comparison that requests a saved profile. The [Windows packager](../scripts/windows-zip.py) rejects this DLL next to stock CEF.
 
+## Build the Mac package
+
+Nobody has compiled this runtime on a Mac yet. The scripts, the helper and the packager are ready, and GitHub’s Mac runner [checks the helper with stock CEF](#test-the-mac-helper-with-stock-cef). Treat the first build as a test. Until it passes, the Mac app in the other guides runs stock CEF with the built-in blocker.
+
+You need the following.
+
+- A Mac with macOS 14 or newer. Xcode 26.6 or 27 has the SDKs that Chromium 158 is tested with. An Xcode with the macOS 15 SDK or newer can start the build, with a warning if the SDK is older than 26.5.
+- The Metal toolchain, a separate download since Xcode 26, and CMake, Ninja, Rustup and Python 3.11 or newer. The commands below use Homebrew. The last one should print Python 3.11 or newer.
+- 60 GB of free disk space for a first build and 20 GB to resume one. The downloads are about 5 GB.
+- Time. On a 16-core Linux desktop, the Linux runtime takes a little over two hours of full load. The Mac build graph has about a third fewer steps. Expect 3 to 8 hours, and longer on a Mac with 8 cores or less. This is an estimate, not a measurement.
+
+```sh
+sudo xcode-select --switch /Applications/Xcode.app
+sudo xcodebuild -license accept
+xcodebuild -downloadComponent MetalToolchain
+brew install cmake ninja python
+python3 --version
+```
+
+Run everything from the repository root. The path of the work directory can’t contain spaces. Keep the Mac plugged in with the lid open. The script keeps it awake.
+
+```sh
+python3 helpers/cef/experimental/macos.py --prepare-only
+python3 helpers/cef/experimental/macos.py
+export MELLOW_MACOS_UBO_WORK="$PWD/target/cef-ubo"
+scripts/desktop-lab.sh helpers/cef/experimental/check-macos.sh
+scripts/desktop-lab.sh scripts/macos-app.sh
+python3 scripts/check-macos.py "/path/to/Mellow Next.app"
+```
+
+1. The first command checks Xcode, the disk and every download, applies the patches and generates the build graph. Most setup problems show up here, before the long compile.
+2. The second compiles the framework. Repeat it after an interruption and it continues where it stopped. Lower `--jobs` if the Mac runs out of memory. To keep the build elsewhere, pass the same `--work` directory to both commands and to `MELLOW_MACOS_UBO_WORK`.
+3. With `MELLOW_MACOS_UBO_WORK` set, [check-macos.sh](../helpers/cef/experimental/check-macos.sh) runs the helper’s own tests. Then it opens local pages in temporary profiles. It ends the extension’s process to see that its tabs stop, moves a profile from stock Chromium to this runtime and goes through the dashboard, logger and element picker. Set `MELLOW_GECKO` to the absolute path of Mellow’s Gecko helper to add the Gecko comparisons.
+4. The [app builder](../scripts/macos-app.sh) prints the path of **Mellow Next.app**. Add `MELLOW_WITH_GECKO=1` in front for Gecko. Use the printed path in the last command, which [checks the finished app](APPLE.md#run-the-mac-checks).
+
+`macos.py` builds for Apple Silicon unless you add `--arch x64`. On an Intel Mac, add it to both `macos.py` commands. Apple Silicon can build the Intel framework too, but the rest of an Intel app needs an Intel Mac. To reuse a local copy of the extension, set `MELLOW_UBO_EXTENSION` to the path of the original Chromium ZIP.
+
+The [macOS patch](../helpers/cef/experimental/macos.patch) changes where Chromium accepts the extension. Apple’s `codesign` treats every file next to an executable as code, so the extension is in the `Contents/Resources/mellow-ublock` folder of the nested Chromium app. The [packager](../scripts/macos-cef.py) signs the libraries, framework, helper apps and Chromium app in that order. It refuses an app if the desktop, helper, framework and extension don’t all belong to the same Chromium runtime. The release tools check this again.
+
+The first time the new app opens a saved Chromium profile, macOS can ask for access to **Chromium Safe Storage** in your login keychain. That entry protects the cookies. An app with a local ad hoc signature counts as a different app after every rebuild. Choose **Always Allow** to keep the sign-ins.
+
+### If a step fails
+
+| Message or symptom | Likely cause |
+|---|---|
+| A message about Xcode, the SDK, Metal or disk space, right after the command starts | The message says what to install. Nothing has been changed yet. |
+| `Unexpected SHA-256` or a failed download | The connection stopped or a proxy changed the file. Repeat the command. It keeps the finished downloads. |
+| `git apply` stops | The source differs from the pinned version. Delete `target/cef-ubo/src` and repeat the command. If it happens again, one of the patches needs work. |
+| `gn` stops, or reports an argument that has no effect | A build setting in `macos.py` doesn’t fit the Mac. Linux generated this graph with stand-ins for Apple’s SDK, so a Mac can still turn up a missing file. |
+| An error in a header under `MacOSX.sdk` | This Xcode is too old or too new for Chromium 158. Use Xcode 26.6 or 27. |
+| `Killed: 9`, or the Mac becomes unusable | Not enough memory. Repeat the command with a lower `--jobs`. |
+| `Missing export cef_mellow_…` | The framework was linked without the Mellow patch. Delete `target/cef-ubo/src` and build again. |
+| `The Mac app mixes parts of stock Chromium…` | `MELLOW_MACOS_UBO_WORK` wasn’t set for both the checks and the app, or an old file stayed behind. Repeat `scripts/desktop-lab.sh scripts/macos-app.sh` with the variable set. |
+| `codesign` rejects a nested app or the extension folder | A file is in the wrong place in the bundle, or changed after signing. The path in the message is the one to look at. |
+| `uBlock Origin didn’t pass the startup check` in every test | The test page got no answer from uBlock Origin in 15 seconds. Either the extension didn’t load from its new folder or the helper couldn’t watch its background process. The test output has the helper’s own error. |
+| Only `blocker_process::every_tab_stops` fails | uBlock Origin works, but the helper doesn’t notice when its process ends. Don’t use this build for browsing. |
+
+## Test the Mac helper with stock CEF
+
+This check needs no Chromium build. It runs in the **macos** job of [Check Mellow](../.github/workflows/checks.yml).
+
+```sh
+MELLOW_MACOS_UBO_FIXTURE=1 scripts/desktop-lab.sh helpers/cef/experimental/check-macos.sh
+```
+
+The helper for uBlock Origin is paired with stock CEF, which lacks the Mellow patch. A new tab and a comparison must both refuse to open before either contacts the test page. The helper must also reject a changed extension file and a comparison that requests a saved profile.
+
 ## Remaining checks
 
-Repeat the [extension upgrade](UPDATES.md#check-both-engine-upgrades) and reload tests on each new platform. Recheck the [source pins](../helpers/cef/experimental/sources.json), extension privileges, renderer sandbox and first-load behavior after every engine update. The macOS build still needs a patched CEF runtime. Use test accounts only.
+Repeat the [extension upgrade](UPDATES.md#check-both-engine-upgrades) and reload tests on each new platform. Recheck the [source pins](../helpers/cef/experimental/sources.json), extension privileges, renderer sandbox and first-load behavior after every engine update. The macOS runtime hasn’t been built or tested on a Mac. Use test accounts only.
