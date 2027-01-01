@@ -97,6 +97,7 @@ impl Host for Port {
         if matches!(
             action,
             WebAction::Load(_)
+                | WebAction::OpenStopped(_)
                 | WebAction::Back
                 | WebAction::Forward
                 | WebAction::Stop
@@ -236,6 +237,8 @@ mod tests {
         host.web(WebAction::Paste("never forward this".into()));
         host.web(WebAction::Text("x".into()));
         host.web(WebAction::Back);
+        let stopped = WebAction::OpenStopped("https://stopped.test/".into());
+        host.web(stopped.clone());
         host.freeze(true);
         assert!(host.frozen());
         host.pulse(NonZeroU32::MIN, false);
@@ -243,6 +246,7 @@ mod tests {
             ui.drain(),
             [
                 Request::Web(WebAction::Back),
+                Request::Web(stopped),
                 Request::Hidden(true),
                 Request::Pulse(NonZeroU32::MIN, false),
             ]
