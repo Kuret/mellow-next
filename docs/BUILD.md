@@ -6,9 +6,59 @@ Run commands from the repository root. Rustup reads the toolchain pin. Keep Carg
 
 Run focused tests during development. Use Linux for the [Android builds](#mobile), [Windows cross-build](#windows-and-macos), local browser tests and the Rust libraries in the [Apple kits](#apple-builds). Use a Mac for the final Apple apps. Keep device profiles, relay setup files, signing keys and private downloads off the runners.
 
-On a public repository, [Check Mellow](../.github/workflows/checks.yml) compares the whole push to `master` and runs the checks selected by [the changed paths](../scripts/ci_checks.py). Shared session code runs on Linux, Windows, macOS and the iPhone Simulator. App-only Swift changes run the Simulator. Most documentation changes skip the platform jobs. The Linux lab embeds `docs/APPLE.md`, `docs/BROWSER.md` and `docs/PERSONAL-SYNC.md`, so editing any of them runs the core checks. Unknown paths run every check.
+On a public repository, [Check Mellow](../.github/workflows/checks.yml) compares the whole push to `master` and runs the checks selected by [the changed paths](../scripts/release_suites.json). Shared session code runs on Linux, Windows, macOS and the iPhone Simulator. App-only Swift changes run the iOS Simulator checks. Most documentation changes skip the platform jobs. The Linux lab embeds `docs/APPLE.md`, `docs/BROWSER.md` and `docs/PERSONAL-SYNC.md`, so editing any of them runs the core checks. Unknown paths run every check.
 
-Before a release, open **Actions → Check Mellow → Run workflow**, select `master`, set **Run all checks or select a platform** to **all** and start the run. To repeat one check, set that field to **core**, **macos**, **ios** or **ladybird**. Choose **windows** to run both the Windows desktop and Ladybird jobs. The desktop jobs run Rust tests on Windows x64 and an Intel Mac. The Mac job also [checks the uBlock Origin helper with stock CEF](CHROMIUM-UBO.md#test-the-mac-helper-with-stock-cef). The Ladybird job tests the stock Ladybird Windows alpha. The [iOS Simulator checks](../.github/workflows/ios-simulator.yml) run the iPhone UI tests on Apple Silicon. To repeat them on an Intel Mac, open **Actions → iOS Simulator checks → Run workflow**, set **Mac processor** to **Intel** and start the run. These jobs use standard GitHub-hosted runners and publish no packages. Still test the packaged apps and the [five-device handoff](HARDWARE.md#run-the-handoff) before release.
+Before a release, open **Actions → Check Mellow → Run workflow**, select `master`, set **Run all checks or select a platform** to **all** and start the run. To repeat one check, set that field to **core**, **macos**, **ios**, **android** or **ladybird**. Choose **windows** to run both the Windows desktop and Ladybird jobs.
+
+The desktop jobs run Rust tests on Windows x64 and an Intel Mac. The Mac job also [checks the uBlock Origin helper with stock CEF](CHROMIUM-UBO.md#test-the-mac-helper-with-stock-cef). The Ladybird job tests the stock Ladybird Windows alpha. The [iOS Simulator checks](../.github/workflows/ios-simulator.yml) run the iPhone UI tests on Apple Silicon. To repeat them on an Intel Mac, open **Actions → iOS Simulator checks → Run workflow**, set **Mac processor** to **Intel** and start the run. These jobs use standard GitHub-hosted runners and publish no packages. Still test the packaged apps and the [five-device handoff](HARDWARE.md#run-the-handoff) before release.
+
+### Verify a release on Linux
+
+Use Python 3.12 or later, the Linux build tools, Sway, grim and wtype. Run from a checkout that matches the packages. The runner builds test binaries but leaves the packages alone.
+
+```sh
+python3 -B scripts/release_check.py --since master
+python3 -B scripts/release_check.py --tier candidate --since master --list
+python3 -B scripts/release_check.py --tier candidate --artifact tar=/path/to/Mellow-Next-Linux-x64.tar.gz
+python3 -B scripts/release_check.py --suite windows-general --artifact win=/path/to/Mellow-Next-Windows.zip
+python3 -B scripts/release_check.py --tier nightly
+python3 -B scripts/release_check.py --final
+```
+
+| When | Checks |
+|---|---|
+| Every change | Python, Node, Rust unit tests, `mellow-compare` and the Gecko ordering test. Changes to `mellow-compare` also run the comparison, consent and linked-safety engine tests. |
+| Candidate | Add the affected package, window and Android checks. Omit `--since` to consider every candidate suite. |
+| Final | Freeze the packages. Run all change, matcher, candidate and release checks once, including Windows host tests, upgrades from the published apps, sign-ins, launches and the publish dry run. Verify the device reports and the full hosted run. Record SHA-256 sums. |
+| Nightly | Repeat the sensitive tests, measure scrolling, stress cold starts and check stock Chromium and headless Gecko separately. |
+
+[The suite file](../scripts/release_suites.json) gives the default package paths. Override each with `--artifact NAME=PATH`. Supply the published ZIP and tarball as `previous_win` and `previous_tar`. The dry run stages all seven downloads in a disposable directory. Put `apksigner` and `aapt2` on `PATH`.
+
+Each entry in `paths` lists path prefixes, hosted jobs and local suite groups. The first matching prefix wins for each file. An unknown path selects every regular check and disables reuse. When adding a suite, declare its command, inputs, package members, minimum test count and memory in GiB. Keep an engine’s shared settings in `profiles`. The blocker entries under `planned` describe future tests. Move them to `suites` when their commands exist.
+
+The runner reuses a pass only when its log remains and the command, scripts, fixtures, test binary and selected package contents match. A missing input or unclassified package file forces a run. Use `--rerun` for fresh results. Nightly and final runs always start fresh. Missing output, short counts and flaky results fail the run.
+
+Logs, timings, `summary.json` and `summary.md` go under `~/.local/state/mellow/checks`. Use `--results` to choose another directory outside the checkout. Use disk storage for results and temporary files. Keep `MELLOW_CHECK_TMP` short, preferably `/var/tmp` (the default), so Chromium’s socket path fits.
+
+Independent window checks use two jobs by default. Set `--jobs 1` for a serial run. The runner reserves 12 GiB, shares `/var/tmp/mellow-heavy.lock` with other builds and limits each job in a systemd user scope where available. Without scopes it checks available memory before each job.
+
+The Windows host suite uses two lanes by default, each with a private display and Wine prefix. A new ZIP or Wine version rebuilds the template. The runner balances lanes by previous test times and runs focus and timing checks alone. Use `--lanes 1` to run serially. `--lanes 3` requires measured peaks from two lanes and 20% headroom above the projected peak. A parallel failure gets one retry alone. Both attempts stay in the logs.
+
+### Collect release evidence
+
+Run **Check Mellow** with **all** once on the release commit. This skips the Cargo cache on every job and repeats only the WebKit test on iOS. The runner reads the result with `gh`. It never starts a hosted run.
+
+After the [device checks](HARDWARE.md#run-the-handoff), save `evidence/android-device.json` and `evidence/apple-launch.json` directly under `--results`. Each report needs the full Git SHA in `commit`, a `sha256` object keyed by package filename and a `passed` object mapping each check to its log path or URL. Run `python3 -B scripts/release_check.py --final --list` and use the names after `--tests` in the two device commands. The runner checks the commit, package hashes and presence of those references. Review the referenced logs yourself.
+
+### Investigate a rare startup failure
+
+Force the suspected ordering in a regression test first. See `gecko_waits_for_the_empty_document_before_loading_the_pane` in [the host tests](../crates/host/src/pipe/profile.rs). Set `MELLOW_CEF_OSR` and `MELLOW_GECKO` to the packaged helpers, then sample fresh processes.
+
+```sh
+python3 -B scripts/cold_starts.py pair 130 --rate 3/130
+```
+
+Choose `chromium`, `gecko` or `pair`. The first failure stops the run and keeps the logs. At three failures per 130 independent starts, 130 attempts have a 95.2% chance of exposing at least one failure. A clean run cannot rule out a rarer race. The nightly Linux check samples 200 headless pairs.
 
 ## Core and relay
 
