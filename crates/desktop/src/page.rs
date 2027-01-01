@@ -25,6 +25,7 @@ mod holding;
 pub use download::{Download, Publication};
 mod inspector;
 mod login;
+mod passwords;
 pub use login::SignIn;
 mod profile;
 pub use profile::Profile;

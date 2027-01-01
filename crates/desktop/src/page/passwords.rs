@@ -1,0 +1,73 @@
+//! Native sign-in uses a separate host channel. A LoginTarget only identifies
+//! the displayed document. It never authorizes a field or a credential.
+use super::{LoginTarget, Page};
+use mellow_host::forms::{Command, Event};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn private_sign_in_requires_tls_and_the_original_document() {
+        let context = Arc::new(());
+        let target = LoginTarget::new(&context, "https://shop.test:8443".into());
+        assert!(target.secure_document(&context, "https://shop.test:8443"));
+        assert!(!target.secure_document(&context, "https://shop.test"));
+        assert!(!target.secure_document(&Arc::new(()), "https://shop.test:8443"));
+        let local = LoginTarget::new(&context, "http://localhost".into());
+        assert!(!local.secure_document(&context, "http://localhost"));
+    }
+}
+
+impl LoginTarget {
+    fn secure_document(&self, context: &std::sync::Arc<()>, origin: &str) -> bool {
+        origin.starts_with("https://") && self.matches(context, origin)
+    }
+}
+
+impl Page {
+    pub fn password_target(&self) -> Option<LoginTarget> {
+        if self.document.private_result
+            || self.fullscreen.is_some()
+            || self.capture.is_some()
+            || self.held.between
+            || !self.held.events.is_empty()
+        {
+            return None;
+        }
+        let origin = self.review_origin()?;
+        origin
+            .starts_with("https://")
+            .then(|| LoginTarget::new(&self.context, origin))
+    }
+
+    pub fn accepts_passwords(&self, target: &LoginTarget) -> bool {
+        self.password_target()
+            .is_some_and(|current| target.secure_document(&self.context, &current.origin))
+    }
+
+    pub fn send_form(&self, target: &LoginTarget, command: Command) -> bool {
+        self.focused == Some(true)
+            && self.accepts_passwords(target)
+            && self.host.as_ref().is_some_and(|host| host.forms(command))
+    }
+
+    // Cancellation must still reach a view after focus or the document changed.
+    pub fn stop_forms(&self, generation: u64) {
+        if let Some(host) = &self.host {
+            host.forms(Command::Watch {
+                forms: false,
+                submits: false,
+                generation,
+            });
+            drop(host.form_events());
+        }
+    }
+
+    pub fn form_events(&self) -> Vec<Event> {
+        self.host
+            .as_ref()
+            .map_or_else(Vec::new, |host| host.form_events())
+    }
+}
