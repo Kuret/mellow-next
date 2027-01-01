@@ -1,8 +1,8 @@
 //! Drives the real window without a display or an engine. The accessibility
 //! tree is what a screen reader gets, so it also says what is on screen.
 use super::{
-    Action, Arc, Browser, Cx, Duration, Entry, FilterSettings, FilterSite, Inbox, LabError, Op,
-    PageFilter, Panel, RuleError, Session, Settings, Sheet, Web, lists::Source, notice,
+    Action, Arc, Browser, Cx, Duration, Entry, FilterSettings, Inbox, LabError, Op, PageFilter,
+    Panel, RuleError, Session, Settings, Sheet, Web, lists::Source, notice,
 };
 use gpui::{TestAppContext, VisualTestContext, Window, WindowHandle, point, px, size};
 use mellow_desktop::page::Page;
@@ -82,6 +82,7 @@ impl Double {
             broken: false,
         })
     }
+    #[cfg(target_os = "linux")]
     fn with(self: Arc<Self>, edit: impl FnOnce(&mut FilterSettings)) -> Arc<Self> {
         edit(&mut self.settings.lock().unwrap());
         self
@@ -1245,7 +1246,7 @@ fn draw(out: &std::path::Path, look: &str, worker: usize) {
             settings.offer_cookie_lists = true;
             settings.rules = "! Hide the newsletter box\nexample.nl##.newsletter\n||tracker.example^$$third-party\n@@||cdn.example^$script".into();
             for (host, exact) in [("news.test", false), ("shop.other.test", true)] {
-                settings.sites.push(FilterSite {
+                settings.sites.push(mellow_session::FilterSite {
                     host: host.into(),
                     exact,
                     on: false,

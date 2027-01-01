@@ -240,7 +240,7 @@ impl Browser {
         .detach();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn fail_rule(&mut self, line: &str, reason: &str) {
         let rules = self.rules.as_mut().unwrap();
         rules.errors.push((line.into(), reason.into()));
