@@ -636,6 +636,7 @@ impl Browser {
             };
             root = root.child(self.pane(id, bounds, w, cx)).children(zone);
         }
+        root = root.children(self.field_button(cx));
         if !self.presenting()
             && let Some(grid) = &self.layout
         {
