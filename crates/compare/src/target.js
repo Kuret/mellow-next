@@ -1363,6 +1363,10 @@ function mellowTarget(doc, query, guidePort, memory = {}) {
     const scrolls = (el) => {
       if (el === root) return true;
       if (!(extent(el) > 0)) return false;
+      // What the body says about scrolling is for the whole page, unless the
+      // element around it has something to say itself.
+      const html = el === body && part(el, "parentElement");
+      if (html && /^(?:visible)?$/.test(view.getComputedStyle(html).overflowY ?? "")) return false;
       const style = view.getComputedStyle(el);
       return /^(?:auto|scroll|overlay)$/.test(
         horizontal ? style.overflowX : style.overflowY,

@@ -1387,3 +1387,15 @@ test("a choice with a price is a purchase", () => {
     }
   assert.equal(consents("Ablehnen", undefined, sourcepoint), CONSENT);
 });
+
+test("a body that hides what sticks out is not a list of its own", () => {
+  const make = (html) => {
+    const p = page([at([0, 0, 900, 900], h("p", {}, "Text"))]);
+    Object.assign(p.doc.body, { scrollHeight: 900, clientHeight: 300, style: { overflowY: "auto" } });
+    Object.assign(p.doc.documentElement, { scrollHeight: 900, clientHeight: 300, style: html });
+    return p.hit("ScrollY", 5, 5).Ok.target.keys[0];
+  };
+  const viewport = page([]).hit("ScrollY", 5, 5).Ok.target.keys[0];
+  assert.deepEqual(make({ overflowY: "visible" }), viewport);
+  assert.notDeepEqual(make({ overflowY: "hidden" }), viewport);
+});
