@@ -710,7 +710,7 @@ impl Browser {
                         div()
                             .text_size(px(12.))
                             .text_color(p.sub)
-                            .child("One rule per line, written as for uBlock Origin."),
+                            .child("One rule per line, in the same format as uBlock Origin."),
                     ),
             )
             .child(

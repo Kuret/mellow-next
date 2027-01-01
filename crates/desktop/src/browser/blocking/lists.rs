@@ -106,11 +106,11 @@ fn age(updated: i64, now: i64) -> String {
 fn reason(error: FetchError) -> &'static str {
     match error {
         FetchError::Offline => "Couldn’t reach the server",
-        FetchError::Address => "The address must start with https:// and be public",
+        FetchError::Address => "The address must start with https:// and must be public",
         FetchError::Refused => "The server refused the download",
         FetchError::TooLarge => "The list is too large",
-        FetchError::NotAList => "The address has no filter list",
-        FetchError::Shrunk => "Most rules disappeared, so the earlier copy stays in use",
+        FetchError::NotAList => "No filter list was found at this address",
+        FetchError::Shrunk => "The list lost most of its rules, so the earlier copy stays in use",
     }
 }
 
@@ -348,7 +348,7 @@ impl Browser {
             .map_or(group, |(_, name)| name);
         let detail = match group {
             "Cookies" => {
-                "These lists hide the question. They don’t answer it, and a few sites stop working without an answer."
+                "These lists hide cookie notices. They don’t answer them, and a few sites stop working without an answer."
             }
             "Malware" => "These lists can also stop a dangerous page before it opens.",
             _ => "",
@@ -533,7 +533,15 @@ impl From<mellow_filters::Preview> for Offer {
             ));
         }
         if found.unsupported > 0 {
-            lines.push(format!("{} not supported", rules(found.unsupported)));
+            lines.push(format!(
+                "{} {} supported",
+                rules(found.unsupported),
+                if found.unsupported == 1 {
+                    "isn’t"
+                } else {
+                    "aren’t"
+                }
+            ));
         }
         lines.push(preview.url.clone());
         Self {
@@ -566,7 +574,7 @@ impl Offer {
             Entry::new(
                 "plus",
                 if trusted {
-                    "Add as trusted list"
+                    "Add as a trusted list"
                 } else {
                     "Add list"
                 },

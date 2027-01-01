@@ -433,9 +433,9 @@ impl Browser {
             return Default::default();
         };
         let detail = if page.blocking.rows().len() >= MAX_ROWS {
-            "Showing 100 entries. This list stays in memory until you leave the page."
+            "Showing 100 entries. These items stay in memory until you leave the page."
         } else {
-            "This list stays in memory until you leave the page."
+            "These items stay in memory until you leave the page."
         };
         (
             format!(
@@ -723,7 +723,7 @@ pub(super) fn explains(panel: &Panel) -> bool {
     )
 }
 
-pub(super) const UNFILTERED: &str = "This page runs in a temporary window without ad, tracker or malware blocking. You aren’t signed in and nothing is kept. Links, downloads, uploads and permission requests don’t work here. Reload the tab to go back to normal.";
+pub(super) const UNFILTERED: &str = "This page runs in a temporary session without ad, tracker or malware blocking. You aren’t signed in and nothing is kept. Links, downloads, uploads and permission requests don’t work here. Reload the page to go back to normal.";
 
 pub(super) fn site_entry(site: &FilterSite, isolated: bool) -> Entry {
     let scope = if site.exact {

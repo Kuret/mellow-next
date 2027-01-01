@@ -1665,7 +1665,7 @@ impl Browser {
             }
             ConfirmUnfiltered(_) => (
                 "Open this page without blocking?",
-                "Only this page opens, in a temporary window without ad, tracker or malware blocking. You won’t be signed in and nothing is kept. Links, downloads, uploads and permission requests won’t work.",
+                "Only this page opens, in a temporary session without ad, tracker or malware blocking. You won’t be signed in and nothing is kept. Links, downloads, uploads and permission requests won’t work.",
             ),
             About => (
                 "Mellow Next",

@@ -677,7 +677,7 @@ fn a_new_list_is_checked_first_and_gets_no_trust_unless_chosen() {
         "1,284 rules · 24 KB",
         "1,200 network · 80 cosmetic · 4 scriptlet",
         "3 rules work only if you trust this list",
-        "1 rule not supported",
+        "1 rule isn’t supported",
         "https://lists.test/new.txt",
         "A trusted list can change cookies and stored data on the sites you visit.",
     ] {
@@ -693,7 +693,7 @@ fn a_new_list_is_checked_first_and_gets_no_trust_unless_chosen() {
     add(&mut lab, "lists.test/new.txt");
     lab.choose("Trusted");
     assert!(lab.on("Trusted"));
-    lab.choose("Add as trusted list");
+    lab.choose("Add as a trusted list");
     assert_eq!(
         double.calls(),
         ["add https://lists.test/new.txt Lab list trusted=true"]
@@ -1043,7 +1043,7 @@ fn the_cookie_offer_waits_on_the_start_page_and_defaults_to_not_now() {
     let offer = || Double::new().with(|settings| settings.offer_cookie_lists = true);
     let double = offer();
     let mut lab = Lab::new(&double);
-    assert!(lab.find("Hide them").is_some());
+    assert!(lab.find("Hide notices").is_some());
     // It takes no keys from the browser.
     lab.keys("enter");
     assert!(lab.edit(|this, _, _| matches!(this.editing, Some(Sheet::New))));
@@ -1051,7 +1051,7 @@ fn the_cookie_offer_waits_on_the_start_page_and_defaults_to_not_now() {
     assert_eq!(lab.focused(), "Not now");
     lab.keys("enter");
     assert_eq!(double.calls(), ["cookies false"]);
-    assert!(lab.find("Hide them").is_none());
+    assert!(lab.find("Hide notices").is_none());
 
     let double = offer();
     let mut lab = Lab::new(&double);

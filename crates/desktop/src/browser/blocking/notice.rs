@@ -109,8 +109,8 @@ pub(in super::super) struct Cookies {
     asked: bool,
 }
 
-const TITLE: &str = "Your uBlock Origin rules won’t move over";
-const DETAIL: &str = "Mellow Next now has its own blocker. It doesn’t take over the rules you made in uBlock Origin. To keep them, choose Quit now, open the previous version and copy My filters from the uBlock Origin dashboard. Do this first: once you change a blocking setting here, the previous version can’t open this profile any more.";
+const TITLE: &str = "Your uBlock Origin rules won’t be imported";
+const DETAIL: &str = "Mellow Next now has its own blocker. It doesn’t import the rules you made in uBlock Origin. To keep them, choose Quit, open the previous version of Mellow Next and copy My filters from the uBlock Origin dashboard now. Do this before you change a blocking setting here: after that, the previous version can’t open this profile any more. Choose Continue only if you don’t need those rules.";
 
 impl Browser {
     fn answer_migration(&mut self, proceed: bool, w: &mut Window, cx: &mut Cx) {
@@ -277,7 +277,7 @@ impl Browser {
             .focus
             .filter(|_| self.menu.is_none() && self.editing.is_none());
         let mut actions = hbox().justify_end().gap(px(6.));
-        for (hide, label) in [(false, "Not now"), (true, "Hide them")] {
+        for (hide, label) in [(false, "Not now"), (true, "Hide notices")] {
             actions = actions.child(choice(
                 p,
                 label,
@@ -313,7 +313,7 @@ impl Browser {
 }
 
 pub(in super::super) const COOKIE_TITLE: &str = "Hide cookie notices?";
-pub(in super::super) const COOKIE_DETAIL: &str = "Mellow Next can hide the cookie questions that sites show. It doesn’t answer them, and a few sites stop working without an answer. You can change this in Lists and rules.";
+pub(in super::super) const COOKIE_DETAIL: &str = "Mellow Next can hide the cookie notices that sites show. It doesn’t answer them, and a few sites stop working without an answer. You can change this in Lists and rules.";
 
 pub(in super::super) fn cookie_items() -> Vec<Entry> {
     vec![
