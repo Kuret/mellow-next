@@ -86,10 +86,16 @@ fn available_in(tab: &ClosedTab, space: Id, model: &Model) -> bool {
 }
 
 impl Session {
+    /// A profile with no saved choice asks for the GPU. The host still
+    /// checks the device and the driver. A saved choice always wins, and
+    /// a record that can't be read means software rendering.
     pub fn acceleration_preference(&self) -> bool {
         !self.is_isolated()
             && self.require_unlocked().is_ok()
-            && self.client.read_local(ACCELERATION).unwrap_or(false)
+            && self
+                .client
+                .read_local::<Option<bool>>(ACCELERATION)
+                .is_ok_and(|saved| saved.unwrap_or(true))
     }
 
     pub fn save_acceleration_preference(&self, enabled: bool) -> Result<(), LabError> {
@@ -582,11 +588,16 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let open = || Session::desktop(d.path(), None).unwrap();
         let s = open();
-        assert!(!s.acceleration_preference());
+        // Nothing saved yet: ask for the GPU.
+        assert!(s.acceleration_preference());
         let revision = s.sidebar().sequence;
-        s.save_acceleration_preference(true).unwrap();
+        s.save_acceleration_preference(false).unwrap();
         assert_eq!(s.sidebar().sequence, revision);
         s.save_preferences(Preferences::default()).unwrap();
+        drop(s);
+        let s = open();
+        assert!(!s.acceleration_preference());
+        s.save_acceleration_preference(true).unwrap();
         drop(s);
         let s = open();
         assert!(s.acceleration_preference());
