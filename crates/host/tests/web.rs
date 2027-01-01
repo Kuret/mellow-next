@@ -607,13 +607,14 @@ impl Tab {
     #[track_caller]
     fn wait(&mut self, condition: impl Fn(&E) -> bool) -> Result<()> {
         let mut start = Instant::now();
-        // A new Chromium helper has 15 seconds to prove that uBlock Origin
-        // works. Under Wine it often needs 5 to 11. Time the page separately.
+        // A new Chromium helper first proves that uBlock Origin works. Under
+        // Wine that takes up to 6 of these 8 seconds. Time the page separately.
         let mut starting = cfg!(windows) && self.seen.is_empty();
         loop {
             self.seen.extend(self.host.events());
             if starting && !self.seen.is_empty() {
                 starting = false;
+                println!("First event after {} ms", start.elapsed().as_millis());
                 start = Instant::now();
             }
             if let Some(i) = self.seen.iter().position(&condition) {
@@ -624,7 +625,7 @@ impl Tab {
                 bail!("{reason}")
             };
             ensure!(
-                start.elapsed() < Duration::from_secs(if starting { 20 } else { 8 }),
+                start.elapsed() < Duration::from_secs(8),
                 "Timed out waiting for a matching event at {}. Opening status {:?}. Unmatched events {:#?}",
                 std::panic::Location::caller(),
                 self.host.opening_status(),
