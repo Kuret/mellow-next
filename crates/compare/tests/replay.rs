@@ -598,6 +598,40 @@ fn a_finger_slides_every_list_from_its_own_start() {
 }
 
 #[test]
+fn a_flick_that_ended_before_a_pane_answered_keeps_its_length_there() {
+    let mut lab = Lab::new(2, same);
+    let to = Point { x: 1000, y: 1222 };
+    let mut commands = lab.replay.begin_swipe(lab.now, 0, HERE, to, false);
+    commands.extend(lab.replay.input(
+        lab.now,
+        0,
+        Gesture {
+            at: to,
+            action: Action::Release,
+        },
+    ));
+    let mut late = Vec::new();
+    while let Some(Instruction { pane, command }) = commands.pop() {
+        let Command::Inspect(probe) = command else {
+            continue;
+        };
+        let reply = same(pane, &probe).unwrap();
+        if pane == 0 {
+            commands.extend(lab.replay.answer(lab.now, pane, reply));
+        } else {
+            late.push(reply);
+        }
+    }
+    let commands = lab.replay.answer(lab.now, 1, late.remove(0));
+    lab.run(commands);
+    let slides = lab.sent.iter().filter_map(|(pane, command)| match command {
+        Command::Slide { from, to, .. } => Some((*pane, i32::from(to.y) - i32::from(from.y))),
+        _ => None,
+    });
+    assert_eq!(slides.collect::<Vec<_>>(), [(1, -1000), (1, -1000)]);
+}
+
+#[test]
 fn a_new_document_drops_a_click_that_was_meant_for_the_old_one() {
     let mut lab = Lab::new(2, |_, _| None);
     lab.act(Action::Press);

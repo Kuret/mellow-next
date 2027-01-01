@@ -222,6 +222,7 @@ enum Job {
     },
     Choose(Arc<Found>),
     Pan {
+        from: Point,
         found: Arc<Found>,
         horizontal: bool,
         to: Point,
@@ -292,12 +293,23 @@ struct Work {
 /// The control a pane holds down, and where the leader holds its own.
 #[derive(Clone, Copy, Debug)]
 struct Grip {
-    at: Point,
     area: Area,
     source: Area,
     /// Already in the state the click leads to, so nothing was sent.
     idle: bool,
     touch: bool,
+}
+
+impl Grip {
+    /// Where the finger went down in the leading pane. Only the distance from
+    /// there counts, so a swipe can run past the edge of a smaller pane.
+    fn start(&self) -> Point {
+        let [x, y, ..] = self.source.0;
+        Point {
+            x: x as u16,
+            y: y as u16,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -422,6 +434,11 @@ impl Replay {
             && self.hover.is_none()
             && self.scroll.is_none()
             && self.lanes.iter().all(Lane::idle)
+    }
+
+    /// The leading pane is still busy with something the user did there.
+    pub fn leading(&self) -> bool {
+        self.held.is_some() || self.asking.is_some() || !self.queue.is_empty()
     }
 
     pub fn stopped(&self) -> Option<Stopped> {
@@ -1293,6 +1310,7 @@ impl Replay {
                     again: true,
                 });
                 self.share(now, |_| Job::Pan {
+                    from: at,
                     found: found.clone(),
                     horizontal,
                     to,
@@ -1481,7 +1499,7 @@ impl Replay {
                 Job::Drag(at) => {
                     if let Some(grip) = lane.grip.filter(|grip| !grip.idle) {
                         out.push(if grip.touch {
-                            slide(pane, grip.at, shifted(grip, at), false)
+                            slide(pane, grip.start(), at, false)
                         } else {
                             self.deliver(
                                 pane,
@@ -1496,7 +1514,7 @@ impl Replay {
                 Job::Release(at) => {
                     if let Some(grip) = lane.grip.take().filter(|grip| !grip.idle) {
                         out.push(if grip.touch {
-                            slide(pane, grip.at, shifted(grip, at), true)
+                            slide(pane, grip.start(), at, true)
                         } else {
                             let source = grip.source.carry(at, grip.area);
                             self.deliver(
@@ -1637,7 +1655,6 @@ impl Replay {
                     area.0[0] += i32::from(at.x) - i32::from(moved.x);
                     area.0[1] += i32::from(at.y) - i32::from(moved.y);
                     self.lanes[pane].grip = Some(Grip {
-                        at,
                         area,
                         source,
                         idle,
@@ -1675,8 +1692,9 @@ impl Replay {
                 self.lanes[pane].lost_field = false;
                 self.joined(pane);
             }
-            Job::Pan { to, release, .. } => {
-                let source = self.held.as_ref().map_or(*to, |held| held.at);
+            Job::Pan {
+                from, to, release, ..
+            } => {
                 out.push(self.deliver(
                     pane,
                     Gesture {
@@ -1685,13 +1703,12 @@ impl Replay {
                     },
                 ));
                 let grip = Grip {
-                    at,
                     area: found.area(),
-                    source: Area([source.x.into(), source.y.into(), 0, 0]),
+                    source: Area([from.x.into(), from.y.into(), 0, 0]),
                     idle: false,
                     touch: true,
                 };
-                out.push(slide(pane, at, shifted(grip, *to), *release));
+                out.push(slide(pane, *from, *to, *release));
                 if !*release {
                     self.lanes[pane].grip = Some(grip);
                 }
@@ -1855,16 +1872,5 @@ fn slide(pane: usize, from: Point, to: Point, release: bool) -> Instruction {
     Instruction {
         pane,
         command: Command::Slide { from, to, release },
-    }
-}
-
-/// A finger moves every list by the same distance.
-fn shifted(grip: Grip, to: Point) -> Point {
-    let axis = |start: u16, from: i32, to: u16| {
-        (i32::from(start) + i32::from(to) - from).clamp(0, u16::MAX.into()) as u16
-    };
-    Point {
-        x: axis(grip.at.x, grip.source.0[0], to.x),
-        y: axis(grip.at.y, grip.source.0[1], to.y),
     }
 }
