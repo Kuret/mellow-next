@@ -20,6 +20,23 @@ SCOPE = (
         ("ladybird", "windows"),
     ),
     (("crates/host/tests/ladybird_browser.rs", "crates/host/tests/color_scheme.rs"), ("ladybird",)),
+    (
+        (
+            "crates/host/tests/web.rs",
+            "crates/host/tests/web/chromium_",
+            "helpers/cef/src/",
+            "helpers/cef/Cargo.",
+            "helpers/cef/experimental/check-macos.sh",
+            "helpers/cef/experimental/macos",
+            "helpers/cef/experimental/build.py",
+            "scripts/desktop-lab.sh",
+            "scripts/macos-cef.py",
+            "scripts/release_macos.py",
+            "scripts/sign-macos.py",
+            "scripts/windows-ubo.py",
+        ),
+        ("macos",),
+    ),
     (("crates/host/tests/",), ()),
     (
         ("crates/surface/", "crates/host/", "helpers/gecko/prefs.js"),

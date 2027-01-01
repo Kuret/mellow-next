@@ -65,10 +65,22 @@ class CheckSelection(unittest.TestCase):
         for name in ("APPLE", "BROWSER", "PERSONAL-SYNC"):
             self.assertIn("core", ci.checks([f"docs/{name}.md"]))
 
+    def test_mac_ublock_helper(self):
+        for path in [
+            "helpers/cef/src/ubo/renderer.rs",
+            "helpers/cef/Cargo.lock",
+            "helpers/cef/experimental/macos.patch",
+            "helpers/cef/experimental/check-macos.sh",
+            "crates/host/tests/web/chromium_stock.rs",
+            "scripts/macos-cef.py",
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(ci.checks([path]), {"macos"})
+
     def test_local_only(self):
         for path in [
             "vendor/gpui_renderer_wgpu/src/shaders.wgsl",
-            "helpers/cef/src/main.rs",
+            "helpers/cef/experimental/windows.py",
             "scripts/linux-package.sh",
             "scripts/test-swift.sh",
             "scripts/engine_updates.py",

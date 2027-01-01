@@ -122,6 +122,16 @@ jobs:
           cargo test --locked --lib --bins --features mellow-desktop/mac-webkit-tabs
           -p mellow-desktop -p mellow-host -p mellow-sites -p mellow-session
           -p mellow-downloads -p mellow-surface -- --test-threads=3
+      - name: Check the Mac packaging scripts
+        run: >-
+          python3 -m unittest scripts.tests.test_macos_cef scripts.tests.test_macos_chromium
+          scripts.tests.test_release_macos scripts.tests.test_sign_macos
+      # The patched runtime takes hours to build. Stock CEF is enough to show
+      # that the helper builds, verifies its extension and refuses to start.
+      - name: Check that the uBlock Origin helper refuses stock Chromium
+        env:
+          MELLOW_MACOS_UBO_FIXTURE: "1"
+        run: scripts/desktop-lab.sh helpers/cef/experimental/check-macos.sh
 
   ios:
     needs: select
