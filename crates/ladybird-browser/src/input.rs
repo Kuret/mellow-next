@@ -288,7 +288,6 @@ impl Input {
             | WebAction::CancelComposition
             | WebAction::Compose { .. }
             | WebAction::Accessibility(_)
-            | WebAction::Shield(_)
             | WebAction::Mute(_) => (),
             _ => return Ok(false),
         }
