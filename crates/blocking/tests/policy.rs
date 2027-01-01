@@ -1,0 +1,239 @@
+use mellow_blocking::*;
+use std::sync::Arc;
+
+const GECKO: Target = Target {
+    flavor: Flavor::Gecko,
+    mobile: false,
+};
+const TOP: &str = "https://shop.example.test/";
+const AD: &str = "https://ad.test/ad.js";
+
+fn list(text: &str) -> Source<'_> {
+    Source {
+        id: "fixture",
+        text,
+        trust: Trust::Standard,
+        stop: false,
+    }
+}
+
+fn library() -> Arc<Library> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../resources/ublock/library.json"
+    );
+    Library::open(&std::fs::read(path).expect("WP2 shipped library")).unwrap()
+}
+
+fn policy(sources: &[Source<'_>], overlay: Overlay) -> Arc<Policy> {
+    let compiled = compile(GECKO, sources).unwrap();
+    let base = Base::open(compiled.bytes, compiled.sha256).unwrap();
+    Policy::new(base, library(), &overlay).unwrap()
+}
+
+fn query(url: &str, kind: Kind) -> Query<'_> {
+    Query {
+        url,
+        source: "https://frame.test/",
+        top: TOP,
+        kind,
+        method: "GET",
+    }
+}
+
+#[test]
+#[ignore = "WP1 step B"]
+fn a_list_cannot_supply_code() {
+    for trust in [Trust::Standard, Trust::Trusted] {
+        let text = r#"||ad.test^
+shop.example.test##+js(window.LIST_CODE=42)
+shop.example.test##^script:has-text(LIST_CODE)
+shop.example.test##.ad{background:url(javascript:LIST_CODE)}
+||ad.test^$redirect=data:text/javascript,LIST_CODE"#;
+        let p = policy(
+            &[Source {
+                trust,
+                ..list(text)
+            }],
+            Overlay::default(),
+        );
+        let d = p.document(TOP, TOP);
+        assert!(d.scriptlets.is_empty());
+        let scripts = page_scripts(TOP, &d);
+        assert!(!scripts.main.contains("LIST_CODE"));
+        assert!(!scripts.isolated.contains("LIST_CODE"));
+        assert_eq!(p.check(&query(AD, Kind::Script)), Verdict::Block);
+    }
+}
+
+#[test]
+#[ignore = "WP1 step B"]
+fn only_trusted_sources_get_privileged_scriptlets() {
+    let text = "||ad.test^\nshop.example.test##+js(trusted-set-cookie, optin, yes)";
+    assert_eq!(inspect(text, Trust::Standard).needs_trust, 1);
+    for trust in [Trust::Standard, Trust::Trusted] {
+        let p = policy(
+            &[Source {
+                trust,
+                ..list(text)
+            }],
+            Overlay::default(),
+        );
+        assert_eq!(
+            p.document(TOP, TOP).scriptlets.is_empty(),
+            trust == Trust::Standard
+        );
+    }
+}
+
+#[test]
+#[ignore = "WP1 step B"]
+fn cosmetic_rules_cannot_send_page_data() {
+    for value in [
+        "url(https://leak.test)",
+        "UrL(x)",
+        "src(x)",
+        "image(x)",
+        "image-set(x)",
+        "@import",
+        r"u\72l(x)",
+        "{color:red}",
+        "u/**/rl(x)",
+        "red;--leak:'private'",
+    ] {
+        let rule = format!("shop.example.test##.ad:style(background:{value})");
+        for trust in [Trust::Standard, Trust::Trusted] {
+            let result = inspect(&rule, trust);
+            assert_eq!(result.cosmetic, 0, "{rule}");
+            assert_eq!(result.errors[0].line, 1, "{rule}");
+        }
+    }
+    for directive in ["report-uri", "report-to"] {
+        let rule =
+            format!("||shop.example.test^$csp=default-src 'none'; {directive} https://leak.test");
+        assert_eq!(inspect(&rule, Trust::Trusted).unsupported, 1);
+    }
+    assert_eq!(
+        inspect("shop.example.test##.ad", Trust::Standard).cosmetic,
+        1
+    );
+}
+
+#[test]
+#[ignore = "WP1 step B"]
+fn site_then_stop_then_owner_then_removeparam_exceptions() {
+    let p = policy(
+        &[
+            list("||ad.test^\n||shop.example.test^$document\n||track.test^$removeparam=tag"),
+            Source {
+                id: "stop",
+                stop: true,
+                ..list("||bad.test^")
+            },
+        ],
+        Overlay {
+            sites: vec![
+                SiteRule {
+                    host: "example.test".into(),
+                    exact: false,
+                    on: false,
+                },
+                SiteRule {
+                    host: "shop.example.test".into(),
+                    exact: true,
+                    on: true,
+                },
+            ],
+            rules: "@@||ad.test^\n||mine.test^\n@@||track.test/keep$removeparam=tag".into(),
+            ..Default::default()
+        },
+    );
+    let bad = Query {
+        top: "https://bad.test/",
+        ..query("https://bad.test/", Kind::Document)
+    };
+    assert_eq!(p.check(&bad), Verdict::Stop);
+    assert_eq!(p.check(&query(TOP, Kind::Document)), Verdict::Allow);
+    assert_eq!(p.check(&query(AD, Kind::Script)), Verdict::Allow);
+    let mine = query("https://mine.test/", Kind::Image);
+    assert_eq!(p.check(&mine), Verdict::Block);
+    assert_eq!(
+        p.check(&Query {
+            top: "https://other.example.test/",
+            ..mine
+        }),
+        Verdict::Allow
+    );
+    assert_eq!(
+        p.check(&query("https://track.test/keep?tag=1", Kind::Fetch)),
+        Verdict::Allow
+    );
+    assert_eq!(
+        p.check(&query("https://track.test/drop?tag=1&x=2", Kind::Fetch)),
+        Verdict::Rewrite("https://track.test/drop?x=2".into())
+    );
+}
+
+#[test]
+#[ignore = "WP1 step B"]
+fn self_check_requires_working_network_and_cosmetic_engines() {
+    let p = policy(
+        &[list("||ad.test^\nshop.example.test##.ad")],
+        Overlay::default(),
+    );
+    assert!(p.self_check());
+    assert_eq!(p.check(&query(AD, Kind::Script)), Verdict::Block);
+    assert_eq!(
+        p.check(&query("https://good.test/", Kind::Script)),
+        Verdict::Allow
+    );
+    assert!(p.document(TOP, TOP).css.contains(".ad"));
+}
+
+#[test]
+#[ignore = "WP1 step B"]
+fn a_flipped_byte_is_refused_before_deserialization() {
+    let mut c = compile(GECKO, &[list("||ad.test^")]).unwrap();
+    c.bytes[0] ^= 1;
+    assert!(matches!(
+        Base::open(c.bytes, c.sha256),
+        Err(OpenError::Checksum)
+    ));
+}
+
+#[test]
+fn a_changed_library_is_refused() {
+    assert!(matches!(Library::open(b"[]"), Err(OpenError::Library)));
+}
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+#[ignore = "WP1 step B: WP6 wasm runner must read the same native rules file"]
+fn wasm_and_native_match_the_same_requests() {
+    let sources = [list("||ad.test^$script")];
+    let compiled = compile(GECKO, &sources).unwrap();
+    let p = policy(&sources, Overlay::default());
+    let requests: Vec<_> = (0..1000)
+        .map(|i| {
+            let host = if i % 2 == 0 { "ad" } else { "good" };
+            format!("https://{host}.test/{i}.js")
+        })
+        .collect();
+    let native: Vec<_> = requests
+        .iter()
+        .map(|url| p.check(&query(url, Kind::Script)))
+        .collect();
+    assert!(native.contains(&Verdict::Block) && native.contains(&Verdict::Allow));
+    assert_eq!(native, wasm_verdicts(&compiled, &requests));
+}
+
+#[cfg(target_pointer_width = "64")]
+fn wasm_verdicts(_compiled: &Compiled, _requests: &[String]) -> Vec<Verdict> {
+    // WP6 supplies the runner. No results must fail the parity assertion.
+    Vec::new()
+}
+
+#[test]
+fn an_unusable_base_cannot_start_a_helper() {
+    assert!(Base::open(Vec::new(), [0; 32]).is_err());
+}

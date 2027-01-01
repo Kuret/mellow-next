@@ -1,5 +1,8 @@
 //! Local, pinned filters for engines without a full extension host. No
 //! network access, user scripts or proxying through the sync service.
+mod policy;
+pub use policy::*;
+
 use adblock::{Engine, request::Request};
 use std::sync::LazyLock;
 
