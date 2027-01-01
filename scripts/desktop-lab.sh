@@ -2,7 +2,8 @@
 # Optional real-engine checks. The ordinary desktop build has no CEF dependency.
 set -euo pipefail
 start=$PWD
-cd "$(dirname "$0")/.."
+# Without links. The Mac helper refuses to start from a path that has one.
+cd -P "$(dirname "$0")/.."
 root="$PWD/target/cef"
 system=$(uname -s)
 if [[ $system == Darwin ]]; then
