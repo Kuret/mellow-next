@@ -1644,6 +1644,11 @@ impl Replay {
                         touch: false,
                     });
                 }
+                // The user has moved on. An older click that still waits for
+                // its control would come as a surprise now.
+                self.lanes[pane]
+                    .owed
+                    .retain(|(_, old)| old.found.sample.target.is(Target::CONSENT));
                 self.joined(pane);
             }
             Job::Wheel { dx, dy, .. } => {

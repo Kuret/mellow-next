@@ -713,3 +713,27 @@ fn a_key_is_looked_up_once_and_comes_up_where_it_went_down() {
     lab.act(up(4));
     assert_eq!(lab.got(1).last(), Some(&up(4)));
 }
+
+#[test]
+fn a_later_click_settles_an_older_one_that_found_nothing() {
+    let mut lab = Lab::new(2, |pane, probe| {
+        // The control at the top exists in one pane only.
+        if pane == 1 && probe.expected.as_ref().unwrap().keys[1] == [1, 1] {
+            return Some(Reply::stopped(probe.id, Reason::Control));
+        }
+        let name = if pane == 0 && probe.at == HERE { 1 } else { 2 };
+        Some(hit(probe.id, probe.at, target(name)))
+    });
+    lab.act(Action::Press);
+    lab.act(Action::Release);
+    lab.wait(500);
+    assert_eq!(lab.replay.link(1), Link::Waiting);
+    for action in [Action::Press, Action::Release] {
+        lab.input(Gesture { at: THERE, action });
+    }
+    assert_eq!(lab.got(1), [Action::Press, Action::Release]);
+    assert_eq!(lab.replay.link(1), Link::Linked);
+    assert_eq!(lab.replay.mismatch_point(), None);
+    lab.wait(6000);
+    assert_eq!(lab.replay.link(1), Link::Linked);
+}
