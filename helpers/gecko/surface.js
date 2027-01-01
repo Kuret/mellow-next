@@ -59,7 +59,13 @@ function makeSurface() {
   let invalid = false;
   let previous;
   let activeUntil = 0;
-  let changedAt = 0;
+  // Looks in a row that found no movement beyond the page's own paints.
+  let misses = 0;
+  // When a look last found movement that no paint had announced.
+  let hiddenAt = 0;
+  let touchedAt = 0;
+  let rest = 0;
+  let planned = 0;
   let last = 0;
   let failures = 0;
   // Match a validated viewport to the document without retaining the
@@ -199,10 +205,15 @@ function makeSurface() {
   function invalidate() {
     invalid = true;
     // A compositor frame is ready at once. A snapshot has to be painted.
-    schedule(Math.max(0, last + (frames ? 8 : 18) - Date.now()));
+    // A view that leaves room for others keeps doing so while it moves.
+    const wait = frames ? Math.max(8, rest) : 18;
+    schedule(Math.max(0, last + wait - Date.now()));
   }
   function wake() {
     activeUntil = Date.now() + 110;
+    touchedAt = Date.now();
+    misses = 0;
+    rest = 0;
     if (readsBack) {
       // Reading back blocks the thread that still has to deliver this
       // input. The page reports its paint. This only catches the changes
@@ -215,9 +226,14 @@ function makeSurface() {
   async function draw() {
     timer = 0;
     if (closed || frozen || busy) return;
-    if (socket.bufferedAmount > 0) {
+    // All views share one socket. With several on screen, one frame on its
+    // way may belong to another view and is no reason to wait.
+    const queued =
+      readsBack && attached?.crowded() ? width * height * density * density * 4 : 0;
+    if (socket.bufferedAmount > queued) {
       // Half of all frames are still on their way at the next tick. Look
       // again soon. A longer wait here would skip every other frame.
+      planned ||= due;
       schedule(3);
       return;
     }
@@ -236,7 +252,11 @@ function makeSurface() {
     }
     busy = true;
     invalid = false;
-    last = Date.now();
+    const started = Date.now();
+    // Keep the beat after a late start, for instance behind another view
+    // or a frame that was still on its way.
+    last = readsBack ? Math.max(planned || due, started - 12) : started;
+    planned = 0;
     let snapshot;
     try {
       // Only a viewport change on the same document may reuse the
@@ -285,15 +305,26 @@ function makeSurface() {
           throw new Error("Missing local toolbox.");
       }
       if (frames) {
-        if (frames.draw(width, height, density, requestedPaint, repeat)) {
+        const changed = frames.draw(
+          width,
+          height,
+          density,
+          requestedPaint,
+          repeat,
+        );
+        if (!requestedPaint) misses = changed ? 0 : misses + 1;
+        if (changed && !requestedPaint) hiddenAt = Date.now();
+        if (changed) {
           presentedWindowId = source.innerWindowId;
           presentedGeneration = before;
           failures = 0;
-          changedAt = Date.now();
           // The page announces its own paints. Look once more for movement
           // that only the compositor knows, and keep looking while it lasts.
-          const tail = patched ? 110 : requestedPaint ? 1 : 50;
-          activeUntil = Math.max(activeUntil, changedAt + tail);
+          // A blinking caret never has any, so stop after a few misses.
+          // A video can take a tenth of a second between two frames.
+          const tail =
+            patched || Date.now() - hiddenAt < 1000 ? 110 : misses < 3 ? 1 : 0;
+          activeUntil = Math.max(activeUntil, Date.now() + tail);
         }
         return;
       }
@@ -345,12 +376,18 @@ function makeSurface() {
     } finally {
       snapshot?.close();
       busy = false;
+      // All views share this thread. One that nobody touches leaves room
+      // for the others on screen.
+      rest =
+        readsBack && Date.now() - touchedAt > 200 && attached?.crowded()
+          ? 3 * (Date.now() - started)
+          : 0;
       // Offscreen Gecko reports content paints via the window actor. A
       // slower fallback catches changes with no event, including add-on UI.
       const interval = frames
         ? invalid || activeUntil > Date.now()
-          ? 16
-          : patched || Date.now() - changedAt < 300
+          ? Math.max(16, rest)
+          : patched || misses < 3 || Date.now() - hiddenAt < 3000
             ? 220
             : 500
         : invalid
@@ -360,7 +397,7 @@ function makeSurface() {
             : active === browser && !toolbox
               ? 1400
               : 240;
-      schedule(Math.max(5, last + interval - Date.now()));
+      schedule(Math.max(readsBack ? 2 : 5, last + interval - Date.now()));
     }
   }
   return {

@@ -172,6 +172,9 @@ function profileController(blocker, owners, transfers, media, spare) {
         },
         quit: () => finish(slot),
         live: () => slots.has(id),
+        crowded: () =>
+          [...slots.values()].filter((slot) => slot.receive && !slot.hidden)
+            .length > 1,
       });
       Services.scriptloader.loadSubScript(
         "chrome://browser/content/mellow-host.js",
@@ -215,6 +218,7 @@ function profileController(blocker, owners, transfers, media, spare) {
       const slot = slots.get(id);
       if (!slot) return;
       if (command.Input || command.Web) spare.touch();
+      if (typeof command.Freeze === "boolean") slot.hidden = command.Freeze;
       if (command === "Close") finish(slot);
       else {
         if (command.Pulse) notice(0);
