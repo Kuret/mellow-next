@@ -18,6 +18,7 @@ import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -472,7 +473,37 @@ class FilterInstrumentedTest {
         assertNull(tab.failure)
     }
 
-    /** Root on an emulator can end the processes that hold the extension and its rules. */
+    @Test
+    fun aSilentPortCanRecoverWithoutAReconnectFromGecko() = main {
+        val state = spaces.current
+        val rules = filters(state)
+        withContext(Dispatchers.IO) {
+            rules.saveRules(state.side.spaceId, "", "||127.0.0.1^*marker-orchard.js\$script")
+        }
+        val before = visit(state, Engine.Gecko, site.page())
+        waitFor("first page") { before.title.contains("plain.js") }
+
+        // Stand in for a silent process that also ignores disconnect.
+        var closed = false
+        val silent = object : FilterLink {
+            override fun send(message: JSONObject) = Unit
+
+            override fun close() {
+                closed = true
+            }
+        }
+        app.blocker.port.connect(silent)
+        val after = visit(state, Engine.Gecko, site.page("recovered"))
+        waitFor("silent port") { closed }
+        assertEquals(0, site.seen("recovered"))
+        waitFor("reloaded blocker") { after.title.contains("plain.js") || after.failure != null }
+        assertNull(after.failure)
+        assertEquals(1, site.seen("recovered"))
+        assertEquals(0, site.seen("marker-orchard.js"))
+        waitFor("count") { (after.filter.blocking?.blocked ?: 0) > 0 }
+    }
+
+    /** Target the extension alone. The GPU and page processes share the app's prefix. */
     @Test
     fun aKilledExtensionProcessLetsNothingThrough() = main {
         assumeTrue(withContext(Dispatchers.IO) { shell("su 0 id -u").trim() == "0" })
@@ -485,13 +516,18 @@ class FilterInstrumentedTest {
         waitFor("first page") { before.title.contains("plain.js") }
         // Pages close and open at different moments of the restart.
         for ((round, pause) in listOf(0L, 300L, 700L, 1200L).withIndex()) {
-            val found =
-                withContext(Dispatchers.IO) { shell("su 0 pgrep -f ^app[.]mellownext[.]checks:") }
-            val processes = found.lines().mapNotNull { it.toIntOrNull() }.filter { it > 1 }
-            assertTrue(processes.isNotEmpty())
-            withContext(Dispatchers.IO) { shell("su 0 kill -9 " + processes.joinToString(" ")) }
+            withContext(Dispatchers.IO) {
+                val extensions =
+                    shell("su 0 pgrep -f ^app[.]mellownext[.]checks:isolatedTab")
+                        .lines()
+                        .mapNotNull { it.toIntOrNull() }
+                        .filter { it > 1 && hasExtensionThread(it) }
+                assertEquals(1, extensions.size)
+                shell("su 0 kill -9 ${extensions.single()}")
+            }
             waitFor("lost connection") { !app.blocker.port.connected }
             delay(pause)
+            state.current?.driver?.close()
             val started = SystemClock.elapsedRealtime()
             val after = visit(state, Engine.Gecko, site.page("after-$round"))
             waitFor("page after restart $round", 60_000) {
@@ -502,6 +538,18 @@ class FilterInstrumentedTest {
             assertEquals(0, site.seen("marker-orchard.js"))
             waitFor("count") { (after.filter.blocking?.blocked ?: 0) > 0 }
         }
+    }
+
+    // Android names each isolated service with a random suffix. Gecko
+    // names its main thread for the kind of content it runs.
+    private fun hasExtensionThread(pid: Int): Boolean {
+        val tasks = shell("su 0 ls -1 /proc/$pid/task").lines().mapNotNull { it.toIntOrNull() }
+        if (tasks.isEmpty()) return false
+        val names = tasks.joinToString(" ") { "/proc/$pid/task/$it/comm" }
+        if (shell("su 0 cat $names").lineSequence().any { it == "WebExtensions" }) return true
+        // Some builds only use this thread name during startup.
+        val startup = shell("logcat -d --pid=$pid -v brief -s WebExtensions")
+        return startup.lineSequence().any { it.contains("/WebExtensions(") }
     }
 
     private fun shell(command: String) =
@@ -535,8 +583,9 @@ class FilterInstrumentedTest {
         withTimeoutOrNull(40_000) { while (!installed()) delay(200) }
         controller.promptDelegate = null
         assumeTrue(installed())
-        // The same start as in a new process.
-        Blocker(app.blocker.runtime)
+        // Reuse the runtime's blocker. A second one would receive future
+        // connections after a crash while the app still waits on the first.
+        app.blocker.start()
         withTimeoutOrNull(20_000) { while (installed()) delay(100) }
         assertFalse(installed())
     }

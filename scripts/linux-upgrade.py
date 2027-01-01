@@ -16,6 +16,7 @@ from wayland_test import (
     ROOT,
     checked,
     gecko_executable,
+    continue_upgrade,
     headless_display,
     key,
     renderer_children,
@@ -227,6 +228,7 @@ def run(root):
         time.sleep(0.8)
         left.focus()
         shot("2-new-start")
+        continue_upgrade(a)
         left.title("Marble Ridge · Mellow Next")
         key("1")
         left.pixel(PLUM)

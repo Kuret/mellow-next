@@ -81,7 +81,7 @@ pub(super) enum Mode<'a> {
     Profile {
         capture: bool,
         namespace: Option<&'a str>,
-        saved: Option<&'a Path>,
+        saved: Option<&'a Saved<'a>>,
         #[cfg(windows)]
         graphics: Option<&'a Graphics>,
     },
@@ -103,11 +103,13 @@ pub(super) fn connect(
     files: Option<&super::rules::Files>,
 ) -> Result<Connection> {
     use std::io::Write;
+    let mut command = isolated(binary, home);
     let profile = if let Mode::Profile {
         saved: Some(saved), ..
     } = mode
     {
-        saved.to_owned()
+        saved.configure(&mut command);
+        saved.path.to_owned()
     } else {
         let path = home.join("profile");
         fs::create_dir_all(&path)?;
@@ -131,7 +133,6 @@ pub(super) fn connect(
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
-    let mut command = isolated(binary, home);
     if let Some(files) = files {
         files.configure(&mut command);
     }

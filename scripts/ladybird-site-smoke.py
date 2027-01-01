@@ -13,6 +13,9 @@ from wayland_test import ROOT, checked, has_pointer, headless_display, wait_for
 
 WIDTH, HEIGHT = 1820, 960
 POINTER = ROOT / "target/debug/examples/smoke-pointer"
+# Linux WebKit refuses clicks as a follower. Lead with it when all
+# four pages must receive a mirrored click.
+WEBKIT_LEADS = ("--engines", "WebKit", "Chromium", "Gecko", "Ladybird")
 
 
 def sample(site):
@@ -53,7 +56,7 @@ def sample(site):
         <!doctype html><meta charset="utf-8"><title>Walking routes</title>
         <link rel=stylesheet href="/theme.css">
         <body style="background:#c02c2c">
-        <button id="a">Confirm</button><script>
+        <button id="a">Pick a walk</button><script>
         document.querySelector('#a').onclick = () => {
             if (location.pathname === '/selected') {
                 document.body.style.background = '#086c4e'
@@ -70,6 +73,20 @@ def matches(image, color, panes):
     return all(bytes(image.getpixel((x, 389))[:3]).hex() == color for x in panes)
 
 
+def tap(send, x, y):
+    send(f"move {x} {y} {WIDTH} {HEIGHT}")
+    send("press")
+    send("release")
+    time.sleep(0.35)
+
+
+def mirror(send):
+    # A symbol-only wtype layout can map the shortcut to Escape in
+    # nested Sway. Use the sidebar and confirm with the pointer.
+    tap(send, 115, 605)
+    tap(send, 220, 806)
+
+
 def controls(send, check):
     def background(value):
         check(lambda image: matches(image, value, [350, 765, 1150, 1590]))
@@ -77,7 +94,8 @@ def controls(send, check):
     background("0878b3")
     # Give all engines time to install the page listeners.
     time.sleep(0.6)
-    send(f"move 1610 120 {WIDTH} {HEIGHT}")
+    mirror(send)
+    send(f"move 1214 120 {WIDTH} {HEIGHT}")
     background("5544cc")
     send("press")
     send("release")
@@ -101,7 +119,8 @@ def routes(send, check):
     panes = [350, 765, 1150, 1590]
     check(lambda image: matches(image, "0878b3", panes))
     time.sleep(0.6)
-    send(f"move 1610 120 {WIDTH} {HEIGHT}")
+    mirror(send)
+    send(f"move 1214 120 {WIDTH} {HEIGHT}")
     check(lambda image: matches(image, "5544cc", panes))
     send("press")
     send("release")
@@ -127,13 +146,14 @@ def guide(send, check):
 
     buttons(52, green)
     time.sleep(0.5)
-    send(f"move 1700 340 {WIDTH} {HEIGHT}")
+    mirror(send)
+    send(f"move 1304 340 {WIDTH} {HEIGHT}")
     buttons(229, bytes.fromhex("ffffff"))
     send("press")
     send("release")
     buttons(229, green)
     check(lambda image: not any(last_stop(image, left) for left in edges))
-    send(f"move 1570 622 {WIDTH} {HEIGHT}")
+    send(f"move 1174 622 {WIDTH} {HEIGHT}")
     send("wheel 8")
     check(lambda image: all(last_stop(image, left) for left in edges))
     send("wheel -8")
@@ -141,8 +161,7 @@ def guide(send, check):
 
 
 def local_keys(root, command):
-    # A real linked click must stop before any field is focused. After
-    # separation only the selected site pane can accept ordinary keys.
+    # With Ladybird present, even in Mirror, only the leader gets typing.
     site = root / "fields"
     site.mkdir()
     (site / "index.html").write_text("""
@@ -169,12 +188,6 @@ def local_keys(root, command):
     work.mkdir()
 
     def exercise(send, check):
-        def tap(x, y):
-            send(f"move {x} {y} {WIDTH} {HEIGHT}")
-            send("press")
-            send("release")
-            time.sleep(0.35)
-
         def type_word():
             checked(ROOT / "target/debug/examples/smoke-keys", work)
             time.sleep(0.25)
@@ -189,25 +202,17 @@ def local_keys(root, command):
 
         verify("183460")
         time.sleep(0.6)
-        # Mirror clicks and typing, and confirm it.
-        checked("wtype", "-M", "ctrl", "-M", "shift", "-k", "k", "-m", "shift", "-m", "ctrl")
-        checked("wtype", "-s", "450", "-k", "Down", "-s", "60", "-k", "Return", "-s", "400")
-        tap(1602, 128)
-        # GPUI dims the panes while waiting for an explicit decision.
-        check(lambda im: matches(im, "18315b", [350, 765, 1150, 1590]))
-        type_word()
-        tap(85, 477)  # Use separately
-        verify("183460")
-        tap(1602, 128)
+        mirror(send)
+        tap(send, 1602, 128)
         type_word()
         verify("098755")
-        tap(1602, 288)
+        tap(send, 1602, 288)
         verify("87571a")
         type_word()
         verify("87571a")
         send(f"move 401 123 {WIDTH} {HEIGHT}")
         checked("wtype", "-s", "450", "-k", "Escape", "-s", "400")
-        tap(480, 256)  # Discard test data
+        tap(send, 480, 256)  # Discard test data
 
     interactive(work, exercise, command, "--site", site, edited=True)
 
@@ -295,11 +300,10 @@ def replay(root, command, site):
         if color is None:
             return path, result.stdout
         with Image.open(path) as image:
-            if not matches(image, color, panes):
-                colors = [bytes(image.getpixel((x, 389))[:3]).hex() for x in panes]
-                raise RuntimeError(
-                    f"{name} expected {color} in all panes. Saw {colors}."
-                )
+            expected = [color] * len(panes) if isinstance(color, str) else color
+            colors = [bytes(image.getpixel((x, 389))[:3]).hex() for x in panes]
+            if colors != expected:
+                raise RuntimeError(f"{name} expected {expected}. Saw {colors}.")
 
     # Each engine supplies the constant locally. A wide panel and a
     # shifted field force an element lookup before the first insertion.
@@ -321,23 +325,27 @@ def replay(root, command, site):
             document.getElementById("query").style.left = "210px";
             document.getElementById("busy").value = "Local draft";
           }
-          let count = 0, wrong = false;
+          let count = 0, wrong = false, sample = false;
           for (const kind of ["click", "focusin", "beforeinput", "input"]) {
             document.addEventListener(kind, e => {
               const expected = count%2 ? "input" : "beforeinput";
-              const field = count<2 ? "query" : "note";
+              if (!count && e.target.id === "busy") sample = true;
+              const field = sample ? "busy" : count<2 ? "query" : "note";
               if (kind !== expected || e.target.id !== field ||
                   e.inputType !== "insertText" || e.data !== "Café 42" ||
                   e.target.value !== (count%2 ? "Café 42" : "")) wrong = true;
               count++;
               document.documentElement.style.background =
-                wrong ? "#aa3626" : count === 4 ? "#087954" : "#834590";
+                wrong || count > (sample ? 2 : 4) ? "#aa3626" :
+                  count === (sample ? 2 : 4) ? "#087954" : "#834590";
             });
           }
         </script>
     """)
     run("insert sample", fields, ["sample 80 80", "lead Gecko", "sample 80 190"], "087954")
-    run("saved draft", fields, ["sample 80 290"], "27404e", stopped="step 1 in Gecko")
+    # The pause overlay dims all panes. Only Gecko should keep its draft.
+    skipped_gecko = ["097050", "27404e", "097050", "097050"]
+    run("saved draft", fields, ["sample 80 290"], skipped_gecko, stopped="step 1 in Gecko")
 
     # Synthetic responses must work as same-origin requests. No page or
     # renderer can read the entire manifest through the static server.
@@ -432,7 +440,7 @@ def replay(root, command, site):
     """)
     path, _ = run(
         "responsive", responsive,
-        ["viewport 371 712", "viewport 1280 800", "click 1130 700", "wait 250"], None,
+        ["viewport 371 712", "viewport 1280 800", "click 1130 700", "wait 250"], None, *WEBKIT_LEADS,
     )
     with Image.open(path) as image:
         for x in (625, 1418):
@@ -451,19 +459,11 @@ def replay(root, command, site):
     run(
         "history",
         site,
-        [
-            press,
-            "lead Gecko",
-            press,
-            "wait 200",
-            "lead Chromium",
-            press,
-            "lead WebKit",
-            press,
-        ],
+        [press, press, "wait 200", press, press],
         "086c4e",
+        *WEBKIT_LEADS,
     )
-    run("app", site, ["zoom 125", press], "826612", "--spa")
+    run("app", site, ["zoom 125", press], "826612", "--spa", *WEBKIT_LEADS)
     actions = root / "actions"
     actions.mkdir()
     (actions / "index.html").write_text("""
@@ -479,22 +479,31 @@ def replay(root, command, site):
           const canvas = document.querySelector('#canvas')
           canvas.onmousedown = e => { if (e.clientX < 140) state++ }
           canvas.onmousemove = e => { if (state === 1 && e.buttons === 1 && e.clientX > 160) state++ }
-          canvas.onmouseup = () => { if (state === 2) state++ }
+          canvas.onmouseup = () => {
+            document.body.style.background = ++state === 3 ? '#087954' : '#f50000'
+          }
           document.onkeydown = e => {
             document.body.style.background = state === 3 && e.key === 'ArrowRight' ? '#127f49' : '#f50000'
           }
-          document.querySelector('input').onfocus = () => document.body.style.background = '#f50000'
+          document.querySelector('input').onfocus = () => {
+            state = 3
+            document.body.style.background = '#087954'
+          }
         </script>
     """)
-    run("drag", actions, ["drag 90 100 180 130", "key Right"], "127f49")
-    # The waiting overlay dims the unchanged background. A stray click
-    # or key would turn it red before the capture.
+    # WebKit leads the gesture. With Ladybird present only the leader
+    # receives the arrow key. An unhandled gesture leaves the page blue.
+    keyed = ["087954", "087954", "127f49", "087954"]
+    run("drag", actions, ["drag 90 100 180 130", "key Right"], keyed, *WEBKIT_LEADS)
+    run("field", actions, ["wait 50", "click 125 275", "key Right"], keyed, *WEBKIT_LEADS)
+    # A WebKit follower must reject the click. The leader must never
+    # receive the action after the refusal.
     run(
-        "field",
+        "WebKit follower",
         actions,
-        ["wait 50", "click 125 275", "key Right"],
-        "27404e",
-        stopped="step 2 in Ladybird",
+        ["click 125 275", "key Right"],
+        ["097050", "097050", "27404e", "097050"],
+        stopped="step 1 in WebKit",
     )
     run(
         "outside",
@@ -507,12 +516,15 @@ def replay(root, command, site):
     with (actions / "index.html").open("a") as page:
         page.write("""
           <script>
-            canvas.id = navigator.userAgent.includes("Firefox") ? "first" : "second"
-            canvas.style.cssText="position:absolute;inset:50px 50px auto;height:140px"
-            canvas.onmousedown = () => document.body.style.background = '#f50000'
+            canvas.setAttribute("role", "button")
+            canvas.textContent = navigator.userAgent.includes("Firefox") ? "Lake" : "Hill"
+            canvas.onmouseup = () => document.body.style.background = '#087954'
           </script>
         """)
-    run("mismatch", actions, [press, "key Right"], "27404e", stopped="step 1 in Gecko")
+    run(
+        "mismatch", actions, [press, "key Right"], skipped_gecko,
+        *WEBKIT_LEADS, stopped="step 1 in Gecko",
+    )
 
     # All four helpers must understand the same checkbox state, even in a
     # fresh copy of the kit. Differ only in checkedness, never in the label.
@@ -530,10 +542,18 @@ def replay(root, command, site):
             canvas.replaceWith(box)
           </script>
         """)
-    run("matching toggles", actions, [press], "127f49")
+    run("matching toggles", actions, [press], "127f49", *WEBKIT_LEADS)
     with (actions / "index.html").open("a") as page:
         page.write("""<script>box.checked = !navigator.userAgent.includes("Firefox")</script>""")
-    run("different toggles", actions, [press, "key Right"], "27404e", stopped="step 1 in Gecko")
+    # Gecko already shows the intended state. It should receive no
+    # pointer event, while the other panes change once.
+    run(
+        "different toggles",
+        actions,
+        [press],
+        ["127f49", "294452", "127f49", "127f49"],
+        *WEBKIT_LEADS,
+    )
 
 
 def main():
@@ -555,7 +575,7 @@ def main():
                 guide,
                 args.native_guide.resolve(),
                 "--compare-guide",
-                "Ladybird,Chromium,Gecko,WebKit",
+                "WebKit,Chromium,Gecko,Ladybird",
                 "100",
             )
         print("The guide switched walks and scrolled both ways in all four panes.")
@@ -587,15 +607,17 @@ def main():
         capture(root, site, command, 100, "0878b3")
         capture(root, site, command, 125, "4b3573")
         replay(root, command, site)
-        interactive(root, controls, command, "--site", site)
+        interactive(root, controls, command, "--site", site, *WEBKIT_LEADS)
         local_keys(root, command)
         route_test = root / "router"
         route_test.mkdir()
-        interactive(route_test, routes, command, "--site", site, "--spa")
+        interactive(route_test, routes, command, "--site", site, "--spa", *WEBKIT_LEADS)
         if args.kit:
             trial = root / "guide"
             trial.mkdir()
-            interactive(trial, guide, command, "--site", args.kit.resolve() / "example")
+            interactive(
+                trial, guide, command, "--site", args.kit.resolve() / "example", *WEBKIT_LEADS
+            )
             print("The guide switched walks and scrolled both ways in all four panes.")
         print(
             "Gecko and Ladybird saved a comparison. All four engines followed links and app routes."

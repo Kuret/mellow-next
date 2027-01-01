@@ -168,17 +168,26 @@ def check_window(env, browser, helper):
 def check_blocking(env, browser, log):
     # The pipe tests start their own helper. Only they need the explicit
     # runtime path. The host tests still exercise relative package lookup.
-    result = subprocess.run(
-        [
-            "cargo", "test", "--locked", "-p", "mellow-ladybird-browser", *log,
-            "--test", "blocking", "--", "--ignored", "--nocapture", "--test-threads=1",
-        ],
-        cwd=ROOT, env=dict(env, MELLOW_LADYBIRD_RUNTIME=str(browser)), stdout=subprocess.PIPE,
-    )
-    sys.stdout.buffer.write(result.stdout)
+    # On a failing test a browser child can outlive Cargo with inherited
+    # handles. Read regular files at Cargo exit instead of awaiting pipe EOF.
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        result = subprocess.run(
+            [
+                "cargo", "test", "--locked", "-p", "mellow-ladybird-browser", *log,
+                "--test", "blocking", "--", "--ignored", "--nocapture", "--test-threads=1",
+            ],
+            cwd=ROOT, env=dict(env, MELLOW_LADYBIRD_RUNTIME=str(browser)),
+            stdout=output, stderr=errors,
+        )
+        output.seek(0)
+        report = output.read()
+        sys.stdout.buffer.write(report)
+        sys.stdout.buffer.flush()
+        errors.seek(0)
+        shutil.copyfileobj(errors, sys.stderr.buffer)
     result.check_returncode()
     # The renderer signal and memory checks require Linux /proc.
-    passed = re.search(rb"^test result: ok\. (\d+) passed;", result.stdout, re.MULTILINE)
+    passed = re.search(rb"^test result: ok\. (\d+) passed;", report, re.MULTILINE)
     if not passed or int(passed[1]) < 13:
         raise RuntimeError("Expected at least 13 Ladybird blocking tests to pass.")
 

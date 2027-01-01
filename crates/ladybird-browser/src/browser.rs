@@ -89,6 +89,9 @@ impl GetChain {
     }
 }
 
+/// What Ladybird shows in place of a page that it could not load.
+const ERROR_PAGE: &str = "about:error";
+
 #[derive(Default)]
 struct Navigation {
     pending: Option<String>,
@@ -108,6 +111,10 @@ struct Navigation {
     allowed: Option<String>,
     going: Option<String>,
     at: Option<String>,
+    /// Ladybird's error page for a stop has yet to take the old page's place.
+    owed: bool,
+    /// The host asked for another page before that error page came.
+    late: bool,
     request: Option<String>,
     stops: u64,
     stopped: String,
@@ -148,6 +155,8 @@ impl Navigation {
                     .to_owned();
                 self.refused = true;
                 self.request = None;
+                self.owed = true;
+                self.late = false;
             }
             "browsingContext.navigationCommitted" => {
                 let share = id.is_some()
@@ -163,9 +172,17 @@ impl Navigation {
                 self.committed = self.stamp;
                 self.failed = !web_url(url);
                 self.at = rules::host(url);
-                self.going = None;
-                if self.allowed != self.at {
-                    self.allowed = None;
+                // The error page of an earlier stop can come after the owner
+                // asked for the page. It says nothing about that visit.
+                let late = std::mem::take(&mut self.late)
+                    && url == ERROR_PAGE
+                    && id != self.pending.as_deref();
+                self.owed = false;
+                if !late {
+                    self.going = None;
+                    if self.allowed != self.at {
+                        self.allowed = None;
+                    }
                 }
                 self.refused &= self.failed;
             }
@@ -192,6 +209,13 @@ impl Navigation {
             }
             _ => {}
         }
+    }
+
+    /// The host asks for a page, and the owner may have confirmed it.
+    fn visit(&mut self, url: &str, allow: bool) {
+        self.going = rules::host(url);
+        self.allowed = self.going.clone().filter(|_| allow);
+        self.late = self.owed;
     }
 
     fn state(&mut self, ui: &Value) -> Result<State> {
@@ -680,8 +704,7 @@ impl Browser {
     /// first page has its way before this returns.
     pub fn visit(&mut self, id: &str, url: &str, allow: bool) -> Result<()> {
         let window = self.windows.get_mut(id).context("closed view")?;
-        window.going = rules::host(url);
-        window.allowed = window.going.clone().filter(|_| allow);
+        window.visit(url, allow);
         self.combine()
     }
 
@@ -1058,6 +1081,83 @@ mod tests {
         other["request"]["request"] = json!("two");
         assert!(first().response(&other).is_none());
         assert!(next(GetChain::default().response(&hop(0, "GET", 200)).unwrap()).is_none());
+    }
+
+    fn stop(nav: &mut Navigation, id: &str, url: &str) {
+        nav.event(
+            "browsingContext.navigationStarted",
+            &json!({"navigation":id, "url":url}),
+        );
+        nav.event(
+            "network.fetchError",
+            &json!({"navigation":id, "errorText":"Request was blocked", "request":{"url":url}}),
+        );
+        nav.event(
+            "browsingContext.navigationFailed",
+            &json!({"navigation":id, "url":url}),
+        );
+    }
+
+    fn commit(nav: &mut Navigation, id: &str, url: &str) {
+        nav.event(
+            "browsingContext.navigationCommitted",
+            &json!({"navigation":id, "url":url}),
+        );
+    }
+
+    #[test]
+    fn a_late_error_page_does_not_use_up_the_one_visit_the_owner_confirmed() {
+        let evil = "http://evil.localhost:8000/";
+        let host = Some("evil.localhost".to_owned());
+        let mut nav = Navigation::default();
+        stop(&mut nav, "first", evil);
+        // The owner opens the page before Ladybird shows its error page.
+        nav.visit(evil, true);
+        commit(&mut nav, "error", ERROR_PAGE);
+        assert_eq!((&nav.allowed, &nav.going, &nav.at), (&host, &host, &None));
+        nav.event(
+            "browsingContext.navigationStarted",
+            &json!({"navigation":"second", "url":evil}),
+        );
+        commit(&mut nav, "second", evil);
+        assert_eq!((&nav.allowed, &nav.at), (&host, &host));
+        // Once only, and only there.
+        commit(&mut nav, "third", "http://news.localhost:8000/");
+        assert_eq!(nav.allowed, None);
+    }
+
+    #[test]
+    fn an_error_page_for_the_confirmed_visit_itself_ends_it() {
+        let evil = "http://evil.localhost:8000/";
+        // In time: the error page is there before the owner opens the page.
+        let mut nav = Navigation::default();
+        stop(&mut nav, "first", evil);
+        commit(&mut nav, "error", ERROR_PAGE);
+        nav.visit(evil, true);
+        stop(&mut nav, "second", evil);
+        commit(&mut nav, "error2", ERROR_PAGE);
+        assert_eq!((&nav.allowed, &nav.going), (&None, &None));
+        // Late, but the confirmed visit is stopped as well. Only the first
+        // error page is excused, whether it still comes or not.
+        for both in [false, true] {
+            let mut nav = Navigation::default();
+            stop(&mut nav, "first", evil);
+            nav.visit(evil, true);
+            if both {
+                commit(&mut nav, "error", ERROR_PAGE);
+            }
+            stop(&mut nav, "second", evil);
+            commit(&mut nav, "error2", ERROR_PAGE);
+            assert_eq!((&nav.allowed, &nav.going), (&None, &None), "{both}");
+        }
+        // Any other page that comes first ends it too.
+        let mut nav = Navigation::default();
+        stop(&mut nav, "first", evil);
+        nav.visit(evil, true);
+        commit(&mut nav, "other", "http://news.localhost:8000/");
+        assert_eq!(nav.allowed, None);
+        commit(&mut nav, "error", ERROR_PAGE);
+        assert_eq!((&nav.allowed, &nav.going), (&None, &None));
     }
 
     #[test]

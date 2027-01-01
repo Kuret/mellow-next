@@ -6040,10 +6040,19 @@ def exercise_downloads(root, mixed, *, webkit=False):
         left.pixel(GECKO if mixed else BLUE)
         left.title("Trail map · Mellow Next")
 
+        def download_card():
+            # A request can reach the server well before WebKit offers the
+            # file. Look for its name in the otherwise empty sidebar footer.
+            rect = left.get()["rect"]
+            region = f"{rect['x'] + 42},{rect['height'] - 96} 140x22"
+            ppm = checked("grim", "-g", region, "-t", "ppm", "-")
+            red = ppm[-140 * 22 * 3 :: 3]
+            return max(red) - min(red) > 64
+
         def offer(count):
             checked("wtype", "-s", "350", "-k", "Return")
             wait("attachment request", lambda: requests["/report"] == count)
-            time.sleep(0.55)
+            wait("download offer", download_card)
             assert requests["session"] == count, requests
             assert not list(other.iterdir())
             assert list(files.iterdir()) == [existing]
@@ -6066,7 +6075,7 @@ def exercise_downloads(root, mixed, *, webkit=False):
             "-k",
             "Return",
         )
-        time.sleep(0.45)
+        wait("download cancelled", lambda: not download_card())
         assert list(files.iterdir()) == [existing]
         print("No files written before confirmation or after cancellation.")
 
@@ -6113,7 +6122,7 @@ def exercise_downloads(root, mixed, *, webkit=False):
         # wait for a paint from a document that will never have one.
         key("t", value=base + "/report")
         wait("direct attachment", lambda: requests["session"] == 3)
-        time.sleep(0.55)
+        wait("direct download offer", download_card)
         assert set(files.iterdir()) == {existing, saved}
         key("j")
         checked("wtype", "-s", "180", "-k", "Return")
@@ -8118,11 +8127,12 @@ def exercise_zen_pins(root):
 
 
 def exercise_zen_pair(root, mixed):
-    trial = root / "pin-choices"
+    # Each display needs room for Chromium's socket under the job's TMPDIR.
+    trial = root / "p"
     trial.mkdir(mode=0o700)
     exercise_zen_pins(trial)
-    for run in (exercise_zen, exercise_zen_private):
-        trial = root / run.__name__
+    for index, run in enumerate((exercise_zen, exercise_zen_private)):
+        trial = root / str(index)
         trial.mkdir(mode=0o700)
         run(trial, mixed, separate=True)
 

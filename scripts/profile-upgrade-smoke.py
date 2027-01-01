@@ -20,6 +20,7 @@ from pathlib import Path
 from wayland_test import (
     BIN,
     ROOT,
+    continue_upgrade,
     headless_display,
     key,
     renderer_children,
@@ -63,7 +64,7 @@ def run(root, earlier):
         # With the private display, but without a helper from this shell.
         env = {k: v for k, v in os.environ.items() if not k.startswith("MELLOW_")}
 
-        def visit(package, home, page, color, *flags):
+        def visit(package, home, page, color, *flags, notice=False):
             """Open one page. Return the Chromium folders that the browser ran."""
             nonlocal count
             count += 1
@@ -73,6 +74,8 @@ def run(root, earlier):
             window = lab["Window"](browser)
             window.focus()
             time.sleep(0.35)
+            if notice:
+                continue_upgrade(home)
             key("t", value=base + page)
             window.pixel(lab[color])
             ran = {
@@ -88,8 +91,9 @@ def run(root, earlier):
             """Two starts of the new package on a folder of the earlier one."""
             folders, _ = stores(home)
             before = extension_data(home)
-            for _ in range(2):
-                assert visit(BIN, home, READ, color) == {"cef"}
+            notice = bool(before) or any(p.endswith("/chromium-ubo") for p in folders)
+            assert visit(BIN, home, READ, color, notice=notice) == {"cef"}
+            assert visit(BIN, home, READ, color) == {"cef"}
             after, choice = stores(home)
             # A Space can get the other folder. None is renamed or removed.
             assert set(folders) <= set(after), (folders, after)

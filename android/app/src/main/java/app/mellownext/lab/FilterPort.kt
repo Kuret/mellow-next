@@ -16,6 +16,8 @@ internal const val RULES_CHUNK = 192 * 1024
 
 internal const val BLOCKER_PROTOCOL = 1
 
+internal enum class PortRecovery { Wake, Reload }
+
 /** GeckoView's native port in the app, a recording in the tests. */
 internal interface FilterLink {
     fun send(message: JSONObject)
@@ -83,6 +85,7 @@ internal class FilterPort(
     private var transfer: Job? = null
     private val revision = MutableStateFlow(0L)
     private var active = clock()
+    private var reloads = 0L
 
     /** Changes whenever `gate` or `applied` can have another answer. */
     val changes: StateFlow<Long>
@@ -100,9 +103,10 @@ internal class FilterPort(
         session: String,
         context: String,
         newest: Boolean,
-        wake: () -> Unit,
+        recover: (PortRecovery) -> Unit,
     ): Boolean = withTimeoutOrNull(45_000) {
         val start = clock()
+        val initialReloads = reloads
         var woken = false
         while (sessions[session]?.context == context && context in policies) {
             val seen = revision.value
@@ -115,14 +119,22 @@ internal class FilterPort(
             val port = connection
             if (port == null && !woken && quiet >= 3_000) {
                 woken = true
-                wake()
+                recover(PortRecovery.Wake)
                 continue
             }
             if (quiet >= 8_000) {
-                if (port == null) return@withTimeoutOrNull false
-                disconnect(port)
-                port.close()
-                woken = false
+                if (port == null) {
+                    // Gecko may restart its process without starting the background script.
+                    // Give one reload to all pages already waiting for that connection.
+                    if (reloads != initialReloads) return@withTimeoutOrNull false
+                    reloads++
+                    active = clock()
+                    recover(PortRecovery.Reload)
+                } else {
+                    disconnect(port)
+                    port.close()
+                    woken = false
+                }
                 continue
             }
             val until = if (port == null && !woken) 3_000 else 8_000

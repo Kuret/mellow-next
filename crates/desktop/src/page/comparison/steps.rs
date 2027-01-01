@@ -1,6 +1,6 @@
 //! Local, headless input for the disposable site comparison. Every action
 //! goes through the same cross-engine hit tests as manual linked input.
-use super::{Adapters, Comparison, Key, PageSize, Reason, Rect};
+use super::{Adapters, Comparison, Key, Link, PageSize, Reason, Rect, Stopped};
 use crate::layout::Pos;
 use anyhow::{Context, Result, ensure};
 use gpui::{point, px};
@@ -129,6 +129,15 @@ impl Step {
     }
 }
 
+// A manual comparison can continue in the remaining panes. A script
+// cannot safely send its next action after one pane missed the last one.
+fn left_out(links: impl Iterator<Item = Link>) -> Option<Stopped> {
+    links.enumerate().find_map(|(pane, link)| match link {
+        Link::LeftOut(reason) => Some(Stopped { pane, reason }),
+        Link::Linked | Link::Waiting | Link::Diverged(_) => None,
+    })
+}
+
 pub struct SiteSteps {
     steps: Vec<Step>,
     sent: usize,
@@ -194,6 +203,19 @@ impl SiteSteps {
         if !scene.site_input {
             return "failed".into();
         }
+        if scene.linked()
+            && let Some(stop) = left_out((0..scene.panes.len()).map(|i| scene.replay.link(i)))
+        {
+            scene.pause(stop.pane, stop.reason);
+        }
+        if let Some(stop) = scene.stopped() {
+            return format!(
+                "stopped {} {} {:?}",
+                self.sent.max(1),
+                scene.panes[stop.pane].engine,
+                stop.reason
+            );
+        }
         // Report only the local engine names and counts. Keep page text,
         // addresses and untrusted engine version strings out of the protocol.
         if self.sent == self.steps.len()
@@ -212,14 +234,6 @@ impl SiteSteps {
                 }
             }
             return line;
-        }
-        if let Some(stop) = scene.stopped() {
-            return format!(
-                "stopped {} {} {:?}",
-                self.sent.max(1),
-                scene.panes[stop.pane].engine,
-                stop.reason
-            );
         }
         let now = Instant::now();
         // Wait for hit tests, navigation, scroll corrections and fresh
@@ -262,6 +276,28 @@ impl SiteSteps {
 mod tests {
     use super::*;
     use crate::layout::rect;
+
+    #[test]
+    fn a_script_stops_at_the_first_excluded_pane_with_its_own_reason() {
+        for reason in [Reason::Sensitive, Reason::Control, Reason::Drag] {
+            let links = [
+                Link::Linked,
+                Link::Waiting,
+                Link::LeftOut(reason),
+                Link::LeftOut(Reason::Page),
+            ];
+            assert_eq!(
+                left_out(links.into_iter()),
+                Some(Stopped { pane: 2, reason })
+            );
+        }
+    }
+
+    #[test]
+    fn a_pending_match_or_a_missed_cookie_choice_does_not_stop_a_script() {
+        let links = [Link::Waiting, Link::Diverged(Reason::Control), Link::Linked];
+        assert_eq!(left_out(links.into_iter()), None);
+    }
 
     #[test]
     fn use_centres_in_the_leaders_viewport_even_at_fractional_zoom() {

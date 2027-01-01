@@ -183,20 +183,25 @@ class FilterPortTest {
         exercise(clock = { now }) { port, extension ->
             port.rules("space", rules)
             port.bind("one", "space", NoSink)
-            var wakes = 0
+            val attempts = mutableListOf<PortRecovery>()
             now = 60_000
             val waiting = async(Dispatchers.Unconfined) {
-                port.awaitReady("one", "space", false) { wakes++ }
+                port.awaitReady("one", "space", false) { attempts += it }
             }
-            assertEquals(0, wakes)
+            assertTrue(attempts.isEmpty())
             now += 3_000
             port.bind("two", "space", NoSink)
-            assertEquals(1, wakes)
+            assertEquals(listOf(PortRecovery.Wake), attempts)
             assertFalse(waiting.isCompleted)
             now += 5_000
             port.unbind("two")
+            assertFalse(waiting.isCompleted)
+            val expected = listOf(PortRecovery.Wake, PortRecovery.Reload)
+            assertEquals(expected, attempts)
+            now += 8_000
+            port.bind("two", "space", NoSink)
             assertFalse(waiting.await())
-            assertEquals(1, wakes)
+            assertEquals(expected, attempts)
             assertEquals(GeckoProtection.Checking, port.gate("one"))
 
             val retry = async(Dispatchers.Unconfined) {
@@ -206,6 +211,39 @@ class FilterPortTest {
             extension.ready("space")
             extension.bound("one", "space")
             assertTrue(retry.await())
+        }
+    }
+
+    @Test
+    fun twoPagesShareOneReloadAndWaitForTheirOwnBindings() {
+        var now = 0L
+        exercise(clock = { now }) { port, extension ->
+            port.rules("space", rules)
+            var reloads = 0
+            fun wait(session: String): Deferred<Boolean> {
+                port.bind(session, "space", NoSink)
+                return async(Dispatchers.Unconfined) {
+                    port.awaitReady(session, "space", false) {
+                        if (it == PortRecovery.Reload) reloads++
+                    }
+                }
+            }
+            val one = wait("one")
+            val two = wait("two")
+            now += 8_000
+            port.bind("three", "space", NoSink)
+            assertEquals(1, reloads)
+            port.unbind("three")
+            extension.start()
+            assertEquals(listOf("rules", "tab", "tab"), extension.types())
+            extension.bound("one", "space")
+            assertFalse(one.isCompleted)
+            extension.ready("space")
+            assertTrue(one.await())
+            assertFalse(two.isCompleted)
+            extension.bound("two", "space")
+            assertTrue(two.await())
+            assertEquals(1, reloads)
         }
     }
 

@@ -9,6 +9,7 @@ import org.json.JSONObject
 import org.mozilla.geckoview.*
 
 private const val BLOCKER = "blocker@mellownext.app"
+private const val BLOCKER_ASSETS = "resource://android/assets/blocker/"
 private const val BLOCKER_PORT = "mellow_blocker"
 
 private suspend fun <T> GeckoResult<T>.await(): T? = suspendCancellableCoroutine { done ->
@@ -56,8 +57,7 @@ internal class Blocker(
             }
 
             override suspend fun start() {
-                val extension =
-                    controller.ensureBuiltIn("resource://android/assets/blocker/", BLOCKER).await()
+                val extension = controller.ensureBuiltIn(BLOCKER_ASSETS, BLOCKER).await()
                 // Gecko holds messages of the extension until somebody listens.
                 checkNotNull(extension).setMessageDelegate(Messages(), BLOCKER_PORT)
             }
@@ -68,7 +68,7 @@ internal class Blocker(
         start()
     }
 
-    private fun start() {
+    internal fun start() {
         phase.value = GeckoProtection.Checking
         scope.launch {
             val started =
@@ -80,6 +80,18 @@ internal class Blocker(
                     false
                 }
             phase.value = if (started) GeckoProtection.Ready else GeckoProtection.Unavailable
+        }
+    }
+
+    private fun recover(action: PortRecovery) {
+        when (action) {
+            PortRecovery.Wake -> controller.enableExtensionProcessSpawning()
+            // ensureBuiltIn would keep a stalled copy of the same version.
+            PortRecovery.Reload ->
+                controller.installBuiltIn(BLOCKER_ASSETS).accept(
+                    { it?.setMessageDelegate(Messages(), BLOCKER_PORT) },
+                    { /* Without a new connection the page stays blocked. */ },
+                )
         }
     }
 
@@ -187,9 +199,7 @@ internal class Blocker(
             repeat(3) {
                 if (!supply()) return false
                 val context = checkNotNull(bound)
-                val ready = port.awaitReady(session, context, newest) {
-                    controller.enableExtensionProcessSpawning()
-                }
+                val ready = port.awaitReady(session, context, newest, ::recover)
                 if (closed) return false
                 if (ready) return true
                 val bad = port.damaged(context) ?: return false
