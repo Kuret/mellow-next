@@ -282,6 +282,11 @@ impl Group {
         self.pump()
     }
 
+    /// One part of a gesture, in fractions of the page.
+    pub fn step(&mut self, x: f64, y: f64, action: Action) -> Result<()> {
+        self.send(x, y, action)
+    }
+
     /// A click as a hand makes it, in page pixels.
     pub fn click(&mut self, x: f64, y: f64) -> Result<()> {
         self.ready()?;
