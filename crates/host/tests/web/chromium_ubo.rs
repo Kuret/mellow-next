@@ -93,12 +93,11 @@ fn saved_filter_after_update() -> Result<()> {
 #[test]
 #[ignore = "requires a separate CEF build with uBlock Origin"]
 fn modified_extension_cannot_load_a_tab() -> Result<()> {
+    use std::fs;
     #[cfg(not(target_os = "macos"))]
     use std::path::Path;
-    use std::{
-        fs,
-        process::{Command, Stdio},
-    };
+    #[cfg(target_os = "macos")]
+    use std::process::Command;
 
     #[cfg(not(target_os = "macos"))]
     fn copy_tree(from: &Path, to: &Path) -> Result<()> {
@@ -116,6 +115,7 @@ fn modified_extension_cannot_load_a_tab() -> Result<()> {
     }
 
     let binary = fs::canonicalize(env::var("MELLOW_CEF_UBO")?)?;
+    #[cfg(not(target_os = "macos"))]
     let runtime = binary.parent().unwrap();
     let scratch = tempfile::tempdir()?;
     // The helper finds its files through this path, so it has no links.
@@ -158,42 +158,11 @@ fn modified_extension_cannot_load_a_tab() -> Result<()> {
     bytes[0] ^= 1;
     fs::write(script, bytes)?;
 
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    listener.set_nonblocking(true)?;
-    let mut child = Command::new(helper)
-        .env_clear()
-        .env("LD_LIBRARY_PATH", runtime)
-        .env("MELLOW_HOST_HOME", scratch.path())
-        .env(
-            "MELLOW_MODE",
-            format!("{}-ubo", mellow_surface::WEB_PROTOCOL),
-        )
-        .env("MELLOW_PROFILE", "1")
-        .env("HOME", scratch.path())
-        .args([
-            "--ozone-platform=headless",
-            "--disable-gpu",
-            "--no-first-run",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let request = mellow_surface::ProfileCommand::Open {
-        id: std::num::NonZeroU32::new(1).unwrap(),
-        url: format!("http://{}/protection", listener.local_addr()?),
-        size: Size::new(720, 460),
-        shield: false,
-        linked: false,
-    };
-    let _ = request.write(&mut child.stdin.take().unwrap());
-    let result = child.wait_with_output()?;
-    ensure!(!result.status.success());
-    ensure!(String::from_utf8_lossy(&result.stderr).contains("uBlock Origin"));
-    ensure!(result.stdout.is_empty());
-    assert_eq!(
-        listener.accept().unwrap_err().kind(),
-        std::io::ErrorKind::WouldBlock
+    // Every refusal names uBlock Origin. Only this one is about its files.
+    let reason = refusal(helper.to_str().unwrap(), "-ubo", &[("MELLOW_PROFILE", "1")])?;
+    ensure!(
+        reason.contains("Expected the official uBlock Origin"),
+        "{reason}"
     );
     Ok(())
 }
@@ -429,6 +398,12 @@ fn a_saved_profile_never_opens_without_the_extension() -> Result<()> {
     let lease = store.claim(mellow_sites::Engine::Chromium)?;
     assert!(lease.path().read_dir()?.next().is_none());
     assert!(!lease.path().with_file_name("chromium.choice").exists());
+    let vars = [
+        ("MELLOW_PROFILE", "1"),
+        ("MELLOW_SITES", lease.path().to_str().unwrap()),
+    ];
+    let reason = refusal(&env::var("MELLOW_CEF_UBO")?, "", &vars)?;
+    ensure!(reason.contains("Start the Chromium helper"), "{reason}");
     Ok(())
 }
 
@@ -503,36 +478,16 @@ fn a_linked_pane_shares_the_extension_profile_of_its_space() -> Result<()> {
 fn a_helper_of_its_own_refuses_the_profile_that_tabs_use() -> Result<()> {
     // Linked panes join the process that already owns a profile. A second
     // writer would corrupt it, so the standalone mode still takes none.
-    use std::process::Command;
-    let helper = std::fs::canonicalize(env::var("MELLOW_CEF_UBO")?)?;
-    let home = tempfile::tempdir()?;
     let saved = tempfile::tempdir()?;
     let path = saved.path().to_str().unwrap();
-    for (name, value) in [
+    for var in [
         ("MELLOW_SITES", path),
         ("MELLOW_PROFILE", "1"),
         ("MELLOW_INSPECTABLE", "1"),
         ("MELLOW_PROBE", "1"),
     ] {
-        let out = Command::new(&helper)
-            .env_clear()
-            .env("LD_LIBRARY_PATH", helper.parent().unwrap())
-            .env("HOME", home.path())
-            .env("MELLOW_HOST_HOME", home.path())
-            .env(
-                "MELLOW_MODE",
-                format!("{}-ubo-compare", mellow_surface::WEB_PROTOCOL),
-            )
-            .env(name, value)
-            .args([
-                "--ozone-platform=headless",
-                "--disable-gpu",
-                "--no-first-run",
-            ])
-            .output()?;
-        assert!(!out.status.success());
-        assert!(out.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&out.stderr).contains("Start the Chromium helper"));
+        let reason = refusal(&env::var("MELLOW_CEF_UBO")?, "-ubo-compare", &[var])?;
+        ensure!(reason.contains("Start the Chromium helper"), "{reason}");
         assert!(saved.path().read_dir()?.next().is_none());
     }
     Ok(())

@@ -33,5 +33,17 @@ fn unavailable_extension_stops_both_launch_paths() -> Result<()> {
             std::io::ErrorKind::WouldBlock
         );
     }
+    // Not just any crash. The extension is complete, so the helper got as far
+    // as the framework.
+    for (mode, vars) in [
+        ("-ubo", &[("MELLOW_PROFILE", "1")][..]),
+        ("-ubo-compare", &[]),
+    ] {
+        let reason = refusal(&binary, mode, vars)?;
+        ensure!(
+            reason.contains("Use the patched CEF build with uBlock Origin support"),
+            "{reason}"
+        );
+    }
     Ok(())
 }

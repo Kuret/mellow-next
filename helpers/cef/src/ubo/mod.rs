@@ -92,7 +92,7 @@ fn package_folder(exe: &Path) -> Result<PathBuf> {
         // Chromium resolves links in the folder, but not in its own path.
         ensure!(
             exe.canonicalize()? == exe,
-            "Start the Chromium helper from Mellow Next."
+            "Start the Chromium helper from a path without links."
         );
         let contents = exe.ancestors().nth(2).context("Expected an app bundle.")?;
         return Ok(contents.join("Resources/mellow-ublock"));
