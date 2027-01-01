@@ -1,3 +1,4 @@
+mod map;
 mod outline;
 mod scroll;
 use super::*;
@@ -466,7 +467,7 @@ impl Browser {
             );
         self.movable(tile, row, true, cx)
     }
-    fn list_row(&self, row: &Row, cx: &mut Cx) -> Stateful<Div> {
+    fn list_row(&self, row: &Row, mini: Option<f32>, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
         let marked = self.selection.contains(&row.id);
         let selected = self.active == row.id || marked;
@@ -483,6 +484,8 @@ impl Browser {
             row.title.clone()
         };
         let nested = row.depth.min(6) as f32;
+        let compact = mini.is_some();
+        let tiny = mini.is_some_and(|w| w < 54.);
         let mut elem = hbox()
             .id(id.clone())
             .group(group.clone())
@@ -500,9 +503,11 @@ impl Browser {
             .h(px(34.))
             .flex_none()
             .w_full()
-            .pl(px(9. + nested * 14.))
-            .pr(px(6.))
-            .gap(px(9.))
+            .pl(px(if compact { 6. } else { 9. + nested * 14. }))
+            .pr(px(if compact { 4. } else { 6. }))
+            .gap(px(if compact { 5. } else { 9. }))
+            .when(compact, |el| el.overflow_hidden().text_size(px(12.)))
+            .when(tiny, |el| el.px_0().justify_center())
             .rounded(px(8.))
             .border_1()
             .border_color(transparent_black())
@@ -556,9 +561,10 @@ impl Browser {
                 .when(self.menu.is_none() && self.editing.is_none(), |el| {
                     el.tooltip(hint(format!("{}\n{}", label, row.host)))
                 })
-                .child(self.icon_for(&row.id, Some(row), 16.))
-                .child(ellipsis(label));
-            if row.split
+                .child(self.icon_for(&row.id, Some(row), if compact { 14. } else { 16. }))
+                .when(!tiny, |el| el.child(ellipsis(label)));
+            if !compact
+                && row.split
                 && let Some(page) = self.pages.get(&row.id)
                 && page.visible
                 && self
@@ -581,14 +587,14 @@ impl Browser {
                             f32::from(self.prefs.sidebar_width) < 230. + nested * 14.,
                         )),
                 );
-            } else if row.split {
+            } else if !compact && row.split {
                 elem = elem.child(
                     icon(if row.vertical { "rows-2" } else { "columns-2" }, 13.)
                         .text_color(p.quiet),
                 );
             }
-            elem =
-                elem.child(
+            if !tiny {
+                elem = elem.child(
                     center()
                         .id("dismiss-tab")
                         .role(Role::Button)
@@ -598,7 +604,8 @@ impl Browser {
                         .flex_none()
                         .text_color(p.quiet)
                         .hover(|s| s.bg(p.line).text_color(p.ink))
-                        .when(!selected, |a| {
+                        .when(compact, |a| a.absolute().right(px(3.)).bg(p.field))
+                        .when(!selected || compact, |a| {
                             a.opacity(0.).group_hover(group, |s| s.opacity(1.))
                         })
                         .child(icon("x", 14.).text_color(p.sub))
@@ -607,6 +614,7 @@ impl Browser {
                             this.run(Op::Close(close.clone()), w, cx)
                         })),
                 );
+            }
         }
         self.movable(elem, row, false, cx)
     }

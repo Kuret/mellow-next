@@ -9,16 +9,18 @@ pub(in crate::browser) struct TabList {
     height: f32,
     space: String,
     columns: usize,
+    width: u16,
     copies: Vec<String>,
     revision: Option<u64>,
     reveal: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 enum Kind {
     Tiles(usize),
     Space,
     Tab(usize),
+    Map(map::Map),
     Recovered,
     LocalHeading,
     Local,
@@ -65,6 +67,8 @@ pub(in crate::browser) fn expand_path(
 }
 
 fn lines(
+    core: &Session,
+    width: u16,
     side: &Sidebar,
     columns: usize,
     closed: &HashSet<String>,
@@ -82,6 +86,11 @@ fn lines(
         ));
     }
     items.push(LineItem::new("space", Kind::Space, 34.));
+    let mut grids: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, row) in side.rows.iter().enumerate().filter(|(_, r)| r.split) {
+        grids.entry(&row.grid_id).or_default().push(i);
+    }
+    let mut grouped = HashSet::new();
     let mut skip = None;
     let mut recovered = false;
     for (i, row) in side.rows.iter().enumerate() {
@@ -92,6 +101,20 @@ fn lines(
         if row.recovered && !recovered {
             items.push(LineItem::new("recovered", Kind::Recovered, 28.));
             recovered = true;
+        }
+        if row.split {
+            if grouped.contains(&row.grid_id) {
+                continue;
+            }
+            if let Some(ids) = grids.remove(row.grid_id.as_str())
+                && let Some(layout) = core.layout(row.id.clone())
+                && let Some(map) = map::Map::new(side, &ids, layout, f32::from(width) - 18.)
+            {
+                grouped.insert(row.grid_id.clone());
+                let height = map.height;
+                items.push(LineItem::new(&row.id, Kind::Map(map), height));
+                continue;
+            }
         }
         items.push(LineItem::new(&row.id, Kind::Tab(i), 36.));
     }
@@ -111,6 +134,7 @@ impl Default for TabList {
             height: 0.,
             space: String::new(),
             columns: 4,
+            width: 0,
             copies: vec![],
             revision: None,
             reveal: None,
@@ -129,23 +153,26 @@ impl TabList {
 
     fn rebuild(
         &mut self,
+        core: &Session,
         side: &Sidebar,
-        columns: usize,
+        width: u16,
         closed: &HashSet<String>,
         copies: Vec<String>,
         revision: u64,
     ) {
+        let columns = if width >= 286 { 5 } else { 4 };
         if self.revision == Some(revision)
             && self.space == side.space_id
-            && self.columns == columns
+            && self.width == width
             && self.copies == copies
         {
             return;
         }
         self.revision = Some(revision);
+        self.width = width;
         self.columns = columns;
         self.copies = copies;
-        let next = lines(side, columns, closed, &self.copies);
+        let next = lines(core, width, side, columns, closed, &self.copies);
         if self.space == side.space_id && next == self.items {
             return;
         }
@@ -184,6 +211,7 @@ impl TabList {
                 .skip(first)
                 .take(self.columns)
                 .any(|tile| tile.id == id),
+            Kind::Map(ref map) => map.cell(side, id).is_some(),
             _ => item.id == id,
         })
     }
@@ -191,7 +219,12 @@ impl TabList {
     /// A point on the row as it was last drawn, for a menu opened from the
     /// keyboard. None while the row is folded away or scrolled out of view.
     pub(in crate::browser) fn anchor(&self, side: &Sidebar, id: &str) -> Option<Pos> {
-        let row = self.state.bounds_for_item(self.line_of(side, id)?)?;
+        let index = self.line_of(side, id)?;
+        let mut row = self.state.bounds_for_item(index)?;
+        if let Kind::Map(ref map) = self.items[index].kind {
+            let cell = map.cell(side, id)?;
+            row = Bounds::new(row.origin + cell.origin, cell.size);
+        }
         let view = self.state.viewport_bounds();
         (row.top() < view.bottom() && row.bottom() > view.top()).then(|| {
             point(
@@ -236,7 +269,8 @@ impl Browser {
                 frame.child(row)
             }
             Kind::Space => frame.child(self.space_heading(cx)),
-            Kind::Tab(i) => frame.child(self.list_row(&self.sidebar.rows[i], cx)),
+            Kind::Tab(i) => frame.child(self.list_row(&self.sidebar.rows[i], None, cx)),
+            Kind::Map(ref map) => frame.child(self.split_map(map, cx)),
             Kind::Recovered => frame.child(caption("Recovered", p.quiet).px(px(10.)).mt(px(8.))),
             Kind::LocalHeading => frame.child(
                 caption("Recovered on this device", p.quiet)
@@ -256,13 +290,14 @@ impl Browser {
             .into_iter()
             .map(|(id, _)| id.clone())
             .collect();
-        let columns = if self.prefs.sidebar_width >= 286 {
-            5
-        } else {
-            4
-        };
-        self.tab_list
-            .rebuild(&self.sidebar, columns, &self.closed, copies, self.revision);
+        self.tab_list.rebuild(
+            &self.core,
+            &self.sidebar,
+            self.prefs.sidebar_width,
+            &self.closed,
+            copies,
+            self.revision,
+        );
         self.tab_list.scroll_if_requested(&self.sidebar);
         let state = self.tab_list.state.clone();
         let render = cx.processor(|this, index, _, cx| this.line_element(index, cx));
@@ -308,7 +343,7 @@ mod tests {
         tab(&core, "three");
         let mut list = TabList::default();
         let side = core.workspace(String::new());
-        list.rebuild(&side, 4, &HashSet::new(), vec![], 1);
+        list.rebuild(&core, &side, 260, &HashSet::new(), vec![], 1);
         assert_eq!(list.items[2].id, anchor);
         list.state.scroll_to(ListOffset {
             item_ix: 2,
@@ -317,8 +352,9 @@ mod tests {
         let moved = tab(&core, "four");
         core.relocate(moved, DropTarget::Before, first).unwrap();
         list.rebuild(
+            &core,
             &core.workspace(String::new()),
-            4,
+            260,
             &HashSet::new(),
             vec![],
             2,
@@ -328,7 +364,14 @@ mod tests {
         assert_eq!(list.items[top.item_ix].id, anchor);
         assert_eq!(top.offset_in_item, px(8.));
         let other = core.create_space("Another".into()).unwrap();
-        list.rebuild(&core.workspace(other), 4, &HashSet::new(), vec![], 3);
+        list.rebuild(
+            &core,
+            &core.workspace(other),
+            260,
+            &HashSet::new(),
+            vec![],
+            3,
+        );
         assert_eq!(list.state.logical_scroll_top(), ListOffset::default());
     }
 
@@ -355,19 +398,45 @@ mod tests {
         let side = core.workspace(String::new());
         let mut list = TabList::default();
         let mut closed = HashSet::from([outer, inner, other.clone()]);
-        list.rebuild(&side, 4, &closed, vec![], 1);
+        list.rebuild(&core, &side, 260, &closed, vec![], 1);
         assert_eq!(list.items.len(), 5);
         assert!(!list.items.iter().any(|r| r.id == page));
         assert!(expand_path(&side.rows, &page, &mut closed));
         assert_eq!(closed, HashSet::from([other]));
         list.invalidate();
-        list.rebuild(&side, 4, &closed, vec![], 1);
+        list.rebuild(&core, &side, 260, &closed, vec![], 1);
         assert!(list.items.iter().any(|r| r.id == page));
-        list.rebuild(&side, 5, &closed, vec!["local-2".into()], 1);
+        list.rebuild(&core, &side, 300, &closed, vec!["local-2".into()], 1);
         assert_eq!(list.items[1].kind, Kind::Tiles(5));
         assert_eq!(list.items.last().unwrap().kind, Kind::Local);
         list.reveal(&side.essentials[4].id);
         list.scroll_if_requested(&side);
         assert_eq!(list.state.logical_scroll_top(), ListOffset::default());
+    }
+
+    #[test]
+    fn three_tabs_share_one_row_with_the_nested_split_on_the_right() {
+        let home = tempfile::tempdir().unwrap();
+        let core = Session::desktop(home.path(), None).unwrap();
+        let a = tab(&core, "left");
+        let b = tab(&core, "top");
+        let c = tab(&core, "bottom");
+        core.split_tabs(a.clone(), b.clone(), false).unwrap();
+        core.split_tabs(b.clone(), c.clone(), true).unwrap();
+        let mut list = TabList::default();
+        let side = core.workspace(String::new());
+        list.rebuild(&core, &side, 270, &HashSet::new(), vec![], 1);
+        assert_eq!(list.items.len(), 2);
+        for id in [&a, &b, &c] {
+            assert_eq!(list.line_of(&side, id), Some(1));
+        }
+        let Kind::Map(map) = &list.items[1].kind else {
+            panic!()
+        };
+        let [a, b, c] = [a, b, c].map(|id| map.cell(&side, &id).unwrap());
+        assert!(a.right() < b.left() && b.bottom() < c.top());
+        assert_eq!(a.top(), b.top());
+        assert_eq!(a.bottom(), c.bottom());
+        assert_eq!(b.left(), c.left());
     }
 }
