@@ -52,6 +52,14 @@ class App:
             checked("xdotool", "key", "--clearmodifiers", c)
             time.sleep(0.25)
 
+    def continue_upgrade(self, home):
+        # The old test profiles contain the extension, but no personal rules.
+        answer = home / "ublock-origin-note"
+        assert not answer.exists()
+        self.key("Right")
+        self.key("Return")
+        wait_for(answer.is_file, 10)
+
     def enter(self, combo, text):
         self.key(combo)
         checked("xdotool", "type", "--delay", "18", text)
@@ -197,6 +205,7 @@ with tempfile.TemporaryDirectory(dir=disk(), prefix="mw-") as work:
             before = ops()
             a = App(start, env, r"C:\One", "new1")
             a.named("Marble Ridge · Mellow Next")
+            a.continue_upgrade(c / "One")
             a.key("ctrl+1")
             a.color("PLUM")
             say("candidate: Space Trails and its tab are there")
@@ -228,6 +237,7 @@ with tempfile.TemporaryDirectory(dir=disk(), prefix="mw-") as work:
             a.quit()
             say("candidate, second start: both still signed in")
             b = App(start, env, r"C:\Two", "new3")
+            b.continue_upgrade(c / "Two")
             b.enter("ctrl+t", base + "/field-check")
             b.color("GREEN")
             say(
@@ -238,9 +248,11 @@ with tempfile.TemporaryDirectory(dir=disk(), prefix="mw-") as work:
             )
             b.quit()
 
-            def still_there(data, name, *, patched=False):
+            def still_there(data, name, *, patched=False, first_upgrade=False):
                 """Every kind of site data of an earlier build, not only the cookie."""
                 app = App(start, env, data, name)
+                if first_upgrade:
+                    app.continue_upgrade(c / "Three")
                 app.enter("ctrl+t", base + "/field-check")
                 if patched:
                     app.color("PLUM")
@@ -249,7 +261,7 @@ with tempfile.TemporaryDirectory(dir=disk(), prefix="mw-") as work:
                 app.quit()
 
             for launch in (1, 2):
-                still_there(r"C:\Three", f"new4-{launch}")
+                still_there(r"C:\Three", f"new4-{launch}", first_upgrade=launch == 1)
             say("candidate: all site data of the patched Chromium is there; profiles", stores("Three"))
             unpack(OLD, folder)
             still_there(r"C:\One", "back1")
