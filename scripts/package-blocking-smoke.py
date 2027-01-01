@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 from collections import Counter
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -57,7 +58,7 @@ class Site(BaseHTTPRequestHandler):
 
 def serve():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
-    server.seen, server.round = Counter(), 0
+    server.seen, server.round, server.last = Counter(), 0, None
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_port}"
 
@@ -71,6 +72,7 @@ def check(server, page, engine, color):
     assert color() == blocked, f"{engine} ran a tracker."
     assert seen[page] == seen["/control.js"] == 1, (engine, seen)
     assert not any(seen[path] for path in TRACKERS), (engine, seen)
+    server.last = (engine, dict(seen))
     seen.clear()
     server.round += 1
     print(f"{engine} blocked both trackers with the lists in the package.", flush=True)
@@ -85,9 +87,12 @@ def gecko_log(package, destination):
 
 
 def diagnostics(server, log):
+    print("Last completed check:", server.last, flush=True)
     print("Requests:", dict(server.seen), flush=True)
-    text = log.read_text(errors="replace") if log.exists() else "No output."
-    print("Gecko's log:", text[-20000:], sep="\n", flush=True)
+    text = ""
+    with suppress(OSError):
+        text = log.read_text(errors="replace")
+    print("Gecko's log:", text[-20000:] or "No output.", sep="\n", flush=True)
 
 
 def linux(root):
@@ -200,7 +205,10 @@ def windows(archive, root):
                 check(server, "/Chromium", "Gecko", color)
             except Exception:
                 diagnostics(server, log)
-                print("Color:", color())
+                with suppress(Exception):
+                    print("Color:", color())
+                for name in ("user.js", "compatibility.ini", "prefs.js"):
+                    print(name, len(list((drive / "Check").rglob(name))))
                 raise
             press("alt+F4")
             closed(20)
