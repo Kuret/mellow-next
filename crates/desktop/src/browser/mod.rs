@@ -17,6 +17,7 @@ mod drag;
 mod engine;
 #[cfg(target_os = "linux")]
 mod engine_options;
+mod field_button;
 mod finder;
 mod frame;
 mod input;
@@ -110,6 +111,7 @@ pub struct Browser {
     releasing_media: bool,
     typing: Option<login::Typing>,
     passwords: passwords::Passwords,
+    field_button: field_button::FieldButton,
     gate: Option<vault::Gate>,
     parked: isolated::Parked,
     space_swipe: workspaces::Swipe,
@@ -265,6 +267,7 @@ impl Browser {
             releasing_media: false,
             typing: None,
             passwords: Default::default(),
+            field_button: Default::default(),
             gate: None,
             parked: isolated::Parked::default(),
             space_swipe: Default::default(),
