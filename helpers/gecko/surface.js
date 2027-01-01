@@ -199,7 +199,9 @@ function makeSurface() {
     timer = 0;
     if (closed || frozen || busy) return;
     if (socket.bufferedAmount > 0) {
-      schedule(12);
+      // Half of all frames are still on their way at the next tick. Look
+      // again soon. A longer wait here would skip every other frame.
+      schedule(3);
       return;
     }
     const before = generation;
