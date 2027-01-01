@@ -507,3 +507,34 @@ fn packages_ignore_leftover_or_inherited_chromium() -> Result<()> {
     assert!(find().configured());
     Ok(())
 }
+
+/// Static limits of the desktop adapters. Chromium sees HTTP requests in CEF,
+/// but the WebSocket handshake bypasses its resource request handler.
+pub fn capabilities(engine: Engine) -> mellow_surface::Capabilities {
+    use Engine::*;
+    use mellow_surface::{Capabilities, SiteScope};
+    Capabilities {
+        network: true,
+        websockets: matches!(engine, Gecko | WebKit | Ladybird),
+        redirects: engine != WebKit,
+        removeparam: engine != WebKit,
+        cosmetic: true,
+        procedural: engine != Ladybird,
+        scriptlets: engine != Ladybird,
+        csp: matches!(engine, Gecko | Ladybird),
+        stop: true,
+        counts: matches!(engine, Chromium | Gecko),
+        site_scope: if engine == Ladybird {
+            SiteScope::ExactHost
+        } else {
+            SiteScope::Domain
+        },
+    }
+}
+
+#[test]
+fn stock_chromium_cannot_filter_websockets_or_attach_csp() {
+    let limits = capabilities(Engine::Chromium);
+    assert!(limits.network && limits.stop && limits.counts);
+    assert!(!limits.websockets && !limits.csp);
+}
