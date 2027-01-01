@@ -726,6 +726,7 @@ fn mirrored_actions() -> Result<()> {
     let site = Site::new(String::new())?;
     let url = format!("{}/compare", site.origin);
     let mut pair = Group::pair(&url)?;
+    pair.title("Hover ready")?;
     for (i, x) in [0.19, 0.63].into_iter().enumerate() {
         if i > 0 {
             pair.change_leader(i);
@@ -789,6 +790,9 @@ fn a_button_with_another_meaning_never_gets_the_click() -> Result<()> {
 fn comparison_hover_and_clicks_track_wrapped_content() -> Result<()> {
     let site = Site::new(String::new())?;
     let mut pair = Group::pair(&format!("{}/wrapping", site.origin))?;
+    // Wait for the pointer handlers and verify that the link wraps as intended.
+    pair.title_in(0, "Lines 1")?;
+    pair.title_in(1, "Lines 2")?;
     // The opening paragraph is one line in Chromium and two in Gecko.
     // The same coordinates land on an adjacent paragraph in the other pane.
     pair.send(0.1, 70.0 / 460.0, Action::Motion)?;

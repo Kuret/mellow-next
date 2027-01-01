@@ -105,4 +105,7 @@
   document.getElementById("other").onclick=()=>document.title="Wrong control";
   document.forms[0].onsubmit=e=>{e.preventDefault();document.title="Submitted";};
   window.onresize=()=>document.title="Resized";
+  if (location.pathname === "/compare" && !location.hash) {
+    requestAnimationFrame(() => { document.title = "Hover ready"; });
+  }
 </script>
