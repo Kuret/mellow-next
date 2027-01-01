@@ -94,6 +94,8 @@ if (during[mode]) user.addEventListener('input', () => { during[mode](); changed
 if (mode === 'steal') user.addEventListener('focus', () => { other.focus(); changed = ' changed'; show(); });
 if (mode === 'hidden') pass.style.visibility = 'hidden';
 if (mode === 'covered') cover();
+if (mode === 'transparent') pass.style.opacity = '0';
+if (mode === 'invisible') pass.parentElement.style.opacity = '0';
 if (mode === 'tiny') pass.style.cssText = 'width:2px;height:2px;padding:0;border:0';
 if (mode === 'locked') pass.readOnly = true;
 if (mode === 'new') pass.autocomplete = 'new-password';
@@ -627,9 +629,18 @@ fn a_page_that_moves_focus_away_gets_nothing() -> Result<()> {
 fn a_target_the_browser_cannot_vouch_for_is_never_reported() -> Result<()> {
     let site = Site::start()?;
     let plain = format!("http://localhost:{}/?case=basic", site.plain);
-    let mut pages: Vec<(String, String)> = ["hidden", "covered", "tiny", "locked", "new", "two"]
-        .map(|mode| (site.url(mode), says(mode, "", "", 0, false)))
-        .into();
+    let mut pages: Vec<(String, String)> = [
+        "hidden",
+        "covered",
+        "transparent",
+        "invisible",
+        "tiny",
+        "locked",
+        "new",
+        "two",
+    ]
+    .map(|mode| (site.url(mode), says(mode, "", "", 0, false)))
+    .into();
     for mode in ["frame", "sandbox"] {
         pages.push((
             site.url(mode),

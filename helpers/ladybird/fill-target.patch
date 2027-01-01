@@ -133,7 +133,7 @@
  #include <LibWeb/HTML/HTMLInputElement.h>
  #include <LibWeb/HTML/HTMLOptionElement.h>
  #include <LibWeb/HTML/HistoryExecutor.h>
-@@ -2449,6 +2450,317 @@
+@@ -2449,6 +2450,328 @@
      }
  }
  
@@ -214,6 +214,17 @@
 +
 +    Web::CSSPixelRect rect;
 +    Web::DOM::RustFFI::rust_dom_element_bounding_client_rect(&input, &rect);
++    {
++        Web::Layout::ForcedReadScope read { document };
++        auto const* box = input.layout_node(read);
++        if (!box)
++            return false;
++        // An entirely transparent input still participates in hit testing.
++        for (; box; box = box->parent()) {
++            if (box->opacity() <= 0.0f)
++                return false;
++        }
++    }
 +    auto viewport = document.viewport_rect();
 +    viewport.set_location({});
 +    if (rect.width() < 8 || rect.height() < 8 || !viewport.contains(rect))
