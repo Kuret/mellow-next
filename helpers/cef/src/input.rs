@@ -5,8 +5,89 @@ use mellow_surface::Input;
 pub(super) struct Seat {
     mouse: MouseEvent,
     shift: bool,
+    /// A pane of a comparison moves exactly the distance that it is told.
+    linked: bool,
+    rest: [f64; 2],
 }
+
+/// How far CEF on Windows scrolls for a turn of the wheel, 120 to a notch: a third
+/// of 100 pixels for each line that a notch has in the user's settings. It drops
+/// what is less than a pixel.
+fn moved(turn: i32, lines: u32) -> f64 {
+    f64::from((turn as f32 / 120. * (lines as f32 * (100. / 3.))).trunc())
+}
+
+/// How far to turn for this many pixels. The next turn makes up for what this one
+/// moves too far or not far enough.
+fn turn(distance: f64, lines: u32, rest: &mut f64) -> i32 {
+    // No scrolling at all, or a whole page at a time.
+    if !(1..=100).contains(&lines) {
+        return distance.round() as i32;
+    }
+    let wanted = distance + *rest;
+    let pixels = wanted.abs().round();
+    let mut turn = (pixels * 3.6 / f64::from(lines)) as i32;
+    while moved(turn, lines) < pixels {
+        turn += 1;
+    }
+    if moved(turn, lines) - pixels > pixels - moved(turn - 1, lines) {
+        turn -= 1;
+    }
+    turn *= if wanted < 0. { -1 } else { 1 };
+    *rest = wanted - moved(turn, lines);
+    turn
+}
+
+/// The lines and characters for one notch in the user's settings.
+#[cfg(windows)]
+fn notch() -> [u32; 2] {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+    };
+    let read = |what, mut value: u32| {
+        // SAFETY: Both settings are one u32. A failure leaves the default.
+        unsafe { SystemParametersInfoW(what, 0, (&raw mut value).cast(), 0) };
+        value
+    };
+    [
+        read(SPI_GETWHEELSCROLLCHARS, 1),
+        read(SPI_GETWHEELSCROLLLINES, 3),
+    ]
+}
+
+/// Only Windows has such settings.
+#[cfg(not(windows))]
+fn notch() -> [u32; 2] {
+    [1, 3]
+}
+
 impl Seat {
+    pub fn new(linked: bool) -> Self {
+        Self {
+            linked,
+            ..Self::default()
+        }
+    }
+
+    /// The panes of a comparison all get the same distance. An ordinary tab
+    /// keeps the speed that Chromium gives it.
+    fn scroll(&mut self, x: f64, y: f64, host: &BrowserHost) {
+        if cfg!(windows) && self.linked {
+            let [chars, lines] = notch();
+            let across = turn(-x, chars, &mut self.rest[0]);
+            let down = turn(-y, lines, &mut self.rest[1]);
+            // CEF on Windows forgets the second of two directions.
+            if across != 0 {
+                host.send_mouse_wheel_event(Some(&self.mouse), across, 0);
+            }
+            if down != 0 {
+                host.send_mouse_wheel_event(Some(&self.mouse), 0, down);
+            }
+            return;
+        }
+        host.send_mouse_wheel_event(Some(&self.mouse), (-x).round() as i32, (-y).round() as i32);
+    }
+
     pub fn apply(&mut self, input: Input, host: &BrowserHost) {
         match input {
             Input::Motion(x, y) => {
@@ -24,11 +105,7 @@ impl Seat {
                     1,
                 );
             }
-            Input::Scroll(x, y) => host.send_mouse_wheel_event(
-                Some(&self.mouse),
-                (-x).round() as i32,
-                (-y).round() as i32,
-            ),
+            Input::Scroll(x, y) => self.scroll(x, y, host),
             Input::Key(42, down) => self.shift = down,
             Input::Key(code, down) => {
                 let Some((vk, char)) = decode(code, self.shift) else {
@@ -196,5 +273,33 @@ impl Seat {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{moved, turn};
+
+    #[test]
+    fn a_turn_moves_the_distance_at_every_wheel_setting() {
+        for lines in [1, 2, 3, 6, 20] {
+            let mut rest = 0.;
+            // Notches, and then the small steps of a touchpad.
+            let steps = [120., -120.].into_iter().chain([1.; 50]).chain([-3.5; 20]);
+            let (mut told, mut seen) = (0., 0.);
+            for step in steps {
+                told += step;
+                seen += moved(turn(step, lines, &mut rest), lines);
+                // The next turn can only be this much longer.
+                let apart = (f64::from(lines) / 3.6).ceil();
+                assert!((told - seen).abs() <= apart / 2. + 0.5, "{lines} lines");
+            }
+        }
+        // One line, where CEF makes 119 of the obvious 432.
+        assert_eq!(turn(120., 1, &mut 0.), 433);
+        assert_eq!(turn(120., 3, &mut 0.), 144);
+        // Scrolling is off, or goes by the page.
+        assert_eq!(turn(120., 0, &mut 0.), 120);
+        assert_eq!(turn(120., u32::MAX, &mut 0.), 120);
     }
 }

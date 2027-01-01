@@ -78,6 +78,12 @@ pub(super) fn respond(path: &str) -> Option<(&'static str, Vec<u8>)> {
     let html = "text/html; charset=utf-8";
     Some(match path {
         "/pace-text" => (html, page(false, query, "")),
+        "/pace-reach" => (
+            html,
+            b"<!doctype html><title>Ready</title><style>body{margin:0;width:6000px;height:6000px}</style>\
+              <script>onscroll=()=>document.title='at '+Math.round(scrollX)+' '+Math.round(scrollY)</script>"
+                .to_vec(),
+        ),
         "/pace-images" => (html, page(true, query, "")),
         "/pace-list" => (html, list().into_bytes()),
         // A tenth longer in Gecko, with the same ruler.
@@ -356,15 +362,6 @@ fn gecko_animates_one_wheel_notch() -> Result<()> {
     Ok(())
 }
 
-/// Chromium moves 100 pixels for a notch on Windows and 120 elsewhere.
-fn notch_of(engine: &str) -> f64 {
-    if cfg!(windows) && engine == "Chromium" {
-        100.
-    } else {
-        120.
-    }
-}
-
 /// Scroll the leading page, and see what each pane shows until all is quiet.
 fn watch(
     group: &mut comparison::Group,
@@ -411,7 +408,6 @@ fn a_wheel_glides_in_every_pane_and_ends_at_the_same_place() -> Result<()> {
             for (notches, end) in [(1, 120.), (4, 600.), (1, 720.)] {
                 let mut steps = vec![(110, notch); notches];
                 steps[notches - 1].0 = 2200;
-                let end = end * notch_of(engines[leader]) / 120.;
                 let all = watch(&mut group, &steps)?;
                 for (engine, seen) in engines.iter().zip(all) {
                     let what = format!(
@@ -420,9 +416,7 @@ fn a_wheel_glides_in_every_pane_and_ends_at_the_same_place() -> Result<()> {
                     );
                     let last = seen.last().with_context(|| what.clone())?;
                     ensure!((last - end).abs() <= 1., "Wrong place. {what}");
-                    // A pane with longer notches than the leading one goes back.
-                    let same = notch_of(engine) == notch_of(engines[leader]);
-                    ensure!(!same || seen.is_sorted(), "Moved back. {what}");
+                    ensure!(seen.is_sorted(), "Moved back. {what}");
                     // Ladybird shows about ten a second, and fewer on a busy machine.
                     let frames = if *engine == "Ladybird" {
                         1
@@ -436,6 +430,31 @@ fn a_wheel_glides_in_every_pane_and_ends_at_the_same_place() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Chromium on Windows has a wheel speed of its own, from the user's settings.
+/// Each pane gets the same distance, so it has to move by just that.
+#[test]
+#[ignore = "Requires the Chromium helper"]
+fn a_pane_of_a_comparison_moves_the_distance_it_is_told() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let url = format!("{}/pace-reach", site.origin);
+    let mut data = mellow_host::SiteData::default();
+    let host = data.compare("Chromium", url, Size::new(720, 460))?;
+    let mut pane = Tab { host, seen: vec![] };
+    pane.title("Ready")?;
+    thread::sleep(Duration::from_millis(600));
+    pane.host.send(Input::Motion(300., 200.));
+    pane.host.send(Input::Scroll(0., 120.));
+    pane.title("at 0 120")?;
+    pane.host.send(Input::Scroll(120., 0.));
+    pane.title("at 120 120")?;
+    for _ in 0..50 {
+        pane.host.send(Input::Scroll(0., 1.));
+    }
+    pane.title("at 120 170")?;
+    pane.host.send(Input::Scroll(40., 80.));
+    pane.title("at 160 250")
 }
 
 /// The same text takes more room in one engine. The same distance then ends at
@@ -462,7 +481,7 @@ fn a_page_with_another_length_is_lined_up_without_a_jump() -> Result<()> {
         ensure!((lead - follow).abs() > 40., "Nothing to line up: {all:?}");
         // Twelve notches took it this far. From there it only comes closer, in
         // more than a few frames.
-        let far = 12. * notch_of(["Chromium", "Gecko"][1 - leader]);
+        let far = 12. * 120.;
         let wheel = other.iter().position(|y| *y == far);
         let rest = &other[wheel.with_context(|| format!("No wheel: {other:?}"))?..];
         let steady = rest.is_sorted() || rest.is_sorted_by(|a, b| a >= b);

@@ -126,7 +126,7 @@ impl View {
             state,
             browser,
             host,
-            seat: input::Seat::default(),
+            seat: input::Seat::new(linked.is_some()),
             tools: inspector::Dock::default(),
             scheme,
             inspectable,
