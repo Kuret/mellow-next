@@ -1,20 +1,24 @@
 // Injected only into a per-WebView isolated execution world.
 (() => {
   "use strict";
-  if (window !== window.top || !/^https?:/.test(document.URL)) return;
+  const top = window === window.top;
+  if (!(top ? /^https?:/ : /^(?:https?|about):/).test(document.URL)) return;
   let active = false;
   mellowChecks.onmessage = ({ data }) => {
-    if (active)
-      mellowChecks.postMessage(
-        JSON.stringify(mellowTarget(document, JSON.parse(data))),
-      );
+    if (!active) return;
+    // Every frame gets a question about a frame. Only one of them answers.
+    const reply = mellowTarget(document, JSON.parse(data));
+    if (reply) mellowChecks.postMessage(JSON.stringify(reply));
   };
+  function connect() {
+    if (active) return;
+    active = true;
+    mellowChecks.postMessage(top ? "ready" : "frame");
+  }
   window.addEventListener(
     "pageshow",
     ({ isTrusted }) => {
-      if (!isTrusted) return;
-      active = true;
-      mellowChecks.postMessage("ready");
+      if (isTrusted) connect();
     },
     true,
   );
@@ -27,4 +31,6 @@
     },
     true,
   );
+  // A cookie dialog can be up long before the last image has loaded.
+  connect();
 })();

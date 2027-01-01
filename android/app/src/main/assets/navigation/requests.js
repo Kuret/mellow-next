@@ -241,3 +241,28 @@ browser.runtime.onMessage.addListener((message, sender) => {
       typeof message.top !== "string" || !message.top) return;
   browser.tabs.sendMessage(sender.tab.id, "frame-edited", {documentId: message.top}).catch(() => {});
 });
+
+// A linked comparison can ask about a control inside a frame. Ordinary tabs
+// never load the script for that. Every frame gets the question, and only
+// the one that it names gives an answer.
+async function askFrames(tabId, probe) {
+  const frames = {allFrames: true, matchAboutBlank: true, runAt: "document_start"};
+  const question = JSON.stringify(probe);
+  const ask = () => browser.tabs.executeScript(tabId, {
+    ...frames,
+    code: `typeof mellowTarget === "function" ? mellowTarget(document, ${question}) : 0`,
+  });
+  let replies = await ask();
+  if (replies.includes(0)) {
+    await browser.tabs.executeScript(tabId, {...frames, file: "target.js"});
+    replies = await ask();
+  }
+  return replies.find(reply => reply && reply.id === probe.id) ?? null;
+}
+
+browser.runtime.onMessage.addListener((message, sender) => {
+  if (sender.id !== browser.runtime.id || !sender.tab || sender.tab.incognito ||
+      sender.frameId !== 0 || message?.type !== "compare-frames" ||
+      !Number.isInteger(message.probe?.id)) return;
+  return askFrames(sender.tab.id, message.probe).catch(() => null);
+});

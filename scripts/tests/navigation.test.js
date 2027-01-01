@@ -14,7 +14,7 @@ const source = (name) =>
     "utf8",
   );
 
-function background(relayed = []) {
+function background(relayed = [], scripts = async () => []) {
   const events = {};
   const register = (name) => ({
     addListener(fn) {
@@ -30,6 +30,7 @@ function background(relayed = []) {
     runtime: { id: "local", onMessage: { addListener: (fn) => asks.push(fn) } },
     tabs: {
       onRemoved: register("close"),
+      executeScript: (...args) => scripts(...args),
       sendMessage: async (...args) => {
         relayed.push(structuredClone(args));
       },
@@ -1120,17 +1121,20 @@ test("linked input connects only in a native-approved top document", async () =>
   await Promise.resolve();
   assert.equal(ordinary.ports.length, 0);
   const { events, ports } = comparison(enable);
-  events.pageshow({ isTrusted: false });
-  assert.equal(ports.length, 0);
+  // A cookie dialog can show long before the page has loaded.
+  await settle();
+  assert.equal(ports.length, 1);
   events.pageshow({ isTrusted: true });
-  await new Promise((resolve) => setImmediate(resolve));
+  await settle();
   assert.equal(ports.length, 1);
   ports[0].ask({ json: '{"id":1}' });
+  await settle();
   events.pagehide({ isTrusted: true });
   events.pageshow({ isTrusted: true });
   await new Promise((resolve) => setImmediate(resolve));
   ports[0].ask({ json: '{"id":2}' });
   ports[1].ask({ json: '{"id":3}' });
+  await settle();
   assert.deepEqual(
     ports.map((p) => p.replies),
     [["1"], ["3"]],
@@ -1152,7 +1156,37 @@ test("a late handshake cannot reconnect a departed comparison page", async () =>
   assert.equal(ports.length, 0);
   assert.equal(JSON.parse(source("manifest.json")).incognito, "not_allowed");
 });
-test("WebView listens only in a live top-level comparison world", () => {
+test("only a top page can ask its own frames about a linked control", async () => {
+  const calls = [];
+  let loaded = false;
+  const { ask } = background([], async (tab, script) => {
+    calls.push([tab, script.file ?? "ask"]);
+    assert.equal(script.allFrames, true);
+    if (script.file) {
+      loaded = true;
+      return [];
+    }
+    return loaded ? [null, null, { id: 5, result: { Ok: {} } }] : [0, null, 0];
+  });
+  const message = { type: "compare-frames", probe: { id: 5, frame: [1] } };
+  for (const other of [
+    { ...sender, id: "other" },
+    { ...sender, frameId: 3 },
+    { ...sender, tab: { id: 7, incognito: true } },
+  ])
+    assert.equal(ask(message, other), undefined);
+  assert.equal(ask({ type: "compare-frames" }, sender), undefined);
+  assert.deepEqual(calls, []);
+  assert.equal((await ask(message, sender)).id, 5);
+  // The script is loaded for the first question only.
+  assert.deepEqual(calls, [[7, "ask"], [7, "target.js"], [7, "ask"]]);
+  await ask(message, sender);
+  assert.equal(calls.length, 4);
+  const late = { ...message, probe: { id: 6, frame: [1] } };
+  assert.equal(await ask(late, sender), null);
+});
+
+test("WebView listens only in a live comparison world", () => {
   function frame(top = true, url = "https://test.invalid/") {
     const events = {},
       out = [];
@@ -1175,13 +1209,18 @@ test("WebView listens only in a live top-level comparison world", () => {
     });
     return { events, out, mellowChecks };
   }
-  assert.deepEqual(frame(false).events, {});
+  assert.deepEqual(frame(false, "data:text/plain,foo").events, {});
   assert.deepEqual(frame(true, "data:text/plain,foo").events, {});
+  assert.deepEqual(frame(true, "about:blank").events, {});
+  // A frame announces itself as one. It can only answer for itself.
+  const child = frame(false, "about:srcdoc");
+  child.events.pageshow({ isTrusted: true });
+  assert.deepEqual(child.out, ["frame"]);
   const { events, out, mellowChecks } = frame();
   const ask = () => mellowChecks.onmessage({ data: '{"id":4294967295}' });
   events.pageshow({ isTrusted: false });
-  ask();
-  assert.deepEqual(out, []);
+  // It answers from the start, and the first pageshow changes nothing.
+  assert.deepEqual(out, ["ready"]);
   events.pageshow({ isTrusted: true });
   ask();
   events.pagehide({ isTrusted: true });
