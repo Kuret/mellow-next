@@ -106,7 +106,7 @@ def measure(engine, exe, windows):
             test = sp.run(
                 [
                     *(["wine"] if windows else []),
-                    *(exe, f"pace::{engine}_pace", "--exact", "--ignored", "--nocapture"),
+                    *(exe, f"pace::{engine}_{os.environ.get('MELLOW_PACE_TEST', 'pace')}", "--exact", "--ignored", "--nocapture"),
                 ],
                 env={**os.environ, "MELLOW_PACE_CPU": counter},
                 stdout=sp.PIPE,
@@ -135,10 +135,25 @@ if __name__ == "__main__":
     parser.add_argument(
         "--only", help="run only these parts, such as open,switch,scroll,answer"
     )
+    parser.add_argument(
+        "--idle",
+        type=int,
+        metavar="TABS",
+        help="measure an idle browser with this many tabs for two minutes instead",
+    )
+    parser.add_argument(
+        "--caret", action="store_true", help="with --idle, leave a caret in a text field"
+    )
     parser.add_argument("--inside", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:
         raise SystemExit(measure(args.engines[0], args.inside, args.windows))
+    if args.idle:
+        os.environ.update(
+            MELLOW_PACE_TEST="idle_cost",
+            MELLOW_PACE_TABS=str(args.idle),
+            MELLOW_PACE_CARET=str(int(args.caret)),
+        )
     if args.only:
         os.environ["MELLOW_PACE_ONLY"] = args.only
     exe = binary(args.windows)

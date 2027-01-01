@@ -72,6 +72,7 @@ pub(super) fn respond(path: &str) -> Option<(&'static str, Vec<u8>)> {
                 "setTimeout(()=>{for(const t=performance.now();performance.now()-t<2500;);},600)",
             ),
         ),
+        "/pace-worker" => (html, WORKER.to_vec()),
         "/pace-photo" => (
             "image/jpeg",
             include_bytes!("../../../../artwork/stillwater.jpg").to_vec(),
@@ -79,6 +80,18 @@ pub(super) fn respond(path: &str) -> Option<(&'static str, Vec<u8>)> {
         _ => return None,
     })
 }
+
+/// Rests for five seconds. Then a worker draws on its own, without a word to
+/// the page or a paint that the page could announce.
+const WORKER: &[u8] = br#"<!doctype html><title>Loading</title>
+<style>body{margin:0;background:#1470d0}canvas{display:block}</style>
+<canvas id=view width=400 height=300></canvas><script>
+const code=`onmessage=e=>{const c=e.data.getContext('2d');let n=0;
+  c.fillStyle='rgb(20,112,208)';c.fillRect(0,0,400,300);
+  setTimeout(()=>{const f=()=>{n=(n+1)%200;c.fillStyle='rgb(220,'+n+',30)';c.fillRect(0,0,400,300);requestAnimationFrame(f)};f()},5000)}`;
+const worker=new Worker(URL.createObjectURL(new Blob([code])));
+const canvas=view.transferControlToOffscreen();worker.postMessage(canvas,[canvas]);
+onload=()=>document.title='Ready'</script>"#;
 
 type Pixel = [u8; 4];
 fn at(frame: &mellow_host::Frame, x: f64, y: f64) -> Pixel {
@@ -376,6 +389,36 @@ fn gecko_clicks_what_it_shows_after_a_scroll() -> Result<()> {
     Ok(())
 }
 
+/// The helper stops looking at a page that rests. It still has to find
+/// movement that nobody announces, and then follow it.
+#[test]
+#[ignore = "requires a Gecko build with the Mellow chrome module"]
+fn gecko_wakes_for_a_worker_after_a_rest() -> Result<()> {
+    let site = Site::new(String::new())?;
+    let mut run = Run {
+        tab: Tab::gecko_at(&format!("{}/pace-worker", site.origin), Size::new(720, 460))?,
+        scale: 1.,
+    };
+    run.tab.title("Ready")?;
+    let drawn = |frame: &mellow_host::Frame| at(frame, 50., 50.)[2] == 220;
+    let wait = run.until(drawn)?;
+    ensure!(wait < Duration::from_secs(9), "Noticed after {wait:?}");
+    let start = Instant::now();
+    let mut shades = std::collections::BTreeSet::new();
+    while start.elapsed() < Duration::from_secs(1) {
+        if let Some(frame) = run.frame()? {
+            shades.insert(at(&frame, 50., 50.)[1]);
+        }
+        thread::sleep(TICK);
+    }
+    ensure!(
+        shades.len() > 15,
+        "Only {} images in a second",
+        shades.len()
+    );
+    Ok(())
+}
+
 fn pace(chromium: bool) -> Result<()> {
     // Leave the benchmark out of an ordinary run of the ignored tests.
     if env::var_os("MELLOW_PACE_CPU").is_none() {
@@ -508,11 +551,86 @@ fn pace(chromium: bool) -> Result<()> {
         text.tab.click_at(100., 150., Button::Left);
         text.respond("type", |tab| tab.type_key(65, 0, "a"))?;
     }
-    thread::sleep(Duration::from_millis(1500));
-    let cpu = Cpu::start();
-    thread::sleep(Duration::from_secs(3));
-    println!("PACE idle             {:6.1} ms CPU/s", cpu.stop());
     Ok(())
+}
+
+/// What an open browser costs while nobody touches it. One tab is in view.
+fn idle(chromium: bool) -> Result<()> {
+    if env::var_os("MELLOW_PACE_CPU").is_none() {
+        eprintln!("Run scripts/pace.py --idle for this benchmark.");
+        return Ok(());
+    }
+    let site = Site::new(String::new())?;
+    let mut profile = mellow_host::SiteData::default();
+    let tabs: usize = env::var("MELLOW_PACE_TABS").map_or(Ok(1), |v| v.parse())?;
+    let caret = env::var("MELLOW_PACE_CARET").as_deref() == Ok("1");
+    let mut open = Vec::new();
+    for _ in 0..tabs {
+        let url = format!("{}/pace-text", site.origin);
+        let size = Size::new(1920, 1080);
+        let host = if chromium {
+            let chromium = mellow_host::chromium().context("Chromium is missing.")?;
+            profile.open_chromium(&chromium, url, size)?
+        } else {
+            profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)?
+        };
+        if let Some(Run { tab, .. }) = open.last_mut() {
+            tab.host.freeze(true);
+        }
+        let mut run = Run {
+            tab: Tab {
+                host,
+                seen: Vec::new(),
+            },
+            scale: 1.,
+        };
+        run.until(Run::marker(1., [40, 200, 10, 255]))?;
+        run.tab.title("Ready")?;
+        open.push(run);
+    }
+    let run = open.last_mut().unwrap();
+    run.tab.host.web(A::Focus(true));
+    if caret {
+        run.tab.click_at(100., 150., Button::Left);
+    }
+    let start = Instant::now();
+    let mut figures = Vec::new();
+    for at in [5, 30, 120] {
+        while start.elapsed() < Duration::from_secs(at) {
+            run.frame()?;
+            thread::sleep(Duration::from_millis(20));
+        }
+        let mut frames = 0;
+        let cpu = Cpu::start();
+        while start.elapsed() < Duration::from_secs(at + 5) {
+            frames += usize::from(run.frame()?.is_some());
+            thread::sleep(Duration::from_millis(20));
+        }
+        figures.push(format!("{at:3} s {:6.1} ms ({frames} frames)", cpu.stop()));
+    }
+    println!(
+        "PACE idle, {tabs} tab{} {} | {} | CPU time per second",
+        if tabs == 1 { " " } else { "s" },
+        if caret {
+            "with a caret"
+        } else {
+            "at rest     "
+        },
+        figures.join(" | ")
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "a benchmark for scripts/pace.py"]
+fn chromium_idle_cost() -> Result<()> {
+    idle(true)
+}
+
+#[test]
+#[ignore = "a benchmark for scripts/pace.py"]
+fn gecko_idle_cost() -> Result<()> {
+    idle(false)
 }
 
 #[test]
