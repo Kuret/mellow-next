@@ -323,6 +323,9 @@ export class MellowChild extends JSWindowActorChild {
         }
         if (start !== bytes.length) return "Refused";
         bytes.fill(0);
+        // Selection changes can fire inside a page's input handler. Neither
+        // a username nor a code belongs on the ordinary clipboard route.
+        this.privateFields = true;
         return this.scanner.fill(choice.target, values, guard);
       } finally {
         this.writing = null;
@@ -368,7 +371,11 @@ export class MellowChild extends JSWindowActorChild {
   }
 
   selection() {
-    const field = this.document.activeElement;
+    let field = this.document.activeElement;
+    if (this.privateFields) {
+      while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
+      if (field?.localName === "input") return "";
+    }
     if (field?.localName === "input" || field?.localName === "textarea") {
       if (
         field.type === "password" ||

@@ -332,3 +332,15 @@ test("a trusted blur interrupts an in-progress write even if focus immediately r
   assert.equal(put(), "Partial");
   assert.equal(put(), "Refused");
 });
+
+test("a filled text field cannot send its value through ordinary selection events", () => {
+  const { actor, send, put } = childFixture();
+  actor.document.activeElement = {
+    localName: "input", type: "text", selectionStart: 0, selectionEnd: 4, value: "test",
+  };
+  assert.equal(actor.selection(), "test");
+  assert.equal(send("FormPrepare", prepare.Prepare), true);
+  assert.equal(put(), "Filled");
+  send("FormStop");
+  assert.equal(actor.selection(), "");
+});
