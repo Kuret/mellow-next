@@ -245,6 +245,27 @@ test("one-time code rows require evidence beyond length", () => {
   assert.deepEqual(roles(form(input({ maxlength: "6", inputmode: "numeric" }))), []);
 });
 
+test("Dutch sentences and sign-in words name a one-time code", () => {
+  const code = { autocomplete: "one-time-code" };
+  for (const [attrs, text] of [
+    [code, "Voer de code in"], [code, "Vul de 6-cijferige code in uit je authenticator-app"],
+    [{ name: "totp" }, "Voer de code in"], [{}, "Code ter verificatie"],
+    [{}, "Authenticatiecode"], [{}, "Bevestigingscode"], [{}, "Eenmalige code"],
+    [{}, "Inlogcode"], [{ name: "code" }, "Tweestapsverificatie"],
+    [{ name: "tfa_form[code]" }, "Code"], [{ type: "tel" }, "SMS-code"],
+    [{ type: "number" }, "Code voor tweefactorauthenticatie"],
+  ]) {
+    const field = input(attrs);
+    field.labels.push(label(text));
+    assert.deepEqual(roles(form(field)), [["Code", "Code"]], text);
+  }
+  for (const attrs of [
+    { name: "code-de", ...code }, { name: "lang_code_en" }, { name: "Code en", ...code },
+    { placeholder: "Vul de kortingscode in", ...code }, { name: "de actiecode" },
+    { "aria-label": "Beveiligingscode" }, { "aria-label": "Verificatie" },
+  ]) assert.deepEqual(roles(form(input(attrs))), [], JSON.stringify(attrs));
+});
+
 test("ambiguous roles, decoys and contradictory constraints fail closed", () => {
   for (const attrs of [
     { type: "search", autocomplete: "username" }, { name: "zoeken", type: "email" },

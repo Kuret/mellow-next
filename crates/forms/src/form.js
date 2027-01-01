@@ -90,6 +90,12 @@ function mellowForms(doc) {
   const harmless = terms("harmless_codes");
   const codes = terms("code_words");
   const sensitive = mellowWords.private_parts.slice(1, 3).join("|").split("|");
+  const words = text => fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+  // Names that can only mean a sign-in code, on a field or around it.
+  const challenge = (tokens, key) =>
+    tokens.some(word => /^(?:[th]?otp|[2t]fa|mfa|2sv)(?:code|[0-9]+)?$/.test(word)) ||
+    /twofactor|twostep|onetime|authenticator|tweefactor|tweestaps|tweetraps|eenmalig|zweifaktor/.test(key);
 
   function clues(input) {
     const parts = ["id", "name", "aria-label", "placeholder", "title"]
@@ -101,7 +107,7 @@ function mellowForms(doc) {
     for (const id of refs.slice(0, 4))
       parts.push(textOf(root === doc ? Document.prototype.getElementById.call(doc, id)
         : root.getElementById(id)));
-    return fold(parts.join(" ")).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    return words(parts.join(" "));
   }
 
   function classify(input) {
@@ -112,15 +118,21 @@ function mellowForms(doc) {
       .trim().split(/\s+/).filter(word => word !== "webauthn").at(-1);
     const tokens = clues(input);
     const key = tokens.join("");
+    const named = tokens.some(word => codes.has(word));
     if (tokens.some(word => search.has(word) || /^(card|cc|cvv|cvc|iban|pin|ssn)$/.test(word)) ||
         sensitive.some(part => key.includes(part)) ||
         /newsletter|nieuwsbrief|subscribe|mailinglist|promo|coupon|discount|korting|postcode|zipcode|postalcode/.test(key) ||
-        (tokens.some(word => codes.has(word)) && tokens.some(word => harmless.has(word))) ||
+        // "de" and "en" name a language after a code word, as in "code-de".
+        // Before one they are Dutch or German for "the" and "and".
+        (named && tokens.some((word, i) => harmless.has(word) &&
+          (!/^(?:de|en)$/.test(word) || codes.has(tokens[i - 1])))) ||
         !["", "on", "off", "username", "email", "current-password", "new-password",
           "one-time-code"].includes(hint)) return null;
 
-    const code = tokens.some(word => /^(?:[th]?otp|2fa|mfa)(?:code|[0-9]+)?$/.test(word)) ||
-      /twofactor|onetime|authenticator|verificationcode|verificatiecode|bestatigungscode|验证码|驗證碼/.test(key);
+    const code = challenge(tokens, key) ||
+      /verificationcode|authenticationcode|verificatiecode|authenticatiecode|bevestigingscode|inlogcode|bestatigungscode|验证码|驗證碼/.test(key) ||
+      (named && tokens.some(word =>
+        /^(?:verification|authentication|verificatie|authenticatie|sms)$/.test(word)));
     let role;
     if (type === "password") {
       if (hint === "username" || hint === "email" || hint === "one-time-code" || code ||
