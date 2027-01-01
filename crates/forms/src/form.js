@@ -248,5 +248,119 @@ function mellowForms(doc) {
     return { report: { revision, overflow, forms }, inputs, roots };
   }
 
-  return { scan: () => snapshot().report };
+  // target = {revision, id, purpose, fields: [{id, role}, ...]}. Require
+  // an ordered subset including the focus, never a selector from the page.
+  function resolve(target) {
+    if (!Document.prototype.hasFocus.call(doc) || !Array.isArray(target.fields) ||
+        !target.fields.length || target.fields.length > 32) return null;
+    const { report, inputs } = snapshot();
+    if (report.overflow || report.revision !== target.revision) return null;
+    const form = report.forms.find(f => f.id === target.id && f.purpose === target.purpose);
+    if (!form?.focused || !target.fields.some(f => f.id === form.focused)) return null;
+    const selected = [];
+    let index = 0;
+    for (const field of form.fields) {
+      const expected = target.fields[index];
+      if (field.id !== expected?.id) continue;
+      if (field.role !== expected.role ||
+          ["min", "max", "patterned"].some(k => Object.hasOwn(expected, k) && expected[k] !== field[k]))
+        return null;
+      selected.push({ ...field, input: inputs.get(field.id) });
+      index++;
+    }
+    if (index !== target.fields.length) return null;
+    const codes = selected.filter(f => f.role === "Code");
+    if (codes.length && codes.length !== form.fields.filter(f => f.role === "Code").length)
+      return null;
+    return selected;
+  }
+
+  function prepare(target) {
+    try {
+      return !!resolve(target);
+    } catch {
+      return false;
+    }
+  }
+
+  const nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  function valid(value) {
+    if (typeof value !== "string" || value.length > 4096 || /[\0\r\n\uD800-\uDFFF]/u.test(value))
+      return false;
+    // Match the native UTF-8 byte limit without allocating another secret buffer.
+    let bytes = 0;
+    for (const char of value) {
+      const code = char.codePointAt(0);
+      bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+    }
+    return bytes <= 4096;
+  }
+
+  // guard() must synchronously revalidate the native operation in this
+  // exact context. Never pass a page function, message or user-activation
+  // flag. values is private, keyed by role, with a single Code for a row.
+  function fill(target, values, guard) {
+    let written = 0;
+    try {
+      const fields = resolve(target);
+      if (!fields || typeof guard !== "function") return "Refused";
+      const roles = new Set(fields.map(f => f.role));
+      if (Object.keys(values).length !== roles.size ||
+          [...roles].some(role => !Object.hasOwn(values, role) || !valid(values[role]) || !values[role]))
+        return "Refused";
+      if ((roles.has("Confirmation") && values.Confirmation !== values.NewPassword) ||
+          (roles.has("NewPassword") && [...roles].some(r => r !== "NewPassword" && r !== "Confirmation")))
+        return "Refused";
+      const digits = fields.filter(f => f.role === "Code").length;
+      if (digits > 1 && (values.Code.length !== digits || !/^[0-9]+$/.test(values.Code)))
+        return "Refused";
+      let digit = 0;
+      const parts = fields.map(f => f.role === "Code" && digits > 1
+        ? values.Code[digit++] : values[f.role]);
+      if (fields.some((f, i) => f.max !== null && parts[i].length > f.max)) return "Refused";
+
+      function current() {
+        if (guard() !== true || !prepare(target)) return false;
+        for (let i = 0; i < written; i++)
+          if (nativeValue.get.call(fields[i].input) !== parts[i]) return false;
+        return true;
+      }
+      if (!current()) return "Refused";
+      for (const { input } of fields) {
+        nativeValue.set.call(input, parts[written]);
+        written++;
+        if (!current()) return "Partial";
+        for (const type of ["input", "change"]) {
+          input.dispatchEvent(new view.Event(type, { bubbles: true, composed: type === "input" }));
+          if (!current()) return "Partial";
+        }
+      }
+      return "Filled";
+    } catch {
+      return written ? "Partial" : "Refused";
+    }
+  }
+
+  // Explicit native capture only. Consume the result on the private channel
+  // immediately. Do not retain it in the watcher or serialize it as a report.
+  function capture(target, guard) {
+    try {
+      const fields = resolve(target);
+      if (!fields || typeof guard !== "function") return null;
+      const intended = ["Change", "NewAccount"].includes(target.purpose)
+        ? "NewPassword" : "CurrentPassword";
+      const name = fields.find(f => f.role === "Username");
+      const pass = fields.find(f => f.role === intended);
+      if (!pass || fields.length !== (name ? 2 : 1) || guard() !== true || !prepare(target))
+        return null;
+      const username = name ? nativeValue.get.call(name.input) : "";
+      const password = nativeValue.get.call(pass.input);
+      if (!valid(username) || !password || !valid(password)) return null;
+      return { username, password };
+    } catch {
+      return null;
+    }
+  }
+
+  return { scan: () => snapshot().report, prepare, fill, capture };
 }

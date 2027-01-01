@@ -306,3 +306,172 @@ test("split codes can use per-digit labels, never unrelated one-character fields
   row[3].attrs.name = "discount";
   assert.deepEqual(roles(form(...row)), []);
 });
+
+const allow = () => true;
+const values = { Username: "fixture-user", CurrentPassword: "fixture-current" };
+function action(...fields) {
+  const group = form(...fields);
+  const fixture = page(group);
+  fixture.doc.active = fields[0];
+  const { revision, forms } = fixture.api.scan();
+  return { ...fixture, group, target: { revision, ...forms[0] } };
+}
+
+test("preparation never authorizes reads or writes", () => {
+  const name = username(), pass = password();
+  const { api, target } = action(name, pass);
+  assert.equal(api.prepare(target), true);
+  for (const guard of [undefined, false, () => false, () => 1, () => { throw Error(); }]) {
+    assert.equal(api.fill(target, values, guard), "Refused");
+    assert.equal(api.capture(target, guard), null);
+  }
+  for (const change of [
+    { revision: target.revision + 1 }, { id: 0 }, { purpose: "Change" }, { fields: [] },
+    { fields: target.fields.slice().reverse() }, { fields: [target.fields[1]] },
+    { fields: [target.fields[0], target.fields[0]] },
+    { fields: [{ ...target.fields[0], role: "NewPassword" }] },
+    { fields: [{ ...target.fields[0], max: 1 }] },
+  ]) assert.equal(api.prepare({ ...target, ...change }), false);
+  assert.equal(name.reads + pass.reads, 0);
+  assert.deepEqual([...name.writes, ...pass.writes], []);
+});
+
+test("recheck the live focused field, owner, document, visibility and action", () => {
+  for (const change of [
+    ({ doc }) => doc.focus = false, ({ doc }) => doc.visible = "hidden",
+    ({ doc }) => doc.view.document = new Document(),
+    ({ doc }) => doc.active = null, ({ doc }) => doc.cover = new Element("div", {}),
+    ({ group }) => group.attrs.action = "https://other.invalid",
+    (_, pass) => pass.attrs.type = "text", (_, pass) => pass.attrs.readonly = "",
+    (_, pass) => pass.attrs.disabled = "", (_, pass) => pass.remove(),
+    (_, pass) => pass.attrs.autocomplete = "new-password",
+    (_, pass) => pass.attrs.maxlength = "17",
+    (fixture, pass) => {
+      pass.remove();
+      fixture.group.append(password());
+      fixture.layout(fixture.doc);
+    },
+  ]) {
+    const pass = password();
+    const fixture = action(pass);
+    const { api, target } = fixture;
+    assert.equal(api.prepare(target), true);
+    change(fixture, pass);
+    assert.equal(api.prepare(target), false);
+    assert.equal(api.fill(target, { CurrentPassword: "fixture" }, allow), "Refused");
+    assert.equal(api.capture(target, allow), null);
+    assert.deepEqual(pass.writes, []);
+    assert.equal(pass.reads, 0);
+  }
+});
+
+test("isolated setter fills exactly the requested roles without submitting", () => {
+  const name = username(), pass = password(), code = input({ autocomplete: "one-time-code" });
+  const { api, target } = action(name, pass, code);
+  const selected = { ...target, fields: target.fields.slice(0, 2) };
+  Object.defineProperty(pass, "value", { set() { assert.fail("page setter"); } });
+  assert.equal(api.fill(selected, { ...values, Code: "000000" }, allow), "Refused");
+  assert.equal(api.fill(selected, values, allow), "Filled");
+  assert.deepEqual(name.writes, [values.Username]);
+  assert.deepEqual(pass.writes, [values.CurrentPassword]);
+  assert.deepEqual(name.events, ["input", "change"]);
+  assert.deepEqual(pass.events, ["input", "change"]);
+  assert.deepEqual(code.writes, []);
+  assert.equal(code.reads, 0);
+  assert.doesNotMatch(JSON.stringify(api.scan()), /fixture/);
+});
+
+test("selected field stays bound to its focus even within the same form", () => {
+  const name = username(), pass = password();
+  const { api, target, doc } = action(name, pass);
+  const selected = { ...target, fields: [target.fields[0]] };
+  assert.equal(api.fill(selected, { Username: "fixture" }, allow), "Filled");
+  doc.active = pass;
+  assert.equal(api.fill(selected, { Username: "other" }, allow), "Refused");
+  assert.equal(api.fill(target, values, allow), "Refused");
+  assert.deepEqual(name.writes, ["fixture"]);
+  assert.deepEqual(pass.writes, []);
+});
+
+test("stop after each event on changed focus, ownership, replacement or cancellation", () => {
+  for (const event of ["input", "change"]) {
+    for (const change of [
+      ({ doc }) => doc.active = null,
+      ({ group }) => group.attrs.action = "//other.invalid/",
+      (_, pass) => pass.attrs.type = "text",
+      (fixture, pass) => { pass.remove(); fixture.group.append(password()); fixture.layout(fixture.doc); },
+      fixture => fixture.allowed = false,
+    ]) {
+      const name = username(), pass = password();
+      const fixture = action(name, pass);
+      fixture.allowed = true;
+      name.onEvent = e => { if (e.type === event) change(fixture, pass); };
+      const result = fixture.api.fill(fixture.target, values, () => fixture.allowed);
+      assert.equal(result, "Partial");
+      assert.deepEqual(name.events, event === "input" ? ["input"] : ["input", "change"]);
+      assert.deepEqual(pass.writes, []);
+    }
+  }
+});
+
+test("reject malformed or overlong values before the first write", () => {
+  const name = username(), pass = password({ maxlength: "16" });
+  const { api, target } = action(name, pass);
+  for (const invalid of ["", "a\0b", "a\nb", "x".repeat(17), 12, null, undefined])
+    assert.equal(api.fill(target, { ...values, CurrentPassword: invalid }, allow), "Refused");
+  assert.deepEqual(name.writes, []);
+  assert.deepEqual(pass.writes, []);
+});
+
+test("split codes consume a single complete value in order", () => {
+  const digits = Array.from({ length: 6 }, () => input({ autocomplete: "one-time-code", maxlength: "1" }));
+  const { api, target } = action(...digits);
+  assert.equal(api.prepare({ ...target, fields: target.fields.slice(0, 1) }), false);
+  assert.equal(api.fill(target, { Code: "12345" }, allow), "Refused");
+  assert.equal(api.fill(target, { Code: "012345" }, allow), "Filled");
+  assert.deepEqual(digits.map(d => d.writes), [..."012345"].map(c => [c]));
+});
+
+test("capture reads only an explicitly targeted username and intended password", () => {
+  const name = username(), old = password({ autocomplete: "current-password" });
+  const fresh = password({ autocomplete: "new-password" });
+  const again = password({ autocomplete: "new-password" });
+  const code = input({ autocomplete: "one-time-code" });
+  const { api, target } = action(name, old, fresh, again, code);
+  name.typed = "synthetic-user";
+  fresh.typed = "synthetic-new";
+  assert.equal(api.capture(target, allow), null);
+  assert.equal(api.capture({ ...target, fields: target.fields.slice(0, 2) }, allow), null);
+  const selected = { ...target, fields: [target.fields[0], target.fields[2]] };
+  assert.deepEqual(api.capture(selected, allow), { username: name.typed, password: fresh.typed });
+  assert.equal(old.reads + again.reads + code.reads, 0);
+  assert.equal(name.reads + fresh.reads, 2);
+  assert.doesNotMatch(JSON.stringify(api.scan()), /synthetic/);
+});
+
+test("new passwords never enter the current field or diverge from confirmation", () => {
+  const old = password({ autocomplete: "current-password" });
+  const fresh = password({ autocomplete: "new-password" });
+  const again = password({ autocomplete: "new-password" });
+  const { api, doc } = action(old, fresh, again);
+  doc.active = fresh;
+  const { revision, forms: [group] } = api.scan();
+  const target = { revision, ...group, fields: group.fields.slice(1) };
+  const proposal = { NewPassword: "synthetic-new", Confirmation: "synthetic-new" };
+  assert.equal(api.fill(target, { ...proposal, Confirmation: "different" }, allow), "Refused");
+  assert.equal(api.fill(target, proposal, allow), "Filled");
+  assert.deepEqual(old.writes, []);
+  assert.deepEqual(fresh.writes, [proposal.NewPassword]);
+  assert.deepEqual(again.writes, [proposal.NewPassword]);
+});
+
+test("capture applies the native UTF-8 byte limit before handing off", () => {
+  const pass = password();
+  const { api, target } = action(pass);
+  pass.typed = "🌱".repeat(1025);
+  assert.equal(api.capture(target, allow), null);
+  pass.typed = "🌱".repeat(1024);
+  const captured = api.capture(target, allow);
+  assert.equal(captured.username, "");
+  assert.equal(captured.password.length, 2048);
+});
