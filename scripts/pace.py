@@ -50,17 +50,13 @@ def binary(windows, linked=False):
 def wine(folder, home):
     """A fresh prefix. Never touch the user's own Wine or Proton files."""
     prefix = home / "wine"
-    ubo = (folder / "cef-ubo").is_dir()
-    chromium = "cef-ubo" if ubo else "cef"
     env = {
         "WINEPREFIX": str(prefix),
         "WINEDEBUG": "-all",
         "WINEDLLOVERRIDES": "mscoree,mshtml=",
         "HOME": str(home),
         "LIBGL_ALWAYS_SOFTWARE": "1",
-        "MELLOW_CEF_UBO" if ubo else "MELLOW_CEF_OSR": (
-            rf"C:\Mellow\{chromium}\mellowcef.exe"
-        ),
+        "MELLOW_CEF_OSR": r"C:\Mellow\cef\mellowcef.exe",
         "MELLOW_GECKO": r"C:\Mellow\gecko\firefox.exe",
     }
     os.environ.pop("MELLOW_CEF_UBO", None)

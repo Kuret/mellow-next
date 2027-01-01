@@ -32,15 +32,6 @@ class Results(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.check(both, status=101)
 
-    def test_every_listed_test_exists(self):
-        names = (SCRIPTS / "windows-smoke.py").read_text()
-        names = names.split('filters = ["chromium_ubo::" + name for name in (')[1].split(")]")[0]
-        names = [part.strip().strip('"') for part in names.split(",") if part.strip()]
-        self.assertGreater(len(names), 20)
-        source = (SCRIPTS.parent / "crates/host/tests/web/chromium_ubo.rs").read_text()
-        for name in names:
-            self.assertIn(f"fn {name}()", source)
-
     def test_output_is_kept_and_a_hung_run_ends(self):
         run = smoke["run_tests"]
         done = run([sys.executable, "-c", "print('test result: ok. 1 passed')"], timeout=20)
