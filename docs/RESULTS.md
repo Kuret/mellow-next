@@ -8,6 +8,18 @@ An [optional WebKit build](#linux-webkit) ran Chromium, Gecko and WebKit in one 
 
 The [Ladybird experiment](LADYBIRD.md) ran on Linux with three pinned revisions and the signed Firefox build of uBlock Origin. In a separate lab build, [four engines shared a window](LADYBIRD.md#four-engines-in-one-window). Ladybird led a comparison on the local test page. The [static site launcher](LADYBIRD.md#compare-your-own-static-site) also passed a four-engine hover and click on a private nested Wayland display. A separate run saved a two-engine PNG without a desktop session. In the [offline API check](LADYBIRD.md#test-an-app-that-calls-an-api), all four engines received the expected JSON, a HEAD reply with no body, an empty 204, a 404 for an unmatched query and a 503.
 
+## One Chromium engine
+
+On 1 January 2027, the two Chromium engines became [one Chromium engine](CHROMIUM-UBO.md). The Windows ZIP went from 734 MB to 530 MB. Results further down that mention **Chromium + uBO** predate this change.
+
+**Saved sign-ins** · A Linux package from 31 December created four test profiles, and the new package opened them. A profile saved by only one of the earlier engines stayed signed in. When a Space had both profiles, the browser opened the one used last. The old package could still open the other one. Under Wine, a profile saved by stock Chromium kept its sign-in and blocked the test ad on the first page.
+
+**Pages that stay in memory** · On Linux, the same page ran in an ordinary temporary session, a protected Space without saved site data and Preview. Within a few seconds its address appeared in the ordinary session’s files. A search found the address for neither of the other two.
+
+**Engine tests** · On Linux, 130 tests passed with stock Chromium and Gecko, and 47 passed with Chromium and uBlock Origin. Another 33 passed in the patched Chromium runtime with the extension off. All 23 [uBlock Origin tests](../scripts/windows-smoke.py) passed with the Windows ZIP under Wine.
+
+**Start time** · On one Linux host, the median time to a loaded page with the new helper was 2.1 seconds over 20 starts, against 2.0 seconds for the previous helper. Under Wine, the new helper and the previous helper took between 4 and 15 seconds. We haven’t timed native Windows.
+
 ## Searchable history
 
 On 31 December, two Linux windows ran the [Search history check](../scripts/browser-smoke.py) with Chromium, then Gecko. Each run opened the same page four times and closed the tab after each visit. Search history found the page by address and by two title words in reverse order. Finder suggested it once. The second window showed all four visits without loading the page. Clearing the first window’s history removed the visits from the second window and stopped Finder from suggesting the page.
