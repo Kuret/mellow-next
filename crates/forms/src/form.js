@@ -154,9 +154,13 @@ function mellowForms(doc) {
         /^(?:verification|authentication|verificatie|authenticatie|sms)$/.test(word)));
     let role;
     if (type === "password") {
-      if (hint === "username" || hint === "email" || hint === "one-time-code" || code ||
+      if (hint === "username" || hint === "email" ||
           /recoverycode|securitycode|herstelcode/.test(key)) return null;
-      if (hint === "current-password") role = "CurrentPassword";
+      if (hint === "one-time-code") role = "Code";
+      else if (code) {
+        if (hint === "current-password" || hint === "new-password") return null;
+        role = "Bare";
+      } else if (hint === "current-password") role = "CurrentPassword";
       else if (/confirm|repeat|again|herhaal|herhalen|bevestig|wiederhol|bestatig|repet|erneut/.test(key))
         role = "Confirmation";
       else if (hint === "new-password" || /new|nieuw|neue|nouveau|nueva|nova/.test(key))
@@ -276,8 +280,12 @@ function mellowForms(doc) {
       const bare = group.filter(f => f.role === "Bare");
       if (bare.length === 1 && group.length === 1 && challenged(owner)) bare[0].role = "Code";
       else if (bare.length) group = group.filter(f => f.role !== "Bare");
-      // A masked code is no password, so nothing is offered for its form.
-      if (group.some(f => f.masked) && challenged(owner)) continue;
+      // A challenge may mask its only code field. Never send the account
+      // password there, or reinterpret an explicit password instruction.
+      if (group.some(f => f.masked && f.role !== "Code") && challenged(owner)) {
+        if (group.length !== 1 || group[0].role !== "Password") continue;
+        group[0].role = "Code";
+      }
       const form = describe(owner, group, focus, singles.get(owner));
       if (!form) continue;
       if (forms.length === 8) return null;

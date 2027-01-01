@@ -301,7 +301,13 @@ test("a field only called code needs its form, a heading or the title to explain
   assert.deepEqual(promo.api.scan().forms, []);
   const masked = page(form(password({ name: "code" })));
   masked.doc.heading = "Two-factor authentication";
-  assert.deepEqual(masked.api.scan().forms, []);
+  assert.deepEqual(masked.api.scan().forms.map(f => f.fields.map(x => x.role)), [["Code"]]);
+  for (const autocomplete of ["new-password", "current-password"]) {
+    const conflict = page(form(password({ name: "code", autocomplete })));
+    conflict.doc.heading = "Two-factor authentication";
+    assert.deepEqual(conflict.api.scan().forms, []);
+  }
+  assert.deepEqual(roles(form(password({ autocomplete: "one-time-code" }))), [["Code", "Code"]]);
   masked.doc.heading = "Sign in";
   assert.deepEqual(masked.api.scan().forms.map(f => f.purpose), ["CurrentPassword"]);
 });
