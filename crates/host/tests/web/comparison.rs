@@ -2,7 +2,7 @@
 //! One pane leads. The others look for the same control and follow.
 use super::*;
 use anyhow::Context;
-use mellow_host::{ComparisonPort, SiteData, compare::*};
+use mellow_host::{ComparisonPort, SiteData, Step, compare::*};
 
 const SIZE: (f64, f64) = (720., 460.);
 
@@ -15,13 +15,17 @@ pub(super) struct Group {
     ports: Vec<ComparisonPort>,
     places: Vec<Place>,
     loads: Vec<usize>,
+    /// This document has shown something.
+    painted: Vec<bool>,
+    /// Input that a helper held back.
+    dropped: Vec<usize>,
     pub replay: Replay,
     follow: Follow,
     strokes: Vec<(A, A)>,
     start: Instant,
 }
 
-fn engines() -> Vec<&'static str> {
+pub(super) fn engines() -> Vec<&'static str> {
     let mut names = vec!["Chromium", "Gecko"];
     if cfg!(all(
         feature = "windows-ladybird",
@@ -39,7 +43,7 @@ impl Group {
     }
 
     /// The two engines with fixtures that lay out differently in each.
-    fn pair(url: &str) -> Result<Self> {
+    pub fn pair(url: &str) -> Result<Self> {
         let mut pair = Self::with(SiteData::default(), url, vec!["Chromium", "Gecko"])?;
         pair.ready()?;
         Ok(pair)
@@ -54,6 +58,10 @@ impl Group {
             tabs.push(Tab { host, seen: vec![] });
         }
         let count = tabs.len();
+        let mut replay = Replay::new(count, 0).unwrap();
+        if engines.contains(&"Ladybird") {
+            replay.keep_keys();
+        }
         Ok(Self {
             _data: data,
             tabs,
@@ -61,7 +69,9 @@ impl Group {
             ports: (0..count).map(|_| ComparisonPort::default()).collect(),
             places: vec![Place::default(); count],
             loads: vec![0; count],
-            replay: Replay::new(count, 0).unwrap(),
+            painted: vec![false; count],
+            dropped: vec![0; count],
+            replay,
             follow: Follow::new(count, 0),
             strokes: Vec::new(),
             start: Instant::now(),
@@ -73,7 +83,12 @@ impl Group {
     }
 
     fn apply(&mut self, commands: Vec<Instruction>) {
-        for Instruction { pane, command } in commands {
+        for Instruction {
+            pane,
+            command,
+            answer,
+        } in commands
+        {
             if let Command::Deliver(Gesture {
                 action: Action::Typed(typed),
                 ..
@@ -85,10 +100,15 @@ impl Group {
                 } else {
                     other
                 };
-                self.tabs[pane].host.web(action.clone());
+                let host = &self.tabs[pane].host;
+                match answer {
+                    None => host.web(action.clone()),
+                    Some(answer) => host.bound(answer, vec![Step::Act(action.clone())]),
+                }
                 continue;
             }
-            self.ports[pane].send(&mut *self.tabs[pane].host, Size::new(720, 460), command);
+            let size = Size::new(720, 460);
+            self.ports[pane].send(&mut *self.tabs[pane].host, size, command, answer);
         }
     }
 
@@ -109,6 +129,11 @@ impl Group {
                         self.apply(commands);
                         continue;
                     }
+                    E::Dropped(answer) => {
+                        self.dropped[i] += 1;
+                        let commands = self.replay.dropped(now, i, *answer);
+                        self.apply(commands);
+                    }
                     E::Address {
                         url,
                         share,
@@ -117,6 +142,7 @@ impl Group {
                         self.follow.address(now, i, url, *share, *same_document);
                         if !same_document {
                             self.loads[i] += 1;
+                            self.painted[i] = false;
                             self.ports[i].reset();
                             let commands = self.replay.invalidate(i, Reason::Page);
                             self.apply(commands);
@@ -132,6 +158,7 @@ impl Group {
             self.places[i] = Place {
                 origin: self.follow.origin(i),
                 address: self.follow.place(i),
+                document: self.follow.document(i),
                 ready: true,
             };
             self.replay.place(i, self.places[i]);
@@ -145,7 +172,7 @@ impl Group {
     }
 
     #[track_caller]
-    fn until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) -> Result<()> {
+    pub fn until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) -> Result<()> {
         let start = Instant::now();
         loop {
             self.pump()?;
@@ -194,7 +221,7 @@ impl Group {
     }
 
     #[track_caller]
-    fn title_in(&mut self, pane: usize, value: &str) -> Result<()> {
+    pub fn title_in(&mut self, pane: usize, value: &str) -> Result<()> {
         self.until(&format!("No title {value} in pane {pane}"), |group| {
             let seen = &mut group.tabs[pane].seen;
             let found = seen
@@ -221,9 +248,14 @@ impl Group {
 
     /// A first frame and an answer from every page.
     #[track_caller]
-    fn ready(&mut self) -> Result<()> {
+    pub fn ready(&mut self) -> Result<()> {
+        self.until("No page", |group| group.loads.iter().all(|n| *n > 0))?;
         // Several engines start at once, and the machine may be busy.
         for (i, tab) in self.tabs.iter().enumerate() {
+            // A page where nothing moves paints once.
+            if std::mem::replace(&mut self.painted[i], true) {
+                continue;
+            }
             let start = Instant::now();
             while tab.host.take_frame().is_none() {
                 ensure!(
@@ -234,7 +266,7 @@ impl Group {
                 thread::sleep(Duration::from_millis(8));
             }
         }
-        self.until("No page", |group| group.loads.iter().all(|n| *n > 0))
+        Ok(())
     }
 
     fn input(&mut self, x: f64, y: f64, action: Action) {
@@ -264,7 +296,7 @@ impl Group {
         self.send(x, y, Action::Release)
     }
 
-    fn rest(&mut self, ms: u64) -> Result<()> {
+    pub fn rest(&mut self, ms: u64) -> Result<()> {
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(ms) {
             self.pump()?;
@@ -280,7 +312,7 @@ impl Group {
         }
     }
 
-    fn stroke(&mut self, action: A) -> Result<()> {
+    pub fn stroke(&mut self, action: A) -> Result<()> {
         let (code, down) = match &action {
             A::Key { code, down, .. } => (*code, *down),
             _ => (0, true),
@@ -290,6 +322,11 @@ impl Group {
             submits: code == 13 && down,
             presses: matches!(code, 13 | 32),
             down,
+            text: down
+                && match &action {
+                    A::Key { text, code, .. } => !text.is_empty() && *code != 13,
+                    _ => true,
+                },
             local: false,
         };
         self.follow.acted(self.now());
@@ -297,7 +334,7 @@ impl Group {
         self.send(0., 0., Action::Typed(typed))
     }
 
-    fn key(&mut self, code: u16, text: &str) -> Result<()> {
+    pub fn key(&mut self, code: u16, text: &str) -> Result<()> {
         for down in [true, false] {
             self.stroke(A::Key {
                 code,
@@ -309,7 +346,7 @@ impl Group {
         Ok(())
     }
 
-    fn write(&mut self, text: &str) -> Result<()> {
+    pub fn write(&mut self, text: &str) -> Result<()> {
         for c in text.chars() {
             let code = if c == ' ' {
                 32
@@ -321,7 +358,7 @@ impl Group {
         Ok(())
     }
 
-    fn change_leader(&mut self, pane: usize) {
+    pub fn change_leader(&mut self, pane: usize) {
         let commands = self.replay.stop(0, Reason::Paused);
         self.apply(commands);
         assert!(self.replay.resume(pane));
@@ -340,7 +377,42 @@ impl Group {
         );
     }
 
-    fn silent(&self, title: &str) {
+    pub fn silent_in(&self, pane: usize, title: &str) {
+        assert!(
+            !self.tabs[pane]
+                .seen
+                .iter()
+                .any(|e| matches!(e, E::Title { title: t, .. } if t == title)),
+            "{} reported {title}",
+            self.engines[pane]
+        );
+    }
+
+    /// Put focus somewhere in the leading pane only, as a user can who
+    /// works in each pane separately for a moment.
+    pub fn press_alone(&mut self, x: f64, y: f64) -> Result<()> {
+        self.ready()?;
+        // Frames load after the page around them.
+        self.rest(500)?;
+        let leader = self.replay.leader();
+        let commands = self.replay.stop(leader, Reason::Paused);
+        self.apply(commands);
+        let host = &mut self.tabs[leader].host;
+        host.send(Input::Motion(x, y));
+        for down in [true, false] {
+            host.web(A::Click {
+                button: mellow_host::Button::Left,
+                down,
+                count: 1,
+                modifiers: 0,
+            });
+        }
+        self.rest(250)?;
+        assert!(self.replay.resume(leader));
+        Ok(())
+    }
+
+    pub fn silent(&self, title: &str) {
         for (tab, engine) in self.tabs.iter().zip(&self.engines) {
             assert!(
                 !tab.seen
@@ -435,7 +507,7 @@ pub(super) fn check_viewport_return(open: impl FnOnce(&str) -> Result<Tab>) -> R
     Ok(())
 }
 
-fn linked_tab(engine: &str, url: &str) -> Result<(SiteData, Tab)> {
+pub(super) fn linked_tab(engine: &str, url: &str) -> Result<(SiteData, Tab)> {
     let mut data = SiteData::default();
     let host = data.compare(engine, url.into(), Size::new(720, 460))?;
     Ok((data, Tab { host, seen: vec![] }))
@@ -753,8 +825,7 @@ fn what_is_typed_in_a_private_field_stays_in_one_pane() -> Result<()> {
 #[ignore = "Requires Chromium and Gecko"]
 fn typing_and_enter_search_in_every_pane() -> Result<()> {
     let site = Site::new(String::new())?;
-    let mut group = Group::new(&format!("{}/find", site.origin))?;
-    group.ready()?;
+    let mut group = Group::pair(&format!("{}/find", site.origin))?;
     group.tap(0.25, 0.1)?;
     group.write("lake trail")?;
     group.title("Query lake trail")?;
@@ -772,8 +843,7 @@ fn typing_and_enter_search_in_every_pane() -> Result<()> {
 #[ignore = "Requires Chromium and Gecko"]
 fn other_fields_follow_too() -> Result<()> {
     let site = Site::new(String::new())?;
-    let mut group = Group::new(&format!("{}/find", site.origin))?;
-    group.ready()?;
+    let mut group = Group::pair(&format!("{}/find", site.origin))?;
     // A text area, an editable element and a checkbox.
     group.tap(0.25, 0.3)?;
     group.write("note")?;

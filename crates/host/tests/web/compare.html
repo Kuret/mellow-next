@@ -12,6 +12,8 @@
   #secret, #other, form { left: 10vw; top: 85vh; width: 25vw; height: 10vh }
   #other { left: 40vw }
   form { left: 70vw }
+  #private { position: static }
+  #secret { position: absolute }
   form button { width: 100%; height: 100% }
   @supports (-moz-appearance:none) {
     #next { left: 52vw }
@@ -21,7 +23,7 @@
 <button id="next" type="button">View ship</button>
 <div id="rail"></div>
 <div id="list"><div id="items"></div></div>
-<input id="secret" type="password">
+<form id="private"><input id="secret" type="password"></form>
 <button id="other" type="button">Remove</button>
 <form><button>Submit</button></form>
 <script>

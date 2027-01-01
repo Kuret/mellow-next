@@ -73,6 +73,8 @@ mod ladybird_guide;
 #[cfg(all(target_os = "linux", feature = "ladybird-profiles"))]
 #[path = "web/ladybird_profiles.rs"]
 mod ladybird_profiles;
+#[path = "web/linked_safety.rs"]
+mod linked_safety;
 #[path = "web/partitions.rs"]
 mod partitions;
 #[cfg(all(target_os = "linux", feature = "patch-tests"))]
@@ -189,6 +191,11 @@ impl Site {
                         "/stray" => include_bytes!("web/stray.html").to_vec(),
                         path if path.starts_with("/cookies/") => {
                             let (line, body) = consent::serve(path, request.starts_with("POST "), &remote, &host);
+                            status = line;
+                            body
+                        }
+                        path if path.starts_with("/guard/") => {
+                            let (line, body) = linked_safety::serve(path, &remote);
                             status = line;
                             body
                         }
