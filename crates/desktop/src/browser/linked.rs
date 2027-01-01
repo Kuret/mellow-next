@@ -83,7 +83,7 @@ fn status(scene: &Comparison) -> String {
     if let Some(stop) = scene.stopped() {
         let engine = scene.panes[stop.pane].engine;
         return match stop.reason {
-            Reason::Sensitive => "This form asks for a password or payment details. Choose Use separately and fill it in for each pane. Then link input again.".into(),
+            Reason::Sensitive => "This button could sign you in, pay or confirm something. Choose Use separately and complete that step in each pane. Then choose Link input.".into(),
             Reason::Interrupted if scene.panes[stop.pane].failed => {
                 format!("{engine} stopped. Choose Retry to open the page again.")
             }

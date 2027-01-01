@@ -38,7 +38,7 @@ private fun MobileComparison.notice(): String? {
                 "${engines[it.pane]} can’t go back. Use the Back arrow in the other pane."
             }
         reason == ComparisonPause.SENSITIVE ->
-            "This form asks for a password or payment details. Choose Use separately and fill it in for each pane. Then choose Link."
+            "This button could sign you in, pay or confirm something. Choose Use separately and complete that step in each pane. Then choose Link."
         reason != null -> "Input stopped. Choose Link to continue."
         keptPrivate -> "This field is private. What you type stays in the $lead pane."
         refusal != null ->

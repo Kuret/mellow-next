@@ -138,7 +138,7 @@ class ComparisonScreenTest {
                     assertEquals(ComparisonPause.SENSITIVE, pair.reason)
                 }
                 compose
-                    .onNodeWithText("asks for a password", substring = true)
+                    .onNodeWithText("could sign you in", substring = true)
                     .assertIsDisplayed()
                 compose.onRoot().saveScreen("$screen-sensitive")
                 compose.runOnIdle {

@@ -1418,10 +1418,13 @@ impl Browser {
                 if engines.supports("WebKit") {
                     return (names, "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. WebKit uses temporary site data, allows only same-origin GET navigation and ignores typing.".into());
                 }
+                if engines.supports("WebKit") {
+                    return (names, "Clicks and typing run in every pane except WebKit, with the accounts you’re signed in to in each engine. WebKit only follows scrolling, because Mellow can’t be sure in time that it still shows the same page. If you choose Send or Delete, it happens once per pane.".into());
+                }
                 let typing = if engines.supports("Ladybird") {
-                    "Clicks run in every pane, with the accounts you’re signed in to in each engine. Typing stays in the leading pane, because Mellow can’t reliably check for private fields in Ladybird. If you choose Buy or Send, it happens once per pane."
+                    "Clicks run in every pane, with the accounts you’re signed in to in each engine. Typing stays in the leading pane, because Mellow can’t reliably check for private fields in Ladybird. If you choose Send or Delete, it happens once per pane."
                 } else {
-                    "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. If you choose Buy or Send, it happens once per pane."
+                    "Clicks and typing run in every pane, with the accounts you’re signed in to in each engine. If you choose Send or Delete, it happens once per pane."
                 };
                 return (names, typing.into());
             }
