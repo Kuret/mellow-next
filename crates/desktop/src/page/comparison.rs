@@ -285,13 +285,17 @@ impl Pane {
         #[cfg(all(target_os = "macos", feature = "native-webkit"))]
         if let Some(view) = &self.native {
             // A native pane never has a helper as well.
-            return view.send(command);
+            return view.send(command, answer);
         }
         if let Some(host) = self.host.as_mut() {
             self.port.send(host.as_mut(), self.size, command, answer);
         }
     }
     fn bound(&self, answer: NonZeroU32, steps: Vec<Step>) {
+        #[cfg(all(target_os = "macos", feature = "native-webkit"))]
+        if let Some(view) = &self.native {
+            return view.refuse(answer);
+        }
         if let Some(host) = self.host.as_ref() {
             host.bound(answer, steps);
         }

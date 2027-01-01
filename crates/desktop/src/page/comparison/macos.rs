@@ -401,20 +401,37 @@ impl NativePane {
         }
     }
 
-    pub(super) fn send(&self, command: Command) {
+    /// Input with an answer belongs to the page that gave it. It only goes
+    /// to that page, and the comparison hears about it when it did not.
+    pub(super) fn send(&self, command: Command, answer: Option<NonZeroU32>) {
         match command {
             Command::Inspect(q) => self.inspect(q),
             Command::Cancel | Command::Slide { .. } => self.leave(true),
             Command::Deliver(gesture) => {
-                if (!self.current() || !self.visible || !self.deliver(gesture.at, gesture.action))
-                    && self
-                        .send
-                        .try_send((self.generation, Note::Event(Event::InputInterrupted)))
-                        .is_err()
-                {
-                    self.failed.store(true, Ordering::Release);
+                let took =
+                    self.current() && self.visible && self.deliver(gesture.at, gesture.action);
+                if !took {
+                    if self.down.get() {
+                        self.leave(true);
+                    }
+                    self.report(answer.map_or(Event::InputInterrupted, Event::Dropped));
                 }
             }
+        }
+    }
+
+    /// Keystrokes that belong to an answer. This pane takes none.
+    pub(super) fn refuse(&self, answer: NonZeroU32) {
+        self.report(Event::Dropped(answer));
+    }
+
+    fn report(&self, event: Event) {
+        if self
+            .send
+            .try_send((self.generation, Note::Event(event)))
+            .is_err()
+        {
+            self.failed.store(true, Ordering::Release);
         }
     }
 }

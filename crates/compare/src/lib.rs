@@ -331,10 +331,11 @@ impl Probe {
     }
 
     /// This expression is built locally from typed data. No script, URL,
-    /// selector or text from a caller is inserted into JavaScript.
+    /// selector or text from a caller is inserted into JavaScript. What it
+    /// has to remember stays with the document, in the world that it ran in.
     pub fn expression(&self) -> String {
         format!(
-            "JSON.stringify(({TARGET_SCRIPT})(document,{}))",
+            "JSON.stringify(({TARGET_SCRIPT})(document,{},undefined,globalThis.mellowSeen??={{}}))",
             self.json()
         )
     }
