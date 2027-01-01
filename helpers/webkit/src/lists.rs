@@ -192,13 +192,19 @@ pub async fn private(home: &Path, rules: &str) -> Result<Set> {
 
 struct Private(PathBuf);
 
+/// Left by a helper that stopped during a compile. The supervisor removes
+/// the whole home as well. This covers a home that is used again.
+pub fn forget_private(home: &Path) -> Result<PathBuf> {
+    let path = home.join("own-rules");
+    if path.symlink_metadata().is_ok() {
+        fs::remove_dir_all(&path)?;
+    }
+    Ok(path)
+}
+
 impl Private {
     fn new(home: &Path) -> Result<Self> {
-        let path = home.join("own-rules");
-        // Left by a helper that stopped during a compile.
-        if path.symlink_metadata().is_ok() {
-            fs::remove_dir_all(&path)?;
-        }
+        let path = forget_private(home)?;
         fs::create_dir(&path)?;
         Ok(Self(path))
     }

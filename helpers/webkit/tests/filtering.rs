@@ -200,6 +200,26 @@ fn a_site_switch_applies_from_the_next_document_and_only_there() -> Result<()> {
     helper.title(2, "ran fn")
 }
 
+#[test]
+#[ignore = "Requires the WebKitGTK runtime"]
+fn an_important_block_beats_an_exception_from_another_list() -> Result<()> {
+    let site = Site::new(SITE)?;
+    let published = Published::new()?;
+    let update = published.add(
+        1,
+        &[
+            source("ads", "||ads.localhost^\n||new.localhost^$important"),
+            source("unbreak", "@@||ads.localhost^\n@@||new.localhost^"),
+        ],
+    )?;
+    let mut helper = Helper::start(&published)?;
+    helper.rules(&update)?;
+    helper.open(1, site.url("page/"), None)?;
+    helper.title(1, "ran afn")?;
+    assert_eq!(site.count("new/n.js"), 0);
+    Ok(())
+}
+
 /// Enough rules to keep WebKit busy while a page opens.
 fn many() -> String {
     (0..39_000)
@@ -475,5 +495,41 @@ fn webkit_accepts_all_of_the_real_lists() -> Result<()> {
             helper.memory()
         );
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires the WebKitGTK runtime"]
+fn a_crash_leaves_no_own_rules_behind_after_the_next_start() -> Result<()> {
+    const MARK: &str = "marker-51ab";
+    let site = Site::new(SITE)?;
+    let published = Published::new()?;
+    let mut update = published.add(1, &[source("ads", ADS)])?;
+    // Long enough for WebKit to be at work when the helper is killed.
+    update.overlay.rules = (0..900)
+        .map(|i| format!("||{MARK}-{i}.example/*banner{i}*.gif\n"))
+        .collect();
+    let shared = published.rules().parent().unwrap().to_owned();
+    let mut helper = Helper::start(&published)?;
+    helper.rules(&update)?;
+    let folder = helper.home.path().join("own-rules");
+    let start = Instant::now();
+    while !folder.exists() {
+        ensure!(start.elapsed() < Duration::from_secs(15), "No compile.");
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    let home = helper.crash()?;
+    assert!(folder.exists(), "The helper finished before it was killed.");
+    fs::write(folder.join("rest"), MARK)?;
+    assert!(stored(&shared, MARK)?.is_empty());
+    fs::remove_file(home.path().join("wayland-0")).ok();
+
+    update.overlay.rules.clear();
+    let mut helper = Helper::at(home, &published, &library())?;
+    helper.rules(&update)?;
+    helper.open(1, site.url("page/"), None)?;
+    helper.applied(1, 1)?;
+    assert!(stored(helper.home.path(), MARK)?.is_empty());
+    assert!(stored(&shared, MARK)?.is_empty());
     Ok(())
 }

@@ -197,7 +197,17 @@ impl Helper {
     }
 
     pub fn with(published: &Published, library: &Path) -> Result<Self> {
-        let home = tempfile::tempdir()?;
+        Self::at(tempfile::tempdir()?, published, library)
+    }
+
+    /// Kill it without a chance to clean up, and keep its home.
+    pub fn crash(mut self) -> Result<tempfile::TempDir> {
+        self.child.kill()?;
+        self.child.wait()?;
+        Ok(std::mem::replace(&mut self.home, tempfile::tempdir()?))
+    }
+
+    pub fn at(home: tempfile::TempDir, published: &Published, library: &Path) -> Result<Self> {
         let display = Profile::attach(home.path(), NAMES.into())?;
         let mut child = Command::new(env!("CARGO_BIN_EXE_mellow-webkit"))
             .current_dir(home.path())

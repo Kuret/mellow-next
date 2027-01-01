@@ -97,11 +97,13 @@ fn load(folder: &Path, hash: &str) -> Result<Arc<Base>> {
 impl Gate {
     pub fn open(version: &str) -> Result<Rc<Self>> {
         let folder = location(RULES_DIR)?;
+        let home = env::current_dir()?;
+        lists::forget_private(&home)?;
         Ok(Rc::new(Self {
             lists: Lists::open(&folder, version)?,
             folder,
             library: location(LIBRARY)?,
-            home: env::current_dir()?,
+            home,
             state: RefCell::default(),
         }))
     }
