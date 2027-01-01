@@ -14,7 +14,9 @@ const source = fs.readFileSync(
 function controller(textureHandshake) {
   const replies = [];
   let launches = 0;
-  const receive = vm.runInNewContext(source + "\nprofileController()", {
+  const receive = vm.runInNewContext(
+    source + "\nprofileController(null, null, null, null, spareWindow())",
+    {
     ChromeUtils: {
       importESModule: () => ({
         BrowserWindowTracker: {
@@ -34,6 +36,9 @@ function controller(textureHandshake) {
     Ci: {},
     window: {},
     quit: assert.fail,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    closed: false,
   });
   return { receive, replies, launches: () => launches };
 }
@@ -61,5 +66,99 @@ test("a profile can report readiness without opening a page", () => {
     receive({ Open: { id: 2, size: {}, url: "https://example.test", shield: true } });
     assert.equal(launches(), 1);
     assert.throws(() => receive({ Prepare: 2 }), /Invalid page ID/);
+  }
+});
+
+function spares() {
+  const timers = [];
+  const opened = [];
+  let now = 10000;
+  const spare = vm.runInNewContext(source + "\nspareWindow()", {
+    ChromeUtils: {
+      importESModule: () => ({
+        BrowserWindowTracker: {
+          async promiseOpenWindow() {
+            const listeners = new Set();
+            const child = {
+              closed: false,
+              close() {
+                this.closed = true;
+              },
+              gBrowser: {
+                tabs: [{}],
+                currentURI: { spec: "about:blank" },
+                tabContainer: {
+                  addEventListener: (_, fn) => listeners.add(fn),
+                  removeEventListener: (_, fn) => listeners.delete(fn),
+                },
+              },
+              listeners,
+            };
+            opened.push(child);
+            return child;
+          },
+        },
+      }),
+    },
+    Cc: { "@mozilla.org/supports-string;1": { createInstance: () => ({}) } },
+    Ci: {},
+    window: {},
+    closed: false,
+    Date: { now: () => now },
+    logFailure: assert.fail,
+    queueMicrotask,
+    setTimeout: (fn) => timers.push(fn),
+    clearTimeout() {},
+  });
+  const settle = () => new Promise(setImmediate);
+  return {
+    spare,
+    opened,
+    async tick(ms) {
+      now += ms;
+      timers.splice(0).forEach((fn) => fn());
+      await settle();
+    },
+  };
+}
+
+test("one blank window waits for the next tab and serves only that tab", async () => {
+  const { spare, opened, tick } = spares();
+  const first = await spare.take({});
+  assert.equal(opened.length, 1);
+  await tick(1000);
+  assert.equal(opened.length, 2);
+  assert.equal(opened[1].listeners.size, 1);
+  const second = await spare.take({});
+  assert.equal(second, opened[1]);
+  assert.notEqual(first, second);
+  // The page's own guard replaces the one for the blank window.
+  assert.equal(second.listeners.size, 0);
+  assert.equal(opened.length, 2);
+});
+
+test("no window is built while somebody is typing or scrolling", async () => {
+  const { spare, opened, tick } = spares();
+  await spare.take({});
+  for (let i = 0; i < 3; i++) {
+    spare.touch();
+    await tick(800);
+    assert.equal(opened.length, 1);
+  }
+  await tick(1000);
+  assert.equal(opened.length, 2);
+});
+
+test("a blank window that something else has used is thrown away", async () => {
+  for (const spoil of [
+    (child) => child.gBrowser.tabs.push({}),
+    (child) => (child.gBrowser.currentURI.spec = "https://example.test/"),
+  ]) {
+    const { spare, opened, tick } = spares();
+    await spare.take({});
+    await tick(1000);
+    spoil(opened[1]);
+    assert.equal(await spare.take({}), opened[2]);
+    assert.ok(opened[1].closed);
   }
 });

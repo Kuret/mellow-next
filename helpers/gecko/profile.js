@@ -64,8 +64,9 @@ function spareWindow() {
     async take(size) {
       const ready = spare;
       spare = null;
-      const child = await ready;
       later(size);
+      if (!ready) return open(size);
+      const child = await ready;
       if (!child || child.closed) return open(size);
       child.gBrowser.tabContainer.removeEventListener("TabOpen", refuse);
       if (untouched(child)) return child;
