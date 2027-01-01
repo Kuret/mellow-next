@@ -280,3 +280,90 @@ fn webkit_never_widens_a_patternless_ping_rule_to_worker_imports() {
         serde_json::json!(["other", "ping"])
     );
 }
+
+const LADYBIRD: Target = Target {
+    flavor: Flavor::Ladybird,
+    mobile: false,
+};
+
+fn ladybird_engine(text: &str) -> adblock::Engine {
+    let mut set = adblock::lists::FilterSet::new(false);
+    set.add_filter_list(format!("{text}\n@@*$document\n"), Default::default());
+    adblock::Engine::new_with_filter_set(set)
+}
+
+#[test]
+fn ladybird_stops_malicious_documents_despite_the_blanket_page_exception() {
+    let text = ladybird_text(
+        LADYBIRD,
+        &[
+            Source {
+                stop: true,
+                ..source(
+                    "||evil.test^\n||limited.test^$document,domain=shop.test\n||asset.test^$script\n@@||exception.test^\n/evil[0-9]+$/",
+                )
+            },
+            source("||ordinary.test^"),
+        ],
+    );
+    assert!(text.contains("||evil.test^$document,important\n"));
+    assert!(text.contains("||limited.test^$document,important,domain=shop.test\n"));
+    assert_eq!(text.matches("$document,important").count(), 2);
+    let engine = ladybird_engine(&text);
+    for (host, blocked) in [
+        ("evil", true),
+        ("limited", false),
+        ("ordinary", false),
+        ("asset", false),
+        ("exception", false),
+    ] {
+        let request = adblock::request::Request::new(
+            &format!("https://{host}.test/"),
+            "https://other.test/",
+            "document",
+            "GET",
+        )
+        .unwrap();
+        assert_eq!(
+            engine.check_network_request(&request).should_block(),
+            blocked,
+            "{host}"
+        );
+    }
+}
+
+#[test]
+fn ladybird_keeps_parameters_on_excepted_sites_across_lists() {
+    let text = ladybird_text(
+        LADYBIRD,
+        &[
+            source("*$removeparam=ref"),
+            source("@@||keep.test^$removeparam=ref"),
+        ],
+    );
+    assert!(text.contains("to=~keep.test"));
+    let engine = ladybird_engine(&text);
+    for (host, rewrite) in [("sub.keep.test", false), ("elsewhere.test", true)] {
+        let request = adblock::request::Request::new(
+            &format!("https://{host}/?ref=123&x=1"),
+            "https://other.test/",
+            "xhr",
+            "GET",
+        )
+        .unwrap();
+        assert_eq!(
+            engine
+                .check_network_request(&request)
+                .rewritten_url
+                .is_some(),
+            rewrite,
+            "{host}"
+        );
+    }
+    for rules in [
+        "*$removeparam=ref\n@@/checkout/$removeparam=ref",
+        "*$removeparam=ref,to=keep.test\n@@||keep.test^$removeparam",
+    ] {
+        assert!(!ladybird_text(LADYBIRD, &[source(rules)]).contains("removeparam=ref"));
+    }
+}

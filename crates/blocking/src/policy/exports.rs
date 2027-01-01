@@ -67,6 +67,122 @@ pub(super) fn redirect(out: &mut String, line: &str, ladybird: bool) {
     }
 }
 
+/// Ladybird checks main documents against every rule. Its helper allows all
+/// of them with `@@*$document`, so only `important` rules refuse a page. Add
+/// such a copy for a rule that may stop one, with its other conditions.
+fn stop(out: &mut String, line: &str) {
+    use adblock::lists::{ParsedLine, parse_filter};
+    let Ok(ParsedLine::Network(rule)) = parse_filter(line, false, Default::default()) else {
+        return;
+    };
+    if line.starts_with("@@")
+        || !rule.mask.contains(Mask::FROM_DOCUMENT)
+        || rule.is_csp()
+        || rule.is_redirect()
+        || rule.is_removeparam()
+    {
+        return;
+    }
+    let regex = line.starts_with('/') && line.ends_with('/');
+    let (pattern, options) = match line.rsplit_once('$') {
+        Some(parts) if !regex => parts,
+        _ => (line, ""),
+    };
+    let conditions = [
+        "domain=",
+        "from=",
+        "to=",
+        "denyallow=",
+        "method=",
+        "match-case",
+        "badfilter",
+    ];
+    let keep = options.split(',').filter(|o| {
+        conditions.iter().any(|c| o.starts_with(c))
+            || matches!(
+                *o,
+                "1p" | "3p"
+                    | "~1p"
+                    | "~3p"
+                    | "first-party"
+                    | "third-party"
+                    | "~third-party"
+                    | "~first-party"
+            )
+    });
+    let options: Vec<_> = ["document", "important"].into_iter().chain(keep).collect();
+    push(out, &format!("{pattern}${}", options.join(",")));
+}
+
+// The parser in LibFetch cannot express removeparam exceptions. The core
+// keeps all parameters when any exception matches. Protect at least the
+// same destinations, even if an exception was scoped to a path or a method.
+// If the destination cannot be bounded, omit the rewrites entirely.
+#[derive(Default)]
+struct Parameters {
+    hosts: std::collections::BTreeSet<String>,
+    unbounded: bool,
+    removals: Vec<String>,
+}
+
+impl Parameters {
+    fn keep(&mut self, line: &str) {
+        let Some((pattern, opts)) = line.rsplit_once('$') else {
+            self.unbounded = true;
+            return;
+        };
+        let destinations = opts.split(',').find_map(|o| o.strip_prefix("to="));
+        if let Some(to) = destinations {
+            for host in to.split('|') {
+                self.exclude(host);
+            }
+        } else if let Some((host, _)) = pattern
+            .strip_prefix("||")
+            .and_then(|p| p.split_once(['/', '^', ':']))
+        {
+            self.exclude(host);
+        } else {
+            self.unbounded = true;
+        }
+    }
+
+    fn exclude(&mut self, host: &str) {
+        if self.unbounded {
+            return;
+        }
+        let host = host.to_ascii_lowercase();
+        if self.hosts.len() >= 128 || !mellow_address::filtering::valid_host(&host, true) {
+            self.unbounded = true;
+        } else {
+            self.hosts.insert(host);
+        }
+    }
+
+    fn write(self, out: &mut String) {
+        if self.unbounded {
+            return;
+        }
+        let skip = self
+            .hosts
+            .into_iter()
+            .map(|h| format!("~{h}"))
+            .collect::<Vec<_>>()
+            .join("|");
+        for line in self.removals {
+            if skip.is_empty() {
+                push(out, &line);
+            } else if !line
+                .rsplit_once('$')
+                .is_some_and(|(_, opts)| opts.split(',').any(|o| o.starts_with("to=")))
+                && line.len() + skip.len() + 4 <= 16384
+                && out.len() + line.len() + skip.len() + 5 <= input::TOTAL * 2
+            {
+                push(out, &format!("{line},to={skip}"));
+            }
+        }
+    }
+}
+
 /// Plain text for Ladybird's own adblock engine, with its six built-in
 /// replacements. Empty output means there is no usable list.
 pub fn ladybird_text(target: Target, sources: &[Source<'_>]) -> String {
@@ -75,16 +191,32 @@ pub fn ladybird_text(target: Target, sources: &[Source<'_>]) -> String {
         if check_limits(sources).is_err() {
             return out;
         }
+        let mut params = Parameters::default();
         for source in sources {
             let Ok(text) = conditions::resolve(source, target) else {
                 return String::new();
             };
             scan(&text, source.trust, |line, rule| match rule {
                 Rule::Network { redirect: true, .. } => redirect(&mut out, line, true),
-                Rule::Network { .. } | Rule::Cosmetic { plain: true } => push(&mut out, line),
+                Rule::KeepParameters => params.keep(line),
+                Rule::Network { .. }
+                    if line.rsplit_once('$').is_some_and(|(_, opts)| {
+                        opts.split(',').any(|o| o.starts_with("removeparam="))
+                    }) =>
+                {
+                    params.removals.push(line.to_owned())
+                }
+                Rule::Network { .. } => {
+                    push(&mut out, line);
+                    if source.stop {
+                        stop(&mut out, line);
+                    }
+                }
+                Rule::Cosmetic { plain: true } => push(&mut out, line),
                 _ => {}
             });
         }
+        params.write(&mut out);
         out
     })
     .unwrap_or_default()
