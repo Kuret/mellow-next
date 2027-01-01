@@ -30,7 +30,7 @@ fn decoration(name: &str) -> bool {
 }
 
 /// The parts of an address that say which page it is.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct Address {
     origin: String,
     path: String,
@@ -211,10 +211,8 @@ impl Follow {
     }
 
     pub fn place(&self, pane: usize) -> u64 {
-        if self.same(pane) {
-            return number(&self.pages[self.leader].url);
-        }
-        number(&self.pages[pane].url)
+        let pane = if self.same(pane) { self.leader } else { pane };
+        number(&self.pages[pane].address)
     }
 
     /// The address a pane can join at. Never a form result.

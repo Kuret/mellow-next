@@ -133,3 +133,16 @@ fn a_token_that_differs_every_time_does_not_keep_two_panes_apart() {
     assert_eq!(follow.course(1), Course::Same);
     assert!(visits(&mut follow, 20_000).is_empty());
 }
+
+#[test]
+fn an_anchor_added_by_the_click_itself_is_not_another_page() {
+    let mut follow = group();
+    let before = (follow.place(0), follow.place(1));
+    // The leading page reacts before the other pane got its click. That
+    // click still has to go through.
+    follow.address(100, 0, "https://news.test/#ship1", true, true);
+    assert_eq!((follow.place(0), follow.place(1)), before);
+    follow.address(200, 0, "https://news.test/ship", true, true);
+    assert_ne!(follow.place(0), before.0);
+    assert_eq!(follow.place(1), before.1);
+}
