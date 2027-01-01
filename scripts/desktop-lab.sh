@@ -7,7 +7,15 @@ system=$(uname -s)
 if [[ $system == Darwin ]]; then
     mkdir -p "$root"
     bundle=$(mktemp -d "$root/mac.XXXXXXXX")
-    trap 'rm -rf "$bundle"' EXIT
+    # A Mac has Bash 3.2. If it can't parse this script, it stops halfway and
+    # takes its exit status from the trap. Only the last line sets "finished".
+    finished=
+    finish() {
+        local status=$?
+        rm -rf "$bundle"
+        [[ -n $finished || $status != 0 ]] || exit 1
+    }
+    trap finish EXIT
     export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
 fi
 (
@@ -32,7 +40,7 @@ if [[ $system == Linux ]]; then
     # The browser prefers the patched runtime with uBlock Origin if you built
     # it. Set MELLOW_CEF_UBO to an empty value to run stock Chromium instead.
     patched="$PWD/target/cef-ubo/bundle/mellowcef"
-    if [[ ! -v MELLOW_CEF_UBO && -x $patched ]]; then
+    if [[ -z ${MELLOW_CEF_UBO+set} && -x $patched ]]; then
         export MELLOW_CEF_UBO="$patched"
     fi
     gecko="$PWD/target/gecko-build/linux/dist/firefox/firefox"
@@ -44,3 +52,4 @@ fi
 export MELLOW_CEF_OSR="$bundle/mellowcef.app/Contents/MacOS/mellowcef"
 test -x "$MELLOW_CEF_OSR"
 "$@"
+finished=1
