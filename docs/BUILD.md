@@ -229,12 +229,13 @@ The [pace benchmark](../scripts/pace.py) opens the same local pages in both engi
 Use the Sway tools from the [browser checks](#reproduce-the-checks), a systemd user session and release builds of both helpers. Each engine runs in its own systemd scope, so the CPU time includes every process it starts.
 
 ```sh
-export MELLOW_CEF_OSR="$PWD/target/cef/release/mellowcef"
+# Or set MELLOW_CEF_OSR to a stock CEF helper
+export MELLOW_CEF_UBO="$PWD/target/cef-ubo/bundle/mellowcef"
 export MELLOW_GECKO="$PWD/target/gecko-build/linux/dist/firefox/firefox"
 python3 scripts/pace.py
 python3 scripts/pace.py gecko --only scroll,answer --repeat 3
 MELLOW_GECKO_WAYLAND=0 python3 scripts/pace.py gecko
-# A folder with the cef and gecko folders from a Windows ZIP
+# A folder with gecko and cef-ubo or cef from a Windows ZIP
 python3 scripts/pace.py --windows /path/to/helpers
 ```
 

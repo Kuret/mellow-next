@@ -2,6 +2,7 @@
 //! its frames. Every frame shows its own scroll position in a colored
 //! ruler, so a repeated or late image cannot count as motion.
 use super::*;
+use anyhow::Context;
 
 const ROW: f64 = 16.;
 const LENGTH: usize = 60_000;
@@ -350,7 +351,10 @@ fn pace(chromium: bool) -> Result<()> {
     let mut open = |path: &str| -> Result<Run> {
         let url = format!("{}{path}", site.origin);
         let host = if chromium {
-            profile.chromium(env::var("MELLOW_CEF_OSR")?.into(), url, size, true)?
+            // The same runtime as the product, with uBlock Origin if it
+            // has the patched one.
+            let chromium = mellow_host::chromium().context("Chromium is missing.")?;
+            profile.open_chromium(&chromium, url, size)?
         } else {
             profile.gecko(env::var("MELLOW_GECKO")?.into(), url, size)?
         };

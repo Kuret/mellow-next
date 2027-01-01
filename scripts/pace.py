@@ -47,15 +47,20 @@ def binary(windows):
 def wine(folder, home):
     """A fresh prefix. Never touch the user's own Wine or Proton files."""
     prefix = home / "wine"
+    ubo = (folder / "cef-ubo").is_dir()
+    chromium = "cef-ubo" if ubo else "cef"
     env = {
         "WINEPREFIX": str(prefix),
         "WINEDEBUG": "-all",
         "WINEDLLOVERRIDES": "mscoree,mshtml=",
         "HOME": str(home),
         "LIBGL_ALWAYS_SOFTWARE": "1",
-        "MELLOW_CEF_OSR": r"C:\Mellow\cef\mellowcef.exe",
+        "MELLOW_CEF_UBO" if ubo else "MELLOW_CEF_OSR": (
+            rf"C:\Mellow\{chromium}\mellowcef.exe"
+        ),
         "MELLOW_GECKO": r"C:\Mellow\gecko\firefox.exe",
     }
+    os.environ.pop("MELLOW_CEF_UBO", None)
     os.environ.update(env)
     sp.run(["wineboot", "--init"], check=True, timeout=100, stderr=sp.DEVNULL)
     sp.run(["wineserver", "-w"], check=True, timeout=60)
@@ -125,7 +130,7 @@ if __name__ == "__main__":
     parser.add_argument("engines", nargs="*", default=["chromium", "gecko"])
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument(
-        "--windows", type=Path, help="a folder with the cef and gecko helpers for Windows"
+        "--windows", type=Path, help="a folder with the Chromium and Gecko helpers for Windows"
     )
     parser.add_argument(
         "--only", help="run only these parts, such as open,switch,scroll,answer"
