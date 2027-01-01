@@ -1,6 +1,7 @@
 //! One CEF browser surface. Its state, input seat and developer tools
 //! belong to this view even when other views share the network context.
 use super::*;
+use mellow_surface::Step;
 
 pub(super) struct View {
     pub state: Arc<State>,
@@ -13,7 +14,8 @@ pub(super) struct View {
     scheme: scheme::Override,
     inspectable: bool,
     /// May answer questions about its controls.
-    linked: bool,
+    linked: Option<compare::Questions>,
+    _answers: Option<Registration>,
     closing: bool,
     muted: bool,
     hidden: bool,
@@ -96,12 +98,23 @@ impl View {
             .host()
             .context("CEF did not create a browser host.")?;
         host.set_focus(1);
-        let mut scheme = scheme::Override::default();
+        let (linked, _answers) = match linked && web {
+            true => {
+                let (questions, answers) = compare::Questions::watch(state.clone(), &host);
+                (Some(questions), answers)
+            }
+            false => (None, None),
+        };
+        let mut scheme = match &linked {
+            Some(questions) => scheme::Override::new(questions.sessions.clone()),
+            None => scheme::Override::default(),
+        };
         scheme.follow(&host);
 
         // A linked pane can sit next to tabs with developer tools. Its own
         // stay off, so nothing else can take the input meant for its page.
-        let inspectable = web && !linked && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
+        let inspectable =
+            web && linked.is_none() && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
         #[cfg(feature = "experimental-ubo")]
         let blocker = ubo::enabled()
             .then(|| ubo::Guard::new(&browser, &state))
@@ -118,6 +131,7 @@ impl View {
             scheme,
             inspectable,
             linked,
+            _answers,
             closing: false,
             muted: false,
             hidden: false,
@@ -228,10 +242,28 @@ impl View {
             ref mut tools,
             ref mut seat,
             inspectable,
-            linked,
+            ref linked,
             ..
         } = *self;
         let command = match command {
+            Control::Bound { answer, steps } => {
+                let holds = !self.hidden
+                    && linked
+                        .as_ref()
+                        .is_some_and(|questions| questions.holds(answer));
+                if !holds {
+                    state.emit(WebEvent::Dropped(answer));
+                    return;
+                }
+                for step in steps {
+                    self.apply(match step {
+                        Step::Motion(x, y) => Control::Input(Input::Motion(x, y)),
+                        Step::Scroll(x, y) => Control::Input(Input::Scroll(x, y)),
+                        Step::Act(action) => Control::Web(action),
+                    });
+                }
+                return;
+            }
             Control::SignIn { field, action } => {
                 if self.hidden || tools.active() || !state.accepts_field(field, browser) {
                     // A normal Tab press can change focus before its key-up.
@@ -341,8 +373,10 @@ impl View {
         match command {
             Control::Input(Input::Resize(size)) => state.resize(host, size),
             Control::Input(input) => seat.apply(input, host),
-            Control::Web(WebAction::Compare(query)) if web && linked && !self.hidden => {
-                compare::query(browser, state, query);
+            Control::Web(WebAction::Compare(query)) if web && !self.hidden => {
+                if let Some(questions) = linked {
+                    questions.ask(host, query);
+                }
             }
             Control::Web(WebAction::Mute(value)) if web => {
                 self.muted = value;
@@ -371,7 +405,9 @@ impl View {
             Control::Dialog(reply) => state.answer_dialog(browser, reply),
             Control::Upload(reply) => state.answer_files(browser, reply),
             Control::Download(command) => state.answer_download(command),
-            Control::SignIn { .. } => state.emit(WebEvent::InputInterrupted),
+            Control::SignIn { .. } | Control::Bound { .. } => {
+                state.emit(WebEvent::InputInterrupted)
+            }
             Control::Web(_) | Control::Inspector(..) | Control::Pulse { .. } => {}
             Control::Freeze(frozen) => {
                 if frozen {

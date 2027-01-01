@@ -4,10 +4,13 @@
 //! Chromium has no call to change it later. Once the system moves away from
 //! the starting value, each page gets the same override that the developer
 //! tools use. Frames in other renderers need a session of their own.
-use super::*;
+use super::{
+    devtools::{Sessions, attach_frames, call, track},
+    *,
+};
 use mellow_surface::ColorScheme;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::OnceLock, sync::atomic::AtomicI32};
+use std::sync::OnceLock;
 
 static CURRENT: Mutex<Option<ColorScheme>> = Mutex::new(None);
 
@@ -24,20 +27,6 @@ pub(super) fn set(scheme: ColorScheme) {
     *CURRENT.lock().unwrap() = Some(scheme);
 }
 
-// Empty for the page itself, or a session for one of its remote frames.
-fn call(host: &BrowserHost, session: &str, method: &str, params: Value) {
-    static LAST: AtomicI32 = AtomicI32::new(0);
-    let mut message = json!({
-        "id": LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
-        "method": method,
-        "params": params,
-    });
-    if !session.is_empty() {
-        message["sessionId"] = session.into();
-    }
-    host.send_dev_tools_message(Some(message.to_string().as_bytes()));
-}
-
 fn recolor(host: &BrowserHost, session: &str) {
     call(
         host,
@@ -49,18 +38,8 @@ fn recolor(host: &BrowserHost, session: &str) {
 
 fn watch(host: &BrowserHost, session: &str) {
     recolor(host, session);
-    call(
-        host,
-        session,
-        "Target.setAutoAttach",
-        json!({
-            "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true,
-            "filter": [{"type": "iframe"}]
-        }),
-    );
+    attach_frames(host, session);
 }
-
-type Sessions = Arc<Mutex<BTreeSet<String>>>;
 
 wrap_dev_tools_message_observer! {
     struct Frames {
@@ -73,20 +52,10 @@ wrap_dev_tools_message_observer! {
             message: Option<&[u8]>,
         ) -> i32 {
             if let Some(Ok(event)) = message.map(serde_json::from_slice::<Value>)
-                && let Some(session) = event["params"]["sessionId"].as_str()
+                && let Some(session) = track(&self.sessions, &event)
+                && let Some(host) = browser.and_then(|browser| browser.host())
             {
-                match event["method"].as_str() {
-                    Some("Target.attachedToTarget") => {
-                        self.sessions.lock().unwrap().insert(session.to_owned());
-                        if let Some(host) = browser.and_then(|browser| browser.host()) {
-                            watch(&host, session);
-                        }
-                    }
-                    Some("Target.detachedFromTarget") => {
-                        self.sessions.lock().unwrap().remove(session);
-                    }
-                    _ => {}
-                }
+                watch(&host, &session);
             }
             1
         }
@@ -102,6 +71,14 @@ pub(super) struct Override {
 }
 
 impl Override {
+    /// A linked pane already follows its frames for another reason.
+    pub fn new(sessions: Sessions) -> Self {
+        Self {
+            sessions,
+            ..Self::default()
+        }
+    }
+
     /// Does nothing at all while the system keeps its starting value.
     pub fn follow(&mut self, host: &BrowserHost) {
         if self.observer.is_none() {
@@ -111,6 +88,7 @@ impl Override {
             self.observer =
                 host.add_dev_tools_message_observer(Some(&mut Frames::new(self.sessions.clone())));
             watch(host, "");
+            self.repeat(host);
             return;
         }
         self.repeat(host);
@@ -140,7 +118,7 @@ impl Override {
     fn repeat(&self, host: &BrowserHost) {
         recolor(host, "");
         let sessions = self.sessions.lock().unwrap().clone();
-        for session in &sessions {
+        for session in sessions.keys() {
             recolor(host, session);
         }
     }

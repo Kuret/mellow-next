@@ -26,6 +26,8 @@ mod capture;
 mod compare;
 #[path = "composition.rs"]
 mod composition;
+#[path = "devtools.rs"]
+mod devtools;
 #[path = "dialog.rs"]
 mod dialog;
 #[path = "display.rs"]
@@ -715,12 +717,6 @@ wrap_client! {
             }
             if source == ProcessId::RENDERER &&
                 message.as_deref().is_some_and(|m| self.state.field_message(_frame.as_deref(), m)) {
-                return 1;
-            }
-            if source == ProcessId::RENDERER && self.state.tools.is_none()
-                && let Some(reply) = message.as_deref().and_then(compare::receive)
-            {
-                self.state.emit(WebEvent::Compared(reply));
                 return 1;
             }
             if source == ProcessId::RENDERER && self.state.tools.is_none()

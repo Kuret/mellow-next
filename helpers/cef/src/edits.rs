@@ -7,8 +7,6 @@ use cef::*;
 #[cfg(feature = "experimental-ubo")]
 #[path = "edits/blocker.rs"]
 pub(super) mod blocker;
-#[path = "edits/compare.rs"]
-pub(super) mod compare;
 #[path = "edits/focus.rs"]
 pub(super) mod focus;
 #[path = "secondary.rs"]
@@ -151,7 +149,7 @@ wrap_render_process_handler! {
         ) -> i32 {
             if source == ProcessId::BROWSER
                 && let (Some(frame), Some(message)) = (frame.as_deref(), message.as_deref())
-                && (compare::inspect(frame, message) || frame.is_main()==1 && identify(frame, message))
+                && frame.is_main()==1 && identify(frame, message)
             {
                 return 1;
             }
