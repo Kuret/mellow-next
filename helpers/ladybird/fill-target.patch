@@ -1,0 +1,488 @@
+--- a/Libraries/LibWebView/WebDriverBrowserConnection.cpp
++++ b/Libraries/LibWebView/WebDriverBrowserConnection.cpp
+@@ -18,6 +18,9 @@
+ 
+ namespace WebView {
+ 
++// Mellow: the version of the bound sign-in write in this runtime.
++static constexpr u64 mellow_fill_version = 1;
++
+ ErrorOr<NonnullRefPtr<WebDriverBrowserConnection>> WebDriverBrowserConnection::connect(ByteString const& webdriver_endpoint)
+ {
+ #if defined(AK_OS_MACOS)
+@@ -317,9 +320,101 @@
+ 
+     JsonObject result;
+     result.set("ui"sv, view->webdriver_session_history());
++    // Mellow: only a runtime with the bound sign-in write says so. The page controls nothing at this level.
++    result.set("mellow"sv, mellow_fill_version);
+     reply(JsonValue { move(result) });
+ }
+ 
++// Mellow: the browser's own record of the page decides first. The renderer checks the fields again.
++static Optional<String> mellow_sign_in_origin(ViewImplementation& view)
++{
++    auto& traversable = view.traversable();
++    if (!view.accepts_input() || !view.page().is_open() || traversable.display_page() != &view.page()
++        || !traversable.has_system_focus() || traversable.system_visibility_state() != Web::HTML::VisibilityState::Visible)
++        return {};
++    auto const& document = traversable.active_document();
++    auto const& origin = document.origin();
++    if (origin.is_opaque() || origin.scheme() != "https"sv || document.active_sandboxing_flag_set() != Web::HTML::SandboxingFlagSet {})
++        return {};
++    return origin.serialize();
++}
++
++static JsonObject mellow_answer()
++{
++    JsonObject answer;
++    answer.set("mellow"sv, mellow_fill_version);
++    return answer;
++}
++
++void WebDriverBrowserConnection::mellow_forms(String window_handle, IPC::Reply<Web::WebDriver::Response> reply)
++{
++    auto view = ViewImplementation::find_view_by_handle(window_handle);
++    if (!view.has_value()) {
++        reply(Web::WebDriver::Error::from_code(Web::WebDriver::ErrorCode::NoSuchWindow, "Window not found"sv));
++        return;
++    }
++    if (!mellow_sign_in_origin(*view).has_value()) {
++        reply(JsonValue { mellow_answer() });
++        return;
++    }
++    view->page().async_mellow_forms([window_handle = move(window_handle), reply = move(reply)](IPC::ReplyOr<Vector<u64>> target) mutable {
++        auto answer = mellow_answer();
++        auto view = ViewImplementation::find_view_by_handle(window_handle);
++        auto origin = view.has_value() ? mellow_sign_in_origin(*view) : Optional<String> {};
++        // The renderer names its document. It counts only while the browser has the same one on show.
++        if (!target.is_error() && target.value().size() >= 8 && origin.has_value()) {
++            auto id = view->traversable().active_document().id();
++            if (target.value()[0] == id.namespace_id && target.value()[1] == id.local_id) {
++                JsonArray numbers;
++                for (auto number : target.value())
++                    numbers.must_append(number);
++                answer.set("origin"sv, origin.release_value());
++                answer.set("target"sv, move(numbers));
++            }
++        }
++        reply(JsonValue { move(answer) });
++    });
++}
++
++void WebDriverBrowserConnection::mellow_fill(String window_handle, String origin, Vector<u64> target, Vector<String> values, IPC::Reply<Web::WebDriver::Response> reply)
++{
++    // As MellowOutcome in WebContent.
++    enum : u64 {
++        Stale = 1,
++        Unsupported = 3,
++        Partial = 4,
++    };
++    auto refuse = [&](u64 outcome) {
++        auto answer = mellow_answer();
++        answer.set("outcome"sv, outcome);
++        answer.set("written"sv, 0);
++        reply(JsonValue { move(answer) });
++    };
++    auto view = ViewImplementation::find_view_by_handle(window_handle);
++    if (!view.has_value()) {
++        reply(Web::WebDriver::Error::from_code(Web::WebDriver::ErrorCode::NoSuchWindow, "Window not found"sv));
++        return;
++    }
++    if (target.size() < 8 || target.size() > 6 + 2 * 32 || target.size() % 2 || values.size() != (target.size() - 6) / 2)
++        return refuse(Unsupported);
++    auto current = mellow_sign_in_origin(*view);
++    auto id = view->traversable().active_document().id();
++    if (!current.has_value() || *current != origin || target[0] != id.namespace_id || target[1] != id.local_id)
++        return refuse(Stale);
++
++    Vector<Utf16String> text;
++    for (auto const& value : values)
++        text.append(Utf16String::from_utf8(value));
++    view->page().async_mellow_fill(move(target), move(text), [reply = move(reply)](IPC::ReplyOr<Vector<u64>> outcome) mutable {
++        auto answer = mellow_answer();
++        // A renderer that went away may have written something first.
++        bool answered = !outcome.is_error() && outcome.value().size() == 2;
++        answer.set("outcome"sv, answered ? outcome.value()[0] : Partial);
++        answer.set("written"sv, answered ? outcome.value()[1] : 0);
++        reply(JsonValue { move(answer) });
++    });
++}
++
+ // https://w3c.github.io/permissions/#webdriver-command-set-permission
+ void WebDriverBrowserConnection::set_permission(String window_handle, JsonValue parameters, IPC::Reply<Web::WebDriver::Response> reply)
+ {
+--- a/Libraries/LibWebView/WebDriverBrowserConnection.h
++++ b/Libraries/LibWebView/WebDriverBrowserConnection.h
+@@ -50,6 +50,8 @@
+     virtual void bidi_get_top_level_traversables(Vector<String> navigable_ids, IPC::Reply<Web::WebDriver::Response> reply) override;
+     virtual void bidi_run_subscribe_steps(String event_name, Vector<String> top_level_traversable_ids, IPC::Reply<Web::WebDriver::Response> reply) override;
+     virtual void set_bidi_enabled_events(Vector<String> event_names, HashMap<String, Optional<Vector<String>>> event_contexts) override;
++    virtual void mellow_forms(String window_handle, IPC::Reply<Web::WebDriver::Response> reply) override;
++    virtual void mellow_fill(String window_handle, String origin, Vector<u64> target, Vector<String> values, IPC::Reply<Web::WebDriver::Response> reply) override;
+ 
+     NonnullOwnPtr<WebDriverBiDi> m_webdriver_bidi;
+ 
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -66,6 +66,7 @@
+ #include <LibWeb/HTML/EventLoop/EventLoop.h>
+ #include <LibWeb/HTML/FormAssociatedTextControlElement.h>
+ #include <LibWeb/HTML/HTMLIFrameElement.h>
++#include <LibWeb/HTML/HTMLFormElement.h>
+ #include <LibWeb/HTML/HTMLInputElement.h>
+ #include <LibWeb/HTML/HTMLOptionElement.h>
+ #include <LibWeb/HTML/HistoryExecutor.h>
+@@ -2449,6 +2450,317 @@
+     }
+ }
+ 
++// Mellow: sign-in targets and one bound write.
++//
++// WebContent recognizes the target itself, from the focused field of the top-level document. The client binds a write
++// to that report. The write recomputes the report in the task that edits, and compares all of it, so a field that was
++// replaced, retyped, hidden, covered or moved to another document never receives a value. No reply carries a value.
++namespace {
++
++enum MellowRole : u64 {
++    MellowUsername,
++    MellowCurrentPassword,
++    MellowNewPassword,
++    MellowConfirmation,
++    MellowCode,
++};
++
++enum MellowPurpose : u64 {
++    MellowSignIn,
++    MellowUsernameOnly,
++    MellowPasswordOnly,
++    MellowNewAccount,
++    MellowChange,
++    MellowCodeOnly,
++};
++
++enum MellowOutcome : u64 {
++    MellowFilled,
++    MellowStale,
++    MellowUnsafe,
++    MellowUnsupported,
++    MellowPartial,
++};
++
++enum class MellowHint : u8 {
++    None,
++    Username,
++    CurrentPassword,
++    NewPassword,
++    Code,
++    Other,
++};
++
++// The last token decides, as in the HTML autofill detail tokens. "on" and "off" say nothing about the role.
++MellowHint mellow_autocomplete(Web::HTML::HTMLInputElement const& input)
++{
++    auto value = input.get_attribute(Web::HTML::AttributeNames::autocomplete);
++    if (!value.has_value())
++        return MellowHint::None;
++    auto text = value->to_utf8();
++    auto last = MellowHint::None;
++    for (auto token : text.bytes_as_string_view().split_view_if(is_ascii_space)) {
++        if (token.equals_ignoring_ascii_case("on"sv) || token.equals_ignoring_ascii_case("off"sv) || token.equals_ignoring_ascii_case("webauthn"sv))
++            continue;
++        if (token.equals_ignoring_ascii_case("username"sv) || token.equals_ignoring_ascii_case("email"sv))
++            last = MellowHint::Username;
++        else if (token.equals_ignoring_ascii_case("current-password"sv))
++            last = MellowHint::CurrentPassword;
++        else if (token.equals_ignoring_ascii_case("new-password"sv))
++            last = MellowHint::NewPassword;
++        else if (token.equals_ignoring_ascii_case("one-time-code"sv))
++            last = MellowHint::Code;
++        else
++            last = MellowHint::Other;
++    }
++    return last;
++}
++
++// A field that the user can see and edit now, where the browser's own hit test finds it. Forces a layout.
++bool mellow_field_is_usable(Web::DOM::Document& document, Web::HTML::LocalNavigable& navigable, Web::HTML::HTMLInputElement& input)
++{
++    if (&input.document() != &document || !input.is_connected() || input.is_inert() || input.is_actually_disabled()
++        || !Web::HTML::is_mutable(input))
++        return false;
++    if (input.get_attribute("aria-hidden"_utf16_fly_string).value_or({}) == "true"sv)
++        return false;
++
++    Web::CSSPixelRect rect;
++    Web::DOM::RustFFI::rust_dom_element_bounding_client_rect(&input, &rect);
++    auto viewport = document.viewport_rect();
++    viewport.set_location({});
++    if (rect.width() < 8 || rect.height() < 8 || !viewport.contains(rect))
++        return false;
++
++    GC::Ptr<Web::DOM::Node> hit = navigable.event_handler().target_node_for_mouse_position(rect.center());
++    while (hit && hit.ptr() != &input)
++        hit = hit->parent_or_shadow_host();
++    return hit.ptr() == &input;
++}
++
++struct MellowTarget {
++    // Document, revision, form, purpose, focused field, then a node and a role for every field.
++    Vector<u64> numbers;
++    Vector<GC::Ref<Web::HTML::HTMLInputElement>> fields;
++};
++
++Optional<MellowTarget> mellow_target(WebContent::PageClient& client)
++{
++    using Web::HTML::InputTypeState;
++    auto& page = client.page();
++    if (!client.has_focus() || !page.has_local_traversable())
++        return {};
++    auto navigable = page.local_traversable();
++    auto document = navigable->active_document();
++    if (!document || !document->is_fully_active() || page.hosted_focused_navigable().ptr() != navigable.ptr())
++        return {};
++
++    // Never a sandboxed, opaque or insecure document. The browser process checks its own record of the origin too.
++    auto origin = document->origin();
++    if (origin.is_opaque() || origin.scheme() != "https"sv || document->url().scheme() != "https"sv
++        || document->url().origin() != origin || document->active_sandboxing_flag_set() != Web::HTML::SandboxingFlagSet {})
++        return {};
++
++    // The form around the focused field. Below, it must also be the form that owns the field.
++    auto* focused = as_if<Web::HTML::HTMLInputElement>(document->focused_area().ptr());
++    Web::HTML::HTMLFormElement* form = nullptr;
++    for (auto* ancestor = focused ? focused->parent() : nullptr; ancestor && !form; ancestor = ancestor->parent())
++        form = as_if<Web::HTML::HTMLFormElement>(*ancestor);
++    if (!form || &form->document() != document.ptr() || !form->is_connected())
++        return {};
++
++    Web::Layout::ForcedReadScope read { *document };
++    document->update_layout(Web::DOM::UpdateLayoutReason::Debugging);
++
++    struct Candidate {
++        GC::Ref<Web::HTML::HTMLInputElement> input;
++        InputTypeState type;
++        MellowHint hint;
++    };
++    Vector<Candidate> candidates;
++    auto associated = Web::HTML::form_associated_elements_in_tree_order(*form);
++    if (associated.size() > 2000)
++        return {};
++    for (auto const& node : associated) {
++        auto* input = as_if<Web::HTML::HTMLInputElement>(node.ptr());
++        if (!input)
++            continue;
++        auto type = Web::HTML::input_type_state(*input);
++        if (type != InputTypeState::Text && type != InputTypeState::Email && type != InputTypeState::Password)
++            continue;
++        // A password field that can't be used makes the whole form uncertain. Other fields are only left out.
++        if (!mellow_field_is_usable(*document, *navigable, *input)) {
++            if (type == InputTypeState::Password)
++                return {};
++            continue;
++        }
++        candidates.append({ *input, type, mellow_autocomplete(*input) });
++    }
++
++    size_t passwords = 0;
++    Optional<size_t> password;
++    for (size_t i = 0; i < candidates.size(); ++i) {
++        auto const& candidate = candidates[i];
++        if (candidate.type != InputTypeState::Password)
++            continue;
++        // Creating an account or changing a password needs a save first, which this engine can't confirm.
++        if (candidate.hint != MellowHint::None && candidate.hint != MellowHint::CurrentPassword)
++            return {};
++        ++passwords;
++        password = i;
++    }
++
++    MellowTarget target;
++    auto purpose = MellowSignIn;
++    auto add = [&](Candidate const& candidate, MellowRole role) {
++        target.fields.append(candidate.input);
++        target.numbers.append(static_cast<u64>(candidate.input->unique_id().value()));
++        target.numbers.append(role);
++    };
++    auto text_hint = [](Candidate const& candidate) {
++        return candidate.type != InputTypeState::Password
++            && (candidate.hint == MellowHint::None || candidate.hint == MellowHint::Username);
++    };
++
++    target.numbers.resize(6);
++    if (passwords == 1) {
++        // The nearest usable text field before the password names the account.
++        Optional<size_t> username;
++        for (size_t i = 0; i < *password; ++i) {
++            if (text_hint(candidates[i]))
++                username = i;
++        }
++        if (username.has_value())
++            add(candidates[*username], MellowUsername);
++        else
++            purpose = MellowPasswordOnly;
++        add(candidates[*password], MellowCurrentPassword);
++    } else if (passwords == 0 && candidates.size() == 1 && candidates[0].hint == MellowHint::Username) {
++        purpose = MellowUsernameOnly;
++        add(candidates[0], MellowUsername);
++    } else if (passwords == 0 && candidates.size() == 1 && candidates[0].hint == MellowHint::Code) {
++        purpose = MellowCodeOnly;
++        add(candidates[0], MellowCode);
++    } else {
++        return {};
++    }
++    if (!target.fields.contains_slow(GC::Ref { *focused }))
++        return {};
++
++    // Any change to the form, a field, a role or a type gives another revision.
++    u64 revision = 0xcbf29ce484222325ull;
++    auto mix = [&](u64 value) {
++        for (size_t i = 0; i < 8; ++i) {
++            revision ^= (value >> (i * 8)) & 0xff;
++            revision *= 0x100000001b3ull;
++        }
++    };
++    mix(static_cast<u64>(form->unique_id().value()));
++    mix(purpose);
++    for (size_t i = 6; i < target.numbers.size(); ++i)
++        mix(target.numbers[i]);
++    for (auto const& field : target.fields)
++        mix(to_underlying(Web::HTML::input_type_state(field)));
++
++    target.numbers[0] = document->id().namespace_id;
++    target.numbers[1] = document->id().local_id;
++    target.numbers[2] = revision ? revision : 1;
++    target.numbers[3] = static_cast<u64>(form->unique_id().value());
++    target.numbers[4] = purpose;
++    target.numbers[5] = static_cast<u64>(focused->unique_id().value());
++    return target;
++}
++
++// The field that has focus may differ between the report and the write, and changes while this writes.
++bool mellow_same_target(Vector<u64> const& a, Vector<u64> const& b)
++{
++    if (a.size() != b.size() || a.size() < 8)
++        return false;
++    for (size_t i = 0; i < a.size(); ++i) {
++        if (i != 5 && a[i] != b[i])
++            return false;
++    }
++    return true;
++}
++
++}
++
++void ConnectionFromClient::mellow_forms(Web::PageId page_id, IPC::Reply<Vector<u64>> reply)
++{
++    auto page = this->page(page_id);
++    auto target = page.has_value() ? mellow_target(*page) : Optional<MellowTarget> {};
++    reply(target.has_value() ? move(target->numbers) : Vector<u64> {});
++}
++
++void ConnectionFromClient::mellow_fill(Web::PageId page_id, Vector<u64> wanted, Vector<Utf16String> values, IPC::Reply<Vector<u64>> reply)
++{
++    u64 written = 0;
++    auto finish = [&](MellowOutcome outcome) {
++        // Overwrite this copy before its storage returns to the allocator. A value may share its storage, so only
++        // what this message owns alone is certain to go.
++        for (auto& value : values)
++            value = {};
++        reply(Vector<u64> { outcome, written });
++    };
++
++    auto page = this->page(page_id);
++    if (!page.has_value())
++        return finish(MellowStale);
++    auto current = mellow_target(*page);
++    if (!current.has_value() || !mellow_same_target(current->numbers, wanted))
++        return finish(MellowStale);
++    if (values.size() != current->fields.size())
++        return finish(MellowUnsupported);
++    // An empty value leaves its field alone, so that one field of the form can be filled on its own.
++    size_t wanted_edits = 0;
++    for (auto const& value : values) {
++        wanted_edits += !value.is_empty();
++        if (value.length_in_code_units() > 4096)
++            return finish(MellowUnsupported);
++        for (auto unit : value.utf16_view()) {
++            if (unit < 0x20 || unit == 0x7f)
++                return finish(MellowUnsupported);
++        }
++    }
++
++    if (!wanted_edits)
++        return finish(MellowUnsupported);
++
++    for (size_t i = 0; i < values.size(); ++i) {
++        if (values[i].is_empty())
++            continue;
++        // An earlier edit ran the page's event listeners. Recognize everything again before the next one.
++        if (written > 0) {
++            current = mellow_target(*page);
++            if (!current.has_value() || !mellow_same_target(current->numbers, wanted))
++                return finish(MellowPartial);
++        }
++        auto field = current->fields[i];
++        auto& document = field->document();
++        auto* navigable = as_if<Web::HTML::LocalNavigable>(document.navigable().ptr());
++        if (!navigable)
++            return finish(written ? MellowPartial : MellowStale);
++
++        // Focus can run script. Nothing runs between the checks after it and the edit.
++        if (!field->is_focused())
++            document.run_focusing_steps(field, Web::HTML::FocusTrigger::Key);
++        current = mellow_target(*page);
++        if (!current.has_value() || !mellow_same_target(current->numbers, wanted) || current->fields[i].ptr() != field.ptr()
++            || !field->is_focused() || document.focused_area().ptr() != field.ptr())
++            return finish(written ? MellowPartial : MellowUnsafe);
++
++        auto length = static_cast<Web::WebIDL::UnsignedLong>(Web::HTML::text_control_relevant_value(field).length_in_code_units());
++        Web::HTML::text_control_set_the_selection_range(field, 0, length);
++        (void)navigable->event_handler().insert_replacement_text(values[i]);
++        // The page may have rejected or rewritten the edit. Compare here, and say only whether it holds.
++        if (!field->is_connected() || Web::HTML::text_control_relevant_value(field) != values[i])
++            return finish(MellowPartial);
++        ++written;
++    }
++    update_input_method_state(page_id);
++    finish(MellowFilled);
++}
++
+ void ConnectionFromClient::get_node_id_at_position(Web::PageId page_id, Web::DevicePixelPoint position, IPC::Reply<Web::UniqueNodeID> reply)
+ {
+     auto page = this->page(page_id);
+--- a/Services/WebContent/ConnectionFromClient.h
++++ b/Services/WebContent/ConnectionFromClient.h
+@@ -234,6 +234,8 @@
+     virtual void request_accessibility_tree(Web::PageId page_id) override;
+     virtual void perform_accessibility_press(Web::PageId page_id, Web::UniqueNodeID node_id, IPC::Reply<Web::HTML::CrossProcessId> reply) override;
+     virtual void perform_accessibility_action(Web::PageId page_id, i64 node_id, String action, WebView::AccessibilityActionValue value) override;
++    virtual void mellow_forms(Web::PageId page_id, IPC::Reply<Vector<u64>> reply) override;
++    virtual void mellow_fill(Web::PageId page_id, Vector<u64> target, Vector<Utf16String> values, IPC::Reply<Vector<u64>> reply) override;
+     virtual void get_node_id_at_position(Web::PageId page_id, Web::DevicePixelPoint position, IPC::Reply<Web::UniqueNodeID> reply) override;
+ 
+     virtual void list_style_sheets(Web::PageId page_id, IPC::Reply<Vector<Web::CSS::StyleSheetIdentifier>> reply) override;
+--- a/Services/WebContent/WebContentServer.ipc
++++ b/Services/WebContent/WebContentServer.ipc
+@@ -211,6 +211,9 @@
+     request_accessibility_tree(Web::PageId page_id) =|
+     perform_accessibility_press(Web::PageId page_id, Web::UniqueNodeID node_id) => async (Web::HTML::CrossProcessId document_id)
+     perform_accessibility_action(Web::PageId page_id, i64 node_id, String action, WebView::AccessibilityActionValue value) =|
++    // Mellow: sign-in targets that WebContent itself recognizes, and one bound write. Neither carries a field value back.
++    mellow_forms(Web::PageId page_id) => async (Vector<u64> target)
++    mellow_fill(Web::PageId page_id, Vector<u64> target, Vector<Utf16String> values) => async (Vector<u64> outcome)
+     get_node_id_at_position(Web::PageId page_id, Web::DevicePixelPoint position) => async (Web::UniqueNodeID node_id)
+ 
+     js_console_input(Web::PageId page_id, String js_source) => async (WebView::DebuggerValue result)
+--- a/Services/WebDriver/WebDriverBrowserClient.ipc
++++ b/Services/WebDriver/WebDriverBrowserClient.ipc
+@@ -27,4 +27,9 @@
+     bidi_get_top_level_traversables(Vector<String> navigable_ids) => async (Web::WebDriver::Response response)
+     bidi_run_subscribe_steps(String event_name, Vector<String> top_level_traversable_ids) => async (Web::WebDriver::Response response)
+     set_bidi_enabled_events(Vector<String> event_names, HashMap<String, Optional<Vector<String>>> event_contexts) =|
++
++    // Mellow: appended, so every message above keeps its number. A sign-in target that the browser recognizes itself,
++    // and one write bound to it. Values go in only, straight to the renderer. No reply, event or log repeats one.
++    mellow_forms(String window_handle) => async (Web::WebDriver::Response response)
++    mellow_fill(String window_handle, String origin, Vector<u64> target, Vector<String> values) => async (Web::WebDriver::Response response)
+ }
