@@ -267,7 +267,8 @@ impl Browser {
     }
 
     pub(super) fn native_menu(&self) -> Option<Panel> {
-        if !self.scope_current()
+        if !Worker::installed()
+            || !self.scope_current()
             || self
                 .passwords
                 .scope
@@ -280,6 +281,9 @@ impl Browser {
             return None;
         }
         let page = self.native_page()?;
+        if page.engine == "Ladybird" {
+            return None;
+        }
         let anchor = page.password_target()?;
         if policy::destination(&page.document.url)?.origin != anchor.origin {
             return None;

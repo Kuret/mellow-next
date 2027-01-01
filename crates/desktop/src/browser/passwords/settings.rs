@@ -81,6 +81,7 @@ impl Browser {
             );
         };
         match *screen {
+            Settings if !Worker::installed() => ("1Password".into(), "This version doesn’t include the 1Password helper. Use manual sign-in mode to fill a login.".into()),
             Settings => ("1Password".into(), "Fill and save logins with the 1Password app on this device. Mellow Next stores website hints on this device for this Space. Closing the panel clears login titles and usernames.".into()),
             Space => ("1Password in this Space".into(), "Choose all accounts or select individual accounts below. Turn this setting off to disconnect this Space.".into()),
             Exclusions => ("Never ask to save".into(), "Choose a site to allow save suggestions for it again in this Space.".into()),
@@ -124,7 +125,7 @@ impl Browser {
                                 .spoken(),
                         );
                     }
-                    if current.accounts.len() < 8 {
+                    if Worker::installed() && current.accounts.len() < 8 {
                         rows.push(Entry::new(
                             "plus",
                             "Add account…",
@@ -143,14 +144,19 @@ impl Browser {
                         .hint(access)
                         .spoken(),
                 );
-                rows.push(
-                    Entry::new(
-                        "key-round",
-                        "Ask to save logins after I sign in",
-                        Op::ConfigurePasswords(Setting::Suggestions(!current.suggest_saves)),
-                    )
-                    .switch(current.suggest_saves),
-                );
+                // No shipping adapter can attest a trusted submission yet.
+                // Keep an existing preference reversible without offering
+                // to enable a watch that would never yield a prompt.
+                if current.suggest_saves {
+                    rows.push(
+                        Entry::new(
+                            "key-round",
+                            "Ask to save logins after I sign in",
+                            Op::ConfigurePasswords(Setting::Suggestions(!current.suggest_saves)),
+                        )
+                        .switch(current.suggest_saves),
+                    );
+                }
                 if !current.exclusions.is_empty() {
                     rows.push(
                         Entry::new("list-filter", "Never ask to save", settings(Exclusions))

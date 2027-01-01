@@ -21,6 +21,9 @@ pub(super) struct Worker {
 }
 
 impl Worker {
+    pub fn installed() -> bool {
+        true
+    }
     pub fn hint(_: &Session, _: &str, _: Id, _: &str) -> bool {
         false
     }
@@ -835,4 +838,21 @@ fn duplicate_names_are_scoped_to_their_account_even_if_another_vault_failed() {
     assert_eq!(list.rows.len(), 2);
     assert!(!list.complete());
     assert!(list.rows[0].identity() != list.rows[1].identity());
+}
+
+#[test]
+fn unavailable_engines_do_not_offer_an_account_prompt() {
+    let mut app = WindowTest::new();
+    app.setup();
+    app.edit(|this, _, _| {
+        this.page_mut().unwrap().engine = "Ladybird";
+        assert!(this.native_menu().is_none());
+        assert!(this.passwords.worker.calls.is_empty());
+        assert!(
+            !this
+                .password_settings_items(&super::Screen::Settings)
+                .iter()
+                .any(|entry| entry.label == "Ask to save logins after I sign in")
+        );
+    });
 }

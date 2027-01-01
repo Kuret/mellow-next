@@ -18,6 +18,12 @@ use uuid::Uuid;
 mod panel;
 use panel::Panel;
 
+fn sibling() -> Result<std::path::PathBuf, Error> {
+    Ok(std::env::current_exe()
+        .map_err(|_| Error::Unavailable)?
+        .with_file_name(format!("mellow-passwords{}", std::env::consts::EXE_SUFFIX)))
+}
+
 const IDLE: Duration = Duration::from_secs(600);
 const LIMIT: Duration = Duration::from_secs(60);
 
@@ -145,9 +151,7 @@ impl Control {
     fn launch(&self, binding: &Binding) -> Result<Client, Error> {
         self.check()?;
         #[cfg(not(test))]
-        let path = std::env::current_exe()
-            .map_err(|_| Error::Unavailable)?
-            .with_file_name(format!("mellow-passwords{}", std::env::consts::EXE_SUFFIX));
+        let path = sibling()?;
         #[cfg(test)]
         let path = tests::fixture()?;
         let (process, read, write) =
@@ -297,6 +301,13 @@ pub struct Worker {
     expired: Option<(u64, Error)>,
 }
 impl Worker {
+    /// Used when building menus. Availability never starts the helper or
+    /// indicates authorization. The actual launch checks the protocol.
+    pub fn installed() -> bool {
+        static BUNDLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *BUNDLED.get_or_init(|| sibling().is_ok_and(|path| path.is_file()))
+    }
+
     pub fn hint(session: &Session, space: &str, account: Uuid, url: &str) -> bool {
         let Some(dest) = policy::destination(url) else {
             return false;
