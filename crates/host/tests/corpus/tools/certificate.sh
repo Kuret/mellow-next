@@ -6,7 +6,11 @@ umask 077
 pages=$(cd "$(dirname "$0")/../pages" && pwd)
 cd "${1:?an empty folder}"
 [[ -z $(ls -A) ]]
-grep -ohE '"(url|top)": ?"[a-z]+://[^/":]+' "$pages"/*/requests.json | sed 's#.*://##' | sort -u > hosts
+# The pages report to corpus.test, which no list names.
+{
+    echo corpus.test
+    grep -ohE '"(url|top)": ?"[a-z]+://[^/":]+' "$pages"/*/requests.json | sed 's#.*://##'
+} | sort -u > hosts
 key=(-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc)
 openssl req -x509 "${key[@]}" -subj '/CN=Mellow corpus root' -days 1 \
     -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \

@@ -42,7 +42,10 @@ pub fn recorded_pages(engine: &dyn Engine) -> Result<()> {
     let sources = sources(&lists);
     let rules = Rules {
         sources: &sources,
-        overlay: Overlay::default(),
+        overlay: Overlay {
+            enabled: env::var_os("CORPUS_OFF").is_none(),
+            ..Overlay::default()
+        },
     };
     let known = corpus
         .join("expectations")
@@ -67,12 +70,18 @@ pub fn recorded_pages(engine: &dyn Engine) -> Result<()> {
         let result = loop {
             let host = page_host.host();
             drop((host.take_frame(), host.events()));
-            let result = observed(&get(&server, &format!("/result/{}", page.id))?);
+            let text = get(&server, &format!("/result/{}", page.id))?;
+            let result = observed(&text);
             if result.is_ok() {
                 break result?;
             }
             ensure!(host.error().is_none(), "{}: {:?}", page.id, host.error());
-            ensure!(start.elapsed() < LIMIT, "{} never finished", page.id);
+            ensure!(
+                start.elapsed() < LIMIT,
+                "{} never finished: {}",
+                page.id,
+                &text[text.find("\"waiting\"").unwrap_or_default()..]
+            );
             thread::sleep(Duration::from_millis(50));
         };
         let found = compare(&*policy, &page, &result, &mut expectations);

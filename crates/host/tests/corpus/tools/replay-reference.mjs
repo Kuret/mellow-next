@@ -13,6 +13,8 @@ mkdirSync(out, { recursive: true })
 const browser = await Chromium.start(['--ignore-certificate-errors', '--autoplay-policy=no-user-gesture-required'])
 const sessions = new Map()
 browser.onEvent = (method, params, session) => sessions.get(session)?.(method, params, session)
+// An empty body is no image, so the page would see an error.
+const PIXEL = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
 const pause = ms => new Promise(done => setTimeout(done, ms))
 const href = url => new URL(url).href
 
@@ -42,7 +44,7 @@ for (const id of only.length ? only : readdirSync(root)) {
       const verdict = verdicts.get(`${p.request.method} ${href(p.request.url)}`)
       const send = (method, more = {}) => browser.send(method, { requestId: p.requestId, ...more }, session).catch(() => {})
       if (verdict === 'block') send('Fetch.failRequest', { errorReason: 'BlockedByClient' })
-      else if (verdict?.startsWith('replace')) send('Fetch.fulfillRequest', { responseCode: 200, body: '', responseHeaders: [
+      else if (verdict?.startsWith('replace')) send('Fetch.fulfillRequest', { responseCode: 200, body: verdict.includes(':image/') ? PIXEL : '', responseHeaders: [
         // Without this a page sees a replaced fetch to another site as an error.
         { name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'Content-Type', value: verdict.split(':')[1] },
       ] })

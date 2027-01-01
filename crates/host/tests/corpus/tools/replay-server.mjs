@@ -18,14 +18,14 @@ const root = path.join(import.meta.dirname, '../pages')
 const pages = new Map(readdirSync(root).map(id => {
   const page = JSON.parse(readFileSync(path.join(root, id, 'requests.json')))
   const html = readFileSync(path.join(root, id, 'page.html'), 'utf8')
-  return [id, { ...page, html, arrived: new Set(), seen: new Map(), other: [], done: false }]
+  return [id, { ...page, html, arrived: new Set(), seen: new Map(), other: [], busy: new Set(), slow: [], scripts: new Map(), last: 0 }]
 }))
 const canonical = url => new URL(url).href
 // The page that is being replayed. One at a time, because pages share hosts.
 let current
 
 const SCRIPT = `
-const list = @list, name = @name
+const list = @list, name = @name, index = @index
 const pause = ms => new Promise(done => setTimeout(done, ms))
 const load = (tag, set) => new Promise(done => {
   const element = document.createElement(tag)
@@ -55,29 +55,28 @@ const ask = {
     socket.onopen = () => { done(true); socket.close() }
     socket.onerror = () => done(false)
   }),
-  frame: url => load('iframe', { src: url }),
+  // Some engines fire nothing for a blocked frame, and the page can't tell anyway.
+  frame: url => Promise.race([load('iframe', { src: url }), pause(700)]),
 }
-const report = (i, ok) => fetch('/__corpus/seen?page=' + name + '&i=' + i + '&ok=' + (ok === true ? 1 : 0), { cache: 'no-store' })
-addEventListener('load', async () => {
+const tell = (what, more) => fetch('https://corpus.test/__corpus/' + what + '?' + new URLSearchParams({ page: name, ...more }), { cache: 'no-store' }).catch(() => {});
+(async () => {
   const queue = [...list]
   await Promise.all(Array.from({ length: 6 }, async () => {
     for (let next; (next = queue.shift());) {
       const [i, kind, url, method] = next
+      const start = performance.now()
       const ok = await Promise.race([ask[kind](url, method).catch(() => false), pause(4000)])
-      await report(i, ok).catch(() => {})
+      await tell('seen', { i, ok: ok === true ? 1 : 0, ms: Math.round(performance.now() - start) })
     }
   }))
-  if (window === top) {
-    // Frames and pings finish on their own.
-    await pause(1500)
-    await fetch('/__corpus/done?page=' + name, { cache: 'no-store' })
-    document.title = 'done ' + name
-  }
-})`
+  await tell('end', { i: index })
+  if (window === top) document.title = 'asked ' + name
+})()`
 
 const REPEATED = new Set(['script', 'style', 'image', 'font', 'media', 'fetch', 'object', 'ping', 'websocket', 'frame'])
 
-function html(page, source, body) {
+function html(page, index, body) {
+  const source = page.requests[index].url
   const mine = []
   page.requests.forEach((r, i) => {
     // A later hop follows from the first one.
@@ -85,9 +84,12 @@ function html(page, source, body) {
       mine.push([i, r.kind, r.url, r.method ?? 'GET'])
     }
   })
-  const script = SCRIPT.replace('@list', () => JSON.stringify(mine)).replace('@name', () => JSON.stringify(page.id))
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><title>${page.id}</title><body>${body}<script>${
-    script.replaceAll('</', '<\\/')}</script>`
+  const script = SCRIPT.replace('@list', () => JSON.stringify(mine)).replace('@name', () => JSON.stringify(page.id)).replace('@index', index)
+  // A file of its own, on a host that no list names. The lists can empty an inline script that mentions some
+  // of these very addresses.
+  page.scripts.set(index, script)
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><title>${page.id}</title><body>${body}`
+    + `<script src="https://corpus.test/__corpus/script?page=${page.id}&i=${index}"></script>`
 }
 
 // A tenth of a second of silence, 8-bit mono at 8 kHz.
@@ -111,17 +113,24 @@ function answer(request, response, scheme) {
   const send = (status, type, body, more = {}) => response.writeHead(status, { ...headers(type), ...more }).end(body)
   if (url.pathname.startsWith('/__corpus/')) {
     const page = pages.get(url.searchParams.get('page'))
-    if (url.pathname.endsWith('/done')) page.done = true
-    else page.seen.set(Number(url.searchParams.get('i')), url.searchParams.get('ok') === '1')
+    const i = Number(url.searchParams.get('i'))
+    page.last = Date.now()
+    if (url.pathname.endsWith('/script')) return send(200, 'text/javascript', page.scripts.get(i))
+    if (url.pathname.endsWith('/end')) {
+      page.busy.delete(i)
+    } else {
+      page.seen.set(i, url.searchParams.get('ok') === '1')
+      const ms = Number(url.searchParams.get('ms'))
+      if (ms > 1000) page.slow.push(`${page.requests[i].kind} ${i} ${ms} ms`)
+    }
     return send(204, 'text/plain')
   }
   if (request.method === 'OPTIONS') return send(204, 'text/plain')
   const top = [...pages.values()].find(p => canonical(p.top) === url.href)
   if (top && request.headers['sec-fetch-dest'] !== 'empty' && (top !== current || !top.arrived.size)) {
     current = top
-    for (const list of [top.arrived, top.seen]) list.clear()
-    top.other.length = 0
-    top.done = false
+    for (const list of [top.arrived, top.seen, top.busy]) list.clear()
+    top.other.length = top.slow.length = 0
   }
   if (!current) return send(404, 'text/plain', '')
   const index = current.requests.findIndex(r => canonical(r.url) === url.href && (r.method ?? 'GET') === request.method)
@@ -135,8 +144,11 @@ function answer(request, response, scheme) {
   current.requests.forEach((r, i) => { if (canonical(r.url) === url.href) current.arrived.add(i) })
   const next = current.requests.find(r => r.via !== undefined && canonical(current.requests[r.via].url) === url.href)
   if (next) return send(307, 'text/plain', '', { Location: next.url })
-  if (recorded.kind === 'document') return send(200, 'text/html', html(current, current.top, current.html))
-  if (recorded.kind === 'frame') return send(200, 'text/html', html(current, recorded.url, ''))
+  current.last = Date.now()
+  if (['document', 'frame'].includes(recorded.kind)) {
+    current.busy.add(found)
+    return send(200, 'text/html', html(current, found, found ? '' : current.html))
+  }
   return send(200, ...(ANSWERS[recorded.kind] ?? ['text/plain', '']))
 }
 
@@ -168,7 +180,11 @@ function result(page) {
     if (address.search && page.other.some(shorter)) return 'rewritten'
     return page.seen.get(first) ? 'replaced' : 'blocked'
   })
-  return { done: page.done, outcomes, other: page.other }
+  // Every document has asked for its part, and nothing came after that. Pings
+  // have no end that a page can see.
+  const done = page.arrived.has(0) && !page.busy.size && Date.now() - page.last > 400
+  const waiting = [...page.busy].map(i => page.requests[i].url)
+  return { done, outcomes, other: page.other, waiting, slow: page.slow }
 }
 
 const tls = { cert: readFileSync(path.join(folder, 'site.crt')), key: readFileSync(path.join(folder, 'site.key')) }
