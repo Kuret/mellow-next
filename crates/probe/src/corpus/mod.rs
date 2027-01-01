@@ -1,5 +1,7 @@
 //! The recorded pages in `crates/host/tests/corpus/pages`. This file defines
 //! the format. `README.md` beside the pages describes it for other languages.
+pub mod scrub;
+
 use anyhow::{Context, Result, ensure};
 use mellow_blocking::{Kind, Query};
 use serde::{Deserialize, Serialize};
@@ -193,9 +195,12 @@ mod tests {
         assert!(!pages.is_empty());
         for (file, page) in pages {
             assert_eq!(
-                std::fs::read_to_string(file).unwrap(),
+                std::fs::read_to_string(&file).unwrap(),
                 page.to_json().unwrap()
             );
+            scrub::clean(&page).unwrap();
+            let html = std::fs::read_to_string(file.with_file_name("page.html")).unwrap();
+            assert!(scrub::html_is_clean(&html), "{}", page.id);
         }
     }
 
