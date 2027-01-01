@@ -16,7 +16,6 @@ const ENTRY: &str = "applications/app.mellownext.desktop";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Options {
-    pub ubo: bool,
     pub webkit: bool,
 }
 
@@ -74,17 +73,16 @@ impl Registration {
         let exe = env::current_exe().ok()?;
         let root = exe.parent()?;
         if !executable(&root.join("Mellow-Next"))
-            || !executable(&root.join("cef/mellowcef"))
+            || !["cef-ubo", "cef"]
+                .map(|dir| executable(&root.join(dir).join("mellowcef")))
+                .contains(&true)
             || !root.join("mellow-next.svg").is_file()
         {
             return None;
         }
-        let selected = |key: &str, path: &str| {
-            env::var_os(key).is_some_and(|p| Path::new(&p) == root.join(path))
-        };
         let options = Options {
-            ubo: selected("MELLOW_CEF_UBO", "cef-ubo/mellowcef"),
-            webkit: selected("MELLOW_WEBKIT", "webkit/mellow-webkit"),
+            webkit: env::var_os("MELLOW_WEBKIT")
+                .is_some_and(|path| Path::new(&path) == root.join("webkit/mellow-webkit")),
         };
         let mut registration = Self::new(&data, root, options)?;
         let search = env::var_os("XDG_DATA_DIRS")
@@ -98,6 +96,10 @@ impl Registration {
     }
 
     fn listing(&self, options: Options) -> String {
+        self.entry_text(options, "")
+    }
+
+    fn entry_text(&self, options: Options, former: &str) -> String {
         // freedesktop.org decodes string escapes before unquoting Exec.
         // Keep the single URL field outside quotes and outside the command.
         let mut executable = String::new();
@@ -109,13 +111,12 @@ impl Registration {
         }
         let exec = executable.replace('\\', "\\\\");
         let icon = self.root.replace('\\', "\\\\");
-        let ubo = if options.ubo { " --chromium-ubo" } else { "" };
         let webkit = if options.webkit { " --webkit" } else { "" };
         format!(
             "[Desktop Entry]\n\
              Type=Application\n\
              Name=Mellow Next\n\
-             Exec=\"{exec}/Mellow-Next\"{ubo}{webkit} --desktop-link %u\n\
+             Exec=\"{exec}/Mellow-Next\"{former}{webkit} --desktop-link %u\n\
              Icon={icon}/mellow-next.svg\n\
              Terminal=false\n\
              Categories=Network;WebBrowser;\n\
@@ -168,10 +169,11 @@ impl Registration {
         file.take(64 * 1024).read_to_end(&mut data)?;
         // A launch with different engine options can still remove its own
         // listing. Leave another copy or a hand-edited entry untouched.
-        for ubo in [false, true] {
+        // Earlier builds could add a Chromium option the launcher now ignores.
+        for former in ["", " --chromium-ubo"] {
             for webkit in [false, true] {
-                let options = Options { ubo, webkit };
-                if data == self.listing(options).as_bytes() {
+                let options = Options { webkit };
+                if data == self.entry_text(options, former).as_bytes() {
                     return Ok(State::Registered(options));
                 }
             }
@@ -237,10 +239,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
-    const STOCK: Options = Options {
-        ubo: false,
-        webkit: false,
-    };
+    const STOCK: Options = Options { webkit: false };
 
     #[test]
     fn data_home_obeys_the_xdg_base_directory_rules() {
@@ -270,16 +269,17 @@ mod tests {
             "[Default Applications]\nx-scheme-handler/https=other.desktop;\n",
         )?;
         let saved = fs::read(&defaults)?;
-        for ubo in [false, true] {
+        for former in ["", " --chromium-ubo"] {
             for webkit in [false, true] {
-                let options = Options { ubo, webkit };
+                let options = Options { webkit };
                 let variant = Registration::new(data.path(), root, options).unwrap();
                 assert_eq!(variant.change(true)?, State::Registered(options));
+                assert!(!fs::read_to_string(&item.entry)?.contains("--chromium-ubo"));
+                fs::write(&item.entry, item.entry_text(options, former))?;
                 let data = fs::read_to_string(&item.entry)?;
                 assert_eq!(data.matches("%u").count(), 1);
                 assert!(data.contains("MimeType=x-scheme-handler/http;x-scheme-handler/https;\n"));
                 assert_eq!(data.contains(" --webkit"), webkit);
-                assert_eq!(data.contains(" --chromium-ubo"), ubo);
                 assert_eq!(item.change(true)?, State::Registered(options));
                 assert_eq!(other.change(true)?, State::Conflict);
                 assert_eq!(other.change(false)?, State::Conflict);
@@ -368,15 +368,7 @@ mod tests {
         let command = app.join("Mellow-Next");
         fs::write(&command, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")?;
         fs::set_permissions(command, fs::Permissions::from_mode(0o700))?;
-        let item = Registration::new(
-            root.path(),
-            &app,
-            Options {
-                ubo: true,
-                webkit: true,
-            },
-        )
-        .unwrap();
+        let item = Registration::new(root.path(), &app, Options { webkit: true }).unwrap();
         item.change(true)?;
         assert!(
             Command::new("/usr/bin/desktop-file-validate")
@@ -402,7 +394,7 @@ mod tests {
         );
         assert_eq!(
             result.stdout,
-            format!("--chromium-ubo\n--webkit\n--desktop-link\n{url}\n").as_bytes()
+            format!("--webkit\n--desktop-link\n{url}\n").as_bytes()
         );
         Ok(())
     }

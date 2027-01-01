@@ -54,11 +54,12 @@ impl Review {
             Op::Menu(Panel::Settings),
         );
         let cancel = Entry::new("x", "Cancel", Op::Disabled);
-        let options = |selection: Options| match (selection.ubo, selection.webkit) {
-            (false, false) => "Standard launch",
-            (true, false) => "Chromium with uBlock Origin",
-            (false, true) => "Standard launch with WebKit",
-            (true, true) => "Chromium with uBlock Origin, plus WebKit",
+        let options = |selection: Options| {
+            if selection.webkit {
+                "Standard launch with WebKit"
+            } else {
+                "Standard launch"
+            }
         };
         match self {
             Self::Current(State::Available(selection)) => vec![
