@@ -678,7 +678,7 @@ fn a_database_naming_the_former_chromium_engine_still_opens() {
     use mellow_model::{Engine, Target};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("replica.sqlite");
-    let recorded = include_bytes!("recovery_tests/chromium-ubo.sqlite");
+    let recorded = include_bytes!("recovery_tests/chromium-ubo.database");
     std::fs::write(&path, recorded).unwrap();
     let id = Id::from_u128;
     let binding = Binding {
