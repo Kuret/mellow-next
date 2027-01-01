@@ -31,6 +31,8 @@ mod login;
 mod menus;
 #[cfg(any(windows, target_os = "linux"))]
 mod page_graphics;
+#[cfg(test)]
+mod page_links;
 mod panes;
 mod passwords;
 mod preedit;
