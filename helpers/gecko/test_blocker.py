@@ -89,6 +89,9 @@ class Site(http.server.BaseHTTPRequestHandler):
                         "/" + entries.length + "/" + original);
                 });
                 </script>""")
+        if self.path.startswith("/measure/"):
+            self.wfile.write(b"""<!doctype html><body><p>Read</p>
+                <script>window.onload=()=>fetch('/done'+location.pathname)</script>""")
         if self.path == "/default":
             self.wfile.write(
                 f"""<!doctype html><script src="http://ads.doubleclick.net:{self.server.server_port}/creative"></script>
@@ -178,7 +181,7 @@ class Gecko(unittest.TestCase):
         prefs = (
             HERE / "prefs.js"
         ).read_text() + '\nuser_pref("browser.dom.window.dump.enabled", true);\n'
-        prefs += 'user_pref("network.dns.localDomains", "ads.doubleclick.net");\n'
+        prefs += 'user_pref("network.dns.localDomains", "ads.doubleclick.net,example.org");\n'
         if private:
             prefs += 'user_pref("browser.privatebrowsing.autostart", true);\n'
         (self.profile / "user.js").write_text(prefs)
@@ -307,6 +310,30 @@ class Gecko(unittest.TestCase):
                     round((self.site.requests[0][2] - self.start) * 1000, 1),
                     flush=True,
                 )
+
+    @unittest.skipUnless(os.getenv("MELLOW_GECKO_DOCUMENTS"), "document timing run")
+    def test_document_holds(self):
+        # The helper dumps one "Mellow document ms" sample per navigation.
+        data = (ROOT / "target/default.rules").read_bytes()
+        self.base = hashlib.sha256(data).hexdigest()
+        (self.home / (self.base + ".rules")).write_bytes(data)
+        with self.run_gecko() as pipe:
+            pipe.send(self.rules())
+            pipe.send({"Prepare": 1})
+            pipe.until("Prepare")
+            count = int(os.environ["MELLOW_GECKO_DOCUMENTS"])
+            for i in range(count):
+                host = "127.0.0.1" if i < count // 2 else "example.org"
+                if i % 10 == 0:
+                    print("LOAD", i, host, os.getloadavg(), flush=True)
+                url = f"http://{host}:{self.site.server_port}/measure/{i}"
+                if i == 0:
+                    pipe.open(url)
+                else:
+                    pipe.send({"Send": {"id": 1, "command": {"Web": {"Load": url}}}})
+                self.assertEqual(pipe.until("Address")["url"], url)
+                self.wait(f"/done/measure/{i}")
+                time.sleep(0.025)
 
     def test_stop(self):
         rules = self.rules()
