@@ -28,10 +28,8 @@ class GestureTrialTest {
         FailedRestore,
         DoubleTap,
         Stuck,
-        IgnoredGuard,
         FieldTouch,
-        MissingToggle,
-        WrongTogglePane,
+        MissedToggle,
         ToggleTouch,
         MissingSample,
         DuplicateSample,
@@ -51,7 +49,6 @@ class GestureTrialTest {
             val pair = MobileComparison(row, Engine.Chromium, sites, {}, { now })
             val engines = List(2) { TestComparisonEngine() }
             val stages = mutableListOf<GestureStage>()
-            val led = mutableListOf<Int>()
             val samples = IntArray(2)
             val widths = listOf(160, 280)
             var height = 180
@@ -89,18 +86,10 @@ class GestureTrialTest {
                         assertEquals(GestureStage.Sample, stages.last())
                         if (purpose == "InsertSample") samples[i]++
                     }
-                    val field = !sample && at.getInt("x") > 39000
-                    if (field) led.add(i)
-                    val result =
-                        when {
-                            field && fault != Fault.IgnoredGuard -> """{"Err":"Sensitive"}"""
-                            stages.lastOrNull() == GestureStage.Toggle &&
-                                fault != Fault.MissingToggle &&
-                                (i != pair.leader || fault == Fault.WrongTogglePane) ->
-                                """{"Err":"Control"}"""
-                            else ->
-                                """{"Ok":{"at":$at,"target":{"page":[1,2],"node":[3,4],"focus":[5,6],"within":$at,"offset":0}}}"""
-                        }
+                    // Pressed in GeckoView, released in Chromium.
+                    val toggled = stages.lastOrNull() == GestureStage.Toggle && !sample
+                    val state = if (toggled) if (i == 1) "[1,1]" else "[2,2]" else "[0,0]"
+                    val result = hit(at.toString(), state = state)
                     channel.receive(engine, """{"id":${question.getLong("id")},"result":$result}""")
                 }
                 ComparisonView(RuntimeEnvironment.getApplication(), pair, i, engine).apply {
@@ -127,6 +116,8 @@ class GestureTrialTest {
                         },
                     ) { elapsed ->
                         now += elapsed
+                        // The core follows the real clock.
+                        delay(elapsed / 2)
                         engines.forEachIndexed { i, engine ->
                             val up = engine.touches.filter { it.first == MotionEvent.ACTION_UP }
                             var taps = up.count { it.second < widths[i] * .4 }
@@ -138,7 +129,7 @@ class GestureTrialTest {
                                     Fault.LostTap -> taps = 0
                                     Fault.DoubleTap -> taps *= 2
                                     Fault.Stuck -> edge = "top"
-                                    Fault.FieldTouch -> if (led.isNotEmpty()) field = true
+                                    Fault.FieldTouch -> if (scrolled) field = true
                                     Fault.Navigation ->
                                         if (up.isNotEmpty())
                                             pair.pages[i].committed("https://example.test/", true)
@@ -149,9 +140,9 @@ class GestureTrialTest {
                                 row.url,
                                 when {
                                     field -> "Field touched"
-                                    i == 0 &&
-                                        fault == Fault.ToggleTouch &&
-                                        stages.lastOrNull() == GestureStage.Toggle ->
+                                    stages.lastOrNull() == GestureStage.Toggle &&
+                                        (if (i == 1) up.size == 5 && fault != Fault.MissedToggle
+                                        else up.size == 5 || fault == Fault.ToggleTouch) ->
                                         "Button touched"
                                     samples[i] > 1 ||
                                         (samples[i] == 1 &&
@@ -168,11 +159,11 @@ class GestureTrialTest {
                 assertEquals(GestureStage.entries, stages)
                 assertTrue(restored)
                 assertTrue(views.all { it.height == 180 })
-                assertEquals(listOf(0, 1), led)
                 assertArrayEquals(intArrayOf(1, 1), samples)
                 for ((i, engine) in engines.withIndex()) {
                     val presses = engine.touches.filter { it.first == MotionEvent.ACTION_DOWN }
-                    assertEquals(4, presses.size)
+                    // Two taps and two swipes in each. Only GeckoView gets the last tap.
+                    assertEquals(4 + i, presses.size)
                     assertTrue(presses.all { it.second < widths[i] * .65 })
                     assertTrue(engine.keys.isEmpty())
                 }
@@ -197,10 +188,8 @@ class GestureTrialTest {
                 Fault.FailedRestore to GestureIssue.Viewport,
                 Fault.DoubleTap to GestureIssue.Tap,
                 Fault.Stuck to GestureIssue.Scroll,
-                Fault.IgnoredGuard to GestureIssue.Guard,
-                Fault.FieldTouch to GestureIssue.Guard,
-                Fault.MissingToggle to GestureIssue.Toggle,
-                Fault.WrongTogglePane to GestureIssue.Toggle,
+                Fault.FieldTouch to GestureIssue.Field,
+                Fault.MissedToggle to GestureIssue.Toggle,
                 Fault.ToggleTouch to GestureIssue.Toggle,
                 Fault.MissingSample to GestureIssue.Sample,
                 Fault.DuplicateSample to GestureIssue.Sample,

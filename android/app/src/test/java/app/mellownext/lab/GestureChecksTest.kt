@@ -15,7 +15,7 @@ class GestureChecksTest {
         assertFalse(checks.report(35).contains("Passed"))
         trial.run({ true }) { it(GestureStage.Load) }
         assertEquals(CheckStatus.Failed, trial.status)
-        trial.run({ true }) { it(GestureStage.SecondField) }
+        trial.run({ true }) { it(GestureStage.Up) }
         assertEquals(CheckStatus.Failed, trial.status)
         trial.run({ true }) { each -> GestureStage.entries.forEach(each) }
         assertEquals(CheckStatus.Passed, trial.status)

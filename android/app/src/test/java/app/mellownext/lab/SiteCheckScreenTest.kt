@@ -189,7 +189,7 @@ class SiteCheckScreenTest {
                                 checks.gestures.run({ true }) { next ->
                                     for (stage in GestureStage.entries) {
                                         next(stage)
-                                        if (attempt == 1 && stage == GestureStage.FirstField)
+                                        if (attempt == 1 && stage == GestureStage.Down)
                                             awaitCancellation()
                                     }
                                 }
@@ -207,7 +207,7 @@ class SiteCheckScreenTest {
             compose.onNodeWithText("Site data").assertIsNotEnabled()
             compose
                 .onNodeWithText(
-                    "Step ${GestureStage.FirstField.ordinal + 1} of ${GestureStage.entries.size}",
+                    "Step ${GestureStage.Down.ordinal + 1} of ${GestureStage.entries.size}",
                     substring = true,
                 )
                 .assertExists()

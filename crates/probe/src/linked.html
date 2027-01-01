@@ -45,7 +45,7 @@ function report() {
 tap.onclick = () => {
   count.textContent = String(++taps)
   // After both leaders have tapped once, keep the same target and label
-  // but make one button pressed. A third press must stop in both panes.
+  // but make one button pressed. A third press leaves the other pane alone.
   if (taps === 2) {
     tap.setAttribute("aria-pressed", String(CSS.supports("-moz-appearance", "none")))
     for (const name of ["pointerdown", "touchstart", "click"]) {

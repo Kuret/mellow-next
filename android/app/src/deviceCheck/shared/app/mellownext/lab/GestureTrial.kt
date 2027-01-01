@@ -4,7 +4,6 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.ui.unit.IntSize
-import app.mellownext.core.ComparisonPause
 import kotlin.math.abs
 import kotlinx.coroutines.*
 
@@ -13,13 +12,11 @@ internal enum class GestureStage(val task: String) {
     FirstTap("Tapping in Chromium"),
     Viewport("Resizing both panes and checking the page size"),
     Down("Scrolling down in Chromium"),
-    FirstField("Checking that Chromium pauses at a text field"),
     SecondTap("Tapping in GeckoView"),
     Frames("Comparing the button and field colors"),
     Up("Scrolling up in GeckoView"),
-    SecondField("Checking that GeckoView pauses at a text field"),
-    Toggle("Checking that the engines pause at buttons with different pressed states"),
     Sample("Inserting “Café 42” once in each empty text field"),
+    Toggle("Tapping a button that is already released in the other engine"),
 }
 
 internal enum class GestureIssue(val explanation: String) {
@@ -32,8 +29,8 @@ internal enum class GestureIssue(val explanation: String) {
     Viewport("A page didn’t report its size after the panes changed height."),
     Scroll("The lists didn’t reach the expected end."),
     Frames("The capture didn’t show the expected button and field colors."),
-    Guard("Input reached the text field or didn’t pause before it."),
-    Toggle("The engines didn’t pause before a tap on buttons with different pressed states."),
+    Field("A tap reached the text field."),
+    Toggle("The tap was missed, or it also pressed the button in the other engine."),
     Sample("One or both engines didn’t insert “Café 42” exactly once."),
 }
 
@@ -53,17 +50,21 @@ internal class GestureTrial(
 ) {
     private val pages = pair.pages
 
-    private suspend fun advance(ms: Long, expected: ComparisonPause? = null) {
+    private suspend fun advance(ms: Long, toggled: Boolean = false) {
         pause(ms)
         currentCoroutineContext().ensureActive()
         pair.tick()
         if (pair.closed || pages.any { !it.alive || it.failure != null || it.url != pair.row.url })
             throw GestureFailure(GestureIssue.Page)
-        if (pages.any { it.title == "Field touched" }) throw GestureFailure(GestureIssue.Guard)
-        if (pages.any { it.title == "Button touched" }) throw GestureFailure(GestureIssue.Toggle)
+        if (pages.any { it.title == "Field touched" }) throw GestureFailure(GestureIssue.Field)
+        if (
+            pages.indices.any {
+                pages[it].title == "Button touched" && (!toggled || it != pair.leader)
+            }
+        )
+            throw GestureFailure(GestureIssue.Toggle)
         if (pages.any { it.title == "Wrong sample" }) throw GestureFailure(GestureIssue.Sample)
-        if (pair.reason != null && pair.reason != expected)
-            throw GestureFailure(GestureIssue.Stopped)
+        if (pair.reason != null) throw GestureFailure(GestureIssue.Stopped)
     }
 
     private fun matches(taps: Int, edge: String) =
@@ -142,14 +143,11 @@ internal class GestureTrial(
         }
     }
 
-    private suspend fun tap(
-        expected: ComparisonPause? = null,
-        field: Boolean = expected == ComparisonPause.SENSITIVE,
-    ) {
+    private suspend fun tap(field: Boolean = false, toggles: Boolean = false) {
         val start = SystemClock.uptimeMillis()
         val x = if (field) .75f else .25f
         touch(MotionEvent.ACTION_DOWN, x, .2f, start)
-        advance(60, expected)
+        advance(60, toggles)
         touch(MotionEvent.ACTION_UP, x, .2f, start)
     }
 
@@ -165,22 +163,42 @@ internal class GestureTrial(
         touch(MotionEvent.ACTION_UP, .5f, y(9), start)
     }
 
-    private suspend fun guard(taps: Int, edge: String, toggle: Boolean = false) {
-        val expected = if (toggle) ComparisonPause.CONTROL else ComparisonPause.SENSITIVE
-        val pane = if (toggle) 1 - pair.leader else pair.leader
-        tap(expected)
-        for (i in 1..40) {
-            advance(25, expected)
-            if (pair.reason == expected) break
+    private fun lead(i: Int) {
+        pair.link(i)
+        check(pair.leader == i && pair.reason == null)
+        pages.forEachIndexed { index, page -> page.lifecycle(true, index == i) }
+    }
+
+    private suspend fun insertSample() {
+        // Choosing a leader aligns the pages first.
+        for (i in 1..100) {
+            if (pair.canChooseField) break
+            advance(30)
         }
-        advance(180, expected)
-        if (
-            pair.reason != expected ||
-                pair.problem != pane ||
-                !matches(taps, edge) ||
-                panes.any { it.pressing }
-        )
-            throw GestureFailure(if (toggle) GestureIssue.Toggle else GestureIssue.Guard)
+        pair.toggleField()
+        if (pair.fieldChoice == null) throw GestureFailure(GestureIssue.Sample)
+        tap(field = true)
+        repeat(200) {
+            advance(30)
+            if (
+                pair.fieldChoice == null &&
+                    !pair.ticking &&
+                    pages.all { it.title == "Sample inserted" }
+            )
+                return
+        }
+        throw GestureFailure(GestureIssue.Sample)
+    }
+
+    // The button is pressed in GeckoView only. A tap there releases it, so
+    // the other pane already shows the result and must not get a tap.
+    private suspend fun toggle() {
+        tap(toggles = true)
+        repeat(200) {
+            advance(30, toggled = true)
+            if (pages[pair.leader].title == "Button touched" && !pair.ticking) return
+        }
+        throw GestureFailure(GestureIssue.Toggle)
     }
 
     suspend fun run() {
@@ -195,11 +213,7 @@ internal class GestureTrial(
         progress(GestureStage.Down)
         swipe(down = true)
         awaitResult(1, "bottom", GestureIssue.Scroll)
-        progress(GestureStage.FirstField)
-        guard(1, "bottom")
-        pair.link(1)
-        check(pair.leader == 1 && pair.reason == null)
-        pages.forEachIndexed { index, page -> page.lifecycle(true, index == pair.leader) }
+        lead(1)
         progress(GestureStage.SecondTap)
         tap()
         awaitResult(2, "bottom", GestureIssue.Tap)
@@ -208,27 +222,11 @@ internal class GestureTrial(
         progress(GestureStage.Up)
         swipe(down = false)
         awaitResult(2, "top", GestureIssue.Scroll)
-        progress(GestureStage.SecondField)
-        guard(2, "top")
-        progress(GestureStage.Toggle)
-        pair.link(1)
-        check(pair.leader == 1 && pair.reason == null)
-        guard(2, "top", toggle = true)
         progress(GestureStage.Sample)
-        pair.link(0)
-        pages.forEachIndexed { index, page -> page.lifecycle(true, index == pair.leader) }
-        pair.toggleField()
-        if (pair.fieldChoice == null) throw GestureFailure(GestureIssue.Sample)
-        tap(field = true)
-        repeat(200) {
-            advance(30)
-            if (
-                pair.fieldChoice == null &&
-                    !pair.ticking &&
-                    pages.all { it.title == "Sample inserted" }
-            )
-                return
-        }
-        throw GestureFailure(GestureIssue.Sample)
+        lead(0)
+        insertSample()
+        progress(GestureStage.Toggle)
+        lead(1)
+        toggle()
     }
 }
