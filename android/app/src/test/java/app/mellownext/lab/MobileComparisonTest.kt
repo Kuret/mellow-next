@@ -15,6 +15,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.mozilla.geckoview.GeckoView
 import org.robolectric.annotation.Config
 
 @RunWith(BrowserTestRunner::class)
@@ -927,9 +928,9 @@ class MobileComparisonTest {
         assertEquals(ComparisonPause.SENSITIVE, reason)
     }
 
-    private inner class SwipeViews(private val pair: MobileComparison) {
+    private inner class SwipeViews(private val pair: MobileComparison, grabs: Boolean = false) {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
-        val native = List(2) { TestComparisonEngine() }
+        val native = List(2) { TestComparisonEngine(grabs = grabs) }
         val views =
             List(2) { i ->
                 ComparisonView(context, pair, i, native[i]).apply {
@@ -956,6 +957,85 @@ class MobileComparisonTest {
         }
 
         fun close() = views.forEach { it.release() }
+    }
+
+    @Test
+    fun aRepeatedTapNeverTakesTheKeyboardFromTheLeadingPane() = exercise { pair ->
+        val input = SwipeViews(pair, grabs = true)
+        val window = android.widget.FrameLayout(input.context)
+        input.views.forEach(window::addView)
+        fun tap(i: Int = pair.leader) {
+            input.touch(MotionEvent.ACTION_DOWN, 50f, 50f, i)
+            input.touch(MotionEvent.ACTION_UP, 50f, 50f, i)
+            pair.settle()
+        }
+        fun focused() = input.views.map { it.hasFocus() }
+        tap()
+        for (page in input.native)
+            assertEquals(1, page.touches.count { it.first == MotionEvent.ACTION_DOWN })
+        assertEquals(listOf(false, true), focused())
+        // A key of a hardware keyboard needs no focus there.
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            input.views[1].dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_A))
+            pair.settle()
+        }
+        assertTrue(KeyEvent.KEYCODE_A in input.native[0].keys)
+        // The keyboard goes along with the lead.
+        pair.wait { !pair.ticking }
+        pair.chooseLeader(0)
+        assertEquals(listOf(true, false), focused())
+        tap()
+        assertEquals(listOf(true, false), focused())
+        // Each pane takes it while they are used separately.
+        pair.useSeparately()
+        tap(1)
+        assertEquals(listOf(false, true), focused())
+        pair.follow()
+        assertEquals(0, pair.leader)
+        assertEquals(listOf(true, false), focused())
+        input.close()
+    }
+
+    // WebView has no focus of its own here. The device checks cover it.
+    @Test
+    fun geckoViewOnlyTakesFocusInTheLeadingPaneWhateverItDrawsOn() = exercise { pair ->
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        for (backend in listOf(GeckoView.BACKEND_TEXTURE_VIEW, GeckoView.BACKEND_SURFACE_VIEW)) {
+            val gecko = GeckoSurface(context)
+            if (backend != GeckoView.BACKEND_SURFACE_VIEW) gecko.setViewBackend(backend)
+            val other = TestComparisonEngine(grabs = true)
+            val drivers =
+                listOf(
+                    other,
+                    object : NativePage by TestComparisonEngine() {
+                        override fun attach(context: Context): View = gecko
+                    },
+                )
+            val window = android.widget.FrameLayout(context)
+            val views =
+                drivers.mapIndexed { i, driver ->
+                    ComparisonView(context, pair, i, driver).also {
+                        window.addView(it)
+                        val size = MeasureSpec.makeMeasureSpec(300, MeasureSpec.EXACTLY)
+                        it.measure(size, size)
+                        it.layout(0, 0, 300, 300)
+                    }
+                }
+            fun touch(i: Int) {
+                val event = MotionEvent.obtain(1L, 5L, MotionEvent.ACTION_DOWN, 50f, 50f, 0)
+                views[i].getChildAt(0).dispatchTouchEvent(event)
+                event.recycle()
+            }
+            for (lead in listOf(0, 1)) {
+                pair.link(lead)
+                assertEquals(lead, pair.leader)
+                for (i in listOf(lead, 1 - lead)) {
+                    touch(i)
+                    assertEquals(listOf(lead == 0, lead == 1), views.map { it.hasFocus() })
+                }
+            }
+            views.forEach { it.release() }
+        }
     }
 
     @Test

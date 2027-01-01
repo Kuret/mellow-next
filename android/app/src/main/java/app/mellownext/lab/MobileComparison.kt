@@ -13,6 +13,12 @@ internal interface ComparisonOutput {
 
     fun takeKeyFocus() = Unit
 
+    /**
+     * Both engines ask for focus on every touch. A tap that is repeated in this pane would take the
+     * on-screen keyboard away from the one the user types in.
+     */
+    fun mayTakeFocus(allowed: Boolean) = Unit
+
     fun region(window: android.view.Window): android.graphics.Rect? = null
 
     val pressing: Boolean
@@ -268,7 +274,16 @@ internal class MobileComparison(
         if (outputs[i] !== output) {
             outputs[i]?.let { detach(i, it) }
             outputs[i] = output
+            placeFocus()
         }
+    }
+
+    /** Only the leading pane has input focus, unless the panes are used separately. */
+    private fun placeFocus() {
+        outputs[leader]?.mayTakeFocus(true)
+        val other = outputs[1 - leader] ?: return
+        if (!separate && other.hasKeyFocus) outputs[leader]?.takeKeyFocus()
+        other.mayTakeFocus(separate)
     }
 
     fun detach(i: Int, output: ComparisonOutput) {
@@ -467,9 +482,7 @@ internal class MobileComparison(
 
     fun chooseLeader(i: Int) {
         if (!canLead(i) || outputs.any { it?.pressing == true } || input.leading()) return
-        val moveFocus = outputs[leader]?.hasKeyFocus == true
         link(i)
-        if (moveFocus && leader == i && reason == null) outputs[i]?.takeKeyFocus()
     }
 
     fun link(i: Int) {
@@ -583,11 +596,13 @@ internal class MobileComparison(
             reset()
             reason = batch.reason
             problem = batch.problem
+            placeFocus()
             outputs.forEach { it?.cancel() }
             return
         }
         reason = null
         problem = null
+        placeFocus()
         for (i in pages.indices) {
             val now = usable(i)
             if (sent[i] != now) {

@@ -50,6 +50,11 @@ internal class ComparisonView(
         child.requestFocus()
     }
 
+    override fun mayTakeFocus(allowed: Boolean) {
+        descendantFocusability = if (allowed) FOCUS_AFTER_DESCENDANTS else FOCUS_BLOCK_DESCENDANTS
+        if (!allowed && hasFocus()) child.clearFocus()
+    }
+
     override val pressing
         get() = touching || picking != null || start != null
 

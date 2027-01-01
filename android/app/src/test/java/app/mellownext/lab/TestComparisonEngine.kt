@@ -3,7 +3,11 @@ package app.mellownext.lab
 import android.content.Context
 import android.view.*
 
-internal class TestComparisonEngine(private val mark: Boolean = false) : NativePage {
+/** Asks for focus on every touch when it [grabs], as GeckoView and WebView do. */
+internal class TestComparisonEngine(
+    private val mark: Boolean = false,
+    private val grabs: Boolean = false,
+) : NativePage {
     val touches = mutableListOf<Pair<Int, Float>>()
     val generic = mutableListOf<Int>()
     val keys = mutableListOf<Int>()
@@ -17,6 +21,10 @@ internal class TestComparisonEngine(private val mark: Boolean = false) : NativeP
 
     override fun attach(context: Context): View =
         object : View(context) {
+            init {
+                isFocusableInTouchMode = grabs
+            }
+
             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
                 viewport = w to h
             }
@@ -32,6 +40,7 @@ internal class TestComparisonEngine(private val mark: Boolean = false) : NativeP
 
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 touches += event.actionMasked to event.x
+                if (grabs && event.actionMasked == MotionEvent.ACTION_DOWN) requestFocus()
                 return true
             }
 
