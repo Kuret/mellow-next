@@ -473,3 +473,28 @@ fn aliases_and_unprefixed_privileged_scriptlets_also_need_trust() {
         assert!(d.scriptlets.is_empty() && d.isolated_scriptlets.is_empty());
     }
 }
+
+#[test]
+fn cert_pl_bare_domains_are_hosts_even_among_ordinary_rules() {
+    let rules = "! CERT.PL format\nFraud.Example.test\n||tracker.test^$script\n127.0.0.1 ads.test\n/banner.js$script\nshop.example.test##.ad";
+    assert_eq!(inspect(rules, Trust::Standard).network, 4);
+    let p = policy(&[list(rules)], Overlay::default());
+    for url in [
+        "https://fraud.example.test/a",
+        "https://cdn.fraud.example.test:8080/",
+        "https://tracker.test/a",
+        "https://ads.test/",
+        "https://cdn.test/banner.js",
+    ] {
+        assert_eq!(p.check(&query(url, Kind::Script)), Verdict::Block, "{url}");
+    }
+    for url in [
+        "https://notfraud.example.test/",
+        "https://fraud.example.test.other/",
+        "https://other.test/fraud.example.test",
+        "https://other.test/?url=fraud.example.test",
+    ] {
+        assert_eq!(p.check(&query(url, Kind::Script)), Verdict::Allow, "{url}");
+    }
+    assert!(p.document(TOP, TOP).css.contains(".ad"));
+}

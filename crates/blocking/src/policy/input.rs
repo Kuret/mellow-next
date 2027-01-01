@@ -30,6 +30,19 @@ pub(super) enum Rule {
 }
 
 fn host_line(line: &str) -> Option<String> {
+    // Detect each line separately. CERT.PL and hosts-file domains may be
+    // mixed with ordinary network, URL-pattern and cosmetic rules.
+    if line.len() <= 253
+        && line.contains('.')
+        && line
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
+        let domain = line.strip_suffix('.').unwrap_or(line).to_ascii_lowercase();
+        if domain.contains('.') && mellow_address::filtering::valid_host(&domain, true) {
+            return Some(format!("||{domain}^"));
+        }
+    }
     let (ip, rest) = line.split_once(char::is_whitespace)?;
     if !matches!(ip, "0.0.0.0" | "127.0.0.1" | "::1" | "::") {
         return None;
@@ -255,8 +268,10 @@ pub(super) fn scan(text: &str, trust: Trust, mut accept: impl FnMut(&str, Rule))
     summary
 }
 
-/// Count rules without evaluating list code. Hosts-file entries are normalized
-/// to domain rules. Errors identify the source line without including its text.
+/// Count rules without evaluating list code. Treat a whole dotted DNS name
+/// or hosts-file entry as a host rule on that line, even in a mixed list.
+/// ABP patterns with operators, paths or options retain their own syntax.
+/// Errors identify the source line without including its text.
 pub fn inspect(text: &str, trust: Trust) -> Summary {
     if text.len() <= LIST_LIMIT
         && let Ok(result) = std::panic::catch_unwind(|| scan(text, trust, |_, _| {}))
