@@ -15,6 +15,7 @@ pub(super) struct View {
     linked: Option<compare::Questions>,
     _answers: Option<Registration>,
     documents: documents::Watch,
+    navigation: Option<(Instant, String, Control)>,
     closing: bool,
     muted: bool,
     hidden: bool,
@@ -130,6 +131,7 @@ impl View {
             linked,
             _answers,
             documents,
+            navigation: None,
             closing: false,
             muted: false,
             hidden: false,
@@ -156,6 +158,18 @@ impl View {
         }
         self.flush_ime();
         self.documents.expire(&self.state);
+        if let Some((start, url, command)) = self.navigation.take() {
+            if start.elapsed() >= documents::MAIN_LIMIT {
+                self.state.emit(WebEvent::Failure {
+                    url,
+                    code: mellow_surface::RULES_UNUSABLE,
+                });
+            } else if self.documents.prepare(&self.state, &self.host, &url) {
+                self.apply(command);
+            } else {
+                self.navigation = Some((start, url, command));
+            }
+        }
         self.state.report();
         self.state.expire_dialog();
         self.state.expire_download();
@@ -232,6 +246,29 @@ impl View {
             self.flush_ime();
             if self.state.ime.lock().unwrap().defer(&command) {
                 return;
+            }
+        }
+        if let Control::Web(action) = &command {
+            let url = match action {
+                WebAction::Load(url) | WebAction::OpenStopped(url) => Some(url.clone()),
+                WebAction::Reload { .. } => self
+                    .browser
+                    .main_frame()
+                    .map(|f| CefString::from(&f.url()).to_string()),
+                WebAction::Back | WebAction::Forward | WebAction::Stop => {
+                    self.navigation = None;
+                    None
+                }
+                _ => None,
+            };
+            if let Some(url) = url
+                && web_url(&url)
+            {
+                self.navigation = None;
+                if !self.documents.prepare(&self.state, &self.host, &url) {
+                    self.navigation = Some((Instant::now(), url, command));
+                    return;
+                }
             }
         }
         self.apply(command);

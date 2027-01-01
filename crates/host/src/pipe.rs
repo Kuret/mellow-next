@@ -113,6 +113,13 @@ impl State {
     // Semantics describe the whole current document. Retain at most one
     // pending copy, preserving the relative order of every discrete event.
     fn enqueue(&self, event: WebEvent) -> bool {
+        if let WebEvent::Failure {
+            code: mellow_surface::RULES_UNUSABLE,
+            ..
+        } = &event
+        {
+            self.rules.unusable.store(true, Ordering::Release);
+        }
         if matches!(event, WebEvent::RendererProcess(_)) {
             return true;
         }

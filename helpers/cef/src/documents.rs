@@ -13,7 +13,7 @@ use std::{
 
 const WORLD: &str = "MellowFilters";
 const BINDING: &str = "mellowSelectors";
-const MAIN_LIMIT: Duration = Duration::from_secs(3);
+pub(super) const MAIN_LIMIT: Duration = Duration::from_secs(3);
 const FRAME_LIMIT: Duration = Duration::from_secs(1);
 
 thread_local! {
@@ -343,6 +343,26 @@ impl Watch {
         VIEWS.with_borrow_mut(|views| views.insert(id, installer));
         Ok(Self { id, _registration })
     }
+    // Once Chromium has started a reload it can queue CDP replies until
+    // commit. Install changed scripts before asking it to navigate. The IO
+    // hook still checks the final request, including redirects.
+    pub fn prepare(&self, state: &State, host: &BrowserHost, url: &str) -> bool {
+        let Some(policy) = state.filters.lock().unwrap().next() else {
+            return true;
+        };
+        let url = without_fragment(url);
+        let _guard = Observing::new();
+        VIEWS.with_borrow_mut(|views| {
+            let Some(installer) = views.get_mut(&self.id) else {
+                return false;
+            };
+            if installer.waiting.is_empty() {
+                installer.request(host, url.clone(), &url, policy, state.filtering(), true);
+            }
+            installer.waiting.is_empty() && !installer.failed
+        })
+    }
+
     pub fn expire(&self, state: &State) {
         VIEWS.with_borrow_mut(|views| {
             if let Some(installer) = views.get_mut(&self.id) {
