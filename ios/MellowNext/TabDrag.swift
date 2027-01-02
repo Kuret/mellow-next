@@ -6,27 +6,10 @@ private let sidebarRow = UTType(exportedAs: "app.mellownext.sidebar-row", confor
 struct TabDrag: ViewModifier {
   let browser: Browsing
   let item: Row
-  let space: String
-  let tile: Bool
-  @State private var size = CGSize.zero
-  @State private var marker: DropTarget?
-  @Environment(\.layoutDirection) private var direction
   @Environment(\.look) private var look
 
   func body(content: Content) -> some View {
     content
-      .background {
-        GeometryReader { proxy in
-          Color.clear.onAppear { size = proxy.size }.onChange(of: proxy.size) { _, value in
-            size = value
-          }
-        }
-      }
-      .overlay {
-        if let marker, browser.drag.pickup != nil {
-          indicator(marker).allowsHitTesting(false)
-        }
-      }
       .onDrag {
         let data = browser.drag.begin(browser.pickup(item))
         let provider = NSItemProvider()
@@ -42,10 +25,38 @@ struct TabDrag: ViewModifier {
           .imageScale(.large).padding(14).foregroundStyle(look.ink)
           .background(look.card, in: RoundedRectangle(cornerRadius: 12))
       }
+  }
+}
+
+struct TabDrop: ViewModifier {
+  let browser: Browsing
+  let line: SidebarLine
+  let space: String
+  let tile: Bool
+  @State private var size = CGSize.zero
+  @State private var marker: DropTarget?
+  @Environment(\.layoutDirection) private var direction
+  @Environment(\.look) private var look
+
+  func body(content: Content) -> some View {
+    content
+      .contentShape(Rectangle())
+      .background {
+        GeometryReader { proxy in
+          Color.clear.onAppear { size = proxy.size }.onChange(of: proxy.size) { _, value in
+            size = value
+          }
+        }
+      }
+      .overlay {
+        if let marker, browser.drag.pickup != nil {
+          indicator(marker).allowsHitTesting(false)
+        }
+      }
       .onDrop(
         of: [sidebarRow],
         delegate: PlaceRow(
-          browser: browser, anchor: item, space: space, tile: tile,
+          browser: browser, line: line, space: space, tile: tile,
           rtl: direction == .rightToLeft, size: size, marker: $marker)
       )
       .onDisappear { marker = nil }
@@ -59,35 +70,38 @@ struct TabDrag: ViewModifier {
         .frame(maxWidth: .infinity, alignment: action == .before ? .leading : .trailing)
     } else {
       Capsule().fill(look.accent).frame(height: 3)
-        .frame(maxHeight: .infinity, alignment: action == .before ? .top : .bottom)
+        .frame(
+          maxWidth: .infinity, maxHeight: .infinity, alignment: action == .before ? .top : .bottom)
     }
   }
 }
 
 @MainActor private struct PlaceRow: DropDelegate {
   let browser: Browsing
-  let anchor: Row
+  let line: SidebarLine
   let space: String
   let tile: Bool
   let rtl: Bool
   let size: CGSize
   @Binding var marker: DropTarget?
 
-  private func target(_ info: DropInfo) -> DropTarget? {
+  private func target(_ info: DropInfo) -> (placement: DropTarget, anchor: String)? {
     guard let pickup = browser.drag.pickup, pickup.space == space, pickup.current(in: browser.side),
-      !pickup.excludes(in: browser.side).contains(anchor.id)
+      let destination = line.destination(
+        for: pickup, tile: tile, rtl: rtl, at: info.location, size: size),
+      !pickup.excludes(in: browser.side).contains(destination.anchor)
     else { return nil }
-    return pickup.target(on: anchor, tile: tile, rtl: rtl, at: info.location, size: size)
+    return destination
   }
 
   func validateDrop(info: DropInfo) -> Bool {
     info.hasItemsConforming(to: [sidebarRow]) && target(info) != nil
   }
 
-  func dropEntered(info: DropInfo) { marker = target(info) }
+  func dropEntered(info: DropInfo) { marker = target(info)?.placement }
 
   func dropUpdated(info: DropInfo) -> DropProposal? {
-    marker = target(info)
+    marker = target(info)?.placement
     return DropProposal(operation: marker == nil ? .forbidden : .move)
   }
 
@@ -97,12 +111,12 @@ struct TabDrag: ViewModifier {
     marker = nil
     let providers = info.itemProviders(for: [sidebarRow])
     guard providers.count == 1, let provider = providers.first,
-      let placement = target(info), let expected = browser.drag.pickup?.token
+      let destination = target(info), let expected = browser.drag.pickup?.token
     else { return false }
     provider.loadDataRepresentation(forTypeIdentifier: sidebarRow.identifier) { data, _ in
       Task { @MainActor in
         if let source = browser.drag.claim(data, for: expected) {
-          browser.place(source, placement, anchor.id)
+          browser.place(source, destination.placement, destination.anchor)
         }
       }
     }

@@ -270,7 +270,7 @@ private struct SpaceList: View {
     .contextMenu {
       TabCommands(browser: browser, item: item, side: side, essential: false)
     }
-    .modifier(TabDrag(browser: browser, item: item, space: side.spaceId, tile: false))
+    .modifier(TabDrag(browser: browser, item: item))
   }
 
   private func splitMap(_ map: SplitMap) -> some View {
@@ -322,9 +322,11 @@ private struct SpaceList: View {
                 .contextMenu {
                   TabCommands(browser: browser, item: item, side: side, essential: true)
                 }
+                .modifier(TabDrag(browser: browser, item: item))
                 .modifier(
-                  TabDrag(
-                    browser: browser, item: item, space: side.spaceId, tile: true))
+                  TabDrop(
+                    browser: browser, line: SidebarLine(row: item, map: nil), space: side.spaceId,
+                    tile: true))
             }
           }.padding(.bottom, 10)
         }
@@ -360,11 +362,14 @@ private struct SpaceList: View {
         }
         ForEach(side.lines(folded: browser.folded, width: width, layout: browser.session.layout)) {
           line in
-          if let map = line.map {
-            splitMap(map).padding(.leading, line.row.sidebarIndent)
-          } else {
-            tab(line.row)
+          Group {
+            if let map = line.map {
+              splitMap(map).padding(.leading, line.row.sidebarIndent)
+            } else {
+              tab(line.row)
+            }
           }
+          .modifier(TabDrop(browser: browser, line: line, space: side.spaceId, tile: false))
         }
       }
     }.scrollIndicators(.hidden)
