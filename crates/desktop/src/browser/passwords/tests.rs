@@ -42,6 +42,8 @@ pub(super) struct Worker {
     hold: bool,
     progress: Option<(u64, Id, String)>,
     matched: bool,
+    duplicate: bool,
+    no_code: bool,
     /// Another window holds the place for a prompt.
     busy: bool,
     refused: u32,
@@ -101,7 +103,13 @@ impl Worker {
                         partial: false,
                     },
                     page: results(if self.matched {
-                        vec![candidate(ORIGIN, connector::Behavior::Exact)]
+                        let mut matches = vec![candidate(ORIGIN, connector::Behavior::Exact)];
+                        if self.duplicate {
+                            let mut other = candidate(ORIGIN, connector::Behavior::Exact);
+                            other.reference.item = "another".into();
+                            matches.push(other);
+                        }
+                        matches
                     } else {
                         vec![]
                     }),
@@ -116,9 +124,9 @@ impl Worker {
                 )]))
             }
             Request::Names(items) => {
-                assert!(self.opened && items.len() == 1);
+                assert!(self.opened && items.len() == if self.duplicate { 2 } else { 1 });
                 self.calls.push("name");
-                Reply::Names(vec![Some("synthetic user".into())])
+                Reply::Names(vec![Some("synthetic user".into()); items.len()])
             }
             Request::Get {
                 url,
@@ -132,6 +140,12 @@ impl Worker {
                         && fill_once.as_deref() == (!self.matched).then_some(OTHER)
                 );
                 self.calls.push("get");
+                if self.no_code {
+                    assert_eq!(roles, [connector::Role::Otp]);
+                    let id = self.calls.len() as u64;
+                    self.pending = Some((id, Err(connector::Error::Unavailable)));
+                    return Ok(id);
+                }
                 Reply::Values(
                     roles
                         .into_iter()
@@ -737,7 +751,6 @@ fn manual_search_needs_a_separate_confirmation_naming_both_origins() {
         *app.page.filled.lock().unwrap(),
         [vec![forms::Role::Username, forms::Role::CurrentPassword]]
     );
-    app.keys("escape");
     assert!(app.edit(|this, _, _| this.passwords.panel.is_none()));
 }
 
@@ -1673,10 +1686,10 @@ fn the_cache_chooser_changes_the_device_preference_and_clears_the_worker() {
     })
 }
 
-#[test]
-fn a_remembered_name_can_only_open_its_own_account() {
+fn two_accounts(code: bool) -> (WindowTest, Id) {
     let mut app = WindowTest::new();
     app.setup();
+    *app.page.code.lock().unwrap() = code;
     let chosen = app.edit(|this, _, _| {
         let id = this.core.add_password_account(Some("Work".into())).unwrap();
         let settings = this.core.password_settings(&this.sidebar.space_id).unwrap();
@@ -1693,6 +1706,12 @@ fn a_remembered_name_can_only_open_its_own_account() {
     });
     app.settle();
     app.keys("ctrl-shift-p");
+    (app, chosen)
+}
+
+#[test]
+fn a_remembered_name_can_only_open_its_own_account() {
+    let (mut app, chosen) = two_accounts(false);
     app.edit(move |this, _, _| {
         assert!(this.passwords.worker.calls.is_empty());
         let rows = this.login_items();
@@ -1701,10 +1720,10 @@ fn a_remembered_name_can_only_open_its_own_account() {
             2
         );
         assert!(rows.iter().any(
-            |e| matches!(e.op,super::Op::Password(_, Action::Remembered(id, 0)) if id == chosen)
+            |e| matches!(e.op,super::Op::Password(_, Action::QuickFill(id, Some(0))) if id == chosen)
         ));
     });
-    app.act(Action::Remembered(chosen, 0));
+    app.act(Action::QuickFill(chosen, Some(0)));
     app.edit(move |this, _, _| {
         assert_eq!(this.passwords.worker.requested, [chosen]);
         assert_eq!(this.passwords.worker.calls, ["open", "name"]);
@@ -1730,4 +1749,89 @@ fn the_background_field_watch_shows_an_icon_without_an_account_request() {
     assert!(app.view().debug_bounds("field-logins").is_some());
     assert_eq!(*app.page.submit_watches.lock().unwrap(), 0);
     app.edit(|this, _, _| assert!(this.passwords.worker.calls.is_empty()));
+}
+
+#[test]
+fn one_click_fills_the_unique_live_match_in_only_the_chosen_account() {
+    for code in [false, true] {
+        for names in [false, true] {
+            let (mut app, chosen) = two_accounts(code);
+            app.edit(|this, _, _| {
+                let hints = &mut this.passwords.panel.as_mut().unwrap().hints;
+                hints.insert(
+                    chosen,
+                    if names {
+                        vec!["synthetic user".into()]
+                    } else {
+                        vec![]
+                    },
+                );
+            });
+            app.act(Action::QuickFill(chosen, names.then_some(0)));
+            app.settle();
+            app.edit(|this, _, _| {
+                assert_eq!(this.passwords.worker.requested, [chosen]);
+                assert_eq!(this.passwords.worker.calls, ["open", "name", "get"]);
+                assert!(this.passwords.panel.is_none());
+                assert_eq!(this.passwords.continuation.is_some(), !code);
+            });
+            let expected = if code {
+                vec![forms::Role::Code]
+            } else {
+                vec![forms::Role::Username, forms::Role::CurrentPassword]
+            };
+            assert_eq!(*app.page.filled.lock().unwrap(), [expected]);
+        }
+    }
+}
+
+#[test]
+fn duplicate_names_and_lost_focus_never_trigger_a_quick_fill() {
+    for duplicate in [true, false] {
+        let (mut app, chosen) = two_accounts(true);
+        app.edit(|this, _, _| {
+            this.passwords
+                .panel
+                .as_mut()
+                .unwrap()
+                .hints
+                .insert(chosen, vec!["synthetic user".into()]);
+            this.passwords.worker.duplicate = duplicate;
+            this.passwords.worker.hold = !duplicate;
+        });
+        app.act(Action::QuickFill(chosen, Some(0)));
+        if !duplicate {
+            app.edit(|this, _, _| {
+                this.pause_passwords();
+                this.passwords.worker.hold = false;
+            });
+        }
+        app.settle();
+        app.edit(|this, _, _| {
+            assert_eq!(this.passwords.worker.calls, ["open", "name"]);
+            assert!(matches!(
+                this.passwords.panel.as_ref().unwrap().stage,
+                Stage::Browse
+            ));
+        });
+        assert!(app.page.filled.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_missing_code_is_reported_in_the_panel() {
+    let (mut app, chosen) = two_accounts(true);
+    app.edit(|this, _, _| {
+        this.passwords
+            .panel
+            .as_mut()
+            .unwrap()
+            .hints
+            .insert(chosen, vec![]);
+        this.passwords.worker.no_code = true;
+    });
+    app.act(Action::QuickFill(chosen, None));
+    app.settle();
+    app.edit(|this, _, _| assert!(this.login_header().1.contains("one-time code")));
+    assert!(app.page.filled.lock().unwrap().is_empty());
 }

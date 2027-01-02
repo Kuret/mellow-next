@@ -230,17 +230,32 @@ impl Browser {
                                 .get(&account.id)
                                 .filter(|_| list.query.is_none() && account.problem.is_none());
                             let connect = format!("Connect {}", account.name);
-                            if let Some(names) = hints.filter(|names| !names.is_empty()) {
-                                for (index, name) in names.iter().enumerate() {
+                            if let Some(names) =
+                                hints.filter(|_| view.target(view.fill_mode()).is_some())
+                            {
+                                let verb = if code { "Fill one-time code" } else { "Fill" };
+                                if names.is_empty() {
                                     rows.push(
                                         Entry::new(
                                             "key-round",
-                                            label(name),
-                                            op(Action::Remembered(account.id, index)),
+                                            format!("{verb} · {}", account.name),
+                                            op(Action::QuickFill(account.id, None)),
                                         )
-                                        .note(connect.clone())
+                                        .note("Choose a login if more than one matches this site")
                                         .spoken(),
                                     );
+                                } else {
+                                    for (index, name) in names.iter().enumerate() {
+                                        rows.push(
+                                            Entry::new(
+                                                "key-round",
+                                                format!("{verb} · {}", label(name)),
+                                                op(Action::QuickFill(account.id, Some(index))),
+                                            )
+                                            .note(account.name.clone())
+                                            .spoken(),
+                                        );
+                                    }
                                 }
                             } else {
                                 let row = Entry::new(

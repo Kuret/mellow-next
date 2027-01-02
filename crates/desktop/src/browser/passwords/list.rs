@@ -99,6 +99,27 @@ impl List {
                 .all(|a| a.opened && !a.partial && a.problem.is_none() && a.next.is_none())
     }
 
+    pub fn unique_match(&self, id: Id, username: Option<&str>) -> Option<u64> {
+        let account = self.accounts.iter().find(|a| a.id == id)?;
+        if !account.opened || account.partial || account.problem.is_some() || account.next.is_some()
+        {
+            return None;
+        }
+        let mut found = None;
+        for row in self.rows.iter().filter(|row| row.account == id) {
+            if let Some(name) = username
+                && row.username.as_deref()? != name
+            {
+                continue;
+            }
+            if row.once.is_some() || found.is_some() {
+                return None;
+            }
+            found = Some(row.id);
+        }
+        found
+    }
+
     pub fn account(&self, id: Id) -> &Account {
         self.accounts
             .iter()

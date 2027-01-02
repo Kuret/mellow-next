@@ -51,7 +51,7 @@ const NO_FIELD: &str = "Select a sign-in field and try again. You can also use s
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Action {
     Connect(Id),
-    Remembered(Id, usize),
+    QuickFill(Id, Option<usize>),
     Refresh,
     More(Id, u64),
     Search,
@@ -77,7 +77,6 @@ impl Action {
                 | Self::Matches
                 | Self::Refresh
                 | Self::Connect(_)
-                | Self::Remembered(..)
                 | Self::More(..)
                 | Self::Back
         )
@@ -148,7 +147,15 @@ enum Stage {
     Result(String),
 }
 
+struct QuickFill {
+    account: Id,
+    username: Option<String>,
+    target: forms::Target,
+    until: Instant,
+}
+
 struct View {
+    quick: Option<QuickFill>,
     generation: u64,
     screen: u64,
     tab: String,
@@ -240,6 +247,29 @@ impl View {
         )
     }
 
+    // A cached hint can start a refresh. Only the complete live list can
+    // identify the login, and only for the field the owner clicked on.
+    fn finish_quick_fill(&mut self, ticket: u64) -> Effect {
+        let Some(choice) = self.quick.take() else {
+            return Effect::Wait;
+        };
+        if !matches!(self.stage, Stage::Browse)
+            || self.list.query.is_some()
+            || Instant::now() >= choice.until
+            || self.target(self.fill_mode()).as_ref() != Some(&choice.target)
+        {
+            return Effect::Wait;
+        }
+        let Some(row) = self
+            .list
+            .unique_match(choice.account, choice.username.as_deref())
+        else {
+            return Effect::Wait;
+        };
+        self.screen = ticket;
+        self.select(row, false, ticket)
+    }
+
     fn valid_operation(&self) -> bool {
         let Stage::Running(op) = &self.stage else {
             return false;
@@ -261,6 +291,7 @@ impl View {
             } if document.generation == self.generation => {
                 let focused = Focused::from_report(document, revision, forms, overflow);
                 if self.focused != focused {
+                    self.quick = None;
                     self.focused = focused;
                     if !matches!(self.stage, Stage::Browse | Stage::Result(_)) {
                         return Effect::Failed(CHANGED);
@@ -486,6 +517,7 @@ impl Browser {
             .map(|c| c.login.account);
         let list = List::new(settings, preferred);
         self.passwords.panel = Some(View {
+            quick: None,
             generation,
             screen: generation,
             tab: self.active.clone(),
@@ -565,6 +597,7 @@ impl Browser {
                 }
                 let generation = self.passwords.next();
                 let view = self.passwords.panel.as_mut().unwrap();
+                view.quick = None;
                 view.watching = false;
                 view.generation = generation;
                 view.focused = None;
@@ -602,6 +635,7 @@ impl Browser {
             self.field = Default::default();
             self.menu = Some((Panel::Logins(view.anchor.clone()), view.at));
         }
+        view.quick = None;
         view.stage = Stage::Result(message);
         view.offer = None;
         view.pending = None;
@@ -667,7 +701,7 @@ impl Browser {
                     && let Intent::Fill { row, once: None } = &op.intent
                     && let Some(login) = view.list.rows.iter().find(|r| r.id == *row)
                 {
-                    self.passwords.continuation = if op.target.roles() == [forms::Role::Username] {
+                    self.passwords.continuation = if op.mode != Mode::Code {
                         Some(Continuation {
                             tab: self.active.clone(),
                             site: site(&view.dest),
@@ -677,6 +711,12 @@ impl Browser {
                     } else {
                         None
                     };
+                }
+                if matches!(&view.stage, Stage::Running(op) if matches!(op.intent, Intent::Fill { .. }))
+                {
+                    self.dismiss();
+                    self.tell(message);
+                    return;
                 }
                 self.login_result(message);
             }
@@ -702,6 +742,16 @@ impl Browser {
         {
             let (_, account, read) = view.list.reading.take().unwrap();
             view.list.receive(account, read, reply, &view.dest);
+            if view.quick.is_some() && !view.list.busy() && self.activated {
+                let ticket = self.passwords.next();
+                let effect = self
+                    .passwords
+                    .panel
+                    .as_mut()
+                    .unwrap()
+                    .finish_quick_fill(ticket);
+                self.perform(effect);
+            }
         }
     }
 
@@ -758,6 +808,9 @@ impl Browser {
                 self.replace_login_screen();
             }
             self.perform(effect);
+            if self.passwords.panel.is_none() {
+                return true; // Successful fill dismissed the chooser.
+            }
             changed = true;
         }
         if let Some((request, account, vault)) = self.passwords.worker.matching_vault()
@@ -803,7 +856,10 @@ impl Browser {
                 request,
             ) {
                 Ok(id) => view.list.reading = Some((id, account, read)),
-                Err(error) => view.list.receive(account, read, Err(error), &view.dest),
+                Err(error) => {
+                    view.quick = None;
+                    view.list.receive(account, read, Err(error), &view.dest);
+                }
             }
             changed = true;
         }
@@ -900,6 +956,7 @@ impl Browser {
         let ticket = self.passwords.next();
         let view = self.passwords.panel.as_mut().unwrap();
         view.screen = ticket;
+        view.quick = None;
         match action {
             Action::Refresh => {
                 let (anchor, at) = (view.anchor.clone(), view.at);
@@ -919,13 +976,28 @@ impl Browser {
                 return;
             }
             Action::Connect(id) => self.connect_password_account(id),
-            Action::Remembered(id, index) => {
-                let Some(name) = view.hints.get(&id).and_then(|names| names.get(index)) else {
+            Action::QuickFill(id, index) => {
+                let Some(target) = view.target(view.fill_mode()) else {
                     return;
                 };
-                // A local name may be stale or duplicated. It can rank the
-                // live results, never request a value or choose a login.
-                view.list.preferred = Some((id, name.clone()));
+                let Some(names) = view.hints.get(&id) else {
+                    return;
+                };
+                let username = match index {
+                    Some(index) => {
+                        let Some(name) = names.get(index) else { return };
+                        view.list.preferred = Some((id, name.clone()));
+                        Some(name.clone())
+                    }
+                    None if names.is_empty() => None,
+                    _ => return,
+                };
+                view.quick = Some(QuickFill {
+                    account: id,
+                    username,
+                    target,
+                    until: Instant::now() + Duration::from_secs(60),
+                });
                 self.connect_password_account(id);
             }
             Action::Search | Action::Suggest => {

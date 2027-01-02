@@ -285,6 +285,11 @@ impl Operation {
                 );
             }
             (Step::Write(_), _) => return Effect::Failed(UNKNOWN),
+            (Step::Get, Err(connector::Error::Unavailable)) if self.mode == Mode::Code => {
+                return Effect::Failed(
+                    "1Password couldn’t provide a one-time code. Check that this login has a code in 1Password.",
+                );
+            }
             (_, Err(error)) => return Effect::Failed(list::problem(error)),
             _ => return Effect::Failed(CHANGED),
         };
