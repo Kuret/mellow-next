@@ -137,7 +137,7 @@ fn placement(bounds: Rect, position: Pos, tile: bool, folder: bool) -> DropTarge
 }
 
 impl Browser {
-    pub(super) fn movable(
+    pub(super) fn pickup(
         &self,
         element: Stateful<Div>,
         row: &Row,
@@ -145,7 +145,6 @@ impl Browser {
         cx: &mut Cx,
     ) -> Stateful<Div> {
         let id = row.id.clone();
-        let other = id.clone();
         let folder = row.folder;
         let batch = self.batch(&id);
         let grid = self.layout.as_ref().map(|layout| layout.grid_id.as_str());
@@ -165,8 +164,60 @@ impl Browser {
                         .iter()
                         .any(|r| self.selection.contains(&r.id) && !compatible(r))));
         let theme = self.theme;
-        let bounds = Rc::new(Cell::new(Rect::default()));
         let browser = cx.weak_entity();
+        element.on_drag(
+            Drag {
+                seen: RefCell::new(Pickup {
+                    pick: TabPick::from(row),
+                    space: self.sidebar.space_id.clone(),
+                }),
+                title: batch
+                    .as_ref()
+                    .map(|set| format!("{} tabs", set.picks.len()))
+                    .unwrap_or_else(|| row.title.clone()),
+                source: Arc::downgrade(&self.core),
+                folder,
+                can_dock,
+                batch,
+                layout: self.layout.as_ref().map(|l| l.revision.clone()),
+                theme,
+            },
+            move |d, pt, _, cx| {
+                if d.folder
+                    && let Some(entity) = browser.upgrade()
+                {
+                    d.capture_folder(entity.read(cx));
+                }
+                cx.new(|_| Ghost(d.clone(), pt))
+            },
+        )
+    }
+
+    pub(super) fn reorder_target(
+        &self,
+        element: Stateful<Div>,
+        first: &Row,
+        last: &Row,
+        tile: bool,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
+        let folder = first.folder;
+        let theme = self.theme;
+        let before = first.id.clone();
+        let after = last.id.clone();
+        let grid = first.split.then(|| first.grid_id.clone());
+        let accepts = move |d: &Drag| {
+            !d.includes(&before)
+                && !d.includes(&after)
+                && !(tile && d.folder)
+                && !grid
+                    .as_ref()
+                    .is_some_and(|id| d.seen.borrow().pick.grid_ids.contains(id))
+        };
+        let first = first.id.clone();
+        let last = last.id.clone();
+        let over = accepts.clone();
+        let bounds = Rc::new(Cell::new(Rect::default()));
         let painted = bounds.clone();
         let shared = bounds.clone();
         element
@@ -181,34 +232,8 @@ impl Browser {
                 .absolute()
                 .inset_0(),
             )
-            .on_drag(
-                Drag {
-                    seen: RefCell::new(Pickup {
-                        pick: TabPick::from(row),
-                        space: self.sidebar.space_id.clone(),
-                    }),
-                    title: batch
-                        .as_ref()
-                        .map(|set| format!("{} tabs", set.picks.len()))
-                        .unwrap_or_else(|| row.title.clone()),
-                    source: Arc::downgrade(&self.core),
-                    folder,
-                    can_dock,
-                    batch,
-                    layout: self.layout.as_ref().map(|l| l.revision.clone()),
-                    theme,
-                },
-                move |d, pt, _, cx| {
-                    if d.folder
-                        && let Some(entity) = browser.upgrade()
-                    {
-                        d.capture_folder(entity.read(cx));
-                    }
-                    cx.new(|_| Ghost(d.clone(), pt))
-                },
-            )
             .drag_over::<Drag>(move |style, d, w, _| {
-                if d.includes(&other) || tile && d.folder {
+                if !over(d) {
                     return style;
                 }
                 let mode = placement(shared.get(), w.mouse_position(), tile, folder);
@@ -221,11 +246,16 @@ impl Browser {
                 }
             })
             .on_drop(cx.listener(move |this, d: &Drag, w, cx| {
-                if !d.here(this) || d.includes(&id) || tile && d.folder {
+                if !d.here(this) || !accepts(d) {
                     return;
                 }
                 let target = placement(bounds.get(), w.mouse_position(), tile, folder);
-                this.run(d.place(target, &id), w, cx);
+                let anchor = if matches!(target, DropTarget::After) {
+                    &last
+                } else {
+                    &first
+                };
+                this.run(d.place(target, anchor), w, cx);
             }))
     }
     pub(super) fn destination(

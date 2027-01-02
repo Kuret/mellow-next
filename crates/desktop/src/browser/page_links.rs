@@ -253,3 +253,51 @@ fn the_running_engine_wins_over_a_preference_that_arrived_later() {
     app.page_opens("https://lake.test/");
     assert_eq!(app.tabs()[1], tab("Gecko", "https://lake.test/"));
 }
+
+#[test]
+#[cfg(debug_assertions)]
+fn reorder_relative_to_a_split_uses_the_whole_map() {
+    use gpui::{MouseButton::Left, point};
+    let mut app = WindowTest::new("Inherit");
+    let [a, b, c, other] = app.edit(|this, _, cx| {
+        let a = this.active.clone();
+        let add = |name: &str| {
+            this.core
+                .open_url(this.sidebar.space_id.clone(), format!("{HOME}{name}"))
+                .unwrap()
+                .id
+        };
+        let b = add("above");
+        let c = add("below");
+        let other = add("single");
+        this.core.split_tabs(a.clone(), b.clone(), false).unwrap();
+        this.core.split_tabs(b.clone(), c.clone(), true).unwrap();
+        this.update_side(cx);
+        cx.notify();
+        [a, b, c, other]
+    });
+    app.send([]);
+    let mut drag = |from: &str, to: &str, y: f32, first: &str| {
+        let (start, end) = app.edit(|this, _, _| {
+            let anchor = |id| this.tab_list.anchor(&this.sidebar, id).unwrap();
+            (
+                anchor(from) - point(px(0.), px(10.)),
+                anchor(to) - point(px(0.), px(y)),
+            )
+        });
+        let mut view = gpui::VisualTestContext::from_window(app.window.into(), &app.cx);
+        view.simulate_mouse_move(start, None, Default::default());
+        view.simulate_mouse_down(start, Left, Default::default());
+        for pos in [start + point(px(7.), px(0.)), end, end] {
+            view.simulate_mouse_move(pos, Left, Default::default());
+        }
+        view.simulate_mouse_up(end, Left, Default::default());
+        app.send([]);
+        app.edit(|this, _, _| {
+            assert_eq!(this.sidebar.rows[0].id, first);
+            assert_eq!(this.core.layout(a.clone()).unwrap().panes.len(), 3);
+        });
+    };
+    drag(&other, &b, 23., &other);
+    drag(&other, &c, 4., &a);
+}

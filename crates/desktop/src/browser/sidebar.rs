@@ -465,7 +465,8 @@ impl Browser {
                 MouseButton::Middle,
                 cx.listener(move |this, _, w, cx| this.run(Op::Close(close.clone()), w, cx)),
             );
-        self.movable(tile, row, true, cx)
+        let tile = self.pickup(tile, row, true, cx);
+        self.reorder_target(tile, row, row, true, cx)
     }
     fn list_row(&self, row: &Row, mini: Option<f32>, cx: &mut Cx) -> Stateful<Div> {
         let p = self.theme;
@@ -616,7 +617,12 @@ impl Browser {
                 );
             }
         }
-        self.movable(elem, row, false, cx)
+        let elem = self.pickup(elem, row, false, cx);
+        if compact {
+            elem
+        } else {
+            self.reorder_target(elem, row, row, false, cx)
+        }
     }
 
     fn footer(&self, w: &Window, cx: &mut Cx) -> Div {

@@ -5,6 +5,8 @@ use super::*;
 pub(super) struct Map {
     cells: Vec<(usize, Rect)>,
     pub height: f32,
+    first: usize,
+    last: usize,
 }
 
 // Preserve unequal splits where possible. Clamp the cuts as a group so
@@ -82,7 +84,20 @@ impl Map {
                 ),
             ));
         }
-        Some(Self { cells, height })
+        // The map occupies the first visible member's slot. If members
+        // are interleaved with other rows, stop at the first gap so that
+        // dropping below the map never skips those rows.
+        let first = ids[0];
+        let last = ids
+            .windows(2)
+            .find(|p| p[1] != p[0] + 1)
+            .map_or(ids[ids.len() - 1], |p| p[0]);
+        Some(Self {
+            cells,
+            height,
+            first,
+            last,
+        })
     }
     pub fn cell(&self, side: &Sidebar, id: &str) -> Option<Rect> {
         self.cells
@@ -92,7 +107,7 @@ impl Map {
     }
 }
 impl Browser {
-    pub(super) fn split_map(&self, map: &Map, cx: &mut Cx) -> Div {
+    pub(super) fn split_map(&self, map: &Map, cx: &mut Cx) -> Stateful<Div> {
         let selected = map.cell(&self.sidebar, &self.active).is_some();
         let p = self.theme;
         let mut frame = div()
@@ -111,6 +126,13 @@ impl Browser {
                 .h_full();
             frame = frame.child(place(bounds).child(tab));
         }
-        frame
+        let first = &self.sidebar.rows[map.first];
+        self.reorder_target(
+            frame.id(format!("map-{}", first.grid_id)),
+            first,
+            &self.sidebar.rows[map.last],
+            false,
+            cx,
+        )
     }
 }
