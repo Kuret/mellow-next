@@ -351,7 +351,7 @@ impl SiteData {
             size,
             Backend::Chromium {
                 filtering: shield,
-                inspector: !self.restricted && desktop_available(),
+                inspector: !self.restricted && chromium_tools(),
                 linked: false,
             },
         )

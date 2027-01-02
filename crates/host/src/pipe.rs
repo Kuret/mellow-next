@@ -1025,6 +1025,17 @@ pub(super) fn desktop_available() -> bool {
     cfg!(any(target_os = "windows", target_os = "macos"))
 }
 
+/// Chromium docks its DevTools below the page. They open in a window of
+/// their own only for someone who asks for that.
+fn tools_window() -> bool {
+    std::env::var("MELLOW_CHROMIUM_TOOLS").as_deref() == Ok("window")
+}
+
+/// Docked tools are drawn off screen. Only a window needs the desktop.
+pub(super) fn chromium_tools() -> bool {
+    !tools_window() || desktop_available()
+}
+
 // These app modes serve only the built-in loopback fixtures, use disposable
 // profiles and exit after the check. They must never prompt for access to
 // the user's login keychain. No profile, URL or environment override opts in.
@@ -1072,7 +1083,10 @@ fn command(
     if let Some(url) = probe {
         child.env("MELLOW_PROBE", url);
     } else if inspector {
-        child.env("MELLOW_INSPECTABLE", "1");
+        child.env(
+            "MELLOW_INSPECTABLE",
+            if tools_window() { "window" } else { "1" },
+        );
     }
     #[cfg(target_os = "windows")]
     if !inspector || probe.is_some() || !crate::acceleration::chromium() {
@@ -1106,10 +1120,10 @@ fn command(
                 .env("GDK_BACKEND", "wayland")
                 .env("NO_AT_BRIDGE", "1");
         } else {
-            child
-                .arg("--ozone-platform=headless")
-                .arg("--disable-gpu")
-                .env_remove("MELLOW_INSPECTABLE");
+            child.arg("--ozone-platform=headless").arg("--disable-gpu");
+            if tools_window() {
+                child.env_remove("MELLOW_INSPECTABLE");
+            }
         }
         child.env("LD_LIBRARY_PATH", binary.parent().unwrap());
     }

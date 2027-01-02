@@ -313,8 +313,8 @@ pub fn browse(binary: PathBuf, url: String, size: Size, shield: bool) -> Result<
         },
     )?))
 }
-/// Allow Chromium to open its own detached DevTools window. Preview, protected
-/// sessions and the lab use the default host without this capability.
+/// Allow Chromium to open its own DevTools, docked below the page. Preview,
+/// protected sessions and the lab use the default host without this capability.
 pub fn browse_inspectable(
     binary: PathBuf,
     url: String,
@@ -327,7 +327,7 @@ pub fn browse_inspectable(
         size,
         Backend::Chromium {
             filtering: shield,
-            inspector: pipe::desktop_available(),
+            inspector: pipe::chromium_tools(),
             linked: false,
         },
     )?))
