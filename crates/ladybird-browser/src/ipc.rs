@@ -164,8 +164,8 @@ fn program() -> Result<PathBuf> {
         .join(format!("ladybird{}", env::consts::EXE_SUFFIX)))
 }
 
-/// Whether frames come the way they do on Windows: painted on the CPU and in
-/// strips. A debug build can ask for that elsewhere, to measure it.
+/// Windows transports frames in strips. A debug build can ask for the
+/// same transport with software painting elsewhere, to measure it.
 pub fn windows_frames() -> bool {
     static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     cfg!(windows)
@@ -287,12 +287,17 @@ impl Channel {
             .env_remove(mellow_surface::LIBRARY)
             .env_remove("MELLOW_LADYBIRD_RUNTIME")
             .env_remove("MELLOW_LADYBIRD_WINDOWS_FRAMES")
+            .env_remove("MELLOW_LADYBIRD_GPU")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         #[cfg(all(feature = "fixture-log", debug_assertions))]
         command.stderr(Stdio::inherit());
-        if windows_frames() {
+        // This leaves Ladybird's own blocklist and crash fallback in
+        // control. Never force a driver on or use it for disposable tests.
+        let automatic =
+            cfg!(windows) && profile && env::var("MELLOW_LADYBIRD_GPU").as_deref() == Ok("1");
+        if windows_frames() && !automatic {
             command.arg("--force-cpu-painting");
         }
         #[cfg(windows)]

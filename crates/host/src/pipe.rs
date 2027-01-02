@@ -509,6 +509,12 @@ fn ladybird_command(binary: &Path, home: &Path, profile: bool) -> Command {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .env("MELLOW_MODE", mellow_surface::ladybird_protocol(profile));
+    // Let the browser use its own driver probe. Frames still come back
+    // through ordinary IPC, without a shared texture or a GPU handle.
+    #[cfg(windows)]
+    if profile && crate::acceleration::shared() {
+        child.env("MELLOW_LADYBIRD_GPU", "1");
+    }
     #[cfg(any(debug_assertions, target_os = "linux"))]
     if let Some(runtime) = std::env::var_os("MELLOW_LADYBIRD_RUNTIME") {
         child.env("MELLOW_LADYBIRD_RUNTIME", runtime);
