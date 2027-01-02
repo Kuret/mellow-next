@@ -68,6 +68,15 @@ internal class TabDrag(val space: String, val list: LazyListState) {
 
     fun hit(at: Offset): String? = boxes().firstOrNull { at in it.rect }?.id
 
+    // A visible map occupies a single place in the sidebar. Preserve tree
+    // order even when the spatial order of its panes is different.
+    fun mapBatch(side: Sidebar, row: Item): TabBatch? {
+        if (!row.split) return null
+        val tabs = side.rows.sidebarGroups()[row.gridId] ?: return null
+        if (maps[tabs.first().id]?.isAttached != true) return null
+        return TabBatch(space, tabs.map { it.pick() })
+    }
+
     fun hover(at: Offset, side: Sidebar, density: Float, rtl: Boolean) {
         pointer = at
         val source = picked ?: return
@@ -214,12 +223,15 @@ internal fun Modifier.dragList(drag: TabDrag, state: BrowserState): Modifier {
                 val pick = side.pick(row)
                 feedback.performHapticFeedback(HapticFeedbackType.LongPress)
                 drag.picked = row
-                drag.batch = if (id in state.selection.ids) state.selection.snapshot(side) else null
+                val selection =
+                    if (id in state.selection.ids) state.selection.snapshot(side) else null
+                drag.batch = selection ?: drag.mapBatch(side, row)
                 drag.pointer = held.position
                 if (!row.folder)
                     state.paneDrag.start(
                         state,
-                        drag.batch ?: TabBatch(drag.space, listOf(pick)),
+                        // Dropping on a page still acts on the pane we picked up.
+                        selection ?: TabBatch(drag.space, listOf(pick)),
                     )
                 try {
                     while (true) {

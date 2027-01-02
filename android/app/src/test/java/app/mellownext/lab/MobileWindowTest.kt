@@ -1754,6 +1754,67 @@ class MobileWindowTest {
     }
 
     @Test
+    fun draggingASplitIntoEmptySpaceMovesTheWholeMapToTheEnd() = window {
+        compose.runOnIdle { revealing = true }
+        val group = side.rows.filter { it.split }
+        val last = row(side.rows.last().title)
+        drag(row("MDN Web Docs"), last + Offset(0f, 47f))
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(group.map { it.id }, side.rows.takeLast(group.size).map { it.id })
+            assertEquals(group.map { it.gridId }, side.rows.takeLast(group.size).map { it.gridId })
+        }
+    }
+
+    @Test
+    fun draggingTheFirstPaneBelowTheLastRowMovesTheMapAsOne() = window {
+        val group = side.rows.filter { it.split }
+        compose.runOnIdle {
+            core.placeTabs(
+                side.spaceId,
+                group.map { it.pick() },
+                DropTarget.BEFORE,
+                side.rows.last().id,
+            )
+            observe()
+            revealing = true
+        }
+        val last = side.rows.last()
+        val bounds = compose.onNodeWithText(last.title).fetchSemanticsNode().boundsInRoot
+        drag(row(group.first().title), Offset(bounds.center.x, bounds.bottom - 5f))
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(listOf(last.id) + group.map { it.id }, side.rows.takeLast(3).map { it.id })
+            assertTrue(side.rows.takeLast(2).all { it.gridId == group.first().gridId })
+        }
+    }
+
+    @Test
+    fun draggingANestedPaneToTheEndKeepsTheGridAndUnrelatedTabs() = window {
+        val (left, top) = side.rows.filter { it.split }
+        val bottom = side.rows.single { it.title == "The Web Almanac" }
+        val other = side.rows.single { it.title == "The Paris Review" }
+        compose.runOnIdle {
+            core.relocate(other.id, DropTarget.AFTER, top.id)
+            core.relocate(bottom.id, DropTarget.AFTER, other.id)
+            core.splitTabs(top.id, bottom.id, true)
+            observe()
+            revealing = true
+        }
+        val layout = core.layout(left.id)
+        val rest = side.rows.filterNot { it.split }
+        drag(row(bottom.title), row(rest.last().title) + Offset(0f, 47f))
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(
+                rest.map { it.id } + listOf(left.id, top.id, bottom.id),
+                side.rows.map { it.id },
+            )
+            assertEquals(layout, core.layout(left.id))
+        }
+    }
+
+    @Test
     fun droppingOverTheRightPanePlacesATabAroundTheWholeMap() = window {
         compose.runOnIdle { revealing = true }
         val group = side.rows.filter { it.split }
