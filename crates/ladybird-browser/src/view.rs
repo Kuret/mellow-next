@@ -101,6 +101,7 @@ pub fn gone(id: ViewId) -> Result<()> {
     ProfileReply { id, packet: None }.write(&mut io::stdout().lock())
 }
 
+const INTERVAL: Duration = Duration::from_millis(16);
 const STUCK: Duration = Duration::from_millis(1500);
 const WAITING: usize = 512;
 /// A page that is busy for this long gets nothing more to wait for. What
@@ -168,6 +169,7 @@ pub struct View {
     pub next: Instant,
     check_dialog: Instant,
     active: Instant,
+    interacting: Instant,
 }
 
 impl View {
@@ -215,6 +217,7 @@ impl View {
             next: Instant::now(),
             check_dialog: Instant::now(),
             active: Instant::now() + Duration::from_secs(2),
+            interacting: Instant::now(),
         };
         view.input.glides = view.glides();
         view.event(E::Version("2026.53.0".into()))?;
@@ -486,6 +489,21 @@ impl View {
                 true => took,
                 false => (self.usual * 3 + took) / 4,
             };
+            // Start the next paint before decoding this one, but only
+            // after every strip arrived. Never build up a queue of frames.
+            if now < self.interacting {
+                self.next = now + INTERVAL.saturating_sub(took);
+                if self.next <= now
+                    && now < self.check_dialog
+                    && !self.frozen
+                    && !self.state.loading
+                    && self.waiting.is_empty()
+                    && let Err(error) = self.paint_ahead(browser)
+                {
+                    capture.forget(browser);
+                    return Err(error);
+                }
+            }
             let frame = capture.finish(browser);
             self.show(browser, frame)?;
             return self.resume(browser);
@@ -532,22 +550,46 @@ impl View {
         Ok(())
     }
 
+    fn still_showing(&self, after: &State) -> bool {
+        !self.frozen
+            && !after.failed
+            && !after.refused
+            && after.document == self.state.document
+            && after.url == self.state.url
+            && after.stamp == self.state.stamp
+    }
+
+    fn paint_ahead(&mut self, browser: &mut Browser) -> Result<()> {
+        let state = browser.window(&self.context).history()?;
+        if state.loading || !self.still_showing(&state) || browser.embedding(&self.context) {
+            return Ok(());
+        }
+        let mut window = browser.window(&self.context);
+        self.input.advance(&mut window)?;
+        self.capture = Some(pixels::capture(&mut window, self.css, self.size)?);
+        self.next = Instant::now() + INTERVAL;
+        Ok(())
+    }
+
     fn show(&mut self, browser: &mut Browser, frame: Result<Frame>) -> Result<()> {
         let frame = frame?;
         let after = browser.window(&self.context).history()?;
         // A navigation between two strips must not display an old URL over
         // new content. Recheck the UI process, including same-URL reloads.
-        if self.frozen
-            || after.failed
-            || after.document != self.state.document
-            || after.url != self.state.url
-            || after.stamp != self.state.stamp
-        {
+        if !self.still_showing(&after) {
+            self.leave(browser);
             return Ok(());
         }
         if self.last.as_deref() != Some(&frame.pixels) {
             self.last = Some(frame.pixels.clone());
             self.same = 0;
+            // Keep a visibly changing page responsive even when nobody
+            // moves the pointer. Return to idle pacing after a short lull.
+            if self.glides() {
+                let now = Instant::now();
+                self.active = self.active.max(now + Duration::from_millis(120));
+                self.next = self.next.min(now + rest(true, 0));
+            }
             send(self.id, Packet::Pixels(frame))?;
         } else {
             self.same = self.same.saturating_add(1);
@@ -620,7 +662,26 @@ impl View {
             if self.active < Instant::now() {
                 self.next = Instant::now();
             }
-            self.active = Instant::now() + Duration::from_millis(850);
+            let now = Instant::now();
+            if self.glides()
+                && matches!(
+                    ctl,
+                    Control::Input(Input::Scroll(..))
+                        | Control::Web(
+                            W::Click { .. }
+                                | W::Key { .. }
+                                | W::Text(_)
+                                | W::CommitComposition(_)
+                                | W::Paste(_)
+                        )
+                )
+            {
+                if self.interacting <= now && self.capture.is_none() {
+                    self.next = now;
+                }
+                self.interacting = now + Duration::from_millis(160);
+            }
+            self.active = now + Duration::from_millis(850);
             self.same = 0;
         }
         if matches!(
@@ -713,7 +774,11 @@ impl View {
             }
             Control::Web(
                 web @ (W::Load(_) | W::OpenStopped(_) | W::Back | W::Forward | W::Reload { .. }),
-            ) => self.navigate(browser, web)?,
+            ) => {
+                self.interacting = Instant::now();
+                self.next = Instant::now();
+                self.navigate(browser, web)?;
+            }
             Control::Web(W::Stop) => {
                 window.evaluate("window.stop()")?;
                 self.loading(false)?;
