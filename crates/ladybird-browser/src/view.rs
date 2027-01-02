@@ -1,6 +1,6 @@
 use crate::{
     browser::{Browser, Frozen, Rejected, State, Window},
-    compare, forms, input, ipc, pixels, point,
+    compare, forms, input, pixels, point,
     rules::{Key, Space},
 };
 use anyhow::{Context, Result, ensure};
@@ -106,6 +106,9 @@ const WAITING: usize = 512;
 /// A page that is busy for this long gets nothing more to wait for. What
 /// comes for it waits here instead, and every other tab goes on.
 const BEHIND: Duration = Duration::from_millis(400);
+/// A page can be busy for a long time and then go on, as in Ladybird's own
+/// window. Only a picture that is still not there after this ends the page.
+pub const PATIENCE: Duration = Duration::from_secs(30);
 /// How long a picture waits for documents inside the page to finish loading.
 /// Of 100 loads of a page that embeds 40 documents in a second, 21 ended in
 /// Ladybird's assertion without a wait, 10 with 600 ms and 2 with 5 s.
@@ -464,7 +467,7 @@ impl View {
                 let age = capture.age();
                 self.capture = Some(capture);
                 self.next = now + Duration::from_millis(50);
-                ensure!(age < ipc::TIMEOUT, Frozen);
+                ensure!(age < PATIENCE, Frozen);
                 // A script dialog can be what the page waits for.
                 if now >= self.check_dialog {
                     self.check_dialog = now + crate::browser::CHECK_DIALOG;

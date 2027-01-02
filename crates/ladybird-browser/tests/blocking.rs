@@ -344,7 +344,8 @@ impl Helper {
     }
 
     fn gone(&mut self, id: u32) -> Result<()> {
-        let limit = Duration::from_secs(25);
+        // A page that answers nothing is given up after half a minute.
+        let limit = Duration::from_secs(45);
         while !matches!(self.events.recv_timeout(limit)?, (from, None) if from == view(id)) {}
         Ok(())
     }
