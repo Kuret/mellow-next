@@ -65,17 +65,22 @@ pub(super) fn call(host: &BrowserHost, session: &str, method: &str, params: Valu
     if !session.is_empty() {
         message["sessionId"] = session.into();
     }
+    send(host, message.to_string());
+    id
+}
+
+/// A whole message, in the order of the calls.
+pub(super) fn send(host: &BrowserHost, message: String) {
     let waiting = LATER.with_borrow(|later| !later.is_empty());
     if OBSERVING.get() == 0 && !waiting {
-        host.send_dev_tools_message(Some(message.to_string().as_bytes()));
+        host.send_dev_tools_message(Some(message.as_bytes()));
     } else {
         // In the same order as the numbers.
-        LATER.with_borrow_mut(|later| later.push_back((host.clone(), message.to_string())));
+        LATER.with_borrow_mut(|later| later.push_back((host.clone(), message)));
         if !waiting {
             post_task(ThreadId::UI, Some(&mut Send::new()));
         }
     }
-    id
 }
 
 pub(super) fn attach_frames(host: &BrowserHost, session: &str) {
