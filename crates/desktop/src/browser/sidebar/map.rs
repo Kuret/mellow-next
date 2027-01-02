@@ -116,11 +116,19 @@ impl Browser {
             .h(px(map.height))
             .rounded(px(9.))
             .bg(if selected { p.hover } else { p.field });
+        let mut order: Vec<_> = map.cells.iter().map(|(index, _)| *index).collect();
+        order.sort_unstable();
+        let batch = self.tab_batch(
+            order
+                .into_iter()
+                .map(|i| mellow_session::TabPick::from(&self.sidebar.rows[i]))
+                .collect(),
+        );
         for &(i, bounds) in &map.cells {
             let tab = self
                 .list_row(
                     &self.sidebar.rows[i],
-                    Some(f32::from(bounds.size.width)),
+                    Some((f32::from(bounds.size.width), batch.clone())),
                     cx,
                 )
                 .h_full();

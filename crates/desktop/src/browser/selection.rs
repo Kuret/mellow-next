@@ -192,11 +192,15 @@ impl Browser {
             .filter(|r| self.selection.contains(&r.id) && !r.folder)
             .map(TabPick::from)
             .collect();
-        Some(Arc::new(Batch {
+        Some(self.tab_batch(picks))
+    }
+
+    pub(super) fn tab_batch(&self, picks: Vec<TabPick>) -> Arc<Batch> {
+        Arc::new(Batch {
             partition: self.core.partition_id(),
             space: self.sidebar.space_id.clone(),
             picks,
-        }))
+        })
     }
 
     pub(super) fn tab_context(&mut self, id: &str, w: &mut Window, cx: &mut Cx) {

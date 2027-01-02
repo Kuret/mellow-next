@@ -300,4 +300,5 @@ fn reorder_relative_to_a_split_uses_the_whole_map() {
     };
     drag(&other, &b, 23., &other);
     drag(&other, &c, 4., &a);
+    drag(&b, &other, 4., &other);
 }

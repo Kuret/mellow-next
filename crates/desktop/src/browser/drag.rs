@@ -53,6 +53,9 @@ impl Pickup {
 struct Drag {
     seen: RefCell<Pickup>,
     batch: Option<Arc<selection::Batch>>,
+    // The full map travels in the sidebar. A drop onto a page still uses
+    // the individual pane unless several tabs were explicitly selected.
+    map: Option<Arc<selection::Batch>>,
     source: std::sync::Weak<Session>,
     title: String,
     folder: bool,
@@ -84,7 +87,7 @@ impl Drag {
     }
 
     fn place(&self, placement: DropTarget, anchor: &str) -> Op {
-        if let Some(set) = &self.batch {
+        if let Some(set) = self.batch.as_ref().or(self.map.as_ref()) {
             return Op::PlaceSelected(set.clone(), placement, anchor.into());
         }
         Op::Place {
@@ -142,6 +145,7 @@ impl Browser {
         element: Stateful<Div>,
         row: &Row,
         tile: bool,
+        map: Option<Arc<selection::Batch>>,
         cx: &mut Cx,
     ) -> Stateful<Div> {
         let id = row.id.clone();
@@ -173,12 +177,14 @@ impl Browser {
                 }),
                 title: batch
                     .as_ref()
+                    .or(map.as_ref())
                     .map(|set| format!("{} tabs", set.picks.len()))
                     .unwrap_or_else(|| row.title.clone()),
                 source: Arc::downgrade(&self.core),
                 folder,
                 can_dock,
                 batch,
+                map,
                 layout: self.layout.as_ref().map(|l| l.revision.clone()),
                 theme,
             },

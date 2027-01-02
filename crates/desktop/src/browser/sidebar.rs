@@ -465,10 +465,15 @@ impl Browser {
                 MouseButton::Middle,
                 cx.listener(move |this, _, w, cx| this.run(Op::Close(close.clone()), w, cx)),
             );
-        let tile = self.pickup(tile, row, true, cx);
+        let tile = self.pickup(tile, row, true, None, cx);
         self.reorder_target(tile, row, row, true, cx)
     }
-    fn list_row(&self, row: &Row, mini: Option<f32>, cx: &mut Cx) -> Stateful<Div> {
+    fn list_row(
+        &self,
+        row: &Row,
+        mini: Option<(f32, Arc<selection::Batch>)>,
+        cx: &mut Cx,
+    ) -> Stateful<Div> {
         let p = self.theme;
         let marked = self.selection.contains(&row.id);
         let selected = self.active == row.id || marked;
@@ -486,7 +491,7 @@ impl Browser {
         };
         let nested = row.depth.min(6) as f32;
         let compact = mini.is_some();
-        let tiny = mini.is_some_and(|w| w < 54.);
+        let tiny = mini.as_ref().is_some_and(|(w, _)| *w < 54.);
         let mut elem = hbox()
             .id(id.clone())
             .group(group.clone())
@@ -617,7 +622,7 @@ impl Browser {
                 );
             }
         }
-        let elem = self.pickup(elem, row, false, cx);
+        let elem = self.pickup(elem, row, false, mini.map(|(_, set)| set), cx);
         if compact {
             elem
         } else {
