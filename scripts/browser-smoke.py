@@ -2095,7 +2095,12 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
         send(f"move {rect['x'] + x} {y} {2 * WIDTH} {rect['height']}")
 
     def move_to(n):
-        point(94, 139 + 36 * n)
+        # A regular row has one tab. A mini-map cell has a horizontal
+        # position within the row as well.
+        x, row = n if isinstance(n, tuple) else (94, n)
+        y = 139 + 36 * row
+        point(x, y)
+        return x, y
 
     def tap(n, modifier=None):
         move_to(n)
@@ -2124,11 +2129,10 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
             checked("wtype", "-d", "20", value, "-s", "50", "-k", "Return", "-s", "250")
 
     def drag(n, x, y, cancel=False):
-        move_to(n)
+        sx, sy = move_to(n)
         send("press")
-        origin = 139 + 36 * n
         for i in range(1, 11):
-            point(94 + (x - 94) * i // 10, origin + (y - origin) * i // 10)
+            point(sx + (x - sx) * i // 10, sy + (y - sy) * i // 10)
         time.sleep(0.18)
         if cancel:
             checked("wtype", "-k", "Escape", "-s", "140")
@@ -2326,9 +2330,9 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
     print(
         "A Shift range across folders made a new folder. Two selected siblings opened side by side."
     )
-    drag(4, 845, 150, cancel=True)
+    drag(3, 845, 150, cancel=True)
     left.pixel(GREEN, x=790)
-    drag(4, 395, rect["height"] - 65)
+    drag(3, 395, rect["height"] - 65)
     left.pixel(color, x=380)
     left.pixel(GREEN, x=790)
     left.pixel(PLUM, x=380, y=rect["height"] - 70)
@@ -2344,16 +2348,16 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
         "The lower edge split only the hovered pane. The peer loaded all three panes on selection."
     )
     left.focus()
-    tap(2)
+    tap((62, 2))
     checked("wtype", "-s", "150", "-d", "20", DRAFT)
     left.pixel(GREEN, x=380)
-    tap(4, "shift")
-    menu(4, 5)
+    tap((62, 3), "shift")
+    menu((62, 3), 5)
     checked("wtype", "-k", "Return", "-s", "250")
     left.title("Lake journal · Mellow Next")
     right.title("Lake journal · Mellow Next")
     left.pixel(PLUM, x=380, y=rect["height"] - 70)
-    menu(4, 5)
+    menu((62, 3), 5)
     checked("wtype", "-k", "Down", "-s", "75", "-k", "Return", "-s", "220")
     left.title(EMPTY)
     left.pixel(GREEN)
@@ -2370,10 +2374,10 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
     left.pixel(GREEN, x=790)
 
     # A peer does not fetch icons for restored tabs. Wait for the New tab
-    # row to move down by exactly three slots on the otherwise empty rail.
+    # row below the two rows occupied by the three-pane mini-map.
     def restored():
         origin = right.get()["rect"]["x"]
-        ppm = checked("grim", "-g", f"{origin + 14},345 95x21", "-t", "ppm", "-")
+        ppm = checked("grim", "-g", f"{origin + 14},309 95x21", "-t", "ppm", "-")
         red = ppm[-95 * 21 * 3 :: 3]
         return max(red) - min(red) > 60
 
@@ -2407,12 +2411,13 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
     left.focus()
     key("1")
     left.title("Lake journal · Mellow Next")
-    drag(4, 540, rect["height"] // 4)
+    drag((62, 3), 540, rect["height"] // 4)
 
     def pane_order(first, second):
+        # Sample below the field and above the peer's open pane menu.
         for window in (left, right):
-            window.pixel(first, x=355, y=rect["height"] - 70)
-            window.pixel(second, x=481, y=rect["height"] - 70)
+            window.pixel(first, x=355, y=150)
+            window.pixel(second, x=481, y=150)
             window.pixel(GREEN, x=790)
 
     def highlight_swap():
@@ -2443,7 +2448,7 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
 
     # Detach the inactive B on the left. It remains selected on the peer.
     left.focus()
-    menu(4, 9, shot="remove-one")
+    menu((85, 2), 9, shot="remove-one")
     left.pixel(color, x=481)
     left.pixel(GREEN, x=790)
     right.title("Marble Ridge · Mellow Next")
@@ -2485,7 +2490,7 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
     key("3")
     right.title("Marble Ridge · Mellow Next")
     left.focus()
-    menu(4, 10)
+    menu((185, 2), 10)
     left.pixel(color, x=790)
     right.pixel(PLUM, x=790)
     assert visits == {"/lake": 4, "/ridge": 4, "/detour": 4}, visits
@@ -2498,7 +2503,7 @@ def exercise_groups(left, right, send, base, visits, mixed, undo_on_peer, stale_
     # surviving pages or taking the other device away from its own pane.
     drag(3, 845, 150)
     left.pixel(GREEN, x=790)
-    drag(4, 360, rect["height"] - 65)
+    drag(3, 360, rect["height"] - 65)
     left.pixel(PLUM, x=380, y=rect["height"] - 70)
     right.focus()
     key("1")
