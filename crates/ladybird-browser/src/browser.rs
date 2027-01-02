@@ -52,6 +52,18 @@ impl std::fmt::Display for Frozen {
 
 impl std::error::Error for Frozen {}
 
+/// The blank window shows Ladybird's page for a renderer that is gone.
+#[derive(Debug)]
+struct Crashed;
+
+impl std::fmt::Display for Crashed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("blank window")
+    }
+}
+
+impl std::error::Error for Crashed {}
+
 // A GET at the end of a POST redirect is still a private form result.
 // Require the browser to account for every hop of the same request.
 #[derive(Default)]
@@ -261,6 +273,7 @@ impl Navigation {
             forward: ui["forwardButtonEnabled"] == true,
             loading: self.pending.is_some(),
             failed: self.failed || ui["crashOverlayActive"] == true,
+            crashed: ui["crashOverlayActive"] == true,
             stamp: self.stamp,
             committed: self.committed,
             leaving: self.leaving,
@@ -281,6 +294,8 @@ pub struct State {
     pub forward: bool,
     pub loading: bool,
     pub failed: bool,
+    /// Ladybird shows its own page for a renderer that is gone.
+    pub crashed: bool,
     pub stamp: u64,
     pub committed: u64,
     pub leaving: bool,
@@ -591,13 +606,37 @@ impl Browser {
     }
 
     pub fn new_tab(&mut self) -> Result<String> {
+        match self.tab_from_blank() {
+            Err(error) if error.is::<Rejected>() || error.is::<Crashed>() => {}
+            result => return result,
+        }
+        // The blank window can share a renderer with a page that crashed.
+        // Then its click gives no activation and Ladybird blocks the new
+        // window. Load the blank page again, in a new renderer, and ask once
+        // more. Every other tab of the profile depends on this helper.
+        let anchor = self.first();
+        self.window(&anchor).command(
+            "browsingContext.navigate",
+            json!({"url":"about:blank","wait":"complete"}),
+        )?;
+        self.tab_from_blank()
+    }
+
+    fn tab_from_blank(&mut self) -> Result<String> {
         // Ladybird applies its popup policy even to browsingContext.create.
         // Route the shell's new-tab gesture to the page-free blank window.
         // Never allow popups globally or give activation to the current site.
         let anchor = self.first();
         let mut blank = self.window(&anchor);
-        let state = blank.history()?;
-        ensure!(state.url == "about:blank" && !state.failed && !state.loading);
+        let mut state = blank.history()?;
+        // The end of a load can come a moment after its command's answer.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while state.loading && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(4));
+            state = blank.history()?;
+        }
+        ensure!(state.url == "about:blank" && !state.loading);
+        ensure!(!state.crashed, Crashed);
         blank.command(
             "input.performActions",
             json!({"actions":[{
