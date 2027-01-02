@@ -22,7 +22,9 @@ Ordinary Spaces share a Ladybird profile. If any open Space using that profile b
 
 Ladybird matches exact hostnames. When a setting covers subdomains, Mellow applies it as you visit each host. Turning blocking off for a site can leave its workers filtered. An exception to a `$removeparam` rule applies to the whole host, even if the exception names just one path.
 
-If a renderer crashes or stops responding, the tab shows “The page stopped.” Tabs on the same site can freeze together. A frozen renderer can keep a CPU core busy until the last Ladybird tab using that profile closes.
+If a renderer crashes, the tab shows “The page stopped.” If a page is busy, Mellow waits up to 30 seconds for it to respond. Other tabs stay usable while it waits. Clicks and keys you send reach the page when it responds again. If it still has not responded after 30 seconds, the tab shows “The page stopped.” Tabs on the same site can freeze together. A frozen renderer can keep a CPU core busy until the last Ladybird tab using that profile closes.
+
+Mellow draws a Ladybird tab from pictures of the page. For each picture, Ladybird lays out and paints the page again. While you use a page, Mellow asks for a picture about 30 times a second. It asks less often for a page that stays the same, down to once a second. A change the page makes on its own can then appear up to a second late. While a page loads embedded frames, Mellow waits up to 1.5 seconds before the next picture. Ladybird 2026.53.0 can crash the page if a picture is taken while those embedded frames are still loading.
 
 ### Build or test the Windows package
 
