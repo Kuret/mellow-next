@@ -197,45 +197,70 @@ private struct SpaceList: View {
   }
 
   @ViewBuilder
-  private func tab(_ item: Row) -> some View {
+  private func badge(_ item: Row) -> some View {
+    if browser.mediaSuspended(in: item.id) {
+      Image(systemName: "pause.circle").foregroundStyle(look.accent).frame(width: 20)
+        .accessibilityLabel("Media suspended")
+    } else {
+      SiteBadge(host: item.host, icon: browser.icons.lookup(item))
+    }
+  }
+
+  private func tab(_ item: Row, cell: CGSize? = nil) -> some View {
     let marked = browser.marked.contains(item.id)
     let selected = browser.marked.isEmpty ? browser.selected == item.id : marked
     let folded = browser.folded.contains(item.id)
-    Button {
+    let compact = (cell?.width ?? .infinity) < (marked ? 104 : 78)
+    return Button {
       activate(item)
     } label: {
-      HStack(spacing: 10) {
-        if item.folder {
-          Image(systemName: folded ? "folder" : "folder.fill")
-            .font(.system(size: 16, weight: .medium)).foregroundStyle(look.sub).frame(width: 20)
-            .accessibilityLabel("Folder")
-        } else if browser.mediaSuspended(in: item.id) {
-          Image(systemName: "pause.circle").foregroundStyle(look.accent).frame(width: 20)
-            .accessibilityLabel("Media suspended")
+      HStack(spacing: cell == nil ? 10 : 6) {
+        if compact {
+          Label {
+            Text(item.title)
+          } icon: {
+            badge(item)
+          }.labelStyle(.iconOnly)
+            .overlay(alignment: .bottomTrailing) {
+              if marked {
+                Image(systemName: "checkmark.circle.fill").font(.caption)
+                  .symbolRenderingMode(.palette).foregroundStyle(look.card, look.accent)
+                  .offset(x: 5, y: 5).accessibilityHidden(true)
+              }
+            }
         } else {
-          SiteBadge(host: item.host, icon: browser.icons.lookup(item))
-        }
-        Text(item.title).font(
-          .system(size: 15, weight: selected || item.folder ? .medium : .regular)
-        )
-        .foregroundStyle(selected || item.folder ? look.ink : look.sub).lineLimit(1)
-        Spacer(minLength: 2)
-        if item.folder {
-          Image(systemName: folded ? "chevron.right" : "chevron.down").font(
-            .caption2.weight(.semibold)
-          ).accessibilityHidden(true)
-        } else if marked {
-          Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accent)
-            .accessibilityHidden(true)
-        } else if item.split {
-          Image(systemName: "rectangle.split.2x1").font(.subheadline)
+          if item.folder {
+            Image(systemName: folded ? "folder" : "folder.fill")
+              .font(.system(size: 16, weight: .medium)).foregroundStyle(look.sub).frame(width: 20)
+              .accessibilityLabel("Folder")
+          } else {
+            badge(item)
+          }
+          Text(item.title).font(
+            .system(
+              size: cell == nil ? 15 : 14, weight: selected || item.folder ? .medium : .regular)
+          )
+          .foregroundStyle(selected || item.folder ? look.ink : look.sub).lineLimit(1)
+          Spacer(minLength: 2)
+          if item.folder {
+            Image(systemName: folded ? "chevron.right" : "chevron.down").font(
+              .caption2.weight(.semibold)
+            ).accessibilityHidden(true)
+          } else if marked {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(look.accent)
+              .accessibilityHidden(true)
+          } else if item.split && cell == nil {
+            Image(systemName: "rectangle.split.2x1").font(.subheadline)
+          }
         }
       }
-      .padding(.leading, 11 + 13 * CGFloat(min(item.depth, 5))).padding(.trailing, 10)
+      .padding(.leading, cell == nil ? 11 + item.sidebarIndent : 8)
+      .padding(.trailing, cell == nil ? 10 : 8)
       .frame(minHeight: 44)
+      .frame(width: cell?.width, height: cell?.height)
       .background(
         selected ? look.selected : Color.clear,
-        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+        in: RoundedRectangle(cornerRadius: 11, style: .continuous).inset(by: cell == nil ? 0 : 1)
       )
       .contentShape(Rectangle())
     }
@@ -248,7 +273,26 @@ private struct SpaceList: View {
     .modifier(TabDrag(browser: browser, item: item, space: side.spaceId, tile: false))
   }
 
+  private func splitMap(_ map: SplitMap) -> some View {
+    let active = map.cells.contains { $0.id == browser.selected }
+    return ZStack(alignment: .topLeading) {
+      RoundedRectangle(cornerRadius: 11, style: .continuous)
+        .fill(active ? look.sub.opacity(0.10) : look.field)
+      ForEach(map.cells) { cell in
+        tab(cell.row, cell: cell.frame.size)
+          .position(x: cell.frame.midX, y: cell.frame.midY)
+      }
+    }
+    .frame(height: map.height)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Split tabs")
+  }
+
   var body: some View {
+    GeometryReader { area in list(width: area.size.width) }
+  }
+
+  private func list(width: CGFloat) -> some View {
     ScrollView {
       LazyVStack(spacing: 2) {
         if !side.essentials.isEmpty {
@@ -314,7 +358,14 @@ private struct SpaceList: View {
           }
           Divider()
         }
-        ForEach(side.visible(browser.folded), id: \.id) { item in tab(item) }
+        ForEach(side.lines(folded: browser.folded, width: width, layout: browser.session.layout)) {
+          line in
+          if let map = line.map {
+            splitMap(map).padding(.leading, line.row.sidebarIndent)
+          } else {
+            tab(line.row)
+          }
+        }
       }
     }.scrollIndicators(.hidden)
       .onDisappear {
