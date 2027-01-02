@@ -104,11 +104,12 @@ pub(super) fn connect(
 ) -> Result<Connection> {
     use std::io::Write;
     let mut command = isolated(binary, home);
+    let mut stamp = None;
     let profile = if let Mode::Profile {
         saved: Some(saved), ..
     } = mode
     {
-        saved.configure(&mut command);
+        stamp = saved.configure(&mut command, binary);
         saved.path.to_owned()
     } else {
         let path = home.join("profile");
@@ -217,7 +218,7 @@ pub(super) fn connect(
         command.stderr(Stdio::inherit()).stdout(Stdio::inherit());
         prefs.write_all(b"\nuser_pref(\"browser.dom.window.dump.enabled\",true);\n")?;
     }
-    drop(prefs);
+    prefs.flush()?;
     command
         .arg("--profile")
         .arg(profile)
@@ -240,6 +241,11 @@ pub(super) fn connect(
                 #[cfg(windows)]
                 if let Some(graphics) = graphics {
                     negotiate_textures(&child, &mut stream, graphics)?;
+                }
+                // Record the bundle only after Gecko loaded the helper. A
+                // missing or incomplete comment just forces a fresh load.
+                if let Some(stamp) = stamp {
+                    let _ = prefs.write_all(stamp.as_bytes());
                 }
                 return Ok(Connection {
                     child,

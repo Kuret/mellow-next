@@ -85,15 +85,38 @@ impl<'a> Saved<'a> {
         Ok(Self { path, legacy })
     }
 
-    pub(super) fn configure(&self, command: &mut Command) {
-        // An in-place upgrade can keep Firefox's build ID and install path.
-        // Its startup cache then runs the old helper, which still requires
-        // the bundled XPI. Let Gecko rebuild that cache until it uninstalls
-        // the verified legacy add-on.
-        if self.legacy {
+    pub(super) fn configure(&self, command: &mut Command, binary: &Path) -> Option<String> {
+        // Mellow can update the actors in browser/omni.ja without changing
+        // Firefox's own build ID or install path. Firefox would then keep
+        // executing the old scripts. Older shells also rewrite user.js, so
+        // a rollback naturally removes our record of the last successful load.
+        let stamp = script_stamp(binary).ok();
+        if self.legacy
+            || (self.path.join("startupCache").exists()
+                && !stamp.as_ref().is_some_and(|s| self.loaded(s)))
+        {
             command.env("MOZ_PURGE_CACHES", "1");
         }
+        stamp
     }
+
+    fn loaded(&self, stamp: &str) -> bool {
+        let path = self.path.join("user.js");
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return false;
+        };
+        if !plain(&meta) || !meta.is_file() || meta.len() > 64 * 1024 {
+            return false;
+        }
+        fs::read(path).is_ok_and(|prefs| prefs.ends_with(stamp.as_bytes()))
+    }
+}
+
+fn script_stamp(binary: &Path) -> Result<String> {
+    let path = resources(binary)?.join("browser/omni.ja");
+    let mut hash = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut hash)?;
+    Ok(format!("\n// Mellow Gecko scripts {:x}\n", hash.finalize()))
 }
 impl Drop for Saved<'_> {
     fn drop(&mut self) {
@@ -141,14 +164,14 @@ mod tests {
 
     fn purges_cache(saved: &Saved<'_>) -> bool {
         let mut command = Command::new("firefox");
-        saved.configure(&mut command);
+        saved.configure(&mut command, Path::new("firefox"));
         command.get_envs().any(|(key, value)| {
             key == "MOZ_PURGE_CACHES" && value == Some(std::ffi::OsStr::new("1"))
         })
     }
 
     #[test]
-    fn only_a_legacy_profile_needs_fresh_startup_scripts() -> Result<()> {
+    fn a_verified_legacy_extension_always_requests_fresh_startup_scripts() -> Result<()> {
         let data = tempfile::tempdir()?;
         let path = data.path();
         let binary = Path::new("firefox");
@@ -156,6 +179,42 @@ mod tests {
         fs::create_dir(path.join("extensions"))?;
         assert!(!purges_cache(&Saved::prepare(path, binary)?));
         assert!(purges_cache(&Saved { path, legacy: true }));
+        Ok(())
+    }
+
+    #[test]
+    fn refresh_cached_actors_on_in_place_updates() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let binary = home.path().join("MacOS/firefox");
+        let dir = resources(&binary)?.join("browser");
+        fs::create_dir_all(&dir)?;
+        let bundle = dir.join("omni.ja");
+        fs::write(&bundle, b"old")?;
+        let path = home.path().join("profile");
+        fs::create_dir_all(path.join("startupCache"))?;
+        let saved = Saved::prepare(&path, &binary)?;
+        let check = |refresh| {
+            let mut command = Command::new(&binary);
+            let stamp = saved.configure(&mut command, &binary);
+            assert_eq!(
+                command.get_envs().any(|(k, _)| k == "MOZ_PURGE_CACHES"),
+                refresh
+            );
+            stamp
+        };
+        let prefs = path.join("user.js");
+        fs::write(&prefs, check(true).unwrap())?;
+        check(false);
+        fs::write(&bundle, b"new")?;
+        check(true);
+        // Startup failed before authentication. The next launch must retry.
+        fs::write(&prefs, b"// preferences only")?;
+        fs::write(&prefs, check(true).unwrap())?;
+        check(false);
+        fs::write(&bundle, b"old")?;
+        check(true);
+        fs::remove_file(bundle)?;
+        assert!(check(true).is_none());
         Ok(())
     }
 
