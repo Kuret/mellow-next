@@ -103,6 +103,10 @@ pub fn gone(id: ViewId) -> Result<()> {
 
 const STUCK: Duration = Duration::from_millis(1500);
 const WAITING: usize = 512;
+/// How long a picture waits for documents inside the page to finish loading.
+/// Of 100 loads of a page that embeds 40 documents in a second, 21 ended in
+/// Ladybird's assertion without a wait, 10 with 600 ms and 2 with 5 s.
+const HOLD: Duration = Duration::from_millis(1500);
 
 /// How long until the next picture. Every picture makes Ladybird lay the
 /// page out and paint it again, so a page that shows the same as before is
@@ -145,6 +149,8 @@ pub struct View {
     capture: Option<pixels::Capture>,
     /// How many frames in a row showed nothing new.
     same: u32,
+    /// Since when a frame waits for documents inside the page.
+    held: Option<Instant>,
     /// What came for the page while it didn't answer.
     waiting: VecDeque<Control>,
     pub next: Instant,
@@ -189,6 +195,7 @@ impl View {
             last: None,
             capture: None,
             same: 0,
+            held: None,
             waiting: VecDeque::new(),
             next: Instant::now(),
             check_dialog: Instant::now(),
@@ -429,6 +436,17 @@ impl View {
         if self.state.loading {
             self.same = 0;
         }
+        // Ladybird 2026.53.0 can end a page that is asked for a picture just
+        // when a document inside it arrives. Wait until they are all there,
+        // but not for long: a page can keep loading them.
+        if browser.embedding(&self.context) {
+            let since = *self.held.get_or_insert(now);
+            if now.duration_since(since) < HOLD {
+                self.next = now + Duration::from_millis(20);
+                return Ok(());
+            }
+        }
+        self.held = None;
         let mut window = browser.window(&self.context);
         self.capture = Some(pixels::capture(&mut window, self.css, self.size)?);
         Ok(())

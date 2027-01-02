@@ -135,7 +135,18 @@ struct Navigation {
     refused: bool,
     /// Ladybird said something about this page since the view last asked.
     stirred: bool,
+    /// Documents inside the page that are loading, and since when.
+    embedding: BTreeMap<String, Instant>,
+    /// When the last of them was there.
+    embedded: Option<Instant>,
 }
+
+/// How many documents inside one page are followed while they load.
+const EMBEDDING: usize = 64;
+/// One that takes longer no longer holds up a picture of the page.
+const EMBEDS: Duration = Duration::from_secs(2);
+/// Ladybird lays the page out again just after an embedded document came.
+const EMBEDDED: Duration = Duration::from_millis(40);
 
 impl Navigation {
     fn event(&mut self, name: &str, data: &Value) {
@@ -181,6 +192,7 @@ impl Navigation {
                         .and_then(|chain| chain.destination)
                         .is_some_and(|s| s.split('#').next() == url.split('#').next());
                 self.commit = Some((url.to_owned(), share));
+                self.embedding.clear();
                 self.leaving = false;
                 self.stamp = self.stamp.wrapping_add(1);
                 self.committed = self.stamp;
@@ -223,6 +235,31 @@ impl Navigation {
             }
             _ => {}
         }
+    }
+
+    /// A document inside this page starts to load or is there. Ladybird can
+    /// end the page when it is asked for a picture in between.
+    fn embedded(&mut self, name: &str, id: Option<&str>) {
+        let Some(id) = id else {
+            return;
+        };
+        match name {
+            "browsingContext.navigationStarted" if self.embedding.len() < EMBEDDING => {
+                self.embedding.insert(id.to_owned(), Instant::now());
+            }
+            "browsingContext.load"
+            | "browsingContext.navigationFailed"
+            | "browsingContext.navigationAborted" => {
+                self.embedding.remove(id);
+                self.embedded = Some(Instant::now());
+            }
+            _ => {}
+        }
+    }
+
+    fn embedding(&mut self) -> bool {
+        self.embedding.retain(|_, since| since.elapsed() < EMBEDS);
+        !self.embedding.is_empty() || self.embedded.is_some_and(|at| at.elapsed() < EMBEDDED)
     }
 
     /// The host asks for a page, and the owner may have confirmed it.
@@ -446,6 +483,11 @@ impl Browser {
             .is_some_and(|w| std::mem::take(&mut w.stirred))
     }
 
+    /// Whether a document inside this page is loading right now.
+    pub fn embedding(&mut self, id: &str) -> bool {
+        self.windows.get_mut(id).is_some_and(Navigation::embedding)
+    }
+
     pub fn take_dismissal(&mut self, id: &str) -> bool {
         self.windows
             .get_mut(id)
@@ -601,6 +643,11 @@ impl Browser {
                     state.stirred = true;
                     state.event(name, &params);
                     self.follow(id)?;
+                } else if let Some(id) = top(payload)
+                    && let Some(state) = self.windows.get_mut(id)
+                {
+                    state.stirred = true;
+                    state.embedded(name, params["navigation"].as_str());
                 }
             }
             _ => anyhow::bail!("IPC event"),
@@ -977,6 +1024,13 @@ impl Browser {
     }
 }
 
+/// The window that an event of a document inside a page belongs to. It
+/// follows the event: a count and the first ID of the top-level pages.
+fn top(mut payload: &[u8]) -> Option<&str> {
+    let count = u32::from_le_bytes(payload.split_off(..4)?.try_into().ok()?);
+    (count == 1).then(|| take(&mut payload).ok()).flatten()
+}
+
 fn outcome(payload: &[u8]) -> Result<Value> {
     let Some((&status, rest)) = payload.split_first() else {
         anyhow::bail!("IPC reply")
@@ -1257,6 +1311,48 @@ mod tests {
         assert_eq!(nav.allowed, None);
         commit(&mut nav, "error", ERROR_PAGE);
         assert_eq!((&nav.allowed, &nav.going), (&None, &None));
+    }
+
+    #[test]
+    fn a_picture_waits_only_for_embedded_documents_that_are_loading() {
+        let mut nav = Navigation::default();
+        assert!(!nav.embedding());
+        nav.embedded("browsingContext.navigationStarted", Some("one"));
+        nav.embedded("network.responseStarted", Some("one"));
+        assert!(nav.embedding());
+        // Just after it came, the page lays itself out again.
+        nav.embedded("browsingContext.load", Some("one"));
+        assert!(nav.embedding());
+        nav.embedded = Some(Instant::now() - EMBEDDED);
+        assert!(!nav.embedding());
+        // One that never ends holds up nothing for long, and neither does
+        // one of the page before.
+        nav.embedding.insert("slow".into(), Instant::now() - EMBEDS);
+        assert!(!nav.embedding());
+        nav.embedded("browsingContext.navigationStarted", Some("two"));
+        commit(&mut nav, "next", "http://news.localhost:8000/");
+        assert!(!nav.embedding());
+        // Only so many are followed, and only with an ID from the browser.
+        for n in 0..EMBEDDING + 9 {
+            nav.embedded("browsingContext.navigationStarted", Some(&n.to_string()));
+        }
+        nav.embedded("browsingContext.navigationStarted", None);
+        assert_eq!(nav.embedding.len(), EMBEDDING);
+    }
+
+    #[test]
+    fn an_event_inside_a_page_names_one_window() {
+        let mut one = 1u32.to_le_bytes().to_vec();
+        string(&mut one, "window").unwrap();
+        one.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(top(&one), Some("window"));
+        let mut two = 2u32.to_le_bytes().to_vec();
+        string(&mut two, "window").unwrap();
+        string(&mut two, "other").unwrap();
+        assert_eq!(top(&two), None);
+        assert_eq!(top(&0u32.to_le_bytes()), None);
+        assert_eq!(top(&one[..7]), None);
+        assert_eq!(top(&[]), None);
     }
 
     #[test]
