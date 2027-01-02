@@ -98,6 +98,10 @@ fn answer(mut stream: TcpStream) {
     let (kind, body) = match path.as_str() {
         "/svg" => ("image/svg+xml", SVG.to_owned()),
         "/build" => ("text/html", BUILD.to_owned()),
+        "/keys" => (
+            "text/html",
+            "<!doctype html><title>Keys</title><input autofocus style='font-size:36px'>".into(),
+        ),
         "/tick" => ("text/html", TICK.to_owned()),
         "/objects" => ("text/html", OBJECTS.to_owned()),
         path if path.starts_with("/busy/") => ("text/html", busy(&path[6..])),
@@ -517,5 +521,47 @@ fn measure_scroll() -> Result<()> {
         start.elapsed(),
         helper.worked() - before
     );
+    helper.quit()
+}
+
+#[test]
+#[ignore = "requires a Ladybird runtime"]
+fn measure_input() -> Result<()> {
+    let url = site()?;
+    let mut helper = Helper::start()?;
+    let first = Instant::now();
+    helper.open(1, url("still", "/"))?;
+    let wait = |helper: &mut Helper, id: u32, start: Instant| -> Result<u128> {
+        loop {
+            let time = LONG.saturating_sub(start.elapsed());
+            let (from, reply) = helper.events.recv_timeout(time)?;
+            if from == view(id) && matches!(reply, Some(Packet::Pixels(_))) {
+                return Ok(start.elapsed().as_millis());
+            }
+        }
+    };
+    println!("first paint {} ms", wait(&mut helper, 1, first)?);
+    helper.control(1, Control::Freeze(true))?;
+    helper.open(2, url("keys", "/keys"))?;
+    helper.title(2, "Keys", LONG)?.context("keys")?;
+    helper.control(2, Control::Web(W::Focus(true)))?;
+    helper.watch(2, Duration::from_secs(1))?;
+    let mut typing = Vec::new();
+    for _ in 0..10 {
+        let start = Instant::now();
+        helper.control(2, Control::Web(W::Text("x".into())))?;
+        typing.push(wait(&mut helper, 2, start)?);
+        helper.watch(2, Duration::from_millis(100))?;
+    }
+    let mut switching = Vec::new();
+    for id in [1, 2, 1, 2, 1, 2] {
+        let start = Instant::now();
+        helper.control(3 - id, Control::Freeze(true))?;
+        helper.control(id, Control::Freeze(false))?;
+        helper.control(id, Control::Web(W::Focus(true)))?;
+        switching.push(wait(&mut helper, id, start)?);
+        helper.watch(id, Duration::from_millis(100))?;
+    }
+    println!("text to paint (ms) {typing:?}; switching (ms) {switching:?}");
     helper.quit()
 }
