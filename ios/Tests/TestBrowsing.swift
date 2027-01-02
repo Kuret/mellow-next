@@ -1043,6 +1043,31 @@ private func exerciseSplitMap() throws {
     }
   }
 
+  // The drop spans the whole map, even over the lower half of a top cell.
+  let pickup = browser.pickup(side.item(other)!)
+  func drop(_ line: SidebarLine, _ x: CGFloat, _ y: CGFloat) -> (
+    placement: DropTarget, anchor: String
+  ) {
+    line.destination(
+      for: pickup, tile: false, rtl: false, at: CGPoint(x: x, y: y),
+      size: CGSize(width: 240, height: map.height))!
+  }
+  for x: CGFloat in [12, 210] {
+    precondition(drop(outline[0], x, map.height * 0.4) == (.before, c))
+    precondition(drop(outline[0], x, map.height * 0.6) == (.after, c))
+  }
+  let above = drop(outline[0], 210, map.height * 0.4)
+  try pickup.place(in: session, above.placement, above.anchor)
+  let contiguous = session.workspace(space: space)
+  precondition(contiguous.rows.map(\.id) == [other, c, a, b])
+  let line = contiguous.lines(folded: [], width: 240, layout: session.layout)[1]
+  precondition(drop(line, 210, map.height * 0.4) == (.before, c))
+  let below = drop(line, 12, map.height / 2)
+  precondition(below == (.after, b))
+  try TabPickup(contiguous.item(other)!, in: contiguous).place(
+    in: session, below.placement, below.anchor)
+  precondition(session.workspace(space: space).rows.map(\.id) == [c, a, b, other])
+
   let resized = session.layout(tab: a)!
   try session.swapPane(grid: grid.gridId, expected: resized.revision, tab: a)
   precondition(lines(240).map(\.id) == side.rows.map(\.id))

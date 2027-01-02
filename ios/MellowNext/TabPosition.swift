@@ -319,7 +319,17 @@ extension Browsing {
 struct SidebarLine: Identifiable {
   let row: Row
   let map: SplitMap?
+  var last: Row? = nil
   var id: String { row.id }
+
+  func destination(
+    for pickup: TabPickup, tile: Bool, rtl: Bool, at point: CGPoint, size: CGSize
+  ) -> (placement: DropTarget, anchor: String)? {
+    let anchor = point.y >= size.height / 2 ? last ?? row : row
+    guard let placement = pickup.target(on: anchor, tile: tile, rtl: rtl, at: point, size: size)
+    else { return nil }
+    return (placement, anchor.id)
+  }
 }
 
 extension Row {
@@ -331,7 +341,7 @@ extension Sidebar {
     let shown = visible(folded)
     var groups = Dictionary(grouping: shown.filter(\.split), by: \.gridId)
     var mapped = Set<String>()
-    return shown.compactMap { row in
+    return shown.enumerated().compactMap { index, row in
       guard row.split else { return SidebarLine(row: row, map: nil) }
       if mapped.contains(row.gridId) { return nil }
       if let members = groups.removeValue(forKey: row.gridId), members.count > 1,
@@ -339,7 +349,10 @@ extension Sidebar {
         let map = SplitMap(members, grid: grid, width: width - row.sidebarIndent)
       {
         mapped.insert(row.gridId)
-        return SidebarLine(row: row, map: map)
+        // The map follows pane order, but a drop belongs in sidebar order.
+        // Stop at the first gap so it stays above the next unrelated row.
+        let run = shown[index...].prefix { $0.gridId == row.gridId }
+        return SidebarLine(row: row, map: map, last: run.last)
       }
       return SidebarLine(row: row, map: nil)
     }
