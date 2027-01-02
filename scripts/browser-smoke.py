@@ -2078,8 +2078,11 @@ def exercise_fullscreen(
             tap(390)
             verify()
         key("w")
-    native(False, width=WIDTH * 2)
-    left.title(EMPTY)
+        # Exiting the second display terminates its client. Keep it alive
+        # until the first client has received the close.
+        with patch.dict(os.environ, primary, clear=True):
+            native(False, width=WIDTH * 2)
+            left.title(EMPTY)
     key("1")
     left.pixel(GECKO if mixed else BLUE)
     assert visits == {"/lookout": 3, "/ridge": 2, "/entry": 1, "/lake": 2, "/summit": 2}, visits
