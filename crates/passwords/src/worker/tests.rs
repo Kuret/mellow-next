@@ -128,6 +128,8 @@ fn cached_names_follow_what_the_device_may_keep() {
     assert_eq!(cached(&session, WIDE), none);
     store(&session);
     drop(session);
+    // Windows locks part of the live database. Scan every file between sessions.
+    assert!(check_profile(dir.path(), &["wide-name", "narrow-name", "wide.test"]) > 0);
 
     let session = Arc::new(Session::managed(dir.path(), memory).unwrap());
     assert_eq!(cached(&session, WIDE), (true, vec!["wide-name".into()]));
@@ -141,7 +143,6 @@ fn cached_names_follow_what_the_device_may_keep() {
     assert_eq!(Worker::cached(&session, "", Uuid::new_v4(), WIDE), none);
     assert!(Worker::hint(&session, "", id, NARROW));
     assert!(!Worker::hint(&session, "", id, "https://two.narrow.test"));
-    check_profile(dir.path(), &["wide-name", "narrow-name", "wide.test"]);
 
     session.lock().unwrap();
     assert_eq!(cached(&session, WIDE), none);
