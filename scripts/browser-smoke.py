@@ -1904,9 +1904,8 @@ def exercise_links(left, right, send, base, visits, change, mixed):
 
 
 def exercise_fullscreen(
-    left, right, send, base, visits, requests, clients, mixed, webkit, finish_video_frame,
+    left, right, send, base, visits, requests, clients, mixed, docked, finish_video_frame,
 ):
-    docked = mixed or webkit
 
     def tap(x):
         bounds = left.get()["rect"]
@@ -3372,7 +3371,9 @@ def exercise_pointer(
             )
         if fullscreen:
             exercise_fullscreen(
-                left, right, send, base, visits, requests, clients, mixed, webkit, finish_video_frame,
+                left, right, send, base, visits, requests, clients, mixed,
+                not ladybird and (mixed or webkit or os.environ.get("MELLOW_CHROMIUM_TOOLS") != "window"),
+                finish_video_frame,
             )
             if ladybird:
                 binary = Path(shell["MELLOW_LADYBIRD"]).resolve()
