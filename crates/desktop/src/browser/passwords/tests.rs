@@ -1835,3 +1835,43 @@ fn a_missing_code_is_reported_in_the_panel() {
     app.edit(|this, _, _| assert!(this.login_header().1.contains("one-time code")));
     assert!(app.page.filled.lock().unwrap().is_empty());
 }
+
+#[test]
+#[cfg(debug_assertions)]
+fn clicking_a_one_time_code_fills_and_closes_the_chooser() {
+    for cached in [false, true] {
+        let mut app = if cached {
+            let (mut app, chosen) = two_accounts(true);
+            app.edit(|this, _, cx| {
+                let hints = &mut this.passwords.panel.as_mut().unwrap().hints;
+                hints.clear();
+                hints.insert(chosen, vec!["synthetic user".into()]);
+                cx.notify();
+            });
+            app
+        } else {
+            let mut app = WindowTest::new();
+            app.setup();
+            app.confirm();
+            *app.page.code.lock().unwrap() = true;
+            app.edit(|this, _, _| this.passwords.worker.matched = true);
+            let mut screen = app.view();
+            let key = screen.debug_bounds("logins").unwrap();
+            screen.simulate_click(key.center(), Default::default());
+            app
+        };
+        app.settle();
+        let mut screen = app.view();
+        let row = screen
+            .debug_bounds("fill-matching-login")
+            .expect("visible match");
+        screen.simulate_click(row.center(), Default::default());
+        app.settle();
+        assert_eq!(
+            *app.page.filled.lock().unwrap(),
+            [vec![forms::Role::Code]],
+            "cached={cached}"
+        );
+        assert!(app.edit(|this, _, _| this.passwords.panel.is_none()));
+    }
+}

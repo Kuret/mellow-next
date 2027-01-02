@@ -1932,6 +1932,16 @@ impl Browser {
             };
             menu = menu.child(
                 hbox()
+                    .when(
+                        matches!(
+                            item.op,
+                            Op::Password(
+                                _,
+                                passwords::Action::QuickFill(..) | passwords::Action::Select(_)
+                            )
+                        ),
+                        |row| row.debug_selector(|| "fill-matching-login".into()),
+                    )
                     .id(element_id)
                     .w_full()
                     .h(px(row_height))
