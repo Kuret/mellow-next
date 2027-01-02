@@ -557,7 +557,7 @@ impl Browser {
                     let candidate = (button == WebButton::Left
                         && e.click_count == 1
                         && flags(e.modifiers) == 0
-                        && e.position.y <= bounds.top() + bounds.size.height * 0.1)
+                        && e.position.y <= bounds.top() + bounds.size.height * 0.2)
                         .then_some(e.position);
                     this.mouse_page = Some((tab.clone(), button, candidate));
                     cx.notify();

@@ -36,7 +36,7 @@ impl State {
                     && let Some(args) = message.argument_list()
                     && args.size() == 2
                     && (0..=10000).contains(&args.int(0))
-                    && (0..=1000).contains(&args.int(1))
+                    && (0..=2000).contains(&args.int(1))
                 {
                     self.emit(WebEvent::WindowGrip {
                         x: args.int(0) as u16,

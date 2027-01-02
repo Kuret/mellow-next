@@ -189,7 +189,7 @@ impl Page {
         manager.connect_script_message_received(Some("windowGrip"), move |_, value| {
             if value.is_number() {
                 let position = value.to_int32();
-                if (0..=10011000).contains(&position) {
+                if (0..=20012000).contains(&position) {
                     out.send(Event::WindowGrip {
                         x: (position % 10001) as u16,
                         y: (position / 10001) as u16,

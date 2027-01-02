@@ -669,21 +669,36 @@ fn button_tracks_password_focus() -> Result<()> {
 fn header_drag_excludes_form_controls() -> Result<()> {
     let mut host = launch(&Case::Menubar.url(LOGIN))?;
     wait_title(&*host, "ready")?;
-    // Input, body, menu item, then blank space inside the menu bar.
-    for (x, y) in [(25., 20.), (280., 130.), (245., 20.), (300., 20.)] {
+    // Input, body, menu item, blank menu space, then a link’s upper padding.
+    for (x, y) in [
+        (25., 20.),
+        (280., 130.),
+        (245., 20.),
+        (300., 20.),
+        (500., 54.),
+    ] {
         click(&mut *host, x, y);
         thread::sleep(Duration::from_millis(100));
     }
     let start = Instant::now();
+    let mut menu = false;
+    let mut padding = false;
     loop {
         for event in host.events() {
             if let WebEvent::WindowGrip { x, y } = event {
+                // Chromium can report the same press from multiple contexts.
+                let on_menu = x.abs_diff(4167) < 32 && y.abs_diff(435) < 32;
+                let on_padding = x.abs_diff(6944) < 32 && y.abs_diff(1174) < 32;
                 ensure!(
-                    x.abs_diff(4167) < 32 && y.abs_diff(435) < 32,
+                    on_menu || on_padding,
                     "interactive or out-of-bounds hit {x} {y}"
                 );
-                return Ok(());
+                menu |= on_menu;
+                padding |= on_padding;
             }
+        }
+        if menu && padding {
+            return Ok(());
         }
         ensure!(start.elapsed() < Duration::from_secs(3), "no header hit");
         thread::sleep(Duration::from_millis(12));

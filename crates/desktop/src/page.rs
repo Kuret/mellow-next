@@ -1278,6 +1278,7 @@ impl Page {
                     self.back = back;
                     self.forward = forward;
                     if running && !self.loading {
+                        self.window_grip = None;
                         self.context = Arc::new(());
                         self.failure = None;
                         self.blocking.stopped = None;

@@ -89,7 +89,8 @@ test("only empty header space can initiate a window move", () => {
   const win = {
     document, innerWidth: 800, innerHeight: 600,
     getComputedStyle: () => ({ cursor: "auto", userSelect: "auto" }),
-    setTimeout: fn => fn(),
+    setTimeout: (fn, delay) => { if (!delay) fn(); },
+    addEventListener() {},
   };
   win.top = win;
   const header = {
@@ -102,7 +103,7 @@ test("only empty header space can initiate a window move", () => {
   function press(change) {
     gripAt({ ...e, ...change }, win, (...args) => reports.push(args));
   }
-  for (const change of [{ isTrusted: false }, { ctrlKey: true }, { clientY: 61 },
+  for (const change of [{ isTrusted: false }, { ctrlKey: true }, { clientY: 97 },
     { button: 1 }, { detail: 2 }, { defaultPrevented: true }]) press(change);
   for (const control of [{ draggable: true }, { isContentEditable: true }, { tabIndex: 0 },
     { getAttribute: () => "link" }, { matches: () => true }]) {
@@ -121,7 +122,19 @@ test("only empty header space can initiate a window move", () => {
     [wrapper, nav],
     [bar, wrapper],
   ]) press({composedPath: () => route});
+  const anchor = {...header, localName: "a", textContent: "News", href: "/news",
+    draggable: true, tabIndex: 0, getAttribute: () => "menuitem"};
+  document.createRange = () => ({selectNodeContents() {},
+    getClientRects: () => [{ top: 16, bottom: 40 }]});
+  for (const [a, clientY] of [[anchor, 30], [{...anchor, childElementCount: 1}, 5],
+    [{...anchor, matches: () => true}, 5], [{...anchor, onclick() {}}, 5]]) {
+    press({clientY, composedPath: () => [a, bar, wrapper, nav]});
+  }
+  press({clientY: 5, composedPath: () => [anchor]});
   assert.deepEqual(reports, []);
+  press({clientY: 5, composedPath: () => [anchor, bar, wrapper, nav]});
+  press({clientY: 84});
+  assert.deepEqual(reports.splice(0), [[5000, 83], [5000, 1400]]);
   press({composedPath: () => [bar, wrapper, nav]});
   press({});
   document.caretPositionFromPoint = () => ({ offsetNode: { nodeType: 3, length: 5 }, offset: 2 });

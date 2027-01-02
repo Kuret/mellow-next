@@ -6,7 +6,7 @@ fn matches_hit(bounds: Rect, press: Pos, hit: (u16, u16)) -> bool {
             bounds.size.width * (f32::from(hit.0) / 10000.),
             bounds.size.height * (f32::from(hit.1) / 10000.),
         );
-    bounds.contains(&press) && hit.1 <= 1000 && (press - point).magnitude() <= 3.
+    bounds.contains(&press) && hit.1 <= 2000 && (press - point).magnitude() <= 3.
 }
 
 impl Browser {
@@ -39,11 +39,9 @@ impl Browser {
         let Some(page) = self.pages.get_mut(id) else {
             return false;
         };
+        // Cursor, hover and selection events follow the moving pointer.
+        // The renderer checked the exact target at mouse-down instead.
         if !page.visible
-            || page.loading
-            || page.cursor != CursorStyle::Arrow
-            || !page.hover.is_empty()
-            || !page.selection.is_empty()
             || !page
                 .window_grip
                 .is_some_and(|hit| matches_hit(page.bounds, *press, hit))
@@ -108,6 +106,7 @@ mod tests {
         let start = point(px(440.), px(59.));
         assert!(matches_hit(b, start, (2000, 700)));
         assert!(!matches_hit(b, start, (4400, 700)));
-        assert!(!matches_hit(b, point(px(440.), px(85.)), (2000, 1220)));
+        assert!(matches_hit(b, point(px(440.), px(85.)), (2000, 1220)));
+        assert!(!matches_hit(b, point(px(440.), px(125.)), (2000, 2020)));
     }
 }
