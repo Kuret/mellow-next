@@ -6,12 +6,13 @@ private let sidebarRow = UTType(exportedAs: "app.mellownext.sidebar-row", confor
 struct TabDrag: ViewModifier {
   let browser: Browsing
   let item: Row
+  var mapCell = false
   @Environment(\.look) private var look
 
   func body(content: Content) -> some View {
     content
       .onDrag {
-        let data = browser.drag.begin(browser.pickup(item))
+        let data = browser.drag.begin(browser.pickup(item, mapCell: mapCell))
         let provider = NSItemProvider()
         provider.registerDataRepresentation(
           forTypeIdentifier: sidebarRow.identifier, visibility: .ownProcess

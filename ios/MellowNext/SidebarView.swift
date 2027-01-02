@@ -270,7 +270,7 @@ private struct SpaceList: View {
     .contextMenu {
       TabCommands(browser: browser, item: item, side: side, essential: false)
     }
-    .modifier(TabDrag(browser: browser, item: item))
+    .modifier(TabDrag(browser: browser, item: item, mapCell: cell != nil))
   }
 
   private func splitMap(_ map: SplitMap) -> some View {

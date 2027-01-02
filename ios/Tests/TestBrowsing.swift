@@ -600,7 +600,7 @@ func exerciseBrowser() async throws {
   #endif
   try await exerciseCoveredPanes()
   try await exerciseInactivePanes()
-  try exerciseSplitMap()
+  try await exerciseSplitMap()
   try await exerciseRemovingPanes()
   try await exerciseSplitFocus()
   try await exerciseAddressTarget()
@@ -1000,7 +1000,7 @@ private func exerciseRecoveredFullScreen() async throws {
 #endif
 
 @MainActor
-private func exerciseSplitMap() throws {
+private func exerciseSplitMap() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: directory) }
   let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
@@ -1067,6 +1067,16 @@ private func exerciseSplitMap() throws {
   try TabPickup(contiguous.item(other)!, in: contiguous).place(
     in: session, below.placement, below.anchor)
   precondition(session.workspace(space: space).rows.map(\.id) == [c, a, b, other])
+
+  browser.refresh()
+  let beforeMove = session.layout(tab: a)!
+  let dragged = browser.pickup(browser.side.item(b)!, mapCell: true)
+  precondition(dragged.tabs.map(\.id) == [b])
+  precondition(dragged.picks.map(\.id) == [c, a, b])
+  browser.place(dragged, .after, other)
+  await browser.drain()
+  precondition(session.workspace(space: space).rows.map(\.id) == [other, c, a, b])
+  precondition(session.layout(tab: a) == beforeMove)
 
   let resized = session.layout(tab: a)!
   try session.swapPane(grid: grid.gridId, expected: resized.revision, tab: a)

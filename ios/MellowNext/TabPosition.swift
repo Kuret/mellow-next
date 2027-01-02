@@ -10,10 +10,15 @@ struct TabPickup: Hashable, Sendable {
   let folder: Bool
   let token = UUID()
   let picks: [TabPick]
+  let movingMap: Bool
   let revision: String?
 
-  init(_ row: Row, in side: Sidebar, picks: [TabPick] = [], revision: String? = nil) {
-    self.picks = picks
+  init(
+    _ row: Row, in side: Sidebar, picks: [TabPick] = [], revision: String? = nil,
+    mapCell: Bool = false
+  ) {
+    movingMap = mapCell && row.split && picks.isEmpty
+    self.picks = movingMap ? side.rows.filter { $0.gridId == row.gridId }.map(\.pick) : picks
     self.revision = revision
     source = row.id
     originalPosition = row.positionId
@@ -38,7 +43,9 @@ struct TabPickup: Hashable, Sendable {
 
   var tabs: [TabPick] {
     if folder { return [] }
-    return picks.isEmpty ? [pick] : picks
+    // A sidebar move carries the whole map. A drop onto a page uses
+    // just the touched pane unless the user marked tabs explicitly.
+    return movingMap || picks.isEmpty ? [pick] : picks
   }
 
   // The core compares the position and splits from pickup with the current ones.
@@ -148,12 +155,12 @@ extension Browsing {
     if !docked { reveal = true }
   }
 
-  func pickup(_ row: Row) -> TabPickup {
+  func pickup(_ row: Row, mapCell: Bool = false) -> TabPickup {
     let group: [TabPick] =
       !row.folder && marked.contains(row.id)
       ? (side.essentials + side.rows).filter { marked.contains($0.id) && !$0.folder }.map(\.pick)
       : []
-    return TabPickup(row, in: side, picks: group, revision: layout?.revision)
+    return TabPickup(row, in: side, picks: group, revision: layout?.revision, mapCell: mapCell)
   }
 
   var selectionPickup: TabPickup? {
