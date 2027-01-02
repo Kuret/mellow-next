@@ -1412,6 +1412,146 @@ fn browser_native_tools() -> Result<()> {
 }
 
 #[test]
+#[ignore = "Requires the CEF helper"]
+fn chromium_docked_tools() -> Result<()> {
+    use mellow_host::{InspectorCommand as I, InspectorEvent as W};
+    let site = Site::new(String::new())?;
+    let url = format!("{}/tools-focus", site.origin);
+    let mut tab = Tab::new(mellow_host::browse_inspectable(
+        env::var("MELLOW_CEF_OSR")?.into(),
+        url.clone(),
+        Size::new(900, 660),
+        true,
+    )?);
+    tab.title("Viewport 660")?;
+    tab.address(&url, true)?;
+    let base = [0xd0, 0x70, 0x14, 0xff];
+    tab.painted(base)?;
+    assert!(tab.host.can_inspect());
+    let ready = |id| move |ev: &E| matches!(ev,E::Inspector(n,W::Ready) if *n==id);
+    let closed = |id| move |ev: &E| matches!(ev,E::Inspector(n,W::Closed) if *n==id);
+    // The page above, and below it rows that the tools drew. The page has
+    // one color there, and so has the dock before the tools have drawn.
+    let docked = |top: usize| {
+        move |f: &mellow_host::Frame| {
+            let rows = f.pixels.as_chunks::<{ 900 * 4 }>().0;
+            let below = rows.iter().skip(top + 2);
+            let colors: std::collections::BTreeSet<&[u8; 4]> =
+                below.flat_map(|row| row.as_chunks::<4>().0).collect();
+            f.size == Size::new(900, 660)
+                && rows[top - 2].ends_with(&base)
+                && !f.pixels.ends_with(&base)
+                && colors.len() > 12
+        }
+    };
+    assert!(tab.host.inspect(1, I::Open { at: Some((91, 82)) }));
+    tab.wait(ready(1))?;
+    // The tools take their rows from the page, in the same frame.
+    tab.title("Viewport 396")?;
+    // The frontend draws the names of the page's elements in purple, once
+    // it has read the document over its own session.
+    let names = |f: &mellow_host::Frame| {
+        let rows = f.pixels.as_chunks::<{ 900 * 4 }>().0.iter().skip(420);
+        let tree = rows.flat_map(|row| row[..300 * 4].as_chunks::<4>().0);
+        tree.filter(|[b, g, r, _]| *r > 110 && *g < 60 && *b > 100)
+            .count()
+    };
+    tab.paint(|f| docked(396)(f) && names(f) > 40)?;
+    // The second tab of the tools is their console.
+    tab.click_at(144., 410., Button::Left);
+    tab.wait(|ev| matches!(ev, E::Inspector(1, W::Focused(true))))?;
+    tab.paint(|f| names(f) == 0)?;
+    // The keyboard belongs to the tools now, and the clipboard to neither.
+    // What the console runs reaches the page, and only through the tools.
+    tab.click_at(300., 600., Button::Left);
+    tab.host.web(A::Paste("never forward this query".into()));
+    for c in "document.title=7".chars() {
+        let code = match c {
+            '.' => 190,
+            '=' => 187,
+            c => c.to_ascii_uppercase() as u16,
+        };
+        tab.type_key(code, 0, &c.to_string());
+    }
+    tab.type_key(13, 0, "\r");
+    tab.title("7")?;
+    tab.host.send(Input::Motion(470., 396.));
+    tab.wait(|e| matches!(e, E::Cursor(mellow_host::Pointer::Vertical)))?;
+    for down in [true, false] {
+        tab.host.web(A::Click {
+            button: Button::Left,
+            down,
+            count: 1,
+            modifiers: 0,
+        });
+        if down {
+            tab.host.send(Input::Motion(470., 450.));
+        }
+    }
+    tab.title("Viewport 450")?;
+    tab.paint(docked(450))?;
+    tab.host
+        .send(Input::Resize(Size::new(900, 660).scaled(1.5)));
+    tab.paint(|f| f.size == Size::new(1350, 990) && !f.pixels.ends_with(&base))?;
+    tab.host.send(Input::Resize(Size::new(900, 660)));
+    tab.paint(docked(450))?;
+    assert!(
+        tab.seen.iter().all(|e| match e {
+            E::Title { url: u, title } => u == &url && title.starts_with("Viewport "),
+            E::Address { .. }
+            | E::Failure { .. }
+            | E::Refused
+            | E::Edited
+            | E::Open { .. }
+            | E::Inspector(..) => false,
+            _ => true,
+        }),
+        "{:#?}",
+        tab.seen
+    );
+    // A click on the page gives it the keyboard back.
+    tab.click_at(600., 300., Button::Left);
+    tab.wait(|ev| matches!(ev, E::Inspector(1, W::Focused(false))))?;
+    tab.type_key(b'S' as u16, 0, "s");
+    tab.title("Page s")?;
+    assert!(tab.host.inspect(1, I::Close));
+    tab.wait(closed(1))?;
+    tab.painted(base)?;
+    // They come back at the height they were dragged to.
+    assert!(tab.host.inspect(2, I::Open { at: None }));
+    tab.wait(ready(2))?;
+    tab.paint(docked(450))?;
+    // Old close messages cannot dismiss the new tools.
+    tab.host.inspect(1, I::Close);
+    tab.host.freeze(true);
+    tab.wait(closed(2))?;
+    tab.host.freeze(false);
+    tab.painted(base)?;
+    // A view too low for both keeps its page.
+    assert!(tab.host.inspect(3, I::Open { at: None }));
+    tab.wait(ready(3))?;
+    tab.paint(docked(450))?;
+    tab.host.send(Input::Resize(Size::new(900, 200)));
+    tab.wait(closed(3))?;
+    tab.paint(|f| f.size == Size::new(900, 200) && f.pixels.ends_with(&base))?;
+    assert!(tab.host.inspect(4, I::Open { at: None }));
+    tab.wait(|ev| matches!(ev, E::Inspector(4, W::Unavailable)))?;
+    assert!(
+        tab.seen.iter().all(|e| !matches!(
+            e,
+            E::Address { .. } | E::Failure { .. } | E::Refused | E::Edited | E::Open { .. }
+        )),
+        "{:#?}",
+        tab.seen
+    );
+    let mut private = Tab::open(&url)?;
+    private.title("Viewport 460")?;
+    assert!(!private.host.can_inspect());
+    assert!(!private.host.inspect(1, I::Open { at: None }));
+    Ok(())
+}
+
+#[test]
 #[ignore = "Requires a Gecko build with the Mellow chrome module"]
 fn gecko_tools() -> Result<()> {
     use mellow_host::{InspectorCommand as I, InspectorEvent as W};
