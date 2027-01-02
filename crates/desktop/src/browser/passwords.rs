@@ -147,7 +147,15 @@ enum Stage {
     Result(String),
 }
 
+enum Approval {
+    Initial,
+    Away(Focused),
+    Returned,
+}
+
 struct QuickFill {
+    // At most one trip to the provider, before any credential request.
+    approval: Approval,
     account: Id,
     username: Option<String>,
     target: forms::Target,
@@ -290,9 +298,26 @@ impl View {
                 overflow,
             } if document.generation == self.generation => {
                 let focused = Focused::from_report(document, revision, forms, overflow);
-                if self.focused != focused {
-                    self.quick = None;
-                    self.focused = focused;
+                let changed = self.focused != focused;
+                self.focused = focused;
+                if let Some(mut choice) = self.quick.take() {
+                    if let Approval::Away(before) = &choice.approval {
+                        if self
+                            .focused
+                            .as_ref()
+                            .is_some_and(|now| before.same_fields(now))
+                            && let Some(target) = self.target(self.fill_mode())
+                            && target.roles() == choice.target.roles()
+                        {
+                            choice.target = target;
+                            choice.approval = Approval::Returned;
+                            self.quick = Some(choice);
+                        }
+                    } else if !changed {
+                        self.quick = Some(choice);
+                    }
+                }
+                if changed {
                     if !matches!(self.stage, Stage::Browse | Stage::Result(_)) {
                         return Effect::Failed(CHANGED);
                     }
@@ -577,7 +602,7 @@ impl Browser {
         }
     }
 
-    pub(super) fn pause_passwords(&mut self) {
+    pub(super) fn pause_passwords(&mut self, allow_approval: bool) {
         self.stop_offers();
         if self
             .passwords
@@ -597,7 +622,18 @@ impl Browser {
                 }
                 let generation = self.passwords.next();
                 let view = self.passwords.panel.as_mut().unwrap();
-                view.quick = None;
+                // An account unlock can move focus to 1Password. Keep only the
+                // choice, never the watch, a prepared ticket or secret values.
+                if allow_approval
+                    && let Some(choice) = &mut view.quick
+                    && matches!(choice.approval, Approval::Initial)
+                    && matches!(view.list.reading, Some((_, id, Read::Open)) if id == choice.account)
+                    && let Some(field) = view.focused.take()
+                {
+                    choice.approval = Approval::Away(field);
+                } else {
+                    view.quick = None;
+                }
                 view.watching = false;
                 view.generation = generation;
                 view.focused = None;
@@ -742,16 +778,6 @@ impl Browser {
         {
             let (_, account, read) = view.list.reading.take().unwrap();
             view.list.receive(account, read, reply, &view.dest);
-            if view.quick.is_some() && !view.list.busy() && self.activated {
-                let ticket = self.passwords.next();
-                let effect = self
-                    .passwords
-                    .panel
-                    .as_mut()
-                    .unwrap()
-                    .finish_quick_fill(ticket);
-                self.perform(effect);
-            }
         }
     }
 
@@ -837,6 +863,31 @@ impl Browser {
                 self.perform(pending);
             }
             changed = true;
+        }
+        // A fresh form report and the live account list can arrive in either
+        // order. Wait for both, then go through Prepare like an ordinary click.
+        let view = self.passwords.panel.as_mut().unwrap();
+        if view
+            .quick
+            .as_ref()
+            .is_some_and(|choice| Instant::now() >= choice.until)
+        {
+            view.quick = None;
+        }
+        if self.activated
+            && !view.list.busy()
+            && let Some(choice) = &view.quick
+            && !matches!(choice.approval, Approval::Away(_))
+        {
+            let ticket = self.passwords.next();
+            let effect = self
+                .passwords
+                .panel
+                .as_mut()
+                .unwrap()
+                .finish_quick_fill(ticket);
+            self.perform(effect);
+            return true;
         }
         let view = self.passwords.panel.as_mut().unwrap();
         if self.activated
@@ -993,6 +1044,7 @@ impl Browser {
                     _ => return,
                 };
                 view.quick = Some(QuickFill {
+                    approval: Approval::Initial,
                     account: id,
                     username,
                     target,

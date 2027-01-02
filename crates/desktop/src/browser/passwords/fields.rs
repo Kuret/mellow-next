@@ -19,6 +19,17 @@ pub(super) struct Focused {
 }
 
 impl Focused {
+    // A replacement watch issues fresh document and revision numbers. The
+    // shell has separately verified the original LoginTarget (including its
+    // document context). Form and field IDs belong to the live DOM nodes.
+    pub fn same_fields(&self, next: &Self) -> bool {
+        self.focused == next.focused
+            && self.target.id == next.target.id
+            && self.target.purpose == next.target.purpose
+            && self.target.fields == next.target.fields
+            && self.target.document.origin == next.target.document.origin
+    }
+
     pub fn from_report(
         document: Document,
         revision: u64,

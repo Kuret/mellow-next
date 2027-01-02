@@ -1016,7 +1016,7 @@ fn focus_loss_discards_read_instead_of_filling_on_return() {
     app.keys("down enter");
     app.edit(|this, _, _| {
         assert!(this.passwords.worker.pending.is_some());
-        this.pause_passwords();
+        this.pause_passwords(false);
         this.passwords.worker.hold = false;
         assert!(this.passwords.panel.is_none() && this.passwords.worker.pending.is_none());
     });
@@ -1802,7 +1802,7 @@ fn duplicate_names_and_lost_focus_never_trigger_a_quick_fill() {
         app.act(Action::QuickFill(chosen, Some(0)));
         if !duplicate {
             app.edit(|this, _, _| {
-                this.pause_passwords();
+                this.pause_passwords(false);
                 this.passwords.worker.hold = false;
             });
         }
@@ -1873,5 +1873,42 @@ fn clicking_a_one_time_code_fills_and_closes_the_chooser() {
             "cached={cached}"
         );
         assert!(app.edit(|this, _, _| this.passwords.panel.is_none()));
+    }
+}
+
+#[test]
+fn first_unlock_rechecks_the_focused_form_before_filling() {
+    for changed in [false, true] {
+        let (mut app, chosen) = two_accounts(false);
+        app.edit(|this, _, _| {
+            this.passwords
+                .panel
+                .as_mut()
+                .unwrap()
+                .hints
+                .insert(chosen, vec!["synthetic user".into()]);
+            this.passwords.worker.hold = true;
+        });
+        app.act(Action::QuickFill(chosen, Some(0)));
+        app.edit(|this, _, _| {
+            assert_eq!(this.passwords.worker.calls, ["open"]);
+            this.pause_passwords(true);
+            this.activated = false;
+            this.passwords.worker.hold = false;
+        });
+        app.settle();
+        assert_eq!(app.calls(), ["open"]);
+        assert!(app.page.filled.lock().unwrap().is_empty());
+        *app.page.code.lock().unwrap() = changed;
+        app.edit(|this, _, _| this.activated = true);
+        app.settle();
+        if changed {
+            assert_eq!(app.calls(), ["open", "name"]);
+            assert!(app.page.filled.lock().unwrap().is_empty());
+        } else {
+            assert_eq!(app.calls(), ["open", "name", "get"]);
+            assert_eq!(app.page.filled.lock().unwrap().len(), 1);
+            assert!(app.edit(|this, _, _| this.passwords.panel.is_none()));
+        }
     }
 }

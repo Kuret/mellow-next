@@ -144,14 +144,14 @@ impl Browser {
             if w.is_window_active() {
                 this.activated = true;
             } else {
-                this.deactivate(w, cx);
+                this.deactivate(w, cx, true);
             }
             cx.notify();
         })
         .detach();
         cx.observe_window_visibility(window, |this, visibility, w, cx| {
             if !visibility.is_visible() {
-                this.deactivate(w, cx);
+                this.deactivate(w, cx, false);
             }
         })
         .detach();
@@ -176,9 +176,9 @@ impl Browser {
         .detach();
     }
 
-    fn deactivate(&mut self, window: &mut Window, cx: &mut Cx) {
+    fn deactivate(&mut self, window: &mut Window, cx: &mut Cx, allow_approval: bool) {
         cx.stop_active_drag(window);
-        self.pause_passwords();
+        self.pause_passwords(allow_approval);
         self.pause_comparison();
         if let Some(page) = self.page_mut() {
             page.decline_capture();
