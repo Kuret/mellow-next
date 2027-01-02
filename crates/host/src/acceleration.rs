@@ -66,6 +66,60 @@ pub fn shared() -> bool {
     matches!(current(), Mode::Shared | Mode::Automatic)
 }
 
+// CEF can use the GPU and still deliver ordinary pixel frames. Requesting
+// shared frames on a compositor without linux-dmabuf can instead leave us
+// with no frames at all, even if the driver can import textures locally.
+#[cfg(target_os = "linux")]
+pub(crate) fn chromium_shared() -> bool {
+    static DMABUF: OnceLock<bool> = OnceLock::new();
+    use_shared_frames(current(), || *DMABUF.get_or_init(compositor_dmabuf))
+}
+
+#[cfg(target_os = "linux")]
+fn use_shared_frames(mode: Mode, probe: impl FnOnce() -> bool) -> bool {
+    match mode {
+        Mode::Automatic => probe(),
+        Mode::Shared => true,
+        Mode::Software | Mode::Chromium => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn compositor_dmabuf() -> bool {
+    use wayland_client::{
+        Connection, Dispatch, QueueHandle,
+        globals::{GlobalListContents, registry_queue_init},
+        protocol::wl_registry::{self, WlRegistry},
+    };
+
+    struct Probe;
+    impl Dispatch<WlRegistry, GlobalListContents> for Probe {
+        fn event(
+            _: &mut Self,
+            _: &WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    // Don't take ownership of an inherited socket belonging to the UI.
+    if env::var_os("WAYLAND_SOCKET").is_some() {
+        return false;
+    }
+    let Ok(connection) = Connection::connect_to_env() else {
+        return false;
+    };
+    let Ok((globals, _)) = registry_queue_init::<Probe>(&connection) else {
+        return false;
+    };
+    globals
+        .contents()
+        .with_list(|list| list.iter().any(|g| g.interface == "zwp_linux_dmabuf_v1"))
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn render_node() -> Option<std::path::PathBuf> {
     let mode = current();
@@ -130,6 +184,19 @@ mod tests {
             }
             assert_eq!(select(Some("1".as_ref()), saved), Mode::Chromium);
             assert_eq!(select(Some("shared".as_ref()), saved), Mode::Shared);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn automatic_chromium_frames_need_compositor_support() {
+        assert!(use_shared_frames(Mode::Automatic, || true));
+        assert!(!use_shared_frames(Mode::Automatic, || false));
+        for mode in [Mode::Chromium, Mode::Software, Mode::Shared] {
+            assert_eq!(
+                use_shared_frames(mode, || unreachable!()),
+                mode == Mode::Shared
+            );
         }
     }
 

@@ -681,7 +681,7 @@ impl Hub {
 
     #[cfg(target_os = "linux")]
     fn chromium(&self, process: &mut Command) -> Result<Connection> {
-        if !crate::acceleration::shared()
+        if !crate::acceleration::chromium_shared()
             || !process
                 .get_args()
                 .any(|arg| arg == "--ozone-platform=wayland")

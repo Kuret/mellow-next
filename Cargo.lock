@@ -4489,6 +4489,7 @@ dependencies = [
  "subtle",
  "tempfile",
  "tokio",
+ "wayland-client",
  "windows-sys 0.61.2",
 ]
 

@@ -38,6 +38,7 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 mellow-wayland = {path="../wayland"}
+wayland-client = "0.31"
 
 [dev-dependencies]
 mellow-passwords.workspace = true
