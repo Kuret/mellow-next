@@ -159,9 +159,10 @@ def animate(root, options):
             "--profile",
             profiles / "peer-1.mellow.json",
         )
-        if options.saved_setting:
+        if options.saved_setting or options.default_setting:
             for name in ("MELLOW_ACCELERATED", "MELLOW_GECKO_RENDER_NODE"):
                 env.pop(name, None)
+        if options.saved_setting:
             setup = start("set-graphics", *args, env=env)
             wait_for(window)
             select_acceleration(True)
@@ -247,12 +248,14 @@ if __name__ == "__main__":
     parser.add_argument("--expect-readback", action="store_true")
     parser.add_argument("--validate", action="store_true")
     parser.add_argument("--timings", action="store_true")
-    parser.add_argument("--saved-setting", action="store_true")
+    setting = parser.add_mutually_exclusive_group()
+    setting.add_argument("--saved-setting", action="store_true")
+    setting.add_argument("--default-setting", action="store_true")
     engine = parser.add_mutually_exclusive_group()
     engine.add_argument("--ladybird", action="store_true")
     engine.add_argument("--gecko", action="store_true")
     args = parser.parse_args()
-    if args.saved_setting and args.ladybird:
+    if (args.saved_setting or args.default_setting) and args.ladybird:
         parser.error("Choose Chromium or Gecko to check the desktop setting.")
     if not os.environ.get("MELLOW_TEST_RENDER_NODE"):
         parser.error("Set MELLOW_TEST_RENDER_NODE to the DRM render node.")
