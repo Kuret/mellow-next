@@ -6,6 +6,7 @@ pub const OTHER: &str = "https://unrelated.test:8443";
 #[derive(Clone, Copy, Debug)]
 pub enum Case {
     Basic,
+    Menubar,
     Delayed,
     Shadow,
     Decoys,

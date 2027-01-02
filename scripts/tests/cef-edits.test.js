@@ -108,10 +108,25 @@ test("only empty header space can initiate a window move", () => {
     { getAttribute: () => "link" }, { matches: () => true }]) {
     press({ composedPath: () => [header, { ...header, ...control }] });
   }
+  const role = name => ({...header, getAttribute: () => name});
+  const bar = {...role("menubar"), localName: "menu"};
+  const wrapper = {...header, localName: "site-menu"};
+  const nav = {...header, localName: "nav"};
+  for (const route of [
+    [role("menuitem"), bar, wrapper, nav],
+    [{...header, localName: "span"}, bar, wrapper, nav],
+    [{...bar, tabIndex: 0}, wrapper, nav],
+    [bar, {...wrapper, onpointerdown() {}}, nav],
+    [bar, {...wrapper, shadowRoot: {}}, nav],
+    [wrapper, nav],
+    [bar, wrapper],
+  ]) press({composedPath: () => route});
+  assert.deepEqual(reports, []);
+  press({composedPath: () => [bar, wrapper, nav]});
   press({});
   document.caretPositionFromPoint = () => ({ offsetNode: { nodeType: 3, length: 5 }, offset: 2 });
   document.createRange = () => ({ setStart() {}, setEnd() {},
     getClientRects: () => [{ left: 398, right: 406, top: 20, bottom: 40 }] });
   press({});
-  assert.deepEqual(reports, [[5000, 500]]);
+  assert.deepEqual(reports, [[5000, 500], [5000, 500]]);
 });

@@ -12,13 +12,19 @@ function mellowWindowGrip(e, win, report) {
   const path = e.composedPath();
   const target = path[0];
   if (!target || target.ownerDocument !== doc || target.nodeType !== 1) return;
+  // A navigation bar can stretch past its last item. Only a direct hit on
+  // its background may pass through a noninteractive custom wrapper.
+  const menuSpace = target.getAttribute("role")?.toLowerCase() === "menubar" &&
+    ["menu", "ul", "nav", "div"].includes(target.localName) &&
+    path.some(n => n.localName === "nav" || n.localName === "header");
   for (const n of path) {
     if (n.nodeType !== 1) continue;
     if (n.isContentEditable || n.draggable || n.onclick || n.onmousedown ||
-        n.onpointerdown || n.shadowRoot || n.localName.includes("-") ||
+        n.onpointerdown || n.shadowRoot ||
+        (n.localName.includes("-") && !menuSpace) ||
         (n.tabIndex >= 0 && n !== root && n !== doc.body) ||
         n.matches("a,area,button,input,textarea,select,option,label,summary,iframe,object,embed,img,svg,video,audio,canvas,[aria-haspopup],[aria-pressed],[aria-expanded]") ||
-        /^(button|checkbox|combobox|grid|link|listbox|menu.*|option|radio|scrollbar|searchbox|slider|spinbutton|switch|tab|textbox|toolbar|tree.*)$/i.test(n.getAttribute("role") || "")) return;
+        (!(menuSpace && n === target) && /^(button|checkbox|combobox|grid|link|listbox|menu.*|option|radio|scrollbar|searchbox|slider|spinbutton|switch|tab|textbox|toolbar|tree.*)$/i.test(n.getAttribute("role") || ""))) return;
     if (!["auto", "default"].includes(win.getComputedStyle(n).cursor)) return;
   }
   // A text node can have the same block element as the spare space beside it.

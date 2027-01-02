@@ -640,10 +640,10 @@ fn button_tracks_password_focus() -> Result<()> {
 #[test]
 #[ignore = "scripts/test-signin.py cef"]
 fn header_drag_excludes_form_controls() -> Result<()> {
-    let mut host = launch(&Case::Basic.url(LOGIN))?;
+    let mut host = launch(&Case::Menubar.url(LOGIN))?;
     wait_title(&*host, "ready")?;
-    // Username input, blank space below the header, then adjacent empty header.
-    for (x, y) in [(25., 20.), (280., 130.), (300., 20.)] {
+    // Input, body, menu item, then blank space inside the menu bar.
+    for (x, y) in [(25., 20.), (280., 130.), (245., 20.), (300., 20.)] {
         click(&mut *host, x, y);
         thread::sleep(Duration::from_millis(100));
     }

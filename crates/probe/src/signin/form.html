@@ -13,6 +13,14 @@
 "use strict";
 const scenario = location.hash.slice(1);
 const main = document.querySelector("main");
+if (scenario === "menubar") {
+  main.insertAdjacentHTML("beforebegin", `
+    <nav style="position:fixed;left:230px;top:0;width:115px">
+      <site-menu><menu role="menubar" style="margin:0;padding:0;height:44px">
+        <li role="menuitem" style="display:block;width:44px;height:44px">Tab</li>
+      </menu></site-menu>
+    </nav>`);
+}
 const username = '<input autocomplete=username>';
 const password = '<input type=password autocomplete=current-password>';
 const fresh = '<input type=password autocomplete=new-password>';
