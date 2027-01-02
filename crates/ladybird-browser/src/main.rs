@@ -214,7 +214,7 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -
                 frozen.push(*id);
                 continue;
             }
-            if (view.next <= Instant::now() || view.ready(browser))
+            if view.due(browser)
                 && let Err(error) = view.paint(browser)
                 && !error.is::<Rejected>()
             {

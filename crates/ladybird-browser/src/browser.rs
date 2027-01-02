@@ -133,6 +133,8 @@ struct Navigation {
     /// Ladybird shows an error page of its own in place of the one before.
     /// Report neither until another page is there.
     refused: bool,
+    /// Ladybird said something about this page since the view last asked.
+    stirred: bool,
 }
 
 impl Navigation {
@@ -436,6 +438,14 @@ impl Browser {
         Ok(())
     }
 
+    /// Whether Ladybird reported anything about this page since the last
+    /// call. A page that nothing happens to needs no new picture soon.
+    pub fn stirred(&mut self, id: &str) -> bool {
+        self.windows
+            .get_mut(id)
+            .is_some_and(|w| std::mem::take(&mut w.stirred))
+    }
+
     pub fn take_dismissal(&mut self, id: &str) -> bool {
         self.windows
             .get_mut(id)
@@ -588,6 +598,7 @@ impl Browser {
                 if let Some(id) = params["context"].as_str()
                     && let Some(state) = self.windows.get_mut(id)
                 {
+                    state.stirred = true;
                     state.event(name, &params);
                     self.follow(id)?;
                 }

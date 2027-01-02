@@ -104,6 +104,18 @@ pub fn gone(id: ViewId) -> Result<()> {
 const STUCK: Duration = Duration::from_millis(1500);
 const WAITING: usize = 512;
 
+/// How long until the next picture. Every picture makes Ladybird lay the
+/// page out and paint it again, so a page that shows the same as before is
+/// asked less and less often. Anything that happens to it starts over.
+fn rest(active: bool, same: u32) -> Duration {
+    Duration::from_millis(match (active, same) {
+        (true, _) => 35,
+        (false, 0..=2) => 220,
+        (false, 3..=5) => 440,
+        (false, _) => 1000,
+    })
+}
+
 pub struct View {
     pub context: String,
     pub space: Key,
@@ -131,6 +143,8 @@ pub struct View {
     last: Option<Vec<u8>>,
     /// A frame that the page is still working on.
     capture: Option<pixels::Capture>,
+    /// How many frames in a row showed nothing new.
+    same: u32,
     /// What came for the page while it didn't answer.
     waiting: VecDeque<Control>,
     pub next: Instant,
@@ -174,6 +188,7 @@ impl View {
             sign_in: forms::SignIn::default(),
             last: None,
             capture: None,
+            same: 0,
             waiting: VecDeque::new(),
             next: Instant::now(),
             check_dialog: Instant::now(),
@@ -318,6 +333,7 @@ impl View {
             self.hover.clear();
             self.cursor = mellow_surface::Pointer::Default;
             self.last = None;
+            self.same = 0;
         }
         if (changed || self.state.title != state.title) && !state.title.is_empty() {
             self.event(E::Title {
@@ -351,6 +367,17 @@ impl View {
         }
     }
 
+    /// Whether it is time for [`View::paint`]. Anything Ladybird reports
+    /// about the page can change what it shows.
+    pub fn due(&mut self, browser: &mut Browser) -> bool {
+        let now = Instant::now();
+        if browser.stirred(&self.context) && self.same != 0 {
+            self.same = 0;
+            self.next = self.next.min(now + rest(false, 0));
+        }
+        self.next <= now || self.ready(browser)
+    }
+
     pub fn paint(&mut self, browser: &mut Browser) -> Result<()> {
         let now = Instant::now();
         if let Some(capture) = self.capture.take() {
@@ -379,7 +406,7 @@ impl View {
             }
             return Ok(());
         }
-        self.next = now + Duration::from_millis(if now < self.active { 35 } else { 220 });
+        self.next = now + rest(now < self.active, self.same);
         if self.frozen {
             return Ok(());
         }
@@ -398,6 +425,9 @@ impl View {
         self.update(state)?;
         if !valid {
             return Ok(());
+        }
+        if self.state.loading {
+            self.same = 0;
         }
         let mut window = browser.window(&self.context);
         self.capture = Some(pixels::capture(&mut window, self.css, self.size)?);
@@ -419,7 +449,10 @@ impl View {
         }
         if self.last.as_deref() != Some(&frame.pixels) {
             self.last = Some(frame.pixels.clone());
+            self.same = 0;
             send(self.id, Packet::Pixels(frame))?;
+        } else {
+            self.same = self.same.saturating_add(1);
         }
         Ok(())
     }
@@ -481,6 +514,7 @@ impl View {
                 self.next = Instant::now();
             }
             self.active = Instant::now() + Duration::from_millis(850);
+            self.same = 0;
         }
         let mut window = browser.window(&self.context);
         if self.id.is_some() {
@@ -760,6 +794,16 @@ mod tests {
                 patterned: false,
             }],
         }
+    }
+
+    #[test]
+    fn a_page_that_stays_the_same_is_asked_less_often() {
+        let ms = |active, same| rest(active, same).as_millis();
+        // Use of the page, and anything new on it, starts over.
+        assert_eq!((ms(true, 0), ms(true, 9)), (35, 35));
+        assert_eq!((ms(false, 0), ms(false, 2)), (220, 220));
+        assert_eq!((ms(false, 3), ms(false, 5)), (440, 440));
+        assert_eq!((ms(false, 6), ms(false, u32::MAX)), (1000, 1000));
     }
 
     #[test]
