@@ -20,6 +20,8 @@ use url::Url;
 
 #[path = "accessibility.rs"]
 mod accessibility;
+#[path = "bridge.rs"]
+mod bridge;
 #[path = "capture.rs"]
 mod capture;
 #[path = "compare.rs"]
@@ -104,6 +106,8 @@ struct State {
     reader: Mutex<accessibility::Tree>,
     navigation: Mutex<navigation::Navigation>,
     tools: Option<inspector::Instance>,
+    /// Shared with the tools that are docked below this page.
+    dock: Arc<inspector::Joined>,
     bootstrap: inspector::Bootstrap,
     favicon: Mutex<Option<(String, String)>>,
 }
@@ -133,6 +137,7 @@ impl State {
             reader: Mutex::default(),
             navigation: Mutex::default(),
             tools: None,
+            dock: Arc::default(),
             bootstrap: Default::default(),
             favicon: Mutex::new(None),
             closed: AtomicBool::new(false),
@@ -194,9 +199,19 @@ impl State {
 }
 
 impl State {
+    /// The part of the view that this browser draws. Docked tools take
+    /// their rows from the page.
+    fn area(&self) -> Viewport {
+        let size = *self.size.lock().unwrap();
+        match self.tools {
+            Some(_) => size,
+            None => self.dock.above(size),
+        }
+    }
+
     fn accepts(&self, width: i32, height: i32) -> bool {
         let size = Viewport::new(width as u32, height as u32);
-        size.pair() == (width, height) && self.size.lock().unwrap().accepts(size)
+        size.pair() == (width, height) && self.area().accepts(size)
     }
 
     fn paint(
@@ -215,10 +230,17 @@ impl State {
         } else if kind == PaintElementType::VIEW && self.accepts(width, height) {
             let mut pixels = bytes.into_owned();
             self.popup.lock().unwrap().draw(width as usize, &mut pixels);
-            self.output.frame(Pixels {
+            let frame = Pixels {
                 size: Viewport::new(width as u32, height as u32),
                 pixels,
-            });
+            };
+            let frame = match &self.tools {
+                Some(tools) => self.dock.tools(tools.id(), frame),
+                None => Some(self.dock.page(frame)),
+            };
+            if let Some(frame) = frame {
+                self.output.frame(frame);
+            }
         }
     }
 
@@ -235,7 +257,10 @@ impl State {
         }
         // Select menus arrive as second surfaces. While one is visible
         // use the existing clipped, premultiplied software composition path.
-        let export = kind == PaintElementType::VIEW && !self.popup.lock().unwrap().visible();
+        // Docked tools are joined to the page the same way.
+        let export = kind == PaintElementType::VIEW
+            && !self.popup.lock().unwrap().visible()
+            && self.dock.rows() == 0;
         let extent = export.then(|| Viewport::new(size.width as u32, size.height as u32));
         #[cfg(target_os = "linux")]
         let frame = graphics::capture(info, extent);
@@ -270,7 +295,7 @@ wrap_render_handler! {
         }
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
             if let Some(rect) = rect {
-                let (width, height) = self.state.size.lock().unwrap().pair();
+                let (width, height) = self.state.area().pair();
                 *rect = Rect {
                     x: 0,
                     y: 0,
@@ -281,7 +306,7 @@ wrap_render_handler! {
         }
         fn screen_info(&self,_browser:Option<&mut Browser>,screen_info:Option<&mut ScreenInfo>) -> i32 {
             let Some(info) = screen_info else { return 0 };
-            let view=*self.state.size.lock().unwrap();
+            let view=self.state.area();
             let (width,height)=view.pair();
             info.device_scale_factor=view.factor();
             info.depth=32;
@@ -730,7 +755,7 @@ wrap_client! {
             0
         }
         fn render_handler(&self) -> Option<RenderHandler> {
-            self.state.tools.is_none().then(||Painter::new(self.state.clone()))
+            self.state.tools.as_ref().is_none_or(|tools| tools.docked()).then(||Painter::new(self.state.clone()))
         }
         fn input_handler(&self) -> Option<InputHandler> {
             self.state.tools.is_some().then(inspector::Keys::new)
@@ -745,13 +770,19 @@ wrap_client! {
             self.state.tools.is_none().then(||Loads::new(self.state.clone()))
         }
         fn display_handler(&self) -> Option<DisplayHandler> {
-            (self.state.web && self.state.tools.is_none()).then(|| display::Display::new(self.state.clone()))
+            match &self.state.tools {
+                Some(tools) => tools.docked().then(|| inspector::Pointers::new(self.state.clone())),
+                None => self.state.web.then(|| display::Display::new(self.state.clone())),
+            }
         }
         fn find_handler(&self) -> Option<FindHandler> {
             (self.state.web && self.state.tools.is_none()).then(|| display::Find::new(self.state.clone()))
         }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
-            (self.state.web && self.state.tools.is_none()).then(|| display::Menus::new(self.state.clone()))
+            match &self.state.tools {
+                Some(tools) => tools.docked().then(inspector::Menus::new),
+                None => self.state.web.then(|| display::Menus::new(self.state.clone())),
+            }
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(download::Downloads::new(self.state.clone()))

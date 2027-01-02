@@ -119,8 +119,8 @@ impl View {
 
         // A linked pane can sit next to tabs with developer tools. Its own
         // stay off, so nothing else can take the input meant for its page.
-        let inspectable =
-            web && linked.is_none() && env::var("MELLOW_INSPECTABLE").as_deref() == Ok("1");
+        let tools = env::var("MELLOW_INSPECTABLE");
+        let inspectable = web && linked.is_none() && matches!(tools.as_deref(), Ok("1" | "window"));
         Ok(Self {
             space: None,
             initial_url: page,
@@ -128,7 +128,7 @@ impl View {
             browser,
             host,
             seat: input::Seat::new(linked.is_some()),
-            tools: inspector::Dock::default(),
+            tools: inspector::Dock::new(tools.as_deref() == Ok("window")),
             scheme,
             inspectable,
             linked,
@@ -334,6 +334,9 @@ impl View {
             }
             command => command,
         };
+        let Some(command) = tools.route(command, host, state) else {
+            return;
+        };
         if let Control::Web(WebAction::Accessibility(generation)) = &command {
             if state.web && !self.hidden {
                 state.accessibility(host, *generation);
@@ -421,7 +424,10 @@ impl View {
             _ => {}
         }
         match command {
-            Control::Input(Input::Resize(size)) => state.resize(host, size),
+            Control::Input(Input::Resize(size)) => {
+                state.resize(host, size);
+                tools.resize(host, state);
+            }
             Control::Input(input) => seat.apply(input, host),
             Control::Web(WebAction::Compare(query)) if web && !self.hidden => {
                 if let Some(questions) = linked {

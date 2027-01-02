@@ -4,11 +4,11 @@ use mellow_surface::{Pointer, WebEvent, unsafe_text, web_url};
 use std::sync::{Arc, Mutex};
 
 #[cfg(target_os = "linux")]
-type CursorHandle = std::os::raw::c_ulong;
+pub(super) type CursorHandle = std::os::raw::c_ulong;
 #[cfg(target_os = "windows")]
-type CursorHandle = sys::HCURSOR;
+pub(super) type CursorHandle = sys::HCURSOR;
 #[cfg(target_os = "macos")]
-type CursorHandle = *mut u8;
+pub(super) type CursorHandle = *mut u8;
 
 fn document(browser: &Browser) -> Option<String> {
     let url = CefString::from(&browser.main_frame()?.url()).to_string();
@@ -117,12 +117,33 @@ fn report_title(state: &State, url: String, raw: &str) {
     }
 }
 
+pub(super) fn pointer(kind: CursorType) -> Pointer {
+    match kind {
+        CursorType::HAND => Pointer::Hand,
+        CursorType::IBEAM | CursorType::VERTICALTEXT => Pointer::Text,
+        CursorType::CROSS => Pointer::Cross,
+        CursorType::GRAB => Pointer::Grab,
+        CursorType::GRABBING => Pointer::Grabbing,
+        CursorType::EASTWESTRESIZE
+        | CursorType::COLUMNRESIZE
+        | CursorType::EASTRESIZE
+        | CursorType::WESTRESIZE => Pointer::Horizontal,
+        CursorType::NORTHSOUTHRESIZE
+        | CursorType::ROWRESIZE
+        | CursorType::NORTHRESIZE
+        | CursorType::SOUTHRESIZE => Pointer::Vertical,
+        CursorType::NOTALLOWED => Pointer::Forbidden,
+        _ => Pointer::Default,
+    }
+}
+
 wrap_display_handler! {
     pub(super) struct Display {
         state: Arc<State>,
     }
     impl DisplayHandler {
         fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
+            self.state.dock.cover(fullscreen != 0);
             self.state.emit(WebEvent::Fullscreen(fullscreen != 0));
         }
 
@@ -217,23 +238,7 @@ wrap_display_handler! {
             kind: CursorType,
             _custom: Option<&CursorInfo>,
         ) -> i32 {
-            self.state.emit(WebEvent::Cursor(match kind {
-                CursorType::HAND => Pointer::Hand,
-                CursorType::IBEAM | CursorType::VERTICALTEXT => Pointer::Text,
-                CursorType::CROSS => Pointer::Cross,
-                CursorType::GRAB => Pointer::Grab,
-                CursorType::GRABBING => Pointer::Grabbing,
-                CursorType::EASTWESTRESIZE
-                | CursorType::COLUMNRESIZE
-                | CursorType::EASTRESIZE
-                | CursorType::WESTRESIZE => Pointer::Horizontal,
-                CursorType::NORTHSOUTHRESIZE
-                | CursorType::ROWRESIZE
-                | CursorType::NORTHRESIZE
-                | CursorType::SOUTHRESIZE => Pointer::Vertical,
-                CursorType::NOTALLOWED => Pointer::Forbidden,
-                _ => Pointer::Default,
-            }));
+            self.state.emit(WebEvent::Cursor(pointer(kind)));
             1
         }
     }
