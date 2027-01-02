@@ -600,6 +600,7 @@ func exerciseBrowser() async throws {
   #endif
   try await exerciseCoveredPanes()
   try await exerciseInactivePanes()
+  try exerciseSplitMap()
   try await exerciseRemovingPanes()
   try await exerciseSplitFocus()
   try await exerciseAddressTarget()
@@ -997,6 +998,63 @@ private func exerciseRecoveredFullScreen() async throws {
     precondition(session.recent().map(\.url) == [saved])
   }
 #endif
+
+@MainActor
+private func exerciseSplitMap() throws {
+  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let session = try Session.openBrowser(directory: directory.path, storage: TestDeviceStorage())
+  let browser = Browsing(session: session)
+  defer { browser.dispose() }
+  let space = browser.side.spaceId
+  func open(_ name: String) throws -> String {
+    try session.openUrl(space: space, url: "https://lake.test/\(name)").id
+  }
+  // The tabs have different sidebar and pane orders, with an unrelated tab in between.
+  let c = try open("c")
+  let other = try open("other")
+  let a = try open("a")
+  let b = try open("b")
+  try session.splitTabs(first: a, second: b, stacked: false)
+  try session.splitTabs(first: b, second: c, stacked: true)
+  let grid = session.layout(tab: a)!
+  try session.setDivider(
+    grid: grid.gridId, expected: grid.revision, divider: grid.dividers[0].id,
+    percent: 35, stacked: false)
+  browser.refresh()
+  let side = browser.side
+  func lines(_ width: CGFloat) -> [SidebarLine] {
+    side.lines(folded: [], width: width, layout: session.layout)
+  }
+  let outline = lines(240)
+  precondition(outline.map(\.id) == [c, other] && outline[1].map == nil)
+  let map = outline[0].map!
+  precondition(map.cells.map(\.id) == [a, b, c])
+  precondition(map.cells[0].frame == CGRect(x: 0, y: 0, width: 84, height: map.height))
+  precondition(map.cells[1].frame == CGRect(x: 84, y: 0, width: 156, height: map.height / 2))
+  precondition(map.cells[2].frame.minY == map.height / 2 && map.cells[2].frame.maxY == map.height)
+  precondition(lines(100)[0].map?.cells[0].frame.width == 44)
+  precondition(lines(87).map(\.id) == side.rows.map(\.id))
+  for wide in [false, true] {
+    browser.wide = wide
+    for cell in map.cells {
+      browser.select(cell.id)
+      precondition(browser.selected == cell.id && browser.panes.contains(cell.id))
+    }
+  }
+
+  let resized = session.layout(tab: a)!
+  try session.swapPane(grid: grid.gridId, expected: resized.revision, tab: a)
+  precondition(lines(240).map(\.id) == side.rows.map(\.id))
+  let folder = try session.perform(action: .newFolder, selected: space, value: "Pack")
+  try session.relocate(item: c, placement: .inside, anchor: folder)
+  let moved = session.workspace(space: space)
+  precondition(moved.item(c)!.split)
+  for folded: Set<String> in [[], [folder]] {
+    let rows = moved.lines(folded: folded, width: 240, layout: session.layout)
+    precondition(rows.map(\.row) == moved.visible(folded) && rows.allSatisfy { $0.map == nil })
+  }
+}
 
 @MainActor
 private func exerciseRemovingPanes() async throws {

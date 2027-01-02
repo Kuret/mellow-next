@@ -315,3 +315,100 @@ extension Browsing {
     }
   }
 }
+
+struct SidebarLine: Identifiable {
+  let row: Row
+  let map: SplitMap?
+  var id: String { row.id }
+}
+
+extension Row {
+  var sidebarIndent: CGFloat { 13 * CGFloat(min(depth, 5)) }
+}
+
+extension Sidebar {
+  func lines(folded: Set<String>, width: CGFloat, layout: (String) -> Layout?) -> [SidebarLine] {
+    let shown = visible(folded)
+    var groups = Dictionary(grouping: shown.filter(\.split), by: \.gridId)
+    var mapped = Set<String>()
+    return shown.compactMap { row in
+      guard row.split else { return SidebarLine(row: row, map: nil) }
+      if mapped.contains(row.gridId) { return nil }
+      if let members = groups.removeValue(forKey: row.gridId), members.count > 1,
+        let grid = layout(row.id),
+        let map = SplitMap(members, grid: grid, width: width - row.sidebarIndent)
+      {
+        mapped.insert(row.gridId)
+        return SidebarLine(row: row, map: map)
+      }
+      return SidebarLine(row: row, map: nil)
+    }
+  }
+}
+
+struct SplitMap {
+  struct Cell: Identifiable {
+    let row: Row
+    let frame: CGRect
+    var id: String { row.id }
+  }
+
+  let cells: [Cell]
+  let height: CGFloat
+
+  init?(_ rows: [Row], grid: Layout, width: CGFloat) {
+    // The core can advance between the sidebar snapshot and the layout read.
+    // Keep individual rows for partial, cross-folder or out-of-date groups.
+    guard let first = rows.first, rows.count == grid.panes.count,
+      rows.allSatisfy({
+        $0.gridId == grid.gridId && $0.parentId == first.parentId && $0.recovered == first.recovered
+      })
+    else { return nil }
+    let members = rows.sorted { $0.paneIndex < $1.paneIndex }
+    guard members.elementsEqual(grid.panes, by: { $0.id == $1.tab }) else { return nil }
+
+    let x = Cuts(grid.panes.flatMap { [$0.left, $0.left + $0.width] }, length: width)
+    let y = Cuts(grid.panes.flatMap { [$0.top, $0.top + $0.height] })
+    var result = [Cell]()
+    for (row, pane) in zip(members, grid.panes) {
+      let left = x.at(pane.left)
+      let top = y.at(pane.top)
+      let frame = CGRect(
+        x: left, y: top, width: x.at(pane.left + pane.width) - left,
+        height: y.at(pane.top + pane.height) - top)
+      guard frame.width >= 44, frame.height >= 44 else { return nil }
+      result.append(Cell(row: row, frame: frame))
+    }
+    cells = result
+    height = y.length
+  }
+
+  // Move shared edges together to preserve the shape of nested splits while
+  // reserving a tappable area for each pane. Merge Float rounding differences.
+  private struct Cuts {
+    let length: CGFloat
+    let edges: [(Float, CGFloat)]
+
+    init(_ values: [Float], length: CGFloat? = nil) {
+      var stops = [Float]()
+      for value in values.sorted() {
+        if let last = stops.last, value - last < 0.00001 { continue }
+        stops.append(value)
+      }
+      let count = CGFloat(stops.count - 1)
+      let extent = length ?? count * 52
+      let step = min(44, (extent / count).rounded(.down))
+      var previous = -step
+      edges = stops.enumerated().map { index, value in
+        let limit = extent - (count - CGFloat(index)) * step
+        previous = max(previous + step, min(limit, (CGFloat(value) * extent).rounded()))
+        return (value, previous)
+      }
+      self.length = extent
+    }
+
+    func at(_ value: Float) -> CGFloat {
+      edges.first { abs($0.0 - value) < 0.00001 }!.1
+    }
+  }
+}
