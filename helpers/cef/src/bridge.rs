@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 pub(super) const BLANK: &str = "about:blank";
-pub(super) const FRONTEND: &str = "devtools://devtools/bundled/devtools_app.html";
+pub(super) const FRONTEND: &str = "devtools://devtools/bundled/devtools_app.html?can_dock=true";
 const BINDING: &str = "mellowToolsSend";
 
 // Chromium may give a devtools: document the host of a DevTools window,
@@ -28,6 +28,9 @@ const SCRIPT: &str = r#"(() => {
     return;
   }
   const nothing = () => {};
+  // Mellow composites the live page beside this browser. The frontend
+  // should draw only the inspector, not a second, empty page viewport.
+  const toolsOnly = () => globalThis.Emulation?.AdvancedApp?.instance()?.updateForUndocked();
   const host = {
     isHostedMode: () => false,
     sendMessageToBackend: message => globalThis.mellowToolsSend(message),
@@ -35,7 +38,21 @@ const SCRIPT: &str = r#"(() => {
     openSearchResultsInNewTab: nothing,
     showItemInFolder: nothing,
     bringToFront: nothing,
-    closeWindow: nothing,
+    getPreferences: done => {
+      const prefs = {...localStorage};
+      if (!['"left"', '"right"', '"bottom"'].includes(prefs.currentDockState)) {
+        prefs.currentDockState = '"bottom"';
+      }
+      done(prefs);
+    },
+    closeWindow: () => globalThis.mellowToolsSend("close"),
+    setIsDocked: (docked, done) => {
+      const side = ["left", "right", "bottom"].find(s => document.body.classList.contains(s));
+      if (side) globalThis.mellowToolsSend(side);
+      else if (!docked) globalThis.mellowToolsSend("undock");
+      setTimeout(() => { done(); toolsOnly(); }, 0);
+    },
+    setInspectedPageBounds: () => setTimeout(toolsOnly, 0),
     save: nothing,
     append: nothing,
     close: nothing,
@@ -96,6 +113,13 @@ enum Out {
     Frontend(Value),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Command {
+    Close,
+    Undock,
+    Side(super::inspector::Side),
+}
+
 #[derive(Default)]
 struct Link {
     /// The page, as the debugger names it.
@@ -119,6 +143,7 @@ struct Link {
     /// The frontend sent its first message.
     joined: bool,
     failed: bool,
+    command: Option<Command>,
 }
 
 impl Link {
@@ -264,10 +289,16 @@ wrap_dev_tools_message_observer! {
                 out = link.receive(message);
             } else if message["method"] == "Runtime.bindingCalled" {
                 let params = &message["params"];
-                if params["name"] == BINDING
-                    && let Some(Ok(sent)) = params["payload"].as_str().map(serde_json::from_str)
-                {
-                    out.extend(link.forward(sent));
+                if params["name"] == BINDING && let Some(payload) = params["payload"].as_str() {
+                    use super::inspector::Side;
+                    match payload {
+                        "close" => link.command = Some(Command::Close),
+                        "undock" => link.command = Some(Command::Undock),
+                        "left" => link.command = Some(Command::Side(Side::Left)),
+                        "right" => link.command = Some(Command::Side(Side::Right)),
+                        "bottom" => link.command = Some(Command::Side(Side::Bottom)),
+                        _ => if let Ok(sent) = serde_json::from_str(payload) { out.extend(link.forward(sent)); },
+                    }
                 }
             } else if message["method"] == "Page.loadEventFired" {
                 let ask = json!({"expression": JOINED, "returnByValue": true});
@@ -320,6 +351,9 @@ pub(super) struct Bridge {
 }
 
 impl Bridge {
+    pub fn take_command(&self) -> Option<Command> {
+        self.link.lock().unwrap().command.take()
+    }
     /// Before the frontend loads: its binding, and the name of the page.
     pub fn new(owner: &BrowserHost, browser: Browser) -> Option<Self> {
         let host = browser.host()?;

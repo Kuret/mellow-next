@@ -1,10 +1,18 @@
 //! Chromium's own DevTools for one page. They are drawn off screen and
-//! joined below the page in the frame that the shell shows, so they dock
+//! joined with the page in the frame that the shell shows, so they dock
 //! like the tools of the other engines. They get a window of their own only
 //! in a helper that was started to open one. A separate client prevents
 //! tool navigation and UI events from becoming page or sync events.
 use super::*;
 use mellow_surface::{InspectorCommand as Command, InspectorEvent as Event};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum Side {
+    #[default]
+    Bottom,
+    Left,
+    Right,
+}
 
 /// The least that is left for the page, and the least that the tools take.
 const LEAST: u32 = 120;
@@ -12,17 +20,30 @@ const LEAST: u32 = 120;
 const EMPTY: [u8; 4] = [0xf4, 0xf3, 0xf1, 0xff];
 const LINE: [u8; 4] = [0xd1, 0xcd, 0xca, 0xff];
 
-/// How many rows the tools get in a view of this height.
-fn split(height: u32, wanted: Option<u32>) -> Option<u32> {
-    (height >= 2 * LEAST).then(|| {
-        wanted
-            .unwrap_or(height * 2 / 5)
-            .clamp(LEAST, height - LEAST)
-    })
+fn split(span: u32, wanted: Option<u32>) -> Option<u32> {
+    (span >= 2 * LEAST).then(|| wanted.unwrap_or(span * 2 / 5).clamp(LEAST, span - LEAST))
 }
 
-fn part(full: Viewport, rows: u32) -> Viewport {
-    Viewport::new(full.width(), rows).scaled(full.factor())
+impl Side {
+    fn span(self, full: Viewport) -> u32 {
+        if self == Self::Bottom {
+            full.height()
+        } else {
+            full.width()
+        }
+    }
+
+    fn part(self, full: Viewport, extent: u32) -> Viewport {
+        match self {
+            Self::Bottom => Viewport::new(full.width(), extent),
+            Self::Left | Self::Right => Viewport::new(extent, full.height()),
+        }
+        .scaled(full.factor())
+    }
+
+    fn axis(self, x: f64, y: f64) -> f64 {
+        if self == Self::Bottom { y } else { x }
+    }
 }
 
 struct Picture {
@@ -39,12 +60,13 @@ impl Picture {
     fn rows(&self) -> usize {
         self.pixels.len() / (self.width * 4)
     }
-    fn draw(&self, width: usize, top: usize, rows: usize, target: &mut [u8]) {
+    fn draw(&self, stride: usize, rect: [usize; 4], target: &mut [u8]) {
+        let [left, top, width, height] = rect;
         let copy = self.width.min(width) * 4;
         let from = self.pixels.chunks_exact(self.width * 4);
-        let to = target.chunks_exact_mut(width * 4).skip(top).take(rows);
+        let to = target.chunks_exact_mut(stride * 4).skip(top).take(height);
         for (from, to) in from.zip(to) {
-            to[..copy].copy_from_slice(&from[..copy]);
+            to[left * 4..left * 4 + copy].copy_from_slice(&from[..copy]);
         }
     }
 }
@@ -54,7 +76,8 @@ struct Layout {
     /// The tools that may draw here.
     id: u32,
     full: Option<Viewport>,
-    rows: u32,
+    extent: u32,
+    side: Side,
     /// A full-screen page hides the tools but keeps them.
     covered: bool,
     page: Option<Picture>,
@@ -64,26 +87,57 @@ impl Layout {
     fn join(&self, full: Viewport) -> Pixels {
         let size = full.pixels();
         let (width, height) = (size.width() as usize, size.height() as usize);
-        let wanted = part(full, self.rows).pixels().height() as usize;
-        // CEF rounds a fractional height either way.
+        let wanted = self.side.span(self.side.part(full, self.extent).pixels()) as usize;
+        // CEF rounds a fractional dimension either way.
+        let span = |picture: &Picture| {
+            if self.side == Side::Bottom {
+                picture.rows()
+            } else {
+                picture.width
+            }
+        };
         let tools = self
             .tools
             .as_ref()
-            .filter(|tools| tools.rows().abs_diff(wanted) <= 1);
-        let below = tools.map_or(wanted, Picture::rows).min(height);
-        let top = height - below;
+            .filter(|picture| span(picture).abs_diff(wanted) <= 1);
+        let n = tools
+            .map_or(wanted, span)
+            .min(self.side.span(size) as usize);
+        let line = (full.factor().ceil() as usize).min(n);
+        let (page_rect, tools_rect, divider) = match self.side {
+            Side::Bottom => (
+                [0, 0, width, height - n],
+                [0, height - n, width, n],
+                [0, height - n, width, line],
+            ),
+            Side::Left => (
+                [n, 0, width - n, height],
+                [0, 0, n, height],
+                [n - line, 0, line, height],
+            ),
+            Side::Right => (
+                [0, 0, width - n, height],
+                [width - n, 0, n, height],
+                [width - n, 0, line, height],
+            ),
+        };
         let mut pixels = EMPTY.repeat(width * height);
         if let Some(page) = &self.page {
-            page.draw(width, 0, top, &mut pixels);
+            page.draw(width, page_rect, &mut pixels);
         }
         if let Some(tools) = tools {
-            tools.draw(width, top, below, &mut pixels);
+            tools.draw(width, tools_rect, &mut pixels);
         }
-        let line = (full.factor().ceil() as usize).min(below);
-        pixels[top * width * 4..(top + line) * width * 4]
+        let [x, y, w, h] = divider;
+        for row in pixels
             .as_chunks_mut::<4>()
             .0
-            .fill(LINE);
+            .chunks_exact_mut(width)
+            .skip(y)
+            .take(h)
+        {
+            row[x..x + w].fill(LINE);
+        }
         Pixels { size, pixels }
     }
 }
@@ -93,17 +147,19 @@ impl Layout {
 #[derive(Default)]
 pub(super) struct Joined(Mutex<Layout>);
 impl Joined {
-    /// The rows that the tools take from the page now.
-    pub fn rows(&self) -> u32 {
+    /// The width or height occupied by the tools.
+    pub fn extent(&self) -> u32 {
         let layout = self.0.lock().unwrap();
-        if layout.covered { 0 } else { layout.rows }
+        if layout.covered { 0 } else { layout.extent }
     }
     /// What is left for the page.
-    pub fn above(&self, full: Viewport) -> Viewport {
-        match self.rows() {
-            0 => full,
-            rows => part(full, full.height().saturating_sub(rows)),
+    pub fn page_size(&self, full: Viewport) -> Viewport {
+        let layout = self.0.lock().unwrap();
+        if layout.extent == 0 || layout.covered {
+            return full;
         }
+        let side = layout.side;
+        side.part(full, side.span(full).saturating_sub(layout.extent))
     }
     pub fn cover(&self, covered: bool) {
         self.0.lock().unwrap().covered = covered;
@@ -111,11 +167,16 @@ impl Joined {
     fn covered(&self) -> bool {
         self.0.lock().unwrap().covered
     }
-    fn place(&self, id: u32, full: Viewport, rows: u32) {
+    fn place(&self, id: u32, full: Viewport, side: Side, extent: u32) {
         let mut layout = self.0.lock().unwrap();
         layout.id = id;
         layout.full = Some(full);
-        layout.rows = rows;
+        if layout.side != side {
+            layout.tools = None;
+            layout.page = None;
+        }
+        layout.side = side;
+        layout.extent = extent;
     }
     fn clear(&self) {
         let mut layout = self.0.lock().unwrap();
@@ -128,7 +189,7 @@ impl Joined {
     pub fn page(&self, frame: Pixels) -> Pixels {
         let mut layout = self.0.lock().unwrap();
         match layout.full {
-            Some(full) if layout.rows > 0 && !layout.covered => {
+            Some(full) if layout.extent > 0 && !layout.covered => {
                 layout.page = Some(Picture::new(frame));
                 layout.join(full)
             }
@@ -265,6 +326,7 @@ wrap_context_menu_handler! {
 pub(super) struct Instance {
     id: u32,
     ready: AtomicBool,
+    replacing: AtomicBool,
     docked: bool,
 }
 
@@ -280,7 +342,9 @@ impl Instance {
         output.event(WebEvent::Inspector(self.id, Event::Ready));
     }
     pub fn detach(&self, output: &Arc<output::Output>) {
-        output.event(WebEvent::Inspector(self.id, Event::Closed));
+        if !self.replacing.load(Ordering::Acquire) {
+            output.event(WebEvent::Inspector(self.id, Event::Closed));
+        }
     }
 }
 
@@ -310,6 +374,7 @@ impl Live {
 
 struct Request {
     id: u32,
+    window: bool,
     at: Option<(u32, u32)>,
 }
 impl Request {
@@ -326,7 +391,7 @@ impl Request {
 struct Pointer {
     seat: input::Seat,
     /// Over the tools.
-    below: bool,
+    over_tools: bool,
     /// The side that a pressed button started on.
     held: Option<bool>,
     /// Over the divider.
@@ -343,8 +408,10 @@ pub(super) struct Dock {
     frozen: bool,
     /// Only on request: Chromium's own window instead of the dock.
     window: bool,
-    /// The height that the user dragged the tools to.
-    rows: Option<u32>,
+    side: Side,
+    /// Preserve the divider positions independently on the two axes.
+    height: Option<u32>,
+    width: Option<u32>,
     covered: bool,
     pointer: Pointer,
 }
@@ -378,7 +445,7 @@ impl Dock {
         }
     }
 
-    /// The tools are gone. The page gets its rows and the keyboard back.
+    /// The tools are gone. The page gets its space and the keyboard back.
     fn retire(&mut self, owner: &BrowserHost, page: &State) {
         page.bootstrap.clear();
         if self.live.take().is_some_and(|view| view.docked) {
@@ -408,6 +475,50 @@ impl Dock {
                 owner.close_dev_tools();
             }
         }
+        if let Some(command) = self
+            .live
+            .as_ref()
+            .filter(|v| !v.closing)
+            .and_then(|v| v.bridge.as_ref())
+            .and_then(bridge::Bridge::take_command)
+        {
+            match command {
+                bridge::Command::Close => self.close(owner, page),
+                bridge::Command::Undock => {
+                    // Headless Chromium has no native windows. Reopen docked
+                    // there so the close button and keyboard remain available.
+                    let window =
+                        !cfg!(target_os = "linux") || env::var_os("WAYLAND_DISPLAY").is_some();
+                    let view = self.live.as_ref().unwrap();
+                    let id = view.tools().id;
+                    view.tools().replacing.store(true, Ordering::Release);
+                    page.emit(WebEvent::Inspector(id, Event::Focused(false)));
+                    self.close(owner, page);
+                    self.pending = Some(Request {
+                        id,
+                        window,
+                        at: None,
+                    });
+                }
+                bridge::Command::Side(side) if side != self.side => {
+                    self.leave(page);
+                    self.side = side;
+                    let full = *page.size.lock().unwrap();
+                    self.lay(
+                        self.wanted().unwrap_or(side.span(full) * 2 / 5),
+                        owner,
+                        page,
+                    );
+                    // Moving between left and right can keep both sizes
+                    // unchanged, so CEF need not paint either view on resize.
+                    owner.invalidate(PaintElementType::VIEW);
+                    if let Some(host) = self.live.as_ref().and_then(Live::host) {
+                        host.invalidate(PaintElementType::VIEW);
+                    }
+                }
+                bridge::Command::Side(_) => (),
+            }
+        }
         self.cover(owner, page);
         if self.live.is_none()
             && let Some(request) = self.pending.take()
@@ -417,7 +528,7 @@ impl Dock {
     }
 
     // Only the document owns the display in full screen. The tools keep
-    // running below it, so the debugger, console and divider all survive.
+    // running behind it, so the debugger, console and divider all survive.
     fn cover(&mut self, owner: &BrowserHost, page: &State) {
         let covered = page.dock.covered();
         if std::mem::replace(&mut self.covered, covered) == covered {
@@ -435,17 +546,25 @@ impl Dock {
         }
     }
 
+    fn wanted(&self) -> Option<u32> {
+        if self.side == Side::Bottom {
+            self.height
+        } else {
+            self.width
+        }
+    }
+
     fn show(&mut self, request: Request, owner: &BrowserHost, page: &State) {
         let full = *page.size.lock().unwrap();
-        let docked = !self.window;
+        let docked = !request.window;
         let size = if docked {
-            let Some(rows) = split(full.height(), self.rows) else {
+            let Some(extent) = split(self.side.span(full), self.wanted()) else {
                 page.emit(WebEvent::Inspector(request.id, Event::Unavailable));
                 return;
             };
-            page.dock.place(request.id, full, rows);
+            page.dock.place(request.id, full, self.side, extent);
             owner.was_resized();
-            part(full, rows)
+            self.side.part(full, extent)
         } else {
             full
         };
@@ -453,6 +572,7 @@ impl Dock {
         state.tools = Some(Instance {
             id: request.id,
             ready: AtomicBool::new(false),
+            replacing: AtomicBool::new(false),
             docked,
         });
         if docked {
@@ -513,13 +633,13 @@ impl Dock {
         self.live = Some(live);
     }
 
-    /// Give the tools this many rows, or as near as the view allows.
+    /// Fit the requested dock width or height within the view.
     fn lay(&mut self, wanted: u32, owner: &BrowserHost, page: &State) {
         let Some(view) = self.live.as_mut().filter(|view| view.docked) else {
             return;
         };
         let full = *page.size.lock().unwrap();
-        let Some(rows) = split(full.height(), Some(wanted)) else {
+        let Some(extent) = split(self.side.span(full), Some(wanted)) else {
             // Too small for both. The page keeps what there is.
             view.docked = false;
             page.dock.clear();
@@ -528,8 +648,8 @@ impl Dock {
             self.close(owner, page);
             return;
         };
-        page.dock.place(view.tools().id, full, rows);
-        let size = part(full, rows);
+        page.dock.place(view.tools().id, full, self.side, extent);
+        let size = self.side.part(full, extent);
         let before = std::mem::replace(&mut *view.state.size.lock().unwrap(), size);
         owner.was_resized();
         if let Some(tools) = view.host() {
@@ -542,8 +662,8 @@ impl Dock {
 
     /// The view has a new size.
     pub fn resize(&mut self, owner: &BrowserHost, page: &State) {
-        let rows = page.dock.0.lock().unwrap().rows;
-        self.lay(rows, owner, page);
+        let extent = page.dock.0.lock().unwrap().extent;
+        self.lay(extent, owner, page);
     }
 
     fn leave(&mut self, page: &State) {
@@ -557,24 +677,24 @@ impl Dock {
 
     fn focus(
         &mut self,
-        below: bool,
+        over_tools: bool,
         id: u32,
         owner: &BrowserHost,
         tools: Option<&BrowserHost>,
         page: &State,
     ) {
-        if std::mem::replace(&mut self.pointer.focused, below) == below {
+        if std::mem::replace(&mut self.pointer.focused, over_tools) == over_tools {
             return;
         }
-        if below {
+        if over_tools {
             page.cancel_composition(owner);
         }
-        owner.set_focus(i32::from(!below));
+        owner.set_focus(i32::from(!over_tools));
         if let Some(tools) = tools {
-            tools.set_focus(i32::from(below));
+            tools.set_focus(i32::from(over_tools));
         }
         page.output
-            .event(WebEvent::Inspector(id, Event::Focused(below)));
+            .event(WebEvent::Inspector(id, Event::Focused(over_tools)));
     }
 
     /// Take what is meant for the docked tools or for the divider. The rest
@@ -593,28 +713,47 @@ impl Dock {
         else {
             return Some(command);
         };
-        let rows = page.dock.rows();
-        if rows == 0 {
+        let extent = page.dock.extent();
+        if extent == 0 {
             return Some(command);
         }
-        let height = page.size.lock().unwrap().height();
-        let top = f64::from(height.saturating_sub(rows));
+        let full = *page.size.lock().unwrap();
+        let boundary = f64::from(if self.side == Side::Left {
+            extent
+        } else {
+            self.side.span(full).saturating_sub(extent)
+        });
         let id = view.tools().id;
         let browser = view.bridge.as_ref().map(|bridge| bridge.browser.clone());
         let host = view.host().cloned();
         let tools = browser.as_ref().zip(host.as_ref());
         match command {
-            Control::Input(Input::Motion(_, y)) if self.pointer.dragging => {
-                let wanted = (f64::from(height) - y).round().clamp(0., 4096.) as u32;
-                self.rows = Some(wanted);
+            Control::Input(Input::Motion(x, y)) if self.pointer.dragging => {
+                let along = self.side.axis(x, y);
+                let wanted = if self.side == Side::Left {
+                    along
+                } else {
+                    f64::from(self.side.span(full)) - along
+                };
+                let wanted = wanted.round().clamp(0., 4096.) as u32;
+                if self.side == Side::Bottom {
+                    self.height = Some(wanted);
+                } else {
+                    self.width = Some(wanted);
+                }
                 self.lay(wanted, owner, page);
                 None
             }
             Control::Input(Input::Motion(x, y)) => {
-                let over = self.pointer.held.is_none() && (y - top).abs() <= 3.;
+                let along = self.side.axis(x, y);
+                let over = self.pointer.held.is_none() && (along - boundary).abs() <= 3.;
                 if std::mem::replace(&mut self.pointer.handle, over) != over {
                     page.output.event(WebEvent::Cursor(if over {
-                        mellow_surface::Pointer::Vertical
+                        if self.side == Side::Bottom {
+                            mellow_surface::Pointer::Vertical
+                        } else {
+                            mellow_surface::Pointer::Horizontal
+                        }
                     } else {
                         mellow_surface::Pointer::Default
                     }));
@@ -622,12 +761,16 @@ impl Dock {
                 if over {
                     return None;
                 }
-                let below = self.pointer.held.unwrap_or(y >= top);
-                if std::mem::replace(&mut self.pointer.below, below) != below {
-                    if below {
+                let over_tools = self.pointer.held.unwrap_or(if self.side == Side::Left {
+                    along < boundary
+                } else {
+                    along >= boundary
+                });
+                if std::mem::replace(&mut self.pointer.over_tools, over_tools) != over_tools {
+                    if over_tools {
                         let edge = MouseEvent {
-                            x: x.round() as i32,
-                            y: top as i32 - 1,
+                            x: -1,
+                            y: -1,
                             modifiers: 0,
                         };
                         owner.send_mouse_move_event(Some(&edge), 1);
@@ -635,16 +778,26 @@ impl Dock {
                         self.pointer.seat.web(Leave, browser, host);
                     }
                 }
-                if !below {
-                    return Some(command);
+                if !over_tools {
+                    let x = if self.side == Side::Left {
+                        x - boundary
+                    } else {
+                        x
+                    };
+                    return Some(Control::Input(Input::Motion(x, y)));
                 }
                 if let Some((_, host)) = tools {
-                    self.pointer.seat.apply(Input::Motion(x, y - top), host);
+                    let movement = match self.side {
+                        Side::Left => Input::Motion(x, y),
+                        Side::Right => Input::Motion(x - boundary, y),
+                        Side::Bottom => Input::Motion(x, y - boundary),
+                    };
+                    self.pointer.seat.apply(movement, host);
                 }
                 None
             }
             Control::Input(input @ (Input::Scroll(..) | Input::Wheel(..)))
-                if self.pointer.below =>
+                if self.pointer.over_tools =>
             {
                 if let (Some((_, host)), Input::Scroll(x, y) | Input::Wheel(x, y)) = (tools, input)
                 {
@@ -661,14 +814,14 @@ impl Dock {
                 None
             }
             Control::Web(action @ Click { down, .. }) => {
-                let below = self.pointer.held.unwrap_or(self.pointer.below);
+                let over_tools = self.pointer.held.unwrap_or(self.pointer.over_tools);
                 if down {
-                    self.pointer.held.get_or_insert(below);
-                    self.focus(below, id, owner, host.as_ref(), page);
+                    self.pointer.held.get_or_insert(over_tools);
+                    self.focus(over_tools, id, owner, host.as_ref(), page);
                 } else {
                     self.pointer.held = None;
                 }
-                if !below {
+                if !over_tools {
                     return Some(Control::Web(action));
                 }
                 if let Some((browser, host)) = tools {
@@ -704,6 +857,16 @@ impl Dock {
     pub fn command(&mut self, id: u32, action: Command, owner: &BrowserHost, page: &State) {
         match action {
             Command::Open { at } => {
+                let at = match at {
+                    Some((x, y)) if self.side == Side::Left => {
+                        let Some(x) = x.checked_sub(page.dock.extent()) else {
+                            page.emit(WebEvent::Inspector(id, Event::Unavailable));
+                            return;
+                        };
+                        Some((x, y))
+                    }
+                    point => point,
+                };
                 if self.frozen
                     || at.is_some_and(|(x, y)| {
                         let size = page.area();
@@ -713,7 +876,11 @@ impl Dock {
                     page.emit(WebEvent::Inspector(id, Event::Unavailable));
                     return;
                 }
-                let request = Request { id, at };
+                let request = Request {
+                    id,
+                    at,
+                    window: self.window,
+                };
                 if let Some(live) = &self.live
                     && !live.closing
                     && live.tools().id == id
@@ -803,17 +970,47 @@ mod tests {
         assert_eq!(split(2 * LEAST - 1, Some(LEAST)), None);
         let full = Viewport::new(900, 660).scaled(1.5);
         let dock = Joined::default();
-        assert_eq!(dock.above(full), full);
-        dock.place(3, full, 210);
-        assert_eq!(dock.rows(), 210);
-        assert_eq!(dock.above(full), Viewport::new(900, 450).scaled(1.5));
+        assert_eq!(dock.page_size(full), full);
+        dock.place(3, full, Side::Bottom, 210);
+        assert_eq!(dock.extent(), 210);
+        assert_eq!(dock.page_size(full), Viewport::new(900, 450).scaled(1.5));
         // A page in full screen has the whole view. The tools wait below it.
         dock.cover(true);
-        assert_eq!((dock.rows(), dock.above(full)), (0, full));
+        assert_eq!((dock.extent(), dock.page_size(full)), (0, full));
         dock.cover(false);
-        assert_eq!(dock.rows(), 210);
+        assert_eq!(dock.extent(), 210);
         dock.clear();
-        assert_eq!((dock.rows(), dock.above(full)), (0, full));
+        assert_eq!((dock.extent(), dock.page_size(full)), (0, full));
+    }
+
+    #[test]
+    fn side_docks_translate_the_page_and_the_divider_at_fractional_scale() {
+        let dock = Joined::default();
+        let full = Viewport::new(500, 300).scaled(1.5);
+        let frame = |width: u32, color: [u8; 4]| Pixels {
+            size: Viewport::new(width, 450),
+            pixels: color.repeat(width as usize * 450),
+        };
+        let (page, tools) = ([1, 2, 3, 255], [4, 5, 6, 255]);
+        for side in [Side::Left, Side::Right] {
+            dock.place(1, full, side, 200);
+            assert_eq!(dock.page_size(full), Viewport::new(300, 300).scaled(1.5));
+            assert!(dock.tools(1, frame(300, tools)).is_none());
+            let joined = dock.page(frame(450, page));
+            for row in joined.pixels.as_chunks::<4>().0.chunks_exact(750) {
+                if side == Side::Left {
+                    assert_eq!(
+                        [row[0], row[297], row[298], row[299], row[300], row[749]],
+                        [tools, tools, LINE, LINE, page, page]
+                    );
+                } else {
+                    assert_eq!(
+                        [row[0], row[449], row[450], row[451], row[452], row[749]],
+                        [page, page, LINE, LINE, tools, tools]
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -828,7 +1025,7 @@ mod tests {
         // Without tools a frame of the page is the frame.
         assert_eq!(dock.page(frame(400, page)).pixels.len(), 160 * 400 * 4);
         assert!(dock.tools(7, frame(200, tools)).is_none());
-        dock.place(7, full, 200);
+        dock.place(7, full, Side::Bottom, 200);
         let row = |frame: &Pixels, row: usize| -> [u8; 4] {
             frame.pixels[row * 160 * 4..][..4].try_into().unwrap()
         };
@@ -847,7 +1044,7 @@ mod tests {
             [page, LINE, tools, tools]
         );
         // A picture from before a resize is never stretched or cut.
-        dock.place(7, full, 150);
+        dock.place(7, full, Side::Bottom, 150);
         let joined = dock.page(frame(250, page));
         assert_eq!(
             [249, 250, 251, 399].map(|at| row(&joined, at)),

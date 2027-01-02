@@ -1458,7 +1458,7 @@ fn chromium_docked_tools() -> Result<()> {
     };
     tab.paint(|f| docked(396)(f) && names(f) > 40)?;
     // The second tab of the tools is their console.
-    tab.click_at(144., 410., Button::Left);
+    tab.click_at(173., 410., Button::Left);
     tab.wait(|ev| matches!(ev, E::Inspector(1, W::Focused(true))))?;
     tab.paint(|f| names(f) == 0)?;
     // The keyboard belongs to the tools now, and the clipboard to neither.
@@ -1514,7 +1514,8 @@ fn chromium_docked_tools() -> Result<()> {
     tab.wait(|ev| matches!(ev, E::Inspector(1, W::Focused(false))))?;
     tab.type_key(b'S' as u16, 0, "s");
     tab.title("Page s")?;
-    assert!(tab.host.inspect(1, I::Close));
+    // Close with the frontend’s own toolbar button.
+    tab.click_at(881., 463., Button::Left);
     tab.wait(closed(1))?;
     tab.painted(base)?;
     // They come back at the height they were dragged to.

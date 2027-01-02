@@ -205,7 +205,7 @@ impl State {
         let size = *self.size.lock().unwrap();
         match self.tools {
             Some(_) => size,
-            None => self.dock.above(size),
+            None => self.dock.page_size(size),
         }
     }
 
@@ -260,7 +260,7 @@ impl State {
         // Docked tools are joined to the page the same way.
         let export = kind == PaintElementType::VIEW
             && !self.popup.lock().unwrap().visible()
-            && self.dock.rows() == 0;
+            && self.dock.extent() == 0;
         let extent = export.then(|| Viewport::new(size.width as u32, size.height as u32));
         #[cfg(target_os = "linux")]
         let frame = graphics::capture(info, extent);
