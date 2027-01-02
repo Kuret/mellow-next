@@ -488,3 +488,34 @@ fn a_crash_next_to_the_blank_window_ends_no_other_tab() -> Result<()> {
     }
     helper.quit()
 }
+
+/// Count actual frames while the host sends a steady stream of wheel events.
+#[test]
+#[ignore = "requires a Ladybird runtime"]
+fn measure_scroll() -> Result<()> {
+    let url = site()?;
+    let mut helper = Helper::start()?;
+    helper.open(1, url("still", "/"))?;
+    helper.title(1, "Still", LONG)?.context("still")?;
+    helper.watch(1, Duration::from_secs(2))?;
+    helper.control(1, Control::Input(Input::Motion(300., 200.)))?;
+    helper.frames.clear();
+    let before = helper.worked();
+    let start = Instant::now();
+    for tick in 1..=240 {
+        let dy = if (tick / 60) % 2 == 0 { 14. } else { -14. };
+        helper.control(1, Control::Input(Input::Scroll(0., dy)))?;
+        let until = start + Duration::from_millis(tick * 16);
+        while helper
+            .next(until.saturating_duration_since(Instant::now()))?
+            .is_some()
+        {}
+    }
+    let frames = helper.frames.get(&view(1)).copied().unwrap_or_default();
+    println!(
+        "scrolling for {:?}: {} ms CPU, {frames} frames",
+        start.elapsed(),
+        helper.worked() - before
+    );
+    helper.quit()
+}
