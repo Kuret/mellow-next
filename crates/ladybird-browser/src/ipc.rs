@@ -164,6 +164,16 @@ fn program() -> Result<PathBuf> {
         .join(format!("ladybird{}", env::consts::EXE_SUFFIX)))
 }
 
+/// Whether frames come the way they do on Windows: painted on the CPU and in
+/// strips. A debug build can ask for that elsewhere, to measure it.
+pub fn windows_frames() -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(windows)
+        || *ASKED.get_or_init(|| {
+            cfg!(debug_assertions) && env::var_os("MELLOW_LADYBIRD_WINDOWS_FRAMES").is_some()
+        })
+}
+
 /// Nobody sees Ladybird's own interface. Its built-in pages follow along.
 pub fn appearance(scheme: ColorScheme) -> Value {
     json!({"interfaceTheme":scheme.name(),"websiteColorScheme":scheme.name()})
@@ -276,18 +286,19 @@ impl Channel {
             .env_remove(mellow_surface::RULES_DIR)
             .env_remove(mellow_surface::LIBRARY)
             .env_remove("MELLOW_LADYBIRD_RUNTIME")
+            .env_remove("MELLOW_LADYBIRD_WINDOWS_FRAMES")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         #[cfg(all(feature = "fixture-log", debug_assertions))]
         command.stderr(Stdio::inherit());
+        if windows_frames() {
+            command.arg("--force-cpu-painting");
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            command
-                .arg("--force-cpu-painting")
-                .env("TEMP", ".")
-                .creation_flags(0x0800_0000);
+            command.env("TEMP", ".").creation_flags(0x0800_0000);
         }
         #[cfg(target_os = "linux")]
         {

@@ -55,7 +55,10 @@ pub fn capture(window: &mut Window<'_>, css: Size, view: Size) -> Result<Capture
     // Ladybird paints the page again for every piece of it. Windows LibIPC has
     // an inline limit of 1 MiB, so there even an incompressible RGBA strip in
     // base64 has to stay below that. Unix sends large replies as files.
-    let most = if cfg!(unix) { u32::MAX } else { 185_000 };
+    let most = match cfg!(unix) && !crate::ipc::windows_frames() {
+        true => u32::MAX,
+        false => 185_000,
+    };
     let rows = (most / width).min(height);
     let mut pieces = Vec::new();
     for y in (0..height).step_by(rows as usize) {
