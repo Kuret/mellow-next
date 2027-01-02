@@ -222,6 +222,13 @@ fn serve(browser: &mut Browser, profile: bool, commands: mpsc::Receiver<Turn>) -
                 frozen.push(*id);
                 continue;
             }
+            if let Err(error) = view.point(browser)
+                && !error.is::<Rejected>()
+            {
+                ensure!(profile && error.is::<Frozen>(), error);
+                frozen.push(*id);
+                continue;
+            }
             if let Err(error) = view.watch(browser)
                 && !error.is::<Rejected>()
             {

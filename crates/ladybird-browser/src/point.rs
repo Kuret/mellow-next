@@ -11,8 +11,16 @@ pub struct Hit {
 }
 
 impl Hit {
-    pub fn read(window: &mut Window<'_>, (x, y): (i32, i32)) -> Result<Self> {
-        let reply = window.evaluate(&format!("{}({x},{y})", include_str!("point.js")));
+    pub fn read(window: &mut Window<'_>, at: (i32, i32)) -> Result<Self> {
+        Self::parse(window.evaluate(&Self::question(at)))
+    }
+
+    /// The script that says what is at a point.
+    pub fn question((x, y): (i32, i32)) -> String {
+        format!("{}({x},{y})", include_str!("point.js"))
+    }
+
+    pub fn parse(reply: Result<Value>) -> Result<Self> {
         let value = match reply {
             Ok(raw) => raw
                 .as_str()

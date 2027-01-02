@@ -1,6 +1,6 @@
 //! Translate Mellow input to the standard WebDriver action sources. Do not
 //! inject page scripts, use the system keyboard or read the clipboard.
-use crate::browser::Window;
+use crate::browser::{Frozen, Window};
 use anyhow::{Result, ensure};
 use mellow_surface::{Button, Edit, Size, WebAction};
 use serde_json::{Value, json};
@@ -21,6 +21,10 @@ pub struct Input {
     /// Ladybird answers a wheel when its animation is over, a fifth of a
     /// second later. Keep painting until then, and add up what comes in.
     rolling: Option<(u64, Instant)>,
+    /// A regular tab doesn't wait for its pointer to arrive. A page that is
+    /// busy would hold up every other tab meanwhile.
+    pub glides: bool,
+    moving: Option<(u64, Instant)>,
     later: Vec<Later>,
     buttons: u8,
     keys: BTreeMap<u16, char>,
@@ -32,11 +36,12 @@ fn actions(driver: &mut Window<'_>, source: Value) -> Result<()> {
     Ok(())
 }
 
+fn mouse(action: Value) -> Value {
+    json!({"type":"pointer","id":"mouse","parameters":{"pointerType":"mouse"},"actions":[action]})
+}
+
 pub fn pointer(driver: &mut Window<'_>, action: Value) -> Result<()> {
-    actions(
-        driver,
-        json!({"type":"pointer","id":"mouse","parameters":{"pointerType":"mouse"},"actions":[action]}),
-    )
+    actions(driver, mouse(action))
 }
 
 fn keyboard(driver: &mut Window<'_>, keys: Vec<Value>) -> Result<()> {
@@ -77,6 +82,11 @@ impl Input {
         (self.x, self.y)
     }
 
+    /// How long the page has had a pointer move without answering it.
+    pub fn unanswered(&self) -> Option<std::time::Duration> {
+        self.moving.map(|(_, since)| since.elapsed())
+    }
+
     pub fn cut(&mut self, driver: &mut Window<'_>) -> Result<()> {
         self.calm(driver)?;
         let mut keys = Vec::new();
@@ -110,7 +120,7 @@ impl Input {
     }
 
     /// Where the pointer is once everything is through.
-    fn heading(&self) -> (i32, i32) {
+    pub fn heading(&self) -> (i32, i32) {
         let moved = self.later.iter().rev().find_map(|later| match later {
             Later::Move(x, y) => Some((*x, *y)),
             Later::Roll(..) => None,
@@ -120,21 +130,28 @@ impl Input {
 
     /// Go on with what waited, unless the wheel still turns.
     pub fn advance(&mut self, driver: &mut Window<'_>) -> Result<()> {
-        if let Some((sequence, since)) = self.rolling {
-            if driver.browser.running(sequence) {
-                ensure!(since.elapsed() < crate::ipc::TIMEOUT, "browser reply");
-                return Ok(());
+        for sent in [&mut self.rolling, &mut self.moving] {
+            if let Some((sequence, since)) = *sent {
+                if driver.browser.running(sequence) {
+                    ensure!(since.elapsed() < crate::ipc::TIMEOUT, Frozen);
+                    return Ok(());
+                }
+                *sent = None;
             }
-            self.rolling = None;
         }
-        while !self.later.is_empty() && self.rolling.is_none() {
+        while !self.later.is_empty() && self.rolling.is_none() && self.moving.is_none() {
             match self.later.remove(0) {
                 Later::Move(x, y) => {
                     (self.x, self.y) = (x, y);
-                    pointer(
-                        driver,
-                        json!({"type":"pointerMove","origin":"viewport","duration":0,"x":x,"y":y}),
-                    )?;
+                    let action =
+                        json!({"type":"pointerMove","origin":"viewport","duration":0,"x":x,"y":y});
+                    if self.glides {
+                        let sequence = driver
+                            .begin("input.performActions", json!({"actions":[mouse(action)]}))?;
+                        self.moving = Some((sequence, Instant::now()));
+                    } else {
+                        pointer(driver, action)?;
+                    }
                 }
                 Later::Roll(dx, dy) => {
                     let (x, y) = self.wheel_step(dx, dy);
@@ -157,7 +174,7 @@ impl Input {
     pub fn calm(&mut self, driver: &mut Window<'_>) -> Result<()> {
         loop {
             self.advance(driver)?;
-            let Some((sequence, _)) = self.rolling.take() else {
+            let Some((sequence, _)) = self.rolling.take().or_else(|| self.moving.take()) else {
                 return Ok(());
             };
             driver.browser.finish(sequence)?;

@@ -103,6 +103,9 @@ pub fn gone(id: ViewId) -> Result<()> {
 
 const STUCK: Duration = Duration::from_millis(1500);
 const WAITING: usize = 512;
+/// A page that is busy for this long gets nothing more to wait for. What
+/// comes for it waits here instead, and every other tab goes on.
+const BEHIND: Duration = Duration::from_millis(400);
 /// How long a picture waits for documents inside the page to finish loading.
 /// Of 100 loads of a page that embeds 40 documents in a second, 21 ended in
 /// Ladybird's assertion without a wait, 10 with 600 ms and 2 with 5 s.
@@ -147,10 +150,16 @@ pub struct View {
     last: Option<Vec<u8>>,
     /// A frame that the page is still working on.
     capture: Option<pixels::Capture>,
+    /// How long a frame usually takes.
+    usual: Duration,
     /// How many frames in a row showed nothing new.
     same: u32,
     /// Since when a frame waits for documents inside the page.
     held: Option<Instant>,
+    /// A question about what is under the pointer, and the page it is for.
+    pointing: Option<(u64, u64)>,
+    /// The pointer moved since that question.
+    moved: bool,
     /// What came for the page while it didn't answer.
     waiting: VecDeque<Control>,
     pub next: Instant,
@@ -194,13 +203,17 @@ impl View {
             sign_in: forms::SignIn::default(),
             last: None,
             capture: None,
+            usual: Duration::ZERO,
             same: 0,
             held: None,
+            pointing: None,
+            moved: false,
             waiting: VecDeque::new(),
             next: Instant::now(),
             check_dialog: Instant::now(),
             active: Instant::now() + Duration::from_secs(2),
         };
+        view.input.glides = view.glides();
         view.event(E::Version("2026.53.0".into()))?;
         // The shell sends a sign-in command only to a view that said this
         // first. A stock runtime and a linked pane stay silent.
@@ -368,6 +381,20 @@ impl View {
         self.capture.as_ref().is_some_and(|c| c.age() > STUCK)
     }
 
+    /// The page has had something for a while and didn't answer. Input
+    /// for it waits, so that it can't hold up another tab.
+    fn behind(&self) -> bool {
+        let limit = BEHIND.max(self.usual * 3);
+        self.capture.as_ref().is_some_and(|c| c.age() > limit)
+            || self.input.unanswered().is_some_and(|age| age > limit)
+    }
+
+    /// A regular tab. A pane of a linked comparison needs every answer in
+    /// order before the next pane gets its step.
+    fn glides(&self) -> bool {
+        self.id.is_some() && !self.linked
+    }
+
     pub fn leave(&mut self, browser: &mut Browser) {
         if let Some(capture) = self.capture.take() {
             capture.forget(browser);
@@ -383,6 +410,51 @@ impl View {
             self.next = self.next.min(now + rest(false, 0));
         }
         self.next <= now || self.ready(browser)
+    }
+
+    /// Take the answer about what is under the pointer, and ask again if
+    /// the pointer moved meanwhile. At most one question is with the page.
+    pub fn point(&mut self, browser: &mut Browser) -> Result<()> {
+        if let Some((question, stamp)) = self.pointing
+            && browser.arrived(question)
+        {
+            self.pointing = None;
+            let answer = browser.result(question).context("pointer")?;
+            let hit = point::Hit::parse(answer.and_then(crate::browser::evaluated))?;
+            if stamp == self.state.stamp && !self.frozen {
+                if hit.link != self.hover {
+                    self.hover = hit.link;
+                    self.event(E::Hover(self.hover.clone()))?;
+                }
+                if hit.cursor != self.cursor {
+                    self.cursor = hit.cursor;
+                    self.event(E::Cursor(self.cursor))?;
+                }
+            }
+        }
+        if self.moved && self.pointing.is_none() {
+            self.moved = false;
+            let question = point::Hit::question(self.input.heading());
+            let question = browser.window(&self.context).keep_evaluation(&question)?;
+            self.pointing = Some((question, self.state.stamp));
+        }
+        Ok(())
+    }
+
+    /// Nothing is under a pointer that left.
+    fn unpoint(&mut self, browser: &mut Browser) {
+        self.moved = false;
+        if let Some((question, _)) = self.pointing.take() {
+            browser.forget(question);
+        }
+    }
+
+    /// Go on with what came while the page didn't answer.
+    fn resume(&mut self, browser: &mut Browser) -> Result<()> {
+        for control in std::mem::take(&mut self.waiting) {
+            self.control(browser, control)?;
+        }
+        Ok(())
     }
 
     pub fn paint(&mut self, browser: &mut Browser) -> Result<()> {
@@ -406,18 +478,23 @@ impl View {
                 }
                 return Ok(());
             }
+            let took = capture.age();
+            self.usual = match self.usual.is_zero() {
+                true => took,
+                false => (self.usual * 3 + took) / 4,
+            };
             let frame = capture.finish(browser);
             self.show(browser, frame)?;
-            while let Some(control) = self.waiting.pop_front() {
-                self.control(browser, control)?;
-            }
-            return Ok(());
+            return self.resume(browser);
         }
         self.next = now + rest(now < self.active, self.same);
+        self.input.advance(&mut browser.window(&self.context))?;
+        if !self.waiting.is_empty() && !self.behind() {
+            self.resume(browser)?;
+        }
         if self.frozen {
             return Ok(());
         }
-        self.input.advance(&mut browser.window(&self.context))?;
         // Headless Ladybird otherwise waits indefinitely for an invisible
         // JavaScript dialog. This does not touch the site's HTML overlays.
         if now >= self.check_dialog {
@@ -521,9 +598,18 @@ impl View {
             Control::Freeze(true) => self.sign_in.interrupt(),
             _ => {}
         }
-        if self.stuck() {
+        if self.stuck() || self.behind() || !self.waiting.is_empty() {
+            // Only the place where the pointer ends up counts.
+            let motion = |c: Option<&Control>| matches!(c, Some(Control::Input(Input::Motion(..))));
+            if motion(Some(&ctl)) && motion(self.waiting.back()) {
+                self.waiting.pop_back();
+            }
             if self.waiting.len() < WAITING {
                 self.waiting.push_back(ctl);
+            }
+            // The next picture shows that the page answers again.
+            if self.capture.is_none() {
+                self.next = Instant::now();
             }
             return Ok(());
         }
@@ -534,8 +620,19 @@ impl View {
             self.active = Instant::now() + Duration::from_millis(850);
             self.same = 0;
         }
+        if matches!(
+            ctl,
+            Control::Web(W::Leave | W::Focus(false)) | Control::Freeze(true)
+        ) {
+            self.unpoint(browser);
+        }
         let mut window = browser.window(&self.context);
         if self.id.is_some() {
+            // The pointer has to be there before a button asks what is
+            // under it.
+            if matches!(ctl, Control::Web(W::Click { .. })) {
+                self.input.calm(&mut window)?;
+            }
             match &ctl {
                 Control::Web(W::Click {
                     button,
@@ -574,7 +671,10 @@ impl View {
             Control::Input(Input::Motion(x, y)) => {
                 self.input
                     .motion(&mut window, self.css, x * scale_x, y * scale_y)?;
-                if self.id.is_some() {
+                if self.glides() {
+                    self.moved = true;
+                    self.point(browser)?;
+                } else if self.id.is_some() {
                     let hit = point::Hit::read(&mut window, self.input.position())?;
                     if hit.link != self.hover {
                         self.hover = hit.link;
@@ -771,6 +871,7 @@ impl View {
     pub fn interrupted(&mut self, browser: &mut Browser) -> Result<()> {
         let mut window = browser.window(&self.context);
         self.input = input::Input::default();
+        self.input.glides = self.glides();
         window.release().context("release keys")?;
         self.event(E::InputInterrupted)
     }

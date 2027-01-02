@@ -1197,17 +1197,30 @@ impl Window<'_> {
     }
 
     pub fn evaluate(&mut self, source: &str) -> Result<Value> {
-        let result = self.browser.command(
-            "script.evaluate",
-            json!({
-                "target":{"context":self.id},"expression":source,"awaitPromise":false
-            }),
-        )?;
-        if result["type"] != "success" {
-            return Err(Rejected.into());
-        }
-        Ok(result["result"]["value"].clone())
+        let result = self
+            .browser
+            .command("script.evaluate", self.evaluation(source))?;
+        evaluated(result)
     }
+
+    fn evaluation(&self, source: &str) -> Value {
+        json!({"target":{"context":self.id},"expression":source,"awaitPromise":false})
+    }
+
+    /// Like [`Window::evaluate`], for a [`Browser::result`] that is taken
+    /// through [`evaluated`] later. A busy page holds up nothing else.
+    pub fn keep_evaluation(&mut self, source: &str) -> Result<u64> {
+        let params = self.evaluation(source);
+        self.keep("script.evaluate", params)
+    }
+}
+
+/// What a script returned, if the page ran it.
+pub fn evaluated(result: Value) -> Result<Value> {
+    if result["type"] != "success" {
+        return Err(Rejected.into());
+    }
+    Ok(result["result"]["value"].clone())
 }
 
 #[cfg(test)]
