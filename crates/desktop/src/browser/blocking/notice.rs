@@ -126,7 +126,7 @@ impl Browser {
             self.tell("Couldn’t save your answer. This note will appear again.");
         }
         self.open_lists();
-        self.restore_local(cx);
+        self.restore_window(cx);
         self.focus.focus(w, cx);
         cx.notify();
     }

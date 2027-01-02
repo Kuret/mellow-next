@@ -147,14 +147,16 @@ impl Browser {
                     .truncate()
                     .child(title),
             )
-            .child(
-                div()
-                    .max_w(px(390.))
-                    .px(px(20.))
-                    .text_center()
-                    .line_height(px(20.))
-                    .child(label.to_owned()),
-            )
+            .when(!label.is_empty(), |pane| {
+                pane.child(
+                    div()
+                        .max_w(px(390.))
+                        .px(px(20.))
+                        .text_center()
+                        .line_height(px(20.))
+                        .child(label.to_owned()),
+                )
+            })
             .child(
                 hbox()
                     .id("start")
@@ -317,7 +319,7 @@ impl Browser {
                 if previous.is_some() {
                     "Sync found two different addresses for this tab."
                 } else {
-                    "This page hasn’t loaded on this device yet."
+                    ""
                 },
                 "arrow-up-right",
                 "Open page",

@@ -915,9 +915,8 @@ def check_site_data(engine, key, title, pixel, restart, home):
             back()
             before = visits.copy()
             restart()
-            assert visits == before
-            key("ctrl+1")
             shown(green)
+            assert visits == before + Counter({"/field-check": 1}), visits
             new("> orchard")
             orchard()
             key("ctrl+2")

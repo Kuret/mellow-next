@@ -1073,7 +1073,6 @@ def exercise(root, mixed):
         right.focus()
         key("q")
         clients[1].wait(timeout=8)
-        history = requests.copy()
         # Seed Sway's virtual keyboard again for the new Wayland connection.
         # With no physical inputs GPUI otherwise sees a seat with no keymap.
         start("keyboard-restored", "wtype", "-k", "Escape", "-s", "3600000")
@@ -1089,15 +1088,9 @@ def exercise(root, mixed):
             )
         )
         wait("restored favicon", right.has_site_icon)
-        time.sleep(0.25)
-        assert requests == history, (requests, history)
-        right.focus()
-        key("1")
         right.pixel(BLUE)
         assert visits["/lake"] == 3, visits
-        print(
-            "A restart restores the local icon without requesting the site or its icon."
-        )
+        print("A restart opens the selected tab once and shows its site icon.")
         print(
             "A remote open leaves the other window on its start page until selection."
         )
@@ -4518,6 +4511,11 @@ def exercise_cleanup(root, mixed):
         (live,) = leases() - {old}
         owner = live.with_suffix("")
         assert owner.is_dir()
+        # Restore the read-only page. Reopening /stay would sign in again
+        # and mask a failure to discard the crashed profile.
+        left.focus()
+        key("t", value=base + "/article")
+        left.pixel(GREEN)
         # A forced shell exit skips every Rust destructor. Keep the second
         # browser open in the same temp directory throughout recovery.
         binary = helper_binary(mixed)
@@ -4539,17 +4537,16 @@ def exercise_cleanup(root, mixed):
         back = launch(1, "peer-restored")
         left = Window(back)
         wait("closed helper cleanup", lambda: not old.exists() and not stale.exists())
-        assert leases() == {live} and owner.is_dir()
-        assert visits == before
+        left.pixel(PLUM)
+        assert len(leases()) == 2 and live in leases() and owner.is_dir()
+        assert visits == before + Counter({"/article": 1}), visits
         right.focus()
-        key("t", value=base + "/article")
+        key("2")
         right.pixel(GREEN)
         print(
             "Relaunch cleared only the crashed browser's profile. The peer stayed signed in."
         )
         left.focus()
-        key("2")
-        left.pixel(PLUM)
         # Leave one profile parked in the first browser and a dedicated
         # Preview helper open in the second. Both need an orderly teardown.
         key("t", value="> new isolated")
@@ -6270,13 +6267,10 @@ def exercise_storage(root, mixed):
         first = launch(1, "restored")
         left = Window(first)
         left.focus()
-        time.sleep(0.35)
-        assert visits == before
-        key("1")
         left.pixel(PLUM)
         assert visits == before + Counter({"/article?state": 1})
         print(
-            "A restart restores the tab list without loading pages or retaining a test sign-in."
+            "A restart opens only the selected tab and does not keep the test sign-in."
         )
         for window in (right, left):
             window.focus()
@@ -6438,9 +6432,8 @@ def exercise_device_sites(root, mixed, *, webkit=False, ladybird=False):
         assert len(site_owners(home)) == 2
         before = visits.copy()
         second, window = open_browser("peer-restored")
-        assert visits == before
-        key("1")
         window.pixel(GREEN)
+        assert visits == before + Counter({"/field-check": 1}), visits
         open_separate(window)
         assert requests["cookie"] == 6
         assert marker_counts(requests) == [3, 3]
@@ -6706,13 +6699,10 @@ def exercise_persistent(root, mixed):
         first = launch(1, "restored")
         left = Window(first)
         left.focus()
-        time.sleep(0.5)
-        assert visits == before
-        key("2")
         left.pixel(GREEN)
         assert visits == before + Counter({"/article": 1})
         print(
-            "No restored page fetched until selection. The correct account survived a full quit."
+            "The selected tab reopened with its saved sign-in after a full quit."
         )
 
         key("t", value="> protected space 1")
@@ -6768,10 +6758,9 @@ def exercise_persistent(root, mixed):
             )
             left = Window(first)
             left.focus()
-            time.sleep(0.45)
-            assert old.exists() and markers() == {initial} and visits == before
-            key("2")
             left.pixel(GREEN)
+            assert old.exists() and markers() == {initial}
+            assert visits == before + Counter({"/article": 1}), visits
             key("t", value="> orchard")
             left.title("Orchard · Isolated Space · Mellow Next")
             wait("expired isolated site data", lambda: not old.exists())
@@ -8802,8 +8791,6 @@ def exercise_engine_inheritance(root, _mixed):
         left = Window(launch(1, "peer-restored"))
         time.sleep(0.35)
         left.focus()
-        settled(2, 9)
-        key("1")
         wait("restored tab", lambda: left.get()["name"] in (lake, west))
         if left.get()["name"] == west:
             panes(left, BLUE, BLUE)

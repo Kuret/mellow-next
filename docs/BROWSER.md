@@ -140,6 +140,8 @@ Turn off **Remember visits** to stop recording new visits on this device. Existi
 
 **Clear history** removes synced visits on this device immediately and on other linked devices when they sync. It also clears earlier visits, recently closed tabs, offline addresses and saved site icons on this device. On desktop it also clears the download list. Clear older, device-only visits on each device that holds them. Inside an isolated or protected Space, clearing affects only that Space on this device. Open tabs, sign-ins and downloaded files stay in place. Encrypted records can remain in the relay log and backups.
 
+When you restart Mellow Next on desktop, it loads the tab you were viewing on this device. If that tab is in a split, all visible panes load together. Background tabs wait until you select them.
+
 ## When two devices change the same tab
 
 A new tab from another device appears in the sidebar. Select it to load the page. If you’re already viewing that tab, it follows the new address automatically, even in a split. A background tab waits until you select it. A redirect during that automatic load stays on this device and does not change the shared address.

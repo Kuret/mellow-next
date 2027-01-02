@@ -253,8 +253,6 @@ impl Browser {
         })
         .detach();
         let time = jiff::Zoned::now();
-        // Restoring a window records the selection but never fetches a synced
-        // destination. A local gesture connects the browser to the tab.
         let active = prefs.selected_tab.clone();
         let mut this = Self {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -345,9 +343,11 @@ impl Browser {
         this.tab_list.reveal(&this.active);
         this.layout = this.core.layout(this.active.clone());
         this.start_lists(data);
-        this.restore_local(cx);
         if zen.is_some() {
+            this.restore_local(cx);
             this.review_zen(zen, cx);
+        } else {
+            this.restore_window(cx);
         }
         this
     }
@@ -613,12 +613,27 @@ impl Browser {
         }
     }
 
-    fn restore_local(&mut self, cx: &mut Cx) {
-        self.refresh_moves();
-        if self.sidebar.locked || self.blocker.migration.is_some() {
+    fn restore_window(&mut self, cx: &mut Cx) {
+        if !self.restore_local(cx) {
             return;
         }
-        self.prepare_storage(Some(cx));
+        // A link from another app opens in Preview instead. Only the local
+        // window selection can start pages here, never a sidebar update.
+        self.receive_link(cx);
+        if self.preview.is_none()
+            && self.active == self.prefs.selected_tab
+            && self.row(&self.active).is_some_and(|row| !row.folder)
+        {
+            self.open_visible_panes();
+        }
+    }
+
+    fn restore_local(&mut self, cx: &mut Cx) -> bool {
+        self.refresh_moves();
+        if self.sidebar.locked || self.blocker.migration.is_some() {
+            return false;
+        }
+        let ready = self.prepare_storage(Some(cx));
         let core = self.core.clone();
         let generation = self.icon_generation;
         cx.spawn(async move |entity, cx| {
@@ -644,6 +659,7 @@ impl Browser {
             });
         })
         .detach();
+        ready
     }
 
     fn drop_all(&mut self, cx: &mut Cx) {
@@ -986,6 +1002,16 @@ impl Browser {
             self.pages.insert(id, page);
         }
     }
+    fn open_visible_panes(&mut self) {
+        for (id, bounds) in self.rectangles() {
+            if let Some(page) = self.pages.get_mut(&id) {
+                page.document.viewed_in(&self.core, &self.sidebar.space_id);
+                continue;
+            }
+            self.load_pane(id, bounds, false);
+        }
+    }
+
     fn select(&mut self, id: String, cx: &mut Cx) {
         self.selection.clear();
         if !self.recovered_here(&id) && self.row(&id).is_none_or(|r| r.folder || r.url.is_empty()) {
@@ -1001,13 +1027,7 @@ impl Browser {
         self.tab_list.reveal(&id);
         self.active = id;
         self.layout = self.core.layout(self.active.clone());
-        for (id, bounds) in self.rectangles() {
-            if let Some(page) = self.pages.get_mut(&id) {
-                page.document.viewed_in(&self.core, &self.sidebar.space_id);
-                continue;
-            }
-            self.load_pane(id, bounds, false);
-        }
+        self.open_visible_panes();
         if let Some(page) = self.page_mut() {
             page.touched = Instant::now();
         }
