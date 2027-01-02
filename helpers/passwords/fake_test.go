@@ -14,8 +14,8 @@ import (
 
 type scripted struct {
 	fixture
-	vaultChecks, lists, reads, codes int
-	partial, removed, race           bool
+	vaultChecks, lists, reads int
+	partial, removed          bool
 }
 
 func (b *scripted) vaults(ctx context.Context) ([]vaultInfo, fault) {
@@ -39,13 +39,6 @@ func (b *scripted) list(ctx context.Context, id string) ([]overview, fault) {
 func (b *scripted) read(ctx context.Context, r reference) (login, fault) {
 	b.reads++
 	return b.fixture.read(ctx, r)
-}
-func (b *scripted) otp(ctx context.Context, r reference, f field) (string, fault) {
-	b.codes++
-	if b.race {
-		b.items[0].version++
-	}
-	return b.fixture.otp(ctx, r, f)
 }
 
 func loadCatalog(t testing.TB, c *catalog, b *scripted) bool {
@@ -114,23 +107,47 @@ func TestReadRejectsChangedLogin(t *testing.T) {
 	}
 }
 
-func TestCodesAreBoundToOneVersion(t *testing.T) {
+func TestCodeDoesNotNeedSecretReference(t *testing.T) {
 	c, b, g := setup(t)
-	if v, f := c.get(t.Context(), b, g); f != "" || len(v) != 2 || b.reads != 1 || b.codes != 0 {
+	g.Roles = []string{"otp"}
+	b.items[0].fields[2].id = "TOTP_onetimepassword"
+	b.items[0].fields[2].section = "Extra Details"
+	if values, f := c.get(t.Context(), b, g); f != "" || len(values) != 1 || values[0] != "123456" || b.reads != 1 {
+		t.Fatal("sectioned code")
+	}
+}
+
+func TestCodeComesFromCurrentLogin(t *testing.T) {
+	c, b, g := setup(t)
+	if values, f := c.get(t.Context(), b, g); f != "" || len(values) != 2 || b.reads != 1 {
 		t.Fatal("unrequested code")
 	}
 	g.Roles = []string{"otp"}
-	if v, f := c.get(t.Context(), b, g); f != "" || len(v) != 1 || v[0] != "123456" || b.reads != 3 || b.codes != 1 {
-		t.Fatal("code or version check")
+	b.items[0].fields[2].code = "00001234"
+	if values, f := c.get(t.Context(), b, g); f != "" || len(values) != 1 || values[0] != "00001234" {
+		t.Fatal("current code")
 	}
-	b.race = true
-	if v, f := c.get(t.Context(), b, g); f != stale || v != nil || c.lookup(g.Item) != nil {
-		t.Fatal("released stale code")
+	b.items[0].updated = b.items[0].updated.Add(time.Second)
+	if values, f := c.get(t.Context(), b, g); f != stale || values != nil || c.lookup(g.Item) != nil {
+		t.Fatal("stale code")
 	}
-	c, b, g = setup(t)
+}
+
+func TestRejectUnavailableCodes(t *testing.T) {
+	for _, code := range []string{"", "12345", "123456789", "123 456", "abcdef"} {
+		c, b, g := setup(t)
+		g.Roles = []string{"username", "otp"}
+		b.items[0].fields[2].value = "654321" // A numeric seed must never be used as a fallback.
+		b.items[0].fields[2].code = code
+		if values, f := c.get(t.Context(), b, g); f != unavailable || values != nil {
+			t.Fatal("invalid code")
+		}
+	}
+
+	c, b, g := setup(t)
 	g.Roles = []string{"otp"}
-	b.items[0].fields = append(b.items[0].fields, field{"other", "", "Totp", "another-seed"})
-	if v, f := c.get(t.Context(), b, g); f != unavailable || v != nil || b.codes != 0 {
+	b.items[0].fields = append([]field{{kind: "Totp"}}, b.items[0].fields...)
+	if values, f := c.get(t.Context(), b, g); f != unavailable || values != nil {
 		t.Fatal("ambiguous code")
 	}
 }

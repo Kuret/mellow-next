@@ -31,7 +31,6 @@ type backend interface {
 	list(context.Context, string) ([]overview, fault)
 	names(context.Context, []reference) ([]*string, fault)
 	read(context.Context, reference) (login, fault)
-	otp(context.Context, reference, field) (string, fault)
 	create(context.Context, saveRequest, []byte) (string, fault)
 }
 

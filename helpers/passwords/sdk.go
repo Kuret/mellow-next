@@ -117,22 +117,18 @@ func (d *desktop) read(ctx context.Context, r reference) (login, fault) {
 		if f.SectionID != nil {
 			section = *f.SectionID
 		}
-		v := f.Value
-		if f.FieldType == op.ItemFieldTypeTOTP {
-			v = ""
+		result := field{id: f.ID, section: section, kind: string(f.FieldType)}
+		if f.FieldType != op.ItemFieldTypeTOTP {
+			result.value = f.Value
+		} else if f.Details != nil {
+			// Value contains the seed. Only use the code computed for this item version.
+			if otp := f.Details.OTP(); otp != nil && otp.ErrorMessage == nil && otp.Code != nil {
+				result.code = *otp.Code
+			}
 		}
-		l.fields = append(l.fields, field{f.ID, section, string(f.FieldType), v})
+		l.fields = append(l.fields, result)
 	}
 	return l, ""
-}
-
-func (d *desktop) otp(ctx context.Context, r reference, f field) (string, fault) {
-	p := path(r)
-	if f.section != "" {
-		p += f.section + "/"
-	}
-	code, err := d.client.Secrets().Resolve(ctx, p+f.id+"?attribute=otp")
-	return code, classify(err)
 }
 
 func (d *desktop) create(ctx context.Context, s saveRequest, password []byte) (string, fault) {

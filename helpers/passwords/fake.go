@@ -25,7 +25,11 @@ func (f *fixture) connect(_ context.Context, selector, _ string) fault {
 	f.items = []login{{
 		overview: overview{"vault", "login", "Fixture", time.Unix(1, 0), []website{{"https://login.example.test", anywhere}}, true},
 		version:  1,
-		fields:   []field{{"username", "", "Text", "fixture-user"}, {"password", "", "Concealed", "fixture-password"}, {"code", "extra", "Totp", "fixture-seed"}},
+		fields: []field{
+			{id: "username", kind: "Text", value: "fixture-user"},
+			{id: "password", kind: "Concealed", value: "fixture-password"},
+			{id: "code", section: "extra", kind: "Totp", code: "123456"},
+		},
 	}}
 	return ""
 }
@@ -93,12 +97,15 @@ func (f *fixture) read(ctx context.Context, r reference) (login, fault) {
 	}
 	return login{}, stale
 }
-func (f *fixture) otp(context.Context, reference, field) (string, fault) { return "123456", "" }
 func (f *fixture) create(_ context.Context, s saveRequest, password []byte) (string, fault) {
 	id := "created" + strconv.Itoa(len(f.items))
 	f.items = append(f.items, login{
 		overview: overview{s.Vault, id, s.Title, time.Unix(2, 0), []website{{s.Origin, exact}}, true},
-		version:  1, fields: []field{{"username", "", "Text", s.Username}, {"password", "", "Concealed", string(password)}},
+		version:  1,
+		fields: []field{
+			{id: "username", kind: "Text", value: s.Username},
+			{id: "password", kind: "Concealed", value: string(password)},
+		},
 	})
 	// Fail only after creation, when retrying could duplicate a login.
 	switch f.mode {

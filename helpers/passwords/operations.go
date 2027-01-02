@@ -12,7 +12,7 @@ type login struct {
 	fields  []field
 }
 type field struct {
-	id, section, kind, value string
+	id, section, kind, value, code string
 }
 type getRequest struct {
 	Item        reference   `json:"item"`
@@ -36,12 +36,13 @@ func (r *row) current(item login) bool {
 
 func (l login) resolve(role string) (field, bool) {
 	var selected field
+	found := false
 	for _, f := range l.fields {
 		if role == "otp" && f.kind == "Totp" || role != "otp" && f.id == role {
-			if selected.id != "" || !validID(f.id) || f.section != "" && (role != "otp" || !validID(f.section)) {
+			if found || role != "otp" && f.section != "" {
 				return field{}, false
 			}
-			selected = f
+			selected, found = f, true
 		}
 	}
 	switch role {
@@ -99,20 +100,7 @@ func (c *catalog) get(ctx context.Context, b backend, g getRequest) ([]string, f
 		}
 		v := selected.value
 		if role == "otp" {
-			// Resolve the generated code only, never the TOTP field's value.
-			v, f = b.otp(ctx, g.Item, selected)
-			if f != "" {
-				return nil, f
-			}
-			again, f := b.read(ctx, g.Item)
-			if f != "" {
-				c.invalidate(g.Item.Vault)
-				return nil, f
-			}
-			if !r.current(again) || again.version != item.version {
-				c.invalidate(g.Item.Vault)
-				return nil, stale
-			}
+			v = selected.code
 			if len(v) < 6 || len(v) > 8 || strings.Trim(v, "0123456789") != "" {
 				return nil, unavailable
 			}
