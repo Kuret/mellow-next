@@ -18,10 +18,10 @@ use std::{
 };
 
 pub fn send(id: Option<ViewId>, packet: Packet) -> Result<()> {
-    write(&mut io::stdout().lock(), id, packet)
+    write(&mut io::stdout().lock(), id, packet).map(drop)
 }
 
-fn write(out: &mut impl io::Write, id: Option<ViewId>, packet: Packet) -> Result<()> {
+fn write(out: &mut impl io::Write, id: Option<ViewId>, packet: Packet) -> Result<Packet> {
     // A comparison snapshot or a page script cannot attest a sign-in
     // target. Reject even well-formed reports before writing a route ID.
     ensure!(!matches!(
@@ -29,12 +29,18 @@ fn write(out: &mut impl io::Write, id: Option<ViewId>, packet: Packet) -> Result
         Packet::Forms(_) | Packet::Event(E::SignInField(_))
     ));
     match id {
-        Some(id) => ProfileReply {
-            id,
-            packet: Some(packet),
+        Some(id) => {
+            let reply = ProfileReply {
+                id,
+                packet: Some(packet),
+            };
+            reply.write(out)?;
+            Ok(reply.packet.unwrap())
         }
-        .write(out),
-        None => packet.write(out),
+        None => {
+            packet.write(out)?;
+            Ok(packet)
+        }
     }
 }
 
@@ -581,7 +587,6 @@ impl View {
             return Ok(());
         }
         if self.last.as_deref() != Some(&frame.pixels) {
-            self.last = Some(frame.pixels.clone());
             self.same = 0;
             // Keep a visibly changing page responsive even when nobody
             // moves the pointer. Return to idle pacing after a short lull.
@@ -590,7 +595,14 @@ impl View {
                 self.active = self.active.max(now + Duration::from_millis(120));
                 self.next = self.next.min(now + rest(true, 0));
             }
-            send(self.id, Packet::Pixels(frame))?;
+            // Keep the frame we just sent for comparison, without another
+            // full-resolution allocation on every scroll step.
+            let Packet::Pixels(sent) =
+                write(&mut io::stdout().lock(), self.id, Packet::Pixels(frame))?
+            else {
+                unreachable!()
+            };
+            self.last = Some(sent.pixels);
         } else {
             self.same = self.same.saturating_add(1);
         }
