@@ -338,6 +338,7 @@ private fun SplitMap(state: BrowserState, side: Sidebar, tabs: List<Item>, drag:
         Box(
             Modifier.fillMaxWidth()
                 .height(height)
+                .mapDropSlot(drag, first.id)
                 .treeLines(depth, p.line)
                 .padding(start = indent)
                 .background(

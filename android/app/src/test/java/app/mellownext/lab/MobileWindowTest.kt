@@ -1754,6 +1754,82 @@ class MobileWindowTest {
     }
 
     @Test
+    fun droppingOverTheRightPanePlacesATabAroundTheWholeMap() = window {
+        compose.runOnIdle { revealing = true }
+        val group = side.rows.filter { it.split }
+        val moved = side.rows.single { it.title == "Firefox Source Docs" }
+        val folder = group.first().parentId
+        fun children() = side.rows.filter { it.parentId == folder }.map { it.id }
+        fun rightPane() = compose.onNodeWithText("MDN Web Docs").fetchSemanticsNode().boundsInRoot
+        val before = rightPane()
+        drag(row(moved.title), Offset(before.center.x, before.top + 6f), release = false)
+        compose.onRoot().saveScreen("above-map")
+        compose.onRoot().performTouchInput { up() }
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(listOf(moved.id) + group.map { it.id }, children())
+        }
+        val after = rightPane()
+        drag(row(moved.title), Offset(after.center.x, after.bottom - 6f))
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(group.map { it.id } + moved.id, children())
+            assertEquals(group, side.rows.filter { it.split })
+        }
+    }
+
+    @Test
+    fun aDropInANestedMapGapStaysBeforeInterveningRows() = window {
+        val (left, top) = side.rows.filter { it.split }
+        val bottom = side.rows.single { it.title == "The Web Almanac" }
+        val other = side.rows.single { it.title == "The Paris Review" }
+        val moved = side.rows.single { it.title == "Firefox Source Docs" }
+        compose.runOnIdle {
+            core.relocate(other.id, DropTarget.AFTER, top.id)
+            core.relocate(bottom.id, DropTarget.AFTER, other.id)
+            core.splitTabs(top.id, bottom.id, true)
+            observe()
+            revealing = true
+        }
+        fun bounds(title: String) = compose.onNodeWithText(title).fetchSemanticsNode().boundsInRoot
+        val upper = bounds(top.title)
+        val lower = bounds(bottom.title)
+        val gap = Offset(upper.center.x, (upper.bottom + lower.top) / 2f)
+        drag(row(moved.title), gap, release = false)
+        compose.onRoot().saveScreen("below-map")
+        compose.onRoot().performTouchInput { up() }
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertEquals(
+                listOf(left.id, top.id, moved.id, other.id, bottom.id),
+                side.rows.filter { it.parentId == left.parentId }.map { it.id },
+            )
+        }
+    }
+
+    @Test
+    fun emptyEssentialsLeaveTheFirstMapsRightPaneAvailable() = window {
+        val moved = side.rows.single { it.title == "Firefox Source Docs" }
+        compose.runOnIdle {
+            for (tile in side.essentials) core.relocate(tile.id, DropTarget.SPACE, side.spaceId)
+            fun insert(name: String): String {
+                val tab = core.openUrl(side.spaceId, "https://$name.test/")
+                core.relocate(tab.id, DropTarget.BEFORE, side.rows.first().id)
+                return tab.id
+            }
+            core.splitTabs(insert("one"), insert("two"), false)
+            observe()
+            revealing = true
+        }
+        drag(row(moved.title), row("two.test") - Offset(0f, 16f))
+        compose.runOnIdle {
+            runBlocking { drain() }
+            assertTrue(side.essentials.isEmpty())
+            assertEquals(moved.id, side.rows.first().id)
+        }
+    }
+
+    @Test
     fun dragAcrossTheTileGridOrBetweenOrderedRows() =
         window("Dusk") {
             compose.runOnIdle { revealing = true }

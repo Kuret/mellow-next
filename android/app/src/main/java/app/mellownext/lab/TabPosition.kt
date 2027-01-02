@@ -29,6 +29,20 @@ internal fun Sidebar.descendants(item: Row): Set<String> {
     return children
 }
 
+// A map appears where its first tab sits. A later member can be separated
+// from that first run by unrelated rows, which must stay below the drop.
+internal fun List<Row>.splitRunEnds(): Map<String, String> {
+    val ends = mutableMapOf<String, String>()
+    var i = 0
+    while (i < size) {
+        val first = this[i++]
+        if (!first.split) continue
+        while (getOrNull(i)?.gridId == first.gridId) i++
+        ends[first.id] = this[i - 1].id
+    }
+    return ends
+}
+
 // A marker always names a stable tab, folder or Space. None of the positions
 // measured for this frame survive the gesture or enter the sync journal.
 internal fun tabPosition(

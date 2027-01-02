@@ -32,6 +32,7 @@ import kotlin.math.roundToInt
 internal class TabDrag(val space: String, val list: LazyListState) {
     var frame: LayoutCoordinates? = null
     val slots = mutableMapOf<String, Pair<LayoutCoordinates, Boolean>>()
+    val maps = mutableMapOf<String, LayoutCoordinates>()
     var picked by mutableStateOf<Item?>(null)
     var batch by mutableStateOf<TabBatch?>(null)
     var moving by mutableStateOf(false)
@@ -40,6 +41,7 @@ internal class TabDrag(val space: String, val list: LazyListState) {
     private var children = emptySet<String>()
     private var model: Sidebar? = null
     private var items = emptyMap<String, Item>()
+    private var runEnds = emptyMap<String, String>()
     private val size
         get() = frame?.size?.toSize() ?: Size.Zero
 
@@ -50,6 +52,7 @@ internal class TabDrag(val space: String, val list: LazyListState) {
         moving = false
         model = null
         items = emptyMap()
+        runEnds = emptyMap()
         children = emptySet()
     }
 
@@ -71,6 +74,7 @@ internal class TabDrag(val space: String, val list: LazyListState) {
         if (side !== model) {
             model = side
             items = (side.rows.asSequence() + side.essentials.asSequence()).associateBy { it.id }
+            runEnds = side.rows.splitRunEnds()
             children = side.descendants(source) + batch?.ids.orEmpty()
         }
         target =
@@ -83,6 +87,19 @@ internal class TabDrag(val space: String, val list: LazyListState) {
             } else null
     }
 
+    // The empty Essentials shortcut normally floats over the top right of
+    // the list. Leave the leading maps clear for drops on their right panes.
+    fun essentials(density: Float, rtl: Boolean): Rect {
+        val target = essentialTarget(size, density, rtl)
+        val layout = list.layoutInfo
+        var top = 0f
+        for (row in layout.visibleItemsInfo) {
+            if (row.key !in maps) break
+            top = row.offset - layout.viewportStartOffset + row.size + 4f * density
+        }
+        return if (top + target.height <= size.height) target.translate(0f, top) else target
+    }
+
     private fun resolve(
         source: Item,
         side: Sidebar,
@@ -93,8 +110,20 @@ internal class TabDrag(val space: String, val list: LazyListState) {
         val size = size
         if (at !in Rect(Offset.Zero, size)) return null
         if (side.essentials.isEmpty() && !source.folder && !list.canScrollBackward) {
-            val rect = essentialTarget(size, density, rtl)
+            val rect = essentials(density, rtl)
             if (at in rect) return TabPosition(DropTarget.ESSENTIALS, "", rect, true)
+        }
+        // The individual cells remain drag sources. For insertion the whole
+        // map is a single row, including its gutters and any clipped cells.
+        val root = frame?.takeIf { it.isAttached } ?: return null
+        for ((first, coordinates) in maps) {
+            if (!coordinates.isAttached) continue
+            val rect = root.localBoundingBoxOf(coordinates, clipBounds = false)
+            if (at !in rect.inflate(1.25f * density)) continue
+            val last = runEnds[first] ?: return null
+            val anchor = if (at.y < rect.center.y) first else last
+            val item = items[anchor] ?: return null
+            return tabPosition(source, item, TabBox(anchor, rect), at, children, rtl)
         }
         val visible = boxes()
         val box = visible.firstOrNull { at in it.rect.inflate(1.25f * density) }
@@ -132,6 +161,12 @@ internal class TabDrag(val space: String, val list: LazyListState) {
         }
         return null
     }
+}
+
+@Composable
+internal fun Modifier.mapDropSlot(drag: TabDrag, first: String): Modifier {
+    DisposableEffect(drag, first) { onDispose { drag.maps.remove(first) } }
+    return onGloballyPositioned { drag.maps[first] = it }
 }
 
 @Composable
@@ -264,11 +299,11 @@ internal fun BoxScope.DragGuide(drag: TabDrag, state: BrowserState) {
     }
     val target = drag.target
     if (!held.folder && state.side.essentials.isEmpty() && !drag.list.canScrollBackward) {
+        val rect = drag.essentials(density, rtl)
         Box(
             Modifier.align(Alignment.TopEnd)
-                .width(
-                    with(LocalDensity.current) { essentialTarget(size, density, rtl).width.toDp() }
-                )
+                .offset { IntOffset(0, rect.top.roundToInt()) }
+                .width(with(LocalDensity.current) { rect.width.toDp() })
                 .height(38.dp)
                 .background(
                     if (target?.placement == DropTarget.ESSENTIALS) p.accent else p.panel,
