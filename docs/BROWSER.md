@@ -512,7 +512,7 @@ In Preview the panel offers **Dismiss Preview**. A recovered page offers **Copy 
 
 Press **F12**, choose **Developer Tools** in the sidebar menu or type `> developer tools` in Finder. In Chromium and Gecko you can also right-click an element and choose **Inspect**. In WebKit on Linux, press **F12** to open Web Inspector and use its element picker. Each pane in a split has its own tools. Switching to a tab outside the split closes them.
 
-Chromium opens a separate [DevTools window](https://developer.chrome.com/docs/devtools/overview). On Linux, Chromium Developer Tools require Wayland. Gecko’s [Inspector](https://firefox-source-docs.mozilla.org/devtools-user/page_inspector/how_to/open_the_inspector/) and WebKit’s [Web Inspector](https://webkit.org/web-inspector/) dock below the page. Drag the divider to resize them. Full-screen video temporarily hides the docked tools. Press **Escape** or **F12** to leave full screen and show the inspector again. Clipboard shortcuts are unavailable in the docked tools.
+Chromium’s [DevTools](https://developer.chrome.com/docs/devtools/overview), Gecko’s [Inspector](https://firefox-source-docs.mozilla.org/devtools-user/page_inspector/how_to/open_the_inspector/) and WebKit’s [Web Inspector](https://webkit.org/web-inspector/) dock below the page. Drag the divider to resize them. Full-screen video temporarily hides the docked tools. Press **Escape** or **F12** to leave full screen and show the inspector again. Clipboard shortcuts are unavailable in the docked tools.
 
 Preview, recovered pages and protected Spaces have no developer tools. The tools stay local. Mellow starts no remote debugging service.
 
