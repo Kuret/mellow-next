@@ -167,6 +167,16 @@ function install() {
   if (saving) document.querySelector("#audit").onclick = () => restore(root);
   fields[scenario === "signup" || scenario === "change" ? 1 : 0].focus();
   if (scenario === "spoof") {
+    const replace = document.createElement("button");
+    replace.style = "position:fixed;left:350px;top:80px";
+    replace.textContent = "Replace";
+    replace.onclick = () => {
+      const field = fields[0].cloneNode();
+      fields[0].replaceWith(field);
+      field.focus();
+      document.title = "replaced";
+    };
+    document.body.append(replace);
     window.postMessage({type: "Prepared", ticket: 1}, location.origin);
     window.postMessage({type: "Submitted", ticket: 1}, location.origin);
   }

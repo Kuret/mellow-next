@@ -22,8 +22,11 @@ const PACE: Duration = Duration::from_millis(16);
 const INSTALL: &str = r#"
 // A reinstalled world can still hold the previous instance. Never read an
 // element that the page gave this name.
-if (Object.hasOwn(globalThis, "mellowSession")) mellowSession.stop();
-const api = mellowForms(document);
+const prior = Object.hasOwn(globalThis, "mellowSession") ? mellowSession : null;
+prior?.stop();
+// Preserve the scanner's weak node identities across account approval.
+// A replacement field must not inherit the previous field's number.
+const api = prior?.api ?? mellowForms(document);
 const send = mellowPrivate;
 let waiting, choice, started = false, alive = true;
 // The latest report and the place of its focused field. Only the newest of
@@ -32,6 +35,7 @@ let report = null, place = null, fresh = false, moved = false;
 const listeners = new AbortController();
 const cancel = () => { choice = null; };
 const stop = () => {
+    if (!alive) return;
     alive = false;
     listeners.abort();
     cancel();
@@ -91,7 +95,7 @@ if (submits) {
     }, () => here() && Document.prototype.hasFocus.call(document));
 }
 return globalThis.mellowSession = {
-    stop,
+    api, stop,
     // Only a static call arrives here. The login leaves on the private
     // channel, never as the result of this function.
     take(ticket, id) {

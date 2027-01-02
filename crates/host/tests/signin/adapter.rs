@@ -367,6 +367,33 @@ fn cancel_focus_loss_and_lock_discard_late_values() -> Result<()> {
     audit(&mut *host, "empty")
 }
 
+#[test]
+#[ignore = "scripts/test-signin.py cef"]
+fn approval_return_distinguishes_replaced_fields() -> Result<()> {
+    let mut host = launch(&Case::Spoof.url(LOGIN))?;
+    wait_title(&*host, "ready")?;
+    let first = watch(&*host, 1, LOGIN, false)?.unwrap();
+    for generation in [2, 4] {
+        ensure!(host.forms(Command::Watch {
+            generation,
+            forms: false,
+            submits: false
+        }));
+        host.web(WebAction::Focus(false));
+        host.web(WebAction::Focus(true));
+        if generation == 4 {
+            click(&mut *host, 400., 100.);
+            wait_title(&*host, "replaced")?;
+        }
+        let next = watch(&*host, generation + 1, LOGIN, false)?.unwrap();
+        ensure!(
+            (first.fields == next.fields) == (generation == 2),
+            "field identity at watch {generation}"
+        );
+    }
+    Ok(())
+}
+
 fn engine() -> &'static str {
     if Path::new("/gecko/firefox").exists() {
         "Gecko"
