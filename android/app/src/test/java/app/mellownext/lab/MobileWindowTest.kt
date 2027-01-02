@@ -1395,6 +1395,51 @@ class MobileWindowTest {
         }
 
     @Test
+    fun aPhoneMapOpensEachPaneOfAnInactiveNestedSplit() =
+        window(factory = { Surface(it) }) {
+            val names = listOf("Tasks", "Meeting notes", "Workspace")
+            val ids = compose.runOnIdle {
+                val ids = names.mapIndexed { i, name ->
+                    val page = core.openUrl(side.spaceId, "https://work.test/$i")
+                    core.describe(page.id, page.navigationId, name)
+                    page.id
+                }
+                core.splitTabs(ids[0], ids[1], false)
+                core.splitTabs(ids[1], ids[2], true)
+                observe()
+                revealing = true
+                ids
+            }
+            fun cell(i: Int) = compose.onNodeWithText(names[i])
+            val (left, top, bottom) =
+                names.indices.map { cell(it).fetchSemanticsNode().boundsInRoot }
+            assertTrue(left.right < top.left)
+            assertTrue(top.bottom < bottom.top)
+            assertEquals(left.top, top.top, 1f)
+            assertEquals(left.bottom, bottom.bottom, 1f)
+            assertEquals(top.left, bottom.left, 1f)
+            for (i in names.indices) {
+                cell(i).assertIsNotSelected().performTouchInput { click() }
+                compose.runOnIdle {
+                    assertEquals(ids[i], selected)
+                    assertEquals(listOf(ids[i]), panes)
+                    assertFalse(revealing)
+                    revealing = true
+                }
+                cell(i).assertIsSelected()
+                if (i == 1) compose.onRoot().saveScreen("sidebar-map")
+            }
+            compose.runOnIdle { toggleMark(ids[0]) }
+            cell(0).assertIsOn()
+            cell(1).assertIsOff().performClick()
+            cell(1).assertIsOn()
+            compose.runOnIdle {
+                assertEquals(ids.take(2).toSet(), selection.ids)
+                assertEquals(ids[2], selected)
+            }
+        }
+
+    @Test
     @Config(qualifiers = "w900dp-h880dp-mdpi")
     fun aDockedDragSubdividesOnlyTheTouchedPane() =
         window(factory = { Surface(it) }) {
@@ -1402,16 +1447,20 @@ class MobileWindowTest {
             val new = side.rows.single { it.title == "Firefox Source Docs" }.id
             compose.runOnIdle { select(mdn) }
             compose.runOnIdle { assertTrue(docked) }
-            val markers =
-                compose
-                    .onAllNodesWithContentDescription("Split", useUnmergedTree = true)
-                    .fetchSemanticsNodes()
-            assertEquals(2, markers.size)
-            assertEquals(markers[0].boundsInRoot.center.x, markers[1].boundsInRoot.center.x, 1f)
-            val splitTab = compose.onNodeWithText("MDN Web Docs").fetchSemanticsNode().boundsInRoot
-            val ordinaryTab =
-                compose.onNodeWithText("The Paris Review").fetchSemanticsNode().boundsInRoot
-            assertEquals(ordinaryTab.height, splitTab.height, 1f)
+            val left = compose.onNodeWithText("The Rust Programming Language")
+            val right = compose.onNodeWithText("MDN Web Docs")
+            left.assertIsNotSelected()
+            right.assertIsSelected()
+            val first = left.fetchSemanticsNode().boundsInRoot
+            val second = right.fetchSemanticsNode().boundsInRoot
+            assertTrue(first.right < second.left)
+            assertEquals(first.top, second.top, 1f)
+            assertEquals(first.height, second.height, 1f)
+            assertTrue(second.height >= 48f)
+            left.performTouchInput { click() }
+            compose.runOnIdle { assertEquals(panes.first(), selected) }
+            right.performTouchInput { click() }
+            compose.runOnIdle { assertEquals(mdn, selected) }
             val previous = checkNotNull(layout)
             drag(row("Firefox Source Docs"), Offset(750f, 120f), false)
             compose.runOnIdle {
@@ -1510,6 +1559,44 @@ class MobileWindowTest {
         select(tabs[2])
         return tabs
     }
+
+    @Config(qualifiers = "w900dp-h880dp-hdpi")
+    @Test
+    fun aDockedMapFollowsDividerChangesWithoutShrinkingTouchTargets() =
+        window(factory = { Surface(it) }) {
+            val ids = compose.runOnIdle { nestSplit() }
+            val narrow = compose.onNodeWithContentDescription("ridge.test")
+            narrow.assertHasClickAction().assertIsNotSelected()
+            val target = with(compose.density) { 48.dp.toPx() }
+            assertTrue(narrow.fetchSemanticsNode().boundsInRoot.width >= target)
+            narrow.performTouchInput { click() }
+            narrow.assertIsSelected()
+            compose.runOnIdle {
+                assertEquals(ids.first(), selected)
+                assertEquals(ids, panes)
+                val grid = checkNotNull(layout)
+                core.setDivider(grid.gridId, grid.revision, grid.dividers.first().id, 60u, false)
+                observe()
+            }
+            fun cell(name: String) = compose.onNode(hasText(name) and hasStateDescription("Split"))
+            val left = cell("ridge.test").assertIsSelected()
+            val top = cell("lake.test")
+            val bottom = cell("hill.test")
+            val a = left.fetchSemanticsNode().boundsInRoot
+            val b = top.fetchSemanticsNode().boundsInRoot
+            val c = bottom.fetchSemanticsNode().boundsInRoot
+            val gap = b.left - a.right
+            assertEquals((b.right - a.left + gap) * .6f, a.width + gap, 1f)
+            assertEquals(a.height, b.height + c.height + gap, 1f)
+            assertTrue(b.height >= target)
+            top.performTouchInput { click() }
+            top.assertIsSelected()
+            compose.runOnIdle {
+                assertEquals(ids[1], selected)
+                assertEquals(ids, panes)
+            }
+            compose.onRoot().saveScreen("sidebar-map-unfolded")
+        }
 
     @Config(qualifiers = "w772dp-h740dp-mdpi")
     @Test

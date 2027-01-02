@@ -15,6 +15,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,10 +24,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.mellownext.core.Row as Item
@@ -151,8 +155,22 @@ private fun Tile(state: BrowserState, item: Item, modifier: Modifier, drag: TabD
     }
 }
 
+private fun Modifier.treeLines(depth: Int, color: Color) = drawBehind {
+    repeat(depth) { level ->
+        val x = (18 + level * 14).dp.toPx()
+        drawLine(color, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+    }
+}
+
 @Composable
-private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
+private fun TabRow(
+    state: BrowserState,
+    id: String,
+    row: Item?,
+    drag: TabDrag,
+    modifier: Modifier = Modifier,
+    cellWidth: Dp? = null,
+) {
     val p = LocalShades.current
     val page = state.tabs[id]
     val marked = id in state.selection.ids
@@ -161,15 +179,21 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
     val folder = row?.folder == true
     val folded = id in state.folded
     val multi = state.selection.enabled && row != null && !folder
-    val depth = row?.depth?.toInt()?.coerceAtMost(5) ?: 0
-    val shape = RoundedCornerShape(12.dp)
+    val cell = cellWidth != null
+    val iconOnly = cellWidth != null && cellWidth < 76.dp
+    val depth = if (cell) 0 else row?.depth?.toInt()?.coerceAtMost(5) ?: 0
+    val shape = RoundedCornerShape(if (cell) 9.dp else 12.dp)
     Row(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(shape)
             .background(if (active) p.active else Color.Transparent)
-            .then(if (marked) Modifier.border(1.dp, p.accent, shape) else Modifier)
+            .then(
+                if (marked || cell && active) Modifier.border(1.dp, p.accent, shape) else Modifier
+            )
             .semantics {
+                if (cell && !multi) stateDescription = "Split"
+                if (iconOnly) contentDescription = title
                 when {
                     folder ->
                         if (folded)
@@ -207,15 +231,18 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
                         onLongClickLabel = "Tab options",
                     )
             )
-            .drawBehind {
-                repeat(depth) { level ->
-                    val x = (18 + level * 14).dp.toPx()
-                    drawLine(p.line, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
-                }
-            }
-            .padding(start = (12 + depth * 14).dp),
+            .treeLines(depth, p.line)
+            .padding(start = if (cell) 0.dp else (12 + depth * 14).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (iconOnly) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (marked) Glyph(R.drawable.ic_check, color = p.accent)
+                else if (row != null) SiteSymbol(row.host, page, saved = state.savedIcon(row))
+            }
+            return@Row
+        }
+        if (cell) Spacer(Modifier.width(7.dp))
         if (folder)
             Glyph(
                 if (folded) R.drawable.ic_folder else R.drawable.ic_folder_open,
@@ -223,11 +250,11 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
                 color = p.sub,
             )
         else SiteSymbol(row?.host ?: page?.host.orEmpty(), page, saved = row?.let(state::savedIcon))
-        Spacer(Modifier.width(11.dp))
+        Spacer(Modifier.width(if (cell) 6.dp else 11.dp))
         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
             Text(
                 title,
-                fontSize = 15.sp,
+                fontSize = if (cell) 13.sp else 15.sp,
                 lineHeight = 19.sp,
                 color = if (active || folder) p.ink else p.sub,
                 maxLines = 1,
@@ -251,7 +278,7 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
                     overflow = TextOverflow.Ellipsis,
                 )
         }
-        if (row?.split == true) {
+        if (row?.split == true && !cell) {
             Spacer(Modifier.width(4.dp))
             Glyph(
                 if (row.vertical) R.drawable.ic_rows_2 else R.drawable.ic_columns_2,
@@ -260,7 +287,10 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
                 p.quiet,
             )
         }
-        if (folder) {
+        if (cellWidth != null && cellWidth < 156.dp) {
+            if (marked) Glyph(R.drawable.ic_check, size = 16.dp, color = p.accent)
+            Spacer(Modifier.width(6.dp))
+        } else if (folder) {
             Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 Glyph(
                     if (folded) R.drawable.ic_chevron_right else R.drawable.ic_chevron_down,
@@ -273,14 +303,77 @@ private fun TabRow(state: BrowserState, id: String, row: Item?, drag: TabDrag) {
             }
         } else if (active) {
             Tool(R.drawable.ic_x, "Close tab", size = 18.dp) { state.closeTab(id) }
-        } else Spacer(Modifier.width(if (row?.split == true) 48.dp else 12.dp))
+        } else Spacer(Modifier.width(if (row?.split == true && !cell) 48.dp else 12.dp))
+    }
+}
+
+@Composable
+private fun SplitMap(state: BrowserState, side: Sidebar, tabs: List<Item>, drag: TabDrag) {
+    val p = LocalShades.current
+    val first = tabs.first()
+    val depth = first.depth.toInt().coerceAtMost(5)
+    val indent = if (depth == 0) 0.dp else (12 + depth * 14).dp
+    // Read inactive grids only when the lazy list actually needs them.
+    val grid =
+        state.layout?.takeIf { it.gridId == first.gridId }
+            ?: remember(state.core, first.id, side.cursor, side.sequence) {
+                state.core.layout(first.id)
+            }
+    val density = LocalDensity.current
+    val inset = 1.dp
+    // Round padding separately, just as Compose does at fractional densities.
+    val minimum = with(density) { 48.dp.roundToPx() + 2 * inset.roundToPx() }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = constraints.maxWidth - with(density) { indent.roundToPx() }
+        val cells = remember(tabs, grid, width, minimum) {
+            if (width < minimum) null else grid?.sidebarMap(tabs, width, minimum)
+        }
+        if (cells == null) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (row in tabs) key(row.id) { TabRow(state, row.id, row, drag) }
+            }
+            return@BoxWithConstraints
+        }
+        val height = with(density) { cells.values.maxOf { it.bottom }.toDp() }
+        Box(
+            Modifier.fillMaxWidth()
+                .height(height)
+                .treeLines(depth, p.line)
+                .padding(start = indent)
+                .background(
+                    if (state.selected in cells) p.line else p.field,
+                    RoundedCornerShape(10.dp),
+                ),
+            contentAlignment = AbsoluteAlignment.TopLeft,
+        ) {
+            for (row in tabs) key(row.id) {
+                val rect = cells.getValue(row.id)
+                val w = with(density) { rect.width.toDp() }
+                val h = with(density) { rect.height.toDp() }
+                TabRow(
+                    state,
+                    row.id,
+                    row,
+                    drag,
+                    Modifier.absoluteOffset { IntOffset(rect.left, rect.top) }
+                        .size(w, h)
+                        .padding(inset),
+                    w,
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun Tree(state: BrowserState, side: Sidebar, modifier: Modifier) {
     val p = LocalShades.current
-    val rows = remember(side.rows, state.folded) { side.visibleRows(state.folded) }
+    val visible = remember(side.rows, state.folded) { side.visibleRows(state.folded) }
+    val groups = remember(visible) { visible.sidebarGroups() }
+    val rows = remember(visible) {
+        if (groups.isEmpty()) visible
+        else visible.filter { row -> (groups[row.gridId]?.first() ?: row) == row }
+    }
     val recovered = state.recoveredIn(side.spaceId)
     val list = rememberLazyListState()
     val drag = remember(side.spaceId, list) { TabDrag(side.spaceId, list) }
@@ -312,7 +405,11 @@ private fun Tree(state: BrowserState, side: Sidebar, modifier: Modifier) {
                     HorizontalDivider(Modifier.padding(vertical = 5.dp), color = p.line)
                 }
             }
-            items(rows, key = { it.id }) { row -> TabRow(state, row.id, row, drag) }
+            items(rows, key = { it.id }) { row ->
+                val group = groups[row.gridId]
+                if (group == null) TabRow(state, row.id, row, drag)
+                else SplitMap(state, side, group, drag)
+            }
             if (recovered.isNotEmpty()) {
                 item("recovered") {
                     Text(
