@@ -29,7 +29,7 @@ If 1Password CLI is installed somewhere else, or two people use the same 1Passwo
 
 ## Fill a login
 
-With several accounts, choose **Connect** for the one you want. Only that account needs approval. With one account confirmed on this device, opening the login panel checks that account for changes. Use **Choose a login…** to search by title or website even when no logins match the site.
+With several accounts, choose the key beside the focused sign-in field and choose **Fill** for a username or account. Only that account needs approval. Mellow Next checks the live login before filling. If it can’t confirm a single match, choose from the list. If there’s no hint, choose **Connect**. With one account confirmed on this device, opening the login panel checks that account for changes. Use **Choose a login…** to search by title or website even when no logins match the site.
 
 On desktop, filling works only in the main page over HTTPS. For embedded forms and linked comparisons, use manual sign-in mode where available.
 
@@ -62,7 +62,7 @@ Under **Settings → 1Password → Remember hints on this device**, choose what 
 
 - **Don’t remember** keeps no hints. Choose an account to see its current logins.
 - **Websites only** (the default) shows which accounts might have a login for this site, without showing usernames.
-- **Websites and usernames** also remembers usernames from matches you’ve seen. Choose a username to connect that account. Anyone using your unlocked profile can see these names.
+- **Websites and usernames** also remembers usernames from matches you’ve seen. Choose a username to fill the matching login. Anyone using your unlocked profile can see these names.
 
 Mellow Next encrypts hints on this device. They survive restarts and don’t expire. When stored hints fill up, newer ones replace older ones. Changing the setting clears hints in every Space on this device. A hint can be out of date. Mellow Next checks the live login before filling and never caches passwords or one-time codes.
 
